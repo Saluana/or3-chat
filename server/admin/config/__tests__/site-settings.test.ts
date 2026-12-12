@@ -20,6 +20,7 @@ function runtimeConfig(): RuntimeConfig {
                 documents: { enabled: true }, backup: { enabled: true },
                 mentions: { enabled: true, documents: true, conversations: true },
                 dashboard: { enabled: true },
+                shop: { enabled: false },
             },
             branding: {}, legal: {}, pluginSettingDefaults: {},
         },

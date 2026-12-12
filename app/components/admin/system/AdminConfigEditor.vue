@@ -1,17 +1,8 @@
 <template>
     <div class="space-y-8">
         <header>
-            <div class="flex items-center gap-3">
-                <div
-                    class="flex h-10 w-10 items-center justify-center rounded-[var(--md-border-radius-small,var(--md-sys-shape-corner-medium,12px))] bg-[var(--md-primary)]/10 text-[var(--md-primary)]"
-                >
-                    <UIcon :name="icon" class="h-5 w-5" />
-                </div>
-                <div>
-                    <h2 class="text-2xl font-semibold">{{ title }}</h2>
-                    <p class="mt-1 text-sm opacity-70">{{ description }}</p>
-                </div>
-            </div>
+            <h1 class="text-2xl font-semibold">{{ title }}</h1>
+            <p class="mt-1 text-sm opacity-70">{{ description }}</p>
         </header>
 
         <div
@@ -22,8 +13,7 @@
             <div>
                 <div class="text-sm font-semibold">For experienced administrators</div>
                 <p class="mt-1 text-xs leading-relaxed opacity-80">
-                    These settings control deployment infrastructure, security, providers, and
-                    runtime behavior. Incorrect values can prevent OR3 from starting.
+                    A wrong value here can stop OR3 from starting.
                 </p>
             </div>
         </div>
@@ -53,7 +43,7 @@
                     <p class="text-sm opacity-70">You can review these settings here. To change them, the person who maintains your OR3 installation needs to update the site configuration and rebuild the app. Restarting alone will not apply the changes.</p>
                     <UButton to="/documentation/cloud/configure" color="neutral" variant="link" class="px-0">How to change site settings</UButton>
                 </section>
-                <p v-else-if="variant === 'advanced'" class="text-sm opacity-70">Infrastructure settings marked View only cannot be saved here. Use UI & Branding, Features, or Registration to edit those settings.</p>
+                <p v-else-if="variant === 'advanced'" class="text-sm opacity-70">Settings marked “View only” are changed where you host OR3, or under UI &amp; Branding, Features and Registration.</p>
                 <div
                     v-if="restartRequired"
                     class="flex flex-col gap-3 rounded-[var(--md-border-radius,var(--md-sys-shape-corner-medium,12px))] border-[length:var(--md-border-width)] border-[var(--md-sys-color-warning,#f59e0b)] bg-[var(--md-sys-color-warning-container,#fef3c7)] p-4 text-[var(--md-sys-color-on-warning-container,#92400e)] sm:flex-row sm:items-center sm:justify-between"
@@ -93,7 +83,9 @@
                         :open="variant === 'advanced' && searchQuery.length > 0 ? true : undefined"
                         class="or3-details group overflow-hidden rounded-[var(--md-border-radius,var(--md-sys-shape-corner-medium,12px))] border-[length:var(--md-border-width)] border-[var(--md-outline-variant)] bg-[var(--md-surface-container-low)]"
                     >
+                        <!-- A page with one group already has its name as the title. -->
                         <component
+                            v-if="variant === 'advanced' || groups.length > 1"
                             :is="variant === 'advanced' ? 'summary' : 'div'"
                             class="flex items-center justify-between gap-3 px-5 py-4"
                             :class="variant === 'advanced' ? 'cursor-pointer select-none hover:bg-[var(--md-primary)]/5' : ''"
@@ -108,7 +100,7 @@
                                 </div>
                             </div>
                             <div class="flex items-center gap-2">
-                                <UBadge color="neutral" variant="subtle" size="xs">
+                                <UBadge color="neutral" variant="soft" size="xs">
                                     {{ getEntriesForGroup(group).length }}
                                 </UBadge>
                                 <UIcon
@@ -127,7 +119,7 @@
                                 :class="variant === 'features' ? 'sm:flex sm:items-center sm:justify-between sm:gap-6' : ''"
                             >
                                 <div :class="variant === 'features' ? 'min-w-0 flex-1' : 'mb-2'">
-                                    <div class="flex flex-wrap items-center gap-2 text-sm font-medium">{{ entry.label }} <UBadge v-if="variant === 'advanced'" size="xs" color="neutral" variant="subtle">{{ applicationLabels[entry.application] }}</UBadge><UBadge v-if="variant === 'advanced' && entry.source" size="xs" :color="entry.source === 'enforced' ? 'warning' : 'neutral'" variant="outline">{{ sourceLabels[entry.source] }}</UBadge></div>
+                                    <div class="flex flex-wrap items-center gap-2 text-sm font-medium">{{ entry.label }} <UBadge v-if="variant === 'advanced'" size="xs" color="neutral" variant="soft">{{ applicationLabels[entry.application] }}</UBadge><UBadge v-if="variant === 'advanced' && entry.source" size="xs" :color="entry.source === 'enforced' ? 'warning' : 'neutral'" variant="outline">{{ sourceLabels[entry.source] }}</UBadge></div>
                                     <p v-if="variant === 'advanced' && entry.lockedReason" class="text-xs opacity-70">{{ entry.lockedReason }}</p>
                                     <p v-else-if="variant === 'advanced' && entry.source === 'default' && entry.value === null" class="text-xs opacity-70">Not set: the built-in default applies.</p>
                                     <p :id="`help-${entry.key}`" class="mt-1 text-sm leading-relaxed opacity-70">
@@ -164,7 +156,7 @@
                                     :disabled="isSaving || !isOwner || !entry.editable"
                                     :aria-label="entry.label"
                                     :aria-describedby="`help-${entry.key}`"
-                                    class="w-full sm:max-w-xl"
+                                    class="w-full ring-default sm:max-w-xl"
                                     @update:model-value="entry.value = Array.isArray($event) ? $event.join(',') : $event ?? null"
                                 />
                                 <USelectMenu
@@ -176,7 +168,7 @@
                                     :disabled="isSaving || !isOwner || !entry.editable"
                                     :aria-label="entry.label"
                                     :aria-describedby="`help-${entry.key}`"
-                                    class="w-full"
+                                    class="w-full ring-default"
                                     @update:model-value="entry.value = $event == null ? null : String($event)"
                                 />
                                 <UInput
@@ -191,7 +183,7 @@
                                     :disabled="isSaving || !isOwner || !entry.editable"
                                     :aria-label="entry.label"
                                     :aria-describedby="`help-${entry.key}`"
-                                    class="w-full"
+                                    class="w-full ring-default"
                                     @update:model-value="entry.value = $event == null ? null : String($event)"
                                 >
                                     <template v-if="entry.masked" #trailing>
@@ -258,7 +250,6 @@ const props = withDefaults(
     defineProps<{
         title: string;
         description: string;
-        icon: string;
         groups: ConfigGroup[];
         variant?: EditorVariant;
     }>(),
@@ -453,7 +444,7 @@ async function saveConfig() {
     savedMessage.value = '';
     saveConflict.value = false;
     try {
-        const response = await $fetch<{ ok: boolean; restartRequired?: boolean; savedRevision: string }>(
+        const response = await $fetch<{ ok: boolean; restartRequired?: boolean; savedRevision: string }, '/api/admin/system/config/write'>(
             '/api/admin/system/config/write',
             {
                 method: 'POST',

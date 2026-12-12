@@ -1,0 +1,150 @@
+import { computed, ref } from 'vue';
+import type { AdminShopReview } from '~~/server/api/admin/shop/marketplace/[pluginId].get';
+import type { ShopTerms } from '~~/shared/shop/contracts';
+import { isActiveAcquisitionStatus, type AcquisitionStatusView } from '~~/shared/plugins/acquisition/contracts';
+import { acquisitionFailureHelp } from '~~/shared/plugins/acquisition/failure-presentation';
+import { ADMIN_HEADERS } from '~/composables/admin/useAdminExtensions';
+import { useMarketplaceInstall } from '~/composables/marketplace/useMarketplace';
+import { shopAdminError } from '~/utils/admin/shop-offers';
+
+export interface AddChoice {
+    terms: ShopTerms['kind'];
+    selectedAlternative?: string;
+    licenseConfirmed: boolean;
+    workspaceId: string;
+    /** The administrator has seen how many people keep the plugin. */
+    keepConfirmed: boolean;
+}
+export type AddOutcome =
+    | { status: 'added'; kept: number }
+    /** The signed release or its license is no longer the one on screen. */
+    | { status: 'changed'; review: AdminShopReview }
+    /** People already use it, so the administrator decides before it is limited to the plan. */
+    | { status: 'keep'; count: number }
+    | { status: 'setup'; workspaceId: string }
+    | { status: 'stopped' }
+    | { status: 'failed'; message: string };
+
+export const readShopReview = (pluginId: string, version?: string) =>
+    $fetch<AdminShopReview, `/api/admin/shop/marketplace/${string}`>(
+        `/api/admin/shop/marketplace/${encodeURIComponent(pluginId)}`, { query: { version } },
+    );
+
+type AddToShopPostPath = '/api/admin/plugins/site-catalog' | `/api/admin/plugins/packages/${string}/grants` | '/api/admin/shop/offers';
+
+const post = <T>(path: AddToShopPostPath, body: object) => $fetch<T, AddToShopPostPath>(path, { method: 'POST', headers: ADMIN_HEADERS, body });
+const policy = (body: object) => post('/api/admin/plugins/site-catalog', body);
+
+/**
+ * Approve, install and list one reviewed release through the same checks as the separate pages.
+ * Every run starts from what the server has already recorded, so trying again continues the same work.
+ */
+export function useAddToShop() {
+    const install = useMarketplaceInstall();
+    const step = ref<'approve' | 'install' | 'list' | null>(null);
+    const stopping = ref(false);
+    let cancellation: Promise<void> | undefined;
+    /** Listing is one short request, so only the steps before it can be stopped. */
+    const canStop = computed(() => step.value === 'install' && install.canCancel.value && !stopping.value);
+
+    function matchesInstall(operation: AcquisitionStatusView, review: AdminShopReview, workspaceId: string): boolean {
+        return operation.installOnly === true && !operation.canceled &&
+            operation.pluginId === review.pluginId && operation.workspaceId === workspaceId &&
+            operation.version === review.version && operation.release.releaseId === review.releaseId &&
+            operation.release.packageTreeSha256 === review.packageTreeSha256 &&
+            operation.release.authoritySha256 === review.authoritySha256;
+    }
+
+    async function installRelease(review: AdminShopReview, workspaceId: string, resumed?: AcquisitionStatusView): Promise<AddOutcome | null> {
+        const { pluginId, version, permissions, releaseId, packageTreeSha256 } = review;
+        await post(`/api/admin/plugins/packages/${encodeURIComponent(pluginId)}/grants`, {
+            approvedGrants: permissions, expectedPackageDigest: review.packageTreeSha256, expectedAuthoritySha256: review.authoritySha256, version,
+            workspaceId,
+        });
+        const view = resumed ? await install.adopt(pluginId, resumed.operationId)
+            : await install.start({ pluginId, version, workspaceId, installOnly: true, expectedRelease: { releaseId, packageTreeSha256 } });
+        // Cancel supersedes install polling, which can return before the cancel request finishes.
+        if (cancellation) {
+            await cancellation;
+            const canceled = install.status.value;
+            if (!install.error.value && (canceled?.canceled || canceled?.status === 'canceled')) return { status: 'stopped' };
+            return { status: 'failed', message: install.error.value
+                ? `Could not stop the installation. ${install.error.value}`
+                : 'Could not confirm that the installation stopped. Check its status in Plugins before continuing.' };
+        }
+        if (view?.status === 'canceled') return { status: 'stopped' };
+        if (view?.status === 'completed') return null;
+        if (view?.needsSetup) return { status: 'setup', workspaceId: view.workspaceId };
+        if (!view) return { status: 'failed', message: install.error.value ?? 'The installation could not be followed. Try again to continue it.' };
+        const help = acquisitionFailureHelp(view);
+        return { status: 'failed', message: `${help.title}. ${help.message}` };
+    }
+
+    async function list(review: AdminShopReview, choice: AddChoice): Promise<AddOutcome> {
+        const listing = {
+            pluginId: review.pluginId, expectedRevision: review.offer?.revision ?? 0, terms: { kind: choice.terms }, featured: review.offer?.featured ?? false,
+            releaseId: review.releaseId, packageTreeSha256: review.packageTreeSha256,
+            authoritySha256: review.authoritySha256, licenseExpression: review.license.expression, licenseTextSha256: review.license.textSha256,
+            ...(choice.terms === 'plan' && choice.selectedAlternative ? { selectedAlternative: choice.selectedAlternative } : {}),
+            licenseConfirmed: choice.terms === 'plan' && choice.licenseConfirmed,
+        };
+        const send = (action: 'preview' | 'list') => post<{ kept: number }>('/api/admin/shop/offers', { action, ...listing });
+        if (choice.terms === 'plan' && !choice.keepConfirmed) {
+            const { kept } = await send('preview');
+            if (kept > 0) return { status: 'keep', count: kept };
+        }
+        return { status: 'added', kept: (await send('list')).kept };
+    }
+
+    async function run(reviewed: AdminShopReview, choice: AddChoice): Promise<AddOutcome> {
+        install.reset();
+        step.value = 'approve';
+        try {
+            const review = await readShopReview(reviewed.pluginId, reviewed.version);
+            if (review.releaseId !== reviewed.releaseId || review.packageTreeSha256 !== reviewed.packageTreeSha256 ||
+                review.authoritySha256 !== reviewed.authoritySha256 || review.license.expression !== reviewed.license.expression ||
+                review.license.textSha256 !== reviewed.license.textSha256) return { status: 'changed', review };
+            // An earlier try reached the server and only its answer was lost.
+            if (review.offer?.listed) return review.offer.terms.kind === choice.terms ? { status: 'added', kept: 0 }
+                : { status: 'failed', message: `${review.name} is already in the Shop. Close this and change its access in the list.` };
+            let resumed: AcquisitionStatusView | undefined;
+            if (!review.installed) {
+                const operations = await install.listOperations(review.pluginId);
+                const matches = (operation: AcquisitionStatusView) => matchesInstall(operation, review, choice.workspaceId);
+                const active = operations.find(({ status }) => isActiveAcquisitionStatus(status));
+                if (active && !matches(active)) {
+                    return { status: 'failed', message: `Version ${active.version} already has an installation in progress. Finish or cancel it in Plugins first.` };
+                }
+                resumed = active ?? operations.find((operation) => operation.retryable && matches(operation));
+            }
+            if (!review.approved) {
+                await policy({
+                    action: 'approve', pluginId: review.pluginId, version: review.version, expectedRevision: review.policyRevision,
+                    expectedReleaseId: review.releaseId, expectedPackageTreeSha256: review.packageTreeSha256, expectedAuthoritySha256: review.authoritySha256,
+                });
+            }
+            if (!review.installed) {
+                step.value = 'install';
+                const problem = await installRelease(review, choice.workspaceId, resumed);
+                if (problem) return problem;
+            }
+            step.value = 'list';
+            return await list(review, choice);
+        } catch (error) {
+            return { status: 'failed', message: shopAdminError(error, 'The marketplace or this site could not be reached. Try again to continue.').message };
+        } finally {
+            cancellation = undefined;
+            stopping.value = false;
+            step.value = null;
+        }
+    }
+
+    async function stop(): Promise<void> {
+        if (!canStop.value) return;
+        stopping.value = true;
+        cancellation = install.cancel();
+        await cancellation;
+    }
+
+    return { step, stopping, canStop, checking: install.canaryStatus, run, stop };
+}

@@ -9,6 +9,11 @@ to install that dependency.
 See [Hosted billing setup](../../public/_documentation/cloud/hosted-billing.md)
 for activation, Stripe configuration, storage accounting and operational limits.
 
+A declared server action from an installed Shop plugin uses the user's Shop
+entitlement and the dispatcher's workspace authorization. Free and kept access
+therefore covers these actions after Cloud plan expiry. Cloud storage, sync
+and other hosted endpoints continue to enforce the applicable hosted access rules.
+
 ```sh
 bun install --cwd packages/hosted-billing --frozen-lockfile
 bun run test:hosted-billing

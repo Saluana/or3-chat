@@ -8,8 +8,9 @@ import {
 
 export default defineNuxtRouteMiddleware(async (to, from) => {
     const config = useLockPageRuntimeConfig();
+    const requireSignIn = to.meta.lockPageSignInRequired === true;
 
-    if (!config.ssrAuthEnabled || !config.enabled) {
+    if (!config.ssrAuthEnabled || (!config.enabled && !requireSignIn)) {
         return;
     }
 
@@ -25,7 +26,9 @@ export default defineNuxtRouteMiddleware(async (to, from) => {
         return;
     }
 
-    const access = await resolveLockPageAccess();
+    const access = requireSignIn
+        ? await resolveLockPageAccess(true)
+        : await resolveLockPageAccess();
     if (access.allowed) {
         return;
     }

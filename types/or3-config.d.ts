@@ -122,6 +122,12 @@ export interface Or3Config {
             /** Enable/disable workspace tabs while the legacy chrome remains available. */
             enabled?: boolean;
         };
+
+        /** Plugin Shop for signed-in users. Off unless a site turns it on. */
+        shop?: {
+            /** Open the Shop for browsing and adding plugins. */
+            enabled?: boolean;
+        };
     };
 
     /**
@@ -235,6 +241,9 @@ export interface ResolvedOr3Config {
             enabled: boolean;
         };
         workspaceTabs: {
+            enabled: boolean;
+        };
+        shop: {
             enabled: boolean;
         };
     };

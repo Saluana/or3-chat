@@ -19,14 +19,14 @@ export function useDocumentationContent(
             if (!path.startsWith('/documentation')) return '';
 
             const slug = path.replace(/^\/documentation/, '') || '/start/overview';
-            const markdownPath = `/_documentation${slug}.md`;
+            const markdownPath = `/_documentation${slug}.md` as const;
 
             if (import.meta.server) {
                 const load = bundledPages[`../../../public/_documentation${slug}.md`];
                 if (!load) throw new Error('Documentation page not found');
                 return await load();
             }
-            return await $fetch<string>(markdownPath, {
+            return await $fetch<string, typeof markdownPath>(markdownPath, {
                 responseType: 'text',
             });
         },

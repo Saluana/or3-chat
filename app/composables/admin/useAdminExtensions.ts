@@ -90,7 +90,8 @@ export async function installExtension(options: ExtensionInstallOptions): Promis
 
     try {
         const result = acceptedInstallResult(await $fetch<
-            ExtensionInstallResult | V2CandidateBlockedInstallResult
+            ExtensionInstallResult | V2CandidateBlockedInstallResult,
+            '/api/admin/extensions/install'
         >('/api/admin/extensions/install', {
             method: 'POST',
             body: formData,
@@ -137,7 +138,8 @@ export async function installExtensionFromUrl(
 
     try {
         const result = acceptedInstallResult(await $fetch<
-            ExtensionInstallResult | V2CandidateBlockedInstallResult
+            ExtensionInstallResult | V2CandidateBlockedInstallResult,
+            '/api/admin/extensions/install'
         >('/api/admin/extensions/install', {
             method: 'POST',
             body: {
@@ -186,7 +188,7 @@ export async function uninstallExtension(
     });
     if (!confirmed) return;
 
-    await $fetch('/api/admin/extensions/uninstall', {
+    await $fetch<void, '/api/admin/extensions/uninstall'>('/api/admin/extensions/uninstall', {
         method: 'POST',
         body: { id, kind },
         headers: ADMIN_HEADERS,

@@ -52,7 +52,11 @@ export async function rolloutCandidateFor(pluginId: string, forDisable = false) 
     return { candidate, release, policy };
 }
 
-export function rolloutCoordinatorFor(event: H3Event, justCreatedWorkspace?: WorkspaceSummary): PluginRolloutCoordinator {
+export function rolloutCoordinatorFor(
+    event: H3Event,
+    justCreatedWorkspace?: WorkspaceSummary,
+    guards?: Pick<PluginRolloutCoordinator['deps'], 'assertApproval' | 'assertWorkspaceAuthority'>,
+): PluginRolloutCoordinator {
     const settings = getWorkspaceSettingsStore(event);
     const access = getWorkspaceAccessStore(event);
     const packages = new ImmutablePluginPackageStore();
@@ -86,6 +90,7 @@ export function rolloutCoordinatorFor(event: H3Event, justCreatedWorkspace?: Wor
             return state.status.status === 'ready' ? 'ready'
                 : state.status.status === 'needs-setup' ? 'required' : 'blocked';
         },
+        ...guards,
         onApplied: async (workspaceId, pluginId, enabled) => {
             if (!enabled) revokeHostActivationsForPluginWorkspace(pluginId, workspaceId, 'plugin-disabled');
             await event.context.adminHooks?.doAction(enabled ? 'admin.plugin:action:enabled' : 'admin.plugin:action:disabled', { id: pluginId, workspaceId });

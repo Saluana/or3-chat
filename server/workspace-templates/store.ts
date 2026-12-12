@@ -21,6 +21,8 @@ export interface TemplateUse {
     created: number;
     complete: boolean;
     signup: boolean;
+    /** Fingerprint of the plugin terms the person saw. */
+    terms?: string;
     warnings?: string[];
 }
 export interface MediaRef { id: string; mime: string; sizeBytes: number }

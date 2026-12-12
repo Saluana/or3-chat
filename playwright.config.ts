@@ -9,6 +9,8 @@ const baseURL = restartHttps ? `https://127.0.0.1:${restartHttps}` : `http://127
 const isProductionJourneyHarness =
   process.env.OR3_PRODUCTION_JOURNEY_TEST_HARNESS === 'true';
 const isDelegationLiveHarness = process.env.OR3_DELEGATION_LIVE_E2E === 'true';
+const shopFreeOnly = process.env.OR3_WORKSPACE_CLOUD_E2E === 'true' && Boolean(process.env.OR3_MARKETPLACE_RELEASE_KEYS)
+    && process.env.OR3_HOSTED_BILLING_ENABLED === 'false';
 
 export default defineConfig({
   testDir: './tests/e2e',
@@ -16,6 +18,8 @@ export default defineConfig({
   testIgnore: [
     ...process.env.CONNECTORS_E2E_FIXTURES ? [] : ['**/connectors-static.spec.ts'],
     ...isDelegationLiveHarness ? [] : ['**/chat-delegation-live.spec.ts'],
+    // Needs the signed test marketplace from bun run test:e2e:shop.
+    ...process.env.OR3_MARKETPLACE_RELEASE_KEYS && process.env.OR3_WORKSPACE_CLOUD_E2E === 'true' ? [] : ['**/shop.spec.ts', '**/shop-admin.spec.ts'],
     ...process.env.OR3_HOSTED_BILLING_ENABLED === 'true' ? [] : ['**/hosted-billing.spec.ts'],
   ],
   fullyParallel: true,
@@ -36,8 +40,8 @@ export default defineConfig({
 
   projects: [
     {
-      name: 'chromium',
-      use: { ...devices['Desktop Chrome'], ...(process.env.PW_CHANNEL ? { channel: process.env.PW_CHANNEL } : {}), headless: process.env.PW_HEADED !== 'true' },
+      name: shopFreeOnly ? 'webkit' : 'chromium',
+      use: { ...devices[shopFreeOnly ? 'Desktop Safari' : 'Desktop Chrome'], ...(!shopFreeOnly && process.env.PW_CHANNEL ? { channel: process.env.PW_CHANNEL } : {}), headless: process.env.PW_HEADED !== 'true' },
     },
   ],
 

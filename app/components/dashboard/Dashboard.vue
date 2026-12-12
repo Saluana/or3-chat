@@ -213,6 +213,7 @@ import { useRuntimeConfig } from '#imports';
 import { useSessionContext } from '~/composables/auth/useSessionContext';
 import { useThemeOverrides } from '~/composables/useThemeResolver';
 import { useIcon } from '~/composables/useIcon';
+import { useMarketplaceAccount } from '~/composables/marketplace/useMarketplace';
 import { projectProfileItems } from '~/core/workspace-profiles';
 
 const props = defineProps<{
@@ -267,9 +268,23 @@ const {
 
 const contentBusy = computed(() => state.loadingPage || shouldDeferDashboardGrid.value);
 
-const dashboardItems = computed(() =>
-    projectProfileItems('dashboard', rawDashboardItems.value)
+const marketplaceAccount = useMarketplaceAccount();
+watch(
+    () => [open.value, sessionContext?.data.value?.shopEnabled, sessionContext?.data.value?.session?.user?.id] as const,
+    ([isOpen, shopEnabled, userId]) => {
+        marketplaceAccount.invalidate();
+        if (isOpen && shopEnabled && userId) void marketplaceAccount.load();
+    },
+    { immediate: true },
 );
+
+const dashboardItems = computed(() => {
+    const session = sessionContext?.data.value;
+    const showMarketplace = !session?.shopEnabled || session.canManageWorkspacePlugins || marketplaceAccount.canInstall.value;
+    return projectProfileItems('dashboard', rawDashboardItems.value.filter(
+        (item) => item.id !== 'marketplace' || showMarketplace,
+    ));
+});
 
 const handlePluginClick = (pluginId: string) => {
     void openPlugin(pluginId);

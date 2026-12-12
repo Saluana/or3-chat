@@ -99,6 +99,12 @@ export default defineEventHandler(async (event) => {
     // recorded V2 identity must never be served by the legacy loader, and a
     // candidate-only or cleared pointer owns the id just as a ready one does.
     const packageCatalog = await packageRouteCatalog.readSelected(pluginId);
+    // Hosted billing deferred admission to this specific package's Shop gate.
+    const shopMutation = event.context.or3ShopMutationPackage as { pluginId: string; packageDigest: string } | undefined;
+    if (shopMutation && (shopMutation.pluginId !== pluginId || packageCatalog.status !== 'ready' ||
+        shopMutation.packageDigest !== packageCatalog.packageDigest)) {
+        throw createError({ statusCode: 409, statusMessage: 'The selected plugin changed. Try the action again.' });
+    }
 
     if (packageCatalog.status === 'blocked') {
         throw createError({ statusCode: 404, statusMessage: 'Plugin not found' });
@@ -247,10 +253,8 @@ export default defineEventHandler(async (event) => {
     }
     const workspaceId = session.workspace?.id;
     const settingsStore = getWorkspaceSettingsStore(event);
-    if (
-        !workspaceId ||
-        !(await getEnabledPlugins(settingsStore, workspaceId)).includes(pluginId)
-    ) {
+    const enabled = workspaceId ? await getEnabledPlugins(settingsStore, workspaceId) : [];
+    if (!workspaceId || !enabled.includes(pluginId)) {
         throw createError({ statusCode: 404, statusMessage: 'Plugin not found' });
     }
 
@@ -258,7 +262,8 @@ export default defineEventHandler(async (event) => {
         event,
         workspaceId,
         settingsStore,
-        selectedPackages: (await packageRouteCatalog.listSelected()).filter(
+        enabledPluginIds: enabled,
+        selectedPackages: (await packageRouteCatalog.listSelected(enabled)).filter(
             (catalog): catalog is Extract<typeof catalog, { status: 'ready' }> =>
                 catalog.status === 'ready'
         ),

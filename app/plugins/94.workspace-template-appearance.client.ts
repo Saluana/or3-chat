@@ -21,7 +21,7 @@ export default defineNuxtPlugin((app) => {
             await theme.setTemplateWorkspace?.(null, null, () => current);
             if (!current || !workspace || !session.value?.workspaceTemplatesEnabled) return;
             try {
-                const data = await $fetch('/api/workspace-templates/defaults');
+                const data = await $fetch<unknown, '/api/workspace-templates/defaults'>('/api/workspace-templates/defaults');
                 if (!current || data.workspace !== workspace || !data.appearance) return;
                 prefs.setWorkspacePalette(workspace, data.appearance);
                 await theme.setTemplateWorkspace?.(workspace, data.appearance.base, () => current);

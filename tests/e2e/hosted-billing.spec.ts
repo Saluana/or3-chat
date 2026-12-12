@@ -491,16 +491,16 @@ test('operational pauses refuse only new work and are recorded', async ({ page, 
         for (const [path, heading, name] of [
             ['/admin/storage', 'Storage', 'admin-storage'], ['/admin/activity', 'Activity', 'admin-activity'],
             ['/admin', 'Overview', 'admin-overview'], ['/admin/extensions/hosted-billing', null, 'admin-billing-health'],
-            ['/admin/advanced', 'Advanced Settings', 'admin-advanced'],
+            ['/admin/advanced', 'Advanced settings', 'admin-advanced'],
         ] as const) {
             await page.goto(path);
             if (heading) await expect(page.getByRole('heading', { name: heading }).first()).toBeVisible();
-            if (name === 'admin-storage') await expect(page.getByText('Charged to allowances')).toBeVisible();
+            if (name === 'admin-storage') await expect(page.getByText('Counted towards limits')).toBeVisible();
             if (name === 'admin-activity') await expect(page.getByRole('cell', { name: 'Customer migration headroom' })).toBeVisible();
             if (name === 'admin-overview') {
                 await expect(page.getByRole('heading', { name: /Needs attention/ })).toBeVisible();
-                await expect(page.getByText('Auth Provider', { exact: true })).toBeVisible();
-                await expect(page.getByText(/Checked … from local records/)).toHaveCount(0);
+                await expect(page.getByText('Background replies', { exact: true })).toBeVisible();
+                await expect(page.getByText(/^Checked /)).toBeVisible();
             }
             if (name === 'admin-billing-health') await expect(page.getByText('Latest reconciliation')).toBeVisible();
             if (name === 'admin-advanced') {
@@ -545,15 +545,15 @@ test('operational pauses refuse only new work and are recorded', async ({ page, 
         expect(recorded).toEqual(expect.arrayContaining([expect.objectContaining({ kind: 'allowance_change', reason: 'Confirm current cohort allowance policy' })]));
         expect(history.items).toEqual(expect.arrayContaining([expect.objectContaining({ action: 'allowance_change', reason: 'Confirm current cohort allowance policy' })]));
         await page.goto('/admin/system');
-        await expect(page.getByRole('heading', { name: 'Provider checks' })).toBeVisible();
+        await expect(page.getByRole('heading', { name: 'Health checks' })).toBeVisible();
         const refreshed = page.waitForResponse(response => response.url().endsWith('/api/admin/system/checks') && response.request().method() === 'POST');
-        await page.getByRole('button', { name: 'Refresh checks', exact: true }).click();
+        await page.getByRole('button', { name: 'Check now', exact: true }).click();
         const checkResult = await refreshed;
         expect(checkResult.ok()).toBe(true);
         expect((await checkResult.json()).providers.sync.check).toMatchObject({ result: 'passed', kind: 'database_read', code: 'read_ok' });
-        await expect(page.getByText('read_ok', { exact: true })).toBeVisible();
-        await expect(page.getByRole('heading', { name: 'Backup & recovery evidence' })).toBeVisible();
-        await expect(page.getByText('Loading recovery evidence…')).toHaveCount(0);
+        await expect(page.getByText('Working', { exact: true })).toBeVisible();
+        await expect(page.getByRole('heading', { name: 'Backups' })).toBeVisible();
+        await expect(page.locator('section[aria-labelledby="recovery-heading"]').getByText('Loading…')).toHaveCount(0);
         await page.screenshot({ path: info.outputPath('admin-system-checks.png'), fullPage: true });
         await page.locator('section[aria-labelledby="recovery-heading"]').screenshot({ path: info.outputPath('admin-system-recovery.png') });
 

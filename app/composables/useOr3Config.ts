@@ -113,6 +113,10 @@ export function useOr3Config(): Readonly<ResolvedOr3Config> {
                 ...FALLBACK_OR3_CONFIG.features.workspaceTabs,
                 ...(publicConfig.features?.workspaceTabs ?? {}),
             },
+            shop: {
+                ...FALLBACK_OR3_CONFIG.features.shop,
+                ...(publicConfig.features?.shop ?? {}),
+            },
         },
     };
 }

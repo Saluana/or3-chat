@@ -494,6 +494,9 @@ export function buildApplicationPlan(input: {
                 workspaceTabs: {
                     enabled: or3Config.features.workspaceTabs.enabled,
                 },
+                shop: {
+                    enabled: or3Config.features.shop.enabled,
+                },
             },
             // Base OR3 config for client/runtime access (avoid importing config.or3 in app runtime)
             or3: {

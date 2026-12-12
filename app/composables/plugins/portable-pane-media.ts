@@ -38,6 +38,7 @@ export function createPaneMedia(options: {
     let capture: VoiceCapture | undefined;
     let controller: AbortController | undefined;
     let draft: CapturedVoice | null = null;
+    let finishing = false;
     let startedAt = 0;
     let captureTimer: ReturnType<typeof setInterval> | undefined;
     let playerTimer: ReturnType<typeof setInterval> | undefined;
@@ -151,7 +152,7 @@ export function createPaneMedia(options: {
                 draft = clip;
                 capture = undefined;
                 status = { phase: 'draft', elapsedMs: clip.durationMs, reason, level: 0 };
-                if (saveMode === 'automatic') void saveDraft(name).catch(() => { /* The draft and error remain available for recovery. */ });
+                if (saveMode === 'automatic' || finishing) void saveDraft(name).catch(() => { /* The draft and error remain available for recovery. */ });
             },
         }).then(device => {
             attempt.signal.throwIfAborted();
@@ -252,5 +253,15 @@ export function createPaneMedia(options: {
             return { ok: false, error: { code: error instanceof PaneMediaError ? error.code : 'host-unavailable', message: error instanceof Error ? error.message : 'Media operation failed.', retryable: false } };
         }
     }
-    return { request, dispose() { disposed = true; clearCapture(); clearPlayer(); } };
+    /** The pane can no longer be used: keep what was recorded so far in Files. */
+    function finish() {
+        finishing = true;
+        if (status.phase === 'draft') void saveDraft(filename(undefined, startedAt)).catch(() => { /* The draft remains. */ });
+        else if (capture && ['recording', 'paused'].includes(status.phase)) {
+            status.phase = 'stopping';
+            capture.stop();
+        } else if (status.phase === 'requesting') clearCapture();
+        clearPlayer();
+    }
+    return { request, finish, dispose() { disposed = true; clearCapture(); clearPlayer(); } };
 }

@@ -328,7 +328,7 @@ const error = ref<Error | null>(null);
 async function refreshWorkspace() {
     error.value = null;
     try {
-        workspace.value = await $fetch<Workspace>(
+        workspace.value = await $fetch<Workspace, `/api/admin/workspaces/${string}`>(
             `/api/admin/workspaces/${workspaceId.value}`,
             {
                 credentials: 'include',
@@ -367,7 +367,7 @@ async function changeVisibility(deleting: boolean) {
     const busy = deleting ? isDeleting : isRestoring;
     await runChange(busy, deleting ? 'delete workspace' : 'restore workspace', async () => {
         const action = deleting ? 'soft-delete' : 'restore';
-        await $fetch(`/api/admin/workspaces/${workspaceId.value}/${action}`, adminPost);
+        await $fetch<void, `/api/admin/workspaces/${string}/${string}`>(`/api/admin/workspaces/${workspaceId.value}/${action}`, adminPost);
         toast.add({ title: deleting ? 'Workspace deleted' : 'Workspace restored', color: 'success' });
         await refreshWorkspace();
     });
@@ -389,7 +389,7 @@ async function addMember() {
     const identifier = newMemberIdentifier.value.trim();
     if (!identifier || isAddingMember.value || workspace.value?.deleted) return;
     await runChange(isAddingMember, 'add member', async () => {
-        await $fetch('/api/admin/workspace/members/upsert', {
+        await $fetch<void, '/api/admin/workspace/members/upsert'>('/api/admin/workspace/members/upsert', {
             ...adminPost,
             body: {
                 workspaceId: workspaceId.value,
@@ -405,14 +405,14 @@ async function addMember() {
 
 async function setTemplateSharing(enabled: boolean) {
     await runChange(updatingSharing, 'update template sharing', async () => {
-        await $fetch(`/api/admin/workspaces/${workspaceId.value}/template-sharing`, {...adminPost, body:{enabled}});
+        await $fetch<void, `/api/admin/workspaces/${string}/template-sharing`>(`/api/admin/workspaces/${workspaceId.value}/template-sharing`, {...adminPost, body:{enabled}});
         await refreshWorkspace();
     });
 }
 
 async function setGuestAccess(enabled: boolean) {
     await runChange(isUpdatingGuestAccess, 'update guest access', async () => {
-        await $fetch('/api/admin/workspace/guest-access/set', {
+        await $fetch<void, '/api/admin/workspace/guest-access/set'>('/api/admin/workspace/guest-access/set', {
             ...adminPost,
             body: {
                 workspaceId: workspaceId.value,
@@ -452,7 +452,7 @@ async function updateMemberRole(member: WorkspaceMemberInfo, role: unknown) {
 
     memberActionUserId.value = member.userId;
     try {
-        await $fetch('/api/admin/workspace/members/set-role', {
+        await $fetch<void, '/api/admin/workspace/members/set-role'>('/api/admin/workspace/members/set-role', {
             ...adminPost,
             body: {
                 workspaceId: workspaceId.value,
@@ -483,7 +483,7 @@ async function removeMember(member: WorkspaceMemberInfo) {
 
     memberActionUserId.value = member.userId;
     try {
-        await $fetch('/api/admin/workspace/members/remove', {
+        await $fetch<void, '/api/admin/workspace/members/remove'>('/api/admin/workspace/members/remove', {
             ...adminPost,
             body: {
                 workspaceId: workspaceId.value,
@@ -507,7 +507,7 @@ async function loadInvites() {
             invites: Array<{ id: string; email: string; role: 'owner' | 'editor' | 'viewer'; status: 'pending' | 'accepted' | 'revoked' | 'expired'; expiresAt: number }>;
             unavailable?: boolean;
             message?: string;
-        }>(
+        }, '/api/admin/workspace/invites/list'>(
             '/api/admin/workspace/invites/list',
             {
                 credentials: 'include',
@@ -537,7 +537,7 @@ async function createInvite() {
     if (!confirmed) return;
 
     await runChange(isCreatingInvite, 'create invite', async () => {
-        const response = await $fetch<{ invite: { id: string; email: string; role: 'owner' | 'editor' | 'viewer'; expiresAt: number; inviteUrl: string; }; }>(
+        const response = await $fetch<{ invite: { id: string; email: string; role: 'owner' | 'editor' | 'viewer'; expiresAt: number; inviteUrl: string; }; }, '/api/admin/workspace/invites/create'>(
             '/api/admin/workspace/invites/create',
             {
                 ...adminPost,
@@ -579,7 +579,7 @@ async function revokeInvite(inviteId: string) {
     if (!confirmed) return;
 
     try {
-        await $fetch('/api/admin/workspace/invites/revoke', {
+        await $fetch<void, '/api/admin/workspace/invites/revoke'>('/api/admin/workspace/invites/revoke', {
             ...adminPost,
             body: { inviteId, workspaceId: workspaceId.value },
         });

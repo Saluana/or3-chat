@@ -219,6 +219,27 @@ function makeHarness(input: {
 }
 
 describe('reviewed acquisition pipeline (5.1, 5.4)', () => {
+    it('refuses to record an install for different bytes than the Shop reviewed', async () => {
+        const fixture = await releaseFixture({ version: '1.0.0' });
+        const harness = makeHarness({ fixture });
+        const input = {
+            pluginId: 'alpha', version: fixture.version, workspaceId: 'ws-1',
+            requesterUserId: 'user-1', instanceId: 'instance-1', installOnly: true as const,
+            expectedRelease: {
+                releaseId: fixture.signed.releaseId,
+                packageTreeSha256: fixture.signed.authoritySha256,
+            },
+        };
+        const refused = await harness.service.start(input);
+        expect(refused).toMatchObject({ ok: false, failure: { code: 'release-not-found' } });
+        expect(await harness.store.list('alpha')).toEqual([]);
+        const accepted = await harness.service.start({
+            ...input,
+            expectedRelease: { ...input.expectedRelease, packageTreeSha256: fixture.signed.packageTreeSha256 },
+        });
+        expect(accepted).toMatchObject({ ok: true, operation: { installOnly: true } });
+    });
+
     it('reports missing consent as a permission-review failure', async () => {
         const fixture = await releaseFixture({ version: '1.0.0' });
         const harness = makeHarness({ fixture });

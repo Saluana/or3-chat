@@ -49,7 +49,7 @@ export function useServerRestart(isOwner: Ref<boolean> | ComputedRef<boolean>, a
         if (!isOwner.value) return;
         restore();
         try {
-            const observed = await $fetch<RestartStatus>('/api/admin/system/restart-status', {
+            const observed = await $fetch<RestartStatus, '/api/admin/system/restart-status'>('/api/admin/system/restart-status', {
                 query: observation.value ? { requestId: observation.value.requestId } : undefined, timeout: 4_000, retry: 0,
             });
             status.value = observed; message.value = '';
@@ -98,7 +98,7 @@ export function useServerRestart(isOwner: Ref<boolean> | ComputedRef<boolean>, a
         const requestId = crypto.randomUUID();
         submitting.value = true; message.value = ''; remember({ requestId, startedAt: Date.now() });
         try {
-            const result = await $fetch<{ operation: RestartOperation }>('/api/admin/system/restart', {
+            const result = await $fetch<{ operation: RestartOperation }, '/api/admin/system/restart'>('/api/admin/system/restart', {
                 method: 'POST', headers: ADMIN_HEADERS, timeout: 5_000, retry: 0,
                 body: { requestId, policy: 'wait', target: confirmedTarget },
             });
@@ -118,7 +118,7 @@ export function useServerRestart(isOwner: Ref<boolean> | ComputedRef<boolean>, a
         if (!await confirm({ title: 'Recheck restart', message: 'Verify the existing restart receipt. This does not stop the server or repeat the restart.', confirmText: 'Recheck' })) return;
         submitting.value = true;
         try {
-            await $fetch('/api/admin/system/restart-reconcile', { method: 'POST', headers: ADMIN_HEADERS, body: { requestId: operation.value.requestId }, timeout: 35_000, retry: 0 });
+            await $fetch<void, '/api/admin/system/restart-reconcile'>('/api/admin/system/restart-reconcile', { method: 'POST', headers: ADMIN_HEADERS, body: { requestId: operation.value.requestId }, timeout: 35_000, retry: 0 });
             await refresh();
         } catch { message.value = 'The restart could not be verified. Inspect the source terminal or use the managed recovery guide.'; }
         finally { submitting.value = false; }
@@ -127,7 +127,7 @@ export function useServerRestart(isOwner: Ref<boolean> | ComputedRef<boolean>, a
         if (!isOwner.value || submitting.value || operation.value?.phase !== 'preparing') return;
         submitting.value = true;
         try {
-            await $fetch('/api/admin/system/restart-cancel', { method: 'POST', headers: ADMIN_HEADERS, body: { requestId: operation.value.requestId }, timeout: 5000, retry: 0 });
+            await $fetch<void, '/api/admin/system/restart-cancel'>('/api/admin/system/restart-cancel', { method: 'POST', headers: ADMIN_HEADERS, body: { requestId: operation.value.requestId }, timeout: 5000, retry: 0 });
             await refresh();
         } catch { message.value = 'Cancellation was not confirmed. Continue observing this restart.'; }
         finally { submitting.value = false; }

@@ -28,6 +28,8 @@ export type SessionPayload = {
     cloudAccess?: CloudAccess;
     deviceConnectorsAllowed?: true;
     workspaceTemplatesEnabled?: true;
+    shopEnabled?: boolean;
+    canManageWorkspacePlugins?: boolean;
     workspaceHome?: WorkspaceHomeSettings;
 };
 type SessionRefreshOptions = {

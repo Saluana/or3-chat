@@ -343,9 +343,10 @@ export default defineNuxtConfig({
     },
     devtools: {
         // The DevTools overlay intercepts pointer input in small E2E viewports.
-        enabled: process.env.NODE_ENV !== 'production' &&
-            process.env.OR3_PRODUCTION_JOURNEY_TEST_HARNESS !== 'true' &&
-            process.env.OR3_WORKSPACE_CHAT_HOME_E2E !== 'true',
+        enabled: process.env.NODE_ENV !== 'production'
+            && process.env.OR3_PRODUCTION_JOURNEY_TEST_HARNESS !== 'true'
+            && process.env.OR3_WORKSPACE_CHAT_HOME_E2E !== 'true'
+            && process.env.OR3_WORKSPACE_CLOUD_E2E !== 'true',
         // Vite Inspect retains resolution and transform history across HMR.
         // Keep the DevTools UI available without the unbounded inspector state.
         viteInspect: false,

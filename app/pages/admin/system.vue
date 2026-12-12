@@ -1,19 +1,8 @@
 <template>
     <div class="space-y-8">
         <header>
-            <div class="flex items-center gap-3">
-                <div
-                    class="flex h-10 w-10 items-center justify-center rounded-[var(--md-sys-shape-corner-medium,12px)] bg-[var(--md-primary)]/10 text-[var(--md-primary)]"
-                >
-                    <UIcon name="i-heroicons-wrench-screwdriver" class="h-5 w-5" />
-                </div>
-                <div>
-                    <h2 class="text-2xl font-semibold">Operations</h2>
-                    <p class="mt-1 text-sm opacity-70">
-                        Monitor OR3 and perform routine server maintenance.
-                    </p>
-                </div>
-            </div>
+            <h1 class="text-2xl font-semibold">Operations</h1>
+            <p class="mt-1 text-sm opacity-70">Check that OR3 is healthy, back it up, update it or restart it.</p>
         </header>
 
         <ClientOnly>
@@ -78,10 +67,9 @@
                                 <UIcon name="i-heroicons-adjustments-horizontal" class="h-5 w-5 opacity-70" />
                             </div>
                             <div>
-                                <h3 class="text-sm font-semibold">Looking for infrastructure settings?</h3>
+                                <h3 class="text-sm font-semibold">Looking for server settings?</h3>
                                 <p class="mt-1 text-xs leading-relaxed opacity-60">
-                                    Authentication, databases, storage, security, background jobs,
-                                    and service credentials now live in Advanced Settings.
+                                    Sign-in, database, storage, limits and keys are in Advanced settings.
                                 </p>
                             </div>
                         </div>
@@ -92,7 +80,7 @@
                             trailing-icon="i-heroicons-arrow-right"
                             class="shrink-0"
                         >
-                            Advanced Settings
+                            Advanced settings
                         </UButton>
                     </div>
                 </section>
@@ -240,7 +228,7 @@ async function runProviderAction(action: {
     try {
         runningActionId.value = action.kind + ':' + action.id;
         providerActionResult.value = null;
-        const response = await $fetch<{ ok: boolean; result: unknown }>('/api/admin/system/provider-action', {
+        const response = await $fetch<{ ok: boolean; result: unknown }, '/api/admin/system/provider-action'>('/api/admin/system/provider-action', {
             method: 'POST',
             headers: ADMIN_HEADERS,
             body: { kind: action.kind, actionId: action.id, workspaceId: workspace?.id },

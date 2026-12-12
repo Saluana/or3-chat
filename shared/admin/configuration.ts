@@ -25,6 +25,7 @@ export const siteSettingPaths = {
     OR3_MENTIONS_DOCUMENTS: ['features', 'mentions', 'documents'],
     OR3_MENTIONS_CONVERSATIONS: ['features', 'mentions', 'conversations'],
     OR3_DASHBOARD_ENABLED: ['features', 'dashboard', 'enabled'],
+    OR3_SHOP_ENABLED: ['features', 'shop', 'enabled'],
 } as const;
 export type SiteSettingKey = keyof typeof siteSettingPaths;
 export const siteSettingKeys = new Set<string>(Object.keys(siteSettingPaths));

@@ -937,3 +937,7 @@ OR3_STRICT_CONFIG=true
 - [Sync Layer](/documentation/cloud/sync-layer)
 - [Storage Layer](/documentation/cloud/storage-layer)
 - [Troubleshooting](/documentation/cloud/troubleshooting)
+
+## Shop storefront
+
+`OR3_SHOP_ENABLED` defaults to `false`. On supported signed-in server sites, **Admin → Features → Shop** persists the storefront setting and applies it on subsequent requests. See [OR3 Shop](/documentation/plugins/shop).

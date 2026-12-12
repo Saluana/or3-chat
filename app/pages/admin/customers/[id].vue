@@ -341,7 +341,7 @@ const lastSyncFailure = computed(() => sync.value?.status === 'available' ? sync
 async function loadBilling() {
     if (!billingEnabled) return;
     try {
-        billing.value = await $fetch<Billing>(`/api/admin/hosted-billing/accounts/${encodeURIComponent(userId.value)}`, { credentials: 'include' });
+        billing.value = await $fetch<Billing, `/api/admin/hosted-billing/accounts/${string}`>(`/api/admin/hosted-billing/accounts/${encodeURIComponent(userId.value)}`, { credentials: 'include' });
         billingError.value = '';
     } catch (error) {
         billingError.value = getMessage(error) || 'Try again.';
@@ -351,7 +351,7 @@ async function loadBilling() {
 async function load() {
     loadError.value = '';
     try {
-        const result = await $fetch<{ customer: Customer; workspaces: Section<Workspace[]>; sync: Section<SyncObservation[]> }>(`/api/admin/customers/${encodeURIComponent(userId.value)}`, { credentials: 'include' });
+        const result = await $fetch<{ customer: Customer; workspaces: Section<Workspace[]>; sync: Section<SyncObservation[]> }, `/api/admin/customers/${string}`>(`/api/admin/customers/${encodeURIComponent(userId.value)}`, { credentials: 'include' });
         customer.value = result.customer;
         workspaces.value = result.workspaces;
         sync.value = result.sync;
@@ -366,7 +366,7 @@ async function refresh() {
     refreshing.value = true;
     notice.value = null;
     try {
-        const result = await $fetch<{ outcome: string }>(`/api/admin/hosted-billing/accounts/${encodeURIComponent(userId.value)}/refresh`, {
+        const result = await $fetch<{ outcome: string }, `/api/admin/hosted-billing/accounts/${string}/refresh`>(`/api/admin/hosted-billing/accounts/${encodeURIComponent(userId.value)}/refresh`, {
             method: 'POST', headers: adminHeaders, credentials: 'include', body: { operationId: newOperationId() },
         });
         const messages: Record<string, Notice> = {
@@ -404,7 +404,7 @@ async function resolveReview() {
     const operationId = pendingOperation.value ?? newOperationId();
     pendingOperation.value = operationId;
     try {
-        await $fetch(`/api/admin/hosted-billing/accounts/${encodeURIComponent(userId.value)}/review`, {
+        await $fetch<void, `/api/admin/hosted-billing/accounts/${string}/review`>(`/api/admin/hosted-billing/accounts/${encodeURIComponent(userId.value)}/review`, {
             method: 'POST', headers: adminHeaders, credentials: 'include', timeout: 30_000,
             body: { operationId, reason: reviewReason.value.trim(), expectedRevision: billing.value.revision, reviewIds: billing.value.openReviewIds },
         });
@@ -539,7 +539,7 @@ async function submitAction() {
     const operationId = pendingOperation.value ?? newOperationId();
     pendingOperation.value = operationId;
     try {
-        await $fetch(`/api/admin/hosted-billing/accounts/${encodeURIComponent(userId.value)}/support`, {
+        await $fetch<void, `/api/admin/hosted-billing/accounts/${string}/support`>(`/api/admin/hosted-billing/accounts/${encodeURIComponent(userId.value)}/support`, {
             method: 'POST', headers: adminHeaders, credentials: 'include', timeout: 30_000,
             body: { operationId, reason: actionReason.value.trim(), expectedRevision: billing.value.revision, command: buildCommand() },
         });
@@ -569,7 +569,7 @@ async function submitAction() {
 async function loadStorage() {
     if (!billingEnabled || !billing.value?.account) return;
     try {
-        storage.value = await $fetch<NonNullable<typeof storage.value>>(`/api/admin/hosted-billing/accounts/${encodeURIComponent(userId.value)}/storage`, { credentials: 'include' });
+        storage.value = await $fetch<NonNullable<typeof storage.value>, `/api/admin/hosted-billing/accounts/${string}/storage`>(`/api/admin/hosted-billing/accounts/${encodeURIComponent(userId.value)}/storage`, { credentials: 'include' });
         storageError.value = '';
         diagnoseWorkspace.value ||= storage.value?.breakdown.workspaces.find(item => !item.deleted)?.workspaceId ?? '';
     } catch (error) { storageError.value = getMessage(error) || 'Try again.'; }
@@ -577,7 +577,7 @@ async function loadStorage() {
 
 async function diagnose() {
     try {
-        const result = await $fetch<{ explanation: typeof explanation.value }>(`/api/admin/hosted-billing/accounts/${encodeURIComponent(userId.value)}/storage`, {
+        const result = await $fetch<{ explanation: typeof explanation.value }, `/api/admin/hosted-billing/accounts/${string}/storage`>(`/api/admin/hosted-billing/accounts/${encodeURIComponent(userId.value)}/storage`, {
             credentials: 'include', query: { workspaceId: diagnoseWorkspace.value, sizeBytes: Math.max(0, Math.round((diagnoseMb.value || 0) * 1e6)) || undefined },
         });
         explanation.value = result.explanation;

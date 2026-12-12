@@ -7,7 +7,7 @@
 
             <!-- Grant Admin Form -->
             <div class="p-6 rounded-[var(--md-sys-shape-corner-medium,12px)] border border-[var(--md-outline-variant)] bg-[var(--md-surface)]">
-                <h2 class="text-lg font-medium mb-1">Grant Admin Access</h2>
+                <h2 class="text-lg font-medium mb-1">Add an administrator</h2>
                 <UAlert
                     v-if="grantsEnforced === false"
                     color="warning"
@@ -73,7 +73,7 @@
             <!-- Current Admins -->
             <div class="p-6 rounded-[var(--md-sys-shape-corner-medium,12px)] border border-[var(--md-outline-variant)] bg-[var(--md-surface)]">
                 <div class="flex items-center justify-between mb-4">
-                    <h2 class="text-lg font-medium">Current Admins</h2>
+                    <h2 class="text-lg font-medium">Current administrators</h2>
                     <UButton
                         @click="() => refreshAdmins()"
                         variant="ghost"
@@ -193,7 +193,7 @@ async function refreshAdmins() {
     pending.value = true;
     error.value = null;
     try {
-        const response = await $fetch<{ admins: Admin[]; grantsEnforced?: boolean }>('/api/admin/admin-users', {
+        const response = await $fetch<{ admins: Admin[]; grantsEnforced?: boolean }, '/api/admin/admin-users'>('/api/admin/admin-users', {
             credentials: 'include',
         });
         admins.value = response.admins ?? [];
@@ -242,7 +242,7 @@ watch(debouncedQuery, (query) => {
 
 async function grantAdmin(userId: string, email?: string) {
     const confirmed = await confirm({
-        title: 'Grant Admin Access',
+        title: 'Add an administrator?',
         message: grantsEnforced.value === false
             ? `Record ${email || userId} as an administrator? This deployment doesn't use grants, so it won't give them access.`
             : `Grant administrator access to ${email || userId}? They'll be able to open Plugins and File settings in this panel. Other admin pages still need the server's admin sign-in.`,
@@ -253,7 +253,7 @@ async function grantAdmin(userId: string, email?: string) {
     
     grantingUserId.value = userId;
     try {
-        await $fetch('/api/admin/admin-users/grant', {
+        await $fetch<void, '/api/admin/admin-users/grant'>('/api/admin/admin-users/grant', {
             method: 'POST',
             credentials: 'include',
             headers: ADMIN_HEADERS,
@@ -291,7 +291,7 @@ async function revokeAdmin(userId: string, email?: string) {
 
     revokingUserId.value = userId;
     try {
-        await $fetch('/api/admin/admin-users/revoke', {
+        await $fetch<void, '/api/admin/admin-users/revoke'>('/api/admin/admin-users/revoke', {
             method: 'POST',
             credentials: 'include',
             headers: ADMIN_HEADERS,

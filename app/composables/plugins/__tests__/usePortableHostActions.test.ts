@@ -8,6 +8,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const getActivationMock = vi.fn();
 const invokeMock = vi.fn();
+const pauseMock = vi.fn();
 const getWorkspaceDbMock = vi.fn();
 const createDocumentInDbMock = vi.fn();
 const getDocumentInDbMock = vi.fn();
@@ -17,6 +18,7 @@ const createMessageInDbMock = vi.fn();
 
 vi.mock('~/composables/plugins/portable-client-runtime', () => ({
     getPortableActivation: (...args: unknown[]) => getActivationMock(...args),
+    getPortableClientPause: (...args: unknown[]) => pauseMock(...args),
     invokePortableUiEvent: (...args: unknown[]) => invokeMock(...args),
 }));
 
@@ -89,6 +91,8 @@ function documentRecord(overrides: Record<string, unknown> = {}) {
 beforeEach(() => {
     getActivationMock.mockReset();
     invokeMock.mockReset();
+    pauseMock.mockReset();
+    pauseMock.mockReturnValue(null);
     getWorkspaceDbMock.mockReset();
     createDocumentInDbMock.mockReset();
     getDocumentInDbMock.mockReset();
@@ -142,6 +146,35 @@ describe('usePortableHostActions', () => {
         const result = await hostActions.execute(prepared.prepared);
         expect(result).toMatchObject({ ok: false, code: 'activation-changed' });
         expect(createDocumentInDbMock).not.toHaveBeenCalled();
+    });
+
+    it.each(['host.document.create', 'host.document.replace', 'host.chat.continue'])('refuses an approved %s once access pauses', async (action) => {
+        getDocumentInDbMock.mockResolvedValue(documentRecord());
+        invokeMock.mockResolvedValue({ ok: true, result: { title: 'Result', content: '# Body' } });
+        const hostActions = usePortableHostActions();
+        const prepared = await hostActions.prepare({ pluginId: 'sample.plugin', action, selectedDocumentId: 'doc_1' });
+        if (!prepared.ok) throw new Error('expected a prepared action');
+
+        // The paused worker stays active for the last download.
+        pauseMock.mockReturnValue('shop-unavailable');
+        expect(await hostActions.execute(prepared.prepared)).toMatchObject({ ok: false, code: 'access-paused' });
+        expect(createDocumentInDbMock).not.toHaveBeenCalled();
+        expect(updateDocumentInDbMock).not.toHaveBeenCalled();
+        expect(createThreadInDbMock).not.toHaveBeenCalled();
+    });
+
+    it('refuses a replacement when access pauses during its final document check', async () => {
+        getDocumentInDbMock.mockResolvedValue(documentRecord());
+        invokeMock.mockResolvedValue({ ok: true, result: { content: 'new text' } });
+        const hostActions = usePortableHostActions();
+        const prepared = await hostActions.prepare({ pluginId: 'sample.plugin', action: 'host.document.replace', selectedDocumentId: 'doc_1' });
+        if (!prepared.ok) throw new Error('expected a prepared action');
+        getDocumentInDbMock.mockImplementation(async () => {
+            pauseMock.mockReturnValue('plan-required');
+            return documentRecord();
+        });
+        expect(await hostActions.execute(prepared.prepared)).toMatchObject({ ok: false, code: 'access-paused' });
+        expect(updateDocumentInDbMock).not.toHaveBeenCalled();
     });
 
     it('keeps the plugin refusal code instead of reporting an empty payload', async () => {

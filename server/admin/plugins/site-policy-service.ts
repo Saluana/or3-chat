@@ -43,7 +43,8 @@ async function displayFromDetail(pluginId: string, entry: unknown): Promise<Appr
     };
 }
 
-export async function signedRelease(pluginId: string, version: string) {
+/** The verified signed document, with what is needed to download exactly that release. */
+export async function resolveSignedRelease(pluginId: string, version: string) {
     const stateStore = new RegistryStateStore();
     const state = await stateStore.read();
     const client = registryClientFor(acquisitionConfig(), state.acceptedAdvisorySequence, stateStore, state.acceptedAdvisoryCheckpoint);
@@ -54,8 +55,10 @@ export async function signedRelease(pluginId: string, version: string) {
         error.retryable = result.failure.retryable;
         throw error;
     }
-    return result.value.document;
+    return { client, resolved: result.value };
 }
+
+export const signedRelease = async (pluginId: string, version: string) => (await resolveSignedRelease(pluginId, version)).resolved.document;
 
 export async function verifiedReleaseForSite(pluginId: string, version: string): Promise<ApprovedSiteRelease> {
     const document = await signedRelease(pluginId, version);
@@ -130,13 +133,11 @@ export async function approvedCatalogPage(store: SitePluginPolicyStore, query: U
     const tag = text(query.get('tag'), 64);
     const page = Math.max(1, Math.min(10_000, Number(query.get('page')) || 1));
     const pageSize = Math.max(1, Math.min(48, Number(query.get('pageSize')) || 24));
-    const visible = (await store.list())
-        .filter((record) => record.catalogVisible)
+    const visible = (await store.listVisibleForCatalog())
         .filter((record) => !category || (normalizePluginLibraryCategory(record.approvedRelease.display.category) ?? 'other') === category)
         .filter((record) => !tag || record.approvedRelease.display.tags.includes(tag))
         .filter((record) => !search || [record.pluginId, record.approvedRelease.display.name, record.approvedRelease.display.summary, record.approvedRelease.display.publisherName, ...record.approvedRelease.display.tags]
-            .some((value) => value.toLocaleLowerCase().includes(search)))
-        .sort((a, b) => b.updatedAt - a.updatedAt || a.pluginId.localeCompare(b.pluginId));
+            .some((value) => value.toLocaleLowerCase().includes(search)));
     return {
         total: visible.length,
         page,

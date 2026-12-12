@@ -143,7 +143,7 @@ async function load(target?: string) {
     listError.value = '';
     registrationMode.value = null;
     try {
-        const result = await $fetch<{ invites: SignupInviteSummary[]; next_cursor: string | null; registrationMode: RegistrationMode }>('/api/admin/signup-invites/list', { query: { limit: 50, cursor: target } });
+        const result = await $fetch<{ invites: SignupInviteSummary[]; next_cursor: string | null; registrationMode: RegistrationMode }, '/api/admin/signup-invites/list'>('/api/admin/signup-invites/list', { query: { limit: 50, cursor: target } });
         registrationMode.value = result.registrationMode;
         invites.value = result.invites;
         nextCursor.value = result.next_cursor;
@@ -161,7 +161,7 @@ async function createInvite() {
     inviteSetupRequired.value = false;
     created.value = null;
     try {
-        const result = await $fetch<{ invite: { id: string; email: string; expires_at: number; token: string; inviteUrl: string } }>('/api/admin/signup-invites/create', {
+        const result = await $fetch<{ invite: { id: string; email: string; expires_at: number; token: string; inviteUrl: string } }, '/api/admin/signup-invites/create'>('/api/admin/signup-invites/create', {
             method: 'POST', headers: ADMIN_HEADERS, body: { email: form.email.trim(), expiresInSeconds: Number(form.hours) * 3600 },
         });
         created.value = {
@@ -193,7 +193,7 @@ async function revoke(invite: SignupInviteSummary) {
     message.value = '';
     inviteSetupRequired.value = false;
     try {
-        await $fetch('/api/admin/signup-invites/revoke', { method: 'POST', headers: ADMIN_HEADERS, body: { id: invite.id } });
+        await $fetch<void, '/api/admin/signup-invites/revoke'>('/api/admin/signup-invites/revoke', { method: 'POST', headers: ADMIN_HEADERS, body: { id: invite.id } });
         if (created.value?.id === invite.id) created.value = null;
         toast.add({ title: 'Invitation revoked', description: invite.email, color: 'success' });
         await load(cursor.value);

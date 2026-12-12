@@ -143,7 +143,8 @@ const pending = ref(false);
 const errorMessage = ref<string | null>(null);
 const expandedLogId = ref<string | null>(null);
 
-const endpoint = computed(() => {
+type LogsEndpoint = `/api/${'admin/' | ''}webhooks/${string}/logs`;
+const endpoint = computed<LogsEndpoint | null>(() => {
     if (!props.webhookId) {
         return null;
     }
@@ -194,7 +195,7 @@ async function refreshLogs() {
     errorMessage.value = null;
 
     try {
-        const response = await $fetch<{ logs: ManagedWebhookLog[] }>(
+        const response = await $fetch<{ logs: ManagedWebhookLog[] }, LogsEndpoint>(
             endpoint.value,
             {
                 credentials: 'include',

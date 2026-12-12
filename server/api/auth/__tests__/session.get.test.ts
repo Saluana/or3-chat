@@ -215,6 +215,8 @@ describe('GET /api/auth/session', () => {
                 entitlements: [],
             },
             appAccessAllowed: false,
+            shopEnabled: false,
+            canManageWorkspacePlugins: false,
         });
         expect(canMock).toHaveBeenCalledWith(
             expect.objectContaining({ authenticated: true }),

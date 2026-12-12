@@ -2,8 +2,16 @@ import type { WorkspaceModelChoices } from '~~/shared/ai/workspace-models';
 import type { TemplatePage } from '~~/shared/workspace-templates/schema';
 import type { TemplateSelections } from './template-inventory';
 
+export interface TemplatePluginOptions {
+    /** Offered to people instead of being turned on. */
+    optional: string[];
+    /** What each plugin adds, in the creator's words. */
+    descriptions: Record<string, string>;
+}
+
 export interface TemplateDraftSettings {
     chosen: TemplateSelections;
+    pluginOptions?: TemplatePluginOptions;
     models?: WorkspaceModelChoices;
     slug: string;
     slugEdited?: boolean;

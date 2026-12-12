@@ -34,6 +34,7 @@ import {
     packageGrantCandidate,
     readPackageManifest,
 } from '../../../admin/plugins/package-operation-support';
+import { isPluginPauseReason } from '~~/shared/plugins/access-policy';
 import { checkPluginAccess } from '../access/require-plugin-access';
 import {
     resolveHostActivation,
@@ -190,10 +191,11 @@ export async function authorizeHostActivation(
         extension: { access: manifest.access ?? null },
     });
     if (!access.decision.allowed) {
-        revokeHostActivation(input.activationId, 'plugin-access-denied');
+        const code = access.decision.reasons.find(isPluginPauseReason) ?? 'plugin-access-denied';
+        revokeHostActivation(input.activationId, code);
         return refusal(
             403,
-            'plugin-access-denied',
+            code,
             `Plugin access denied (${access.decision.reasons.join(', ')})`
         );
     }

@@ -673,7 +673,7 @@
                     "title": "Workspace signup templates",
                     "category": "Workspaces",
                     "order": 1,
-                    "summary": "Publish signup pages, share model selections and workspace configuration, and resume template setup or replace a deleted unfinished workspace."
+                    "summary": "Publish signup pages, share workspace configuration, show plugin terms and recommendations, and resume interrupted template setup."
                 },
                 {
                     "name": "workspace-chat-home.md",
@@ -936,6 +936,15 @@
                     "categoryOrder": 1,
                     "order": 1,
                     "summary": "Connect a marketplace account, browse purchases and coverage, understand reversals, and reconnect after an account restriction."
+                },
+                {
+                    "name": "shop.md",
+                    "path": "/plugins/shop",
+                    "title": "OR3 Shop",
+                    "category": "Using plugins",
+                    "categoryOrder": 1,
+                    "order": 2,
+                    "summary": "Browse shelves, save plugins, set them up in a workspace, add connectors and prompts, and manage the storefront."
                 },
                 {
                     "name": "first-plugin.md",

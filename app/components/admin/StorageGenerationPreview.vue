@@ -18,7 +18,7 @@ async function inspect(cursor?: string) {
     const workspaceId = props.workspaceId;
     busy.value = true; error.value = '';
     try {
-        const result = await $fetch<{ available: true; page: StorageGenerationCandidatePage; cleanupAvailable: boolean } | { available: false; reason: string }>('/api/admin/storage/candidates', { query: { workspaceId, cursor }, retry: 0 });
+        const result = await $fetch<{ available: true; page: StorageGenerationCandidatePage; cleanupAvailable: boolean } | { available: false; reason: string }, '/api/admin/storage/candidates'>('/api/admin/storage/candidates', { query: { workspaceId, cursor }, retry: 0 });
         if (workspaceId !== props.workspaceId) return;
         if (result.available) { page.value = result.page; cleanupAvailable.value = result.cleanupAvailable; pageCursor.value = cursor; progress.value = null; }
         else { page.value = null; cleanupAvailable.value = false; error.value = result.reason; }
@@ -30,7 +30,7 @@ async function cleanup() {
     busy.value = true; cleaning.value = true; error.value = ''; reviewOpen.value = false;
     try {
         const generationIds = page.value?.items.filter(item => item.status === 'eligible' || item.status === 'claimed').map(item => item.generation.generationId) ?? [];
-        const result = await $fetch<StorageReclamationProgress>('/api/admin/storage/cleanup', { method: 'POST', headers: { 'x-or3-admin-intent': 'admin' }, body: { workspaceId, cursor: pageCursor.value, generationIds }, retry: 0 });
+        const result = await $fetch<StorageReclamationProgress, '/api/admin/storage/cleanup'>('/api/admin/storage/cleanup', { method: 'POST', headers: { 'x-or3-admin-intent': 'admin' }, body: { workspaceId, cursor: pageCursor.value, generationIds }, retry: 0 });
         if (workspaceId === props.workspaceId) progress.value = result;
     } catch {
         if (workspaceId === props.workspaceId) error.value = 'Cleanup did not finish. Some files may already have been removed; inspect and retry this page to resume safely.';

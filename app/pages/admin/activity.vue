@@ -1,14 +1,13 @@
 <template>
     <div class="space-y-6">
-        <div>
-            <p class="text-xs font-medium uppercase tracking-wide opacity-60">Operations</p>
+        <header>
             <h1 class="text-2xl font-semibold">Activity</h1>
-            <p class="text-sm opacity-70">Who changed access, limits, pauses or configuration, and why.</p>
-        </div>
+            <p class="mt-1 text-sm opacity-70">Who changed access, limits or settings, and why.</p>
+        </header>
 
         <form class="grid gap-3 sm:grid-cols-2 lg:grid-cols-5" @submit.prevent="reload">
-            <UFormField label="Target ID"><UInput v-model="filters.targetId" :maxlength="200" class="w-full" /></UFormField>
-            <UFormField label="Actor"><UInput v-model="filters.actor" :maxlength="200" class="w-full" /></UFormField>
+            <UFormField label="Account or item ID"><UInput v-model="filters.targetId" :maxlength="200" class="w-full" /></UFormField>
+            <UFormField label="Changed by"><UInput v-model="filters.actor" :maxlength="200" class="w-full" /></UFormField>
             <UFormField label="Action"><UInput v-model="filters.action" :maxlength="80" placeholder="e.g. pause.uploads" class="w-full" /></UFormField>
             <UFormField label="Since"><UInput v-model="filters.since" type="date" class="w-full" /></UFormField>
             <div class="flex items-end"><UButton type="submit" color="neutral" variant="soft" :loading="pending">Apply filters</UButton></div>
@@ -17,7 +16,7 @@
         <UAlert v-for="source in failedSources" :key="source" color="error" :title="`${sourceLabels[source]} history unavailable`" description="Other sources are still shown." />
         <ul class="space-y-1 text-xs opacity-70">
             <li v-for="source in activeSources" :key="source">
-                {{ sourceLabels[source] }}: {{ coverage[source] ? `recorded since ${formatTime(coverage[source]!)}` : 'no records yet' }}{{ truncated[source] ? ' · older records beyond the scan window are not shown' : '' }}
+                {{ sourceLabels[source] }}: {{ coverage[source] ? `recorded since ${formatTime(coverage[source]!)}` : 'no records yet' }}{{ truncated[source] ? ' · older records are not shown' : '' }}
             </li>
         </ul>
 
@@ -27,10 +26,10 @@
                     <tr>
                         <th scope="col" class="p-3 font-medium">Time</th>
                         <th scope="col" class="p-3 font-medium">Action</th>
-                        <th scope="col" class="p-3 font-medium">Target</th>
-                        <th scope="col" class="p-3 font-medium">Actor</th>
+                        <th scope="col" class="p-3 font-medium">What</th>
+                        <th scope="col" class="p-3 font-medium">Who</th>
                         <th scope="col" class="p-3 font-medium">Reason</th>
-                        <th scope="col" class="p-3 font-medium">Outcome</th>
+                        <th scope="col" class="p-3 font-medium">Result</th>
                     </tr>
                 </thead>
                 <tbody>
@@ -48,12 +47,12 @@
                             <div v-if="item.outcome === 'incomplete'" class="mt-1 text-xs opacity-70">Started but no result was recorded. Check the current state before retrying.</div>
                         </td>
                     </tr>
-                    <tr v-if="!items.length && !pending"><td colspan="6" class="p-3 opacity-70">No matching activity.</td></tr>
+                    <tr v-if="!items.length && !pending"><td colspan="6" class="p-3 opacity-70">No activity found.</td></tr>
                 </tbody>
             </table>
         </div>
         <div class="flex justify-end">
-            <UButton color="neutral" variant="soft" :disabled="!hasMore || pending" :loading="pending" @click="loadMore">Load older</UButton>
+            <UButton v-if="hasMore" color="neutral" variant="soft" :disabled="pending" :loading="pending" @click="loadMore">Load older</UButton>
         </div>
     </div>
 </template>
@@ -69,8 +68,8 @@ interface Page { items: Item[]; nextCursor: string | null; coverageStart: number
 
 const billingEnabled = useRuntimeConfig().public.hostedBillingEnabled === true;
 const activeSources: Source[] = billingEnabled ? ['admin', 'billing'] : ['admin'];
-const endpoints: Record<Source, string> = { admin: '/api/admin/activity', billing: '/api/admin/hosted-billing/activity' };
-const sourceLabels: Record<Source, string> = { admin: 'Administration journal', billing: 'Billing decisions' };
+const endpoints = { admin: '/api/admin/activity', billing: '/api/admin/hosted-billing/activity' } as const satisfies Record<Source, string>;
+const sourceLabels: Record<Source, string> = { admin: 'Admin changes', billing: 'Billing changes' };
 const actionLabels: Record<string, string> = {
     ...accountActionLabels,
     'pause.uploads': 'Uploads pause changed', 'pause.jobs': 'Background jobs pause changed',
@@ -89,7 +88,7 @@ const hasMore = computed(() => activeSources.some(source => cursors[source] !== 
 async function fetchSource(source: Source): Promise<Item[]> {
     if (cursors[source] === null) return [];
     try {
-        const page = await $fetch<Page>(endpoints[source], {
+        const page = await $fetch<Page, (typeof endpoints)[Source]>(endpoints[source], {
             credentials: 'include',
             query: {
                 limit: 25, cursor: cursors[source] || undefined, targetId: filters.targetId.trim() || undefined,

@@ -43,6 +43,9 @@ export function createDefaultOr3Config(): ResolvedOr3Config {
             workspaceTabs: {
                 enabled: true,
             },
+            shop: {
+                enabled: false,
+            },
         },
         limits: {
             maxFileSizeBytes: DEFAULT_MAX_FILE_SIZE_BYTES,

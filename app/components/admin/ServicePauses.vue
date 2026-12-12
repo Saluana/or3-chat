@@ -81,7 +81,7 @@ const expiresAt = computed(() => indefinite.value || resuming.value ? null : new
 const valid = computed(() => reason.value.trim().length > 0 && reason.value.trim().length <= 500 && (expiresAt.value === null || expiresAt.value > Date.now()));
 
 async function load() {
-    try { state.value = await $fetch<PauseState>('/api/admin/system/pauses', { credentials: 'include' }); loadError.value = ''; }
+    try { state.value = await $fetch<PauseState, '/api/admin/system/pauses'>('/api/admin/system/pauses', { credentials: 'include' }); loadError.value = ''; }
     catch (error) { loadError.value = getMessage(error) || 'Try again.'; }
 }
 function open(kind: Kind) {
@@ -99,7 +99,7 @@ async function save() {
     saveError.value = '';
     operationId ??= newOperationId();
     try {
-        await $fetch('/api/admin/system/pauses', {
+        await $fetch<void, '/api/admin/system/pauses'>('/api/admin/system/pauses', {
             method: 'POST', credentials: 'include', headers: { 'x-or3-admin-intent': 'admin' },
             body: { operationId, kind: selected.value, active: !resuming.value, expiresAt: expiresAt.value, reason: reason.value.trim(), expectedRevision: state.value.revision },
         });
