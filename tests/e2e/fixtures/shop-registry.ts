@@ -1,3 +1,4 @@
+import { createProHost } from './shop-pro-host';
 import { createHash } from 'node:crypto';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
@@ -129,22 +130,28 @@ async function buildPackage(root: string, plugin: TestPlugin, version: string) {
  * A signed local marketplace. The host under test reaches it over HTTPS and runs
  * its normal signature, advisory, digest and compatibility checks.
  */
-export async function startShopRegistry(input: { root: string; cert: string; key: string }) {
+export async function startShopRegistry(input: { root: string; cert: string; key: string; pro?: boolean }) {
     const signer = await makeKey('shop-e2e');
     const signing = { keyId: signer.key.keyId, privateKeyBase64: signer.privateKeyBase64 };
-    const releases = await Promise.all(SHOP_PLUGINS.map(async (plugin) => {
+    async function publish(plugin: TestPlugin, publisherNamespace = 'acme', publishedAt = new Date(Date.now() - 60_000).toISOString()) {
         const version = plugin.version ?? '1.0.0';
         const built = await buildPackage(join(input.root, `${plugin.id}-${version}`), plugin, version);
         const document: ReleaseMetadataDocument = {
-            schemaVersion: 1, releaseId: `rel_${plugin.id}_${version}`, pluginId: plugin.id, publisherNamespace: 'acme', version,
+            schemaVersion: 1, releaseId: `rel_${plugin.id}_${version}`, pluginId: plugin.id, publisherNamespace, version,
             archiveSha256: digest(built.bytes), packageTreeSha256: built.tree.digest, manifestSha256: built.tree.manifestDigest,
             authority: built.authority, authoritySha256: await computeAuthorityHash(built.authority) as Sha256, sourceSha256: `sha256-${'e'.repeat(64)}`, profile: built.profile,
             engines: { or3: '>=0.3.0', pluginApi: '>=2.0.0' }, features: [], requestedGrants: built.grants,
             ...(plugin.files ? { worksOffline: true } : {}),
-            reviewId: 'rev_1', license: plugin.license, publishedAt: new Date(Date.now() - 60_000).toISOString(),
+            reviewId: 'rev_1', license: plugin.license, publishedAt,
         };
         return { plugin, version, bytes: built.bytes, document: await signReleaseMetadataForTest({ document, ...signing }) };
-    }));
+    }
+    // Private versions have no public card, metadata route or anonymous download.
+    const releases = await Promise.all((input.pro ? [] : SHOP_PLUGINS).map(plugin => publish(plugin)));
+    const pro = input.pro ? await createProHost((version, publishedAt) => publish({
+        id: 'or3.field-notes', name: 'Field Notes', version, summary: 'Record a field observation.',
+        category: 'writing', icon: 'lucide:notebook-pen', license: 'MIT', licenseText: permissive,
+    }, 'or3', publishedAt)) : null;
     const snapshot: RegistryAdvisorySnapshot = {
         schemaVersion: 2, revision: 1, sequence: 1, advisories: [],
         keyStatuses: [{ keyId: signer.key.keyId, status: 'active', effectiveAt: new Date(Date.now() - 60_000).toISOString() }],
@@ -171,6 +178,8 @@ export async function startShopRegistry(input: { root: string; cert: string; key
                 online = (await request.text()) === 'true';
                 return Response.json({ online });
             }
+            const answer = await pro?.handle(request, online);
+            if (answer) return answer;
             if (!online) return new Response('offline', { status: 503 });
             if (path === '/api/v1/catalog/trust/checkpoint') {
                 const checkpoint = await signRegistryAdvisoryCheckpointForTest({

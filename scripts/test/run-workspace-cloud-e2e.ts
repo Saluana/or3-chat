@@ -1,5 +1,5 @@
 #!/usr/bin/env bun
-import { mkdtemp, readdir, readFile, writeFile, symlink, mkdir, rm, cp, lstat, chmod } from 'node:fs/promises';
+import { realpath, mkdtemp, readdir, readFile, writeFile, symlink, mkdir, rm, cp, lstat, chmod } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { parseEnv } from 'node:util';
@@ -11,10 +11,13 @@ import { prepareS3TestBucket } from './s3-test-bucket';
 const sourceRoot = process.cwd();
 const development = process.argv.includes('--development-providers');
 const journeys = process.argv.includes('--journeys');
-const shop = process.argv.includes('--shop');
+const pro = process.argv.includes('--pro');
+if (pro && ['--watch', '--build', '--admin', '--stripe-env', '--managed'].some(flag => process.argv.includes(flag)))
+    throw new Error('--pro requires the disposable compiled Shop test profile.');
+const shop = pro || process.argv.includes('--shop');
 const shopAdmin = shop && process.argv.includes('--admin');
 // Build once and test the small Node server. Uses far less memory than the development server.
-const compiled = process.argv.includes('--compiled');
+const compiled = pro || process.argv.includes('--compiled');
 const billing = shop || process.argv.includes('--billing');
 const chatHome = process.argv.includes('--chat-home');
 
@@ -158,7 +161,7 @@ export function applyTemplate(...args: Parameters<typeof apply>) {
         // Aliases resolve through the tsconfig override in the package script.
         const { startShopRegistry } = await import('../../tests/e2e/fixtures/shop-registry');
         registry = await startShopRegistry({
-            root: join(root, 'registry'),
+            root: join(root, 'registry'), pro,
             cert: await readFile(join(root, 'dev.crt'), 'utf8'),
             key: await readFile(join(root, 'dev.key'), 'utf8'),
         });
@@ -166,6 +169,27 @@ export function applyTemplate(...args: Parameters<typeof apply>) {
     if (shopAdmin) {
         const { startCloudConnectorFixture } = await import('../../tests/e2e/fixtures/connectors-cloud');
         connectorService = startCloudConnectorFixture(crypto.randomUUID(), async () => null);
+    }
+    if (compiled && connectorService && !watch && !process.argv.includes('--build')) {
+        // Keep the original compiled guard as an independent negative control. Only
+        // the disposable copy can reach this run's one randomly allocated origin.
+        const origin = connectorService.url.origin;
+        const directory = join(root, 'server/connectors');
+        const path = join(directory, 'destination.ts');
+        const guard = "import.meta.dev && process.env.TEST === 'true'";
+        const source = await readFile(path, 'utf8');
+        if (!/^http:\/\/127\.0\.0\.1:\d+$/.test(origin) || source.split(guard).length !== 2 ||
+            await realpath(path) !== join(await realpath(root), 'server/connectors/destination.ts'))
+            throw new Error('Unexpected disposable connector fixture or guard.');
+        await writeFile(join(directory, 'destination-production.ts'), source, { flag: 'wx' });
+        const adapter = source.replace(guard, `process.env.TEST === 'true' &&
+            process.env.OR3_WORKSPACE_CLOUD_E2E_DIR === ${JSON.stringify(root)} &&
+            process.cwd() === ${JSON.stringify(await realpath(root))} &&
+            url.origin === ${JSON.stringify(origin)}`);
+        await writeFile(path, `import { connectorUrl as productionUrl } from './destination-production';
+import { throws } from 'node:assert/strict';
+throws(() => productionUrl(${JSON.stringify(origin)}), /Invalid connector destination/);
+${adapter}`);
     }
     if (storageProvider === 's3') bucket = await prepareS3TestBucket(`http://127.0.0.1:${port}`);
     await writeFile(join(root, 'profile.json'), JSON.stringify({ root, origin: `http://127.0.0.1:${port}`, syncProvider: convex ? 'convex' : 'sqlite', storageProvider, providers }));
@@ -191,7 +215,7 @@ export function applyTemplate(...args: Parameters<typeof apply>) {
             if (await stage.exited !== 0) throw new Error('The workspace calendar package could not be assembled.');
         }
     }
-    const testSelection = shop ? [
+    const testSelection = pro ? ['tests/e2e/shop-pro.spec.ts'] : shop ? [
         `tests/e2e/${shopAdmin ? 'shop-admin' : 'shop'}.spec.ts`, '--grep-invert',
         grep ? 'Shop without hosted billing' : '@shop-catalog|@shop-ui|@shop-display|Shop closed|Shop without hosted billing',
     ] : billing ? ['tests/e2e/hosted-billing.spec.ts']
@@ -200,11 +224,12 @@ export function applyTemplate(...args: Parameters<typeof apply>) {
         : ['tests/e2e/or3-cloud-auth.spec.ts', '--grep', 'workspace cloud profile'];
     const command = process.argv.includes('--build') ? ['bun', 'run', 'build']
         : watch ? ['bun', 'run', 'dev', '--host', '127.0.0.1', '--port', String(port)]
-        : ['bunx', 'playwright', 'test', ...testSelection, ...(grep ? ['--grep', grep] : []), '--workers=1', '--reporter=line', '--trace=on', '--output', join(root, 'test-results')];
+        : ['bunx', 'playwright', 'test', ...testSelection, ...(grep ? ['--grep', grep] : []), '--workers=1', ...(pro || shopAdmin ? ['--retries=0'] : []), '--reporter=line', '--trace=on', '--output', join(root, 'test-results')];
     if (watch) {
         console.log(`Disposable cloud Chrome profile: http://127.0.0.1:${port}/`);
         if (calendarCandidate) console.log(`Workspace calendar candidate: ${calendarCandidate}`);
     }
+    const linkSecret = secret();
     const run = (command: string[], hostedBilling = billing, extra: Record<string, string> = {}) => Bun.spawn(command, {
         cwd: root, stdout: 'inherit', stderr: 'inherit', env: {
             ...process.env,
@@ -256,6 +281,10 @@ export function applyTemplate(...args: Parameters<typeof apply>) {
                 OR3_BILLING_BASE_URL: `http://127.0.0.1:${port}`,
                 OR3_BILLING_SQLITE_PATH: join(root, 'billing.sqlite'),
             } : {}),
+            ...(pro ? {
+                OR3_PRO_E2E: 'true', OR3_EXTENSIONS_ROOT: join(root, 'extensions'),
+                OR3_LIBRARY_LINK_SECRET: linkSecret, NUXT_ADMIN_LIBRARY_LINK_SECRET: linkSecret,
+            } : {}),
             ...(registry ? {
                 OR3_SHOP_ENABLED: 'true',
                 OR3_PLUGIN_MODULE_LOADER_V2_ENABLED: 'true', OR3_PLUGIN_RUNTIME_V2_ENABLED: 'true', OR3_PLUGIN_ISOLATION_ENABLED: 'true',
@@ -303,7 +332,7 @@ export function applyTemplate(...args: Parameters<typeof apply>) {
         }
     }
     const profile = `cloud-${convex ? 'convex' : 'sqlite'}-${storageProvider}-${development ? 'development' : 'installed'}`;
-    const output = join(sourceRoot, shop ? (shopAdmin ? 'output/shop-admin' : 'output/shop')
+    const output = join(sourceRoot, pro ? 'output/shop-pro' : shop ? (shopAdmin ? 'output/shop-admin' : 'output/shop')
         : billing ? 'output/hosted-billing'
         : chatHome ? `output/workspace-chat-home/${profile}`
         : `output/workspace-assistant-files/review-fixes/${profile}`);
