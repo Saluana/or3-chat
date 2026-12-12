@@ -1,5 +1,7 @@
 import { createHash, generateKeyPairSync, randomBytes, sign } from 'node:crypto';
 import { encodeReleaseMetadata, type ReleaseMetadataDocument } from '../../../shared/plugins/acquisition/release-metadata';
+import type { ProGuidanceItem } from '../../../shared/pro/guidance';
+import { exactVersion, type ProCompatibilityItem } from '../../../shared/pro/compatibility';
 
 type Release = { document: ReleaseMetadataDocument; bytes: Uint8Array };
 const hex = (size: number) => randomBytes(size).toString('hex');
@@ -10,8 +12,10 @@ const error = (status: number, code: string) => Response.json({ error: { code } 
 export async function createProHost(publish: (version: string, publishedAt: string) => Promise<Release>) {
     const now = Date.now();
     const date = (minutes: number) => new Date(now + minutes * 60_000).toISOString();
-    const includedBefore = date(-10);
-    const releases = await Promise.all([publish('2.0.0', date(-5)), publish('1.1.0', date(-15)), publish('1.0.0', date(-20))]);
+    // Eligibility ended three years ago. Pairings and newly issued receipts use real time.
+    const year = 365 * 1440;
+    const includedBefore = date(-3 * year);
+    const releases = await Promise.all([publish('2.0.0', date(-5)), publish('1.1.0', date(-3 * year - 1440)), publish('1.0.0', date(-4 * year))]);
     const included = releases.filter(r => r.document.publishedAt < includedBefore);
     const siteId = 'site_' + hex(16);
     const { publicKey, privateKey } = generateKeyPairSync('ed25519');
@@ -52,7 +56,7 @@ export async function createProHost(publish: (version: string, publishedAt: stri
         }
         // Count attempted requests even during outages. Keep identifiers and queries out of diagnostics.
         const route = pathname.split('/').map(segment =>
-            /^(api|v1|catalog|trust|checkpoint|receipt-keys|releases|metadata|artifacts|pro|pairings|poll|host|status|disconnect|acquisitions|artifact)$/.test(segment)
+            /^(api|v1|catalog|trust|checkpoint|receipt-keys|releases|metadata|artifacts|pro|pairings|poll|host|status|guidance|compatibility|disconnect|acquisitions|artifact)$/.test(segment)
                 ? segment : ':id').slice(1).join('/');
         routes[route] = (routes[route] ?? 0) + 1;
         counts.requests++;
@@ -88,6 +92,42 @@ export async function createProHost(publish: (version: string, publishedAt: stri
         if (path === 'host/disconnect' && post) {
             token = undefined;
             return Response.json({ disconnected: true });
+        }
+        if (!post && (path === 'host/guidance' || path === 'host/compatibility')) {
+            const guidance = path === 'host/guidance';
+            const chatVersion = searchParams.get('chatVersion') ?? '';
+            const size = searchParams.get('limit') ?? '20';
+            if ((!guidance && !exactVersion(chatVersion)) || !/^(?:[1-9]|[1-4]\d|50)$/.test(size) ||
+                [...searchParams.keys()].some(k => (k !== 'limit' && (guidance || k !== 'chatVersion')) ||
+                    searchParams.getAll(k).length !== 1)) return error(400, 'pro-invalid-input');
+            // The Chat client requests 20 or 50. Don't silently truncate a smaller page.
+            if (Number(size) < releases.length) return error(400, 'pro-invalid-input');
+            if (guidance) {
+                const items = releases.map(({ document: { releaseId, pluginId, version, publishedAt } }): ProGuidanceItem => ({
+                    releaseId, pluginId, version, publishedAt, firstPublishedAt: releases.at(-1)!.document.publishedAt,
+                    acquisitionId: saved.get(releaseId)?.payload.acquisitionId ?? null,
+                    state: publishedAt < includedBefore ? 'included' : 'outside-window',
+                    blockReason: null, access: { free: false, individual: true, plusIncluded: false },
+                }));
+                return Response.json({ status, items, nextCursor: null });
+            }
+            const items = releases.map(({ document }): ProCompatibilityItem => {
+                const { signature: _, ...unsigned } = document;
+                const { releaseId, pluginId, version } = document;
+                const envelopeDigest = createHash('sha256').update(encodeReleaseMetadata(unsigned)).digest('hex');
+                const failed = chatVersion === '0.4.0' && version === '1.0.0';
+                return {
+                    releaseId, pluginId, version, envelopeDigest, safety: 'ok', details: null,
+                    outcome: failed ? 'failed' : 'untested', testedAt: failed ? date(-1) : null,
+                    configuration: failed ? 'SQLite and local file storage' : null,
+                    evidenceSha256: failed ? createHash('sha256').update(chatVersion + envelopeDigest + 'failed').digest('hex') : null,
+                    requiredChanges: failed ? ['Review a compatible Field Notes release before upgrading.'] : [],
+                    permissionsAdded: [], permissionsRemoved: [],
+                    backup: 'Snapshot the extensions volume and workspace database together.',
+                    rollback: 'Restore the previous Chat build and matching snapshot.',
+                };
+            });
+            return Response.json({ status, chatVersion, items, nextCursor: null });
         }
         if (!post && (path === 'host/releases' || path === 'host/acquisitions')) {
             const history = path === 'host/acquisitions';

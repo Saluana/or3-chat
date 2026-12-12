@@ -12,7 +12,7 @@ const sourceRoot = process.cwd();
 const development = process.argv.includes('--development-providers');
 const journeys = process.argv.includes('--journeys');
 const pro = process.argv.includes('--pro');
-if (pro && ['--watch', '--build', '--admin', '--stripe-env', '--managed'].some(flag => process.argv.includes(flag)))
+if (pro && ['--watch', '--build', '--admin', '--stripe-env', '--managed', '--s3', '--convex-local', '--convex-storage'].some(flag => process.argv.includes(flag)))
     throw new Error('--pro requires the disposable compiled Shop test profile.');
 const shop = pro || process.argv.includes('--shop');
 const shopAdmin = shop && process.argv.includes('--admin');
@@ -282,7 +282,7 @@ ${adapter}`);
                 OR3_BILLING_SQLITE_PATH: join(root, 'billing.sqlite'),
             } : {}),
             ...(pro ? {
-                OR3_PRO_E2E: 'true', OR3_EXTENSIONS_ROOT: join(root, 'extensions'),
+                OR3_PRO_E2E: 'true', OR3_PRO_REBUILD: 'false', OR3_EXTENSIONS_ROOT: join(root, 'extensions'),
                 OR3_LIBRARY_LINK_SECRET: linkSecret, NUXT_ADMIN_LIBRARY_LINK_SECRET: linkSecret,
             } : {}),
             ...(registry ? {
@@ -310,6 +310,38 @@ ${adapter}`);
     process.exitCode = await run(command).exited;
     server?.kill();
     await server?.exited;
+    if (pro && registry && process.exitCode === 0) {
+        const { restoreProSnapshot } = await import('./shop-pro-rebuild');
+        const restored = await restoreProSnapshot(root, registry.origin, registry.releaseKeys);
+        const next = serveProbe(0);
+        const replacementPort = next.port!;
+        await next.stop(true);
+        if (replacementPort === port) throw new Error('Rebuild requires a distinct loopback port.');
+        const url = 'http://127.0.0.1:' + replacementPort;
+        const environment = {
+            OR3_PRO_REBUILD: 'true', PW_PORT: String(replacementPort),
+            OR3_ADMIN_DATA_DIR: join(restored, 'admin'), OR3_EXTENSIONS_ROOT: join(restored, 'extensions'),
+            OR3_STORAGE_FS_ROOT: join(restored, 'storage'), OR3_SQLITE_DB_PATH: join(restored, 'sync.sqlite'),
+            OR3_BASIC_AUTH_DB_PATH: join(restored, 'auth.sqlite'), OR3_BILLING_SQLITE_PATH: join(restored, 'billing.sqlite'),
+            OR3_BILLING_BASE_URL: url,
+        };
+        const replacement = run(['node', '--max-old-space-size=768', '.output/server/index.mjs'], true, {
+            ...environment, NODE_ENV: 'production', HOST: '127.0.0.1', PORT: String(replacementPort),
+            OR3_ADMIN_JWT_SECRET: secret(),
+        });
+        try {
+            for (let attempt = 0; attempt < 60; attempt++) {
+                if ((await fetch(url + '/api/health', { redirect: 'error' }).catch(() => null))?.ok) break;
+                if (attempt === 59) throw new Error('Restored Pro server failed its health check.');
+                await Bun.sleep(1_000);
+            }
+            process.exitCode = await run(command.map(arg => arg === join(root, 'test-results')
+                ? join(root, 'test-results-rebuild') : arg), true, environment).exited;
+        } finally {
+            replacement.kill();
+            await replacement.exited;
+        }
+    }
     if (shop && process.exitCode === 0 && process.argv.includes('--managed')) {
         const drill = Bun.spawn(['bun', 'scripts/test/run-shop-managed-record-drill.ts', root], {
             cwd: sourceRoot, stdout: 'inherit', stderr: 'inherit',
@@ -337,7 +369,7 @@ ${adapter}`);
         : chatHome ? `output/workspace-chat-home/${profile}`
         : `output/workspace-assistant-files/review-fixes/${profile}`);
     await mkdir(output, { recursive: true });
-    for (const results of ['test-results', 'test-results-catalog', 'test-results-ui', 'test-results-display', 'test-results-closed', 'test-results-free-only']) {
+    for (const results of ['test-results', 'test-results-rebuild', 'test-results-catalog', 'test-results-ui', 'test-results-display', 'test-results-closed', 'test-results-free-only']) {
         try { await cp(join(root, results), join(output, results), { recursive: true }); }
         catch (error) { if ((error as { code?: string }).code !== 'ENOENT') throw error; }
     }

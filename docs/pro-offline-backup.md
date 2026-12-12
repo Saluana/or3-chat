@@ -34,3 +34,13 @@ Restore the matching site snapshot to an isolated host with Chat stopped. Restor
 Start the matching Chat version in isolation. Check the approved version, Shop listing, workspace permissions and a known data record and attachment. Offline verification establishes historical identity only. It cannot learn about newer revocations, check current compatibility or authorize an install. If the newer host is incompatible or untested, stay on the tested Chat version with its matching data snapshot or review a compatible release. Never overwrite newer data or edit package pointers to force a restore.
 
 Without a complete site snapshot, reconnect to the existing site and use **Previously saved** for normal review, approval and installation subject to current safety checks. The package export alone cannot restore site data or grant access.
+
+## Disposable compiled rehearsal
+
+From the Chat checkout with Node 24.22.1 first on PATH, run `bun run test:e2e:pro`. The runner uses a loopback HTTPS registry, Basic Auth, SQLite and local files. Allow the runner to finish both Playwright invocations. Each uses one worker.
+
+- The owner pairs after three simulated years without coverage. Keyboard checks cover pairing, the renewal link, excluded publications, included and saved versions, approval and a failed upgrade report for Chat 0.4.0. The fixture signs the packages locally. Its compatibility data is synthetic.
+- During a registry outage, two members each open 50 distinct tool tabs, save text and check that the input survives rendering. The test compares request counters before and after and checks member access restrictions.
+- After stopping Chat, the runner moves the original volumes aside. It verifies the two exports against independent receipt keys and the copied evidence, rejects a cross-paired ZIP and checks the rolled-back installation. A separate process on another port uses the same compiled build and restored volumes. A fresh login must recover the workspace ID and open the listed tool without another Get or Marketplace request.
+
+Inspect `output/shop-pro/test-results` for the 360 and 1440 pixel PNGs, `registry-counts.json` and `verified-backups.json`. The second run writes to `output/shop-pro/test-results-rebuild`. Keep traces private. The fixture saves text in memory, so the persistent record checked here is the workspace and its installed tool access. Rehearse document and attachment recovery separately with a representative site snapshot.
