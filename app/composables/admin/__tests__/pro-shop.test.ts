@@ -154,6 +154,38 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals());
 
 describe('Site Pro in Shop', () => {
+    it.each([
+        ['ended', '2099-02-01T00:00:00Z', 'are scheduled'],
+        ['ended', '2000-02-01T00:00:00Z', 'ended'],
+        ['current', '2099-02-01T00:00:00Z', 'end on'],
+    ])('shows %s service with cutoff %s as %s', async (support, cutoff, wording) => {
+        mocks.request.mockResolvedValueOnce({
+            state: 'linked', link, revision: 'fresh', marketplaceUrl: 'https://example.org/pro',
+            purchase: { state: 'owned', support, includedBefore: cutoff },
+        });
+        const panel = mount(ProConnection, {
+            global: {
+                stubs: { ...stubs, UFormField: true, ProVersions: true, ULink: { template: '<a><slot/></a>' } },
+                directives: { theme: () => {} },
+            },
+        });
+        await flushPromises();
+        const copy = panel.text().replace(/\s+/g, ' ');
+        expect(copy).toContain('Updates and priority support ' + wording);
+        if (wording === 'are scheduled') {
+            expect(copy).toContain('2099-02-01 00:00:00 UTC');
+            expect(copy).toContain('already paid');
+            expect(copy).toContain('Orders and receipts');
+            expect(copy).toContain('Previously saved');
+            expect(panel.get('a').attributes('to')).toBe('https://example.org/pro?site=site_1');
+            expect(copy).not.toMatch(/Review renewal|US\$49|published before then|support ended/);
+        } else {
+            expect(copy).toContain('Review renewal');
+            expect(copy).not.toContain('already paid');
+        }
+        panel.unmount();
+    });
+
     it.each(['review', 'unavailable', 'unowned'] as const)(
         'recovers safe receipts on a fresh %s connection without claiming or promising coverage',
         async (state) => {
@@ -390,6 +422,8 @@ describe('Site Pro in Shop', () => {
         await flushPromises();
         expect(panel.text()).toContain('Plus access or an individual purchase');
         expect(panel.text()).toContain('This update falls outside');
+        expect(panel.text()).toContain('Check Orders and receipts');
+        expect(panel.text()).not.toContain('a renewal would cover');
         expect(mocks.request).toHaveBeenLastCalledWith(
             '/api/admin/pro/guidance',
             expect.objectContaining({ query: { limit: 50, cursor: 'next' } })

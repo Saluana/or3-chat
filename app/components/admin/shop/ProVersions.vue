@@ -135,7 +135,7 @@
                         renewal needed.
                     </p>
                     <p v-else>
-                        Check which versions a renewal would cover for this site.<template
+                        Check Orders and receipts in Marketplace for this site’s coverage dates.<template
                             v-if="item.access?.individual || item.access?.plusIncluded"
                         >
                             For personal use, check your

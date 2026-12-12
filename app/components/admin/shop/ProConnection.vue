@@ -82,19 +82,18 @@
                             >
                                 Updates and priority support
                                 {{
-                                    view.purchase.support === 'ended'
-                                        ? 'ended'
-                                        : endingSoon
-                                          ? 'end soon on'
-                                          : 'end on'
+                                    scheduled
+                                        ? 'are scheduled. The final paid period ends on'
+                                        : view.purchase.support === 'ended'
+                                          ? 'ended'
+                                          : endingSoon
+                                            ? 'end soon on'
+                                            : 'end on'
                                 }}
                                 <time
                                     :datetime="view.purchase.includedBefore"
                                     :title="exact(view.purchase.includedBefore)"
-                                    >{{ date(view.purchase.includedBefore)
-                                    }}<span class="sr-only">
-                                        ({{ exact(view.purchase.includedBefore) }})</span
-                                    ></time
+                                    >{{ exact(view.purchase.includedBefore) }}</time
                                 >
                             </p>
                             <ULink
@@ -103,12 +102,17 @@
                                 external
                                 target="_blank"
                                 rel="noopener noreferrer"
-                                >Review renewal ↗<span class="sr-only">
+                                >{{ scheduled ? 'View service dates' : 'Review renewal' }} ↗<span class="sr-only">
                                     for {{ view.link.label }} in a new tab</span
                                 ></ULink
                             >
                         </div>
-                        <p class="text-[var(--md-on-surface-variant)]">
+                        <p v-if="scheduled" class="text-[var(--md-on-surface-variant)]">
+                            Your next period is already paid for. Check Orders and receipts in Marketplace
+                            for exact service dates. Until then, Included versions shows releases covered
+                            by earlier valid purchases. Use Previously saved to review saved versions.
+                        </p>
+                        <p v-else class="text-[var(--md-on-surface-variant)]">
                             You keep eligible versions published before then, even if never installed,
                             and can renew for another 12 months for US$49 if you choose.
                         </p>
@@ -118,7 +122,7 @@
                             Coverage, backups and recovery
                         </summary>
                         <div class="space-y-2 pb-2 text-[var(--md-on-surface-variant)]">
-                            <p>
+                            <p v-if="!scheduled">
                                 The exact cutoff is {{ exact(view.purchase.includedBefore) }}. Pro covers
                                 versions published at or after that time only with renewed coverage or an
                                 eligible critical fix. Renewal adds 12 months with no automatic charges.
@@ -337,6 +341,15 @@ const siteUrl = computed(() => {
     return current?.link
         ? current.marketplaceUrl + '?site=' + encodeURIComponent(current.link.siteId)
         : current?.marketplaceUrl;
+});
+// Chat receives no service ranges. Use the clock only for display, never for access.
+const scheduled = computed(() => {
+    const purchase = view.value?.purchase;
+    return (
+        purchase?.state === 'owned' &&
+        purchase.support === 'ended' &&
+        Date.parse(purchase.includedBefore) > Date.now()
+    );
 });
 const endingSoon = computed(() => {
     const purchase = view.value?.purchase;
