@@ -6,6 +6,7 @@ import { createHash } from 'node:crypto';
 import { dirname, extname, relative, resolve } from 'node:path';
 import { assertPackageRoot, isWithinPath, materializePackTree, readJsonObject } from './shared';
 import { packV2Package, type PackCommandResult } from './pack';
+import { sourceInputs, assertBundledInput, bundleInputGuard } from './source-inputs';
 import { moduleSpecifiers } from '../conformance-engine';
 
 export interface BuildCommandResult {
@@ -56,7 +57,7 @@ function bundledBareImports(source: string): readonly string[] {
     );
 }
 
-async function trustedVueSfcPlugin(sourceRoot: string) {
+async function trustedVueSfcPlugin(sourceRoot: string, inputs?: ReadonlySet<string> | null) {
     const { parse, compileScript, compileTemplate, compileStyle, rewriteDefault } = await import('vue/compiler-sfc');
     const canonicalRoot = realpathSync(sourceRoot);
     const manifest = readJsonObject(resolve(sourceRoot, 'or3.manifest.json'));
@@ -114,6 +115,7 @@ async function trustedVueSfcPlugin(sourceRoot: string) {
                         if (!isWithinPath(canonicalRoot, realpathSync(stylePath))) {
                             throw new Error(`Vue style escapes package root: ${style.src}`);
                         }
+                        if (style.src) assertBundledInput(canonicalRoot, realpathSync(stylePath), inputs);
                         const styleSource = style.src ? readFileSync(stylePath, 'utf8') : style.content;
                         const compiled = compileStyle({
                             source: styleSource,
@@ -172,7 +174,7 @@ __or3_component.setup = function (props, context) {
 export async function bundleClientEntry(
     sourceRoot: string,
     buildRoot: string,
-    options: { readonly bundler?: ClientEntryBundler } = {}
+    options: { readonly bundler?: ClientEntryBundler; readonly inputs?: ReadonlySet<string> | null } = {}
 ): Promise<void> {
     const manifest = readJsonObject(resolve(sourceRoot, 'or3.manifest.json'));
     const runtime = manifest.runtime;
@@ -189,6 +191,7 @@ export async function bundleClientEntry(
 
     // A self-contained entry needs no bundling, so packaging a hand-written
     // single-file plugin keeps working without a bundler.
+    assertBundledInput(sourceRoot, resolve(sourceRoot, entry), options.inputs);
     const source = readFileSync(resolve(sourceRoot, entry), 'utf8');
     if (!trustedHost && unresolvedBareImports(source).length === 0) return;
 
@@ -213,13 +216,13 @@ export async function bundleClientEntry(
         minify: true,
         sourcemap: 'none',
         external: trustedHost ? ['vue'] : [],
-        ...(trustedHost ? { plugins: [{
+        plugins: [...bundleInputGuard(sourceRoot, options.inputs), ...(trustedHost ? [{
             name: 'or3-host-sdk-singleton',
             setup(build: { onResolve(options: {filter:RegExp}, callback: (args:{path:string}) => {path:string;external:boolean}):void }) {
                 // Keep the root host facade shared; bundle card helpers with the host Vue external.
                 build.onResolve({filter:/^@or3\/plugin-sdk$/}, args => ({path:args.path,external:true}));
             },
-        }, await trustedVueSfcPlugin(sourceRoot)] } : {}),
+        }, await trustedVueSfcPlugin(sourceRoot, options.inputs)] : [])],
     }).catch((error: unknown) => {
         throw new Error(`Bundling ${entry} failed:\n${formatBundleDiagnostics(error)}`);
     });
@@ -256,7 +259,7 @@ export async function bundleClientEntry(
 export async function bundleServerRoutes(
     sourceRoot: string,
     buildRoot: string,
-    options: { readonly bundler?: ClientEntryBundler } = {}
+    options: { readonly bundler?: ClientEntryBundler; readonly inputs?: ReadonlySet<string> | null } = {}
 ): Promise<void> {
     const manifest = readJsonObject(resolve(sourceRoot, 'or3.manifest.json'));
     const runtime = manifest.runtime as { server?: { routes?: Array<{ handler?: unknown }> } } | undefined;
@@ -273,6 +276,7 @@ export async function bundleServerRoutes(
         if (!isWithinPath(canonicalRoot, sourcePath)) {
             throw new Error(`Server handler escapes package root: ${entry}`);
         }
+        assertBundledInput(canonicalRoot, sourcePath, options.inputs);
         if (moduleSpecifiers(readFileSync(sourcePath, 'utf8')).length === 0) continue;
         const bundler = options.bundler ?? (globalThis as { Bun?: ClientEntryBundler }).Bun;
         if (!bundler) {
@@ -285,6 +289,7 @@ export async function bundleServerRoutes(
             minify: true,
             sourcemap: 'none',
             external: [],
+            plugins: bundleInputGuard(sourceRoot, options.inputs),
         }).catch((error: unknown) => {
             throw new Error(`Bundling server handler ${entry} failed:\n${formatBundleDiagnostics(error)}`);
         });
@@ -319,6 +324,7 @@ export async function buildV2Package(
     packageRoot: string,
     options: {
         readonly buildDirectory?: string;
+        readonly inputs?: ReadonlySet<string> | null;
         readonly packDirectory?: string;
         /** Test seam; production uses Bun's bundler. */
         readonly bundler?: ClientEntryBundler;
@@ -326,15 +332,14 @@ export async function buildV2Package(
 ): Promise<BuildCommandResult> {
     const sourceRoot = assertPackageRoot(packageRoot);
     const buildRoot = resolve(options.buildDirectory ?? resolve(sourceRoot, 'dist'));
-    const files = materializePackTree(sourceRoot, buildRoot);
-    await bundleClientEntry(sourceRoot, buildRoot, {
-        ...(options.bundler ? { bundler: options.bundler } : {}),
-    });
-    await bundleToolCardEntries(sourceRoot, buildRoot, options);
-    await bundleServerRoutes(sourceRoot, buildRoot, {
-        ...(options.bundler ? { bundler: options.bundler } : {}),
-    });
+    const inputs = options.inputs === undefined ? sourceInputs(sourceRoot) : options.inputs;
+    const files = materializePackTree(sourceRoot, buildRoot, { inputs });
+    const bundleOptions = { inputs, bundler: options.bundler };
+    await bundleClientEntry(sourceRoot, buildRoot, bundleOptions);
+    await bundleToolCardEntries(sourceRoot, buildRoot, bundleOptions);
+    await bundleServerRoutes(sourceRoot, buildRoot, bundleOptions);
     const pack = await packV2Package(buildRoot, {
+        generatedOutput: true,
         outputDirectory: options.packDirectory ?? resolve(sourceRoot, '.or3-pack'),
     });
     return {
@@ -349,7 +354,7 @@ export async function buildV2Package(
 export async function bundleToolCardEntries(
     sourceRoot: string,
     buildRoot: string,
-    options: { readonly bundler?: ClientEntryBundler } = {}
+    options: { readonly bundler?: ClientEntryBundler; readonly inputs?: ReadonlySet<string> | null } = {}
 ): Promise<void> {
     const manifest = readJsonObject(resolve(sourceRoot, 'or3.manifest.json'));
     const cards = manifest.toolCards;
@@ -382,7 +387,8 @@ export async function bundleToolCardEntries(
             sourcemap: 'none',
             external: [],
             plugins: [
-                await trustedVueSfcPlugin(sourceRoot),
+                ...bundleInputGuard(sourceRoot, options.inputs),
+                await trustedVueSfcPlugin(sourceRoot, options.inputs),
                 {
                     name: 'card-small-assets',
                     setup(build: {onLoad(options:{filter:RegExp}, callback:(asset:{path:string})=>Promise<undefined>):void}) {

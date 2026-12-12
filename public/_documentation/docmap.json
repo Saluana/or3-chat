@@ -965,13 +965,22 @@
                     "summary": "Build package-owned isolated panes, style responsive elements and render host keypads, handle worker events, capture and play audio, use workspace storage, and add opt-in chat tools."
                 },
                 {
+                    "name": "first-submission.md",
+                    "path": "/plugins/first-submission",
+                    "title": "Submit your first plugin or app",
+                    "category": "Building plugins",
+                    "categoryOrder": 2,
+                    "order": 2,
+                    "summary": "Start a private Marketplace draft in the browser or terminal, request access while you work, and send your plugin or app for review."
+                },
+                {
                     "name": "publish.md",
                     "path": "/plugins/publish",
                     "title": "Publish your plugin",
                     "category": "Building plugins",
                     "categoryOrder": 2,
-                    "order": 2,
-                    "summary": "Freeze and qualify an unambiguous package, prepare a marketplace draft, and follow review and session-bound publication approval."
+                    "order": 3,
+                    "summary": "Check a plugin or portable app, sign in from the CLI, install the agent skill, prepare a draft in the browser or terminal, and connect a public GitHub repository for reviewed updates."
                 },
                 {
                     "name": "manifest.md",

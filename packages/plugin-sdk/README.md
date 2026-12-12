@@ -78,7 +78,7 @@ mkdir -p /absolute/path/to/external-workspace
 bun pm pack --destination /absolute/path/to/external-workspace
 cd /absolute/path/to/external-workspace
 printf '{"private":true,"type":"module"}\n' > package.json
-bun add ./or3-plugin-sdk-2.0.0.tgz
+bun add ./or3-plugin-sdk-*.tgz
 ```
 
 Bun 1.3.6 or newer must be on PATH for the CLI, bundling and starter tests.
@@ -213,7 +213,7 @@ The package installs an `or3-plugin` binary that works with no OR3 checkout and
 no private path aliases:
 
 ```sh
-./node_modules/.bin/or3-plugin create --id or3.example --dir ./example --sdk-source ./or3-plugin-sdk-2.0.0.tgz
+./node_modules/.bin/or3-plugin create --id or3.example --dir ./example --sdk-source ./or3-plugin-sdk-*.tgz
 (cd example && bun install)
 ./node_modules/.bin/or3-plugin validate ./example
 ./node_modules/.bin/or3-plugin test ./example
@@ -222,11 +222,17 @@ no private path aliases:
 ./node_modules/.bin/or3-plugin inspect ./example.or3pkg
 ```
 
-- `create` requires `--sdk-source`, a local tarball or SDK directory. It writes
-  an absolute `file:` development dependency so installation resolves the chosen SDK from
-  the generated directory. Keep that source available; update the dependency
-  when moving the project. The optional peer range records SDK compatibility
-  without fetching the unpublished package from npm. It copies a starter. The default `portable-v1` template is conformant
+- `create` accepts an SDK tarball or local SDK directory. A tarball is copied
+  into `.vendor/or3-plugin-sdk.tgz`. Commit it with `package.json` and
+  `bun.lock` so a clean clone can run `bun install --frozen-lockfile`.
+  The tarball goes into `source.zip` and stays out of the runtime package.
+  Directory sources retain a machine-local path for development.
+  To migrate one, run `or3-plugin vendor-sdk . --sdk-source ../sdk.tgz`
+  from the plugin directory, then run `bun install` and commit the three files.
+  This keeps the SDK compatibility range in `peerDependencies` and installs
+  the archive through `devDependencies`. If you have no compatibility range
+  or two different ranges, resolve that in `package.json` before migrating.
+  The default `portable-v1` template is conformant
   with the `or3-portable-client-v1` profile (isolated-client worker, generated
   `or3.package-policy.json` + `or3.setup.json`, settings schema, client entry and
   a passing test). `minimal-v2` scaffolds the trusted-host V2 shape instead.
@@ -235,6 +241,16 @@ no private path aliases:
   script calls this command.
 - `validate` runs the portable profile rules and the shared import/auto-import
   rules. It reuses the same rule constants and validator as the OR3 reviewer.
+- `marketplace-check .` checks the package offline, lists excluded files and
+  previews the source and runtime inventories. It exits with code 1 and
+  JSON diagnostics for blockers. Choose your own SPDX license expression.
+  In a portable starter, set `license` on `baseManifest` in
+  `.authoring/profile.config.mjs` and run `bun run profile:generate`.
+  Other packages can declare it in `or3.manifest.json`. Add a root `LICENSE`
+  and `THIRD_PARTY_NOTICES` with the bundled dependency notices, or a statement
+  that there are none if that applies. Commit these before checking again.
+  For a linked public repository, also run `or3-marketplace check . --github`
+  in the Marketplace CLI to check Actions requirements and checkout filters.
 - `test` runs the package's own tests: `bun run test` when `package.json` has a
   `test` script, otherwise `bun test` (Bun is the supported runtime).
 - `build` materializes a deterministic build tree and packs it.
@@ -254,17 +270,33 @@ no private path aliases:
   without rebuilding; `--qualify` additionally requires the exact clean
   source commit with matching SDK and dependency inputs, rebuilds, and fails
   unless the bytes compare equal. Dirty snapshots test locally but never
-  qualify. Published versions are immutable: different bytes need an unused
-  version. A package that pins a vendored SDK tarball or a sibling alias
-  records those exact bytes in the receipt; release qualification compares
-  them rather than trusting a version string.
+  qualify. Published versions are immutable.
 
-Marketplace submission works without CI: upload the verified candidate's
-`package.zip` and `source.zip` in Developers > Submissions, then attach
-`receipt.json` to the draft. CI may build and qualify the same immutable
-candidate as an artifact; ordinary pushes do not publish it. The Marketplace
-currently requires an interactive developer session for upload and recent MFA
-to submit it for independent review.
+In Git projects, release candidates include tracked files that pass Git
+ignore rules. `marketplace-check` reports tracked files excluded by ignore
+rules, symlinks, suspected credentials and generated output. Review its
+warnings for source names that may involve credentials. The SDK keeps
+`.or3/` listing metadata and `.or3-dev/` host configuration private.
+Reserve root directories named `dist`, `coverage`, `dist-*` or `pack-*` for
+generated output. Source files like `src/pack-utils.ts` are included.
+Keep imports inside your project or installed dependencies. Qualification
+installs frozen dependencies with lifecycle scripts disabled.
+
+Use `validate . --development`, `build . --development` or
+`candidate . --out ../preview --development` for local work that needs new,
+untracked files. The local watcher uses this mode automatically. Outside Git, snapshots are
+local previews and may include other local files. Use a clean Git checkout
+for a release.
+
+Run `or3-plugin candidate --verify ../candidate --inventory` to review the
+actual paths and byte sizes of both archives after bundling. Check every
+file before uploading. Source becomes public on publication. Filename
+filters cannot detect credentials embedded in ordinary code or data.
+
+For browser submission, upload the verified candidate's `package.zip` and
+`source.zip` in Developers > Submissions, then attach `receipt.json` to
+the draft. See the [publishing guide](../../public/_documentation/plugins/publish.md)
+for the marketplace workflow.
 
 ## Portable profile
 
