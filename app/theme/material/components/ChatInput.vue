@@ -24,8 +24,8 @@ defineOptions({ inheritAttrs: false });
 /*
  * ── Container: M3 search bar anatomy ──
  * surface-container-high, extra-large (28dp) corners, no outline, level 0.
- * Hover adds the 8% on-surface state layer; focus raises it to level 1 and
- * draws a 2dp primary active indicator along the bottom edge.
+ * Focus keeps the resting surface. The caret marks the insertion point,
+ * and the theme's focus ring marks keyboard navigation.
  */
 :deep(.m3-chat-dropper.chat-input-main) {
     position: relative;
@@ -35,17 +35,11 @@ defineOptions({ inheritAttrs: false });
     border-radius: var(--md-sys-shape-corner-extra-large, 28px) !important;
     background: var(--md-sys-color-surface-container-high) !important;
     box-shadow: none !important;
-    transition:
-        background-color var(--md-sys-motion-duration-short4, 200ms) var(--md-sys-motion-easing-standard, ease),
-        box-shadow var(--md-sys-motion-duration-short4, 200ms) var(--md-sys-motion-easing-standard, ease);
+    transition: background-color var(--md-sys-motion-duration-short4, 200ms) var(--md-sys-motion-easing-standard, ease);
 }
 
 :deep(.m3-chat-dropper.chat-input-main:hover:not(:focus-within)) {
     background: color-mix(in srgb, var(--md-sys-color-on-surface) 8%, var(--md-sys-color-surface-container-high)) !important;
-}
-
-:deep(.m3-chat-dropper.chat-input-main:focus-within) {
-    box-shadow: var(--md-sys-elevation-level1) !important;
 }
 
 /* ── Inner spacing ── */
@@ -135,6 +129,7 @@ defineOptions({ inheritAttrs: false });
 :deep(.m3-chat-dropper .ProseMirror) {
     width: 100%;
     padding: 0;
+    caret-color: var(--md-sys-color-primary);
     /* body-large */
     font-size: var(--md-sys-typescale-body-large-size, 1rem);
     line-height: var(--md-sys-typescale-body-large-line-height, 1.5rem);
@@ -332,7 +327,7 @@ defineOptions({ inheritAttrs: false });
 
     :deep(.m3-chat-dropper .chat-input-editor-container) {
         min-height: 2.5rem !important;
-        padding: 0.5rem 3.5rem 0.5rem 6rem !important;
+        padding: 0.5rem 3.5rem 0.5rem 6.5rem !important;
     }
 
     /* Single-line search bar is 56dp; controls fill it so icons center vertically. */
@@ -346,7 +341,8 @@ defineOptions({ inheritAttrs: false });
 
     :deep(.m3-chat-dropper .chat-input-bottom-controls-left) {
         left: 0.5rem;
-        gap: 0.25rem;
+        /* Leave 4dp per side for independent 48dp touch targets. */
+        gap: 8px;
     }
 
     /* (56dp - 40dp) / 2: the same 8dp inset on every side of the bar. */
@@ -372,7 +368,7 @@ defineOptions({ inheritAttrs: false });
     :deep(.m3-chat-dropper.chat-input-main .chat-input-bottom-controls-left .chat-input-settings-btn button::before) {
         content: '';
         position: absolute;
-        inset: -4px -2px;
+        inset: -4px;
         width: auto;
         height: auto;
         transform: none;

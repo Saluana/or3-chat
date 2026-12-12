@@ -30,6 +30,13 @@ and explain why custom uploads are unavailable.
 
 Choose **Liquid Glass** for a floating glass sidebar, frosted dialogs, menus and cards, and clear glass chat controls over a soft colour atmosphere. Its tints, springs and motion follow [Liquid Glass UI](https://github.com/bilalgursen/liquid-glass): dialogs rise and settle, menus swell out of their buttons, and controls swell under the pointer. The composer, workspace tabs, document toolbar, segmented controls, empty-state cards and scroll button also bend the page at their rim in browsers that support SVG backdrop filters (Chromium-based browsers); elsewhere they keep the frosted look. Icons are [Hugeicons](https://hugeicons.com). The theme supports light and dark appearance, uses solid surfaces when reduced transparency is enabled, and stills its motion when reduced motion is on.
 
+Choose **Material** for Roboto typography, tonal cards and Material Symbols.
+On phones, the theme keeps the default interface scale at 100%. The chat
+composer gives each 40px icon button a 48px tap area. The composer stays flat
+when focused. A primary-colored caret shows where you’re typing, and a focus
+ring appears when you Tab into the editor. Open **Settings → Current
+model** in the composer to see the model filters and search field in a bottom sheet.
+
 ## Choose an authoring path
 
 **Declarative themes** contain `or3.theme.json`, a manifest, and optional local

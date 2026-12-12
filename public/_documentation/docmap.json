@@ -491,7 +491,7 @@
                     "category": "Start here",
                     "categoryOrder": 0,
                     "order": 0,
-                    "summary": "Explore Liquid Glass and theme authoring paths; preview themes in this browser, save the site default in UI & Branding, and understand trusted uploads and rebuild requirements."
+                    "summary": "Explore Material composer focus and touch controls, Liquid Glass, browser previews, site defaults in UI & Branding, theme authoring, trusted uploads and rebuild requirements."
                 },
                 {
                     "name": "customize.md",
