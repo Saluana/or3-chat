@@ -9,7 +9,7 @@
  *
  * **Responsibilities**
  * - Accumulate text and reasoning deltas via `append(delta, { kind })`
- * - Batch DOM/reactive writes to ≤1 per animation frame using RAF
+ * - Batch subsequent reactive writes using RAF
  * - Provide `finalize()` with success/error/abort semantics (idempotent)
  * - Expose readonly reactive `StreamingState` for UI consumption
  * - Track version counter for lightweight change detection
@@ -23,12 +23,12 @@
  *
  * **State Lifecycle**
  * - Create: `createStreamAccumulator()` returns fresh accumulator with `isActive: true`
- * - Append: `append(delta, { kind })` buffers deltas and schedules RAF flush
+ * - Append: `append(delta, { kind })` buffers deltas and schedules a flush
  * - Finalize: `finalize({ error?, aborted? })` commits pending, sets `isActive: false`, `finalized: true`
  * - Reset: `reset()` clears state and prepares for new stream (reusable accumulator)
  *
  * **Performance**
- * - The first update runs on the next frame. Short replies then wait at least 48 ms between updates.
+ * - First reasoning and first answer flush in a microtask. Short replies then wait at least 48 ms between updates.
  * - Expected token rate: 10-100 tokens/sec from LLM (depends on model speed)
  * - Memory: typical message accumulates 1-10KB, warns at 100KB
  * - Version counter: increments on every flush (used by watchers)
@@ -198,11 +198,16 @@ export function createStreamAccumulator(): StreamAccumulatorApi {
             }
             return;
         }
+        flushInMicrotask();
+    }
+
+    function flushInMicrotask() {
+        if (microtaskToken != null) return;
         const token = {};
         microtaskToken = token;
         queueMicrotask(() => {
             if (microtaskToken !== token) return;
-            microtaskToken = null;
+            cancelScheduled();
             flush();
         });
     }
@@ -253,6 +258,9 @@ export function createStreamAccumulator(): StreamAccumulatorApi {
         if (kind === 'reasoning') pendingReasoning.push(delta);
         else pendingMain.push(delta);
         schedule();
+        // Coalesce synchronous chunks, but let the first thought and first
+        // visible answer beat the frame (including a pending reasoning timer).
+        if (!state.text && (!state.reasoningText || pendingMain.length)) flushInMicrotask();
     }
 
     function finalize(opts?: { error?: Error; aborted?: boolean }) {
@@ -313,6 +321,7 @@ export function createStreamAccumulator(): StreamAccumulatorApi {
         reasoningReplacement = text;
         pendingReasoning = [];
         schedule();
+        if (text && !state.text && !state.reasoningText) flushInMicrotask();
     }
     return { state, append, getText: () => state.text + pendingMain.join(''), getReasoning, replaceReasoning, hydrate, finalize, reset };
 }

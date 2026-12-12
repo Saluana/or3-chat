@@ -472,7 +472,7 @@ export function useModelStore() {
     }
 
     /** Capture validated catalog facts. This prepares metadata only, never a chat turn. */
-    async function resolveContextModel(selectedModelId: string, opts?: { signal?: AbortSignal }): Promise<ContextModelReadiness> {
+    async function resolveContextModel(selectedModelId: string, opts?: { signal?: AbortSignal; onCatalogWait?: () => void }): Promise<ContextModelReadiness> {
         const signal = opts?.signal;
         const db = getDb();
         const generation = getWorkspaceGeneration();
@@ -499,6 +499,7 @@ export function useModelStore() {
         let known = lookup();
         if (known) return known;
         try {
+            opts?.onCatalogWait?.();
             // Workspace changes clear memory. A send must also restore saved
             // model metadata when the picker has not mounted again yet.
             await waitForCatalog(getFavoriteModels(), signal);

@@ -6,7 +6,7 @@ import { checkAndRecordLlmRequest } from '../../../utils/llm/rate-limiter';
 import { isSsrAuthEnabled } from '../../../utils/auth/is-ssr-auth-enabled';
 import type { ToolDefinition } from '~/utils/chat/types';
 import { registerServerTool, unregisterServerTool } from '../../../utils/chat/tool-registry';
-import { clearOpenRouterModelCache, resolveServerContextPolicy } from '../../../utils/chat/context-admission';
+import { clearOpenRouterModelCache, resolveServerContextPolicy, warmOpenRouterCatalog } from '../../../utils/chat/context-admission';
 import { estimateChatRequest } from '~~/shared/chat/context-budget';
 import { countTokensApprox } from '~/utils/chat/tokens';
 
@@ -246,9 +246,38 @@ describe('POST /api/openrouter/stream credential authorization', () => {
         const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 301_000);
         try {
             catalogBoundary.capacity = 8000;
-            expect((await request('test/model'))?.model.context_length).toBe(8000);
+            expect((await request('test/model'))?.model.context_length).toBe(1_000_000);
+            await vi.waitFor(async () => expect((await request('test/model'))?.model.context_length).toBe(8000));
             expect(catalogBoundary.calls).toBe(6);
         } finally { clock.mockRestore(); }
+    });
+
+    it('shares a cold lookup with warmup and isolates a cancelled reader', async () => {
+        const controller = new AbortController();
+        const body = { model: 'test/model', messages: [], _context: { version: 1 } };
+        const warm = warmOpenRouterCatalog('fixture');
+        const cancelled = resolveServerContextPolicy(body, 'fixture', undefined, controller.signal);
+        const active = resolveServerContextPolicy(body, 'fixture');
+        controller.abort();
+        await expect(cancelled).rejects.toMatchObject({ name: 'AbortError' });
+        await warm;
+        expect((await active)?.model.context_length).toBe(1_000_000);
+        expect(catalogBoundary.calls).toBe(1);
+        const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 3_601_000);
+        try {
+            catalogBoundary.unreachable = true;
+            await expect(resolveServerContextPolicy(body, 'fixture')).rejects.toMatchObject({ status: 502 });
+        } finally { clock.mockRestore(); }
+    });
+
+    it('discards in-flight catalog results after the cache is cleared', async () => {
+        const body = { model: 'test/model', messages: [], _context: { version: 1 } };
+        const pending = resolveServerContextPolicy(body, 'fixture');
+        clearOpenRouterModelCache();
+        await expect(pending).rejects.toBeDefined();
+        catalogBoundary.capacity = 5000;
+        expect((await resolveServerContextPolicy(body, 'fixture'))?.model.context_length).toBe(5000);
+        expect(catalogBoundary.calls).toBe(2);
     });
 
     it('uses the direct OpenAI catalog once when switching between authorized direct models', async () => {
@@ -897,7 +926,7 @@ describe('project memory classification proxy admission', () => {
         getHeaderMock.mockImplementation((event: H3Event, name: string) => event.node.req.headers[name.toLowerCase()]);
         requireCanMock.mockReset();
         resolveSessionContextMock.mockResolvedValue({ authenticated: true, user: { id: 'user-1' }, workspace: { id: 'workspace-1' }, role: 'editor' });
-        vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ model: 'perplexity/pplx-decider-v1.2',
+        vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ model: 'typesafe/jev-1.14-20261014',
             answers: { memory_kind: { type: 'choice', choice: 'decision', probabilities: { fact: 0.01, decision: 0.98, uncertain: 0.01 } } },
             usage: { input_tokens: 30, output_tokens: 0 } }), { headers: { 'Content-Type': 'application/json' } })));
     });
@@ -905,9 +934,9 @@ describe('project memory classification proxy admission', () => {
         'content-type': 'application/json', 'x-or3-cloud-intent': 'mutation' });
     it('uses a fixed classifier and hides provider failures and keys', async () => {
         expect(await classify(requestEvent())).toMatchObject({ kind: 'decision' });
-        const fetcher = vi.mocked(fetch); const req = fetcher.mock.calls[0]![0] as Request;
+        const fetcher = vi.mocked(fetch); const req = new Request(...fetcher.mock.calls[0]!);
         expect(req.url).toBe('https://openrouter.ai/api/alpha/decisions');
-        expect((await req.json()).model).toBe('~perplexity/pplx-decider-latest');
+        expect((await req.json()).model).toBe('~typesafe/jev-latest');
         fetcher.mockRejectedValueOnce(new Error('secret upstream failure'));
         expect(await classify(requestEvent())).toMatchObject({ kind: 'fact' });
     });
@@ -1001,7 +1030,7 @@ describe('automatic memory proxy', () => {
         readBodyMock.mockResolvedValue({ workspaceId: 'workspace-1', capture: {
             project: { name: 'Atlas', brief: 'Team planning app.' },
             messages: [{ id: 'u', role: 'user', text: 'What is SQLite?', fresh: true }], existing: [] } });
-        const fetcher = vi.fn(async () => new Response(JSON.stringify({ model: 'perplexity/pplx-decider-v1.2',
+        const fetcher = vi.fn(async () => new Response(JSON.stringify({ model: 'typesafe/jev-1.14-20261014',
             answers: { worth_saving: { type: 'choice', choice: 'skip', probabilities: { save: 0.01, skip: 0.98, uncertain: 0.01 } } } })));
         vi.stubGlobal('fetch', fetcher);
         const event = () => makeEvent({ host: 'chat.test', origin: 'https://chat.test',
@@ -1009,7 +1038,7 @@ describe('automatic memory proxy', () => {
         expect(await capture(event())).toEqual({ memories: [] });
         expect(fetcher).toHaveBeenCalledTimes(1);
         const dispatched = JSON.parse((fetcher.mock.calls[0] as unknown as [string, RequestInit])[1].body as string);
-        expect(dispatched.model).toBe('~perplexity/pplx-decider-latest');
+        expect(dispatched.model).toBe('~typesafe/jev-latest');
         expect(dispatched.state.project).toEqual({ name: 'Atlas', brief: 'Team planning app.' });
         requireCanMock.mockImplementation(() => { throw forbidden(403); });
         await expect(capture(event())).rejects.toMatchObject({ statusCode: 403 });
@@ -1023,7 +1052,7 @@ describe('automatic memory proxy', () => {
 // another session could use; batches leak across users or workspaces.
 describe('automatic memory batch admission', () => {
     let capture: (event: H3Event) => Promise<unknown>;
-    const gateSkip = () => new Response(JSON.stringify({ model: 'perplexity/pplx-decider-v1.2',
+    const gateSkip = () => new Response(JSON.stringify({ model: 'typesafe/jev-1.14-20261014',
         answers: { worth_saving: { type: 'choice', choice: 'skip', probabilities: { save: 0.01, skip: 0.98, uncertain: 0.01 } } } }));
     const body = (text: string, workspaceId = 'workspace-1') => ({ workspaceId, capture: {
         project: { name: 'Atlas', brief: 'Team planning app.' },

@@ -1,3 +1,4 @@
+import { getWorkspaceGeneration } from '~/db/client';
 import { CLOUD_MUTATION_INTENT } from '~~/shared/sync/types';
 /** Host job admission, status and browser-tool transport. */
 import { shallowRef, watch } from 'vue';
@@ -771,22 +772,52 @@ export async function claimBackgroundClientTool(
 }
 
 /** Defaults capture and durable delegation are independently versioned. */
-export async function getBackgroundClientToolCapability(signal?: AbortSignal): Promise<{ available: boolean; defaultsCapture: boolean; durableDelegation: boolean; serverModelSearch: boolean }> {
-    try {
-        const response = await fetchWithResponseDeadline(
-            '/api/jobs/client-tool/capability',
-            { credentials: 'include', cache: 'no-store' },
-            { signal, timeoutMs: 3_000 }
-        );
-        if (!response.ok) return { available: false, defaultsCapture: false, durableDelegation: false, serverModelSearch: false };
-        const body = await readResponseJsonWithIdleDeadline<{ available?: unknown; delegationDefaultsCaptureVersion?: unknown; durableDelegationVersion?: unknown; serverModelSearchVersion?: unknown } | null>(response,
-            { signal, timeoutMs: 3_000 });
-        return { available: body?.available === true, defaultsCapture: body?.delegationDefaultsCaptureVersion === 1,
-            durableDelegation: body?.durableDelegationVersion === 1, serverModelSearch: body?.serverModelSearchVersion === 1 };
-    } catch (error) {
-        if (signal?.aborted) throw error;
-        return { available: false, defaultsCapture: false, durableDelegation: false, serverModelSearch: false };
+type Capability = { available: boolean; defaultsCapture: boolean; durableDelegation: boolean; serverModelSearch: boolean };
+const unavailable: Capability = { available: false, defaultsCapture: false, durableDelegation: false, serverModelSearch: false };
+let capabilityCache: { session: NonNullable<ReturnType<typeof getCachedSessionPayload>>['session'] | null; generation: number;
+    expires: number; result: Promise<Capability> } | undefined;
+
+export function clearBackgroundClientToolCapability() {
+    capabilityCache = undefined;
+}
+
+async function fetchCapability(): Promise<Capability | undefined> {
+    const response = await fetchWithResponseDeadline('/api/jobs/client-tool/capability',
+        { credentials: 'include', cache: 'no-store' }, { timeoutMs: 3_000 });
+    if (!response.ok) return;
+    const body = await readResponseJsonWithIdleDeadline<{ available?: unknown; delegationDefaultsCaptureVersion?: unknown;
+        durableDelegationVersion?: unknown; serverModelSearchVersion?: unknown } | null>(response, { timeoutMs: 3_000 });
+    if (typeof body?.available !== 'boolean') return;
+    return { available: body.available, defaultsCapture: body.delegationDefaultsCaptureVersion === 1,
+        durableDelegation: body.durableDelegationVersion === 1, serverModelSearch: body.serverModelSearchVersion === 1 };
+}
+
+export async function getBackgroundClientToolCapability(signal?: AbortSignal, options: { force?: boolean; onNetwork?: () => void } = {}): Promise<Capability> {
+    signal?.throwIfAborted();
+    const session = getCachedSessionPayload()?.session ?? null;
+    const generation = getWorkspaceGeneration();
+    if (options.force || !capabilityCache || capabilityCache.session !== session || capabilityCache.generation !== generation ||
+        Date.now() >= capabilityCache.expires) {
+        const result = fetchCapability().catch(() => undefined).then(value => {
+            if (capabilityCache?.result === result) {
+                if (value) capabilityCache.expires = Date.now() + 300_000;
+                else clearBackgroundClientToolCapability();
+            }
+            return value ?? unavailable;
+        });
+        capabilityCache = { session, generation, expires: Infinity, result };
     }
+    if (capabilityCache.expires === Infinity) options.onNetwork?.();
+    const { result } = capabilityCache;
+    // A cancelled send must not cancel a probe shared with another pane.
+    if (!signal) return { ...await result };
+    let abort!: () => void;
+    const cancelled = new Promise<never>((_, reject) => {
+        abort = () => reject(signal.reason);
+        signal.addEventListener('abort', abort, { once: true });
+    });
+    try { return { ...await Promise.race([result, cancelled]) }; }
+    finally { signal.removeEventListener('abort', abort); }
 }
 
 export async function isBackgroundClientToolBridgeAvailable(): Promise<boolean> {
@@ -918,7 +949,7 @@ export function subscribeBackgroundJobStream(params: {
         if (closed) return;
         closed = true;
         clearTimeout(watchdog);
-        es.removeEventListener?.('heartbeat', resetWatchdog);
+        es.removeEventListener('heartbeat', resetWatchdog);
         es.close();
     }
     function fail(error: Error) {
@@ -932,7 +963,7 @@ export function subscribeBackgroundJobStream(params: {
         watchdog = setTimeout(() => fail(new Error('Background SSE connection stalled')),
             params.inactivityTimeoutMs ?? 45_000);
     }
-    es.addEventListener?.('heartbeat', resetWatchdog);
+    es.addEventListener('heartbeat', resetWatchdog);
     resetWatchdog();
     let lastTools: BackgroundJobStatus['tool_calls'];
     let lastWorkflow: BackgroundJobStatus['workflow_state'];
@@ -943,8 +974,8 @@ export function subscribeBackgroundJobStream(params: {
         resetWatchdog();
         try {
             const parsed = JSON.parse(event.data) as BackgroundJobStreamEvent;
-            const raw = parsed.status as BackgroundJobStatus & { tool_calls?: BackgroundJobStatus['tool_calls'] | null; workflow_state?: BackgroundJobStatus['workflow_state'] | null };
-            if (!isJobStatus(raw?.status)) throw new Error('Malformed SSE job status');
+            const raw = parsed.status as undefined | BackgroundJobStatus & { tool_calls?: BackgroundJobStatus['tool_calls'] | null; workflow_state?: BackgroundJobStatus['workflow_state'] | null };
+            if (!raw || !isJobStatus(raw.status)) throw new Error('Malformed SSE job status');
             const compact = parsed.stateDeltas === 1 && parsed.event === 'delta' && raw.attempt === lastAttempt && !raw.content_reset;
             const toolCalls = compact && !('tool_calls' in raw) ? lastTools : raw.tool_calls ?? undefined;
             const workflowState = compact && !('workflow_state' in raw) ? lastWorkflow : raw.workflow_state ?? undefined;

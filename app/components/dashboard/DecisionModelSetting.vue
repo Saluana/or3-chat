@@ -17,12 +17,12 @@ const catalog = ref<Choice[]>([]);
 const busy = ref(true);
 const openAi = ref(false);
 const error = ref('');
-const defaultLabel = 'Perplexity: Decider (latest)';
+const defaultLabel = 'Typesafe: Jev (latest)';
 const options = computed(() => {
     const choices = [...catalog.value];
     for (const value of [settings.value.decisionModel, DEFAULT_OPENROUTER_DECISION_MODEL]) {
         if (!choices.some(item => item.value === value))
-            choices.unshift({ value, label: value === '~perplexity/pplx-decider-latest' ? defaultLabel : value });
+            choices.unshift({ value, label: value === '~typesafe/jev-latest' ? defaultLabel : value });
     }
     return choices;
 });

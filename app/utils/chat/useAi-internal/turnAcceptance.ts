@@ -38,6 +38,7 @@ export async function acceptUserTurn(input: {
     composerMessageId?: string;
     toolDraftId: string | undefined;
     reviewedToolRevision: number;
+    hasSavedThreadToolPreferences: boolean;
     chatToolPreferences: ChatToolPreferences;
     cloud: boolean;
     workspaceGeneration: number;
@@ -75,7 +76,7 @@ export async function acceptUserTurn(input: {
     const selectOnExistingThread = requestScope.threadId ? firstTurnPromptId : undefined;
     const connectorDraft = !requestScope.threadId && hasConnectorGrant(chatToolPreferences);
     let connectorDraftTransferred: boolean | undefined;
-    if (!connectorDraft) {
+    if (!connectorDraft && !(requestScope.threadId && input.hasSavedThreadToolPreferences)) {
         const key = chatToolPreferenceKey(admissionThreadId);
         const { row: savedTools } = await getKvRecordByName(key, db);
         if (!savedTools?.value) await setKvByName(key, JSON.stringify(chatToolPreferences), db, {

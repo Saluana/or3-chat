@@ -1306,7 +1306,7 @@ describe('nonblocking project memory classification', () => {
             source_thread_id: 'memory-chat', source_message_id: 'memory-source' });
         const body = await request;
         const finish = (answer: unknown = { type: 'choice', choice: 'decision',
-            probabilities: { fact: 0.01, decision: 0.98, uncertain: 0.01 } }, model = 'perplexity/pplx-decider-v1.2') => reply(new Response(JSON.stringify({
+            probabilities: { fact: 0.01, decision: 0.98, uncertain: 0.01 } }, model = 'typesafe/jev-1.14') => reply(new Response(JSON.stringify({
                 model, answers: { memory_kind: answer },
                 usage: { input_tokens: 30, output_tokens: 0, cost: 0.000003 },
             }), { headers: { 'Content-Type': 'application/json' } }));
@@ -1335,7 +1335,7 @@ describe('nonblocking project memory classification', () => {
         await new Promise(resolve => setTimeout(resolve, 50));
         expect(await db.posts.get(saved.row.id)).toEqual(saved.row);
     });
-    it.each(['~perplexity/pplx-decider-latest', 'perplexity/pplx-decider-latest', 'perplexity/pplx-decider-v1.2', 'perplexity/pplx-decider-v1.2-20261016'])(
+    it.each(['~typesafe/jev-latest', 'typesafe/jev-latest', 'typesafe/jev-1.14', 'typesafe/jev-1.14-20261014'])(
         'saves immediately, bounds owning-chat context, then accepts resolved model %s', async model => {
         const { saved, body, finish } = await start();
         expect(JSON.parse((await db.posts.get(saved.row.id))!.content).kind).toBe('fact');
@@ -1371,7 +1371,7 @@ describe('nonblocking project memory classification', () => {
             await new Promise(resolve => setTimeout(resolve, 100));
             expect(await db.posts.get(saved.row.id)).toEqual(before);
         });
-    it.each(['attacker/model', 'perplexity/pplx-decider-v1.2-other', 'perplexity/pplx-decider-v1.2-20261016-extra'])(
+    it.each(['attacker/model', 'typesafe/jev-1.14-other', 'typesafe/jev-1.14-20261014-extra'])(
         'refuses unrelated resolved model %s', async model => {
             const { saved, finish } = await start();
             const before = await db.posts.get(saved.row.id);
@@ -1455,7 +1455,7 @@ describe('automatic project memory capture', () => {
     const reply = (memories = [candidate]) => new Response(JSON.stringify({
         choices: [{ message: { content: JSON.stringify({ memories }) } }],
     }), { status: 200 });
-    const gate = (save = 0.99) => new Response(JSON.stringify({ model: 'perplexity/pplx-decider-v1.2',
+    const gate = (save = 0.99) => new Response(JSON.stringify({ model: 'typesafe/jev-1.14',
         answers: { worth_saving: { type: 'choice', choice: 'save',
             probabilities: { save, skip: (1 - save) / 2, uncertain: (1 - save) / 2 } } },
         usage: { cost: 0.00001 } }), { status: 200 });
@@ -1538,7 +1538,7 @@ describe('automatic project memory capture', () => {
         await captureAutomaticMemories(scope(), 'a', 'auto-chat', 'auto-assistant');
         const gateBody = JSON.parse(fetcher.mock.calls[0]![1].body);
         expect(fetcher.mock.calls[0]![0]).toBe('https://openrouter.ai/api/alpha/decisions');
-        expect(gateBody.model).toBe('~perplexity/pplx-decider-latest');
+        expect(gateBody.model).toBe('~typesafe/jev-latest');
         expect(gateBody.state.project).toEqual({ name: 'Atlas', brief: 'Build an accessible team planning app.' });
         expect(gateBody.state.messages.map((message: { text: string }) => message.text)).toEqual([userText, assistantText]);
         const extractionBody = JSON.parse(fetcher.mock.calls[1]![1].body);
@@ -1739,7 +1739,7 @@ describe('automatic project memory capture', () => {
         expect((await readProjectWorkspace(db, 'a')).memories).toHaveLength(0);
         await db.kv.clear();
         fetcher.mockReset().mockResolvedValue(new Response(JSON.stringify({
-            model: 'perplexity/pplx-decider-v1.2', answers: { worth_saving: { type: 'choice', choice: 'skip',
+            model: 'typesafe/jev-1.14', answers: { worth_saving: { type: 'choice', choice: 'skip',
                 probabilities: { save: 0.01, skip: 0.98, uncertain: 0.01 } } },
         })));
         await captureAutomaticMemories(scope(), 'a', 'auto-chat', 'auto-assistant');

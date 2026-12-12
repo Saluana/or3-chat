@@ -1,0 +1,47 @@
+import { afterEach, expect, it, vi } from 'vitest';
+import { decideToolActions, rankRoutingActions } from '../tool-routing';
+import { decideSystemPrompt } from '../prompt-routing';
+
+afterEach(() => vi.unstubAllGlobals());
+
+it('skips filler but preserves operation verbs', () => {
+    const verbs = 'read create update edit search find list open show switch change set check compare delete send append summarize'.split(' ');
+    const actions = verbs.map(name => ({ name, label: name, category: 'files', description: 'Give one simple answer' }));
+    expect(rankRoutingActions(actions, 'Just give one simple answer')).toEqual([]);
+    actions.forEach(action => expect(rankRoutingActions(actions, 'please ' + action.name)).toEqual([action]));
+});
+
+it('ignores conversational work while retaining workspace and connector matches', () => {
+    const actions = ['workspace', 'docs', 'files', 'projects', 'history', 'theme', 'activity', 'connectors']
+        .map(name => ({ name, label: name, category: 'Tools',
+            description: name === 'activity' ? 'Inspect ongoing and recent work across connected sources.' : '' }));
+    expect(rankRoutingActions(actions, 'Explain how TCP congestion control works.')).toEqual([]);
+    for (const action of actions)
+        expect(rankRoutingActions(actions, 'How does ' + action.name + ' work?')).toEqual([action]);
+});
+
+const options = { fastModel: 'vendor/model', decisionModel: '~typesafe/jev-latest', apiKey: 'fixture',
+    baseUrl: 'https://router.test/api/v1', signal: new AbortController().signal };
+
+it('keeps a secondary action at 5% and excludes unrelated actions', async () => {
+    const fetcher = vi.fn(async () => Response.json({ model: 'typesafe/jev-1.14-20261014',
+        answers: { connector: { type: 'choice', choice: 'action_0', probabilities: { action_0: .95, action_1: .05, action_2: 0 } } },
+        usage: { input_tokens: 10, output_tokens: 0 } }));
+    vi.stubGlobal('fetch', fetcher);
+    expect(await decideToolActions({ actions: ['read', 'send', 'delete'], request: 'read then send', recentRequests: [] }, options))
+        .toEqual({ selected: [0, 1], noTool: false });
+    expect(fetcher).toHaveBeenCalledWith('https://router.test/api/alpha/decisions', expect.objectContaining({
+        method: 'POST', redirect: 'error', headers: { Authorization: 'Bearer fixture', 'Content-Type': 'application/json',
+            'HTTP-Referer': 'https://or3.chat', 'X-Title': 'or3.chat' },
+    }));
+});
+
+it('checks cancellation after prompt authorization and before dispatch', async () => {
+    const controller = new AbortController();
+    const fetcher = vi.fn();
+    vi.stubGlobal('fetch', fetcher);
+    await expect(decideSystemPrompt({ request: 'hi', prompts: [], defaultPrompt: null, masterPrompt: '' },
+        { ...options, signal: controller.signal, beforeDispatch: async () => controller.abort() }))
+        .rejects.toMatchObject({ name: 'AbortError' });
+    expect(fetcher).not.toHaveBeenCalled();
+});

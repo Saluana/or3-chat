@@ -303,6 +303,28 @@ describe('consumeBackgroundStreamWithTools', () => {
         expect(result.content[0].text).not.toContain('fixture credential');
     });
 
+    it.each([['plain', consumeBackgroundStream], ['tools', consumeBackgroundStreamWithTools]] as const)(
+        'persists and emits first reasoning and text before the %s batching timer', async (_kind, consume) => {
+            const { provider, updateJob } = createProvider();
+            let controller!: ReadableStreamDefaultController<Uint8Array>;
+            const stream = new ReadableStream<Uint8Array>({ start(value) { controller = value; } });
+            vi.stubGlobal('fetch', vi.fn(async () => new Response(stream)));
+            vi.useFakeTimers();
+            try {
+                const running = consume({ jobId: 'job-1', stream, body: { model: 'test-model', messages: [], tools: [] },
+                    apiKey: 'key', referer: 'http://localhost:3000', provider, context: streamContext() });
+                for (const field of ['reasoning', 'content'] as const) {
+                    controller.enqueue(new TextEncoder().encode(`data: ${JSON.stringify({ choices: [{ delta: { [field]: 'first' } }] })}\n\n`));
+                    await vi.waitFor(() => expect(getJobLiveState('job-1')?.[field]).toBe('first'), { interval: 5, timeout: 150 });
+                    expect(updateJob).toHaveBeenCalledWith('job-1', expect.objectContaining({ [field + 'Chunk']: 'first' }));
+                }
+                controller.enqueue(new TextEncoder().encode('data: [DONE]\n\n'));
+                controller.close();
+                await running;
+            } finally { vi.useRealTimers(); }
+        },
+    );
+
     it.each([['plain', consumeBackgroundStream], ['tools', consumeBackgroundStreamWithTools]] as const)('coalesces 500 tiny %s updates without losing terminal content', async (_kind, consume) => {
         const { provider, updateJob, completeJob } = createProvider();
         vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(makeManyTextResponse(500)));

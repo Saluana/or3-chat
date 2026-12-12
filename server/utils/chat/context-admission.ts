@@ -21,13 +21,67 @@ const CATALOG_DEADLINE_MS = 15_000;
  * credentials. Missing models always get a fresh lookup.
  */
 const MODEL_CACHE_TTL_MS = 5 * 60_000;
+const MODEL_CACHE_MAX_AGE_MS = 60 * 60_000;
 const MODEL_CACHE_MAX_ENTRIES = 500;
 type CatalogCapacity = Pick<OpenRouterModel, 'id' | 'canonical_slug' | 'context_length' | 'top_provider'>;
 const modelCache = new Map<string, { at: number; model: CatalogCapacity }>();
-let lastCatalog: { scope: string; at: number; models: CatalogCapacity[] } | undefined;
+type Snapshot = { scope: string; at: number; models: CatalogCapacity[] };
+type Flight = { controller: AbortController; result: Promise<Snapshot>; readers: number };
+const flights = new Map<string, Flight>();
+let lastCatalog: Snapshot | undefined;
+
+function catalogScope(openRouter: boolean, endpoint: unknown, apiKey: string) {
+    return createHash('sha256').update(`${openRouter ? 'openrouter' : 'openai'}\0${endpoint ?? ''}\0${apiKey}`).digest('hex');
+}
+
+async function loadCatalog(scope: string, fetchModels: (signal: AbortSignal) => Promise<OpenRouterModel[]>, signal?: AbortSignal) {
+    signal?.throwIfAborted();
+    let flight = flights.get(scope);
+    if (!flight) {
+        const controller = new AbortController();
+        const result = fetchModels(controller.signal).then(catalog => {
+            controller.signal.throwIfAborted();
+            const snapshot = { scope, at: Date.now(), models: catalog.map(({ id, canonical_slug, context_length, top_provider }) =>
+                ({ id, canonical_slug, context_length, top_provider })) };
+            // A refresh supersedes even models removed from this credential's catalog.
+            for (const key of modelCache.keys()) if (key.startsWith(scope + '\0')) modelCache.delete(key);
+            lastCatalog = snapshot;
+            return snapshot;
+        }).finally(() => {
+            if (flights.get(scope)?.controller === controller) flights.delete(scope);
+        });
+        flight = { controller, result, readers: 0 };
+        flights.set(scope, flight);
+    }
+    // One disconnected viewer cannot cancel a lookup another send still needs.
+    flight.readers++;
+    let onAbort: (() => void) | undefined;
+    try {
+        if (!signal) return await flight.result;
+        return await Promise.race([flight.result, new Promise<never>((_, reject) => {
+            onAbort = () => reject(signal.reason);
+            signal.addEventListener('abort', onAbort, { once: true });
+        })]);
+    } finally {
+        if (onAbort) signal?.removeEventListener('abort', onAbort);
+        flight.readers--;
+        if (flight.readers === 0 && flights.get(scope) === flight) {
+            flights.delete(scope);
+            flight.controller.abort();
+        }
+    }
+}
+
+export async function warmOpenRouterCatalog(apiKey: string, serverURL?: string) {
+    const scope = catalogScope(true, serverURL, apiKey);
+    await loadCatalog(scope, signal => fetchOpenRouterCatalog(createOpenRouterClient({ apiKey, serverURL }), signal,
+        { deadlineMs: CATALOG_DEADLINE_MS }));
+}
 
 /** Test isolation: fixtures that change the catalog between cases must not see an earlier case's model. */
 export function clearOpenRouterModelCache(): void {
+    for (const flight of flights.values()) flight.controller.abort();
+    flights.clear();
     modelCache.clear();
     lastCatalog = undefined;
 }
@@ -80,33 +134,33 @@ export async function resolveServerContextPolicy(body: Record<string, unknown>, 
         throw new ChatContextAdmissionError({ ok: false, code: 'model_metadata_unavailable' });
     const openRouter = !isOpenAiModel(body.model);
     const endpoint = openRouter ? serverURL : useRuntimeConfig().openaiBaseUrl;
-    const scope = createHash('sha256').update(`${openRouter ? 'openrouter' : 'openai'}\0${endpoint ?? ''}\0${apiKey}`).digest('hex');
+    const scope = catalogScope(openRouter, endpoint, apiKey);
     const lookupId = openRouterCatalogLookupId(body.model);
     const cacheKey = `${scope}\0${lookupId}`;
-    const freshAfter = Date.now() - MODEL_CACHE_TTL_MS;
+    signal?.throwIfAborted();
+    const load = (reader?: AbortSignal) => loadCatalog(scope, sharedSignal => openRouter
+        ? fetchOpenRouterCatalog(createOpenRouterClient({ apiKey, serverURL }), sharedSignal, { deadlineMs: CATALOG_DEADLINE_MS })
+        : fetchOpenAiCatalog(apiKey, endpoint, sharedSignal), reader);
     const cached = modelCache.get(cacheKey);
-    if (cached && cached.at > freshAfter) return contextPolicyFromCatalog(body, [cached.model]);
-    let snapshot = lastCatalog;
-    let model = snapshot?.scope === scope && snapshot.at > freshAfter
-        ? findCatalogModel(snapshot.models, lookupId) : undefined;
-    if (!model) {
-        let catalog;
+    let at = cached?.at ?? lastCatalog?.at ?? 0;
+    let model = cached?.model ?? (lastCatalog?.scope === scope ? findCatalogModel(lastCatalog.models, lookupId) : undefined);
+    const age = Date.now() - at;
+    if (!model || age >= (openRouter ? MODEL_CACHE_MAX_AGE_MS : MODEL_CACHE_TTL_MS)) {
+        let snapshot: Snapshot;
         try {
-            catalog = openRouter
-                ? await fetchOpenRouterCatalog(createOpenRouterClient({ apiKey, serverURL }), signal, { deadlineMs: CATALOG_DEADLINE_MS })
-                : await fetchOpenAiCatalog(apiKey, endpoint, signal);
+            snapshot = await load(signal);
         } catch (error) {
             if (signal?.aborted) throw error;
             throw new OpenRouterCatalogUnavailableError(error);
         }
-        snapshot = { scope, at: Date.now(), models: catalog.map(({ id, canonical_slug, context_length, top_provider }) =>
-            ({ id, canonical_slug, context_length, top_provider })) };
-        lastCatalog = snapshot;
+        at = snapshot.at;
         model = findCatalogModel(snapshot.models, lookupId);
+    } else if (age >= MODEL_CACHE_TTL_MS && !flights.has(scope)) {
+        void load().catch(() => { /* Keep the last known capacity until the hard expiry. */ });
     }
-    if (!model || !snapshot) throw new ChatContextAdmissionError({ ok: false, code: 'model_metadata_unavailable' });
+    if (!model) throw new ChatContextAdmissionError({ ok: false, code: 'model_metadata_unavailable' });
     modelCache.delete(cacheKey);
-    modelCache.set(cacheKey, { at: snapshot.at, model });
+    modelCache.set(cacheKey, { at, model });
     if (modelCache.size > MODEL_CACHE_MAX_ENTRIES) modelCache.delete(modelCache.keys().next().value!);
     return contextPolicyFromCatalog(body, [model]);
 }

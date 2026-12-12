@@ -144,8 +144,9 @@ export function createNativeRecovery(ports: {
         const forceForeground = readOnlyRetry || connectorForeground || ports.forceForeground;
         let enabledToolDefs = await placeHistoryTools(structuredClone(advertisedToolDefs), { background: !forceForeground && !projectId && ports.backgroundAllowed(), threadId: checkpoint.thread_id, signal });
         const hasBrowserTools = enabledToolDefs.some((tool) => tool.runtime === 'client');
+        // A durable retry may outlive the server version that accepted the original turn.
         const browserToolCapability = forceForeground || !hasBrowserTools || !ports.backgroundAllowed()
-            ? undefined : await getBackgroundClientToolCapability(signal);
+            ? undefined : await getBackgroundClientToolCapability(signal, { force: true });
         const bridgeReady = !browserToolCapability || browserToolCapability.available;
         const modalities = getChatModalities(readiness.metadata); const allowBackgroundStreaming = !forceForeground && !projectId && ports.backgroundAllowed() && bridgeReady && modalities.length === 1 && modalities[0] === 'text';
         enabledToolDefs = placeServerModelSearch(enabledToolDefs, allowBackgroundStreaming && browserToolCapability?.serverModelSearch === true);

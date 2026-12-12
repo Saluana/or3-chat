@@ -10,6 +10,7 @@ function messageOptions(): SendMessageParams {
     return { files: [], model: 'test-model', file_hashes: [], online: false, context_hashes: [] };
 }
 
+let projectionGate: Promise<void> | undefined;
 const startBackgroundStreamMock = vi.fn();
 const ensureBackgroundJobTrackerMock = vi.fn();
 const subscribeBackgroundJobMock = vi.fn();
@@ -417,6 +418,7 @@ vi.mock('~/utils/chat/useAi-internal/backgroundJobPersistence', () => ({
         id: string,
         patch: any
     ) => {
+        await projectionGate;
         const existing = messageStore.get(id);
         if (!existing) return;
         messageStore.set(id, {
@@ -795,6 +797,27 @@ describe('useChat background detach race', () => {
             expect(ensureBackgroundJobTrackerMock).toHaveBeenCalledWith(expect.objectContaining({ userId: 'user-1' }));
             expect(subscribeBackgroundJobMock).not.toHaveBeenCalled();
         } finally { scope.stop(); }
+    });
+
+    it('attaches immediately but awaits the canonical projection before finalization', async () => {
+        const { useChat } = await import('~/composables/chat/useAi');
+        const scope = effectScope();
+        let release!: () => void;
+        projectionGate = new Promise<void>(resolve => { release = resolve; });
+        try {
+            startBackgroundStreamMock.mockResolvedValueOnce({ jobId: 'fast-job' });
+            const chat = scope.run(() => useChat([], 'thread-1'))!;
+            let settled = false;
+            const send = chat.sendMessage('hello', messageOptions()).finally(() => { settled = true; });
+            await waitForCall(subscribeBackgroundJobMock);
+            expect(settled).toBe(false);
+            release();
+            expect(await send).toMatchObject({ status: 'complete' });
+        } finally {
+            release();
+            projectionGate = undefined;
+            scope.stop();
+        }
     });
 
     it('does not dispatch a background admission after the account changes during history capture', async () => {
