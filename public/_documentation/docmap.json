@@ -926,7 +926,7 @@
                     "category": "Using plugins",
                     "categoryOrder": 1,
                     "order": 0,
-                    "summary": "Browse the site catalog, review offline support, listing media and version notes, manage plugins in Instance and Workspace controls, and find enabled tools in the plugin library."
+                    "summary": "Find Pro installation guidance, browse the site catalog, review offline support, listing media and version notes, manage plugins in Instance and Workspace controls, and find enabled tools in the plugin library."
                 },
                 {
                     "name": "library.md",
@@ -935,7 +935,7 @@
                     "category": "Using plugins",
                     "categoryOrder": 1,
                     "order": 1,
-                    "summary": "Connect a marketplace account, browse purchases and coverage, understand reversals, and reconnect after an account restriction."
+                    "summary": "Distinguish personal Plus and individual passes from site Pro, connect a marketplace account, browse purchases and coverage, understand reversals, and reconnect after an account restriction."
                 },
                 {
                     "name": "shop.md",
@@ -944,7 +944,16 @@
                     "category": "Using plugins",
                     "categoryOrder": 1,
                     "order": 2,
-                    "summary": "Browse shelves, add and open private Pro tools without Marketplace, set up plugins, add connectors and prompts, and manage the storefront."
+                    "summary": "Understand member access after Pro coverage ends, browse shelves, add and open private Pro tools without Marketplace, set up plugins, add connectors and prompts, and manage the storefront."
+                },
+                {
+                    "name": "pro.md",
+                    "path": "/plugins/pro",
+                    "title": "OR3 Pro for a self-hosted site",
+                    "category": "Using plugins",
+                    "categoryOrder": 1,
+                    "order": 3,
+                    "summary": "Compare purchase and renewal terms, pair a site, approve versions, try Writing desk, and back up and restore packages."
                 },
                 {
                     "name": "first-plugin.md",

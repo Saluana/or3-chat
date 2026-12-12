@@ -1,5 +1,7 @@
 # Install and manage plugins
 
+For private site releases, follow [OR3 Pro and Writing desk](/documentation/plugins/pro). Review each version separately, including eligible first installs after coverage ends. Back up the site and test compatibility before changing Chat versions. Publishing requires no Pro purchase and follows the same review and signing checks.
+
 **Configuration ready** means the required settings and connections are complete.
 Trusted workspace apps can open their interface directly from Configure; they do
 not require an unrelated document selection. Plugins that operate on a document
