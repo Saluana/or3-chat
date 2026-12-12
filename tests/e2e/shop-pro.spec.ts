@@ -22,7 +22,8 @@ async function checked(response: APIResponse) {
 
 const rebuild = process.env.OR3_PRO_REBUILD === 'true';
 const memberEmail = 'field-observer@example.test';
-const journey = rebuild ? 'Pro restores a stopped snapshot on a fresh offline host' : 'Pro owner restores a private release after lapse and members run it without Marketplace';
+const writingDesk = process.env.OR3_WRITING_DESK === 'true';
+const journey = writingDesk ? 'Writing desk with separately approved local official packages' : rebuild ? 'Pro restores a stopped snapshot on a fresh offline host' : 'Pro owner restores a private release after lapse and members run it without Marketplace';
 test(journey, async ({ browser, baseURL, request }, info) => {
     const root = process.env.OR3_WORKSPACE_CLOUD_E2E_DIR ?? '';
     const registry = process.env.OR3_MARKETPLACE_REGISTRY_ORIGIN ?? '';
@@ -65,6 +66,8 @@ test(journey, async ({ browser, baseURL, request }, info) => {
     async function person(owner: boolean, email = memberEmail) {
         const context = await browser.newContext({ baseURL: origin, viewport: { width: 1440, height: 900 } });
         contexts.push(context);
+        if (writingDesk) await context.route('**/*', route =>
+            new URL(route.request().url()).origin === origin ? route.continue() : route.abort());
         context.on('request', req => {
             const url = new URL(req.url());
             if (url.origin === registry || (!owner && url.origin === origin && url.pathname.startsWith('/api/admin/pro')))
@@ -189,6 +192,22 @@ test(journey, async ({ browser, baseURL, request }, info) => {
         }
     }
     try {
+        if (writingDesk) {
+            const { listWritingDesk, useWritingDesk } = await import('./fixtures/writing-desk');
+            const owner = await person(true);
+            await pair(owner);
+            await listWritingDesk(owner, info, approve, offers);
+            expect(await counts()).toMatchObject({ claims: 2 });
+            await owner.context().close();
+            await control('online', 'false');
+            const offline = await counts();
+            const member = await person(false);
+            await denyAdmin(member);
+            await useWritingDesk(member, info);
+            expect(await counts()).toEqual(offline);
+            expect(browserRegistryCalls).toEqual([]);
+            return;
+        }
         const inventory = join(root, 'inventory.json');
         if (rebuild) {
             const snapshot = JSON.parse(await readFile(inventory, 'utf8'));

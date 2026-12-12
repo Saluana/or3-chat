@@ -130,7 +130,7 @@ async function buildPackage(root: string, plugin: TestPlugin, version: string) {
  * A signed local marketplace. The host under test reaches it over HTTPS and runs
  * its normal signature, advisory, digest and compatibility checks.
  */
-export async function startShopRegistry(input: { root: string; cert: string; key: string; pro?: boolean }) {
+export async function startShopRegistry(input: { root: string; cert: string; key: string; pro?: boolean; writingDesk?: boolean }) {
     const signer = await makeKey('shop-e2e');
     const signing = { keyId: signer.key.keyId, privateKeyBase64: signer.privateKeyBase64 };
     async function publish(plugin: TestPlugin, publisherNamespace = 'acme', publishedAt = new Date(Date.now() - 60_000).toISOString()) {
@@ -148,10 +148,17 @@ export async function startShopRegistry(input: { root: string; cert: string; key
     }
     // Private versions have no public card, metadata route or anonymous download.
     const releases = await Promise.all((input.pro ? [] : SHOP_PLUGINS).map(plugin => publish(plugin)));
-    const pro = input.pro ? await createProHost((version, publishedAt) => publish({
-        id: 'or3.field-notes', name: 'Field Notes', version, summary: 'Record a field observation.',
-        category: 'writing', icon: 'lucide:notebook-pen', license: 'MIT', licenseText: permissive,
-    }, 'or3', publishedAt)) : null;
+    const pro = input.pro ? await createProHost(async (date, year) => {
+        if (input.writingDesk) {
+            const { writingDeskReleases } = await import('./writing-desk-releases');
+            return writingDeskReleases(input.root, signing, date(-4 * year));
+        }
+        const fieldNotes = (version: string, publishedAt: string) => publish({
+            id: 'or3.field-notes', name: 'Field Notes', version, summary: 'Record a field observation.',
+            category: 'writing', icon: 'lucide:notebook-pen', license: 'MIT', licenseText: permissive,
+        }, 'or3', publishedAt);
+        return Promise.all([fieldNotes('2.0.0', date(-5)), fieldNotes('1.1.0', date(-3 * year - 1440)), fieldNotes('1.0.0', date(-4 * year))]);
+    }) : null;
     const snapshot: RegistryAdvisorySnapshot = {
         schemaVersion: 2, revision: 1, sequence: 1, advisories: [],
         keyStatuses: [{ keyId: signer.key.keyId, status: 'active', effectiveAt: new Date(Date.now() - 60_000).toISOString() }],

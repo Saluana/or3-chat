@@ -39,7 +39,7 @@ In **Admin → Shop → OR3 Pro**, expand the Chat result beside an included or 
 Use this walkthrough when both tools are available. It needs no model key or model calls.
 
 1. As owner, review **Prompt Workbench** and **Document Utilities** separately using the steps above, or find free public releases under **Shop → Plugins**. Choose **Free** for this exercise. Both request document and settings read/write access and HTTP network access. Workbench also requests storage access for presets. Check each request before approval.
-2. Enable both in the test workspace. Leave **Default template** blank and **Default transformation** at outline. As a member, open **Plugins → Shop**, find each listing and choose **Get** if needed. Ask the workspace owner to finish any restricted setup.
+2. As a member, open **Plugins → Shop** in the test workspace. Find each listing and choose **Get** if needed, then **Open**. If setup is required, ask the workspace owner to finish it in **My plugins**. Leave **Default template** blank and **Default transformation** at outline.
 3. Open **Prompt Workbench**. Enter `Edit for clarity: {{draft}}` in **Prompt template** and select **Update preview** to expose the variable. Set **draft** to `We will meet on Monday.` and update again. Expect `Edit for clarity: We will meet on Monday.` Enter `Clarity` in **Preset name** and choose **Save preset**.
 4. Open **Document Utilities** and paste these two lines into **Selected content**.
 
@@ -48,7 +48,7 @@ Use this walkthrough when both tools are available. It needs no model key or mod
    We will meet on Monday. Bring notes.
    ```
 
-5. Choose **Outline (offline)** under **Transformation** and select **Transform**. Check for two bullets, “Meeting” and “We will meet on Monday.” The outline keeps the first sentence of each line. Review it before choosing **Create new document** with write permission. Verify the new document and leave the original untouched. **Replace selected document** requires separate confirmation.
+5. Choose **Outline (offline)** under **Transformation** and select **Transform**. Check for two items, “Meeting” and “We will meet on Monday.” The outline keeps the first sentence of each line. Review it before choosing **Create document** with write permission. Verify both bullets in the new document. The original stays untouched. **Replace selected document** requires separate confirmation.
 
 **Run with AI** and model-backed transformations can send text to a provider and incur separate charges. Check the approved model, displayed prices and data policy first.
 
@@ -66,10 +66,14 @@ Use this walkthrough when both tools are available. It needs no model key or mod
 
 5. Save the successful result. Rehearse with Chat stopped on an isolated host, restore the matching snapshot and secrets, disable outbound connections and repeat against the restored root. Require `installedChecked: true` and matching digests. Stop on mismatch. Start the matching Chat version and check the listing, permissions, a record and an attachment. Offline checks establish historical identity only. They cannot detect later revocations or authorize installation.
 
-For a move, rebuild or domain change, pair with the **existing site** without repurchasing. Use **Replace connection** for an existing link. Have the payer verify the old connection is revoked in Marketplace, especially if disconnect was unconfirmed. Use **Previously saved** to review and reinstall safely. Restore data separately from a compatible snapshot. A ZIP alone cannot restore data. Never overwrite newer data or force a package pointer change.
+For a move, rebuild or domain change, pair with the **existing site** without repurchasing. Use **Replace connection** for an existing link. Have the payer verify the old connection is revoked in Marketplace, especially if disconnect was unconfirmed. Open **Previously saved** to find saved versions without entering receipt IDs. Even after a refund or while a purchase is under review, you can review and reinstall safe saved versions. You cannot save new ones during that time. If Marketplace is offline, reconnect and refresh status before trying again.
+
+For a hidden listing, review the exact version, approve it and choose **Install and keep hidden**. This also works when the local package is missing or you need to return to a previous version. Existing member access decisions stay in place. Review visibility separately in **Shop → Plugins**.
+
+Restore data separately from a compatible snapshot. A ZIP alone cannot restore data. Never overwrite newer data or force a package pointer change.
 
 ### Recover a receipt after a signing-key incident
 
-If verification reports a compromised receipt key, preserve the old export. Give Marketplace support the site, release and acquisition IDs from your independent records. Never send a bearer token or private key. A verified replacement covers the same acquisition and does not require renewal or another payment.
+If verification reports a compromised receipt key, preserve the old export. The warning applies to every ID with the same public key, including retired keys. Keep the complete receipt key list for offline checks. Give Marketplace support the site, release and acquisition IDs from your independent records. Never send a bearer token or private key. A verified replacement covers the same acquisition and does not require renewal or another payment.
 
-Use a Chat version that understands replacement attestations. Reconnect to the same site, open **Included versions → Previously saved** and review the exact version again. The old review proof no longer applies. After download, back up both files in the evidence directory again. Keep the original receipt and its nested `replacement` together. Refresh the trusted receipt key list separately and repeat the backup check above. An offline check only knows the key status in that snapshot. If a replacement key is compromised, repeat recovery. A replacement cannot clear a release safety block.
+Use a Chat version that understands replacement attestations. Reconnect to the same site, open **Previously saved** and review the exact version again. The old review proof no longer applies. After download, back up both files in the evidence directory again. Keep the original receipt and its nested `replacement` together. Refresh the trusted receipt key list separately and repeat the backup check above. An offline check only knows the key status in that snapshot. If a replacement key is compromised, repeat recovery. A replacement cannot clear a release safety block.

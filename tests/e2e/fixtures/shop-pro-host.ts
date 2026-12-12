@@ -9,13 +9,13 @@ const error = (status: number, code: string) => Response.json({ error: { code } 
 
 /** Local counterpart of Marketplace's pro-host.test.ts. Only the runner holds private keys.
  * The site ledger outlives pairing tokens. Never log credentials, URLs or request bodies. */
-export async function createProHost(publish: (version: string, publishedAt: string) => Promise<Release>) {
+export async function createProHost(publish: (date: (minutes: number) => string, year: number) => Promise<Release[]>) {
     const now = Date.now();
     const date = (minutes: number) => new Date(now + minutes * 60_000).toISOString();
     // Eligibility ended three years ago. Pairings and newly issued receipts use real time.
     const year = 365 * 1440;
     const includedBefore = date(-3 * year);
-    const releases = await Promise.all([publish('2.0.0', date(-5)), publish('1.1.0', date(-3 * year - 1440)), publish('1.0.0', date(-4 * year))]);
+    const releases = await publish(date, year);
     const included = releases.filter(r => r.document.publishedAt < includedBefore);
     const siteId = 'site_' + hex(16);
     const { publicKey, privateKey } = generateKeyPairSync('ed25519');
@@ -104,7 +104,7 @@ export async function createProHost(publish: (version: string, publishedAt: stri
             if (Number(size) < releases.length) return error(400, 'pro-invalid-input');
             if (guidance) {
                 const items = releases.map(({ document: { releaseId, pluginId, version, publishedAt } }): ProGuidanceItem => ({
-                    releaseId, pluginId, version, publishedAt, firstPublishedAt: releases.at(-1)!.document.publishedAt,
+                    releaseId, pluginId, version, publishedAt, firstPublishedAt: releases.findLast(r => r.document.pluginId === pluginId)!.document.publishedAt,
                     acquisitionId: saved.get(releaseId)?.payload.acquisitionId ?? null,
                     state: publishedAt < includedBefore ? 'included' : 'outside-window',
                     blockReason: null, access: { free: false, individual: true, plusIncluded: false },

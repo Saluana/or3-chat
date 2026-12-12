@@ -11,7 +11,8 @@ import { prepareS3TestBucket } from './s3-test-bucket';
 const sourceRoot = process.cwd();
 const development = process.argv.includes('--development-providers');
 const journeys = process.argv.includes('--journeys');
-const pro = process.argv.includes('--pro');
+const writingDesk = process.argv.includes('--writing-desk');
+const pro = writingDesk || process.argv.includes('--pro');
 if (pro && ['--watch', '--build', '--admin', '--stripe-env', '--managed', '--s3', '--convex-local', '--convex-storage'].some(flag => process.argv.includes(flag)))
     throw new Error('--pro requires the disposable compiled Shop test profile.');
 const shop = pro || process.argv.includes('--shop');
@@ -161,7 +162,7 @@ export function applyTemplate(...args: Parameters<typeof apply>) {
         // Aliases resolve through the tsconfig override in the package script.
         const { startShopRegistry } = await import('../../tests/e2e/fixtures/shop-registry');
         registry = await startShopRegistry({
-            root: join(root, 'registry'), pro,
+            root: join(root, 'registry'), pro, writingDesk,
             cert: await readFile(join(root, 'dev.crt'), 'utf8'),
             key: await readFile(join(root, 'dev.key'), 'utf8'),
         });
@@ -282,7 +283,7 @@ ${adapter}`);
                 OR3_BILLING_SQLITE_PATH: join(root, 'billing.sqlite'),
             } : {}),
             ...(pro ? {
-                OR3_PRO_E2E: 'true', OR3_PRO_REBUILD: 'false', OR3_EXTENSIONS_ROOT: join(root, 'extensions'),
+                OR3_PRO_E2E: 'true', OR3_WRITING_DESK: String(writingDesk), OR3_PRO_REBUILD: 'false', OR3_EXTENSIONS_ROOT: join(root, 'extensions'),
                 OR3_LIBRARY_LINK_SECRET: linkSecret, NUXT_ADMIN_LIBRARY_LINK_SECRET: linkSecret,
             } : {}),
             ...(registry ? {
@@ -301,7 +302,7 @@ ${adapter}`);
         },
     });
     const server = compiled && await run(['bun', 'run', 'build'], billing, { NODE_OPTIONS: '--max-old-space-size=2200' }).exited === 0
-        ? run(['node', '--max-old-space-size=768', '.output/server/index.mjs'], billing, { NODE_ENV: 'production', HOST: '127.0.0.1', PORT: String(port), OR3_ADMIN_JWT_SECRET: crypto.randomUUID() + crypto.randomUUID() }) : null;
+        ? run(['node', '--max-old-space-size=768', ...(writingDesk ? ['--import', './scripts/test/writing-desk-loopback.mjs'] : []), '.output/server/index.mjs'], billing, { NODE_ENV: 'production', HOST: '127.0.0.1', PORT: String(port), OR3_ADMIN_JWT_SECRET: crypto.randomUUID() + crypto.randomUUID() }) : null;
     if (compiled && !server) throw new Error('The compiled test site could not be built.');
     for (let attempt = 0; server && attempt < 60; attempt++) {
         if (await fetch(`http://127.0.0.1:${port}/api/health`).catch(() => null)) break;
@@ -310,7 +311,7 @@ ${adapter}`);
     process.exitCode = await run(command).exited;
     server?.kill();
     await server?.exited;
-    if (pro && registry && process.exitCode === 0) {
+    if (pro && !writingDesk && registry && process.exitCode === 0) {
         const { restoreProSnapshot } = await import('./shop-pro-rebuild');
         const restored = await restoreProSnapshot(root, registry.origin, registry.releaseKeys);
         const next = serveProbe(0);
@@ -364,7 +365,7 @@ ${adapter}`);
         }
     }
     const profile = `cloud-${convex ? 'convex' : 'sqlite'}-${storageProvider}-${development ? 'development' : 'installed'}`;
-    const output = join(sourceRoot, pro ? 'output/shop-pro' : shop ? (shopAdmin ? 'output/shop-admin' : 'output/shop')
+    const output = join(sourceRoot, writingDesk ? 'output/writing-desk' : pro ? 'output/shop-pro' : shop ? (shopAdmin ? 'output/shop-admin' : 'output/shop')
         : billing ? 'output/hosted-billing'
         : chatHome ? `output/workspace-chat-home/${profile}`
         : `output/workspace-assistant-files/review-fixes/${profile}`);

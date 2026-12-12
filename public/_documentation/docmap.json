@@ -953,7 +953,7 @@
                     "category": "Using plugins",
                     "categoryOrder": 1,
                     "order": 3,
-                    "summary": "Compare purchase and renewal terms, pair a site, review permissions, check installed versions before a Chat upgrade, try Writing desk, recover a replaced receipt, and restore a backup."
+                    "summary": "Compare purchase and renewal terms, pair a site, review permissions, check installed versions before a Chat upgrade, preview a prompt and create an offline outline in Writing desk, recover a replaced receipt, and verify a backup against the complete receipt key list."
                 },
                 {
                     "name": "first-plugin.md",
