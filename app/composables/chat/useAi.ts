@@ -23,7 +23,7 @@ import { MAX_CANONICAL_MESSAGE_OUTPUT_BYTES } from '~~/shared/chat/tool-limits';
 import { ChatContextAdmissionError, contextAdmissionFailureReason } from '~~/shared/chat/context-budget';
 import { redactDiagnosticDetails } from '~~/shared/logging/sensitive-metadata';
 import { CONVEX_PROVIDER_ID } from '~~/shared/cloud/provider-ids';
-import { isBackgroundStreamingEnabled } from '~/utils/chat/background-job-transport';
+import { getBackgroundClientToolCapability, isBackgroundStreamingEnabled } from '~/utils/chat/background-job-transport';
 import { createStreamAccumulator } from '~/composables/chat/useStreamAccumulator';
 import { useOpenRouterAuth } from '~/core/auth/useOpenrouter';
 import { resolveOpenRouterKeyAvailability } from '~/core/auth/openRouterKeyAvailability';
@@ -712,7 +712,10 @@ export function useChat(
                     });
                     return backgroundAttachment;
                 }
-            );
+            ).catch(error => {
+                backgroundAttachmentPromise = null;
+                throw error;
+            });
         }
         return backgroundAttachmentPromise;
     }
@@ -933,13 +936,19 @@ export function useChat(
         requestScope.diagnosticCheckpoint = 'save_message';
         const accepted = await pipeline.acceptUserTurn({ requestScope, content, outgoing, sendMessagesParams,
             admissionThreadId, newPromptSelection, firstTurnPromptId, toolDraftId, reviewedToolRevision, chatToolPreferences, workspaceGeneration, preparationSignal,
-            cloud,
+            cloud, hasSavedThreadToolPreferences: preparation.model.hasSavedThreadToolPreferences,
             persistedUserText, parts, files, file_hashes, contextOmission, initialProjectId, composerMessageId,
             projectAttachmentScope, projectExtractionScope, resolveChatProject }, {
             view: { messages, rawMessages }, threadIdRef, hooks, limits: runtimeConfig.public.limits,
             getActivePaneContext, paneBindingOwnedByView: options.paneBindingOwnedByView,
+        }).catch(error => {
+            preparation.model.pendingDecision?.abort();
+            throw error;
         });
-        if ('result' in accepted) return accepted.result;
+        if ('result' in accepted) {
+            preparation.model.pendingDecision?.abort();
+            return accepted.result;
+        }
         if (accepted.connectorDraftTransferred === false) {
             for (const key of ['advertisedToolDefs', 'enabledToolDefs', 'foregroundToolDefs'] as const) {
                 preparation.model[key] = preparation.model[key].filter(tool => !isConnectorToolName(tool.function.name));
@@ -1025,11 +1034,36 @@ export function useChat(
                 });
                 turnPipeline = { prepareTurn, dispatchTurn, acceptUserTurn, nativeRecoveryCandidates };
                 return turnPipeline;
+            }).catch(error => {
+                turnPipelinePromise = null;
+                throw error;
             });
         }
         return turnPipelinePromise;
     }
 
+
+    let warmedAt = -Infinity;
+    let warmedGeneration = -1;
+    let warmedAccount = -1;
+    function prewarmSendPipeline() {
+        if (disposed || import.meta.server) return;
+        const generation = getWorkspaceGeneration();
+        if (generation === warmedGeneration && warmedAccount === accountRevision &&
+            performance.now() - warmedAt < 60_000) return;
+        warmedGeneration = generation;
+        warmedAccount = accountRevision;
+        warmedAt = performance.now();
+        // Intent only. A failed preload must leave the real send free to retry.
+        void Promise.allSettled([
+            ensureTurnPipeline(),
+            import('~/utils/chat/useAi-internal/foregroundStream'),
+            import('~/core/auth/openrouter-build'),
+            import('~/db/project-workspace'),
+            resolveChatLimits(getActiveWorkspaceId() ?? 'local'),
+            !options.forceForeground && backgroundStreamingAllowed.value && getBackgroundClientToolCapability(),
+        ]);
+    }
 
     // END sendMessage
 
@@ -1579,9 +1613,9 @@ export function useChat(
         });
         try {
             const { abortBackgroundJob, pollJobStatus } = await import('../../utils/chat/openrouterStream');
-            let stopping = false;
+            const outcome = { stopping: false };
             const aborted = await abortBackgroundJob(jobId, (state) => {
-                stopping = state === 'cancel_requested';
+                outcome.stopping = state === 'cancel_requested';
                 logBgStream('abort-background-outcome', { jobId, state });
             });
             if (aborted) {
@@ -1589,7 +1623,7 @@ export function useChat(
                 await markBackgroundStopped(request);
                 return;
             }
-            if (stopping) {
+            if (outcome.stopping) {
                 if (backgroundJobId.value === jobId && stoppingJobId !== jobId) {
                     stoppingJobId = jobId;
                     toast.add({ id: `background-stop:${jobId}`, title: 'Stopping response…', color: 'info', duration: 0 });
@@ -1778,6 +1812,7 @@ export function useChat(
         rawMessages,
         sendMessage,
         send: sendMessage,
+        prewarmSendPipeline,
         retryMessage,
         continueMessage,
         loading,

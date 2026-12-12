@@ -467,13 +467,13 @@ async function captureBackgroundUsagePrefix(body: Record<string, unknown>): Prom
 }
 
 export async function startBackgroundStream(
-    params: BackgroundStreamParams
+    params: BackgroundStreamParams & { bodyAdmitted?: boolean }
 ): Promise<BackgroundStreamResult> {
     // Preserve captured choices and bytes before provider/auth/history awaits.
     params = { ...params, body: JSON.parse(JSON.stringify(params.body)) as Record<string, unknown> };
     if (hasReservedConnectorTools(params.body.tools)) throw new Error(CONNECTOR_TOOLS_UNAVAILABLE);
     const contextPolicy = params.contextPolicy ?? await resolveServerContextPolicy(params.body, params.apiKey, useRuntimeConfig().openrouterBaseUrl);
-    params.body = await admitBackgroundProviderBody(params.body, contextPolicy);
+    if (!params.bodyAdmitted) params.body = await admitBackgroundProviderBody(params.body, contextPolicy);
     if (contextPolicy) params.body._context = captureContextEnvelope(contextPolicy);
     let delegationDefaults: BackgroundJobExecution['delegationDefaults'];
     if (params.body._delegationDefaults !== undefined) {
@@ -705,7 +705,7 @@ async function* readBackgroundModelEvents(stream: ReadableStream<Uint8Array>, mo
     const arm = () => {
         started = Date.now();
         timer = setTimeout(() => deadline.abort(new OpenRouterTimeoutError('idle', timeout)), remaining);
-        timer.unref?.();
+        timer.unref();
     };
     const progress = () => {
         clearTimeout(timer);
@@ -735,6 +735,7 @@ export async function consumeBackgroundStream(params: {
     jobId: string;
     stream: ReadableStream<Uint8Array>;
     context: BackgroundStreamParams;
+    initialJob?: BackgroundJob | null;
     provider: DurableBackgroundJobProvider;
     shouldNotify?: () => boolean;
     streamedFieldMode?: StreamedFieldMode;
@@ -742,7 +743,8 @@ export async function consumeBackgroundStream(params: {
 }): Promise<void> {
     const usagePrefix = params.usagePrefix ?? await captureBackgroundUsagePrefix(params.context.body);
     const usageRequestId = crypto.randomUUID();
-    const initialJob = await params.provider.getJob(params.jobId, params.context.userId);
+    const initialJob = params.initialJob === undefined
+        ? await params.provider.getJob(params.jobId, params.context.userId) : params.initialJob;
     const attempt = params.context.attempt ?? initialJob?.attempts;
     let requestUsage = readRequestUsage(initialJob?.usage);
     const contentBase = params.context.execution?.contentBase ?? '';
@@ -772,6 +774,8 @@ export async function consumeBackgroundStream(params: {
     const terminal = createStreamTerminal(params, 'chat', () => ({
         content: fullContent, reasoning: fullReasoning, usage: requestUsage, attempt, chunksReceived: chunks,
     }));
+    let firstText = true;
+    let firstReasoning = true;
     let pendingChunk = '';
     let pendingReasoning = '';
     let lastUpdateAt = Date.now();
@@ -799,12 +803,13 @@ export async function consumeBackgroundStream(params: {
         }, Math.max(0, delayMs));
     };
 
-    const maybeScheduleProgressFlush = () => {
+    const maybeScheduleProgressFlush = (firstDelta: boolean) => {
         const now = Date.now();
         const shouldFlushBySize = pendingChunk.length + pendingReasoning.length >= UPDATE_BUFFER_CHARS;
         const shouldFlushByTime = now - lastUpdateAt >= UPDATE_INTERVAL_MS;
         if (!pendingChunk && !pendingReasoning) return;
-        if (shouldFlushBySize || shouldFlushByTime) {
+        if (firstDelta || shouldFlushBySize || shouldFlushByTime) {
+            clearFlushTimer();
             void flushPending();
         } else {
             const remaining = UPDATE_INTERVAL_MS - (now - lastUpdateAt);
@@ -871,7 +876,8 @@ export async function consumeBackgroundStream(params: {
                 chunks = normalizedState.chunks;
                 pendingChunk += normalizedEvent.type === 'text' ? normalizedEvent.text : '';
 
-                maybeScheduleProgressFlush();
+                maybeScheduleProgressFlush(firstText);
+                if (evt.text) firstText = false;
                 if (flushError) {
                     throw flushError;
                 }
@@ -880,7 +886,8 @@ export async function consumeBackgroundStream(params: {
                 // when no visible answer text exists.
                 fullReasoning = reasoningBase + normalizedState.reasoningText;
                 pendingReasoning += evt.text;
-                maybeScheduleProgressFlush();
+                maybeScheduleProgressFlush(firstReasoning);
+                if (evt.text) firstReasoning = false;
                 if (flushError) {
                     throw flushError;
                 }
@@ -946,6 +953,7 @@ export async function consumeBackgroundStreamWithTools(params: {
     referer: string;
     provider: DurableBackgroundJobProvider;
     context: BackgroundStreamParams;
+    initialJob?: BackgroundJob | null;
     toolRuntime?: Record<string, string>;
     toolRouting?: ToolRoutingAdmission;
     shouldNotify?: () => boolean;
@@ -955,7 +963,9 @@ export async function consumeBackgroundStreamWithTools(params: {
 }): Promise<void> {
     const toolIterationLimit = params.context.execution?.chatLimits?.toolIterations ?? DEFAULT_CHAT_LIMITS.toolIterations;
     const historyAdmission = params.context.execution?.history;
-    const historyJob = historyAdmission ? await params.provider.getJob(params.jobId, params.context.userId) : null;
+    const persistedJob = params.initialJob === undefined
+        ? await params.provider.getJob(params.jobId, params.context.userId) : params.initialJob;
+    const historyJob = historyAdmission ? persistedJob : null;
     const contentBase = params.context.execution?.contentBase ?? '';
     const reasoningBase = params.context.execution?.reasoningBase ?? '';
     let fullContent = contentBase;
@@ -1005,11 +1015,12 @@ export async function consumeBackgroundStreamWithTools(params: {
         toolStates.set(id, { ...state, ...toolReplay.get(id) });
     };
     const toolLedger = new Map<string, ToolLedgerEntry>();
+    let firstText = true;
+    let firstReasoning = true;
     let pendingProviderContent = '';
     let pendingProviderReasoning = '';
     let providerDirtyEvents = 0;
     let lastProviderFlushAt = Date.now();
-    const persistedJob = await params.provider.getJob(params.jobId, params.context.userId);
     const attempt = params.context.attempt ?? persistedJob?.attempts;
     let requestUsage = readRequestUsage(persistedJob?.usage) ?? readRequestUsage(normalizedState.requestUsage);
     for (const call of persistedJob?.tool_calls ?? []) {
@@ -1551,7 +1562,8 @@ export async function consumeBackgroundStreamWithTools(params: {
                     chunks = normalizedState.chunks;
                     pendingProviderContent += evt.text;
                     providerDirtyEvents += 1;
-                    await flushProviderProgress();
+                    await flushProviderProgress(firstText);
+                    if (evt.text) firstText = false;
                 }
                 if (evt.type === 'reasoning') {
                     // Reasoning-only progress must persist and broadcast even
@@ -1560,7 +1572,8 @@ export async function consumeBackgroundStreamWithTools(params: {
                         reasoningBase + normalizedState.reasoningText;
                     pendingProviderReasoning += evt.text;
                     providerDirtyEvents += 1;
-                    await flushProviderProgress();
+                    await flushProviderProgress(firstReasoning);
+                    if (evt.text) firstReasoning = false;
                 }
                 if (evt.type === 'tool_call') {
                     const toolCall = evt.tool_call;
@@ -1715,7 +1728,7 @@ export async function executeBackgroundJob(
     if (hasTools) {
 
         await consumeBackgroundStreamWithTools({
-            jobId,
+            jobId, initialJob: admittedJob,
             body: cleanBody,
             apiKey: params.apiKey,
             referer: params.referer,
@@ -1765,7 +1778,7 @@ export async function executeBackgroundJob(
     }
 
     await consumeBackgroundStream({
-        jobId,
+        jobId, initialJob: admittedJob,
         stream: upstream.body,
         abortSignal: signal,
         context: params,

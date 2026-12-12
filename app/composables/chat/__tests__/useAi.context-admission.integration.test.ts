@@ -230,6 +230,7 @@ describe('native context admission at the actual durable boundary', () => {
                 }
                 return fallback(url, init);
             });
+            let routedAtPersistence = false;
             const paste = scenario === 'paste only';
             const project = scenario === 'project brief';
             let threadId: string | undefined;
@@ -246,8 +247,10 @@ describe('native context admission at the actual durable boundary', () => {
                 : 'Read the record for private-customer-id.';
             expect(await chat(threadId).sendMessage(paste ? '' : request, {
                 model: 'fixture/model', maxCompletionTokens: 100,
+                onUserPersisted: async () => { routedAtPersistence = decisions.length === 1; },
                 ...(paste ? { extraTextParts: ['private-customer-id ' + 'pasted data '.repeat(700)] } : {}),
             })).toMatchObject({ status: 'complete' });
+            expect(routedAtPersistence).toBe(!paste);
             expect(publicDecisions).toEqual([]);
             expect(decisions).toEqual(paste ? [] : [expect.objectContaining({ key: 'fixture-device-key', body: expect.objectContaining({
                 state: expect.objectContaining({ request: request.replace('private-customer-id', '[redacted]') }),

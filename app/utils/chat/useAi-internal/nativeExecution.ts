@@ -14,7 +14,7 @@ import { errorDiagnostics } from '~~/shared/errors';
 import { readAiCompletionNotice } from '~~/shared/ai/events';
 import { contextAdmissionFailureReason } from '~~/shared/chat/context-budget';
 import { startBackgroundStream, prepareOpenRouterRequest } from '~/utils/chat/openrouterStream';
-import { saveNativeRecoveryCheckpoint } from '~/utils/chat/native-recovery';
+import { prepareRecoveryInput, saveNativeRecoveryCheckpoint } from '~/utils/chat/native-recovery';
 import { BackgroundTrackerConflict } from './background-tracker-conflict';
 import { makeAssistantPersister, updateMessageRecord, startForegroundGenerationHeartbeat } from './persistence';
 import { projectCanonicalBackgroundMessage } from './backgroundJobPersistence';
@@ -86,18 +86,28 @@ export function createNativeExecution(ports: TurnLifecyclePorts & {
                 tools: directTools?.length ? [...providerTools, ...directTools] : providerTools.length ? providerTools : undefined,
                 contextPolicy, signal: preparationSignal,
             });
-            const toolRouting = preference && providerTools !== executionTools
-                ? await prepareToolRouting({
-                    db: requestScope.originDb, threadId: requestThreadId, user: userDbMsg,
-                    workspaceId: requestScope.workspaceId, messages: orMessages, decisionRequest: input.decisionRequest,
-                    tools: executionTools, apiKey: effectiveApiKey.value, signal: preparationSignal, background: allowBackgroundStreaming,
-                    preference, registry: toolRegistry, admit: prepareRequest, discoveryOnly: reviewedLossyMessages !== undefined,
-                }) : undefined;
+            const snapshot = input.routingSnapshot;
+            // Hash the immutable input during routing. Source hashing must still
+            // follow the durable routing write, which changes user.data and clock.
+            const [preparedInput, toolRouting] = await Promise.all([
+                prepareRecoveryInput(savedInput),
+                preference && providerTools !== executionTools
+                    ? prepareToolRouting({
+                        initialPreferences: snapshot?.initialPreferences, preferencesCurrent: snapshot?.preferencesCurrent,
+                        priorUserMessages: snapshot?.priorMessagesCurrent(userDbMsg.id, assistantDbMsg.id)
+                            ? snapshot.priorUserMessages : undefined,
+                        pendingDecision: input.pendingDecision,
+                        db: requestScope.originDb, threadId: requestThreadId, user: userDbMsg,
+                        workspaceId: requestScope.workspaceId, messages: orMessages, decisionRequest: input.decisionRequest,
+                        tools: executionTools, apiKey: effectiveApiKey.value, signal: preparationSignal, background: allowBackgroundStreaming,
+                        preference, registry: toolRegistry, admit: prepareRequest, discoveryOnly: reviewedLossyMessages !== undefined,
+                    }) : undefined,
+            ]);
             const providerMessages = toolRouting?.messages ?? orMessages;
             // Durable before inference: rejection or crash cannot append another user turn.
             const checkpoint = await saveNativeRecoveryCheckpoint({ db: requestScope.originDb,
                 requestId, threadId: requestThreadId, user: userDbMsg, assistantMessageId: assistantDbMsg.id,
-                savedInput, messages: orMessages, tools: advertisedToolDefs, delegationDefaults,
+                preparedInput, messages: orMessages, tools: advertisedToolDefs, delegationDefaults,
                 projectContext: () => requestScope.projectContext, projectQuery,
                 masterPrompt: () => useAiSettings().settings.value.masterSystemPrompt, taskPrompt: ports.taskPrompt,
                 cancelled: () => isRequestCancelled(requestScope) });
@@ -187,14 +197,15 @@ export function createNativeExecution(ports: TurnLifecyclePorts & {
                             },
                         }
                     );
-                    const [historyThread, historyAssistant, historyUser] = await Promise.all(
-                        [
-                            requestScope.originDb.threads.get(requestThreadId),
-                            requestScope.originDb.messages.get(
-                                assistantDbMsg.id
-                            ),
-                            toolRouting ? requestScope.originDb.messages.get(userDbMsg.id) : userDbMsg,
-                        ]
+                    // Read the post-hook rows in one consistent snapshot. The
+                    // assistant must already contain this admission identity.
+                    const db = requestScope.originDb;
+                    const [historyThread, historyAssistant, historyUser] = await db.transaction(
+                        'r', db.threads, db.messages, () => Promise.all([
+                            db.threads.get(requestThreadId),
+                            db.messages.get(assistantDbMsg.id),
+                            toolRouting ? db.messages.get(userDbMsg.id) : userDbMsg,
+                        ])
                     );
                     if (!historyThread || !historyAssistant || !historyUser) {
                         throw new Error(
@@ -289,7 +300,10 @@ export function createNativeExecution(ports: TurnLifecyclePorts & {
                             background_job_status: 'streaming',
                         } as Record<string, unknown>;
                     }
-                    await projectCanonicalBackgroundMessage(
+                    // Queue the guarded transaction first, then open SSE immediately.
+                    // The server already owns this job; a local projection failure
+                    // cannot turn its eventual completion into a failed admission.
+                    const projection = projectCanonicalBackgroundMessage(
                         requestScope.originDb,
                         assistantDbMsg.id,
                         {
@@ -300,10 +314,12 @@ export function createNativeExecution(ports: TurnLifecyclePorts & {
                                 generation_mode: 'background',
                                 generation_state: 'streaming',
                             },
-                        }
-                    );
+                        },
+                        { admissionId: backgroundAdmissionId, generationId: newStreamId, jobId: result.jobId }
+                    ).catch(() => {
+                        warnBgStream('background-job-projection-failed', { jobId: result.jobId });
+                    });
 
-                    requestScope.jobId = result.jobId;
                     const ownsCurrentThread = ownsCurrentView(requestScope);
                     if (ownsCurrentThread) {
                         backgroundJobId.value = result.jobId;
@@ -347,7 +363,7 @@ export function createNativeExecution(ports: TurnLifecyclePorts & {
                         threadId: requestThreadId,
                         messageId: assistantDbMsg.id,
                     });
-                    const completion = await tracker.completion;
+                    const [completion] = await Promise.all([tracker.completion, projection]);
                     if (completion.trackingInterrupted) {
                         requestScope.attached.value = false;
                         return {

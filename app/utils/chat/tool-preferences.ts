@@ -39,7 +39,8 @@ export async function readTemplateToolExclusions(db: Or3DB): Promise<string[]> {
 export async function readChatToolPreferenceSnapshot(db: Or3DB, threadId?: string | null, draftId?: string) {
     const { row, revision } = await getKvRecordByName(chatToolPreferenceKey(threadId, draftId), db);
     const snapshot = (preferences: ChatToolPreferences) => ({
-        preferences, revision, cleared: row?.value === null && row.deleted !== true,
+        preferences, revision, hasSavedThreadToolPreferences: Boolean(threadId && row?.value && !row.deleted),
+        cleared: row?.value === null && row.deleted !== true,
     });
     const disabled = { enabled: false, connectorsEnabled: false, tools: {} };
     if (row?.value) {

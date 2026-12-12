@@ -184,6 +184,8 @@
             <div
                 v-bind="innerInputContainerProps"
                 :inert="workspaceHomeEditorOpen || undefined"
+                @pointerdown.capture="prewarmComposer"
+                @beforeinput.capture.once="prewarmComposer"
                 :class="[
                     'chat-inner-input-container',
                     innerInputContainerClass,
@@ -573,7 +575,7 @@ if (promptOwnerId.value) {
     if (pre) pendingPromptId.value = pre;
 }
 const panePendingPrompt = usePanePendingPrompt(promptOwnerId);
-const chat = shallowRef<ChatInstance>(
+const chat = shallowRef<ChatInstance & { prewarmSendPipeline?: () => void }>(
     useChat(
         props.messageHistory,
         props.threadId,
@@ -1975,6 +1977,11 @@ const actionIconClasses = computed(() => readyMessageRenderer.value === CORE_APP
     ? sharedMessageTheme.actionIconClasses.value
     : noActionIconClasses);
 provide(chatMessageViewKey, { actionIconClasses, toast });
+function prewarmComposer() {
+    chat.value.prewarmSendPipeline?.();
+    if (!readyMessageRenderer.value && !messageRendererLoad.value)
+        void loadAsyncComponent(messageRenderer.value).catch(() => {});
+}
 const messageRendererLoad = shallowRef<Promise<void> | null>(null);
 if (!import.meta.server) {
     watch(

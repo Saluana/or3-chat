@@ -9,6 +9,8 @@ import { resizePreview } from '~/utils/files/resizePreview';
 import ChatMessage from '../ChatMessage.vue';
 import PaletteImageThumb from '../../search/PaletteImageThumb.vue';
 
+vi.mock('@nuxt/ui/components/Icon.vue', () => ({ default: { template: '<span />' } }));
+
 const files = vi.hoisted(() => ({ meta: vi.fn(), blob: vi.fn() }));
 vi.mock('~/db/files', () => ({ getFileMeta: files.meta, getFileBlob: files.blob }));
 const hash = `sha256:${'a'.repeat(64)}`;

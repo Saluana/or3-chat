@@ -1,0 +1,49 @@
+import Dexie, { type IntervalTree, type ObservabilitySet } from 'dexie';
+
+// Dexie reports committed writes, including writes from other tabs. Unrelated
+// workspaces can cause a conservative cache miss. Never retain message data.
+let writes = 0;
+let preferenceWrites = 0;
+let messageWrites = 0;
+let lastMessageKeys: [string, string] | undefined;
+
+// Dexie's primary-key mutation range must contain exactly two point keys.
+// Never retain a whole change set from a large import or sync transaction.
+function appendedPair(tree: IntervalTree | undefined): [string, string] | undefined {
+    if (!tree || !('from' in tree) || tree.from !== tree.to || typeof tree.from !== 'string') return;
+    const other = tree.l ?? tree.r;
+    if (!other || (tree.l && tree.r) || other.l || other.r || other.from !== other.to || typeof other.from !== 'string') return;
+    return [tree.from, other.from];
+}
+
+function changed(parts: ObservabilitySet) {
+    writes++;
+    let messages = false;
+    for (const part of Object.keys(parts)) {
+        const [index, table] = part.split('/').reverse();
+        const name = table?.split('_').at(-1);
+        if (name === 'kv' || name === 'tombstones') preferenceWrites++;
+        if (name !== 'messages') continue;
+        if (!messages) {
+            messages = true;
+            messageWrites++;
+            lastMessageKeys = undefined;
+        }
+        if (index === '') lastMessageKeys = appendedPair(parts[part]);
+    }
+}
+Dexie.on('storagemutated', changed);
+if (import.meta.hot) import.meta.hot.dispose(() => Dexie.on.storagemutated.unsubscribe(changed));
+
+export function captureTurnReads() {
+    const start = writes;
+    const preferences = preferenceWrites;
+    const messages = messageWrites;
+    return {
+        unchanged: () => writes === start,
+        preferencesCurrent: () => preferenceWrites === preferences,
+        // Acceptance itself appends the new pair in one atomic transaction.
+        priorMessagesCurrent: (user: string, assistant: string) => messageWrites === messages + 1
+            && !!lastMessageKeys && lastMessageKeys.includes(user) && lastMessageKeys.includes(assistant),
+    };
+}

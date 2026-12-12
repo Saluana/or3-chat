@@ -17,8 +17,14 @@ async function openAiSettings(page: Page, view: 'openai' | 'fast') {
 }
 
 async function chooseModel(page: Page, name: string) {
-    await page.getByRole('button', { name: 'Settings', exact: true }).last().click();
-    await page.getByRole('button', { name: 'Current model' }).click();
+    const settings = page.getByRole('button', { name: 'Settings', exact: true }).last();
+    const model = page.getByRole('button', { name: 'Current model', exact: true });
+    // A cold Vite dependency reload can close the popover after the first click.
+    await expect(async () => {
+        if (!await model.isVisible()) await settings.click({ timeout: 5000 });
+        await expect(model).toBeVisible({ timeout: 5000 });
+    }).toPass({ timeout: 30_000 });
+    await model.click();
     await page.getByRole('button', { name: 'Open full catalog', exact: true }).click();
     const catalog = page.getByRole('dialog', { name: 'Model catalog', exact: true });
     await catalog.getByRole('listitem').filter({ hasText: name.replace(' (OpenAI key)', '') }).getByRole('button', { name: 'Use model', exact: true }).click();
@@ -751,7 +757,8 @@ test('switching tabs while a saved turn is preparing does not lose its reply', a
     await expect(routerReplies(page)).toHaveCount(1, { timeout: 30_000 });
     await page.evaluate(() => (window as any).releaseSwitchPreparation());
     await page.locator(`[id="${originalTabId}"]`).click();
-    await expect(page.getByRole('tabpanel').getByText('separate conversation', { exact: true }).filter({ visible: true })).toHaveCount(0);
+    await expect(page.getByRole('tabpanel').getByText('switch-before-admission', { exact: true })).toBeVisible();
+    await expect(page.getByRole('tabpanel').getByText('separate conversation', { exact: true })).toBeHidden();
     await expect(routerReplies(page)).toHaveCount(2, { timeout: 30_000 });
     await expect(page).toHaveURL(originalChatUrl);
     await page.reload();

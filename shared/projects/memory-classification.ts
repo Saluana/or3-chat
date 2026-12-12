@@ -127,7 +127,7 @@ export async function classifyMemoryReference(
             // OpenRouter-compatible gateways may not implement Decisions: keep the saved fact unclassified.
             const origin = memoryInferenceOrigin(baseUrl);
             if (!origin) return result;
-            decide = await createOpenRouterDecisions({ apiKey, origin, signal: controller.signal, beforeDispatch });
+            decide = createOpenRouterDecisions({ apiKey, origin, signal: controller.signal, beforeDispatch });
         }
         const timeout = new Promise<never>((_, reject) => {
             timer = setTimeout(() => {

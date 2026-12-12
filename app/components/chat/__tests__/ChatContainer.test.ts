@@ -98,6 +98,7 @@ const makeChatInstance = vi.hoisted(
             tailAssistant,
             backgroundJobId: ref<string | null>(null),
             backgroundJobMode: ref('none'),
+            prewarmSendPipeline: vi.fn(),
             sendMessage: vi.fn().mockResolvedValue(undefined),
             retryMessage: vi.fn(),
             continueMessage: vi.fn(),
@@ -317,6 +318,21 @@ describe('ChatContainer', () => {
             },
         };
     }
+
+    it('warms a blank composer and its renderer only on user intent', async () => {
+        const instance = makeChatInstance();
+        instance.threadId.value = undefined;
+        const load = vi.fn(async () => LazyChatMessage);
+        const wrapper = mountChatInstance(instance, { threadId: undefined }, defineAsyncComponent(load));
+        await nextTick();
+        expect(load).not.toHaveBeenCalled();
+        expect(instance.prewarmSendPipeline).not.toHaveBeenCalled();
+        await wrapper.get('.chat-inner-input-container').trigger('beforeinput');
+        expect(instance.prewarmSendPipeline).toHaveBeenCalledOnce();
+        expect(load).toHaveBeenCalledOnce();
+        expect(instance.sendMessage).not.toHaveBeenCalled();
+        wrapper.unmount();
+    });
 
     it('keeps the loading placeholder until the themed message renderer is ready', async () => {
         const instance = makeChatInstance();
