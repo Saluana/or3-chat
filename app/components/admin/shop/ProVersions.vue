@@ -25,6 +25,23 @@
             {{ status }}
         </p>
         <p v-if="error" role="alert" class="text-error">{{ error }}</p>
+        <ProUpgrade
+            v-if="revision"
+            :key="revision + inventoryRevision"
+            :link="link"
+            :included-before="includedBefore"
+            :revision="revision"
+            :current="current"
+        />
+        <p v-if="problem" role="status" class="text-sm">{{ problem }}</p>
+        <UButton
+            v-if="reportCursor"
+            color="neutral"
+            variant="soft"
+            :disabled="pending"
+            @click="check(current, reportCursor)"
+            >Load more current reports</UButton
+        >
         <ul
             v-if="rows.length"
             class="divide-y divide-[var(--md-outline-variant)] rounded-[var(--md-border-radius)] border border-[var(--md-outline-variant)] px-4"
@@ -58,6 +75,12 @@
                         <span v-if="installed.has(row.releaseId)" class="text-success">Installed</span>
                         <span v-if="!row.available" class="text-error">Blocked</span>
                     </div>
+                    <ProReport
+                        v-if="checked"
+                        :report="currentReport(row)"
+                        :chat-version="current"
+                        :supported="supported"
+                    />
                     <p v-if="!row.available" class="text-xs">
                         {{ blockMessage(row) }} Choose another version or contact support with
                         {{ row.releaseId }}.
@@ -134,6 +157,8 @@
             v-model:open="open"
             :plugin-id="selection.pluginId"
             :saved="selection.query"
+            :compatibility="find({ ...selection.query, pluginId: selection.pluginId })"
+            :supported="supported"
             :site-label="link.label"
             :plugins="plugins"
             @added="added"
@@ -152,6 +177,10 @@ import {
     ref,
     shallowRef,
 } from 'vue';
+import { version as current } from '~~/package.json';
+import ProUpgrade from './ProUpgrade.vue';
+import ProReport from './ProReport.vue';
+import { useProCompatibility } from '~/composables/admin/useProCompatibility';
 import { $fetch } from 'ofetch';
 import type { AdminShop, AdminShopPlugin } from '~~/server/api/admin/shop/offers/index.get';
 import type { ProGuidanceItem, ProGuidancePage } from '~~/shared/pro/guidance';
@@ -176,6 +205,24 @@ const mode = ref<Mode>('releases');
 onMounted(() => void load('releases'));
 const cursor = ref<string | null>(null);
 const revision = ref('');
+const inventoryRevision = ref(0);
+const {
+    check,
+    find,
+    installed: localVersions,
+    checked,
+    supported,
+    pending,
+    problem,
+    cursor: reportCursor,
+    reset,
+} = useProCompatibility(props, () => revision.value);
+function currentReport(row: ProRelease) {
+    const local = localVersions.value.find((item) => item.releaseId === row.releaseId);
+    const report = find(row);
+    if (!report || (local && !find(local)) || (!row.available && report.safety === 'ok')) return;
+    return report;
+}
 const rows = ref<ProRelease[]>([]);
 const plugins = shallowRef<AdminShopPlugin[]>([]);
 const busy = ref(false);
@@ -320,6 +367,8 @@ async function load(filter: Mode, after?: string) {
     status.value = 'Checking versions…';
     if (!after) {
         resetGuidance();
+        reset();
+        revision.value = '';
         mode.value = filter;
         rows.value = [];
         cursor.value = null;
@@ -341,6 +390,8 @@ async function load(filter: Mode, after?: string) {
             (after && page.linkRevision !== revision.value)
         ) {
             resetGuidance();
+            reset();
+            revision.value = '';
             rows.value = [];
             cursor.value = null;
             status.value = '';
@@ -350,7 +401,10 @@ async function load(filter: Mode, after?: string) {
         }
         if (shop) plugins.value = shop.plugins;
         revision.value = page.linkRevision;
-        if (!after) void loadGuidance();
+        if (!after) {
+            void loadGuidance();
+            void check(current);
+        }
         cursor.value = page.nextCursor;
         rows.value.push(...('releases' in page ? page.releases : page.acquisitions));
         status.value = rows.value.length
@@ -421,6 +475,8 @@ async function choose(row: ProRelease) {
 async function added(message: string) {
     open.value = false;
     status.value = message;
+    inventoryRevision.value++;
+    void check(current);
     try {
         plugins.value = (await $fetch<AdminShop>('/api/admin/shop/offers', options)).plugins;
     } catch {

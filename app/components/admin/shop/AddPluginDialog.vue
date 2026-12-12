@@ -42,7 +42,7 @@
         <UAlert v-else-if="!review" role="alert" color="error" variant="soft" title="This plugin cannot be added right now" :description="failure">
             <template #actions>
                 <UButton color="neutral" variant="outline" @click="choose(selected, selectedVersion)">Try again</UButton>
-                <UButton v-if="!saved" color="neutral" variant="outline" to="/admin/shop/pro">Check OR3 Pro versions</UButton>
+                <UButton v-if="paid && !saved" color="neutral" variant="outline" to="/admin/shop/pro">Check OR3 Pro versions</UButton>
             </template>
         </UAlert>
 
@@ -73,6 +73,10 @@
                     </p>
                 </div>
                 <USelect v-else :model-value="review.version" :items="review.versions" aria-labelledby="shop-add-version" class="w-40" :disabled="Boolean(step)" @update:model-value="choose(review.pluginId, $event)" />
+            </div>
+            <div v-if="review.access" class="review-row">
+                <h4>Compatibility</h4>
+                <ProReport :report="compatibility?.envelopeDigest === review.access.envelopeDigest ? compatibility : undefined" :chat-version="currentChat" :supported="!!supported" />
             </div>
             <div v-if="review.access" class="review-row">
                 <h4>Source</h4>
@@ -155,6 +159,9 @@
 </template>
 
 <script setup lang="ts">
+import { version as currentChat } from '~~/package.json';
+import type { ProCompatibilityItem } from '~~/shared/pro/compatibility';
+import ProReport from './ProReport.vue';
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, useTemplateRef, watch } from 'vue';
 import type { ProReviewQuery } from '~~/shared/pro/releases';
 import type { AdminShopPlugin } from '~~/server/api/admin/shop/offers/index.get';
@@ -174,6 +181,8 @@ const props = defineProps<{
     pluginId?: string;
     saved?: ProReviewQuery;
     siteLabel?: string;
+    compatibility?: ProCompatibilityItem;
+    supported?: boolean;
     plugins: readonly AdminShopPlugin[];
 }>();
 const emit = defineEmits<{ 'update:open': [value: boolean]; added: [message: string]; closed: [] }>();
@@ -236,6 +245,7 @@ const keepCount = ref<number | null>(null);
 /** The workspace holding a plugin that waits for its settings. */
 const setup = ref<string | null>(null);
 const failure = ref('');
+const paid = ref(false);
 const notice = ref('');
 const message = useTemplateRef<HTMLElement>('message');
 const statusArea = useTemplateRef<HTMLElement>('status');
@@ -247,6 +257,7 @@ async function choose(pluginId: string, version?: string) {
     selected.value = pluginId;
     selectedVersion.value = version;
     reviewing.value = true;
+    paid.value = false;
     show(null);
     try {
         const answer = await readShopReview(pluginId, version, props.saved);
@@ -256,8 +267,9 @@ async function choose(pluginId: string, version?: string) {
         const problem = shopAdminError(error, props.saved
             ? 'Check the Pro connection and reopen this version from Previously saved.'
             : 'The marketplace could not be reached. Nothing was changed.');
-        failure.value = problem.code === 'paid' && !props.saved
-            ? 'This release needs private access. Check Included versions for this site. Personal purchases stay in Marketplace Library.'
+        paid.value = problem.code === 'paid';
+        failure.value = paid.value && !props.saved
+            ? 'Personal purchases stay in Marketplace Library. If your site owns this release, check OR3 Pro → Included versions.'
             : problem.message;
     } finally {
         if (current === reviewGeneration) {

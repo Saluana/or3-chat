@@ -1,3 +1,5 @@
+import { version as currentChat } from '~~/package.json';
+import ProUpgrade from '~/components/admin/shop/ProUpgrade.vue';
 import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
 import { flushPromises, mount } from '@vue/test-utils';
 import ProVersions from '~/components/admin/shop/ProVersions.vue';
@@ -369,5 +371,125 @@ describe('Site Pro in Shop', () => {
         expect((await useAddToShop().run(initial, choice)).status).toBe(matches ? 'added' : 'failed');
         expect(mocks.adopt).toHaveBeenCalledTimes(matches ? 1 : 0);
         expect(mocks.start).not.toHaveBeenCalled();
+    });
+});
+
+describe('Owner upgrade check', () => {
+    const report = {
+        ...row,
+        envelopeDigest: 'b'.repeat(64),
+        outcome: 'passed',
+        safety: 'ok',
+        testedAt: '2025-01-01T00:00:00Z',
+        configuration: 'Staging',
+        permissionsAdded: ['notes.read'],
+        permissionsRemoved: ['notes.write'],
+        requiredChanges: ['Migrate settings'],
+        backup: 'Copy the volume',
+        rollback: 'Restore the volume',
+        details: 'Covered advice',
+    };
+    it.each([true, false])('checks the exact envelope again in review (matches=%s)', async (matches) => {
+        const fallback = mocks.request.getMockImplementation()!;
+        mocks.request.mockImplementation(async (path, options) => {
+            if (path !== '/api/admin/pro/compatibility') return fallback(path, options);
+            expect(options.query.chatVersion).toBe(currentChat);
+            return {
+                ...page, chatVersion: currentChat, installed: [],
+                items: [{ ...report, envelopeDigest: matches ? access.envelopeDigest : 'other' }],
+            };
+        });
+        const panel = mount(ProVersions, { props: { link, includedBefore }, global: { stubs } });
+        await flushPromises();
+        expect(panel.get('[data-pro-release="rel_1"]').text()).toContain('Test passed');
+        await panel.get('[data-pro-release="rel_1"] button').trigger('click');
+        await vi.waitFor(() => expect(panel.findComponent(AddPluginDialog).exists()).toBe(true));
+        await flushPromises();
+        const dialog = panel.getComponent(AddPluginDialog);
+        expect(dialog.text()).toContain(matches ? 'Test passed' : 'No matching report');
+        expect(dialog.text()).not.toContain('Covered advice');
+        panel.unmount();
+    });
+    it('checks exact installed builds across pages and warns for mismatched or missing evidence', async () => {
+        const panel = mount(ProUpgrade, {
+            props: { link, includedBefore, revision: 'rev', current: '0.1.144' },
+            global: {
+                stubs: {
+                    ...stubs,
+                    UInput: {
+                        template: '<input @input="$emit(\'update:modelValue\', $event.target.value)" />',
+                    },
+                },
+            },
+        });
+        expect(mocks.request).not.toHaveBeenCalled();
+        await panel.get('input').setValue('0.1.145');
+        const installed = [
+            report,
+            { ...report, pluginId: 'other', releaseId: 'rel_2' },
+            { ...report, pluginId: 'third', releaseId: 'rel_3' },
+        ];
+        mocks.request.mockResolvedValueOnce({
+            ...page,
+            chatVersion: '0.1.145',
+            installed,
+            items: [report],
+            nextCursor: 'next',
+        });
+        await panel.get('form').trigger('submit');
+        await flushPromises();
+        expect(mocks.request).toHaveBeenCalledWith(
+            '/api/admin/pro/compatibility',
+            expect.objectContaining({
+                query: { chatVersion: '0.1.145', limit: 20, cursor: undefined },
+            })
+        );
+        expect(panel.text()).toContain('Test passed');
+        expect(panel.text()).toContain('New permissions · notes.read');
+        expect(panel.text()).toContain('Removed permissions · notes.write');
+        expect(panel.text()).not.toContain('Covered advice');
+        mocks.request.mockResolvedValueOnce({
+            ...page,
+            chatVersion: '0.1.145',
+            items: [
+                { ...installed[1], outcome: 'failed' },
+                { ...installed[2], envelopeDigest: 'c'.repeat(64) },
+            ],
+        });
+        await panel.findAll('button').at(-1)!.trigger('click');
+        await flushPromises();
+        expect(panel.get('[data-pro-installed="rel_2"]').text()).toContain('Test failed');
+        expect(panel.get('[data-pro-installed="rel_2"]').text()).toContain('Restore the volume');
+        expect(panel.get('[data-pro-installed="rel_3"]').text()).toContain('No matching report');
+        await panel.get('input').setValue('0.1.x');
+        expect(panel.text()).not.toContain('Test passed');
+        await panel.get('form').trigger('submit');
+        expect(panel.text()).toContain('Enter an exact Chat version');
+        expect(mocks.request).toHaveBeenCalledTimes(2);
+        panel.unmount();
+    });
+    it('discards a stale site revision and never treats an untested release as passed', async () => {
+        const panel = mount(ProUpgrade, {
+            props: { link, includedBefore, revision: 'rev', current: '0.1.144' },
+            global: { stubs },
+        });
+        const data = {
+            ...page,
+            chatVersion: '0.1.144',
+            installed: [report],
+            items: [{ ...report, outcome: 'untested' }],
+        };
+        mocks.request
+            .mockResolvedValueOnce(data)
+            .mockResolvedValueOnce({ ...data, linkRevision: 'old' });
+        await panel.get('form').trigger('submit');
+        await flushPromises();
+        expect(panel.text()).toContain('Untested');
+        expect(panel.text()).toContain('Pause the upgrade');
+        await panel.get('form').trigger('submit');
+        await flushPromises();
+        expect(panel.text()).toContain('Could not confirm');
+        expect(panel.text()).not.toContain('Untested');
+        panel.unmount();
     });
 });

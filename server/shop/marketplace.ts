@@ -48,7 +48,7 @@ async function readSignedPackage(pluginId: string, version: string, site?: SiteR
             ? await siteAccessFor(site!.event).download(signed.access, signed.resolved, archive)
             : await signed.client.downloadArtifact({ resolved: signed.resolved, stagingPath: archive });
         if (!download.ok) {
-            if (!site && download.failure.code === 'coverage-required') refuse('paid', 'This plugin is sold in the marketplace. Paid plugins cannot be added to the Shop yet.');
+            if (!site && download.failure.code === 'coverage-required') refuse('paid', 'Personal purchases stay in Marketplace Library. For a site purchase, check OR3 Pro → Included versions.');
             refuse(download.failure.code, `The release could not be checked. ${download.failure.message}`);
         }
         const packagePath = join(directory, 'package');
@@ -80,7 +80,7 @@ export async function reviewMarketplacePlugin(pluginId: string, requestedVersion
     const entry: CatalogEntry | null = site ? {} : (await readCatalogEntry(pluginId).catch(() => null)) as CatalogEntry | null;
     if (!entry) refuse('marketplace_unreachable', 'The marketplace could not be reached. Try again.', 503);
     if (entry.price?.kind !== undefined && entry.price.kind !== 'free') {
-        refuse('paid', 'This plugin is sold in the marketplace. Paid plugins cannot be added to the Shop yet.');
+        refuse('paid', 'Personal purchases stay in Marketplace Library. For a site purchase, check OR3 Pro → Included versions.');
     }
 
     const policies = new SitePluginPolicyStore();

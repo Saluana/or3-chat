@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { H3Event } from 'h3';
+import { proCompatibility } from '../compatibility';
 import { proGuidance } from '../guidance';
 import { createProStore, digest } from '../store';
 import { mkdtemp, rm } from 'node:fs/promises';
@@ -13,6 +14,7 @@ const mocks = vi.hoisted(() => ({
     fetch: vi.fn(),
     header: vi.fn(),
 }));
+vi.mock('../installed', () => ({ installedProVersions: async () => [] }));
 vi.mock('../../api', () => ({ requireAdminApiContext: mocks.auth }));
 vi.mock('#imports', () => ({ useRuntimeConfig: () => ({}) }));
 vi.mock('../../library/config', () => ({ resolveLibraryLinkConfig: mocks.config }));
@@ -117,6 +119,137 @@ describe('Pro guidance', () => {
         ]) {
             mocks.fetch.mockResolvedValueOnce(Response.json(body));
             expect(await proGuidance(event)).toMatchObject({ error: { code: 'pro-invalid-response' } });
+        }
+    });
+});
+
+describe('Pro compatibility', () => {
+    const chatVersion = '0.1.144-rc.1+build.2';
+    const report = {
+        releaseId: item.releaseId,
+        pluginId: item.pluginId,
+        version: item.version,
+        envelopeDigest: 'b'.repeat(64),
+        safety: 'ok',
+        outcome: 'failed',
+        configuration: 'Staging',
+        testedAt: '2025-01-02T00:00:00Z',
+        evidenceSha256: 'a'.repeat(64),
+        requiredChanges: ['Update settings'],
+        permissionsAdded: ['notes.read'],
+        permissionsRemoved: [],
+        backup: 'Copy data',
+        rollback: 'Restore snapshot',
+        details: 'Current advice',
+    };
+    const body = { ...page, chatVersion, items: [report] };
+    beforeEach(() => {
+        mocks.query.mockReturnValue({ chatVersion, limit: '20' });
+    });
+    it('requires an owner before reading input and keeps the link private', async () => {
+        mocks.auth.mockRejectedValueOnce(Error('Forbidden'));
+        await expect(proCompatibility(event)).rejects.toThrow('Forbidden');
+        expect(mocks.auth).toHaveBeenCalledWith(event, {
+            ownerOnly: true,
+            superAdminOnly: true,
+            mutation: false,
+        });
+        expect(mocks.query).not.toHaveBeenCalled();
+        mocks.fetch.mockResolvedValueOnce(Response.json(body));
+        const result = await proCompatibility(event);
+        expect(result).toMatchObject({
+            chatVersion,
+            items: [{ ...report, details: null }],
+            linkRevision: expect.stringMatching(/^[a-f0-9]{64}$/),
+        });
+        expect(JSON.stringify(result)).not.toContain(token);
+        expect(mocks.fetch).toHaveBeenCalledWith(
+            config.registryOrigin +
+                '/api/v1/pro/host/compatibility?chatVersion=0.1.144-rc.1%2Bbuild.2&limit=20',
+            expect.objectContaining({
+                headers: expect.objectContaining({ authorization: 'Bearer ' + token }),
+            })
+        );
+    });
+    it('keeps advice only during current support for a safe release', async () => {
+        for (const safety of ['ok', 'safety', 'verification']) {
+            mocks.fetch.mockResolvedValueOnce(
+                Response.json({
+                    ...body,
+                    status: {
+                        ...status,
+                        purchase: {
+                            ...status.purchase,
+                            support: 'current',
+                            includedBefore: '2099-01-01T00:00:00Z',
+                        },
+                    },
+                    items: [{ ...report, safety }],
+                })
+            );
+            expect(await proCompatibility(event)).toMatchObject({
+                items: [
+                    {
+                        safety,
+                        details: safety === 'ok' ? report.details : null,
+                        rollback: report.rollback,
+                    },
+                ],
+            });
+        }
+    });
+    it('accepts an explicit untested report with recovery steps on a later page', async () => {
+        mocks.query.mockReturnValue({ chatVersion, cursor: 'more' });
+        const untested = {
+            ...report, outcome: 'untested', testedAt: null, configuration: null, evidenceSha256: null,
+            requiredChanges: [], permissionsAdded: [], details: null,
+        };
+        mocks.fetch.mockResolvedValueOnce(Response.json({ ...body, items: [untested] }));
+        const result = await proCompatibility(event);
+        expect(result).toMatchObject({ items: [untested] });
+        expect(result).not.toHaveProperty('installed');
+    });
+    it('rejects selector injection and non-exact versions', async () => {
+        for (const input of [
+            {},
+            { chatVersion, siteId: link.siteId },
+            ...['v1.0.0', '1.0', '^1.0.0', '01.2.3', '1.2.3-03', [chatVersion]].map((chatVersion) => ({
+                chatVersion,
+            })),
+        ]) {
+            mocks.query.mockReturnValue(input);
+            expect(await proCompatibility(event)).toMatchObject({
+                error: { code: 'pro-invalid-input' },
+            });
+        }
+        expect(mocks.fetch).not.toHaveBeenCalled();
+    });
+    it('rejects crossed identities and inconsistent reports', async () => {
+        mocks.fetch.mockResolvedValueOnce(
+            Response.json({ ...body, status: { ...status, role: 'development' } })
+        );
+        expect(await proCompatibility(event)).toMatchObject({
+            error: { code: 'pro-link-changed' },
+        });
+        for (const value of [
+            { ...body, chatVersion: '0.1.144' },
+            { ...body, items: [report, report] },
+            { ...body, nextCursor: 'next' },
+            ...[
+                { token },
+                { outcome: 'untested' },
+                { testedAt: null },
+                { configuration: '' },
+                { evidenceSha256: 'bad' },
+                { envelopeDigest: 'A'.repeat(64) },
+                { permissionsRemoved: ['notes.read'] },
+                { backup: '' },
+            ].map((extra) => ({ ...body, items: [{ ...report, ...extra }] })),
+        ]) {
+            mocks.fetch.mockResolvedValueOnce(Response.json(value));
+            expect(await proCompatibility(event)).toMatchObject({
+                error: { code: 'pro-invalid-response' },
+            });
         }
     });
 });

@@ -76,7 +76,7 @@ export function createProTransport(origin: string, timeoutMs = 10_000) {
                 },
                 ...(body === undefined ? {} : { body: JSON.stringify(body) }),
             });
-            const raw = await readBoundedBody(response, { maxBytes: 64 * 1024 });
+            const raw = await readBoundedBody(response, { maxBytes: path.startsWith('host/compatibility?') ? 1024 * 1024 : 64 * 1024 });
             if (!raw.ok)
                 return failure(
                     raw.code === 'response-too-large' ? 'pro-invalid-response' : 'pro-unreachable'
@@ -103,7 +103,7 @@ export function createProTransport(origin: string, timeoutMs = 10_000) {
         body?: unknown
     ): Promise<ProResult<T>> {
         if (
-            !/^(?:status|disconnect|releases|guidance|acquisitions(?:\/[a-zA-Z0-9_-]+)?)(?:\?[^#\\]*)?$/.test(
+            !/^(?:status|disconnect|releases|guidance|compatibility|acquisitions(?:\/[a-zA-Z0-9_-]+)?)(?:\?[^#\\]*)?$/.test(
                 path
             )
         ) {

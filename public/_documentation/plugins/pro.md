@@ -26,6 +26,14 @@ Members never need to buy Pro. Free tools remain free. Personal Plus and individ
 
 Stop on a blocked, withdrawn or unverified release. A designated critical fix for an affected supported version can be reviewed after lapse without renewing or unlocking other updates. Check advisories and test retained versions on staging before upgrading Chat. For unknown or incompatible versions, keep the tested host and matching snapshot until a compatible option is verified.
 
+## Check before upgrading Chat
+
+In **Admin → Shop → OR3 Pro**, expand the Chat result beside an included or saved version. It shows the running Chat package version, test date and setup, required changes, permissions added or removed, and recovery steps. Current recommendations appear during support. Historical results, safety warnings and recovery steps remain available after support ends.
+
+1. Leave **Target Chat version** at the running version to check your installed Pro packages, or enter the exact planned Chat package version, such as `0.1.145`. Select **Check upgrade**. This only reads reports. It changes no software or permissions.
+2. Use **Check more reports** if needed. Match each installed version to its result. **Test passed** applies only to that exact build, Chat version and test setup. A failed test, an untested combination, missing evidence or an unavailable report means you should pause. A similar version number proves nothing. Follow safety holds even if a past test passed.
+3. Back up the current installation as described below. Test restoration and the proposed change on staging, including member access. If the upgrade fails, pause writes and restore the last safe Chat build, packages, settings and matching data together. Protect newer data before restoring.
+
 ## Writing desk
 
 Use this walkthrough when both tools are available. It needs no model key or model calls.
