@@ -409,3 +409,19 @@ test('clear discards an in-flight transformation response', async () => {
     expect(flat.some((node) => node.type === 'markdown')).toBe(false);
     expect(flat.some((node) => node.type === 'field.textarea' && node.value === '')).toBe(true);
 });
+
+test('Writing desk previews the offline outline before requesting a new document', async () => {
+    const host = await activate({ catalogOverrides: { configured: false, models: [] } });
+    const content = '# Meeting\nWe will meet on Monday. Bring notes.';
+    expect(flatNodes(host).some(node => node.action === 'host.document.create')).toBe(false);
+    await host.invokeRequest('runtime.ui-event', {
+        action: 'documents.transform',
+        values: { content, transform: 'outline' },
+    });
+    const preview = flatNodes(host).find(node => node.type === 'markdown')?.markdown;
+    expect(preview).toBe('## Outline (offline): Selection\n\n- Meeting\n- We will meet on Monday.');
+    expect(flatNodes(host).some(node => node.action === 'host.document.create')).toBe(true);
+    const create = await host.invokeRequest('runtime.ui-event', { action: 'host.document.create' });
+    expect(create.result).toEqual({ title: 'Outline (offline): Transformed selection', content: preview });
+    expect(host.calls.some(call => /^(ai\.complete|network\.|documents\.)/.test(call.method))).toBe(false);
+});

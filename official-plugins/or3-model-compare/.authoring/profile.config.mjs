@@ -73,6 +73,7 @@ export const authoringConfig = Object.freeze({
 
 export const baseManifest = Object.freeze({
     manifestVersion: 2,
+    license: 'GPL-3.0-or-later',
     kind: 'plugin',
     id: 'or3.model-compare',
     name: 'Model Compare',
