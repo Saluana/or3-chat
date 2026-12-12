@@ -168,6 +168,7 @@ async function setup() {
         status: 'active',
         retiredAt: null,
     };
+    const trust = [receiptKey];
     const status = {
         ...link,
         purchase: { state: 'owned', support: 'ended', includedBefore: acquiredAt },
@@ -204,7 +205,7 @@ async function setup() {
             const auth = new Headers(init.headers).get('authorization');
             if (url.includes('/catalog/trust/')) {
                 expect(auth).toBeNull();
-                if (url.endsWith('/receipt-keys')) return jsonResponse({ keys: [receiptKey] });
+                if (url.endsWith('/receipt-keys')) return jsonResponse({ keys: trust });
                 if (url.endsWith('/checkpoint')) return response.checkpoint(url, init);
             }
             expect(auth).toEqual('Bearer ' + token);
@@ -256,6 +257,7 @@ async function setup() {
         query,
         inspect,
         receiptKey,
+        trust,
         receipt,
         release,
         response,
@@ -615,3 +617,69 @@ describe('protected promotion', () => {
         }
     );
 });
+
+it('binds review and offline evidence to the replacement at its own signing time', async () => {
+    const { receipt, receiptKey, trust, root, release, options, inspect } = await setup();
+    const prior = await inspect();
+    receiptKey.status = 'compromised';
+    const signer = await makeKey('new-receipt');
+    const replacedAt = new Date(Date.parse(receipt.payload.acquiredAt) + 1000).toISOString();
+    const key = {
+        ...receiptKey,
+        status: 'active',
+        keyId: signer.key.keyId,
+        publicKeyJwk: signer.key.publicJwk,
+        createdAt: replacedAt,
+    };
+    trust.push(key);
+    const payload = {
+        schema: 'or3-site-replacement-v1',
+        original: structuredClone(receipt.payload),
+        originalKeyId: receipt.keyId,
+        originalReceiptSha256: 'sha256-' + createHash('sha256').update(encodeReleaseMetadata(receipt)).digest('hex'),
+        replacementKeyId: key.keyId,
+        replacedAt,
+    };
+    const attest = (value = payload) => ({
+        payload: value,
+        algorithm: 'ed25519',
+        keyId: key.keyId,
+        signature: sign(
+            null,
+            Buffer.concat([Buffer.from('or3-site-replacement-v1\n'), encodeReleaseMetadata(value)]),
+            createPrivateKey({ key: Buffer.from(signer.privateKeyBase64, 'base64'), format: 'der', type: 'pkcs8' })
+        ).toString('base64url'),
+    });
+    Object.assign(receipt, { replacement: attest() });
+    expect(await siteAccessFor(post).resolve(prior.access!, 'alpha', release.version)).toMatchObject({ ok: false });
+    const reviewed = await inspect();
+    expect(reviewed.access!.reviewProof).not.toBe(prior.access!.reviewProof);
+    const directory = join(root, '.pro-evidence', acquisitionId);
+    const receiptKeyFile = join(tempRoot(), 'keys.json');
+    const input = { directory, receiptKeyFile, siteId, acquisitionId, releaseId: release.releaseId, config: options };
+    await writeFile(receiptKeyFile, JSON.stringify({ keys: trust }));
+    await expect(verifyProBackup(input)).resolves.toMatchObject({ pluginId: 'alpha' });
+    for (const proof of [
+        { ...attest(), extra: true },
+        { ...attest(), signature: 'a'.repeat(86) },
+        attest({ ...payload, originalKeyId: 'another' }),
+        attest({ ...payload, replacementKeyId: 'another' }),
+        attest({ ...payload, originalReceiptSha256: receipt.payload.sourceDigest }),
+        attest({ ...payload, original: { ...payload.original, siteId: 'site_' + 'a'.repeat(32) } }),
+        attest({ ...payload, replacedAt: receipt.payload.acquiredAt }),
+    ]) {
+        Object.assign(receipt, { replacement: proof });
+        await expect(inspect()).rejects.toThrow();
+    }
+    Object.assign(receipt, { replacement: attest() });
+    key.status = 'retired';
+    Object.assign(key, { retiredAt: new Date(Date.parse(replacedAt) + 1).toISOString() });
+    await expect(inspect()).resolves.toMatchObject({ access: reviewed.access });
+    Object.assign(key, { retiredAt: replacedAt });
+    await expect(inspect()).rejects.toThrow();
+    key.status = 'compromised';
+    Object.assign(key, { retiredAt: null });
+    await writeFile(receiptKeyFile, JSON.stringify({ keys: trust }));
+    await expect(verifyProBackup(input)).rejects.toThrow();
+    await expect(inspect()).rejects.toThrow();
+})

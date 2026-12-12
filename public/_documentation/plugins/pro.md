@@ -67,3 +67,9 @@ Use this walkthrough when both tools are available. It needs no model key or mod
 5. Save the successful result. Rehearse with Chat stopped on an isolated host, restore the matching snapshot and secrets, disable outbound connections and repeat against the restored root. Require `installedChecked: true` and matching digests. Stop on mismatch. Start the matching Chat version and check the listing, permissions, a record and an attachment. Offline checks establish historical identity only. They cannot detect later revocations or authorize installation.
 
 For a move, rebuild or domain change, pair with the **existing site** without repurchasing. Use **Replace connection** for an existing link. Have the payer verify the old connection is revoked in Marketplace, especially if disconnect was unconfirmed. Use **Previously saved** to review and reinstall safely. Restore data separately from a compatible snapshot. A ZIP alone cannot restore data. Never overwrite newer data or force a package pointer change.
+
+### Recover a receipt after a signing-key incident
+
+If verification reports a compromised receipt key, preserve the old export. Give Marketplace support the site, release and acquisition IDs from your independent records. Never send a bearer token or private key. A verified replacement covers the same acquisition and does not require renewal or another payment.
+
+Use a Chat version that understands replacement attestations. Reconnect to the same site, open **Included versions → Previously saved** and review the exact version again. The old review proof no longer applies. After download, back up both files in the evidence directory again. Keep the original receipt and its nested `replacement` together. Refresh the trusted receipt key list separately and repeat the backup check above. An offline check only knows the key status in that snapshot. If a replacement key is compromised, repeat recovery. A replacement cannot clear a release safety block.

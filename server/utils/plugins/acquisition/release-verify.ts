@@ -165,28 +165,35 @@ export function signRegistryAdvisoryCheckpointForTest(
 }
 
 const sha = z.string().regex(/^sha256-[a-f0-9]{64}$/);
-export const siteAcquisition = z
-    .object({
-        receipt: z
-            .object({
-                payload: proSelection.pick({ siteId: true, acquisitionId: true, releaseId: true }).extend({
-                    schema: z.literal('or3-site-acquisition-v1'),
-                    issuer: z.string(),
-                    pluginId: z.string().min(1).max(128),
-                    version: z.string().min(1).max(64),
-                    artifactDigest: sha,
-                    sourceDigest: sha,
-                    envelopeDigest: z.string().regex(/^[a-f0-9]{64}$/),
-                    acquiredAt: z.string().datetime(),
-                }),
-                algorithm: z.literal('ed25519'),
-                keyId: z.string().min(1).max(64),
-                signature: z.string().regex(/^[A-Za-z0-9_-]{86}$/),
-            })
-            .strict(),
-        release: z.record(z.string(), z.unknown()),
-    })
-    .strict();
+const sitePayload = proSelection.pick({ siteId: true, acquisitionId: true, releaseId: true }).extend({
+    schema: z.literal('or3-site-acquisition-v1'),
+    issuer: z.string(),
+    pluginId: z.string().min(1).max(128),
+    version: z.string().min(1).max(64),
+    artifactDigest: sha,
+    sourceDigest: sha,
+    envelopeDigest: z.string().regex(/^[a-f0-9]{64}$/),
+    acquiredAt: z.string().datetime(),
+}).strict();
+const signed = z.object({
+    algorithm: z.literal('ed25519'),
+    keyId: z.string().min(1).max(64),
+    signature: z.string().regex(/^[A-Za-z0-9_-]{86}$/),
+}).strict();
+const replacement = signed.extend({
+    payload: z.object({
+        schema: z.literal('or3-site-replacement-v1'),
+        original: sitePayload,
+        originalKeyId: signed.shape.keyId,
+        originalReceiptSha256: sha,
+        replacementKeyId: signed.shape.keyId,
+        replacedAt: z.string().datetime(),
+    }).strict(),
+});
+export const siteAcquisition = z.object({
+    receipt: signed.extend({ payload: sitePayload, replacement: replacement.optional() }),
+    release: z.record(z.string(), z.unknown()),
+}).strict();
 
 export const receiptKeys = z.object({
     keys: z
@@ -228,7 +235,9 @@ export function verifySiteReceipt(
     if (
         !key ||
         matches.length !== 1 ||
-        key.status === 'compromised' ||
+        (key.status === 'compromised') !== !!receipt.replacement ||
+        (key.status === 'active' && key.retiredAt !== null) ||
+        (key.retiredAt !== null && issued >= Date.parse(key.retiredAt)) ||
         issued < Date.parse(key.createdAt) ||
         issued > Date.now() + 60_000 ||
         (key.status === 'retired' && (!key.retiredAt || issued >= Date.parse(key.retiredAt))) ||
@@ -248,17 +257,40 @@ export function verifySiteReceipt(
     )
         return false;
     try {
-        const bytes = Buffer.from(receipt.signature, 'base64url');
-        return (
-            bytes.toString('base64url') === receipt.signature &&
-            verify(
-                null,
-                Buffer.concat([Buffer.from('or3-site-acquisition-v1\n'), encodeReleaseMetadata(p)]),
-                createPublicKey({ format: 'jwk', key: key.publicKeyJwk }),
-                bytes
-            )
-        );
+        const { replacement: proof, ...original } = receipt;
+        if (!validSignature(original, key.publicKeyJwk)) return false;
+        if (!proof) return true;
+
+        const attestation = proof.payload;
+        const at = Date.parse(attestation.replacedAt);
+        const signers = keys.filter((k) => k.keyId === proof.keyId);
+        const signer = signers[0];
+        return !!signer && signers.length === 1 &&
+            signer.status !== 'compromised' &&
+            !keys.some((k) => k.status === 'compromised' && k.publicKeyJwk.x === signer.publicKeyJwk.x) &&
+            at >= issued && at <= Date.now() + 60_000 && at >= Date.parse(signer.createdAt) &&
+            (signer.status === 'active' ? signer.retiredAt === null :
+                !!signer.retiredAt && at < Date.parse(signer.retiredAt)) &&
+            attestation.originalKeyId === original.keyId &&
+            attestation.replacementKeyId === signer.keyId &&
+            attestation.originalReceiptSha256 ===
+                'sha256-' + createHash('sha256').update(encodeReleaseMetadata(original)).digest('hex') &&
+            Buffer.from(encodeReleaseMetadata(attestation.original)).equals(encodeReleaseMetadata(p)) &&
+            validSignature(proof, signer.publicKeyJwk);
     } catch {
         return false;
     }
+}
+
+function validSignature(
+    document: { signature: string; payload: { schema: string } },
+    publicKey: z.infer<typeof receiptKeys>['keys'][number]['publicKeyJwk']
+) {
+    const bytes = Buffer.from(document.signature, 'base64url');
+    return bytes.toString('base64url') === document.signature && verify(
+        null,
+        Buffer.concat([Buffer.from(document.payload.schema + '\n'), encodeReleaseMetadata(document.payload)]),
+        createPublicKey({ format: 'jwk', key: publicKey }),
+        bytes
+    );
 }

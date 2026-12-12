@@ -185,11 +185,14 @@ async function verified(
         reviewProof: createHmac('sha256', host.token)
             .update(
                 'or3-reviewed-v1\n' +
-                    JSON.stringify([receipt.keyId, receipt.signature, result.value.metadataSha256])
+                    JSON.stringify([
+                        receipt.keyId, receipt.signature, result.value.metadataSha256,
+                        ...(receipt.replacement ? [receipt.replacement.keyId, receipt.replacement.signature] : []),
+                    ])
             )
             .digest('hex'),
     };
-    rememberReceipt(result.value, receipt);
+    rememberReceipt(result.value, receipt, access.reviewProof);
     return { ok: true, value: { resolved: result.value, access } };
 }
 

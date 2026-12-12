@@ -10,18 +10,20 @@ type Receipt = z.infer<typeof siteAcquisition>['receipt'];
 
 // Review and installation use separate siteAccessFor instances. Keep the verified
 // receipt tied to the exact in-process resolution and out of serialized operations.
-const receipts = new WeakMap<ResolvedRelease, Receipt>();
+const receipts = new WeakMap<ResolvedRelease, { receipt: Receipt; reviewProof: string }>();
 
-export function rememberReceipt(resolved: ResolvedRelease, receipt: Receipt) {
-    receipts.set(resolved, receipt);
+export function rememberReceipt(resolved: ResolvedRelease, receipt: Receipt, reviewProof: string) {
+    receipts.set(resolved, { receipt, reviewProof });
 }
 
 /** Preserve only the signed documents and exact ZIP. This never indicates approval. */
 export async function retainEvidence(access: SiteProAccess, resolved: ResolvedRelease, archive: string) {
-    const receipt = receipts.get(resolved);
+    const saved = receipts.get(resolved);
+    const receipt = saved?.receipt;
     const { signature, ...unsigned } = resolved.document;
     if (
         !receipt ||
+        saved.reviewProof !== access.reviewProof ||
         !signature ||
         receipt.payload.acquisitionId !== access.acquisitionId ||
         receipt.payload.siteId !== access.siteId ||
