@@ -1,5 +1,5 @@
 <template>
-    <div class="sidebar-home-page flex flex-col h-full min-h-0">
+    <div @mouseenter="hovering = true" @mouseleave="hovering = false" class="sidebar-home-page flex flex-col h-full min-h-0">
         <!-- Single scroll container for all content -->
         <ClientOnly>
             <Or3Scroll
@@ -674,7 +674,7 @@ const combinedItems = computed(() => {
     return result;
 });
 
-const { visibleRows, entering, leaving } = useSidebarRowMotion(
+const { visibleRows, entering, leaving, hovering } = useSidebarRowMotion(
     combinedItems,
     () => !loading.value && `${getWorkspaceGeneration()}:${sidebarQuery.value}`,
     row => row.type === 'pinned-item' ? 'pinned' : row.type === 'time-group-item' ? row.groupKey : undefined,

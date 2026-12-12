@@ -358,6 +358,20 @@ Use the admitted tool registry, schema validation, request-scoped authority, and
 
 ## Tabs and drafts
 
+With workspace tabs enabled, click a chat or document in the sidebar to focus it.
+Command-click on macOS, Ctrl-click on Windows or Linux, or middle-click to open
+another tab. The project explorer keeps its multi-selection shortcuts.
+In recent lists, hovering holds the order steady when only recency changes.
+A small tab icon identifies work already open elsewhere.
+
+The sidebar shows a spinner during generation. In both the sidebar and tabs,
+a solid dot means a new response, an amber diamond means a connector needs
+approval, and red indicates an error. Opening the conversation clears its
+new-response or error marker. Approval markers remain until the request is
+resolved. Unseen results survive reloads in the same browser tab, scoped to
+your account and workspace. Open **Notifications → Activity Center** to
+inspect recent runs when the dashboard is available.
+
 Sidebar and tab resource selection stays within the mounted workspace shell.
 Direct chat/document URLs mount that shell immediately and use its initial
 resource validation, rather than hiding the entire UI behind a second database

@@ -1,5 +1,5 @@
 <template>
-    <div v-if="!hideActivity" class="flex-1 flex flex-col min-h-0 relative px-2">
+    <div v-if="!hideActivity" @mouseenter="hovering = true" @mouseleave="hovering = false" class="flex-1 flex flex-col min-h-0 relative px-2">
         <ClientOnly>
             <Or3Scroll
                 ref="scroller"
@@ -205,7 +205,7 @@ const groupedItemsList = computed(() => {
     return result;
 });
 
-const { visibleRows, entering, leaving } = useSidebarRowMotion(
+const { visibleRows, entering, leaving, hovering } = useSidebarRowMotion(
     groupedItemsList,
     () => !loading.value && !props.hideActivity && `${getWorkspaceGeneration()}:${props.projectId ?? ''}:${query.value}`,
     row => row.type === 'time-group-item' ? row.groupKey : undefined,

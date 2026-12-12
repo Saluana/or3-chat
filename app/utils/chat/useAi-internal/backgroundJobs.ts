@@ -1,3 +1,4 @@
+import { activeChatRuns } from '~/state/chatActivity';
 import { emitWorkspaceAction } from '~/core/hooks/workspace-actions';
 import { backgroundClientToolDigest, backgroundClientToolTokenDigest } from '~~/shared/chat/background-client-tool-claim';
 import { parseToolRoutingCall, TOOL_ROUTING_TOOL } from '~~/shared/chat/tool-routing';
@@ -542,6 +543,9 @@ export function subscribeBackgroundJobTrackerLifecycle(
 function notifyBackgroundJobTrackerLifecycle(
     event: BackgroundJobTrackerLifecycleEvent
 ): void {
+    const { jobId, workspaceId, userId, threadId } = event.tracker;
+    if (event.type === 'created') activeChatRuns.set('job:' + jobId, { workspaceId, userId, threadId });
+    else activeChatRuns.delete('job:' + jobId);
     for (const listener of [
         ...backgroundJobTrackerLifecycleListeners,
     ]) {
@@ -2000,6 +2004,9 @@ export function subscribeBackgroundJob(
 
 if (import.meta.hot) {
     import.meta.hot.dispose(() => {
-        for (const tracker of backgroundJobTrackers.values()) tracker.disposeConnectivity?.();
+        for (const tracker of backgroundJobTrackers.values()) {
+            activeChatRuns.delete('job:' + tracker.jobId);
+            tracker.disposeConnectivity?.();
+        }
     });
 }

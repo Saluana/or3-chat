@@ -1,3 +1,4 @@
+import { activeChatRuns } from '~/state/chatActivity';
 import { shallowRef, type ShallowRef, type Ref } from 'vue';
 import type { Or3DB } from '~/db/client';
 import type { Message } from '~/db';
@@ -171,11 +172,18 @@ export function publishRequest(
     request: ChatRequest,
     state: ChatRequestState
 ): void {
+    if (request.threadId && (state.status === 'persisted' || state.status === 'streaming')) {
+        activeChatRuns.set(request.requestId, {
+            workspaceId: request.workspaceId, userId: request.originUserId, threadId: request.threadId,
+            starting: request.kind === 'send' && (state.status === 'persisted' || !state.providerAccepted),
+        });
+    }
     request.publicState.value = state;
     if (state.status !== 'idle') request.phase.value = state.status;
 }
 
 export function settleRequest(request: ChatRequest, result: SendResult): void {
+    activeChatRuns.delete(request.requestId);
     request.publicState.value = {
         status: 'terminal',
         requestId: request.requestId,

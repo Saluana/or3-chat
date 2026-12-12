@@ -42,7 +42,7 @@
                 :tabs="workspaceTabs.tabs.value"
                 :active-tab-id="workspaceTabs.activeTabId.value"
                 :visible-tab-ids="workspaceTabs.visibleTabIds.value"
-                :status-by-tab-id="workspaceTabs.statusByTabId.value"
+                :status-by-tab-id="activity.statusByTabId.value"
                 :icon-by-tab-id="workspaceTabIcons"
                 :image-by-tab-id="workspaceTabImages"
                 :can-open-split="canAddPane"
@@ -497,6 +497,9 @@ const hoistedUiMenuIcon = useIcon('ui.menu');
 const hoistedShellPaneAddIcon = useIcon('shell.pane.add');
 const hoistedShellPaneCloseIcon = useIcon('shell.pane.close');
 
+import { resolveNotificationUserId } from '~/core/notifications/notification-user';
+import { resourceStatusKey, useWorkspaceActivity } from '~/composables/core/useWorkspaceActivity';
+import { ACTIVITY_DASHBOARD_APP_ID } from '~/core/activity/run-ref';
 import { presentError } from '~~/shared/errors';
 import { isVisibleWorkspaceItem } from '~~/shared/posts/workspace-item';
 // Generic PageShell merging chat + docs functionality.
@@ -1361,6 +1364,20 @@ function isCoreChatPane(pane: PaneState): boolean {
     return pane.mode === 'chat' && resolvePaneComponent(pane) === ChatContainer;
 }
 
+const activity = useWorkspaceActivity(
+    workspaceTabs,
+    () => workspaceScopeId.value,
+    () => deepLinkOfflineWorkspace.value?.userId ?? resolveNotificationUserId(deepLinkSession.value?.session),
+    () => {
+        const pane = panes.value[activePaneIndex.value];
+        if (!showDashboardModal.value && pane?.mode === 'chat') return pane.threadId || undefined;
+    },
+    () => workspaceTabsEnabled.value
+);
+provide(resourceStatusKey, activity.resourceStatus);
+provide('or3:open-activity', computed(() => dashboardEnabled.value
+    ? () => openDashboardPage(ACTIVITY_DASHBOARD_APP_ID, 'overview') : undefined));
+
 interface ChatPaneEntry {
     key: number;
     tabId: string;
@@ -1390,6 +1407,7 @@ function chatViewTabId(pane: PaneState): string {
 
 watch(() => ({
     scope: `${chatPoolWorkspaceGeneration.value}:${resolvedProfile.value.id}`,
+    starting: activity.startingThreads.value,
     size: isMobile.value ? MOBILE_PANE_VIEW_CACHE_SIZE : PANE_VIEW_CACHE_SIZE,
     tabs: workspaceTabsEnabled.value ? workspaceTabs.tabs.value : undefined,
     panes: panes.value.map(pane => ({
@@ -1401,13 +1419,16 @@ watch(() => ({
             messageHistory: pane.messages,
         } : undefined,
     })),
-}), ({ scope, size, tabs, panes: views }, previous) => {
+}), ({ scope, size, tabs, starting, panes: views }, previous) => {
     const openChats = tabs && new Set(tabs.filter(tab => tab.resource.kind === 'chat').map(tab => tab.id));
     const next = new Map<string, ChatPanePool>();
     for (const { id, chat } of views) {
         const old = scope === previous?.scope ? chatPanePools.value.get(id) : undefined;
         const isOpen = (tabId: string) => openChats?.has(tabId) || tabId === id && chat?.tabId === id;
-        const entries = old?.entries.filter(entry => isOpen(entry.tabId)) ?? [];
+        // A saved turn can still be preparing its provider request. Keep its
+        // hidden owner until the stream can safely detach, even on a fast close.
+        const entries = old?.entries.filter(entry =>
+            isOpen(entry.tabId) || starting.has(entry.props.threadId)) ?? [];
         let active: ChatPaneEntry | undefined;
         if (chat && isOpen(chat.tabId)) {
             active = entries.find(entry => entry.tabId === chat.tabId);
@@ -1419,7 +1440,9 @@ watch(() => ({
             active.props = chat;
         }
         while (entries.length > size) {
-            const oldest = entries.reduce((left, right) => left.lastUsed < right.lastUsed ? left : right);
+            const candidates = entries.filter(entry => entry !== active && !starting.has(entry.props.threadId));
+            if (!candidates.length) break;
+            const oldest = candidates.reduce((left, right) => left.lastUsed < right.lastUsed ? left : right);
             entries.splice(entries.indexOf(oldest), 1);
         }
         // Render order stays fixed even when recency changes. Moving a cached
