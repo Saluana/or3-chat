@@ -1,3 +1,5 @@
+import type { PortableUiView } from './ui';
+
 export type PluginTrustMode = 'trusted-host' | 'isolated-client' | 'isolated-server';
 export type PluginClientIsolation = 'host' | 'iframe' | 'worker';
 export type PluginServerRouteMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
@@ -84,7 +86,22 @@ export const PLUGIN_LIBRARY_CATEGORIES = [
 export type PluginLibraryCategory = (typeof PLUGIN_LIBRARY_CATEGORIES)[number];
 export type PluginLibraryCategoryInput = PluginLibraryCategory | 'text' | 'developer';
 
+export interface PluginChatHomeWidget {
+    readonly id: string;
+    readonly label: string;
+    readonly icon: string;
+    readonly preferredColumns: 1 | 2;
+    readonly kind: 'view' | 'action';
+    readonly preview: Pick<PortableUiView, 'title' | 'nodes'>;
+    readonly settings?: readonly {
+        readonly id: string;
+        readonly label: string;
+        readonly choices: readonly { readonly value: string; readonly label: string }[];
+    }[];
+}
+
 export interface PluginManifestV2 {
+    readonly chatHomeWidgets?: readonly PluginChatHomeWidget[];
     readonly toolCards?: readonly PluginToolCardManifestEntry[];
     readonly manifestVersion: 2;
     readonly kind: 'plugin';

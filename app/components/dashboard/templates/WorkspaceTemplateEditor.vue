@@ -22,8 +22,9 @@ import { subscribeActiveWorkspaceDb, getActiveWorkspaceId } from '~/db/client';
 import { useSessionContext } from '~/composables/auth/useSessionContext';
 import {
     appearanceStyle, availableTemplateItems, includedTemplateItems, slugifyTemplateLink, templateSlugFromTitle,
-    templateSwatchesKey, unavailableTemplateSelections, useWorkspaceTemplateInventory,
+    unavailableTemplateSelections, useWorkspaceTemplateInventory,
 } from './template-inventory';
+import { templateSwatchesKey } from './template-swatches';
 import type { ThemePlugin } from '~/theme/_shared/types';
 import { NEUTRAL_SURFACES } from '~/theme/_shared/neutral-theme';
 import TemplateShareDialog from './TemplateShareDialog.vue';

@@ -227,3 +227,24 @@ and conformance without executing plugin code. Use the [CLI reference](/document
 for candidate commands and [SDK reference](/documentation/plugins/plugin-sdk) for method permissions.
 
 See [Interactive tool cards](/documentation/plugins/tool-cards) for cards attached to tool calls, state, chat actions, embeds and browser qualification.
+
+## Chat home widgets
+
+An isolated-client package with `ui.pane.register` may declare up to 16
+`chatHomeWidgets` in its V2 manifest. Each entry has a stable `id`, a
+`label`, a Lucide `icon` such as `lucide:calendar`, a
+`preferredColumns` value of 1 or 2, and a `kind` of `view` or `action`.
+Workspace layouts store the plugin ID and widget ID so keep both stable across
+compatible updates.
+
+The required `preview` is an inert portable UI tree with optional `title` and
+`nodes`. Use static primitives such as `text`, `heading`, `badge`, and
+`stack`. OR3 displays the preview in the picker and while the live view loads.
+Optional `settings` entries have an `id`, a `label`, and `choices` containing
+`value` and `label`. OR3 sends eligible values chosen by the workspace owner
+to the live mount. The widget uses the package's existing workspace and viewer
+grants, including when it shares an activation with a plugin pane.
+
+`chatHomeWidgets` is for portable packages. A `trusted-host` package registers
+a Vue widget at setup instead. See [Chat home widgets](/documentation/plugins/chat-home-widgets)
+for both, with complete examples.

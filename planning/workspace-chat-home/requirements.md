@@ -10,7 +10,7 @@ OR3 Chat uses Nuxt/Vue, TypeScript, Bun, Vitest and Playwright. ChatContainer ow
 
 ## Assumptions
 
-The first shared release targets signed-in workspaces and the first-party settings providers. Only owners edit the home, matching the workspace model settings endpoint. **Open decision (resolve before task 3.1):** whether editors may also edit the home. Members share arrangement and appearance. Each member sees their own authorized plugin data. Start with one to four equal columns per row, independent row heights driven by content, and vertical stacks within cells. Proposed initial limits are 12 rows, 32 blocks and a serialized size cap (initially 64 KB) per home, subject to usability verification. An explicitly saved empty layout is valid.
+The first shared release targets signed-in workspaces and the first-party settings providers. Only owners edit the home, matching the workspace model settings endpoint. Editors and viewers can use the published home. Publishing and resetting require the owner role. Members share arrangement and appearance. Each member sees their own authorized plugin data. Start with one to four equal columns per row, independent row heights driven by content, and vertical stacks within cells. Proposed initial limits are 12 rows, 32 blocks and a serialized size cap (initially 64 KB) per home, subject to usability verification. An explicitly saved empty layout is valid.
 
 ## Out of Scope
 

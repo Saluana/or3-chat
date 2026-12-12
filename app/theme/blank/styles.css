@@ -2270,6 +2270,10 @@ html[data-theme='blank'] .chat-empty-action:hover { background: var(--md-surface
 html[data-theme='blank'] [data-empty-chat-action='start-chat'] .chat-empty-action-icon { color: #0098ef; background: color-mix(in srgb, #0098ef 12%, var(--md-surface)); }
 html[data-theme='blank'] [data-empty-chat-action='start-project'] .chat-empty-action-icon { color: #b68f54; background: color-mix(in srgb, #d5ab69 14%, var(--md-surface)); }
 html[data-theme='blank'] [data-empty-chat-action='create-document'] .chat-empty-action-icon { color: #31b78e; background: color-mix(in srgb, #31b78e 14%, var(--md-surface)); }
+html[data-theme='blank'] :is([data-empty-chat-action='new-system-prompt'], [data-empty-chat-action='open-system-prompts']) .chat-empty-action-icon { color: #8b5cf6; background: color-mix(in srgb, #8b5cf6 12%, var(--md-surface)); }
+html[data-theme='blank'] :is([data-empty-chat-action='open-dashboard'], [data-empty-chat-action='open-ai-settings']) .chat-empty-action-icon { color: #4f6bed; background: color-mix(in srgb, #4f6bed 12%, var(--md-surface)); }
+html[data-theme='blank'] :is([data-empty-chat-action='open-image-library'], [data-empty-chat-action='open-theme-settings']) .chat-empty-action-icon { color: #e0569b; background: color-mix(in srgb, #e0569b 12%, var(--md-surface)); }
+html[data-theme='blank'] [data-empty-chat-action='toggle-theme'] .chat-empty-action-icon { color: #e8862e; background: color-mix(in srgb, #e8862e 14%, var(--md-surface)); }
 
 /* Feather the decoration into the pane without baking a matte into the art. */
 html[data-theme='blank'] .chat-empty-background {

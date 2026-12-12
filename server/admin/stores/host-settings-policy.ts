@@ -48,6 +48,7 @@ const AUTHORITY_KEYS: ReadonlySet<string> = new Set([
     'admin.guest_access.enabled',
     'plugins.enabled',
     'chat.models',
+    'chat.home',
 ]);
 
 const AUTHORITY_PREFIXES: readonly string[] = [

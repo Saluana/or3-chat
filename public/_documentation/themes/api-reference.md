@@ -713,6 +713,8 @@ chatEmptyState: {
 },
 ```
 
+Without `actions`, the first three shortcuts above appear. Actions may also use these IDs, which run the command palette command of the same name when it is available: `new-system-prompt`, `open-system-prompts`, `open-dashboard`, `open-image-library`, `open-theme-settings`, `open-ai-settings`, `toggle-theme`.
+
 - An enabled empty object uses neutral action labels/descriptions and semantic icons, with no default artwork or heading. Blank's artwork lives in its definition; its heading and introduction are disabled.
 - Hide `heading`, `description`, `hero`, `accent`, or `background` individually with `false`. Image objects accept `src`, positive intrinsic `width`/`height`, and optional `alt` (omitted/empty means decorative).
 - Assets accept public paths beginning with `/`, HTTP(S) URLs, and existing `internal-file://` tokens. Keep editable source files outside the application bundle. Preserve exported alpha, including partial background alpha.

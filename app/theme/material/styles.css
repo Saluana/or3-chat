@@ -2396,17 +2396,17 @@ html[data-theme='material'] .chat-empty-action-icon {
     border-radius: var(--md-sys-shape-corner-full);
 }
 
-html[data-theme='material'] [data-empty-chat-action='start-chat'] .chat-empty-action-icon {
+html[data-theme='material'] :is([data-empty-chat-action='start-chat'], [data-empty-chat-action='open-theme-settings'], [data-empty-chat-action='open-ai-settings'], [data-empty-chat-action='toggle-theme']) .chat-empty-action-icon {
     color: var(--md-sys-color-on-primary-container);
     background: var(--md-sys-color-primary-container);
 }
 
-html[data-theme='material'] [data-empty-chat-action='start-project'] .chat-empty-action-icon {
+html[data-theme='material'] :is([data-empty-chat-action='start-project'], [data-empty-chat-action='open-dashboard'], [data-empty-chat-action='open-image-library']) .chat-empty-action-icon {
     color: var(--md-sys-color-on-secondary-container);
     background: var(--md-sys-color-secondary-container);
 }
 
-html[data-theme='material'] [data-empty-chat-action='create-document'] .chat-empty-action-icon {
+html[data-theme='material'] :is([data-empty-chat-action='create-document'], [data-empty-chat-action='new-system-prompt'], [data-empty-chat-action='open-system-prompts']) .chat-empty-action-icon {
     color: var(--md-sys-color-on-tertiary-container);
     background: var(--md-sys-color-tertiary-container);
 }

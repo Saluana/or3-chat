@@ -1,6 +1,6 @@
 import 'fake-indexeddb/auto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import Dexie from 'dexie';
+import Dexie, { type Transaction } from 'dexie';
 import type {
     PendingOp,
     PullRequest,
@@ -1041,6 +1041,32 @@ describe('OutboxManager fairness (real Dexie)', () => {
         });
         return provider;
     }
+
+    it('keeps delayed acknowledgement atomic and leaves a replacement claim intact', async () => {
+        const db = await freshDb();
+        const outbox = new OutboxManager(db, successProvider(), { workspaceId: 'ack-ownership' });
+        const claim = { ...realPendingOp({ status: 'in_flight' }), claimId: 'original', claimExpiresAt: Date.now() + 60_000 };
+        const manager = outbox as unknown as {
+            ownsClaim(op: PendingOp, tx?: Transaction): Promise<boolean>;
+            acknowledgeOp(op: PendingOp): Promise<boolean>;
+        };
+        const owns = manager.ownsClaim.bind(outbox);
+        vi.spyOn(manager, 'ownsClaim').mockImplementation(async (op, tx) => {
+            // Cross a task boundary after reading, when IndexedDB can otherwise commit.
+            const owned = await owns(op, tx);
+            await new Promise(resolve => setTimeout(resolve, 5));
+            return owned;
+        });
+
+        await db.pending_ops.put(claim);
+        await expect(manager.acknowledgeOp(claim)).resolves.toBe(true);
+        expect(await db.pending_ops.get(claim.id)).toBeUndefined();
+
+        const replacement = { ...claim, claimId: 'replacement' };
+        await db.pending_ops.put(replacement);
+        await expect(manager.acknowledgeOp(claim)).resolves.toBe(false);
+        expect(await db.pending_ops.get(claim.id)).toMatchObject(replacement);
+    });
 
     it('attempts a due retry within two flushes while a 500-row pending window stays full', async () => {
         const nowSpy = vi.spyOn(Date, 'now').mockReturnValue(NOW);

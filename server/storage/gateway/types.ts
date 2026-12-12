@@ -139,7 +139,7 @@ export interface DeleteObjectRequest {
  * - Should use short-lived presigned URLs (< 1 hour)
  * - Must ensure uploaded files are not publicly accessible
  */
-/** Private objects exclusively created for published template media. IDs never come from a visitor. */
+/** Private objects for host-managed media. Read and removal IDs come from trusted server records. */
 export interface TemplateMediaStorage {
     put(bytes: Uint8Array, mimeType: string): Promise<string>;
     read(id: string): Promise<Uint8Array>;

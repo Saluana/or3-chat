@@ -141,6 +141,6 @@ Render ChatToolBlock for ordered and legacy tool blocks, and ChatToolCardsEnd af
 
 A trusted theme may register `customComponents: { 'chat-empty-state': './components/Welcome.vue' }` with `componentContractVersion: 1`. It must also opt in with `chatEmptyState: {}` (or a configured object). Registering a replacement alone does not enable it.
 
-The version-1 contract supplies `appearance: ResolvedChatEmptyState` and readonly `actions: EmptyChatAction[]`. Render the supplied available actions and emit `action` with only the selected ID (`start-chat`, `start-project`, or `create-document`). The host rechecks availability and owns focus, writes, forms, and navigation. Do not implement a parallel creation path in the presenter. Preserve accessible labels and keyboard behavior. Configuration opt-out still applies to replacements.
+The version-1 contract supplies `appearance: ResolvedChatEmptyState` and readonly `actions: EmptyChatAction[]`. Render the supplied available actions and emit `action` with only the selected ID (`start-chat`, `start-project`, `create-document`, or a command shortcut such as `open-dashboard`). The host rechecks availability and owns focus, writes, forms, and navigation. Do not implement a parallel creation path in the presenter. Preserve accessible labels and keyboard behavior. Configuration opt-out still applies to replacements.
 
 Themes replacing the entire `chat-page` own that surface; use the core ChatContainer wrapper or explicitly integrate the shared empty-state behavior. It is not injected into arbitrary replacement markup.

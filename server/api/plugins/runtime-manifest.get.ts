@@ -389,7 +389,7 @@ export default defineEventHandler(
 
                 const iconName = await bundledPluginIconName(manifest.iconName);
                 const libraryCategory = normalizePluginLibraryCategory(manifest.libraryCategory);
-                const identity: PluginDescriptorIdentity = {
+                const identity = {
                     id: catalog.pluginId,
                     version: manifest.version,
                     manifestVersion: 2,
@@ -420,6 +420,8 @@ export default defineEventHandler(
                     ),
                     grantsRevision: eligibility.grantsRevision,
                     effectiveGrants: [...eligibility.grants.approvedGrants],
+                    ...(manifest.chatHomeWidgets?.length && eligibility.grants.approvedGrants.includes('ui.pane.register')
+                        ? { chatHomeWidgets: manifest.chatHomeWidgets } : {}),
                     ...(toolCards.length ? { toolCards } : {}),
                     // A descriptor only includes dependencies that passed the same
                     // workspace/request readiness gate as the package itself.
@@ -438,7 +440,7 @@ export default defineEventHandler(
                         handler: route.handler,
                     })) ?? [],
                 },
-                };
+                } satisfies Omit<PackageV2PluginDescriptor, 'descriptorKey'>;
                 const descriptor: PackageV2PluginDescriptor = {
                 ...identity,
                 descriptorKey: await createDescriptorKey(identity),

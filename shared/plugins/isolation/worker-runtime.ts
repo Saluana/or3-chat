@@ -12,7 +12,6 @@ import { evaluateReviewedPluginGrant } from '../grant-review';
 import {
     ContainmentBudgetLedger,
     resolveContainmentBudgets,
-    validateUiTreeBudgets,
     type ContainmentBudgets,
 } from './budgets';
 import {
@@ -32,9 +31,11 @@ import {
 import { RpcSession } from './rpc-session';
 import type { HostSessionAuthority } from './session-authority';
 import {
-    validatePortableUiNode,
+    validateRenderPayload,
     type PortableUiNode,
 } from './ui-primitives';
+
+export { validateRenderPayload };
 
 export type WorkerCrashReport = {
     readonly pluginId: string;
@@ -101,6 +102,7 @@ export type HostPluginEvent =
     | {
           readonly status: 'rendered';
           readonly name: 'ui.render';
+          readonly viewId?: string;
           readonly key?: string | null;
           readonly navigation?: readonly PortableUiNode[];
           readonly title: string | null;
@@ -208,50 +210,6 @@ function buildLogicMethodSpecs(
 
 function readString(value: unknown): string | null {
     return typeof value === 'string' && value.length > 0 ? value : null;
-}
-
-function isUnknownArray(value: unknown): value is unknown[] {
-    return Array.isArray(value);
-}
-
-/**
- * Validate a `ui.render` payload against the primitive schema and the UI-tree
- * budgets. Rendering never relies on the publisher validating its own tree.
- */
-export function validateRenderPayload(payload: Readonly<Record<string, unknown>>): {
-    readonly ok: true;
-    readonly title: string | null;
-    readonly nodes: readonly PortableUiNode[];
-    readonly key: string | null;
-    readonly navigation: readonly PortableUiNode[];
-    readonly metrics: { readonly nodes: number; readonly depth: number; readonly textBytes: number };
-} | { readonly ok: false; readonly reason: string } {
-    if (payload.key !== undefined && (typeof payload.key !== 'string' || payload.key.length > 128)) return {ok:false,reason:'ui.render key must be a bounded string'};
-    const rawNodes = payload.nodes;
-    const rawNavigation = payload.navigation ?? [];
-    if (!isUnknownArray(rawNavigation)) return {ok:false,reason:'ui.render navigation must be an array'};
-    if (!isUnknownArray(rawNodes)) {
-        return { ok: false, reason: 'ui.render requires a nodes array' };
-    }
-    const nodes: PortableUiNode[] = [];
-    for (const raw of [...rawNodes, ...rawNavigation]) {
-        const validated = validatePortableUiNode(raw);
-        if (!validated.ok) return { ok: false, reason: validated.message };
-        nodes.push(validated.node);
-    }
-    if (nodes.some((node, i) => node.type === 'pane' && (i !== 0 || rawNodes.length !== 1))) {
-        return { ok: false, reason: 'A pane must be the only root node in its view.' };
-    }
-    const metrics = validateUiTreeBudgets({ type: 'box', children: nodes });
-    if (!metrics.ok) return { ok: false, reason: metrics.message };
-    return {
-        ok: true,
-        title: readString(payload.title),
-        key: readString(payload.key),
-        nodes: nodes.slice(0, rawNodes.length),
-        navigation: nodes.slice(rawNodes.length),
-        metrics: { nodes: metrics.nodes, depth: metrics.depth, textBytes: metrics.textBytes },
-    };
 }
 
 /**
@@ -747,6 +705,11 @@ export class WorkerIsolationRuntime {
      */
     #handlePluginEvent(event: RpcEventEnvelope): boolean {
         if (event.name === UI_RENDER_EVENT) {
+            const viewId = event.payload.viewId;
+            if (viewId !== undefined && (typeof viewId !== 'string' || !/^chat-home:[a-z0-9-]{1,80}$/.test(viewId))) {
+                this.#deliverEvent({ status: 'invalid', name: event.name, reason: 'Invalid render view ID' });
+                return true;
+            }
             const rendered = validateRenderPayload(event.payload);
             if (!rendered.ok) {
                 this.#deliverEvent({
@@ -759,6 +722,7 @@ export class WorkerIsolationRuntime {
             this.#deliverEvent({
                 status: 'rendered',
                 name: UI_RENDER_EVENT,
+                ...(viewId === undefined ? {} : { viewId }),
                 title: rendered.title,
                 nodes: rendered.nodes,
                 navigation: rendered.navigation,

@@ -281,7 +281,9 @@ card contributions only; do not copy trusted-host contribution examples into it.
 
 For a Vue sidebar, request `ui.sidebar.register`, call
 `context.ui.registerSidebar({ id, label, component })`, and dispose the returned
-handle on cleanup. Chat renderers use `chat.message.renderer`; editor extensions
+handle on cleanup. For a start screen widget with your own Vue component, request
+`ui.pane.register` and call `context.ui.registerChatHomeWidget()`; see
+[Chat home widgets](/documentation/plugins/chat-home-widgets#trusted-vue-widgets). Chat renderers use `chat.message.renderer`; editor extensions
 use `chat.editor.extension`. Packages import `vue` and `@or3/plugin-sdk` as host
 singletons, never app aliases or Nuxt auto-imports. Rebuild before packing and
 verify that disabling removes every registration while retaining saved data.

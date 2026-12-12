@@ -1,6 +1,7 @@
 <script setup lang="ts">
+import { computed, inject, ref, watch } from 'vue';
 import { contrastingTextColor } from '~/utils/theme-colors';
-import { neutralSwatches, templateSwatchesKey } from './template-inventory';
+import { neutralSwatches, templateSwatchesKey } from './template-swatches';
 
 // A blank override inherits the theme or background preset.
 const props = defineProps<{ label: string; fallback: string }>();

@@ -798,7 +798,7 @@ test('switching tabs before a send is saved still sends the original message', a
     await page.locator('.workspace-tab-new').click();
     const otherTabId = await page.getByRole('tab', { selected: true }).getAttribute('id');
     await page.evaluate(() => (window as any).releaseUnpersistedSend());
-    await expect(page.getByRole('region', { name: 'New chat' })).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByRole('region', { name: 'Workspace start screen' })).toBeVisible({ timeout: 30_000 });
     await page.getByRole('textbox', { name: 'Message input' }).fill('other tab draft');
     await page.locator(`[id="${originalTabId}"]`).click();
     await expect(page.locator('.chat-message-container').getByText('switch-before-save', { exact: true })).toBeVisible({ timeout: 30_000 });
@@ -845,7 +845,7 @@ test('switching away during the first send keeps the new conversation', async ({
     await expect.poll(async () => ((await (await page.request.get(`${fixture}/__capture`)).json()).requests as Captured[])
         .filter(request => request.path === '/api/v1/chat/completions' && request.stream === true).length,
         { timeout: 30_000 }).toBe(before + 1);
-    await expect(page.getByRole('region', { name: 'New chat' })).toBeVisible();
+    await expect(page.getByRole('region', { name: 'Workspace start screen' })).toBeVisible();
     await expect(page.getByRole('tab', { selected: true }).locator('.workspace-tab-status.is-streaming')).toHaveCount(0);
     await expect(page.locator(`[id="${originalTabId}"] .workspace-tab-status.is-streaming`)).toHaveCount(0, { timeout: 30_000 });
     await page.locator(`[id="${originalTabId}"]`).click();

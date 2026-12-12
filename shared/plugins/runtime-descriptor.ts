@@ -1,4 +1,5 @@
-import type { PluginLibraryCategory, PluginToolCardManifestEntry } from '../../packages/plugin-sdk/src/manifest';
+import type { PluginChatHomeWidget, PluginLibraryCategory, PluginToolCardManifestEntry } from '../../packages/plugin-sdk/src/manifest';
+import type { PortableUiNode } from './isolation/ui-primitives';
 /** A host-computed SHA-256 identity, never a plugin-reported version or digest. */
 export type Sha256 = `sha256-${string}`;
 
@@ -78,6 +79,10 @@ export interface BundledV1PluginDescriptor extends PluginDescriptorBase {
     readonly artifact: BundledV1ArtifactIdentity;
 }
 
+type ChatHomeWidgetDescriptor = Omit<PluginChatHomeWidget, 'preview'> & {
+    readonly preview: { readonly title?: string; readonly nodes: readonly PortableUiNode[] };
+};
+
 export interface PackageV2PluginDescriptor extends PluginDescriptorBase {
     readonly manifestVersion: 2;
     readonly source: 'package';
@@ -102,6 +107,7 @@ export interface PackageV2PluginDescriptor extends PluginDescriptorBase {
      * browser enforces the same authority the server does.
      */
     readonly effectiveGrants: readonly string[];
+    readonly chatHomeWidgets?: readonly ChatHomeWidgetDescriptor[];
     readonly toolCards?: readonly PackageV2ToolCardDescriptor[];
     readonly artifact: PackageV2ArtifactIdentity;
 }

@@ -343,7 +343,9 @@ export default defineNuxtConfig({
     },
     devtools: {
         // The DevTools overlay intercepts pointer input in small E2E viewports.
-        enabled: process.env.NODE_ENV !== 'production' && process.env.OR3_PRODUCTION_JOURNEY_TEST_HARNESS !== 'true',
+        enabled: process.env.NODE_ENV !== 'production' &&
+            process.env.OR3_PRODUCTION_JOURNEY_TEST_HARNESS !== 'true' &&
+            process.env.OR3_WORKSPACE_CHAT_HOME_E2E !== 'true',
         // Vite Inspect retains resolution and transform history across HMR.
         // Keep the DevTools UI available without the unbounded inspector state.
         viteInspect: false,
@@ -859,17 +861,25 @@ export default defineNuxtConfig({
                 'dexie',
                 'dexie-export-import',
                 'fflate',
+                'hast-util-to-html',
                 'lru-cache',
                 'mammoth',
                 ...(localPackageAliases.length ? [] : ['or3-scroll']),
                 'pdfjs-dist',
+                'rehype-katex',
                 'reka-ui',
+                'remark-gfm',
+                'remark-math',
+                'remark-parse',
+                'remark-rehype',
                 'semver',
                 'spark-md5',
                 'streamdown-vue',
                 'streamdown-vue/shiki',
                 'streamsaver',
+                'tailwind-merge',
                 'tiptap-markdown',
+                'unified',
                 'zod',
             ],
             exclude: localPackageAliases.length ? ['or3-scroll'] : [],

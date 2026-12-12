@@ -1430,6 +1430,8 @@ export interface TrustedPluginEditorClient {
 }
 export interface CreateTrustedHostContextInput {
     readonly pluginId: string;
+    /** Display name, used to group the plugin's start screen widgets. */
+    readonly name?: string;
     readonly signal?: AbortSignal;
     readonly version: string;
     readonly workspaceId?: string;
