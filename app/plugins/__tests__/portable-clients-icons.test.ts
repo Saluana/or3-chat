@@ -169,10 +169,26 @@ it('keeps a loaded file worker through repeated offline refreshes and pauses it 
     const coordinator = new WorkspacePluginCoordinator({ fetchManifest, onError: error => { throw error; } });
     installWorkspacePluginCoordinator(coordinator);
     try {
-        const active = plugins.map(plugin => ({
-            pluginId: plugin.id, workspaceId: plugin.workspaceId, status: 'active',
-            approvedGrants: plugin.effectiveGrants, view: { title: null, nodes: [] },
-        } as portableRuntime.PortableActivation));
+        const active = plugins.map<portableRuntime.PortableActivation>((plugin, index) => ({
+            pluginId: plugin.id,
+            version: plugin.version,
+            packageDigest: plugin.artifact.packageDigest,
+            workspaceId: plugin.workspaceId,
+            generation: index + 1,
+            descriptorKey: plugin.descriptorKey,
+            status: 'active',
+            blockCode: null,
+            blockMessage: null,
+            view: { title: null, nodes: [] },
+            contributions: [],
+            capabilities: [],
+            approvedGrants: plugin.effectiveGrants,
+            contributionReadiness: { pane: 'ready', sidebar: 'ready', tools: 'not-required' },
+            degradedContributions: [],
+            logs: [],
+            crashed: false,
+            startedAt: Date.now(),
+        }));
         const list = vi.spyOn(portableRuntime, 'listPortableActivations');
         vi.spyOn(portableRuntime, 'getPortableActivation').mockImplementation(id => active.find(item => item.pluginId === id) ?? null);
         const stop = vi.spyOn(portableRuntime, 'deactivatePortableClient');
