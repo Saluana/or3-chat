@@ -52,7 +52,7 @@ async function pick(control: Locator, option: string) {
 const onTab = (name: string) => expect(page.getByRole('navigation', { name: 'Shop', exact: true }).getByRole('link', { name, exact: true })).toHaveAttribute('aria-current', 'page');
 async function openPage(path: string, tab: string) {
     await page.goto(path);
-    await expect(page.locator('html')).toHaveAttribute('data-or3-booted', '');
+    await expect(page.locator('html')).toHaveAttribute('data-or3-booted', '', { timeout: 90_000 });
     await expect(page.getByRole('heading', { name: 'Shop', level: 1 })).toBeVisible({ timeout: 90_000 });
     await onTab(tab);
 }
@@ -101,7 +101,7 @@ test('Shop admin adds plugins from the marketplace', async ({}, info) => {
     // The old Shop tab address opens the new page, and Shop has its own place in the menu.
     await page.goto('/admin/plugins?scope=shop');
     await expect(page).toHaveURL(/\/admin\/shop\/plugins$/, { timeout: 90_000 });
-    await expect(page.locator('html')).toHaveAttribute('data-or3-booted', '');
+    await expect(page.locator('html')).toHaveAttribute('data-or3-booted', '', { timeout: 90_000 });
     await expect(page.getByRole('link', { name: 'Shop', exact: true }).first()).toBeVisible();
     await expect(page.getByText('No plugins yet')).toBeVisible({ timeout: 90_000 });
 

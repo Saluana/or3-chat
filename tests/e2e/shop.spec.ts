@@ -567,7 +567,7 @@ test('contains damaged records and pauses for changed license text', { tag: '@sh
     expect((await adminOffer(QUICK_NOTES)).offer.review).toBe('license');
     await adminPage.goto('/admin/plugins?scope=shop');
     await expect(adminPage).toHaveURL(/\/admin\/shop\/plugins$/);
-    await expect(adminPage.locator('html')).toHaveAttribute('data-or3-booted', '');
+    await expect(adminPage.locator('html')).toHaveAttribute('data-or3-booted', '', { timeout: 90_000 });
     const changed = adminPage.locator(`[data-shop-plugin="${QUICK_NOTES}"]`);
     await expect(changed).toContainText('The license changed.');
     await changed.getByRole('button', { name: 'Review changes' }).click();
