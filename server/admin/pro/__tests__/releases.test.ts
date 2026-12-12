@@ -322,6 +322,13 @@ describe('site acquisition through the signed registry and immutable package sto
         await writeFile(receiptKeyFile, JSON.stringify({ keys: [receiptKey] }));
         const input = { directory, receiptKeyFile, siteId, acquisitionId, releaseId: release.releaseId, config: options };
         await expect(verifyProBackup(input)).resolves.toMatchObject({ pluginId: 'alpha', version: release.version });
+        for (const status of ['active', 'retired']) {
+            const retiredAt = status === 'retired' ? new Date(Date.parse(receipt.payload.acquiredAt) + 1).toISOString() : null;
+            const keys = [{ ...receiptKey, status, retiredAt }, compromisedAlias(receiptKey)];
+            await writeFile(receiptKeyFile, JSON.stringify({ keys }));
+            await expect(verifyProBackup(input)).rejects.toThrow('Untrusted Pro acquisition');
+        }
+        await writeFile(receiptKeyFile, JSON.stringify({ keys: [receiptKey] }));
         for (const patch of [
             { siteId: 'site_' + 'a'.repeat(32) },
             { acquisitionId: 'pa_' + 'e'.repeat(32) },
@@ -618,10 +625,24 @@ describe('protected promotion', () => {
     );
 });
 
-it('binds review and offline evidence to the replacement at its own signing time', async () => {
+function compromisedAlias(key: { publicKeyJwk: { x: string }; createdAt: string }) {
+    const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
+    const x = key.publicKeyJwk.x;
+    const alias = x.slice(0, 42) + alphabet[alphabet.indexOf(x.slice(-1)) + 1];
+    expect(Buffer.from(alias, 'base64url')).toEqual(Buffer.from(x, 'base64url'));
+    return {
+        ...key, status: 'compromised', keyId: 'alias-' + x.slice(0, 10), retiredAt: null,
+        algorithm: 'ed25519',
+        publicKeyJwk: { x: alias, kid: 'legacy', crv: 'Ed25519' as const, kty: 'OKP' as const },
+    };
+}
+
+it.each(['direct', 'alias'])('binds review and offline evidence to the replacement at its own signing time (%s)', async mode => {
     const { receipt, receiptKey, trust, root, release, options, inspect } = await setup();
     const prior = await inspect();
-    receiptKey.status = 'compromised';
+    if (mode === 'direct') receiptKey.status = 'compromised';
+    else trust.push(compromisedAlias(receiptKey));
+    await expect(inspect()).rejects.toThrow();
     const signer = await makeKey('new-receipt');
     const replacedAt = new Date(Date.parse(receipt.payload.acquiredAt) + 1000).toISOString();
     const key = {
@@ -675,6 +696,11 @@ it('binds review and offline evidence to the replacement at its own signing time
     key.status = 'retired';
     Object.assign(key, { retiredAt: new Date(Date.parse(replacedAt) + 1).toISOString() });
     await expect(inspect()).resolves.toMatchObject({ access: reviewed.access });
+    trust.push(compromisedAlias(key));
+    await writeFile(receiptKeyFile, JSON.stringify({ keys: trust }));
+    await expect(verifyProBackup(input)).rejects.toThrow('Untrusted Pro acquisition');
+    await expect(inspect()).rejects.toThrow();
+    trust.pop();
     Object.assign(key, { retiredAt: replacedAt });
     await expect(inspect()).rejects.toThrow();
     key.status = 'compromised';

@@ -22,6 +22,7 @@
 
 import { createHash, createPublicKey, verify } from 'node:crypto';
 import { z } from 'zod';
+import { compromisedReceiptKey } from './receipt-trust';
 import { proSelection } from '~~/shared/shop/pro';
 
 import {
@@ -207,8 +208,7 @@ export const receiptKeys = z.object({
                         kty: z.literal('OKP'),
                         crv: z.literal('Ed25519'),
                         x: z.string().regex(/^[A-Za-z0-9_-]{43}$/),
-                    })
-                    .strict(),
+                    }),
                 createdAt: z.string().datetime(),
                 retiredAt: z.string().datetime().nullable(),
             })
@@ -235,7 +235,7 @@ export function verifySiteReceipt(
     if (
         !key ||
         matches.length !== 1 ||
-        (key.status === 'compromised') !== !!receipt.replacement ||
+        compromisedReceiptKey(key, keys) !== !!receipt.replacement ||
         (key.status === 'active' && key.retiredAt !== null) ||
         (key.retiredAt !== null && issued >= Date.parse(key.retiredAt)) ||
         issued < Date.parse(key.createdAt) ||
@@ -266,8 +266,7 @@ export function verifySiteReceipt(
         const signers = keys.filter((k) => k.keyId === proof.keyId);
         const signer = signers[0];
         return !!signer && signers.length === 1 &&
-            signer.status !== 'compromised' &&
-            !keys.some((k) => k.status === 'compromised' && k.publicKeyJwk.x === signer.publicKeyJwk.x) &&
+            !compromisedReceiptKey(signer, keys) &&
             at >= issued && at <= Date.now() + 60_000 && at >= Date.parse(signer.createdAt) &&
             (signer.status === 'active' ? signer.retiredAt === null :
                 !!signer.retiredAt && at < Date.parse(signer.retiredAt)) &&
