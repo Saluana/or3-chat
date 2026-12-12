@@ -1,3 +1,4 @@
+import type { ProAcquireResponse } from '~~/shared/pro/releases';
 import { computed, ref } from 'vue';
 import type { AdminShopReview } from '~~/server/api/admin/shop/marketplace/[pluginId].get';
 import type { ShopTerms } from '~~/shared/shop/contracts';
@@ -25,10 +26,25 @@ export type AddOutcome =
     | { status: 'stopped' }
     | { status: 'failed'; message: string };
 
-export const readShopReview = (pluginId: string, version?: string) =>
-    $fetch<AdminShopReview, `/api/admin/shop/marketplace/${string}`>(
-        `/api/admin/shop/marketplace/${encodeURIComponent(pluginId)}`, { query: { version } },
+export async function readShopReview(pluginId: string, version?: string, saved?: ProAcquireResponse) {
+    // The proof is for mutations only. Re-open the exact receipt without putting proof in the URL.
+    const query = saved ? {
+        kind: 'site-pro', version, releaseId: saved.releaseId, siteId: saved.siteId,
+        linkRevision: saved.linkRevision, acquisitionId: saved.acquisitionId,
+    } : { version };
+    // A rejected private review can be a digest failure. Retry only on explicit request.
+    const result = await $fetch<AdminShopReview, `/api/admin/shop/marketplace/${string}`>(
+        `/api/admin/shop/marketplace/${encodeURIComponent(pluginId)}`, saved ? { query, retry: 0 } : { query },
     );
+    const access = result.access;
+    if (result.pluginId !== pluginId || (saved ? (
+        result.version !== version || result.releaseId !== saved.releaseId ||
+        access?.kind !== 'site-pro' || !access.reviewProof || access.releaseId !== saved.releaseId ||
+        access.siteId !== saved.siteId || access.linkRevision !== saved.linkRevision ||
+        access.acquisitionId !== saved.acquisitionId
+    ) : access !== undefined)) throw new Error('The access source changed. Choose the version again.');
+    return result;
+}
 
 type AddToShopPostPath = '/api/admin/plugins/site-catalog' | `/api/admin/plugins/packages/${string}/grants` | '/api/admin/shop/offers';
 
@@ -50,6 +66,7 @@ export function useAddToShop() {
     function matchesInstall(operation: AcquisitionStatusView, review: AdminShopReview, workspaceId: string): boolean {
         return operation.installOnly === true && !operation.canceled &&
             operation.pluginId === review.pluginId && operation.workspaceId === workspaceId &&
+            operation.access?.reviewProof === review.access?.reviewProof &&
             operation.version === review.version && operation.release.releaseId === review.releaseId &&
             operation.release.packageTreeSha256 === review.packageTreeSha256 &&
             operation.release.authoritySha256 === review.authoritySha256;
@@ -59,10 +76,10 @@ export function useAddToShop() {
         const { pluginId, version, permissions, releaseId, packageTreeSha256 } = review;
         await post(`/api/admin/plugins/packages/${encodeURIComponent(pluginId)}/grants`, {
             approvedGrants: permissions, expectedPackageDigest: review.packageTreeSha256, expectedAuthoritySha256: review.authoritySha256, version,
-            workspaceId,
+            workspaceId, ...(review.access ? { access: review.access } : {}),
         });
-        const view = resumed ? await install.adopt(pluginId, resumed.operationId)
-            : await install.start({ pluginId, version, workspaceId, installOnly: true, expectedRelease: { releaseId, packageTreeSha256 } });
+        const view = resumed ? await install.adopt(pluginId, resumed.operationId, operation => matchesInstall(operation, review, workspaceId))
+            : await install.start({ pluginId, version, workspaceId, installOnly: true, ...(review.access ? { access: review.access } : {}), expectedRelease: { releaseId, packageTreeSha256 } });
         // Cancel supersedes install polling, which can return before the cancel request finishes.
         if (cancellation) {
             await cancellation;
@@ -73,6 +90,9 @@ export function useAddToShop() {
                 : 'Could not confirm that the installation stopped. Check its status in Plugins before continuing.' };
         }
         if (view?.status === 'canceled') return { status: 'stopped' };
+        if (view && !matchesInstall(view, review, workspaceId)) {
+            return { status: 'failed', message: 'Installation details changed. Check Plugins before continuing.' };
+        }
         if (view?.status === 'completed') return null;
         if (view?.needsSetup) return { status: 'setup', workspaceId: view.workspaceId };
         if (!view) return { status: 'failed', message: install.error.value ?? 'The installation could not be followed. Try again to continue it.' };
@@ -100,12 +120,19 @@ export function useAddToShop() {
         install.reset();
         step.value = 'approve';
         try {
-            const review = await readShopReview(reviewed.pluginId, reviewed.version);
-            if (review.releaseId !== reviewed.releaseId || review.packageTreeSha256 !== reviewed.packageTreeSha256 ||
+            const review = await readShopReview(reviewed.pluginId, reviewed.version, reviewed.access);
+            if (review.access?.reviewProof !== reviewed.access?.reviewProof ||
+                review.access?.envelopeDigest !== reviewed.access?.envelopeDigest ||
+                review.releaseId !== reviewed.releaseId || review.packageTreeSha256 !== reviewed.packageTreeSha256 ||
                 review.authoritySha256 !== reviewed.authoritySha256 || review.license.expression !== reviewed.license.expression ||
                 review.license.textSha256 !== reviewed.license.textSha256) return { status: 'changed', review };
+            if (review.access && (review.installedVersion !== reviewed.installedVersion ||
+                review.offer?.revision !== reviewed.offer?.revision || review.offer?.listed !== reviewed.offer?.listed ||
+                review.workspaceId !== reviewed.workspaceId || review.planAvailable !== reviewed.planAvailable)) {
+                return { status: 'changed', review };
+            }
             // An earlier try reached the server and only its answer was lost.
-            if (review.offer?.listed) return review.offer.terms.kind === choice.terms ? { status: 'added', kept: 0 }
+            if (review.offer?.listed && (!review.access || (review.installed && review.approved))) return review.offer.terms.kind === choice.terms ? { status: 'added', kept: 0 }
                 : { status: 'failed', message: `${review.name} is already in the Shop. Close this and change its access in the list.` };
             let resumed: AcquisitionStatusView | undefined;
             if (!review.installed) {
@@ -119,6 +146,7 @@ export function useAddToShop() {
             }
             if (!review.approved) {
                 await policy({
+                    ...(review.access ? { access: review.access } : {}),
                     action: 'approve', pluginId: review.pluginId, version: review.version, expectedRevision: review.policyRevision,
                     expectedReleaseId: review.releaseId, expectedPackageTreeSha256: review.packageTreeSha256, expectedAuthoritySha256: review.authoritySha256,
                 });

@@ -28,6 +28,7 @@ export interface ProHostContext {
     link: ProLink;
     registryOrigin: string;
     token: string;
+    whileCurrent: (commit: () => Promise<void>) => Promise<void>;
     transport: ReturnType<typeof createProTransport>;
 }
 
@@ -52,6 +53,7 @@ export async function withProLink<T>(
         const { registryOrigin } = config;
         const result = await operation({
             ...active,
+            whileCurrent: commit => store.whileCurrent(active.token, commit),
             registryOrigin,
             transport: createProTransport(registryOrigin),
         });

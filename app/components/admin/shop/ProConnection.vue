@@ -2,11 +2,24 @@
     <section
         v-theme="'admin.shop.pro'"
         aria-labelledby="pro-title"
-        class="min-w-0 max-w-2xl space-y-4 text-sm wrap-anywhere"
+        class="min-w-0 max-w-3xl space-y-4 text-sm wrap-anywhere"
     >
         <div class="flex flex-wrap items-center justify-between gap-2">
-            <h2 id="pro-title" ref="heading" tabindex="-1" class="text-lg font-semibold">OR3 Pro</h2>
-            <UButton color="neutral" variant="outline" :aria-disabled="busy" @click="refresh"
+            <div class="min-w-0">
+                <h2 id="pro-title" ref="heading" tabindex="-1" class="text-xl font-semibold">
+                    {{ view?.link?.label ?? 'OR3 Pro' }}
+                </h2>
+                <div
+                    v-if="view?.link"
+                    class="flex flex-wrap items-center gap-2 text-xs text-[var(--md-on-surface-variant)]"
+                >
+                    OR3 Pro · {{ names[view.link.role] }}
+                    <span v-if="view.state === 'linked'" class="inline-flex items-center gap-1.5"
+                        ><span class="size-2 rounded-full bg-success"></span>Connected</span
+                    >
+                </div>
+            </div>
+            <UButton color="neutral" variant="ghost" size="sm" :aria-disabled="busy" @click="refresh"
                 >Refresh status</UButton
             >
         </div>
@@ -19,11 +32,18 @@
             status.
         </p>
         <template v-if="view">
-            <div role="status" aria-atomic="true" class="space-y-2">
-                <p v-if="view.link" class="font-medium">
-                    {{ view.link.label }} · {{ names[view.link.role] }}
-                </p>
-                <p>{{ states[view.state] }}</p>
+            <p v-if="view.state === 'disconnected' || view.purchase?.state === 'unowned'">
+                US$149 once for one self-hosted production site includes 12 months of updates and
+                priority support. An extra 12 months costs US$49. Renewal is manual. You manage and pay
+                for hosting, backups, recovery and outside services such as AI models.
+            </p>
+            <div
+                v-if="view.state !== 'linked' || view.outcome || view.interrupted || view.revokePending"
+                role="status"
+                aria-atomic="true"
+                class="space-y-2"
+            >
+                <p v-if="view.state !== 'linked'">{{ states[view.state] }}</p>
                 <p v-if="view.outcome">{{ outcomes[view.outcome] }}</p>
                 <p v-if="view.interrupted">
                     Marketplace did not confirm the last check. This page will retry automatically.
@@ -42,31 +62,111 @@
                 >I verified revocation</UButton
             >
             <div v-if="view.state === 'linked' && view.link" class="space-y-2">
-                <p v-if="expiresSoon" class="font-medium">
-                    This connection will need pairing again soon unless you use it for a Pro operation.
-                </p>
-                <p>
-                    Connection inactivity deadline
-                    <time :datetime="view.link.linkExpiresAt">{{ date(view.link.linkExpiresAt) }}</time
+                <p v-if="expiresSoon" class="text-warning" role="status">
+                    Without further Pro activity, this server will need pairing again soon. The
+                    connection expires
+                    <time :datetime="view.link.linkExpiresAt" :title="exact(view.link.linkExpiresAt)">{{
+                        date(view.link.linkExpiresAt)
+                    }}</time
                     >.
                 </p>
                 <template v-if="view.purchase?.state === 'owned'">
-                    <p>
-                        OR3 Pro purchased. Updates and priority support
-                        {{ view.purchase.support === 'current' ? 'end' : 'ended' }}
-                        <time :datetime="view.purchase.includedBefore">{{
-                            date(view.purchase.includedBefore)
-                        }}</time
-                        >.
-                    </p>
-                    <p>
-                        You keep eligible official versions published before that instant, even if you
-                        never installed them. The payer can check Marketplace for the optional US$49
-                        renewal for 12 months.
-                    </p>
+                    <div
+                        class="space-y-1 rounded-[var(--md-border-radius)] border border-[var(--md-outline-variant)] bg-[var(--md-surface-container-low)] p-3"
+                    >
+                        <div class="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+                            <p
+                                class="font-semibold"
+                                :class="{ 'text-warning': endingSoon }"
+                                role="status"
+                            >
+                                Updates and priority support
+                                {{
+                                    view.purchase.support === 'ended'
+                                        ? 'ended'
+                                        : endingSoon
+                                          ? 'end soon on'
+                                          : 'end on'
+                                }}
+                                <time
+                                    :datetime="view.purchase.includedBefore"
+                                    :title="exact(view.purchase.includedBefore)"
+                                    >{{ date(view.purchase.includedBefore)
+                                    }}<span class="sr-only">
+                                        ({{ exact(view.purchase.includedBefore) }})</span
+                                    ></time
+                                >
+                            </p>
+                            <ULink
+                                class="underline"
+                                :to="siteUrl"
+                                external
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                >Review renewal ↗<span class="sr-only">
+                                    for {{ view.link.label }} in a new tab</span
+                                ></ULink
+                            >
+                        </div>
+                        <p class="text-[var(--md-on-surface-variant)]">
+                            You keep eligible versions published before then, even if never installed,
+                            and can renew for another 12 months for US$49 if you choose.
+                        </p>
+                    </div>
+                    <ProVersions
+                        :key="
+                            [
+                                view.link.siteId,
+                                view.link.role,
+                                view.purchase.includedBefore,
+                                view.revision,
+                            ].join('/')
+                        "
+                        :link="view.link"
+                        :included-before="view.purchase.includedBefore"
+                    />
+                    <details class="border-b border-[var(--md-outline-variant)] pb-2">
+                        <summary class="cursor-pointer py-2 font-medium">
+                            Coverage, backups and recovery
+                        </summary>
+                        <div class="space-y-2 pb-2 text-[var(--md-on-surface-variant)]">
+                            <p>
+                                The exact cutoff is {{ exact(view.purchase.includedBefore) }}. Pro covers
+                                versions published at or after that time only with renewed coverage or an
+                                eligible critical fix. Renewal adds 12 months with no automatic charges.
+                            </p>
+                            <p>
+                                Back up your database, files, plugin packages and server configuration
+                                before changing versions. Keep the encryption key stored securely. A
+                                saved version does not restore data.
+                            </p>
+                            <p>
+                                After a move or rebuild, pair with the existing site and open Previously
+                                saved to review and reinstall a version. Restore compatible data from
+                                your backup.
+                            </p>
+                            <p>
+                                Find public releases in
+                                <ULink class="underline" to="/admin/shop/plugins">Shop → Plugins</ULink>
+                                and personal purchases in your
+                                <ULink class="underline" to="/chat?dashboard=library"
+                                    >Marketplace Library</ULink
+                                >.
+                            </p>
+                        </div>
+                    </details>
                 </template>
                 <p v-else-if="view.purchase?.state === 'unowned'">
                     No Pro purchase for this site. Pairing does not start a purchase.
+                    <ULink
+                        class="underline"
+                        :to="siteUrl"
+                        external
+                        target="_blank"
+                        rel="noopener noreferrer"
+                    >
+                        Review the purchase in Marketplace (new tab)
+                    </ULink>
                 </p>
                 <p v-else-if="view.purchase">
                     Purchase status
@@ -108,7 +208,17 @@
                     >
                 </div>
             </div>
-            <template v-else>
+            <details v-else :key="view.state" :open="view.state !== 'linked'" class="space-y-3">
+                <summary class="cursor-pointer py-2 font-medium">
+                    {{ view.link ? 'Manage connection' : 'Connect this server' }}
+                </summary>
+                <p v-if="view.link && view.state === 'linked'">
+                    If inactive, this connection expires
+                    <time :datetime="view.link.linkExpiresAt" :title="exact(view.link.linkExpiresAt)">{{
+                        date(view.link.linkExpiresAt)
+                    }}</time
+                    >. Pair again to reconnect.
+                </p>
                 <p>
                     To recover a moved or rebuilt server, pair with the existing Marketplace site. You
                     keep purchases and saved versions without buying again.
@@ -157,24 +267,25 @@
                         >
                     </div>
                 </form>
-            </template>
-            <p class="text-[var(--md-on-surface-variant)]">
-                Pairing and disconnecting leave installed tools and Shop access unchanged.
-                <ULink
-                    class="underline"
-                    :to="view.marketplaceUrl"
-                    external
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    >Manage sites in Marketplace (new tab)</ULink
-                >
-            </p>
+                <p class="text-[var(--md-on-surface-variant)]">
+                    Pairing and disconnecting leave installed tools and Shop access unchanged.
+                    <ULink
+                        class="underline"
+                        :to="view.marketplaceUrl"
+                        external
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        >Manage sites in Marketplace (new tab)</ULink
+                    >
+                </p>
+            </details>
         </template>
     </section>
 </template>
 
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue';
+import ProVersions from './ProVersions.vue';
 import { proRoles } from '~~/shared/pro/connection';
 import { useProConnection } from '~/composables/admin/useProConnection';
 import { useThemeOverrides } from '~/composables/useThemeResolver';
@@ -187,7 +298,11 @@ const connectProps = useThemeOverrides({
     identifier: 'admin.shop.pro.connect',
     isNuxtUI: true,
 });
-const names = { production: 'Production', staging: 'Staging', development: 'Development' };
+const names = {
+    production: 'Production',
+    staging: 'Staging',
+    development: 'Development',
+};
 const environments = proRoles.map((value) => ({ value, label: names[value] }));
 const states = {
     disconnected: 'This server is disconnected.',
@@ -207,17 +322,40 @@ const outcomes = {
     consumed:
         'This code can no longer deliver a connection. Check Marketplace and pair again with the existing site.',
 };
-const date = (iso: string) => new Date(iso).toUTCString();
+const date = (iso: string) =>
+    new Date(iso).toLocaleString(undefined, {
+        dateStyle: 'medium',
+        timeStyle: 'short',
+    });
+const exact = (iso: string) =>
+    new Date(iso)
+        .toISOString()
+        .replace('T', ' ')
+        .replace(/(?:\.000)?Z$/, ' UTC');
+const siteUrl = computed(() => {
+    const current = view.value;
+    return current?.link
+        ? current.marketplaceUrl + '?site=' + encodeURIComponent(current.link.siteId)
+        : current?.marketplaceUrl;
+});
+const endingSoon = computed(() => {
+    const purchase = view.value?.purchase;
+    return (
+        purchase?.state === 'owned' &&
+        purchase.support === 'current' &&
+        Date.parse(purchase.includedBefore) - Date.now() <= 14 * 86_400_000
+    );
+});
 const expiresSoon = computed(
     () => view.value?.link && Date.parse(view.value.link.linkExpiresAt) - Date.now() <= 14 * 86_400_000
 );
 const heading = ref<HTMLElement>();
 // Keep keyboard focus in the panel only when its focused control disappears.
 watch(
-    () => view.value?.state,
+    () => [view.value?.state, view.value?.purchase?.state, view.value?.link?.siteId],
     async () => {
         const focused = document.activeElement;
-        if (!focused || !heading.value?.parentElement?.parentElement?.contains(focused)) return;
+        if (!focused || !heading.value?.closest('section')?.contains(focused)) return;
         await nextTick();
         if (!focused.isConnected && document.activeElement === document.body)
             heading.value?.focus({ preventScroll: true });

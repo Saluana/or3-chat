@@ -103,7 +103,7 @@ export function createProTransport(origin: string, timeoutMs = 10_000) {
         body?: unknown
     ): Promise<ProResult<T>> {
         if (
-            !/^(?:status|disconnect|releases|acquisitions(?:\/[a-zA-Z0-9_-]+)?)(?:\?[^#\\]*)?$/.test(
+            !/^(?:status|disconnect|releases|guidance|acquisitions(?:\/[a-zA-Z0-9_-]+)?)(?:\?[^#\\]*)?$/.test(
                 path
             )
         ) {

@@ -120,5 +120,16 @@ export function createProStore(config: ProConfig) {
             await lease.release();
         }
     }
-    return { read, write };
+    // Serialize only the local commit with credential replacement. Never hold
+    // the connection lock during network requests or package verification.
+    async function whileCurrent(expectedToken: string, commit: () => Promise<void>) {
+        const lease = await lock.acquire('connection', { timeoutMs: 3000 });
+        try {
+            if ((await read()).data.active?.token !== expectedToken) throw new ConnectionChanged();
+            await commit();
+        } finally {
+            await lease.release();
+        }
+    }
+    return { read, write, whileCurrent };
 }

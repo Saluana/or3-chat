@@ -1,3 +1,4 @@
+import { siteProAccess } from '~~/shared/shop/pro';
 import { parseAdminInput } from '../../../admin/input';
 import { createError, defineEventHandler, readBody, setResponseHeader } from 'h3';
 import { z } from 'zod';
@@ -7,6 +8,7 @@ import { SitePluginPolicyStore } from '../../../admin/plugins/site-policy';
 import { ensureSitePolicyMigrated, verifiedReleaseForSite } from '../../../admin/plugins/site-policy-service';
 
 const BodySchema = z.object({
+    access: siteProAccess.optional(),
     pluginId: z.string().regex(/^[a-z0-9][a-z0-9._-]{0,127}$/),
     action: z.enum(['approve', 'hide']),
     expectedRevision: z.number().int().nonnegative(),
@@ -29,8 +31,11 @@ export default defineEventHandler(async (event) => {
     if (body.action === 'approve' && (!body.version || !body.expectedReleaseId || !body.expectedPackageTreeSha256 || !body.expectedAuthoritySha256)) {
         throw createError({ statusCode: 400, statusMessage: 'Review one exact release before approving it' });
     }
+    if (body.access && body.action !== 'approve') throw createError({ statusCode: 400, statusMessage: 'Invalid access choice' });
+    const reviewed = body.access ? await (await import('../../../admin/pro/releases'))
+        .reviewedDocument(event, body.access, body.pluginId, body.version!) : undefined;
     const release = body.action === 'approve'
-        ? await verifiedReleaseForSite(body.pluginId, body.version!) : current!.approvedRelease;
+        ? await verifiedReleaseForSite(body.pluginId, body.version!, reviewed) : current!.approvedRelease;
     if (body.action === 'approve' && (release.releaseId !== body.expectedReleaseId ||
         release.packageTreeSha256 !== body.expectedPackageTreeSha256 ||
         release.authoritySha256 !== body.expectedAuthoritySha256)) {

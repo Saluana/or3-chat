@@ -1,3 +1,9 @@
+import type { H3Event } from 'h3';
+import type { ProReviewQuery } from '~~/shared/pro/releases';
+import { savedForReview, siteAccessFor } from '../admin/pro/releases';
+import { packageGrantCandidate } from '../admin/plugins/package-operation-support';
+import { verifyPackageTree } from '../admin/plugins/package-tree';
+import { packageCosts } from './package-costs';
 import { promises as fs } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -30,16 +36,19 @@ interface CatalogEntry {
 const text = (value: unknown, limit: number, fallback = '') => (typeof value === 'string' && value.trim().slice(0, limit)) || fallback;
 
 /** The manifest and LICENSE people would get, read from the signed package itself. */
-async function readSignedPackage(pluginId: string, version: string) {
-    const signed = await resolveSignedRelease(pluginId, version).catch((error: Error & { code?: string; retryable?: boolean }) =>
+type SiteReview = { event: H3Event; query: ProReviewQuery };
+async function readSignedPackage(pluginId: string, version: string, site?: SiteReview) {
+    const signed = site ? await savedForReview(site.event, pluginId, site.query) : await resolveSignedRelease(pluginId, version).catch((error: Error & { code?: string; retryable?: boolean }) =>
         refuse(error.code ?? 'marketplace_unreachable', error.retryable ? 'The marketplace could not be reached. Try again.' : `This release cannot be added. ${error.message}`));
     const { document } = signed.resolved;
     const directory = await fs.mkdtemp(join(tmpdir(), 'or3-shop-review-'));
     try {
         const archive = join(directory, 'package.zip');
-        const download = await signed.client.downloadArtifact({ resolved: signed.resolved, stagingPath: archive });
+        const download = 'access' in signed
+            ? await siteAccessFor(site!.event).download(signed.access, signed.resolved, archive)
+            : await signed.client.downloadArtifact({ resolved: signed.resolved, stagingPath: archive });
         if (!download.ok) {
-            if (download.failure.code === 'coverage-required') refuse('paid', 'This plugin is sold in the marketplace. Paid plugins cannot be added to the Shop yet.');
+            if (!site && download.failure.code === 'coverage-required') refuse('paid', 'This plugin is sold in the marketplace. Paid plugins cannot be added to the Shop yet.');
             refuse(download.failure.code, `The release could not be checked. ${download.failure.message}`);
         }
         const packagePath = join(directory, 'package');
@@ -49,15 +58,26 @@ async function readSignedPackage(pluginId: string, version: string) {
         const manifest = Or3ExtensionManifestV2Schema.parse(JSON.parse(await fs.readFile(join(packagePath, 'or3.manifest.json'), 'utf8')));
         const license = await packageLicense(packagePath, manifest);
         if (!license) refuse('license-missing', 'This release has no readable LICENSE file, so it cannot be added.');
-        return { document, manifest, license };
+        if (site) {
+            const verified = await verifyPackageTree(packagePath, { expectedDigest: document.packageTreeSha256 });
+            if (verified.manifestDigest !== document.manifestSha256 || manifest.id !== pluginId ||
+                manifest.version !== version || license.expression !== document.license ||
+                JSON.stringify([...manifest.requestedGrants].sort()) !== JSON.stringify([...document.requestedGrants].sort()))
+                refuse('package_mismatch', 'The manifest or license differs from this signed release.');
+            await packageGrantCandidate({ packagePath, packageDigest: document.packageTreeSha256, release: document })
+                .catch(() => refuse('authority-mismatch', 'The package requests different permissions from its signed release.'));
+        }
+        return { document, manifest, license,
+            costs: site ? await packageCosts(packagePath) : null,
+            ...('access' in signed ? { access: signed.access } : {}) };
     } finally {
         await fs.rm(directory, { recursive: true, force: true });
     }
 }
 
-export async function reviewMarketplacePlugin(pluginId: string, requestedVersion?: string) {
+export async function reviewMarketplacePlugin(pluginId: string, requestedVersion?: string, site?: SiteReview) {
     if (!marketplaceRegistryConfigured()) refuse('marketplace_off', 'This site is not connected to a marketplace.', 404);
-    const entry = (await readCatalogEntry(pluginId).catch(() => null)) as CatalogEntry | null;
+    const entry: CatalogEntry | null = site ? {} : (await readCatalogEntry(pluginId).catch(() => null)) as CatalogEntry | null;
     if (!entry) refuse('marketplace_unreachable', 'The marketplace could not be reached. Try again.', 503);
     if (entry.price?.kind !== undefined && entry.price.kind !== 'free') {
         refuse('paid', 'This plugin is sold in the marketplace. Paid plugins cannot be added to the Shop yet.');
@@ -66,18 +86,18 @@ export async function reviewMarketplacePlugin(pluginId: string, requestedVersion
     const policies = new SitePluginPolicyStore();
     await ensureSitePolicyMigrated(policies);
     const [policy, selected, { offers, damaged }] = await Promise.all([
-        policies.read(pluginId), new PluginPackageRouteCatalog().readSelected(pluginId), listOffers(),
+        policies.read(pluginId, Boolean(site)), new PluginPackageRouteCatalog().readSelected(pluginId), listOffers(),
     ]);
     if (damaged.includes(pluginId)) refuse('offer-invalid', 'The saved listing is damaged. Restore it from a backup first.');
-    // Changing an installed version affects workspaces already using it, so that stays in Plugins.
+    // Public Shop review stays on the installed version. A saved Pro update names one exact release.
     const installedVersion = selected.status === 'ready' ? selected.manifest.version : null;
-    const versions = installedVersion ? [installedVersion]
+    const versions = site ? [site.query.version] : installedVersion ? [installedVersion]
         : (entry.releases ?? []).flatMap((release) => typeof release.version === 'string' ? release.version : []).slice(0, 50);
     const version = requestedVersion ?? versions[0];
     if (!version || !versions.includes(version)) refuse('release-not-found', 'This plugin has no such release. Choose another one.', 404);
 
-    const { document, manifest, license } = await readSignedPackage(pluginId, version);
-    if (selected.status === 'ready' && selected.packageDigest !== document.packageTreeSha256) {
+    const { document, manifest, license, access, costs } = await readSignedPackage(pluginId, version, site);
+    if (!site && selected.status === 'ready' && selected.packageDigest !== document.packageTreeSha256) {
         refuse('installed_copy', 'A different copy of this plugin is installed. Remove or update it in Plugins first.');
     }
     const approved = policy?.approvedRelease;
@@ -87,9 +107,10 @@ export async function reviewMarketplacePlugin(pluginId: string, requestedVersion
     const icon = marketplaceIcon(entry.listing, acquisitionConfig().registryOrigin);
     return {
         pluginId,
-        name: text(entry.name, 160, pluginId),
-        publisherName: text(entry.publisher?.displayName, 160),
-        summary: text(entry.summary, 500),
+        ...(access ? { access } : {}),
+        name: text(site ? manifest.name : entry.name, 160, pluginId),
+        publisherName: site ? 'OR3' : text(entry.publisher?.displayName, 160),
+        summary: text(site ? manifest.description : entry.summary, 500),
         icon: { name: icon.iconName, url: icon.iconUrl, glyph: icon.iconGlyph },
         versions,
         version,
@@ -102,17 +123,18 @@ export async function reviewMarketplacePlugin(pluginId: string, requestedVersion
         /** Runs with the same access as the site itself. */
         trusted: manifest.trust === 'trusted-host',
         license: { ...license, alternatives: licenseAlternatives(license.expression), rule: chargeRule(license.expression) },
-        externalCostNote: text(entry.listing?.externalCostNote, 500) || null,
+        externalCostNote: site ? costs : text(entry.listing?.externalCostNote, 500) || null,
         requires: await Promise.all(requires.map(async (item) => ({
             ...item,
             name: allPolicies.find((other) => other.pluginId === item.pluginId)?.approvedRelease.display.name ??
-                text(((await readCatalogEntry(item.pluginId).catch(() => null)) as CatalogEntry | null)?.name, 160, item.pluginId),
+                (site ? item.pluginId : text(((await readCatalogEntry(item.pluginId).catch(() => null)) as CatalogEntry | null)?.name, 160, item.pluginId)),
             locked: damaged.includes(item.pluginId) ? 'damaged' as const
                 : offers.some((other) => other.pluginId === item.pluginId && other.terms.kind !== 'free') ? 'plan' as const : null,
         }))),
-        installed: installedVersion !== null,
+        installed: selected.status === 'ready' && selected.packageDigest === document.packageTreeSha256,
+        ...(site ? { installedVersion } : {}),
         policyRevision: policy?.revision ?? 0,
-        approved: Boolean(policy?.catalogVisible && approved?.releaseId === document.releaseId &&
+        approved: Boolean(policy?.catalogVisible && (!site || approved?.distribution === 'site-pro') && approved?.releaseId === document.releaseId &&
             approved.packageTreeSha256 === document.packageTreeSha256 && approved.authoritySha256 === document.authoritySha256),
         offer: offer ? { revision: offer.revision, listed: offer.listed, featured: offer.featured, terms: offer.terms } : null,
         planAvailable: personalPlanReader() !== null,
