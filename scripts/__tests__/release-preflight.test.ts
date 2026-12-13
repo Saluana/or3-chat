@@ -142,6 +142,12 @@ describe('managed Docker profile projection', () => {
             const original = check();
             expect(original.status, original.stderr).toBe(0);
             const packages = JSON.parse(original.stdout).packages;
+            // The provider imports Vue directly. A private nested copy would
+            // either fail resolution or split Clerk's injection context.
+            expect(packages['node_modules/@clerk/nuxt'].version).toMatch(/^3[.]/);
+            expect(packages['node_modules/@clerk/vue'].version).toMatch(/^2[.]/);
+            expect(Object.keys(packages).filter(path => path.endsWith('/@clerk/vue')))
+                .toEqual(['node_modules/@clerk/vue']);
             expect(packages['node_modules/or3-provider-s3'].version).toBe('0.0.18');
             expect(packages['node_modules/or3-provider-fs']).toBeUndefined();
 

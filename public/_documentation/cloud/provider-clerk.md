@@ -23,6 +23,15 @@ succeeds only when Clerk returns a nonempty token. The token, recovery, status,
 and logout adapters activate only when SSR auth selects Clerk. Merely loading
 its module does not install those adapters for another auth provider.
 
+## Clerk Core 3 compatibility
+
+This checkout pins Clerk Nuxt 3 and patches the published 0.0.13 provider
+to use the Vue SDK’s `Show` component. Run the install scripts before building.
+Keep the [minimum ClerkJS version protection](https://clerk.com/docs/guides/protect/protections/require-minimum-clerkjs-version)
+enabled. If a sign-in dialog reports an outdated SDK, check the deployed
+client bundle and rebuild the Clerk profile. Test the dialog in a fresh browser
+session and complete a sign-in before inviting users.
+
 ## Install
 
 From npm:
