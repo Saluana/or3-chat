@@ -1,3 +1,4 @@
+import { changeMessageFileRefs, notifyFileRefChanges, type FileRefNotification } from './files';
 import { getActiveWorkspaceId } from '~/db/client';
 /**
  * @module app/db/branching
@@ -244,7 +245,8 @@ export async function forkThread({
     };
     await hooks.doAction('branch.fork:action:before', beforePayload);
     let membership!: Awaited<ReturnType<typeof moveChatProjectRows>>;
-    const result = await db.transaction('rw', getWriteTxTableNames(db, ['threads', 'messages', 'projects', 'posts', 'kv']), async () => {
+    let refs: FileRefNotification[] = [];
+    const result = await db.transaction('rw', getWriteTxTableNames(db, ['threads', 'messages', 'projects', 'posts', 'kv', 'file_meta']), async () => {
         scope?.assertCurrent('write');
         const current = await db.threads.get(src.id);
         if (JSON.stringify(current) !== JSON.stringify(src)
@@ -285,6 +287,7 @@ export async function forkThread({
                 return { ...m, data: data ?? m.data, id: copiedIds.get(m.id)!, thread_id: forkId, index: i, clock: nextClock() };
             });
             await db.messages.bulkPut(messagesToCopy);
+            refs = await changeMessageFileRefs(db, messagesToCopy, 1);
             await db.threads.put({
                 ...fork,
                 last_message_at: anchor.created_at,
@@ -296,6 +299,7 @@ export async function forkThread({
         scope?.assertCurrent('write');
         return { thread: fork, anchor };
     });
+    if (refs.length) await notifyFileRefChanges(refs);
     await notifyChatProjectMove(membership);
     try { await hooks.doAction('branch.fork:action:after', toThreadEntity(result.thread), { workspaceId: forkWorkspaceId, sourceThreadId, mode: branchMode }); }
     catch (error) { console.warn('[threads] Fork committed; notification failed', error); }

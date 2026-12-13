@@ -249,6 +249,47 @@ describe('chat document tools', () => {
         expect(restored.id).toBe(row.id);
         expect((await listDocuments()).map(doc => doc.id)).toEqual([row.id]);
     });
+    it.each([false, true])('counts image ownership across create, replay, Apply and Undo (project %s)', async associated => {
+        disposers.push(registerWorkspaceChatTools());
+        const registry = useToolRegistry();
+        const db = getDb();
+        const hash = `sha256:${'a'.repeat(64)}`;
+        await db.file_meta.put({ hash, kind: 'image', name: 'image.png', mime_type: 'image/png', size_bytes: 1, ref_count: 0,
+            created_at: 1, updated_at: 1, clock: 1, deleted: false });
+        const count = async () => (await db.file_meta.get(hash))?.ref_count;
+        await db.messages.put({ id: 'image-message', thread_id: 'thread-a', role: 'assistant', data: { content: '' },
+            created_at: 1, updated_at: 1, deleted: false, clock: 1, index: 0, pending: false });
+        const context = { subject: null, workspaceId: 'workspace-a', threadId: 'thread-a', messageId: 'image-message',
+            requestId: 'image-request', abortSignal: new AbortController().signal };
+        const execute = async (name: string, args: unknown) => {
+            const result = await registry.executeTool(name, JSON.stringify(args), { ...context, callId: name },
+                { definition: registry.getTool(name)!.definition });
+            expect(result.error).toBeUndefined();
+            return JSON.parse(result.result!);
+        };
+        const project = { id: 'images', name: 'Images', data: [], created_at: 1, updated_at: 1, deleted: false, clock: 1 };
+        const hookTransactions: boolean[] = [];
+        if (associated) {
+            await db.projects.put(project);
+            const { useHooks } = await import('~/core/hooks/useHooks');
+            useHooks().addAction('db.posts.upsert:action:before', () => { hookTransactions.push(Boolean(Dexie.currentTransaction)); });
+        }
+        const input = { ...(associated && { project: { id: project.id, revision: await workspaceRevision(project) } }), title: 'Image', content: { type: 'doc', content: [{ type: 'or3Image', attrs: { hash } }] } };
+        const { source } = await execute('workspace_create_document', input);
+        await execute('workspace_create_document', input);
+        if (associated) expect(hookTransactions).toEqual([false]);
+        expect(await count()).toBe(1);
+        const { readId } = await execute('workspace_read', { item: { kind: 'document', id: source.id } });
+        const ref = await execute('workspace_propose_document_edit', { documentId: source.id, readId, operations: [
+            { kind: 'replace_block', ref: 'b1', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Replacement' }] }] },
+        ] });
+        const changes = await import('~/utils/chat/workspace-document-change');
+        await changes.applyWorkspaceDocumentChange(ref);
+        expect(await count()).toBe(0);
+        await changes.undoWorkspaceDocumentChange(ref);
+        expect(await count()).toBe(1);
+    });
+
     async function pendingChange() {
         disposers.push(registerWorkspaceChatTools());
         const registry = useToolRegistry();
@@ -271,6 +312,25 @@ describe('chat document tools', () => {
         expect(proposed.error).toBeUndefined();
         return { ref: JSON.parse(proposed.result!), context };
     }
+    it('sequences Apply and Undo above another writer in the same millisecond', async () => {
+        const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now());
+        try {
+            const { ref } = await pendingChange();
+            const revisions = await import('~/db/document-revisions');
+            const changes = await import('~/utils/chat/workspace-document-change');
+            const seed = await revisions.prepareDocumentRevision({ documentId: 'apply-doc', title: 'Other tab',
+                source: 'auto', content: { type: 'doc', content: [{ type: 'paragraph' }] } });
+            const sequence = seed.manifest.sequence! + 1000;
+            seed.manifest.sequence = sequence;
+            seed.rows.at(-1)!.content = JSON.stringify(seed.manifest);
+            await getDb().posts.bulkPut(seed.rows);
+            await changes.applyWorkspaceDocumentChange(ref);
+            await changes.undoWorkspaceDocumentChange(ref);
+            const history = await revisions.listCompleteDocumentRevisions('apply-doc');
+            expect(history.map(item => item.manifest.sequence)).toEqual([sequence + 2, sequence + 1, sequence]);
+        } finally { clock.mockRestore(); }
+    });
+
     it('prunes chat Apply checkpoints while retaining the checkpoint required by a valid Undo', async () => {
         // Exercise the recent-window/Undo bound independently of daily retention.
         const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.UTC(2026, 10, 3, 12));
@@ -738,6 +798,62 @@ describe('chat document tools', () => {
             expect((await db.projects.get('project-c'))?.data).toContainEqual({ id: 'family-elsewhere', kind: 'chat', name: 'Elsewhere', color: 'gold' });
         }
     });
+    it.each(['document', 'file'] as const)('rolls back membership, placement and references on %s Knowledge failure', async kind => {
+        const { updateWorkspaceProject } = await import('~/utils/chat/workspace-projects');
+        const { captureWorkspaceOperation } = await import('~/utils/chat/workspace-access');
+        const { importWorkspaceFile } = await import('~/db/workspace-files');
+        const { readProjectWorkspace } = await import('~/db/project-workspace');
+        const { explorerPlacementId, explorerScopeKey } = await import('~~/shared/explorer/records');
+        const { explorerKvRow } = await import('~/db/explorer-storage');
+        const { PROJECT_POST_TYPES } = await import('~~/shared/projects/workspace');
+        const db = getDb();
+        const context = { subject: null, workspaceId: 'workspace-a', threadId: 'thread-a', messageId: null,
+            callId: 'atomic', requestId: 'request', abortSignal: new AbortController().signal };
+        const project = { id: 'atomic', name: 'Project', data: [], created_at: 1, updated_at: 1, deleted: false, clock: 1 };
+        await db.projects.put(project);
+        const post = kind === 'file' ? (await importWorkspaceFile(captureWorkspaceOperation(context),
+            new Blob(['image'], { type: 'image/png' }), 'image.png')).post
+            : { id: 'doc', title: 'Title', postType: 'doc', content: '{"type":"doc","content":[]}',
+                created_at: 1, updated_at: 1, deleted: false, clock: 1 };
+        if (kind === 'document') await db.posts.put(post);
+        const change = async (operation: string) => updateWorkspaceProject({ operation, projectId: project.id,
+            revision: await workspaceRevision(await db.projects.get(project.id)), item: { kind, id: post.id } }, context);
+        const before = await db.file_meta.toArray();
+        const failAdd = (_key: unknown, row: { postType: string }) => {
+            if (row.postType === PROJECT_POST_TYPES.source) throw new Error('Injected binding failure');
+        };
+        db.posts.hook('creating', failAdd);
+        try { await expect(change('add_item')).rejects.toThrow(/Injected binding failure/); }
+        finally { db.posts.hook('creating').unsubscribe(failAdd); }
+        expect((await db.projects.get(project.id))?.data).toEqual([]);
+        expect(await db.file_meta.toArray()).toEqual(before);
+        await change('add_item');
+        const bound = await readProjectWorkspace(db, project.id);
+        expect(bound.sources).toHaveLength(1);
+        const refs = await db.file_meta.toArray();
+        if (kind === 'file') expect(refs[0]!.ref_count).toBe(before[0]!.ref_count + 1);
+        const scope = { kind: 'project' as const, project_id: project.id };
+        const item = { kind, item_id: post.id };
+        const placement = explorerKvRow({ id: await explorerPlacementId(scope, item), title: explorerScopeKey(scope),
+            postType: 'or3:explorer-placement', content: JSON.stringify({ version: 1, scope, parent_id: null, item }),
+            created_at: 1, updated_at: 1, deleted: false, clock: 1 });
+        await db.kv.put(placement);
+        const failRemove = (_changes: unknown, id: unknown) => {
+            if (id === bound.sources[0]!.row.id) throw new Error('Injected removal failure');
+        };
+        db.posts.hook('updating', failRemove);
+        try { await expect(change('remove_item')).rejects.toThrow(/Injected removal failure/); }
+        finally { db.posts.hook('updating').unsubscribe(failRemove); }
+        expect(await db.projects.get(project.id)).toEqual(bound.project);
+        expect(await db.kv.get(placement.id)).toEqual(placement);
+        expect(await db.file_meta.toArray()).toEqual(refs);
+        expect((await readProjectWorkspace(db, project.id)).sources).toEqual(bound.sources);
+        await change('remove_item');
+        expect((await readProjectWorkspace(db, project.id)).sources).toHaveLength(0);
+        expect((await db.kv.get(placement.id))?.clock).toBe(2);
+        if (kind === 'file') expect((await db.file_meta.toArray())[0]!.ref_count).toBe(before[0]!.ref_count);
+    });
+
     it('adds a document to the project Knowledge with the item and removes both together', async () => {
         disposers.push(registerWorkspaceChatTools());
         const registry = useToolRegistry();
@@ -751,10 +867,20 @@ describe('chat document tools', () => {
         const { readProjectWorkspace } = await import('~/db/project-workspace');
         const bound = async () => (await readProjectWorkspace(getDb(), project.id)).sources.some((source) => source.value.item_id === 'chapter-1');
 
+        const { useHooks } = await import('~/core/hooks/useHooks');
+        const phases: string[] = [];
+        useHooks().addFilter('db.posts.upsert:filter:input', async row => {
+            phases.push(Dexie.currentTransaction ? 'inside' : 'filter');
+            if (!Dexie.currentTransaction) await getDb().posts.update('unrelated', { title: 'Independent write' });
+            return row;
+        });
+        useHooks().addAction('db.posts.upsert:action:before', () => { phases.push(Dexie.currentTransaction ? 'inside' : 'before'); });
+        useHooks().addAction('db.posts.upsert:action:after', () => { phases.push(Dexie.currentTransaction ? 'inside' : 'after'); });
         const added = await registry.executeTool('workspace_update_project', JSON.stringify({
             operation: 'add_item', projectId: project.id, revision: await workspaceRevision(project), item: { kind: 'document', id: 'chapter-1' },
         }), context, { definition });
         expect(added.error).toBeUndefined();
+        expect(phases).toEqual(['filter', 'before', 'after']);
         // Project chats read a document only through its Knowledge binding.
         expect(await bound()).toBe(true);
 

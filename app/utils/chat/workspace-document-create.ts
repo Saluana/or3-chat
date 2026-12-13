@@ -1,5 +1,6 @@
-import { saveProjectDocument } from '~/db/project-workspace';
-import { prepareDocumentCreate } from '~/db/documents';
+import { notifyFileRefChanges, type FileRefNotification } from '~/db/files';
+import { prepareProjectDocumentWrite } from '~/db/project-workspace';
+import { syncDocumentFileRefRows, prepareDocumentCreate } from '~/db/documents';
 import { getWriteTxTableNames } from '~/db/util';
 import { captureWorkspaceOperation } from './workspace-access';
 import { workspaceRevision, readWorkspaceItem } from './workspace-items';
@@ -42,7 +43,10 @@ export async function createWorkspaceDocument(args: Record<string, unknown>, con
     const association = args.project ? await prepareWorkspaceProjectAssociation(scope,
         args.project as { id: string; revision: string }, { kind: 'document', id, title: prepared.row.title }) : undefined;
     scope.assertCurrent('write');
-    const documentRevision = association ? await workspaceRevision(prepared.row) : undefined;
+    const binding = association && await prepareProjectDocumentWrite(
+        scope, association.base.id, prepared.row, await workspaceRevision(prepared.row),
+    );
+    let refs: FileRefNotification[] = [];
     const committed = await scope.db.transaction('rw', getWriteTxTableNames(scope.db, 'posts', { include: ['file_meta', 'projects', 'threads', 'messages', 'kv'], includeTombstones: true }), async () => {
         scope.assertCurrent('write');
         await context.assertToolAuthorized?.();
@@ -68,15 +72,20 @@ export async function createWorkspaceDocument(args: Record<string, unknown>, con
             await scope.db.projects.put({ ...association.prepared.row, clock: nextClock(association.base.clock) });
         }
         scope.assertCurrent('write');
-        if (association) {
-            await saveProjectDocument(scope, association.base.id, prepared.row, documentRevision!);
+        if (binding) {
+            await binding.commit();
             await context.assertToolAuthorized?.();
-        } else await scope.db.posts.put(prepared.row);
+        } else {
+            await scope.db.posts.put(prepared.row);
+            refs = await syncDocumentFileRefRows(scope.db, undefined, prepared.row);
+        }
         scope.assertCurrent('write');
         return true;
     });
     // A failed notification cannot turn a committed write into a fictitious unsaved result.
     if (committed) {
+        await binding?.afterCommit();
+        await notifyFileRefChanges(refs);
         try {
             await prepared.afterCommit();
             if (association) await association.prepared.afterCommit({ ...association.prepared.row, clock: nextClock(association.base.clock) });

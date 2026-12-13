@@ -205,3 +205,18 @@ it.each(['message-op', 'post-op', 'stream', 'draft', 'version', 'racing-draft', 
         await cleanupFileCache(db, 'workspace', provider as any, DEFAULT_FILE_POLICY);
         expect(await db.file_blobs.get(hash)).toBeUndefined();
     });
+
+it.each(['pending message', 'draft', 'version', 'operation', 'quarantine'])('rechecks a new %s reference under the eviction lock', async source => {
+    vi.mocked(fetch).mockImplementation(async () => {
+        const draft = { attachments: [{ hash }] };
+        if (source === 'pending message') await db.messages.put({ id: 'm', pending: true, data: { nested: draft } } as any);
+        if (source === 'draft') await db.workspace_tab_drafts.put({ id: 'd', draft } as any);
+        if (source === 'version') await db.workspace_draft_versions.put({ id: 'v', kind: 'version', draft } as any);
+        if (source === 'operation') await db.pending_ops.put({ id: 'o', status: 'failed_permanent', payload: draft } as any);
+        if (source === 'quarantine') await db.sync_quarantine.put({ id: 'q', status: 'quarantined', variant: 'history_reset', localRow: draft } as any);
+        return new Response(bytes);
+    });
+    await cleanupFileCache(db, 'workspace', provider as any, DEFAULT_FILE_POLICY);
+    expect(fetch).toHaveBeenCalledOnce();
+    expect(await db.file_blobs.get(hash)).toBeDefined();
+});

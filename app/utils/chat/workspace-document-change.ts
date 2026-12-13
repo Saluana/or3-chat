@@ -1,3 +1,4 @@
+import { notifyFileRefChanges, type FileRefNotification } from '~/db/files';
 import { emitWorkspaceAction } from '~/core/hooks/workspace-actions';
 import type { Post } from '~/db/schema';
 import type { TipTapDocument } from '~/types/database';
@@ -6,8 +7,8 @@ import { captureWorkspaceOperation, type WorkspaceOperationScope } from './works
 import type { ToolExecutionContext } from './types';
 import { readWorkspaceItem, workspaceRevision, type WorkspaceSource } from './workspace-items';
 import { messageData, persistWorkspaceReceipt, readIdentity, type WorkspaceDocumentRead } from './workspace-document-read';
-import { prepareDocumentUpdate } from '~/db/documents';
-import { prepareDocumentRevision, listCompleteDocumentRevisions, pruneDocumentRevisions } from '~/db/document-revisions';
+import { syncDocumentFileRefRows, prepareDocumentUpdate } from '~/db/documents';
+import { prepareDocumentRevision, writePreparedDocumentRevisionInTx, listCompleteDocumentRevisions, pruneDocumentRevisions } from '~/db/document-revisions';
 import { getWriteTxTableNames, nextClock, nowSec } from '~/db/util';
 import { MessageSchema, type Message } from '~/db/schema';
 import { sanitizePayloadForSync } from '~~/shared/sync/sanitize';
@@ -193,6 +194,7 @@ async function persistDocumentAction(
         : { version: 1, inputDigest: change.inputDigest, documentId: base.id, status: 'undone' };
     scope.assertCurrent('write');
     const lease = leaseWorkspaceDocumentEditors(base.id, scope.db, { title: base.title, content: JSON.parse(base.content) as TipTapDocument });
+    let refs: FileRefNotification[] = [];
     let committed = false;
     try {
         const result = await scope.db.transaction('rw', getWriteTxTableNames(scope.db, ['posts', 'messages'], { include: ['file_meta'] }), async () => {
@@ -211,9 +213,10 @@ async function persistDocumentAction(
             }
             scope.assertCurrent('write');
             const action = receiptRow(currentMessage, key, next);
-            await scope.db.posts.bulkPut(checkpoint.rows);
+            await writePreparedDocumentRevisionInTx(scope.db, checkpoint);
             scope.assertCurrent('write');
             await scope.db.posts.put(prepared.row);
+            refs = await syncDocumentFileRefRows(scope.db, base, prepared.row);
             await scope.db.messages.put(action);
             scope.assertCurrent('write');
             return next;
@@ -222,6 +225,7 @@ async function persistDocumentAction(
         if (committed) {
             // Accept synchronously before notification hooks can navigate or initiate another read.
             lease.accept(prepared.row);
+            await notifyFileRefChanges(refs);
             emitWorkspaceAction(['ai.document.edit:action:reviewed', { workspaceId: scope.workspaceId, origin: 'chat',
                 documentId: ref.documentId, messageId: ref.messageId, changeId: ref.changeId, outcome: mode === 'apply' ? 'applied' : 'undone' }]);
             try { await prepared.afterCommit(); } catch (error) { console.warn('Document change saved; notification failed.', error); }

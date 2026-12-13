@@ -28,6 +28,8 @@
  *
  * @see docs/core-hook-map.md for hook conventions
  */
+import { hasHeldHistoryResetForHashes } from '~/core/sync/sync-quarantine';
+import { listDocumentDraftFileHashes } from '~/utils/documents/document-recovery';
 import Dexie from 'dexie';
 import { getActiveWorkspaceId, getDb, getWorkspaceGeneration } from './client';
 import { useHooks } from '../core/hooks/useHooks';
@@ -74,11 +76,13 @@ function assertFileUnchanged(current: FileMeta | undefined, expected: FileMeta |
 
 /** Derived counts cannot authorize deletion; live ownership rows are authoritative. */
 async function assertFilesUnreferenced(db: ReturnType<typeof getDb>, hashes: string[]): Promise<void> {
-    if (await db.sync_quarantine.filter(entry => entry.variant === 'history_reset' && entry.status === 'quarantined').first()) throw new Error('Review saved changes from before server recovery before deleting attachment bytes.');
+    if (await hasHeldHistoryResetForHashes(db, hashes)) throw new Error('Review saved changes from before server recovery before deleting attachment bytes.');
+    const drafts = listDocumentDraftFileHashes(db.name);
+    if (hashes.some(hash => drafts.has(hash))) throw new Error('This file is referenced by an unsaved document draft.');
     const targets = new Set(hashes);
     // Ownership includes every persisted hash, even beyond today's message limit.
     const retained = (row: { deleted?: boolean; file_hashes?: string | null }) =>
-        !row.deleted && parseDocumentFileHashes(row.file_hashes).some(hash => targets.has(hash));
+        !row.deleted && !!row.file_hashes && parseDocumentFileHashes(row.file_hashes).some(hash => targets.has(hash));
     if (await db.messages.filter(retained).first() || await db.posts.filter(retained).first()) {
         throw new Error('This file is still referenced by retained workspace content.');
     }
@@ -87,7 +91,7 @@ async function assertFilesUnreferenced(db: ReturnType<typeof getDb>, hashes: str
         .filter((row: { draft?: { attachments?: Array<{ hash: string }> } | null }) => row.draft?.attachments?.some(attachment => targets.has(attachment.hash)) ?? false).first()) {
         throw new Error('This file is attached to an unsent draft. Send or discard the draft first.');
     }
-    if ((db as Partial<typeof db>).workspace_draft_versions && await db.workspace_draft_versions
+    if ((db as Partial<typeof db>).workspace_draft_versions && await db.workspace_draft_versions.where('kind').equals('version')
         .filter((row: { kind: string; draft?: { attachments?: Array<{ hash: string }> } | null }) => row.kind === 'version' && (row.draft?.attachments?.some(attachment => targets.has(attachment.hash)) ?? false)).first()) {
         throw new Error('This file is attached to a saved draft version. Review and discard that version first.');
     }
@@ -196,19 +200,24 @@ function createFileDeletePayload(
 }
 
 /** Hook-free reference update for callers owning an atomic write transaction. */
-export async function changeFileRefRows(hash: string, delta: number, db = getDb()) {
+export async function changeFileRefRows(hash: string, delta: number, db = getDb(), restore = false,
+    uploaded?: Pick<FileMeta, 'storage_id' | 'storage_provider_id'>) {
     // Dexie's declaration omits the absent outside-transaction case.
     const transaction = Dexie.currentTransaction as typeof Dexie.currentTransaction | undefined;
     if (!transaction || transaction.db !== db || transaction.mode !== 'readwrite')
         throw new Error('File references require their captured write transaction.');
     const meta = await db.file_meta.get(hash);
     if (!meta) return undefined;
+    const reviving = restore && meta.deleted;
+    const tombstone = reviving ? await db.tombstones.get(`file_meta:${hash}`) : undefined;
     const next = {
         ...meta,
+        ...(uploaded && { storage_id: uploaded.storage_id, storage_provider_id: uploaded.storage_provider_id }),
+        ...(reviving ? { deleted: false, deleted_at: undefined } : {}),
         kind: resolveStoredFileKind(meta),
-        ref_count: Math.max(0, meta.ref_count + delta),
+        ref_count: Math.max(reviving ? 1 : 0, meta.ref_count + delta),
         updated_at: nowSec(),
-        clock: nextClock(meta.clock),
+        clock: nextClock(Math.max(meta.clock ?? 0, tombstone?.clock ?? 0)),
     };
     await db.file_meta.put(next);
     const notification: CoreHookPayloadMap['db.files.refchange:action:after'][0] = {
@@ -218,6 +227,22 @@ export async function changeFileRefRows(hash: string, delta: number, db = getDb(
 }
 
 export type FileRefNotification = CoreHookPayloadMap['db.files.refchange:action:after'][0];
+
+/** Each live message owns its attachments independently, once per hash. */
+export async function changeMessageFileRefs(db: ReturnType<typeof getDb>, messages: { file_hashes?: string | null }[], delta: 1 | -1) {
+    const counts = new Map<string, number>();
+    for (const message of messages) {
+        for (const hash of new Set(parseDocumentFileHashes(message.file_hashes).filter(Boolean))) {
+            counts.set(hash, (counts.get(hash) ?? 0) + delta);
+        }
+    }
+    const changes: FileRefNotification[] = [];
+    for (const [hash, count] of counts) {
+        const changed = await changeFileRefRows(hash, count, db);
+        if (changed) changes.push(changed.notification);
+    }
+    return changes;
+}
 
 /** Deliver committed reference changes; notification failures cannot undo writes. */
 export async function notifyFileRefChanges(changes: FileRefNotification[]): Promise<void> {
@@ -366,18 +391,19 @@ export async function createOrRefFileWithStatus(
     const existing = await db.file_meta.get(hash);
     assertCurrentDb();
     if (existing) {
+        let uploaded: FileMeta | undefined;
         if (direct) {
             owner?.onDirectUpload?.();
-            await queue!.uploadDirect(existing, file, { db, workspaceId: workspaceId! }, assertCurrentDb);
+            uploaded = await queue!.uploadDirect(existing, file, { db, workspaceId: workspaceId! }, assertCurrentDb);
             assertCurrentDb();
         }
         // The supplied bytes have already been hashed. Metadata may have arrived
         // through sync before its original; preserve the original atomically with intake.
         const changed = await db.transaction('rw',
-            getWriteTxTableNames(db, 'file_meta', { include: ['sync_quarantine', 'file_blobs', 'file_transfers'] }), async () => {
+            getWriteTxTableNames(db, 'file_meta', { include: ['sync_quarantine', 'file_blobs', 'file_transfers'], includeTombstones: true }), async () => {
                 assertCurrentDb();
                 await retainLocalBlob(hash);
-                const incremented = await changeFileRefRows(hash, 1, db);
+                const incremented = await changeFileRefRows(hash, 1, db, true, uploaded);
                 if (incremented && !incremented.row.storage_id && !direct && queue && queueContext)
                     await queue.enqueue(hash, 'upload', queueContext);
                 assertCurrentDb();
@@ -460,7 +486,7 @@ export async function createOrRefFileWithStatus(
     assertCurrentDb();
     await db.transaction(
         'rw',
-        getWriteTxTableNames(db, 'file_meta', { include: ['sync_quarantine', 'file_blobs', 'file_transfers'] }),
+        getWriteTxTableNames(db, 'file_meta', { include: ['sync_quarantine', 'file_blobs', 'file_transfers'], includeTombstones: true }),
         async () => {
         // The initial lookup happens before image metadata/filter work. Recheck
         // under the write transaction so concurrent identical files increment
@@ -468,9 +494,8 @@ export async function createOrRefFileWithStatus(
         const concurrentExisting = await db.file_meta.get(hash);
         if (concurrentExisting) {
             assertCurrentDb();
-            if (direct) await db.file_meta.update(hash, { storage_id: mergedMeta.storage_id, storage_provider_id: mergedMeta.storage_provider_id });
             await retainLocalBlob(hash);
-            const changed = (await changeFileRefRows(hash, 1, db))!;
+            const changed = (await changeFileRefRows(hash, 1, db, true, direct ? mergedMeta : undefined))!;
             referenceChanges.push(changed.notification);
             storedMeta = changed.row;
             if (!storedMeta.storage_id && !direct && queue && queueContext)
@@ -650,7 +675,7 @@ export async function restoreMany(hashes: string[]): Promise<string[]> {
             assertCurrent();
             assertFileUnchanged(current, meta);
             const tombstone = await db.tombstones.get(`file_meta:${meta.hash}`);
-            updates.push({ ...meta, deleted: false, updated_at: nowSec(),
+            updates.push({ ...meta, deleted: false, deleted_at: undefined, updated_at: nowSec(),
                 // Older stored rows can lack a clock.
                 // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
                 clock: nextClock(Math.max(meta.clock ?? 0, tombstone?.clock ?? 0)),

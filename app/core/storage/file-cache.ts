@@ -118,8 +118,27 @@ function referencesHash(value: unknown, hash: string, seen = new Set<object>()):
 }
 
 async function hasHeldFileReference(db: Or3DB, hash: string): Promise<boolean> {
-    return Boolean(await db.sync_quarantine.filter(entry => entry.variant === 'history_reset' && entry.status === 'quarantined' &&
+    return Boolean(await db.sync_quarantine.where('status').equals('quarantined').filter(entry => entry.variant === 'history_reset' &&
         referencesHash([entry.op, entry.localRow, entry.localTombstone, entry.pendingIntent], hash)).first());
+}
+
+// Neither pending messages nor draft attachments have a usable index. Scan
+// once per batch, then repeat under the write lock after remote verification.
+async function protectedHashes(db: Or3DB, rows: FileBlobRow[]) {
+    const remaining = new Set(rows.map(row => row.hash));
+    const held = new Set<string>();
+    const check = (value: unknown) => {
+        for (const hash of remaining) {
+            if (referencesHash(value, hash)) {
+                held.add(hash);
+                remaining.delete(hash);
+            }
+        }
+    };
+    await db.messages.filter(message => message.pending === true && !message.deleted).each(check);
+    if (remaining.size) await db.workspace_tab_drafts.each(row => check(row.draft));
+    if (remaining.size) await db.workspace_draft_versions.where('kind').equals('version').each(row => check(row.draft));
+    return held;
 }
 
 async function eligible(db: Or3DB, row: FileBlobRow, workspaceId: string, providerId: string): Promise<boolean> {
@@ -128,11 +147,9 @@ async function eligible(db: Or3DB, row: FileBlobRow, workspaceId: string, provid
     const meta = await db.file_meta.get(row.hash);
     if (!meta || meta.deleted || meta.storage_id !== row.cache_storage_id || meta.storage_provider_id !== providerId) return false;
     if (await hasUnfinishedUpload(db, row.hash)) return false;
-    if (await db.pending_ops.filter(op => op.status !== 'applied' && op.status !== 'discarded' &&
+    if (await db.pending_ops.where('status').noneOf(['applied', 'discarded']).filter(op =>
         ((op.tableName === 'file_meta' && op.pk === row.hash) || referencesHash(op.payload, row.hash))).first()) return false;
-    if (await db.messages.filter(message => message.pending === true && !message.deleted && referencesHash(message, row.hash)).first()) return false;
-    if (await db.workspace_tab_drafts.filter(draft => referencesHash(draft.draft, row.hash)).first()) return false;
-    return !await db.workspace_draft_versions.filter(version => version.kind === 'version' && referencesHash(version.draft, row.hash)).first();
+    return true;
 }
 
 /** Verify actual current remote bytes, never just a metadata pointer or old receipt. */
@@ -178,25 +195,38 @@ async function runCleanupFileCache(db: Or3DB, workspaceId: string, provider: Cac
         .filter(row => row.cache_workspace_id === workspaceId && row.cache_provider_id === provider.id &&
             (!cursor || row.cache_accessed_at! > cursor.accessedAt || row.hash > cursor.hash))
         .limit(50).toArray();
-    let verified = 0;
+    let protectedBefore: Set<string> | undefined;
+    const verified: FileBlobRow[] = [];
+    let attempts = 0;
     for (const row of candidates) {
-        if (verified >= 5) return;
+        if (attempts >= 5) break;
         cleanupCursors.set(db, { workspaceId, providerId: provider.id, accessedAt: row.cache_accessed_at!, hash: row.hash });
         const expired = row.cache_accessed_at! < cutoff;
         if (!expired && row.blob.size <= policy.maxCachedFileBytes && usage <= policy.maxCacheBytes) continue;
         try {
             if (!await eligible(db, row, workspaceId, provider.id)) continue;
-            verified++;
-            if (!await verifyRemote(row, workspaceId, provider)) continue;
-            await db.transaction('rw', [db.file_blobs, db.file_meta, db.file_transfers, db.pending_ops, db.sync_quarantine,
-                db.messages, db.workspace_tab_drafts, db.workspace_draft_versions], async () => {
-                const current = await db.file_blobs.get(row.hash);
-                if (!current || current.cache_accessed_at !== row.cache_accessed_at || current.cache_storage_id !== row.cache_storage_id ||
-                    !await eligible(db, current, workspaceId, provider.id)) return;
-                await db.file_blobs.delete(row.hash);
-                usage -= current.blob.size;
-            });
+            protectedBefore ??= await protectedHashes(db, candidates);
+            if (protectedBefore.has(row.hash)) continue;
+            attempts++;
+            if (await verifyRemote(row, workspaceId, provider)) verified.push(row);
         } catch { /* Failure to prove redundancy means keep the local copy. */ }
     }
-    if (candidates.length < 50) cleanupCursors.delete(db);
+    if (verified.length) {
+        try {
+            await db.transaction('rw', [db.file_blobs, db.file_meta, db.file_transfers, db.pending_ops, db.sync_quarantine,
+                db.messages, db.workspace_tab_drafts, db.workspace_draft_versions], async () => {
+                const held = await protectedHashes(db, verified);
+                for (const row of verified) {
+                    if (held.has(row.hash)) continue;
+                    if (row.cache_accessed_at! >= cutoff && row.blob.size <= policy.maxCachedFileBytes && usage <= policy.maxCacheBytes) continue;
+                    const current = await db.file_blobs.get(row.hash);
+                    if (!current || current.cache_accessed_at !== row.cache_accessed_at || current.cache_storage_id !== row.cache_storage_id ||
+                        !await eligible(db, current, workspaceId, provider.id)) continue;
+                    await db.file_blobs.delete(row.hash);
+                    usage -= current.blob.size;
+                }
+            });
+        } catch { /* A failed recheck rolls back the entire batch. */ }
+    }
+    if (attempts < 5 && candidates.length < 50) cleanupCursors.delete(db);
 }
