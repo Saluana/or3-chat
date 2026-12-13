@@ -13,8 +13,8 @@ import { ensureUiMessage, type UiChatMessage, type ToolCallInfo } from '~/utils/
 import { deriveMessageContent } from '~/utils/chat/messages';
 import { associateUiToolResultMessages } from '~/utils/chat/transcript';
 import type { ToolLedgerEntry } from '~~/shared/chat/tool-ledger';
-import type { AssistantPersister, StoredMessage } from './types';
-import { updateMessageRecord } from './persistence';
+import type { StoredMessage } from './types';
+import { updateMessageRecord, type RequestPersister } from './persistence';
 import { projectCanonicalBackgroundMessage } from './backgroundJobPersistence';
 import { isStaleForegroundGeneration } from '~/utils/chat/generation-lease';
 import { tryGetHooks } from '~/core/hooks/useHooks';
@@ -105,7 +105,7 @@ export type ChatRequest = {
     cancelled: boolean;
     abortController: AbortController | null;
     toolLedger: Map<string, ToolLedgerEntry>;
-    persistAssistant?: AssistantPersister;
+    persistAssistant?: RequestPersister;
     readonly phase: ShallowRef<
         'admitted' | 'persisted' | 'streaming' | 'finalizing' | 'terminal'
     >;
@@ -493,7 +493,7 @@ export function finalizeRequest(
                             : undefined;
                     const generation = data?.generation_id;
                     if (
-                        !latest || latest.deleted ||
+                        !latest || latest.pending !== true || latest.deleted ||
                         data?.generation_state === 'superseded' ||
                         typeof data?.superseded_by === 'string' ||
                         (typeof data?.background_job_id === 'string' && data.background_job_id !== request.jobId) ||
@@ -551,60 +551,45 @@ export function finalizeRequest(
                                 : terminal.outcome === 'aborted'
                                   ? 'aborted'
                                   : 'failed');
-                        await request.persistAssistant?.({
-                            content: terminal.content,
-                            reasoning: terminal.reasoning,
-                            toolCalls: terminal.toolCalls,
-                            finalize: true,
-                            terminalState:
-                                terminal.outcome === 'completed'
-                                    ? 'complete'
-                                    : terminal.outcome,
-                            ifCurrent,
-                        });
-                        // Written only on failure, or to clear a stale envelope
-                        // once a retry/continue ends differently.
                         const envelope = terminalErrorEnvelope(terminal);
                         const staleEnvelope =
                             typeof (latest?.data as Record<string, unknown> | null | undefined)?.error_envelope === 'string';
-                        // These helpers prepare hooks outside their own write
-                        // transactions, then check ownership on the fresh row.
-                        if (!result.superseded)
-                            await updateMessageRecord(
-                                request.originDb,
-                                request.assistantMessageId!,
-                                {
-                                    pending: false,
-                                    error: terminal.messageError ?? null,
-                                    data: {
-                                        content: terminal.content,
-                                        reasoning_text: terminal.reasoning,
-                                        tool_calls: terminal.toolCalls,
-                                        generation_state: generationState,
-                                        error: terminal.messageError ?? null,
-                                        ...(envelope || staleEnvelope
-                                            ? { error_envelope: envelope }
-                                            : {}),
-                                        ...(request.backgroundAdmissionId
-                                            ? {
-                                                  background_job_status:
-                                                      terminal.outcome ===
-                                                      'completed'
-                                                          ? 'complete'
-                                                          : terminal.outcome ===
-                                                              'aborted'
-                                                            ? 'aborted'
-                                                            : 'error',
-                                                  background_job_error:
-                                                      terminal.error?.message ??
-                                                      null,
-                                              }
-                                            : {}),
-                                    },
+                        const terminalPatch: { error: string | null; data: NonNullable<StoredMessage['data']> } = {
+                            error: terminal.messageError ?? null,
+                            data: {
+                                generation_state: generationState,
+                                error: terminal.messageError ?? null,
+                                ...(envelope || staleEnvelope
+                                    ? { error_envelope: envelope }
+                                    : {}),
+                                ...(request.backgroundAdmissionId ? {
+                                    background_job_status: terminal.outcome === 'completed'
+                                        ? 'complete' : terminal.outcome === 'aborted' ? 'aborted' : 'error',
+                                    background_job_error: terminal.error?.message ?? null,
+                                } : {}),
+                            },
+                        };
+                        if (request.persistAssistant) {
+                            await request.persistAssistant({
+                                content: terminal.content,
+                                reasoning: terminal.reasoning,
+                                toolCalls: terminal.toolCalls,
+                                finalize: true,
+                                terminalPatch,
+                                ifCurrent,
+                            });
+                        } else {
+                            await updateMessageRecord(request.originDb, request.assistantMessageId, {
+                                pending: false,
+                                error: terminalPatch.error,
+                                data: {
+                                    ...terminalPatch.data,
+                                    content: terminal.content,
+                                    reasoning_text: terminal.reasoning,
+                                    tool_calls: terminal.toolCalls,
                                 },
-                                latest as StoredMessage,
-                                ifCurrent
-                            );
+                            }, latest, ifCurrent);
+                        }
                     }
                     if (!result.superseded) request.persistence.value = 'saved';
                 }

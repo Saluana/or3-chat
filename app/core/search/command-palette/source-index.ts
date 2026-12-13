@@ -127,25 +127,28 @@ export class PaletteSourceIndex {
     ): Promise<void> {
         throwIfAborted(options?.signal);
         await this.removeResource(resource.key);
+        const docs = resourceToIndexDocuments(resource);
+        const db = await this.ensureDb();
+        if (db) {
+            try {
+                await insertDocumentsBatched(db, docs, {
+                    batchSize: PALETTE_INSERT_BATCH_SIZE,
+                    signal: options?.signal,
+                });
+                throwIfAborted(options?.signal);
+            } catch (error) {
+                // A batch may have landed before interruption. Remove its
+                // deterministic IDs before a retry inserts the same chunks.
+                for (const doc of docs) {
+                    try { await removeDoc(db, doc.id); } catch { /* absent chunk */ }
+                }
+                throw error;
+            }
+        }
+        throwIfAborted(options?.signal);
         this.revision += 1;
         this.resources.set(resource.key, resource);
-        const docs = resourceToIndexDocuments(resource);
-        this.tracker.set(
-            resource.key,
-            docs.map((doc) => doc.id)
-        );
-        const db = await this.ensureDb();
-        if (!db) return;
-        try {
-            await insertDocumentsBatched(db, docs, {
-                batchSize: PALETTE_INSERT_BATCH_SIZE,
-                signal: options?.signal,
-            });
-        } catch (error) {
-            if (isAbortError(error)) throw error;
-            this.oramaAvailable = false;
-            this.db = null;
-        }
+        if (this.oramaAvailable) this.tracker.set(resource.key, docs.map(doc => doc.id));
     }
 
     async reconcileAll(

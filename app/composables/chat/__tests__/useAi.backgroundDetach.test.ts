@@ -389,6 +389,7 @@ vi.mock('~/utils/chat/useAi-internal/persistence', async (importOriginal) => ({
             const next = {
                 ...existing,
                 pending: patch.finalize ? false : existing.pending,
+                ...(patch.terminalPatch ? { error: patch.terminalPatch.error } : {}),
                 data: {
                     ...(existing.data ?? {}),
                     ...(patch.content !== undefined
@@ -397,6 +398,7 @@ vi.mock('~/utils/chat/useAi-internal/persistence', async (importOriginal) => ({
                     ...(patch.reasoning !== undefined
                         ? { reasoning_text: patch.reasoning }
                         : {}),
+                    ...(patch.terminalPatch?.data ?? {}),
                 },
             };
             messageStore.set(message.id, next);

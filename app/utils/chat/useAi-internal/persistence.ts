@@ -88,6 +88,10 @@ async function unlessThreadDeleted<T>(write: Promise<T>): Promise<T | undefined>
     }
 }
 
+export type RequestPersister = (params: Parameters<AssistantPersister>[0] & {
+    terminalPatch?: { error: string | null; data: Record<string, unknown> };
+}) => ReturnType<AssistantPersister>;
+
 /**
  * `makeAssistantPersister`
  *
@@ -99,7 +103,7 @@ export function makeAssistantPersister(
     assistantDbMsg: StoredMessage,
     assistantFileHashes: string[],
     generationLeaseId?: string
-): AssistantPersister {
+): RequestPersister {
     // Cache last serialized file hashes to avoid recomputing on each write
     let lastSerialized: string | null = assistantDbMsg.file_hashes || null;
 
@@ -110,9 +114,10 @@ export function makeAssistantPersister(
         toolCalls,
         finalize = false, // When true, clears pending flag to trigger sync
         terminalState,
+        terminalPatch,
         ifCurrent,
         requireCurrent = false,
-    }: Parameters<AssistantPersister>[0]): Promise<string | null> {
+    }: Parameters<RequestPersister>[0]): Promise<string | null> {
         // Build only the owned delta. The merge against the latest row happens
         // atomically inside patchMessageInDb's write transaction, so concurrent
         // plugin metadata, synced edits, or file references cannot be
@@ -147,7 +152,7 @@ export function makeAssistantPersister(
                     ...(t.executionReceipt ? { executionReceipt: { ...t.executionReceipt } } : {}) })) }
                 : {}),
             ...(finalize
-                ? { generation_state: terminalState ?? 'complete' }
+                ? { generation_state: terminalState ?? 'complete', ...terminalPatch?.data }
                 : {}),
             ...(generationLeaseId && !finalize
                 ? createForegroundGenerationLease(generationLeaseId)
@@ -159,6 +164,7 @@ export function makeAssistantPersister(
                 ? { file_hashes: ownedSerialized }
                 : {}),
             ...(finalize ? { pending: false } : {}),
+            ...(terminalPatch ? { error: terminalPatch.error } : {}),
             updated_at: nowSec(),
         };
         const saved = await unlessThreadDeleted(patchMessageInDb(

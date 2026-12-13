@@ -291,6 +291,16 @@ export async function patchMessageInDb(
     entryPatch?: { field: string; key: string; value: unknown | null },
     commitGuard?: { tables: string[]; assertCurrent: () => void | Promise<void>; edit?: MessageEditBaseline },
 ): Promise<Message | undefined> {
+    const prepared = await prepareMessagePatchInDb(db, id, patch, fallback, ifCurrent, entryPatch, commitGuard);
+    if (!prepared) return;
+    const next = await prepared.commit();
+    if (next) await prepared.afterCommit(next);
+    return next;
+}
+
+/** Prepare before opening an outer write transaction. Dispatch afterCommit only once it resolves. */
+export async function prepareMessagePatchInDb(...args: Parameters<typeof patchMessageInDb>) {
+    const [db, id, patch, fallback, ifCurrent, entryPatch, commitGuard] = args;
     const hooks = useHooks();
     // Preparation hooks run outside the write transaction (see upsertMessageInDb:
     // awaiting arbitrary plugin code between Dexie operations can idle-commit it).
@@ -390,7 +400,7 @@ export async function patchMessageInDb(
         }
     }
 
-    const next = await db.transaction(
+    const commit = () => db.transaction(
         'rw',
         getWriteTxTableNames(db, 'messages', { include: commitGuard?.tables }),
         async () => {
@@ -458,12 +468,11 @@ export async function patchMessageInDb(
             return fresh;
         },
     );
-    if (!next) return;
-    await hooks.doAction('db.messages.upsert:action:after', {
+    const afterCommit = (next: Message) => hooks.doAction('db.messages.upsert:action:after', {
         entity: toMessageEntity(next),
         tableName: 'messages',
     });
-    return next;
+    return { commit, afterCommit };
 }
 
 /**

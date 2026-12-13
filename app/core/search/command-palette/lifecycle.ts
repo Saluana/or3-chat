@@ -84,6 +84,7 @@ export function bindPaletteLifecycle(
     }> = [
         {
             names: [
+                'ai.chat.answer:action:selected',
                 'db.threads.create:action:after',
                 'db.threads.upsert:action:after',
                 'db.threads.fork:action:after',

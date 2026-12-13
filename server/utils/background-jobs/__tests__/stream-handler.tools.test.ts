@@ -13,7 +13,7 @@ import {
     startBackgroundStream,
 } from '../stream-handler';
 import { clearAllJobs, memoryJobProvider } from '../providers/memory';
-import { reconcileBackgroundJobHistory } from '../history';
+import { reconcileBackgroundJobHistory, reconcilePendingBackgroundHistory } from '../history';
 import { registerSyncGatewayAdapter } from '../../../sync/gateway/registry';
 import type { SyncGatewayAdapter } from '../../../sync/gateway/types';
 import type { CanonicalGenerationSnapshot, ChatGenerationAdmissionEnvelope, CanonicalHistoryActor } from '~~/shared/chat/background-history';
@@ -1081,10 +1081,10 @@ describe('background usage through terminal history', () => {
         expect(await memoryJobProvider.getJob(save.mock.calls[0]![0], 'owner')).toMatchObject({ historyPhase: 'committed', status: 'error' });
     });
 
-    async function admitted(withTools = true, contextEnvelope?: ContextRequestEnvelope, routedSchema?: typeof toolDef) {
+    async function pendingAdmission(withTools = true, contextEnvelope?: ContextRequestEnvelope, routedSchema?: typeof toolDef, workspaceId = 'workspace') {
         const history: ChatGenerationAdmissionEnvelope = {
             version: 1, kind: 'new-turn', admissionId: 'admission', generationId: 'generation',
-            workspaceId: 'workspace', threadId: 'thread', messageId: 'assistant',
+            workspaceId, threadId: 'thread', messageId: 'assistant',
             thread: { id: 'thread', clock: 1 },
             userMessage: { id: 'user', clock: 1, thread_id: 'thread', role: 'user' },
             assistantMessage: { id: 'assistant', clock: 1, thread_id: 'thread', role: 'assistant' },
@@ -1097,7 +1097,7 @@ describe('background usage through terminal history', () => {
             ...(contextEnvelope ? { _context: structuredClone(contextEnvelope) } : {}),
         };
         const execution = {
-            version: 1 as const, body, workspaceId: 'workspace',
+            version: 1 as const, body, workspaceId,
             referer: 'http://localhost', apiKeyCiphertext: 'unused-by-direct-executor', history,
         };
         const jobId = await memoryJobProvider.createJob({
@@ -1105,6 +1105,202 @@ describe('background usage through terminal history', () => {
             generationId: 'generation', syncProviderId: 'usage-boundary',
             historyPhase: 'admission_pending', execution,
         });
+        return { jobId, body, execution };
+    }
+
+    it.each([true, false])('finalizes cancellation during admission (atomic provider %s)', async atomic => {
+        const { jobId } = await pendingAdmission(false);
+        const job = (await memoryJobProvider.getJob(jobId, 'owner'))!;
+        registerSyncGatewayAdapter({ id: 'usage-boundary', create: () => ({
+            capabilities: { backgroundGenerationHistory: 'v1' },
+            admitChatGeneration: async () => {
+                await memoryJobProvider.abortJob(jobId, 'owner');
+                return { status: 'admitted', replayed: false, serverVersion: 1 };
+            },
+            finalizeChatGeneration: finalize,
+        }) as unknown as SyncGatewayAdapter });
+        const provider = atomic ? memoryJobProvider : { ...memoryJobProvider, completeAdmissionHistoryPhase: undefined };
+        expect(await reconcileBackgroundJobHistory(provider, job)).toBe('committed');
+        expect(delivered).toMatchObject([{ status: 'aborted' }]);
+        expect(await memoryJobProvider.getJob(jobId, 'owner')).toMatchObject({ historyPhase: 'committed' });
+    });
+
+    it('rechecks a legacy provider after cancellation inside the phase update', async () => {
+        const { jobId } = await pendingAdmission(false);
+        const job = (await memoryJobProvider.getJob(jobId, 'owner'))!;
+        const provider = {
+            ...memoryJobProvider,
+            completeAdmissionHistoryPhase: undefined,
+            async setHistoryPhase(...args: Parameters<typeof memoryJobProvider.setHistoryPhase>) {
+                if (args[1] === 'ready') await memoryJobProvider.abortJob(jobId, 'owner');
+                return memoryJobProvider.setHistoryPhase(...args);
+            },
+        };
+        expect(await reconcileBackgroundJobHistory(provider, job)).toBe('committed');
+        expect(delivered).toMatchObject([{ status: 'aborted' }]);
+    });
+
+    it('cycles failed history jobs behind fresh work on five-second scans', async () => {
+        const now = Date.now();
+        const time = vi.spyOn(Date, 'now').mockReturnValue(now);
+        try {
+            const oldest = await pendingAdmission(false);
+            const next = async () => (await memoryJobProvider.getPendingHistoryJobs!(1))[0]?.id;
+            await memoryJobProvider.deferHistoryRetry!(oldest.jobId, 'owner');
+            time.mockReturnValue(now + 5_000);
+            expect(await next()).toBeUndefined();
+            const other = await pendingAdmission(false, undefined, undefined, 'other-workspace');
+            time.mockReturnValue(now + 10_000);
+            expect(await next()).toBe(other.jobId);
+            await memoryJobProvider.deferHistoryRetry!(other.jobId, 'owner');
+            time.mockReturnValue(now + 15_000);
+            expect(await next()).toBe(oldest.jobId);
+            await memoryJobProvider.deferHistoryRetry!(oldest.jobId, 'owner');
+            for (const tick of [20_000, 25_000, 30_000]) {
+                time.mockReturnValue(now + tick);
+                expect(await next()).toBe(other.jobId);
+            }
+            await memoryJobProvider.setHistoryPhase(other.jobId, 'committed');
+            expect(await next()).toBeUndefined();
+            time.mockReturnValue(now + 35_000);
+            expect(await next()).toBe(oldest.jobId);
+            // Sustained fresh arrivals after a retry becomes due cannot starve it.
+            time.mockReturnValue(now + 36_000);
+            const lateFresh = await pendingAdmission(false, undefined, undefined, 'third-workspace');
+            expect((await memoryJobProvider.getPendingHistoryJobs!(2)).map(job => job.id)).toEqual([oldest.jobId, lateFresh.jobId]);
+        } finally { time.mockRestore(); }
+    });
+
+    it('reloads transitioned delegation phases before deferring and blocks unroutable canonical history', async () => {
+        const makeDelegationExecution = (workspaceId = 'workspace') => {
+            const history: ChatGenerationAdmissionEnvelope = {
+                version: 1, kind: 'new-turn', admissionId: 'admission', generationId: 'generation',
+                workspaceId, threadId: 'thread', messageId: 'assistant',
+                thread: { id: 'thread', clock: 1 },
+                userMessage: { id: 'user', clock: 1, thread_id: 'thread', role: 'user' },
+                assistantMessage: { id: 'assistant', clock: 1, thread_id: 'thread', role: 'assistant' },
+            };
+            return {
+                version: 1 as const,
+                body: { model: 'test-model', messages: [{ role: 'user', content: 'delegated' }], _background: true, _threadId: 'thread', _messageId: 'assistant', _history: history },
+                workspaceId,
+                referer: 'http://localhost',
+                apiKeyCiphertext: 'unused-by-direct-executor',
+                delegationRecoveryPolicy: 'v1' as const,
+                history,
+            };
+        };
+
+        // 1. Stranded ready delegation job promoted to finalization_pending uses 30s delegation deferral.
+        const readyDelegationId = await memoryJobProvider.createJob({
+            userId: 'owner', threadId: 'thread', messageId: 'assistant-ready-delegation', model: 'test-model',
+            generationId: 'generation', syncProviderId: 'usage-boundary',
+            historyPhase: 'ready', execution: makeDelegationExecution(),
+        });
+        await memoryJobProvider.abortJob(readyDelegationId, 'owner');
+        await memoryJobProvider.setHistoryPhase!(readyDelegationId, 'ready');
+
+        // 2. Cancelled delegation admission whose phase advances during a failed admission retry uses finalization_pending deferral.
+        const cancelledAdmissionId = await memoryJobProvider.createJob({
+            userId: 'owner', threadId: 'thread', messageId: 'assistant-cancelled-delegation', model: 'test-model',
+            generationId: 'generation', syncProviderId: 'usage-boundary',
+            historyPhase: 'admission_pending', execution: makeDelegationExecution(),
+        });
+        await memoryJobProvider.abortJob(cancelledAdmissionId, 'owner');
+
+        const deferDelegationHistory = vi.fn(async () => true);
+        const deferHistoryRetry = vi.fn(async () => {});
+        registerSyncGatewayAdapter({
+            id: 'usage-boundary',
+            create: () => ({
+                capabilities: { backgroundGenerationHistory: 'v1', delegationTerminalHistory: 'v1' },
+                admitChatGeneration: async () => {
+                    await memoryJobProvider.setHistoryPhase!(cancelledAdmissionId, 'finalization_pending', { from: ['admission_pending'] });
+                    throw new Error('temporary admission timeout');
+                },
+                readChatHistory: async () => ({ status: 'unavailable' }),
+                finalizeChatGeneration: finalize,
+            }) as unknown as SyncGatewayAdapter,
+        });
+        const provider = {
+            ...memoryJobProvider,
+            deferDelegationHistory,
+            deferHistoryRetry,
+        };
+        await expect(reconcilePendingBackgroundHistory(provider, 10)).rejects.toThrow('temporary admission timeout');
+        expect(deferHistoryRetry).not.toHaveBeenCalled();
+        expect(deferDelegationHistory).toHaveBeenCalledWith(expect.objectContaining({
+            jobId: readyDelegationId,
+            phase: 'finalization_pending',
+        }));
+        expect(deferDelegationHistory).toHaveBeenCalledWith(expect.objectContaining({
+            jobId: cancelledAdmissionId,
+            phase: 'finalization_pending',
+        }));
+
+        // 3. Memory provider enforces a 30s minimum retry delay for delegationRecoveryPolicy=v1 even without deferDelegationHistory.
+        const memoryDelegatedId = await memoryJobProvider.createJob({
+            userId: 'owner', threadId: 'thread', messageId: 'assistant-memory-delegation', model: 'test-model',
+            generationId: undefined, syncProviderId: 'usage-boundary',
+            historyPhase: 'finalization_pending', execution: makeDelegationExecution(),
+        });
+        await memoryJobProvider.abortJob(memoryDelegatedId, 'owner');
+        const retryStart = Date.now();
+        const clock = vi.spyOn(Date, 'now').mockReturnValue(retryStart);
+        try {
+            await memoryJobProvider.deferHistoryRetry!(memoryDelegatedId, 'owner');
+            clock.mockReturnValue(retryStart + 20_000);
+            expect((await memoryJobProvider.getPendingHistoryJobs!(10)).map(job => job.id)).not.toContain(memoryDelegatedId);
+            clock.mockReturnValue(retryStart + 30_000);
+            expect((await memoryJobProvider.getPendingHistoryJobs!(10)).map(job => job.id)).toContain(memoryDelegatedId);
+        } finally {
+            clock.mockRestore();
+        }
+
+        // 4. Unroutable canonical history missing syncProviderId transitions to retained blocked state.
+        const unroutableId = await memoryJobProvider.createJob({
+            userId: 'owner',
+            threadId: 'thread',
+            messageId: 'assistant-unroutable',
+            model: 'test-model',
+            generationId: 'generation-unroutable',
+            historyPhase: 'ready',
+            execution: makeDelegationExecution(),
+        });
+        await memoryJobProvider.abortJob(unroutableId, 'owner');
+        await memoryJobProvider.setHistoryPhase!(unroutableId, 'ready');
+        const scanned = (await memoryJobProvider.getJob(unroutableId, 'owner'))!;
+        expect(await reconcileBackgroundJobHistory(memoryJobProvider, scanned)).toBe('blocked');
+        expect((await memoryJobProvider.getJob(unroutableId, 'owner'))?.historyPhase).toBe('blocked');
+    });
+
+    it('repairs terminal ready rows and defers failures past the oldest page', async () => {
+        const start = Date.now();
+        const time = vi.spyOn(Date, 'now').mockReturnValue(start);
+        try {
+            const first = await pendingAdmission(false);
+            time.mockReturnValue(start + 1);
+            const second = await pendingAdmission(false);
+            for (const { jobId } of [first, second]) {
+                await memoryJobProvider.abortJob(jobId, 'owner');
+                await memoryJobProvider.setHistoryPhase!(jobId, 'ready');
+            }
+            finalize.mockRejectedValueOnce(new Error('temporary outage'));
+            await expect(reconcilePendingBackgroundHistory(memoryJobProvider, 2)).rejects.toThrow('temporary outage');
+            expect(await memoryJobProvider.getJob(second.jobId, 'owner')).toMatchObject({ historyPhase: 'committed' });
+            time.mockReturnValue(start + 2);
+            const third = await pendingAdmission(false);
+            expect((await memoryJobProvider.getPendingHistoryJobs!(1))[0]?.id).toBe(third.jobId);
+            time.mockReturnValue(start + 10_002);
+            expect((await memoryJobProvider.getPendingHistoryJobs!(1))[0]?.id).toBe(third.jobId);
+            await memoryJobProvider.setHistoryPhase(third.jobId, 'committed');
+            expect(await reconcilePendingBackgroundHistory(memoryJobProvider, 1)).toBe(1);
+            expect(await memoryJobProvider.getJob(first.jobId, 'owner')).toMatchObject({ historyPhase: 'committed' });
+        } finally { time.mockRestore(); }
+    });
+
+    async function admitted(withTools = true, contextEnvelope?: ContextRequestEnvelope, routedSchema?: typeof toolDef) {
+        const { jobId, body, execution } = await pendingAdmission(withTools, contextEnvelope, routedSchema);
         expect(await reconcileBackgroundJobHistory(memoryJobProvider, (await memoryJobProvider.getJob(jobId, 'owner'))!)).toBe('ready');
         const now = Date.now();
         await memoryJobProvider.claimJob!(jobId, 'worker', now, now + 60000);

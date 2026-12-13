@@ -6,7 +6,7 @@ import type { NativeRecoveryCheckpoint } from '~/utils/chat/native-recovery';
 import { recoverySourceFingerprint, recoveryProjectFingerprint, recoveryUserEditId } from '~/utils/chat/native-recovery';
 import type { SendMessageParams, SendResult } from '~/utils/chat/types';
 import { getDb, getWorkspaceGeneration } from '~/db/client';
-import { latestRetryUser } from '~/db/messages';
+import { latestRetryUser, prepareMessagePatchInDb } from '~/db/messages';
 import { newId, getWriteTxTableNames } from '~/db/util';
 import { useAiSettings } from '~/composables/chat/useAiSettings';
 import { useModelStore } from '~/composables/chat/useModelStore';
@@ -21,7 +21,6 @@ import { readChatToolPreferences } from '~/utils/chat/tool-preferences';
 import { placeHistoryTools } from '~/utils/chat/history-placement';
 import { getBackgroundClientToolCapability, prepareOpenRouterRequest } from '~/utils/chat/openrouterStream';
 import { getChatModalities } from '~/utils/chat/messages';
-import { updateMessageRecord } from './persistence';
 import { assistantTranscriptData } from '~/utils/chat/transcript';
 import { createForegroundGenerationLease } from '~/utils/chat/generation-lease';
 import { resolveOpenRouterLegacySelection, openRouterToolCapability } from '~~/shared/openrouter/selection';
@@ -175,6 +174,15 @@ export function createNativeRecovery(ports: {
         if (JSON.stringify(eligibleTools) !== JSON.stringify(await getAdvertisedTools()))
             return unavailable('Tool selection changed during recovery. Retry the saved attempt again.');
         const newStreamId = newId();
+        const prepared = await prepareMessagePatchInDb(db, savedAssistant.id, {
+            pending: true, error: null, stream_id: newStreamId,
+            data: {
+                ...assistantTranscriptData({ turnId: userDbMsg.id, requestId, generationId: newStreamId, mode: 'foreground' }),
+                generation_state: 'streaming', content: '', reasoning_text: null, tool_calls: null, background_job_id: undefined,
+                background_admission_id: undefined, background_job_status: undefined, ...createForegroundGenerationLease(requestId),
+            },
+        });
+        if (!prepared) return unavailable('The saved attempt is no longer available.');
         const reset = await db.transaction('rw', [...new Set([...getWriteTxTableNames(db, 'messages', { includeTombstones: true }), 'threads', 'projects', 'posts', 'chat_request_recoveries'])], async () => {
             if (!owns() || useAiSettings().settings.value.masterSystemPrompt !== masterPrompt || ports.taskPrompt() !== taskPrompt
                 || checkpoint.source_fingerprint !== await recoverySourceFingerprint(db, checkpoint.thread_id, savedAssistant.id, masterPrompt, taskPrompt)) return false;
@@ -185,13 +193,10 @@ export function createNativeRecovery(ports: {
             }
             const current = await db.messages.get(savedAssistant.id);
             if (!current || current.clock !== savedAssistant.clock || current.pending || current.deleted) return false;
-            await updateMessageRecord(db, savedAssistant.id, { pending: true, error: null, stream_id: newStreamId,
-                data: { ...assistantTranscriptData({ turnId: userDbMsg.id, requestId, generationId: newStreamId, mode: 'foreground' }),
-                    generation_state: 'streaming', content: '', reasoning_text: null, tool_calls: null, background_job_id: undefined,
-                    background_admission_id: undefined, background_job_status: undefined, ...createForegroundGenerationLease(requestId) } });
-            return true;
+            return prepared.commit();
         });
         if (!reset) return unavailable('The saved attempt changed before recovery could start.');
+        await prepared.afterCommit(reset);
         emitWorkspaceAction(['ai.chat.recovery:action:resumed', { workspaceId: requestScope.workspaceId,
             threadId: checkpoint.thread_id, messageId: savedAssistant.id, requestId, previousRequestId: checkpoint.request_id }]);
         requestScope.userMessageId = userDbMsg.id; requestScope.assistantMessageId = savedAssistant.id;

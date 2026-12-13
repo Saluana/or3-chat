@@ -65,8 +65,10 @@ export function createNativeExecution(ports: TurnLifecyclePorts & {
             && requestScope.ownsDetachedAdmission?.() === true);
         const preparationSignal = requestScope.abortController!.signal;
         const toolRegistry = useToolRegistry(); const activeToolCalls = new Map<string, ToolCallInfo>();
-        const assistantFileHashes: string[] = []; const persistAssistant = makeAssistantPersister(requestScope.originDb, assistantDbMsg, assistantFileHashes, requestId);
-        requestScope.persistAssistant = persistAssistant;
+        const assistantFileHashes: string[] = [];
+        requestScope.persistAssistant = makeAssistantPersister(
+            requestScope.originDb, assistantDbMsg, assistantFileHashes, requestId
+        );
         let stopForegroundHeartbeat: (() => void) | undefined;
         try {
             // Old side-effecting final filters retain their once-only post-write
@@ -542,7 +544,7 @@ export function createNativeExecution(ports: TurnLifecyclePorts & {
                 workspaceId: requestScope.workspaceId,
                 hooks,
                 toolRegistry,
-                persistAssistant,
+                persistAssistant: requestScope.persistAssistant,
                 assistantFileHashes,
                 activeToolCalls,
                 tailAssistant,
