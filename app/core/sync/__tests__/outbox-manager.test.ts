@@ -2175,6 +2175,97 @@ describe('P0-5 fenced outbox on the shared Dexie database', () => {
         const provider = Object.assign(new SpyProvider(), { capabilities: { historyIncarnation: 'v1' as const } });
         return { db, ops, provider, manager: new OutboxManager(db, provider, { workspaceId: 'workspace-1' }) };
     }
+    it('scopes failed recovery and counts to the account inside the transaction', async () => {
+        const { db, ops, provider } = await fresh();
+        try {
+            await db.pending_ops.bulkPut(ops.map((op, i) => ({ ...op, status: 'failed_permanent' as const, accountId: i ? 'B' : 'A' })));
+            const manager = new OutboxManager(db, provider, { workspaceId: 'ws', principalId: 'B' });
+            expect(await listFailedOps(db, 1, 'B')).toMatchObject({ total: 1, ops: [{ accountId: 'B' }] });
+            expect(await manager.getFailedOps()).toMatchObject([{ accountId: 'B' }]);
+            expect(await manager.discardFailed(ops[0]!.id)).toBe(false);
+            await manager.retryFailed(ops[0]!.stamp.opId);
+            await manager.retryFailed();
+            expect((await db.pending_ops.get(ops[0]!.id))?.status).toBe('failed_permanent');
+            expect((await db.pending_ops.get(ops[1]!.id))?.status).toBe('pending');
+        } finally { await db.delete(); }
+    });
+
+    it('does not coalesce a sendable edit behind an out-of-range clock', async () => {
+        const { db, ops, provider, manager } = await fresh();
+        try {
+            await db.pending_ops.update(ops[1]!.id, { stamp: { ...ops[1]!.stamp, clock: Number.MAX_SAFE_INTEGER } });
+            provider.push.mockResolvedValue({ historyIncarnation: 'I', serverVersion: 1,
+                results: [{ opId: ops[0]!.stamp.opId, success: true }] });
+            await manager.flush();
+            expect(provider.push.mock.calls[0]![0].ops.map(op => op.id)).toEqual([ops[0]!.id]);
+        } finally { await db.delete(); }
+    });
+
+    it('isolates account ownership before limiting and leaves unattributed rows untouched', async () => {
+        const { db, ops, provider } = await fresh();
+        try {
+            const foreign = Array.from({ length: 12 }, (_, n) => ({ ...ops[1]!, id: 'a-' + n, accountId: 'A' }));
+            await db.pending_ops.bulkPut(foreign);
+            await db.pending_ops.update(ops[0]!.id, { accountId: 'B' });
+            const manager = new OutboxManager(db, provider, { workspaceId: 'ws', principalId: 'B' }, { maxBatchSize: 1 });
+            provider.push.mockResolvedValue({ historyIncarnation: 'I', serverVersion: 1,
+                results: [{ opId: ops[0]!.stamp.opId, success: true }] });
+            await manager.flush();
+            expect(provider.push.mock.calls[0]![0].ops.map(op => op.id)).toEqual([ops[0]!.id]);
+            expect(provider.push.mock.calls[0]![0].ops[0]).not.toHaveProperty('accountId');
+            expect(await manager.flush()).toBe(false);
+            expect(await db.pending_ops.count()).toBe(13);
+            expect(await db.pending_ops.get(ops[1]!.id)).toMatchObject({ status: 'pending' });
+            expect(await db.pending_ops.get('a-0')).toMatchObject({ accountId: 'A', status: 'pending' });
+        } finally { await db.delete(); }
+    });
+
+    it.each(['ack', 'permanent', 'hold', 'defer', 'expired'] as const)('co-claims older edits across tabs through %s', async outcome => {
+        const { db, ops, provider, manager } = await fresh();
+        const follower = new OutboxManager(db, provider, { workspaceId: 'workspace-1' });
+        try {
+            const winner = ops[1]!;
+            const opId = winner.stamp.opId;
+            let finish!: (result: PushResult) => void;
+            let fail!: (error: unknown) => void;
+            provider.push.mockImplementationOnce(() => new Promise((resolve, reject) => { finish = resolve; fail = reject; }));
+            const flush = manager.flush();
+            await vi.waitFor(() => expect(provider.push).toHaveBeenCalledTimes(1));
+            const claim = await db.pending_ops.get(winner.id);
+            expect(await db.pending_ops.get(ops[0]!.id)).toMatchObject({ status: 'in_flight',
+                claimId: claim!.claimId, claimExpiresAt: claim!.claimExpiresAt, supersededBy: winner.id });
+            expect(await follower.flush()).toBe(false);
+            const ack = { historyIncarnation: 'I', serverVersion: 1, results: [{ opId, success: true }] };
+            if (outcome === 'expired') {
+                await db.pending_ops.toCollection().modify({ claimExpiresAt: 0 });
+                provider.push.mockResolvedValueOnce(ack);
+                await follower.flush();
+                expect(provider.push.mock.calls[1]![0].ops.map(op => op.id)).toEqual([winner.id]);
+            }
+            if (outcome === 'defer') fail(Object.assign(new Error('throttled'), { status: 429, retryAfterMs: 60000 }));
+            else if (outcome === 'hold') finish({ ...ack, results: [{ opId, success: false, errorCode: 'CONFLICT',
+                error: `Conflicting operation reuses processed op_id ${opId}` }] });
+            else if (outcome === 'permanent') finish({ ...ack, results: [{ opId, success: false, errorCode: 'VALIDATION_ERROR' }] });
+            else finish(ack);
+            await flush;
+            expect(await follower.flush()).toBe(false);
+            const remaining = await db.pending_ops.toArray();
+            if (outcome === 'defer') {
+                expect(remaining).toHaveLength(2);
+                for (const row of remaining) {
+                    expect(row).toMatchObject({ status: 'retry_wait', attempts: 0, nextAttemptAt: remaining[0]!.nextAttemptAt });
+                    expect(row.claimId).toBeUndefined();
+                    expect(row.supersededBy).toBeUndefined();
+                }
+            } else if (outcome === 'permanent') {
+                expect(remaining).toMatchObject([{ id: winner.id, status: 'failed_permanent' }]);
+            } else {
+                expect(remaining).toHaveLength(0);
+                if (outcome === 'hold') expect(await db.sync_quarantine.get(winner.id)).toBeDefined();
+            }
+        } finally { manager.stop(); follower.stop(); await db.delete(); }
+    });
+
     it('persists an incompatible-server pause across a follower restart without spending attempts or coalescing originals', async () => {
         const { db, ops, provider, manager } = await fresh();
         let follower: OutboxManager | undefined;

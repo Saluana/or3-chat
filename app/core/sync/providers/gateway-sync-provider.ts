@@ -99,6 +99,7 @@ export interface GatewaySyncProviderConfig {
 
 class GatewaySyncRequestError extends Error {
     data?: { code?: string; historyIncarnation?: string; requiresSnapshot?: boolean };
+    statusMessage?: string;
     readonly source = 'sync' as const;
     code: ErrorCode | 'OR3_SYNC_OLDER_SERVER' | 'OR3_SYNC_HISTORY_UNSUPPORTED';
     retryable: boolean;
@@ -265,6 +266,7 @@ async function requestJsonRaw<T>(
             const decoded = JSON.parse(text) as { statusMessage?: unknown; data?: GatewaySyncRequestError['data'] } | null;
             error.data = decoded?.data;
             statusMessage = decoded?.statusMessage;
+            if (statusMessage === 'Workspace session changed') error.statusMessage = statusMessage;
         } catch { /* Opaque intermediary errors prove neither auth loss nor protocol incompatibility. */ }
         if (res.status === 403 && statusMessage === 'Forbidden: Missing mutation intent') {
             error.code = 'OR3_SYNC_OLDER_SERVER';
@@ -356,7 +358,7 @@ export function createGatewaySyncProvider(
         options.signal?.addEventListener('abort', forwardAbort, { once: true });
         const timer = setTimeout(() => { timedOut = true; controller.abort(); }, 30_000);
         if (options.signal?.aborted) controller.abort();
-        // Keep local cursor ownership out of the wire schema. On push, also
+        // Keep local cursor ownership out of the wire schema. Always
         // bind the request to the verified account in case the cookie changes
         // in another tab after the local outbox starts.
         let wireBody = body;
@@ -369,7 +371,7 @@ export function createGatewaySyncProvider(
         }
         if (body && typeof body === 'object' && 'scope' in body) {
             const { principalId, ...scope } = (body as { scope: SyncScope }).scope;
-            if (path === '/api/sync/push' || (fair && path === '/api/sync/update-cursor')) expectedUserId = principalId;
+            expectedUserId = principalId;
             wireBody = { ...body, scope };
         }
         try {
@@ -593,6 +595,9 @@ export function createGatewaySyncProvider(
                         (error.status === 401 || error.status === 403) && !error.retryable
                     ) {
                         unsubscribe();
+                        if (error.status === 401 && error.statusMessage === 'Workspace session changed') {
+                            await options?.onError?.(error);
+                        }
                     } else if (
                         error instanceof GatewaySyncRequestError &&
                         error.retryAfterMs !== undefined

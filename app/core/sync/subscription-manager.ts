@@ -507,6 +507,7 @@ export class SubscriptionManager {
         signal: AbortSignal,
         expiresAt: number
     ): Promise<SnapshotResponse> {
+        const generation = this.lifecycleGeneration;
         let attempts = 0;
         // Read again after provider awaits rather than retaining a stale narrowing.
         const checkAborted = () => {
@@ -526,6 +527,7 @@ export class SubscriptionManager {
                 if (captured) await assertHistory(this.db, captured);
                 return page;
             } catch (error) {
+                if (this.fenceAccountMismatch(error, generation)) throw error;
                 checkAborted();
                 const fault = error as { status?: number; statusCode?: number; retryAfterMs?: number; retryable?: boolean; name?: string } | null;
                 const status = snapshotStatus(error);
@@ -937,7 +939,7 @@ export class SubscriptionManager {
             hookBridge.markSyncTransaction(tx);
             // Includes permanently failed work, and sets corrupt operations
             // aside (rebuilding them from local rows) rather than aborting.
-            const ops = await collectReplayableOps(tx, () => true, hookBridge.getDeviceId());
+            const ops = await collectReplayableOps(tx, () => true, hookBridge.getDeviceId(), this.scope.principalId);
             for (const op of ops) {
                 await applyPendingOp(tx, op);
             }
@@ -1284,13 +1286,21 @@ export class SubscriptionManager {
         return totals;
     }
 
-    /**
-     * Handle subscription error
-     */
+    private fenceAccountMismatch(error: unknown, generation: number): boolean {
+        const fault = error as { statusMessage?: string; message?: string } | null;
+        if (snapshotStatus(error) !== 401 ||
+            (fault?.statusMessage ?? fault?.message) !== 'Workspace session changed') return false;
+        // stop() fences synchronously, then waits for the change queue. This
+        // handler can itself run inside that queue, so never await it here.
+        if (this.isCurrentGeneration(generation)) void this.stop().catch(() => {});
+        return true;
+    }
+
     private async handleError(error: unknown, generation: number, captured = this.history): Promise<void> {
         if (!this.isCurrentGeneration(generation) || isAbortLikeError(error)) {
             return;
         }
+        if (this.fenceAccountMismatch(error, generation)) return;
         if (isHistoryProtocolBoundary(error)) await pauseHistoryProtocol(this.db, this.provider.id, this.scope, error, captured);
         if (!this.isCurrentGeneration(generation)) return;
         console.error('[SubscriptionManager] Subscription error:', error);
@@ -1378,6 +1388,7 @@ export class SubscriptionManager {
     }
 
     private async acknowledgeCursor(scope: SyncScope, deviceId: string, version: number, options?: { signal?: AbortSignal }): Promise<void> {
+        const generation = this.lifecycleGeneration;
         const captured = this.history;
         if (captured) {
             await assertHistory(this.db, captured);
@@ -1387,6 +1398,7 @@ export class SubscriptionManager {
             await this.provider.updateCursor(scope, deviceId, version, { ...options, historyIncarnation: captured?.historyIncarnation });
             if (captured) await assertHistory(this.db, captured);
         } catch (error) {
+            if (this.fenceAccountMismatch(error, generation)) throw error;
             const target = changedHistoryFromError(error);
             if (captured && target && await requestHistoryReset(this.db, captured, target)) this.scheduleReconnect(this.lifecycleGeneration);
             throw error;
@@ -1394,8 +1406,15 @@ export class SubscriptionManager {
     }
 
     private async pull(request: PullRequest): Promise<PullResponse> {
+        const generation = this.lifecycleGeneration;
         const captured = this.history;
-        const response = await this.provider.pull({ ...request, ...(captured ? { historyIncarnation: captured.historyIncarnation } : {}), unavailableRecordCapability: 'unavailable-v1' }, { signal: this.requestController.signal });
+        let response: PullResponse;
+        try {
+            response = await this.provider.pull({ ...request, ...(captured ? { historyIncarnation: captured.historyIncarnation } : {}), unavailableRecordCapability: 'unavailable-v1' }, { signal: this.requestController.signal });
+        } catch (error) {
+            this.fenceAccountMismatch(error, generation);
+            throw error;
+        }
         if (captured) await assertHistory(this.db, captured);
         // Check coverage before callers filter already-seen versions. A corrupt
         // version cannot be silently dropped by the cursor comparison.

@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { ChangeStampSchema, isLosslessSyncIdentifier, normalizeWirePayloadForTable, TABLE_PAYLOAD_SCHEMAS, syncJsonByteLength } from './schemas';
+import { MAX_SYNC_CLOCK, ChangeStampSchema, isLosslessSyncIdentifier, normalizeWirePayloadForTable, TABLE_PAYLOAD_SCHEMAS, syncJsonByteLength } from './schemas';
 import { MAX_SYNC_PAYLOAD_BYTES } from './sanitize';
 import { getPkField } from './table-metadata';
 import { isLocalOnlyKvChange } from './local-only-kv';
@@ -13,7 +13,7 @@ export class SyncWriteError extends Error {
 }
 
 export function nextSyncClock(clock: number): number {
-    if (!Number.isSafeInteger(clock) || clock < 0 || clock >= Number.MAX_SAFE_INTEGER) {
+    if (!Number.isSafeInteger(clock) || clock < 0 || clock >= MAX_SYNC_CLOCK) {
         throw new SyncWriteError('Sync clock exhausted or invalid');
     }
     return clock + 1;
@@ -36,7 +36,7 @@ export function prepareSyncWrite(input: Omit<SyncWriteInput, 'operation'> & { op
     }
     if (operation !== 'put' && operation !== 'delete') throw new SyncWriteError('Invalid sync operation');
     const parsedStamp = ChangeStampSchema.safeParse(input.stamp);
-    if (!parsedStamp.success || !Number.isSafeInteger(parsedStamp.data.clock) || !isLosslessSyncIdentifier(parsedStamp.data.deviceId)) {
+    if (!parsedStamp.success || !isLosslessSyncIdentifier(parsedStamp.data.deviceId)) {
         throw new SyncWriteError('Invalid sync stamp');
     }
     const stamp = parsedStamp.data;

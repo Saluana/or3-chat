@@ -254,7 +254,7 @@ const root = ref<HTMLElement | null>(null);
 const liveRegion = ref<HTMLElement | null>(null);
 const statusHeading = ref<HTMLElement | null>(null);
 
-const scope = shallowRef<{ db: Or3DB; generation: number } | null>(null);
+const scope = shallowRef<{ db: Or3DB; generation: number; account?: string } | null>(null);
 const snapshot = shallowRef<{ ops: PendingOp[]; total: number; waiting: number } | null>(null);
 const held = shallowRef<SyncQuarantineRow[]>([]);
 const heldCount = ref(0);
@@ -489,12 +489,12 @@ function announce(message: string) {
 function isCurrent(token: number, db: Or3DB): boolean {
     const current = scope.value;
     return token === revision && !!current && current.db === db && db === getDb()
-        && current.generation === getWorkspaceGeneration();
+        && current.generation === getWorkspaceGeneration() && current.account === session.data.value?.session?.user?.id;
 }
 
-async function countWaiting(db: Or3DB): Promise<number> {
+async function countWaiting(db: Or3DB, account?: string): Promise<number> {
     const counts = await Promise.all(
-        WAITING_STATUSES.map((status) => db.pending_ops.where('status').equals(status).count())
+        WAITING_STATUSES.map((status) => db.pending_ops.where('status').equals(status).filter(op => op.accountId === account).count())
     );
     return counts.reduce((sum, count) => sum + count, 0);
 }
@@ -518,10 +518,10 @@ function bind() {
     }
     const db = getDb();
     const token = revision;
-    scope.value = { db, generation: getWorkspaceGeneration() };
+    const account = session.data.value?.session?.user?.id;
+    scope.value = { db, account, generation: getWorkspaceGeneration() };
     subscription = liveQuery(async () => {
-        const [failed, waiting] = await Promise.all([listFailedOps(db, LIST_LIMIT), countWaiting(db)]);
-        const account = session.data.value?.session?.user?.id;
+        const [failed, waiting] = await Promise.all([listFailedOps(db, LIST_LIMIT, account), countWaiting(db, account)]);
         const query = db.sync_quarantine.filter(entry => (entry.variant === 'history_reset' || entry.variant === 'stored_record') && entry.status === 'quarantined' && (!entry.accountId || entry.accountId === account));
         const savedCount = await query.clone().count();
         const saved = await query.limit(LIST_LIMIT).toArray();
@@ -544,14 +544,14 @@ function bind() {
 }
 
 /** Run one recovery action against the workspace the list belongs to. */
-async function run(key: string, action: (db: Or3DB) => Promise<boolean | number>, done: string) {
+async function run(key: string, action: (db: Or3DB, account?: string) => Promise<boolean | number>, done: string) {
     const current = scope.value;
     const token = revision;
     if (!current || busyId.value || !isCurrent(token, current.db)) return;
     busyId.value = key;
     actionError.value = '';
     try {
-        const changed = Boolean(await action(current.db));
+        const changed = Boolean(await action(current.db, current.account));
         if (!isCurrent(token, current.db)) return;
         announce(changed ? done : 'This change was already handled, possibly in another tab.');
     } catch {
@@ -566,7 +566,7 @@ function retry(item?: FailedItem) {
     confirming.value = null;
     return run(
         item?.id ?? 'all',
-        (db) => retryFailedOps(db, item ? { id: item.id, opId: item.opId } : undefined),
+        (db, account) => retryFailedOps(db, item ? { id: item.id, opId: item.opId } : undefined, account),
         item ? 'Retrying this change.' : 'Retrying every change that didn’t sync.'
     );
 }
@@ -581,7 +581,7 @@ async function askDiscard(item: FailedItem) {
 async function discard(item: FailedItem) {
     await run(
         item.id,
-        (db) => discardFailedOp(db, { id: item.id, opId: item.opId }, 'user_discarded'),
+        (db, account) => discardFailedOp(db, { id: item.id, opId: item.opId }, 'user_discarded', account),
         'Change discarded. It is still saved in this browser.'
     );
     if (confirming.value === item.id) confirming.value = null;

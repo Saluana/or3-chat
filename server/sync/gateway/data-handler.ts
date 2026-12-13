@@ -48,11 +48,9 @@ export function defineSyncDataHandler<T extends { scope: { workspaceId: string }
         const optedIn = publicConfig?.syncFairLimits === true;
         const limits = runtime?.limits as { operationRateLimits?: Record<string, unknown> } | undefined;
         const fair = optedIn && !limits?.operationRateLimits?.[`sync:${operation}`];
-        if (operation === 'push' || (optedIn && operation === 'cursor')) {
-            const expectedUser = getHeader(event, 'x-or3-account-id');
-            if (expectedUser !== undefined && expectedUser !== userId) {
-                throw createError({ statusCode: 401, statusMessage: 'Workspace session changed' });
-            }
+        const expectedUser = getHeader(event, 'x-or3-account-id');
+        if (expectedUser !== undefined && expectedUser !== userId) {
+            throw createError({ statusCode: 401, statusMessage: 'Workspace session changed' });
         }
         const workspaceId = request.data.scope.workspaceId;
         requireCan(session, operation === 'push' ? 'workspace.write' : 'workspace.read', {

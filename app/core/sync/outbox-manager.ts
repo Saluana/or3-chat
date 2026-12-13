@@ -39,6 +39,7 @@ import { useHooks } from '~/core/hooks/useHooks';
 import { nowSec } from '~/db/util';
 import { sanitizePayloadForSync, SyncPayloadTooLargeError } from '~~/shared/sync/sanitize';
 import {
+    MAX_SYNC_CLOCK,
     MAX_SYNC_PUSH_BATCH_BYTES,
     PushResultItemSchema,
     syncJsonByteLength,
@@ -97,8 +98,8 @@ function compareSchedulingKey(a: PendingOp, b: PendingOp): number {
     return a.id.localeCompare(b.id);
 }
 
-function stripReadyAt(op: PendingOp): Omit<PendingOp, 'readyAt' | 'claimId' | 'claimExpiresAt' | 'wireNormalized'> {
-    const { readyAt: _omitted, claimId: _claim, claimExpiresAt: _expiry, wireNormalized: _normalized, ...rest } = op;
+function stripReadyAt(op: PendingOp): Omit<PendingOp, 'readyAt' | 'claimId' | 'claimExpiresAt' | 'wireNormalized' | 'accountId' | 'supersededBy'> {
+    const { accountId: _owner, supersededBy: _winner, readyAt: _omitted, claimId: _claim, claimExpiresAt: _expiry, wireNormalized: _normalized, ...rest } = op;
     return rest;
 }
 
@@ -106,7 +107,8 @@ function stripReadyAt(op: PendingOp): Omit<PendingOp, 'readyAt' | 'claimId' | 'c
 type UncheckedOp = Partial<Omit<PendingOp, 'stamp'>> & { stamp?: Partial<PendingOp['stamp']> };
 
 function hasComparableRevision(op: UncheckedOp): boolean {
-    return !!op.stamp && typeof op.stamp.clock === 'number' && Number.isFinite(op.stamp.clock)
+    return !!op.stamp && typeof op.stamp.clock === 'number' && Number.isSafeInteger(op.stamp.clock)
+        && op.stamp.clock >= 0 && op.stamp.clock <= MAX_SYNC_CLOCK
         && typeof op.stamp.hlc === 'string' && !!op.stamp.hlc
         && typeof op.stamp.opId === 'string' && !!op.stamp.opId
         && typeof op.tableName === 'string' && (SYNCED_TABLES as readonly string[]).includes(op.tableName)
@@ -417,6 +419,7 @@ export class OutboxManager {
                 await this.db.transaction('rw', ['pending_ops', 'sync_state'], async () => {
                     if (!await this.historyMatches()) return;
                     await this.db.pending_ops.where('status').equals('failed_retryable')
+                        .filter(op => this.ownsAccount(op))
                         .modify({ status: 'retry_wait', nextAttemptAt: undefined, failureKind: undefined, failedAt: undefined });
                 });
                 await pruneResolvedQuarantineBestEffort(this.db);
@@ -462,7 +465,7 @@ export class OutboxManager {
             // the original and local content through the existing quarantine
             // transaction rather than letting one row jam every selected key.
             const malformed = pendingOps.filter((op) => !hasComparableRevision(op));
-            if (malformed.length) await quarantineCorruptOps(this.db, 'manual', malformed);
+            if (malformed.length) await quarantineCorruptOps(this.db, 'manual', malformed, this.scope.principalId);
             if (generation !== this.lifecycleGeneration) return false;
 
             // Selection is optimistic, ownership is not: re-read, coalesce and
@@ -534,9 +537,11 @@ export class OutboxManager {
 
     /** Hold uncertain committed intent without reconstruction or automatic re-ID. */
     private async holdOp(op: PendingOp, reason: string, serverWinner?: PushWinner, evidenceRef?: string): Promise<void> {
-        await this.db.transaction('rw', ['pending_ops', 'sync_quarantine', 'tombstones', 'sync_state', op.tableName], async () => {
+        await this.db.transaction('rw', ['pending_ops', 'sync_quarantine', 'tombstones', 'sync_state', op.tableName], async (tx) => {
             if (!await this.ownsClaim(op)) return;
+            await this.settleSuperseded(op, tx);
             await this.db.sync_quarantine.put({
+                accountId: op.accountId,
                 id: op.id, tableName: op.tableName, pk: op.pk, source: 'manual',
                 status: 'quarantined', op, diagnostics: [reason], serverWinner,
                 localRow: await this.db.table(op.tableName).get(op.pk),
@@ -549,15 +554,22 @@ export class OutboxManager {
         unmarkRecentOpId(op.stamp.opId, { dbName: this.db.name, historyIncarnation: this.historyGuard?.historyIncarnation ?? this.db.syncHistoryAtOpen });
     }
 
+    // Never infer a legacy author's identity from whoever signs in next.
+    // Leave unmatched rows intact for recovery or the original account.
+    private ownsAccount(op: PendingOp): boolean {
+        return op.accountId === this.scope.principalId;
+    }
+
     private async recoverAbandonedOps(): Promise<void> {
         await this.db.transaction('rw', ['pending_ops', 'sync_state'], async () => {
             if (!await this.historyMatches()) return;
+            const now = Date.now();
             for (const status of ['syncing', 'in_flight'] as const) {
                 const rows = await this.db.pending_ops.where('status').equals(status).toArray();
                 for (const op of rows) {
-                    if (op.claimId && (op.claimExpiresAt ?? 0) > Date.now()) continue;
+                    if (!this.ownsAccount(op) || (op.claimId && (op.claimExpiresAt ?? 0) > now)) continue;
                     await this.db.pending_ops.put({ ...op, status: 'pending', nextAttemptAt: undefined, wireNormalized: op.wireNormalized ?? false,
-                        claimId: undefined, claimExpiresAt: undefined });
+                        claimId: undefined, claimExpiresAt: undefined, supersededBy: undefined });
                 }
             }
         });
@@ -567,7 +579,7 @@ export class OutboxManager {
         return this.db.transaction('rw', ['pending_ops', 'sync_state'], async () => {
             if (!await this.historyMatches()) return [];
             const current = (await Promise.all(selected.map((op) => this.db.pending_ops.get(op.id))))
-                .filter((op): op is PendingOp => !!op && (op.status === 'pending' || op.status === 'retry_wait')
+                .filter((op): op is PendingOp => !!op && this.ownsAccount(op) && (op.status === 'pending' || op.status === 'retry_wait')
                     && getReadyAt(op) <= Date.now() && hasComparableRevision(op));
             const winners = this.coalesceOps(current);
             const winnerIds = new Set(winners.map((op) => op.id));
@@ -577,10 +589,16 @@ export class OutboxManager {
             const batch = this.packDueOps(this.restoreFairOrder(winners)).map((op) => ({
                 ...op, claimId, claimExpiresAt: Date.now() + CLAIM_DURATION_MS,
             }));
+            const claims: PendingOp[] = batch.map(op => ({ ...op, status: 'in_flight' }));
             if (this.historyGuard) for (const winner of batch) {
-                this.superseded.set(winner.id, dropped.filter(op => op.tableName === winner.tableName && op.pk === winner.pk));
+                const originals = dropped.filter(op => op.tableName === winner.tableName && op.pk === winner.pk);
+                this.superseded.set(winner.id, originals);
+                for (const original of originals) {
+                    claims.push({ ...original, status: 'in_flight', claimId,
+                        claimExpiresAt: winner.claimExpiresAt, supersededBy: winner.id });
+                }
             }
-            await this.db.pending_ops.bulkPut(batch.map((op) => ({ ...op, status: 'in_flight' as const })));
+            await this.db.pending_ops.bulkPut(claims);
             return batch;
         });
     }
@@ -593,13 +611,32 @@ export class OutboxManager {
         if (!await this.historyMatches(tx)) return false;
         const pending = tx ? tx.table<PendingOp, string>('pending_ops') : this.db.pending_ops;
         const current = await pending.get(op.id);
-        return !!current && current.status === 'in_flight' && !!op.claimId
+        return !!current && this.ownsAccount(op) && this.ownsAccount(current) && !current.supersededBy && current.status === 'in_flight' && !!op.claimId
             && current.claimId === op.claimId && (current.claimExpiresAt ?? 0) > Date.now();
     }
 
+    /** Called only after verifying the winner lease in this same transaction. */
+    private async settleSuperseded(winner: PendingOp, tx: Transaction, retryAt?: number): Promise<void> {
+        const originals = this.superseded.get(winner.id);
+        if (!originals?.length) return;
+        const pending = tx.table<PendingOp, string>('pending_ops');
+        for (const original of originals) {
+            const row = await pending.get(original.id);
+            if (!row || !this.ownsAccount(row) || row.status !== 'in_flight' ||
+                row.claimId !== winner.claimId || row.supersededBy !== winner.id) continue;
+            if (retryAt === undefined) {
+                await pending.delete(row.id);
+            } else {
+                await pending.put({ ...row, status: 'retry_wait', nextAttemptAt: retryAt,
+                    claimId: undefined, claimExpiresAt: undefined, supersededBy: undefined });
+            }
+        }
+    }
+
     private async updateClaimedOp(op: PendingOp, update: PendingOp): Promise<boolean> {
-        return this.db.transaction('rw', ['pending_ops', 'sync_state'], async () => {
+        return this.db.transaction('rw', ['pending_ops', 'sync_state'], async (tx) => {
             if (!await this.ownsClaim(op)) return false;
+            await this.settleSuperseded(op, tx, update.status === 'retry_wait' ? update.nextAttemptAt ?? 0 : undefined);
             const current = (await this.db.pending_ops.get(op.id))!;
             // A cancellation can still hold the pre-normalization claim copy.
             // Never let its scheduling update undo already-frozen wire intent.
@@ -619,6 +656,7 @@ export class OutboxManager {
         const byKey = new Map<string, PendingOp>();
 
         for (const op of ops) {
+            if (!this.ownsAccount(op)) continue;
             const key = `${op.tableName}:${op.pk}`;
             const existing = byKey.get(key);
 
@@ -643,16 +681,7 @@ export class OutboxManager {
         now: number,
         limit: number
     ): Promise<PendingOp[]> {
-        const rows = (await (this.db.pending_ops as unknown as {
-            where: (index: string) => {
-                between: (
-                    lower: unknown[],
-                    upper: unknown[],
-                    lowerOpen: boolean,
-                    upperOpen: boolean
-                ) => { limit: (n: number) => { toArray: () => Promise<PendingOp[]> } };
-            };
-        })
+        const rows = await this.db.pending_ops
             .where('[status+readyAt+createdAt+id]')
             .between(
                 [status, 0, 0, ''],
@@ -660,8 +689,9 @@ export class OutboxManager {
                 true,
                 true
             )
+            .filter(op => this.ownsAccount(op))
             .limit(limit)
-            .toArray()) as PendingOp[];
+            .toArray();
         // The index range already enforces eligibility and ordering. Filter
         // and sort defensively so doubles without the projection (legacy mock
         // rows) behave identically without moving policy into test doubles.
@@ -1041,7 +1071,7 @@ export class OutboxManager {
                 } = winner;
                 // Legacy live-winner payloads may omit HLC; keep that existing
                 // comparison domain while rejecting malformed revisions.
-                if (!candidate.revision || !Number.isSafeInteger(candidate.revision.clock) || candidate.revision.clock < 0 ||
+                if (!candidate.revision || !Number.isSafeInteger(candidate.revision.clock) || candidate.revision.clock < 0 || candidate.revision.clock > MAX_SYNC_CLOCK ||
                     typeof candidate.revision.hlc !== 'string' || typeof candidate.revision.opId !== 'string' ||
                     (candidate.kind !== 'put' && candidate.kind !== 'delete') ||
                     (candidate.kind === 'delete' && candidate.serverDeletedAt !== undefined &&
@@ -1053,13 +1083,7 @@ export class OutboxManager {
                 await this.applyRemoteWinner(op, winner);
             }
             else if (op.operation === 'delete') await this.markTombstoneSynced(op, serverVersion);
-            for (const original of this.superseded.get(op.id) ?? []) {
-                const current = await pending.get(original.id);
-                if (current && (current.status === 'pending' || current.status === 'retry_wait') &&
-                    current.stamp.opId === original.stamp.opId && current.attempts === original.attempts) {
-                    await pending.delete(current.id);
-                }
-            }
+            await this.settleSuperseded(op, tx);
             await pending.delete(op.id);
             return true;
         });
@@ -1331,17 +1355,17 @@ export class OutboxManager {
      * Get failed ops
      */
     getFailedOps(): Promise<PendingOp[]> {
-        return readFailedOps(this.db);
+        return readFailedOps(this.db, this.scope.principalId);
     }
 
     /** Requeue one failed op (by row id or op id), or every failed op. */
     async retryFailed(opId?: string): Promise<void> {
-        await retryFailedOps(this.db, opId);
+        await retryFailedOps(this.db, opId, this.scope.principalId);
     }
 
     /** Retain an auditable terminal record of an intentional user discard. */
     discardFailed(opId: string, reason = 'user_discarded'): Promise<boolean> {
-        return discardFailedOp(this.db, opId, reason);
+        return discardFailedOp(this.db, opId, reason, this.scope.principalId);
     }
 
     /**
@@ -1358,7 +1382,7 @@ export class OutboxManager {
         const owner = Symbol('outbox-quarantine');
         this.flushOwner = owner;
         try {
-            return await quarantineCorruptOps(this.db, 'manual');
+            return await quarantineCorruptOps(this.db, 'manual', undefined, this.scope.principalId);
         } finally {
             if (this.flushOwner === owner) this.flushOwner = null;
         }
@@ -1393,32 +1417,32 @@ function isFailedOp(op: PendingOp | undefined): op is PendingOp {
     return !!op && (FAILED_STATUSES as readonly string[]).includes(op.status);
 }
 
-async function readFailedOps(db: Or3DB, limit?: number): Promise<PendingOp[]> {
+async function readFailedOps(db: Or3DB, principalId?: string, limit?: number): Promise<PendingOp[]> {
     const groups = await Promise.all(FAILED_STATUSES.map((status) => {
-        const rows = db.pending_ops.where('status').equals(status);
+        const rows = db.pending_ops.where('status').equals(status).filter(op => op.accountId === principalId);
         return (limit === undefined ? rows : rows.limit(limit)).toArray();
     }));
     return groups.flat();
 }
 
-async function findFailedOp(db: Or3DB, ref: FailedOpRef): Promise<PendingOp | undefined> {
+async function findFailedOp(db: Or3DB, ref: FailedOpRef, principalId?: string): Promise<PendingOp | undefined> {
     if (typeof ref !== 'string') {
         const op = await db.pending_ops.get(ref.id);
-        return isFailedOp(op) && op.stamp.opId === ref.opId ? op : undefined;
+        return isFailedOp(op) && op.accountId === principalId && op.stamp.opId === ref.opId ? op : undefined;
     }
     const direct = await db.pending_ops.get(ref);
-    if (isFailedOp(direct)) return direct;
-    return (await readFailedOps(db)).find((op) => op.stamp.opId === ref);
+    if (isFailedOp(direct)) return direct.accountId === principalId ? direct : undefined;
+    return (await readFailedOps(db, principalId)).find((op) => op.stamp.opId === ref);
 }
 
 /**
  * A bounded sample of failed ops with the total failed count. Reads at most
  * `limit` rows per failed status, then orders that sample newest first.
  */
-export async function listFailedOps(db: Or3DB, limit = 50): Promise<{ ops: PendingOp[]; total: number }> {
+export async function listFailedOps(db: Or3DB, limit = 50, principalId?: string): Promise<{ ops: PendingOp[]; total: number }> {
     const [ops, counts] = await Promise.all([
-        readFailedOps(db, limit),
-        Promise.all(FAILED_STATUSES.map((status) => db.pending_ops.where('status').equals(status).count())),
+        readFailedOps(db, principalId, limit),
+        Promise.all(FAILED_STATUSES.map((status) => db.pending_ops.where('status').equals(status).filter(op => op.accountId === principalId).count())),
     ]);
     ops.sort((a, b) => (b.failedAt ?? b.createdAt) - (a.failedAt ?? a.createdAt) || b.id.localeCompare(a.id));
     return { ops: ops.slice(0, limit), total: counts.reduce((sum, count) => sum + count, 0) };
@@ -1430,11 +1454,11 @@ export async function listFailedOps(db: Or3DB, limit = 50): Promise<{ ops: Pendi
  * one transaction, so a row another tab already settled is never resurrected.
  * Returns the number requeued.
  */
-export function retryFailedOps(db: Or3DB, ref?: FailedOpRef): Promise<number> {
+export function retryFailedOps(db: Or3DB, ref?: FailedOpRef, principalId?: string): Promise<number> {
     return db.transaction('rw', ['pending_ops', 'sync_state'], async () => {
         const guard = await db.sync_state.get('sync_history');
         if (guard && guard.phase !== 'ready') return 0;
-        const failed = ref === undefined ? await readFailedOps(db) : [await findFailedOp(db, ref)].filter(isFailedOp);
+        const failed = ref === undefined ? await readFailedOps(db, principalId) : [await findFailedOp(db, ref, principalId)].filter(isFailedOp);
         if (failed.length) {
             await db.pending_ops.bulkPut(failed.map((op) => ({
                 ...op,
@@ -1457,11 +1481,11 @@ export function retryFailedOps(db: Or3DB, ref?: FailedOpRef): Promise<number> {
  * as an auditable record and the local record is untouched. Returns false when
  * the op is no longer failed (for example, another tab retried it).
  */
-export function discardFailedOp(db: Or3DB, ref: FailedOpRef, reason = 'user_discarded'): Promise<boolean> {
+export function discardFailedOp(db: Or3DB, ref: FailedOpRef, reason = 'user_discarded', principalId?: string): Promise<boolean> {
     return db.transaction('rw', ['pending_ops', 'sync_state'], async () => {
         const guard = await db.sync_state.get('sync_history');
         if (guard && guard.phase !== 'ready') return false;
-        const failed = await findFailedOp(db, ref);
+        const failed = await findFailedOp(db, ref, principalId);
         if (!failed) return false;
         await db.pending_ops.put({ ...failed, status: 'discarded', discardedAt: Date.now(), discardReason: reason });
         return true;

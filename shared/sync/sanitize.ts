@@ -78,7 +78,7 @@ export function sanitizePayloadForSync(
     // Backfill required thread fields for legacy records that predate the sync schema.
     // Without these, ThreadPayloadSchema rejects the entire push batch.
     if (tableName === 'threads') {
-        const now = Date.now();
+        const now = Math.floor(Date.now() / 1000);
         if (sanitized.status === undefined) sanitized.status = 'ready';
         if (sanitized.pinned === undefined) sanitized.pinned = false;
         if (typeof sanitized.created_at !== 'number') sanitized.created_at = now;

@@ -605,6 +605,19 @@ describe('GatewaySyncProvider', () => {
         unsubscribe();
     });
 
+    it('notifies the subscription owner and stops polling on account mismatch', async () => {
+        const fetchMock = vi.fn(async () => makeErrorResponse(401, { statusMessage: 'Workspace session changed' }));
+        vi.stubGlobal('fetch', fetchMock);
+        const onError = vi.fn();
+        const provider = createGatewaySyncProvider({ pollIntervalMs: 100 });
+        const unsubscribe = await provider.subscribe({ workspaceId: 'ws', principalId: 'A' }, ['kv'], vi.fn(),
+            { cursor: 0, historyIncarnation: 'I', onError });
+        await vi.advanceTimersByTimeAsync(1000);
+        expect(onError).toHaveBeenCalledWith(expect.objectContaining({ status: 401, statusMessage: 'Workspace session changed' }));
+        expect(fetchMock).toHaveBeenCalledTimes(1);
+        unsubscribe();
+    });
+
     it.each([401, 403, 502])('resumes polling after an opaque intermediary %s without logout or protocol pause', async status => {
         vi.spyOn(Math, 'random').mockReturnValue(0);
         const fetcher = vi.fn().mockResolvedValueOnce(makeErrorResponse(status, '<html>proxy unavailable</html>'))
@@ -709,7 +722,7 @@ describe('GatewaySyncProvider', () => {
         const provider = createGatewaySyncProvider({ fairLimits, baseUrl });
         await provider.updateCursor({ workspaceId: 'ws', principalId: 'actor' }, 'device', 7, { historyIncarnation: 'I' });
         const headers = fetchMock.mock.calls[0]?.[1]?.headers as Record<string, string>;
-        expect(headers['x-or3-account-id']).toBe(expected ? 'actor' : undefined);
+        expect(headers['x-or3-account-id']).toBe('actor');
         if (expected) expect(headers['x-or3-sync-installation']).toMatch(/^[0-9a-f]{8}$/);
         else expect(headers['x-or3-sync-installation']).toBeUndefined();
         expect(provider.capabilities?.pacedCursorAcknowledgements).toBe(expected ? true : undefined);
@@ -1106,6 +1119,22 @@ describe('GatewaySyncProvider', () => {
             })
         ).rejects.toThrow('invalid response');
     });
+    it.each(['pull', 'snapshot', 'push', 'updateCursor'] as const)('binds %s to the account without fair limits', async method => {
+        const fetchMock = vi.fn<typeof fetch>(async () => makeErrorResponse(401, { statusMessage: 'Workspace session changed' }));
+        vi.stubGlobal('fetch', fetchMock);
+        const provider = createGatewaySyncProvider({ fairLimits: false });
+        const scope = { workspaceId: 'ws-1', principalId: 'actor' };
+        const request = method === 'pull' ? provider.pull({ scope, cursor: 0, limit: 100 })
+            : method === 'snapshot' ? provider.snapshot!({ scope, pageSize: 100 })
+            : method === 'push' ? provider.push({ ...pushBatch(), scope })
+            : provider.updateCursor(scope, 'device', 1);
+        await expect(request).rejects.toMatchObject({ status: 401, statusMessage: 'Workspace session changed' });
+        const init = fetchMock.mock.calls[0]![1]!;
+        expect(init.headers).toMatchObject({ 'x-or3-account-id': 'actor' });
+        expect(JSON.parse(init.body as string).scope).toEqual({ workspaceId: 'ws-1' });
+        await provider.dispose();
+    });
+
     it.each(['pull', 'snapshot', 'push', 'updateCursor'] as const)('dispose aborts an outstanding %s control request', async method => {
         let signal: AbortSignal | undefined;
         vi.stubGlobal('fetch', vi.fn((_url, init) => new Promise((_resolve, reject) => {
