@@ -16,7 +16,7 @@
  */
 import type { Or3DB } from './client';
 import type { ExplorerItemKey, FileMeta } from './schema';
-import { FILE_CATALOG_POST_TYPE, isVisibleWorkspaceItem, workspaceItemMetadata } from '~~/shared/posts/workspace-item';
+import { FILE_CATALOG_POST_TYPE, WORKSPACE_ITEM_META_KEY, isVisibleWorkspaceItem, workspaceItemMetadata } from '~~/shared/posts/workspace-item';
 import { isValidHash } from '~/utils/hash';
 import { isSupportedRasterMimeType } from '~~/shared/files/file-kind';
 import { normalizeProjectData } from '~/utils/projects/normalizeProjectData';
@@ -143,16 +143,26 @@ export function applyReadyAt(row: Row): void {
     row.readyAt = computeReadyAt(row);
 }
 
-/**
- * Merge top-level update modifications over the existing row so derived keys
- * reflect the effective committed state. Nested dotted modifications cannot
- * affect the derived fields, which are all top-level scalars.
- */
+/** Dexie reports nested object changes as dotted paths, even for put(). */
 function mergeEffectiveRow(existing: Row, modifications: unknown): Row {
     const effective = { ...existing };
     for (const [key, value] of Object.entries(toRow(modifications))) {
-        if (key.includes('.')) continue;
-        effective[key] = value;
+        // The canonical metadata key itself contains a literal dot.
+        const metadataPath = `meta.${WORKSPACE_ITEM_META_KEY}`;
+        const path = key === metadataPath || key.startsWith(`${metadataPath}.`)
+            ? ['meta', WORKSPACE_ITEM_META_KEY, ...key.slice(metadataPath.length).split('.').slice(1)]
+            : key.split('.');
+        if (path.some(part => ['__proto__', 'constructor', 'prototype'].includes(part))) continue;
+        const leaf = path.pop()!;
+        let parent = effective;
+        for (const part of path) {
+            const branch = Object.hasOwn(parent, part) ? parent[part] : undefined;
+            const copy: unknown = Array.isArray(branch) ? [...(branch as unknown[])] : { ...toRow(branch) };
+            parent[part] = copy;
+            parent = toRow(copy);
+        }
+        if (value === undefined) delete parent[leaf];
+        else parent[leaf] = value;
     }
     return effective;
 }

@@ -111,6 +111,18 @@ describe('derived index maintenance', () => {
         return db;
     }
 
+    it('updates explorer state for dotted metadata diffs emitted by put', async () => {
+        const db = await freshDb();
+        const row = (trashed_at: number | null) => docPost('nested', {
+            meta: { 'or3.workspace-item': { version: 1, trashed_at } } as unknown as Post['meta'],
+        });
+        await db.posts.put(row(null));
+        await db.posts.put(row(123));
+        expect((await db.posts.get('nested'))?.explorer_item_key?.[0]).toBe('trash');
+        await db.posts.put(row(null));
+        expect((await db.posts.get('nested'))?.explorer_item_key?.[0]).toBe('active');
+    });
+
     it('backfills and maintains explorer keys without changing canonical post revisions', async () => {
         const name = `or3-explorer-index-${crypto.randomUUID()}`;
         const legacy = new Dexie(name);

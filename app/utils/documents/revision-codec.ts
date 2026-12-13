@@ -22,6 +22,17 @@ export interface EncodedDocumentRevision {
 export type DecodableDocumentRevision = Pick<EncodedDocumentRevision, 'encoding' | 'hash' | 'chunks'>
     & Partial<Pick<EncodedDocumentRevision, 'originalBytes'>>;
 
+// The worker transports only error messages. Mark positive validation
+// failures explicitly; unknown runtime/stream errors must never authorize GC.
+const corruptPrefix = '[corrupt-revision] ';
+function corruptRevision(message: string) {
+    return new Error(corruptPrefix + message);
+}
+
+export function isCorruptRevision(error: unknown): boolean {
+    return error instanceof Error && error.message.startsWith(corruptPrefix);
+}
+
 function bytesToBase64Url(bytes: Uint8Array): string {
     let binary = '';
     const stride = 0x8000;
@@ -37,7 +48,13 @@ function bytesToBase64Url(bytes: Uint8Array): string {
 function base64UrlToBytes(value: string): Uint8Array {
     const padded = value.replaceAll('-', '+').replaceAll('_', '/')
         + '='.repeat((4 - (value.length % 4)) % 4);
-    const binary = atob(padded);
+    let binary: string;
+    try { binary = atob(padded); }
+    catch (error) {
+        if (error instanceof DOMException && error.name === 'InvalidCharacterError')
+            throw corruptRevision('Invalid revision encoding.');
+        throw error;
+    }
     const bytes = new Uint8Array(binary.length);
     for (let index = 0; index < binary.length; index += 1) {
         bytes[index] = binary.charCodeAt(index);
@@ -66,7 +83,7 @@ async function gunzip(bytes: Uint8Array, maxBytes: number): Promise<Uint8Array> 
             length += value.byteLength;
             if (length > maxBytes) {
                 await reader.cancel().catch(() => {});
-                throw new Error('Revision snapshot exceeds its allowed size in bytes.');
+                throw corruptRevision('Revision snapshot exceeds its allowed size in bytes.');
             }
             chunks.push(value);
         }
@@ -107,28 +124,36 @@ export async function encodeDocumentRevision(
 export async function decodeDocumentRevision(
     encoded: DecodableDocumentRevision
 ): Promise<DocumentRevisionSnapshot> {
+    if (encoded.encoding !== 'gzip-base64url' && encoded.encoding !== 'identity-base64url')
+        throw new Error('Unsupported revision encoding.');
     // Stored manifests declare their original size. Enforce that bound while
     // streaming, without introducing a new ceiling for valid large history.
     const maxBytes = encoded.originalBytes ?? Number.MAX_SAFE_INTEGER;
     if (!Number.isSafeInteger(maxBytes) || maxBytes < 0) {
-        throw new Error('Revision snapshot declares an invalid size in bytes.');
+        throw corruptRevision('Revision snapshot declares an invalid size in bytes.');
     }
     if (encoded.chunks.length > 4096 || encoded.chunks.some(chunk => chunk.length > REVISION_CHUNK_MAX_CHARS)) {
-        throw new Error('Encoded revision exceeds its chunk size in bytes.');
+        throw corruptRevision('Encoded revision exceeds its chunk size in bytes.');
     }
     const payload = base64UrlToBytes(encoded.chunks.join(''));
     const raw = encoded.encoding === 'gzip-base64url'
         ? await gunzip(payload, maxBytes)
         : payload;
     if (raw.byteLength > maxBytes || (encoded.originalBytes !== undefined && raw.byteLength !== encoded.originalBytes)) {
-        throw new Error('Revision snapshot size does not match its declared bytes.');
+        throw corruptRevision('Revision snapshot size does not match its declared bytes.');
     }
     if (await sha256(raw) !== encoded.hash) {
-        throw new Error('Revision checksum does not match its manifest.');
+        throw corruptRevision('Revision checksum does not match its manifest.');
     }
-    const parsed = JSON.parse(new TextDecoder().decode(raw)) as unknown;
+    const text = new TextDecoder().decode(raw);
+    let parsed: unknown;
+    try { parsed = JSON.parse(text); }
+    catch (error) {
+        if (error instanceof SyntaxError) throw corruptRevision('Revision snapshot is invalid.');
+        throw error;
+    }
     if (!parsed || typeof parsed !== 'object') {
-        throw new Error('Revision snapshot is invalid.');
+        throw corruptRevision('Revision snapshot is invalid.');
     }
     const snapshot = parsed as { title?: unknown; content?: { type?: unknown } };
     if (
@@ -136,7 +161,7 @@ export async function decodeDocumentRevision(
         || !snapshot.content
         || snapshot.content.type !== 'doc'
     ) {
-        throw new Error('Revision snapshot is invalid.');
+        throw corruptRevision('Revision snapshot is invalid.');
     }
     return snapshot as DocumentRevisionSnapshot;
 }

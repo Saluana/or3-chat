@@ -7,6 +7,8 @@ import {
 } from '~/db/workspace-files';
 import {
     saveProjectSource,
+    prepareProjectRecordRemoval,
+    prepareProjectSourceWrite,
     readProjectWorkspace,
     deleteProjectRecord,
     type ProjectRecord,
@@ -14,6 +16,7 @@ import {
 import { newId, nowSec } from '~/db/util';
 import { workspaceRevision } from '~/utils/chat/workspace-items';
 import type { WorkspaceOperationScope } from '~/utils/chat/workspace-access';
+import { ProjectSourceSchema, PROJECT_POST_TYPES, readPersistedProjectRecord } from '~~/shared/projects/workspace';
 import type {
     ProjectSource,
     SourceRevision,
@@ -351,4 +354,63 @@ export async function addExistingProjectFile(
         undefined,
         options,
     );
+}
+
+// Prepare file access and revision hashing before acquiring the membership
+// write lock. The source save joins that lock and owns reference accounting.
+export async function prepareProjectKnowledgeChange(
+    scope: WorkspaceOperationScope,
+    projectId: string,
+    itemId: string,
+    remove: boolean,
+) {
+    const readBindings = () => scope.db.posts.where('[postType+title]')
+        .equals([PROJECT_POST_TYPES.source, projectId])
+        .filter(row => !row.deleted && readPersistedProjectRecord(ProjectSourceSchema, row.content)?.item_id === itemId)
+        .toArray();
+    const bindings = await readBindings();
+    const removals = remove ? await Promise.all(bindings.map(row =>
+        prepareProjectRecordRemoval(scope, projectId, row))) : [];
+    const item = await scope.db.posts.get(itemId);
+    scope.assertCurrent('write');
+    if (!item || !isVisibleWorkspaceItem(item)) throw new Error('This source item is unavailable.');
+    let addition: ProjectSource | undefined;
+    if (!remove && !bindings.length) {
+        const document = item.postType === 'doc';
+        const hash = document ? undefined : parseFileHashes(item.file_hashes)[0];
+        const meta = hash && await scope.db.file_meta.get(hash);
+        if (!document && (!hash || !meta || meta.deleted || !await getFileBlob(hash, scope.db)))
+            throw new Error('Original unavailable offline.');
+        const revision = document ? await workspaceRevision(item) : newId();
+        const ready = document || (meta && meta.kind === 'image' && isSupportedRasterMimeType(meta.mime_type));
+        addition = ProjectSourceSchema.parse({
+            item_id: itemId, kind: document ? 'document' : 'file', title: item.title, mode: 'relevant',
+            current_revision_id: revision,
+            revisions: [{
+                id: revision, created_at: nowSec(), status: ready ? 'ready' : 'processing',
+                coverage: document ? 'full' : 'none',
+                ...(!document && { item_id: itemId, original_hash: hash }),
+            }],
+        });
+    }
+    scope.assertCurrent('write');
+    const prepared = addition && await prepareProjectSourceWrite(scope, projectId, addition);
+    let saved: ProjectRecord<ProjectSource> | undefined;
+    return {
+        async commit() {
+            if (JSON.stringify(await readBindings()) !== JSON.stringify(bindings)
+                || JSON.stringify(await scope.db.posts.get(itemId)) !== JSON.stringify(item))
+                throw new Error('Project Knowledge changed. Reload and try again.');
+            for (const removal of removals) await removal.commit();
+            if (prepared) saved = { row: await prepared.commit(), value: prepared.value };
+        },
+        async afterCommit() {
+            await prepared?.afterCommit();
+            for (const removal of removals) await removal.afterCommit();
+            if (saved?.value.revisions[0]?.status === 'processing') {
+                void processProjectSource(scope, projectId, saved, saved.value.current_revision_id)
+                    .catch(error => console.warn('[projects] Source bound; background extraction failed', error));
+            }
+        },
+    };
 }

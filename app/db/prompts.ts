@@ -12,7 +12,7 @@
  * - Prompt templating or formatting for providers
  * - Server-side prompt synchronization
  */
-import { getDb } from './client';
+import { getDb, getWorkspaceGeneration, type Or3DB } from './client';
 import { newId, nowSec, nextClock } from './util';
 import { withPostWrite } from './post-write';
 import { useHooks } from '../core/hooks/useHooks';
@@ -99,9 +99,23 @@ export interface PromptRecord {
 
 const PROMPT_TABLE = 'prompts';
 
-async function putPromptPostRow(row: Post, includeTombstones = false): Promise<void> {
-    const db = getDb();
-    await withPostWrite(db, includeTombstones, () => db.posts.put(row));
+function assertPromptWorkspace(db: Or3DB, generation: number) {
+    if (getDb() !== db || getWorkspaceGeneration() !== generation)
+        throw new Error('The workspace changed before the prompt was saved.');
+}
+
+async function putPromptPostRow(db: Or3DB, generation: number, baseline: Post, row?: Post) {
+    assertPromptWorkspace(db, generation);
+    await withPostWrite(db, !row || row.deleted, async () => {
+        const current = await db.posts.get(baseline.id);
+        assertPromptWorkspace(db, generation);
+        if (!isPromptPost(current) || (row && current.deleted) || JSON.stringify(current) !== JSON.stringify(baseline)
+            || (row && row.id !== baseline.id)) {
+            throw new Error('Prompt conflict. Reload the prompt before saving.');
+        }
+        if (row) await db.posts.put(row);
+        else await db.posts.delete(baseline.id);
+    });
 }
 
 function toPromptRow(post: Post): PromptRow {
@@ -329,6 +343,7 @@ export async function createPrompt(
 ): Promise<PromptRecord> {
     const hooks = useHooks();
     const db = getDb();
+    const generation = getWorkspaceGeneration();
     const baseRow: PromptRow = {
         id: newId(),
         title: normalizeTitle(input.title, { allowEmpty: false }),
@@ -356,11 +371,12 @@ export async function createPrompt(
     await hooks.doAction('db.prompts.create:action:before', actionPayload);
     const persistedRow = promptEntityToRow(actionPayload.entity, filteredRow);
     // Hooks can outlast a workspace switch.
-    if (getDb() !== db) throw new Error('The workspace changed before the prompt was saved.');
+    assertPromptWorkspace(db, generation);
     const copy = await withPostWrite(db, false, async () => {
         // Checked with the write, so two tabs cannot both add the same Shop prompt.
         const existing = input.shopListing && await db.posts.where('postType').equals('prompt')
             .and((post) => !post.deleted && parsePromptMeta(post.meta).shopListing === input.shopListing).first();
+        assertPromptWorkspace(db, generation);
         if (existing) return existing;
         await db.posts.put({ ...persistedRow, clock: persistedRow.clock ?? 0 });
     });
@@ -389,7 +405,7 @@ export async function createPrompt(
 export async function getPrompt(id: string): Promise<PromptRecord | undefined> {
     const hooks = useHooks();
     const row = await getDb().posts.get(id);
-    if (!isPromptPost(row)) return undefined;
+    if (!isPromptPost(row) || row.deleted) return undefined;
     const baseRow = toPromptRow(row);
     const filteredEntity = await hooks.applyFilters(
         'db.prompts.get:filter:output',
@@ -473,8 +489,10 @@ export async function updatePrompt(
     patch: UpdatePromptPatch
 ): Promise<PromptRecord | undefined> {
     const hooks = useHooks();
-    const existing = await getDb().posts.get(id);
-    if (!isPromptPost(existing)) return undefined;
+    const db = getDb();
+    const generation = getWorkspaceGeneration();
+    const existing = await db.posts.get(id);
+    if (!isPromptPost(existing) || existing.deleted) return undefined;
     const existingRow = toPromptRow(existing);
     const existingMeta = parsePromptMeta(existingRow.meta);
     const updatedRow: PromptRow = {
@@ -523,7 +541,7 @@ export async function updatePrompt(
 
     await hooks.doAction('db.prompts.update:action:before', actionPayload);
     const persistedRow = promptEntityToRow(actionPayload.updated, mergedRow);
-    await putPromptPostRow({ ...persistedRow, clock: persistedRow.clock ?? 0 });
+    await putPromptPostRow(db, generation, existing, { ...persistedRow, clock: persistedRow.clock ?? 0 });
     actionPayload = {
         ...actionPayload,
         updated: toPromptEntity(persistedRow),
@@ -542,18 +560,17 @@ export function hardDeletePrompt(id: string): Promise<void> {
 
 async function deletePrompt(id: string, kind: 'soft' | 'hard'): Promise<void> {
     const hooks = useHooks();
-    const existing = await getDb().posts.get(id);
+    const db = getDb();
+    const generation = getWorkspaceGeneration();
+    const existing = await db.posts.get(id);
     if (!isPromptPost(existing) || (kind === 'soft' && existing.deleted)) return;
     const row = toPromptRow(existing);
     const payload: DbDeletePayload<PromptEntity> = {
         entity: toPromptEntity(row), id: row.id, tableName: PROMPT_TABLE,
     };
     await hooks.doAction(`db.prompts.delete:action:${kind}:before`, payload);
-    if (kind === 'soft') {
-        await putPromptPostRow({ ...row, deleted: true, updated_at: nowSec(), clock: nextClock(row.clock) }, true);
-    } else {
-        const db = getDb();
-        await withPostWrite(db, true, () => db.posts.delete(id));
-    }
+    await putPromptPostRow(db, generation, existing, kind === 'soft'
+        ? { ...row, deleted: true, updated_at: nowSec(), clock: nextClock(row.clock) }
+        : undefined);
     await hooks.doAction(`db.prompts.delete:action:${kind}:after`, payload);
 }

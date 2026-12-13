@@ -128,6 +128,14 @@ export async function updateWorkspaceProject(args: Record<string, unknown>, cont
     const prepared = await prepareProjectWrite(proposed, base ? 'upsert' : 'create');
     if (prepared.row.id !== proposed.id || prepared.row.deleted) throw new Error('A project hook changed the operation target.');
     scope.assertCurrent('write');
+    let knowledge: Awaited<ReturnType<typeof import('~/utils/projects/source-intake').prepareProjectKnowledgeChange>> | undefined;
+    if (item?.kind === 'document' || item?.kind === 'file') {
+        const identity = `${item.kind}:${item.id}`;
+        const included = preservedProjectEntries(prepared.row.data).some(entry => projectEntryIdentity(entry) === identity);
+        if (included !== (operation === 'add_item')) throw new Error('A project hook changed the association.');
+        const intake = await import('~/utils/projects/source-intake');
+        knowledge = await intake.prepareProjectKnowledgeChange(scope, proposed.id, item.id, operation === 'remove_item');
+    }
     let saved = prepared.row;
     let moved: Awaited<ReturnType<typeof moveChatProjectRows>> | undefined;
     await scope.db.transaction('rw', getWriteTxTableNames(scope.db, 'projects', { include: ['posts', 'threads', 'file_meta', 'messages', 'kv'], includeTombstones: true }), async () => {
@@ -167,6 +175,7 @@ export async function updateWorkspaceProject(args: Record<string, unknown>, cont
                 await clearProjectPlacement(scope.db, saved.id, { kind: item.kind, item_id: item.id });
             }
         }
+        await knowledge?.commit();
         if (moveChat && item) {
             moved = await moveChatProjectRows(scope, item.id, operation === 'add_item' ? proposed.id : null, { family: true });
             saved = (await scope.db.projects.get(proposed.id))!;
@@ -179,18 +188,7 @@ export async function updateWorkspaceProject(args: Record<string, unknown>, cont
         scope.assertCurrent('write');
     });
     if (moved) await notifyChatProjectMove(moved);
-    // Project chats read documents and files through their Knowledge binding
-    // (which also owns the item entry); an entry alone is refused on every read.
-    // Both calls reuse an existing binding, so a retry or re-add is safe.
-    // Removing the item also removes its Knowledge, or its content would keep
-    // feeding the project's chats.
-    if ((operation === 'add_item' || operation === 'remove_item') && item && item.kind !== 'chat') {
-        const intake = await import('~/utils/projects/source-intake');
-        if (operation === 'remove_item') await intake.removeProjectKnowledge(scope, saved.id, item.id);
-        else if (item.kind === 'document') await intake.addProjectDocument(scope, saved.id, item.id);
-        else if (item.kind === 'file') await intake.addExistingProjectFile(scope, saved.id, item.id, { background: true });
-        scope.assertCurrent();
-    }
+    await knowledge?.afterCommit();
     try { await prepared.afterCommit(saved); } catch (error) { console.warn('Project saved; after-write hook failed.', error); }
     const loaded = await readWorkspaceItem(scope, { kind: 'project', id: saved.id });
     return JSON.stringify({ version: 1, workspaceId: scope.workspaceId, source: loaded.source, status: 'saved', operation });
