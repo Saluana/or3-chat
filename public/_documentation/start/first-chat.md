@@ -2,6 +2,10 @@
 
 This guide starts from an OR3 instance already open in your browser. To run one yourself, follow [Cloud setup](/documentation/cloud/setup) or [source development setup](/documentation/start/development-setup).
 
+If you start on the OR3 website, type a question and press **Enter** or the blue arrow. OR3 Chat opens the question as an editable draft in a new tab. Review it and choose a model before sending. Your existing drafts stay in their tabs.
+
+With workspace tabs enabled, `/chat#or3-draft-SGVsbG8gdGhlcmU` opens “Hello there” as a draft. The fragment contains up to 2,000 characters of single-line plain text encoded as unpadded Base64url (UTF-8). The link never sends a message automatically. Anyone who can see the link can read the draft, so keep sensitive details out of it.
+
 ## 1. Connect a model provider
 
 OR3 supports OpenRouter and, when an OR3 server is available, direct OpenAI models. Model usage may cost money; check pricing with the chosen provider before chatting.

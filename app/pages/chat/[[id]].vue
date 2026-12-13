@@ -20,6 +20,8 @@ const PluginDevelopmentController = defineAsyncComponent(() =>
 // The workspace routes share a page key, keeping one shell mounted as their
 // distinct route records change. These props only seed its first render.
 definePageMeta({
+    // A draft fragment is consumed by the chat shell, never a scroll target.
+    scrollToTop: to => !to.hash.startsWith('#or3-draft-'),
     key: 'workspace',
     lockPageProtected: true,
 });

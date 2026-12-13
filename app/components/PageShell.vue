@@ -559,6 +559,7 @@ import {
 } from '~/composables/core/usePanePrompt';
 import { documentSaveWarning, registerWorkspaceDraftCapture, saveBeforeLeavingDocument, useWorkspaceTabTransition } from '~/composables/workspace/useWorkspaceManager';
 import { useWorkspaceTabDrafts } from '~/composables/core/useWorkspaceTabDrafts';
+import { linkedDraft } from '~/utils/chat/linkedDraft';
 import { usePaneDocuments } from '~/composables/documents/usePaneDocuments';
 import { useHeaderActions, type HeaderActionEntry } from '#imports';
 import type {
@@ -3255,6 +3256,11 @@ onMounted(async () => {
         const initialLink = props.initialThreadId || props.initialDocumentId;
         const startPath = route.path;
         const startBinding = deepLinkScopeKey.value;
+        const draft = props.routeSync && startPath === '/chat' && workspaceTabsEnabled.value
+            ? linkedDraft(window.location.hash) : undefined;
+        const draftScope = draft && workspaceTabDrafts.scope();
+        const draftGeneration = getWorkspaceGeneration();
+        if (draft) await router.replace({ path: startPath, query: route.query, hash: '' });
         // Wait before restoring saved tabs; restoration might otherwise
         // mount the requested resource before its snapshot has caught up.
         if (props.routeSync && props.validateInitial && initialLink && startBinding &&
@@ -3266,6 +3272,22 @@ onMounted(async () => {
         let restoredWorkspaceTabs = false;
         if (workspaceTabsEnabled.value) {
             restoredWorkspaceTabs = await workspaceTabs.restore();
+        }
+        // A linked prompt starts an unsent chat. Seed a fresh tab before its
+        // composer mounts, leaving restored conversations and drafts intact.
+        if (draft && draftScope) {
+            const stillCurrent = () => {
+                const current = workspaceTabDrafts.scope();
+                return route.path === startPath && draftGeneration === getWorkspaceGeneration()
+                    && current.key === draftScope.key && current.db === draftScope.db;
+            };
+            if (stillCurrent()) {
+                const tab = await workspaceTabs.openResource({ kind: 'chat', threadId: null }, { target: 'background' });
+                if (tab.status === 'created' && stillCurrent()) {
+                    workspaceTabDrafts.write(tab.tabId, draft, draftScope);
+                    await workspaceTabs.activateTab(tab.tabId, 'command');
+                }
+            }
         }
         deepLinkMountPending.value = false;
         // Only a linked item depends on the account and workspace it was checked in.

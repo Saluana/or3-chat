@@ -279,3 +279,30 @@ test('a failed document save restores the local draft and recovery banner after 
     await expect(saved).toHaveText(draft);
     await expect(retry).toBeHidden();
 });
+
+test('website draft links preserve other drafts and are consumed only once', async ({ page }) => {
+    const first = 'A café for birds 🐦 #1 & <b>ideas</b>';
+    const second = 'What should I draw?';
+    const field = page.locator('#chat-input-main [contenteditable=true]:visible');
+    const tabs = page.getByRole('tab');
+    const openDraft = async (text: string) => {
+        await page.goto('/chat#or3-draft-' + Buffer.from(text).toString('base64url'));
+        await expect(field).toHaveText(text, { timeout: 60_000 });
+        await expect(page).toHaveURL(/\/chat$/);
+        await expect(page.locator('[data-msg-id]')).toHaveCount(0);
+    };
+
+    await openDraft(first);
+    const dismiss = page.locator('.welcome-card-dismiss');
+    if (await dismiss.isVisible()) await dismiss.click();
+    const tabCount = await tabs.count();
+    await page.reload();
+    await expect(field).toHaveText(first, { timeout: 30_000 });
+    await expect(tabs).toHaveCount(tabCount);
+    // Leave the app as a visitor would before returning from the website.
+    await page.goto('about:blank');
+    await openDraft(second);
+    await expect(tabs).toHaveCount(tabCount + 1);
+    await tabs.nth(tabCount - 1).click({ timeout: 5_000 });
+    await expect(field).toHaveText(first);
+});

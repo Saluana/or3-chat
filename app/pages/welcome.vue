@@ -26,6 +26,8 @@
 
 <script setup lang="ts">
 definePageMeta({
+    // A draft fragment is consumed by the chat shell, never a scroll target.
+    scrollToTop: to => !to.hash.startsWith('#or3-draft-'),
     layout: false,
 });
 
