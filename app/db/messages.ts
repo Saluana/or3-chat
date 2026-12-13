@@ -39,6 +39,7 @@ import {
     type Thread,
 } from './schema';
 import type { MessageEntity } from '../core/hooks/hook-types';
+import { changeMessageFileRefs, notifyFileRefChanges, type FileRefNotification } from './files';
 import { serializeFileHashes } from './files-util';
 import { answerRevisionData, answerRevisionOf, nextAnswerSelection, selectedAnswerVersionRows } from '~/utils/chat/answer-revisions';
 
@@ -867,9 +868,10 @@ async function transferMessage(kind: 'move' | 'copy', messageId: string, toThrea
     const preparedSource = await db.messages.get(messageId);
     if (!preparedSource || preparedSource.deleted) return;
     const transfer = await prepareTransferredToolResults(db, preparedSource, toThreadId);
+    let refs: FileRefNotification[] = [];
     const changed = await db.transaction(
         'rw',
-        getWriteTxTableNames(db, 'messages', { include: ['threads', 'kv'] }),
+        getWriteTxTableNames(db, 'messages', { include: ['threads', 'kv', 'file_meta'] }),
         async () => {
             const current = await db.messages.get(messageId);
             if (!current || current.deleted) return;
@@ -889,6 +891,7 @@ async function transferMessage(kind: 'move' | 'copy', messageId: string, toThrea
                 clock: kind === 'copy' ? nextClock() : nextClock(current.clock),
             });
 
+            if (kind === 'copy' && current.file_hashes) refs = await changeMessageFileRefs(db, [current], 1);
             const now = nowSec();
             const thread = await db.threads.get(toThreadId);
             if (thread) {
@@ -900,6 +903,7 @@ async function transferMessage(kind: 'move' | 'copy', messageId: string, toThrea
         }
     );
     if (!changed) return;
+    if (refs.length) await notifyFileRefChanges(refs);
     if (kind === 'copy') await hooks.doAction('db.messages.copy:action:after', { from: messageId, toThreadId });
     else await hooks.doAction('db.messages.move:action:after', { messageId, toThreadId });
 }

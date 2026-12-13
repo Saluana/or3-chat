@@ -1,4 +1,5 @@
 import 'fake-indexeddb/auto';
+import { Blob as NodeBlob } from 'node:buffer';
 import Dexie from 'dexie';
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import { setActiveWorkspaceDb, getDb, evictWorkspaceDb } from '../client';
@@ -66,4 +67,32 @@ it('removes only the deleted conversation from legacy project membership', async
     await hardDeleteThread('source');
     expect((await db.projects.get('p'))?.data).toEqual([retained]);
     expect(await db.projects.where('chat_ids').equals('source').count()).toBe(0);
+});
+
+it.each(['branch', 'copy'])('keeps attachment bytes readable in a %s when deleting the original', async mode => {
+    const db = getDb();
+    const hash = `sha256:${'a'.repeat(64)}`;
+    await db.file_meta.put({ hash, kind: 'file', name: 'shared.txt', mime_type: 'text/plain', size_bytes: 6,
+        ref_count: 1, created_at: 1, updated_at: 1, clock: 1, deleted: false });
+    await db.file_blobs.put({ hash, blob: new NodeBlob(['shared']) as Blob });
+    await db.messages.update('first', { file_hashes: JSON.stringify([hash]) });
+    let destination = 'target';
+    if (mode === 'branch') {
+        const branching = await import('../branching');
+        const branch = await branching.forkThread({ sourceThreadId: 'source', anchorMessageId: 'second', mode: 'copy' });
+        destination = branch.thread.id;
+    } else {
+        await copyMessage('first', destination);
+    }
+    await softDeleteThread('source');
+    if (mode === 'branch') {
+        await expect(hardDeleteThread('source')).rejects.toMatchObject({ name: 'ThreadHasDescendantsError' });
+    } else {
+        await hardDeleteThread('source');
+        expect(await db.threads.get('source')).toBeUndefined();
+    }
+    const rows = await db.messages.where('thread_id').equals(destination).toArray();
+    expect(rows.some(row => row.file_hashes === JSON.stringify([hash]))).toBe(true);
+    expect((await db.file_meta.get(hash))?.ref_count).toBe(mode === 'branch' ? 2 : 1);
+    expect(await (await db.file_blobs.get(hash))?.blob.text()).toBe('shared');
 });
