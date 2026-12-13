@@ -292,9 +292,8 @@ test('website draft links preserve other drafts and are consumed only once', asy
         await expect(page.locator('[data-msg-id]')).toHaveCount(0);
     };
 
+    await page.addLocatorHandler(button(page, 'Dismiss welcome'), dismiss => dismiss.click());
     await openDraft(first);
-    const dismiss = page.locator('.welcome-card-dismiss');
-    if (await dismiss.isVisible()) await dismiss.click();
     const tabCount = await tabs.count();
     await page.reload();
     await expect(field).toHaveText(first, { timeout: 30_000 });
