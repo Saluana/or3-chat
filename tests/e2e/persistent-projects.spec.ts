@@ -1768,14 +1768,14 @@ test('documents created from project chat messages join the project', async ({ p
                 request.onsuccess = () => resolve(request.result);
                 request.onerror = () => reject(request.error);
             });
-            if (!db.objectStoreNames.contains('projects') || !db.objectStoreNames.contains('posts')) { db.close(); continue; }
+            if (!db.objectStoreNames.contains('current_projects') || !db.objectStoreNames.contains('current_posts')) { db.close(); continue; }
             const read = (table: string) => new Promise<any[]>((resolve, reject) => {
                 const request = db.transaction(table).objectStore(table).getAll();
                 request.onsuccess = () => resolve(request.result);
                 request.onerror = () => reject(request.error);
             });
-            const project = (await read('projects')).find(row => row.id === 'workspace-journey-project');
-            const posts = await read('posts');
+            const project = (await read('current_projects')).find(row => row.id === 'workspace-journey-project');
+            const posts = await read('current_posts');
             const docs = posts.filter(row => row.postType === 'doc' && !row.deleted);
             const sources = posts.filter(row => row.postType === 'or3:project-source' && row.title === 'workspace-journey-project' && !row.deleted).map(row => JSON.parse(row.content));
             db.close();

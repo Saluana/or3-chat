@@ -2611,7 +2611,7 @@ async function editTurn(page: Page, oldText: string, newText: string, action = '
     // The original text leaves the DOM while editing.
     const editor = page.locator('.cm-editor-actions').locator('..');
     await editor.locator('[contenteditable="true"]').fill(newText);
-    await editor.getByRole('button', { name: action, exact: true }).click();
+    await editor.getByRole('button', { name: action, exact: true, disabled: false }).click();
 }
 
 test.describe('production chat journey', () => {
@@ -2767,6 +2767,12 @@ test.describe('production chat journey', () => {
         await expect(page.getByRole('button', { name: 'Send message', exact: true })).toBeVisible();
         expect(await turnRequests(page)).toHaveLength(1);
 
+        // Retry copies edit_id. Disable the artificial write stall before reloading.
+        await page.evaluate(() => {
+            const url = new URL(location.href);
+            url.searchParams.delete('holdEdit');
+            history.replaceState(history.state, '', url);
+        });
         await page.reload();
         await expect(turnRow(page, corrected).getByText('Edited', { exact: true })).toBeVisible();
         const retry = page.getByRole('button', { name: 'Retry message', exact: true });
@@ -2937,7 +2943,7 @@ test.describe('production chat journey', () => {
         await expect(child).toHaveAttribute('aria-selected', 'true');
         await expect(child).toHaveCount(1);
         await expect(page.getByRole('tab', { name: sourceTitle, exact: true })).toHaveCount(1);
-        await expect(page.getByText('Hello from deterministic stream.', { exact: true })).toHaveCount(1);
+        await expect(page.getByText('Hello from deterministic stream.', { exact: true }).filter({ visible: true })).toHaveCount(1);
         await page.reload();
         await expect(child).toHaveAttribute('aria-selected', 'true');
         await expect(child).toHaveCount(1);
