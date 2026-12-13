@@ -135,9 +135,9 @@ const label = computed(() => {
 });
 type ChildOutcome = 'complete' | 'failed' | 'stopped' | 'unknown' | 'unavailable' | 'waiting' | 'working' | 'saving';
 function outcomeLabel(outcome: ChildOutcome, executionUncertain = false) {
-    if (outcome === 'unavailable' && executionUncertain) return 'result unavailable; outcome unknown';
+    if (outcome === 'unavailable' && executionUncertain) return 'result unavailable · completion unverified';
     return ({ complete: 'completed', failed: 'could not finish', stopped: 'stopped',
-        unknown: 'outcome unknown', unavailable: 'result unavailable', waiting: 'waiting', working: 'working', saving: 'saving' })[outcome];
+        unknown: 'completion unverified', unavailable: 'result unavailable', waiting: 'waiting', working: 'working', saving: 'saving' })[outcome];
 }
 const batchItems = computed(() => {
     let results: Array<Record<string, unknown>> = [];
@@ -155,7 +155,8 @@ const batchItems = computed(() => {
             typeof result?.error === 'string' ? 'failed' :
             props.call.status === 'complete' || props.call.status === 'error' ? 'unknown' : 'working');
         const threadId = activity.value ? canonical?.threadId : local?.threadId;
-        return { index, threadId, modelName: canonical?.modelName || local?.modelName || `Chat ${index + 1}`,
+        const restricted = !canonical && result?.code === 'workspace_model_unavailable' && outcome === 'failed';
+        return { index, threadId, restricted, modelName: canonical?.modelName || local?.modelName || `Chat ${index + 1}`,
             outcome, executionUncertain: canonical ? 'executionUncertain' in canonical && canonical.executionUncertain === true
                 : result?.executionUncertain === true,
             available: Boolean(threadId && availableThreads.value.has(threadId)) };
@@ -196,8 +197,8 @@ async function openChat(threadId?: string) {
             <div v-for="child in batchItems" :key="child.index">
                 <button v-if="child.available" type="button" :aria-label="`Open ${child.modelName} chat in a new ${isMobile ? 'tab' : 'pane'}`"
                     class="inline-flex max-w-full items-center gap-2 rounded-sm py-1 text-left hover:text-[var(--md-on-surface)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2"
-                    @click="openChat(child.threadId)"><UIcon name="i-lucide-messages-square" class="size-4 shrink-0" /><span class="truncate">{{ child.modelName }} {{ outcomeLabel(child.outcome, child.executionUncertain) }}</span></button>
-                <span v-else class="inline-flex items-center gap-2 py-1"><UIcon name="i-lucide-messages-square" class="size-4" />{{ child.modelName }} {{ outcomeLabel(child.outcome, child.executionUncertain) }}</span>
+                    @click="openChat(child.threadId)"><UIcon name="i-lucide-messages-square" class="size-4 shrink-0" /><span class="truncate">{{ child.modelName }} {{ child.restricted ? '· Model unavailable in this workspace' : outcomeLabel(child.outcome, child.executionUncertain) }}</span></button>
+                <span v-else class="inline-flex items-center gap-2 py-1"><UIcon name="i-lucide-messages-square" class="size-4" />{{ child.modelName }} {{ child.restricted ? '· Model unavailable in this workspace' : outcomeLabel(child.outcome, child.executionUncertain) }}</span>
             </div>
         </template>
         <button v-else-if="singleAvailable" type="button" :aria-label="`Open ${activity?.children[0]?.modelName || receipt?.modelName || 'delegated'} chat in a new ${isMobile ? 'tab' : 'pane'}`"

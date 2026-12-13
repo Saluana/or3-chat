@@ -54,8 +54,8 @@ it can change, including advanced color tokens.
 | `search_threads` | Searches the existing workspace chat index by title or message text. Returns up to 10 matches and excludes the current chat. |
 | `read_thread` | Reads up to 40 recent, non-deleted user/assistant messages from canonical branch history, including inherited reference messages and excluding superseded retries. Each message is capped at 4,000 characters and the transcript at 18,000; system, tool, and deleted messages are omitted. The result is read-only. |
 | `send_message_to_thread` | Appends a message to another existing thread in the active workspace. It records a user turn by default, or an assistant note when `role: "assistant"` is supplied. It does not start a model reply and cannot target the current chat. |
-| `search_models` | Searches the available model catalog by name, provider, or ID and returns up to 20 matching model IDs. |
-| `delegate_chat` | Creates another chat or continues a specified chat, sends a task to the chosen model, and waits for its reply. The originating chat receives the completed response and can summarize it. |
+| `search_models` | Searches models allowed by your workspace by name, provider, or ID and returns up to 20 matching model IDs. |
+| `delegate_chat` | Creates another chat or continues a specified chat, sends a task to the chosen model, and waits for its reply. If you omit the model, the child inherits the current model. A restricted model is rejected before a new chat is created. The originating chat receives the completed response and can summarize it. |
 
 The write rechecks the originating database immediately before saving and
 refuses a missing or deleted target thread.

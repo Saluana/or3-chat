@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue';
+import { useDelegationResults } from '~/composables/chat/useDelegationResults';
 import {
     resolveToolCard,
     toolCardBindingKey,
@@ -18,11 +19,13 @@ const props = defineProps<{
     message: ToolCardMessage;
 }>();
 const emit = defineEmits<{ resize: [] }>();
+const displayCalls = computed(() => props.toolCalls.flatMap(call => toolCallForDisplay(call) ?? []));
+const results = useDelegationResults(() => props.message, () => displayCalls.value);
 const blocks = computed(() => {
     const out: { calls: ToolCallInfo[]; binding?: ToolCardBinding; delegation?: boolean }[] = [];
-    for (const rawCall of props.toolCalls) {
-        const call = toolCallForDisplay(rawCall);
-        if (!call) continue;
+    for (const display of displayCalls.value) {
+        const saved = display.id && display.result && results.value.get(display.id + ':' + display.result);
+        const call = saved ? { ...display, result: saved } : display;
         if (call.name === DELEGATE_CHAT_TOOL) { out.push({ calls: [call], delegation: true }); continue; }
         const binding = resolveToolCard(call.name);
         const ready =

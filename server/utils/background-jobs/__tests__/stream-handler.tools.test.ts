@@ -260,7 +260,7 @@ describe('consumeBackgroundStreamWithTools', () => {
         resetJobViewersForTests();
     });
 
-    it('searches the job catalog as a server tool and returns results to the model', async () => {
+    it.each([false, true])('searches the job catalog with workspace restriction %s', async restricted => {
         registerServerTool({ ...modelSearchDefinition, runtime: 'server' }, () => {
             throw new Error('No host catalog service');
         }, { runtime: 'server', override: true });
@@ -274,13 +274,14 @@ describe('consumeBackgroundStreamWithTools', () => {
             apiKey: 'fixture-key',
             provider,
             toolRuntime: { search_models: 'server' },
-            context: streamContext({ apiKey: 'fixture-key' }),
+            context: streamContext({ apiKey: 'fixture-key', workspaceModels: restricted
+                ? { hidden: ['test-model'], pinned: [], defaultModel: null } : undefined }),
         });
         expect(completeJob).toHaveBeenCalledWith('job-1', 'found it');
         expect(contextCatalog.apiKey).toBe('fixture-key');
         const request = JSON.parse(String(fetchMock.mock.calls[1]?.[1]?.body));
         const result = request.messages.find((message: { role: string }) => message.role === 'tool');
-        expect(JSON.parse(result.content[0].text)).toMatchObject({ models: [{ id: 'test-model', name: 'Test' }], truncated: false });
+        expect(JSON.parse(result.content[0].text)).toMatchObject({ models: restricted ? [] : [{ id: 'test-model', name: 'Test' }], truncated: false });
     });
 
     it('reports an unavailable server catalog without exposing provider errors', async () => {

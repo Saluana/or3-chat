@@ -1,3 +1,4 @@
+import { isModelHidden } from '~~/shared/ai/workspace-models';
 import { TOOL_ROUTING_TOOL, toolsWithToolRouting, isRoutableTool, parseToolRoutingCall, describeRoutingAction,
     routingLookupResult, recentlyCalledRoutingActions, toolRoutingAdmission, invalidRoutingCall, unknownRoutedAction,
     isRoutingDiscovery, routingDiscoveriesLast, fitRoutingDiscoveries, readDiscoveredToolNames, type ToolRoutingAdmission } from '~~/shared/chat/tool-routing';
@@ -1350,9 +1351,11 @@ export async function consumeBackgroundStreamWithTools(params: {
                             // The OpenRouter catalog never receives an OpenAI chat's key.
                             if (isOpenAiModel(params.body.model)) throw new Error('Model search is available only for OpenRouter models.');
                             try {
-                                return await fetchOpenRouterCatalog(createOpenRouterClient({
+                                const catalog = await fetchOpenRouterCatalog(createOpenRouterClient({
                                     apiKey: params.apiKey, serverURL: useRuntimeConfig().openrouterBaseUrl,
                                 }), signal, { deadlineMs: 15_000 });
+                                const policy = params.context.execution?.workspaceModels ?? params.context.workspaceModels;
+                                return policy ? catalog.filter(model => !isModelHidden(policy, model.id)) : catalog;
                             } catch {
                                 throw new Error('Model catalog is unavailable.');
                             }

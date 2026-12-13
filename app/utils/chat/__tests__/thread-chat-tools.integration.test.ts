@@ -54,6 +54,7 @@ afterEach(async () => {
     testRuntimeConfig.value.public.ssrAuthEnabled = previousAuth;
     useModelStore().catalog.value = previousModels;
     useModelStore().favoriteModels.value = previousFavorites;
+    vi.unstubAllGlobals();
     auth.session = null;
 });
 
@@ -152,6 +153,38 @@ it('continues an existing chat and inherits the originating model and reasoning'
         data: { content: 'Done.' }, created_at: 1, updated_at: 1, clock: 1 }));
     finishDelegatedChat(job, { status: 'complete', requestId: 'child', userMessageId: 'question', assistantMessageId: 'follow-up' });
     expect((await execution).error).toBeUndefined();
+});
+
+it('filters workspace model choices and rejects restricted favorites before creating child threads', async () => {
+    const { db, context } = await delegationOrigin();
+    testRuntimeConfig.value.public.ssrAuthEnabled = true;
+    auth.session = reactive({ authenticated: true, user: { id: 'user-a' }, workspace: { id: workspace },
+        role: 'editor' as const, authorizationRevision: 1 });
+    const fetchPolicy = vi.fn(async () => ({
+        pinned: [], defaultModel: null, selection: { platforms: [], makers: [], models: ['test/sol', 'test/fast-a'] },
+        hidden: ['test/fast-a'],
+    }));
+    vi.stubGlobal('$fetch', fetchPolicy);
+    useModelStore().favoriteModels.value = [useModelStore().catalog.value[2]!];
+    const registry = useToolRegistry();
+    const search = await registry.executeTool('search_models', JSON.stringify({ query: 'test' }), context);
+    expect(JSON.parse(search.result!).models.map((model: { id: string }) => model.id)).toEqual(['test/sol']);
+    for (const model of ['test/fast-a', 'test/fast-b']) {
+        const result = await registry.executeTool('delegate_chat', JSON.stringify({ task: 'Review', model }), context);
+        expect(result.error).toContain('not available in this workspace');
+    }
+    expect(delegatedChatJobs()).toHaveLength(0);
+    expect(await db.threads.count()).toBe(1);
+    const batch = await registry.executeTool('delegate_chat', JSON.stringify({
+        tasks: ['test/fast-a', 'test/fast-b', 'test/fast-a'].map(model => ({ task: 'Review', model })),
+    }), context);
+    expect(JSON.parse(batch.result!).results.map((row: { code: string }) => row.code))
+        .toEqual(Array(3).fill('workspace_model_unavailable'));
+    expect(fetchPolicy).toHaveBeenCalledWith('/api/workspaces/models', { query: { workspaceId: workspace } });
+    fetchPolicy.mockRejectedValueOnce(new Error('private error'));
+    const blocked = await registry.executeTool('delegate_chat', JSON.stringify({ task: 'Review', model: 'test/sol' }), context);
+    expect(blocked.error).toContain('Workspace model settings are unavailable');
+    expect(await db.threads.count()).toBe(1);
 });
 
 it('finds a model by unordered name terms and delegates using the returned ID', async () => {
@@ -358,6 +391,7 @@ it('hides a live child and refuses its result after an account change in the sam
     testRuntimeConfig.value.public.ssrAuthEnabled = true;
     auth.session = reactive({ authenticated: true, user: { id: 'user-a' }, workspace: { id: workspace },
         role: 'editor' as const, authorizationRevision: 1 });
+    vi.stubGlobal('$fetch', async () => ({ hidden: [], pinned: [], defaultModel: null }));
     const execution = useToolRegistry().executeTool('delegate_chat', JSON.stringify({ task: 'Private work', model: 'test/sol' }),
         { ...context, subject: 'user-a' });
     await vi.waitFor(() => expect(delegatedChatJobs()).toHaveLength(1));

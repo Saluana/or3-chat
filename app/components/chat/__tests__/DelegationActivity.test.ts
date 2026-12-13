@@ -8,6 +8,8 @@ import { createHookEngine } from '~/core/hooks/hooks';
 import { createTypedHookEngine } from '~/core/hooks/typed-hooks';
 import { setHookEngine } from '~/core/hooks/useHooks';
 import { testRuntimeConfig } from '~~/tests/setup';
+import ChatToolBlock from '../tool-cards/ChatToolBlock.vue';
+import { prepareToolResultStorage } from '~~/shared/chat/tool-result-artifact';
 import DelegationActivity from '../DelegationActivity.vue';
 
 const openChat = vi.hoisted(() => vi.fn(async () => ({ ok: true })));
@@ -73,6 +75,29 @@ it('shows each batch child and opens its own mobile workspace tab', async () => 
     } finally { wrapper.unmount(); }
 });
 
+it('recovers saved batch outcomes and search IDs after sync without displaying references or child answers', async () => {
+    const db = setActiveWorkspaceDb(workspace); await db.open();
+    await db.messages.put(MessageSchema.parse({ id: 'parent', thread_id: 'origin', role: 'assistant', index: 1,
+        data: { content: '' }, created_at: 1, updated_at: 1, clock: 1 }));
+    const store = (callId: string, data: unknown) => prepareToolResultStorage(JSON.stringify(data),
+        { threadId: 'origin', parentAssistantId: 'parent', callId });
+    const batch = await store('batch', { results: [{ index: 0, status: 'complete', content: 'private reply' },
+        { index: 1, error: 'failed', code: 'workspace_model_unavailable' }, { index: 2, status: 'complete' }] });
+    const search = await store('search', { models: [{ id: 'test/sol' }] });
+    const wrapper = mount(ChatToolBlock, { props: { message: { id: 'parent', sourceThreadId: 'origin' }, toolCalls: [
+        { id: 'batch', name: 'delegate_chat', status: 'complete', args: JSON.stringify({ tasks: [{}, {}, {}] }), result: batch.result },
+        { id: 'search', name: 'search_models', status: 'complete', result: search.result },
+    ] }, global: { stubs: { ToolCallIndicator: { props: ['toolCalls'], template: '<p>{{ toolCalls[0].result }}</p>' } } } });
+    try {
+        await db.kv.bulkPut([...batch.rows, ...search.rows]);
+        await vi.waitFor(() => expect(wrapper.text()).toContain('Chat 1 completed'));
+        expect(wrapper.text()).toContain('Chat 2 · Model unavailable in this workspace');
+        expect(wrapper.text()).toContain('Chat 3 completed');
+        expect(wrapper.text()).toContain('test/sol');
+        expect(wrapper.text()).not.toMatch(/or3-tool-result|private reply|unverified/);
+    } finally { wrapper.unmount(); }
+});
+
 it('shows waiting, working and saving children before the batch settles', async () => {
     const db = setActiveWorkspaceDb(workspace); await db.open();
     await db.threads.bulkPut(['origin', 'first'].map(id => ThreadSchema.parse({ id, created_at: 1, updated_at: 1, clock: 1 })));
@@ -111,8 +136,8 @@ it.each([['stopped', 'stopped'], ['failed', 'could not finish']] as const)(
     try {
         await vi.waitFor(() => expect(wrapper.findAll('button')).toHaveLength(3));
         expect(wrapper.text()).toContain('Terra completed');
-        expect(wrapper.text()).toContain('Sol outcome unknown');
-        expect(wrapper.text()).toContain('Luna result unavailable; outcome unknown');
+        expect(wrapper.text()).toContain('Sol completion unverified');
+        expect(wrapper.text()).toContain('Luna result unavailable · completion unverified');
         expect(wrapper.text()).toContain(`Nova ${label}`);
         await wrapper.findAll('button')[1]!.trigger('click');
         await vi.waitFor(() => expect(navigation.openResource).toHaveBeenCalledWith({ kind: 'chat', threadId: 'second' }, 'new-tab', { reuseExisting: true }));
