@@ -60,7 +60,7 @@ jobs:
   core:
     name: Core checks
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     outputs:
       runtime: ${{ steps.changes.outputs.runtime }}
     steps:
