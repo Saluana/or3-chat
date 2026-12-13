@@ -12,6 +12,21 @@ describe('billing account switching', () => {
     let unmount: (() => void) | undefined;
     beforeEach(() => { session.value = { session: { user: { id: 'alice' } } }; });
     afterEach(() => { unmount?.(); fetch.mockReset(); });
+    it('submits just the selected interval and offer identity to checkout', async () => {
+        let billing!: ReturnType<typeof useBilling>;
+        fetch.mockResolvedValueOnce({ userId: 'alice', state: 'expired', offer: { id: 'current', monthlyAmountCents: 500 } })
+            .mockRejectedValueOnce(new Error('stop before redirect'));
+        const app = createApp(defineComponent({ setup() { billing = useBilling(); return () => null; } }));
+        const host = document.createElement('div');
+        app.mount(host);
+        unmount = () => app.unmount();
+        await nextTick();
+        await billing.redirect('checkout', 'month');
+        expect(fetch).toHaveBeenCalledWith('/api/billing/checkout', expect.objectContaining({
+            method: 'POST', body: { interval: 'month', offerId: 'current' }, retry: 0,
+        }));
+    });
+
     it('clears the old account immediately and discards its late response, including after logout', async () => {
         const pending: Array<(value: BillingStatus) => void> = [];
         fetch.mockImplementation(() => new Promise(resolve => pending.push(resolve)));

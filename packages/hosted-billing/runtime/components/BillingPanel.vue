@@ -13,6 +13,14 @@ onMounted(() => { mounted.value = true; });
 const date = (value: number) => new Date(value).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
 const paid = computed(() => status.value?.state === 'active');
 const subscribed = computed(() => paid.value || (status.value?.state === 'paused' && (status.value.source === 'paid' || status.value.source === 'renewal_grace')));
+const choice = ref<'year' | 'month'>('year');
+watch([userId, () => status.value?.offer?.id], () => { choice.value = 'year'; });
+const offer = computed(() => status.value?.offer);
+const interval = computed(() => offer.value?.monthlyAmountCents ? choice.value : offer.value?.interval ?? 'year');
+const amount = computed(() => interval.value === 'month' && offer.value?.monthlyAmountCents
+    ? offer.value.monthlyAmountCents : offer.value?.amountCents);
+const savings = computed(() => (offer.value?.monthlyAmountCents ?? 0) * 12 - (offer.value?.amountCents ?? 0));
+const money = (cents: number) => new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', minimumFractionDigits: 0 }).format(cents / 100);
 const trial = computed(() => status.value?.state === 'trial');
 const paidCapacity = computed(() => (status.value?.storageLimitBytes ?? 0) / 1_000_000_000);
 const allowance = computed(() => (status.value?.paidStorageLimitBytes ?? 50_000_000_000) / 1_000_000_000);
@@ -83,15 +91,23 @@ watch(userId, id => { if (id && route.query.checkout === 'success') void refresh
                         <div>
                             <h4>Cloud</h4>
                             <p class="plan-description">Your workspace, on all your devices.</p>
-                            <div class="plan-price">{{ status?.offer ? new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 2 }).format(status.offer.amountCents / 100) : '…' }}<span>USD / year</span></div>
+                            <div class="plan-price">{{ amount ? money(amount) : '…' }}<span>USD / {{ interval }}</span></div>
                         </div>
                     </div>
+                    <fieldset v-if="offer?.monthlyAmountCents && !subscribed && status.state !== 'review'" class="plan-period" :disabled="busy">
+                        <legend class="sr-only">Billing frequency</legend>
+                        <label><input v-model="choice" type="radio" value="year">
+                            Annual · {{ money(offer.amountCents) }}
+                            <small v-if="savings > 0">Save {{ money(savings) }} a year</small>
+                        </label>
+                        <label><input v-model="choice" type="radio" value="month">Monthly · {{ money(offer.monthlyAmountCents) }}</label>
+                    </fieldset>
                     <ul class="plan-features">
                         <li><UIcon name="i-lucide-check" />{{ allowance }} GB of cloud storage</li>
                         <li><UIcon name="i-lucide-check" />Sync chats, documents, and files</li>
                         <li><UIcon name="i-lucide-check" />Everything in Free Local</li>
                     </ul>
-                    <UButton v-if="!subscribed && status.state !== 'review'" block size="xl" :loading="busy" trailing-icon="i-lucide-arrow-up-right" @click="redirect('checkout')">Upgrade to Cloud</UButton>
+                    <UButton v-if="!subscribed && status.state !== 'review'" block size="xl" :loading="busy" trailing-icon="i-lucide-arrow-up-right" @click="redirect('checkout', choice)">Upgrade to Cloud</UButton>
                     <UButton v-else-if="status.hasCustomer" block size="xl" :loading="busy" trailing-icon="i-lucide-arrow-up-right" @click="redirect('portal')">Manage subscription</UButton>
                 </article>
                 <article v-if="paid" class="plan-card storage-card">
@@ -112,7 +128,7 @@ watch(userId, id => { if (id && route.query.checkout === 'success') void refresh
                 <p v-if="trial || paid">Deleted files still count toward your cloud storage allowance.</p>
                 <p v-if="trial || paid">Incomplete uploads may also count. Retry the upload or contact support for help.</p>
                 <p>AI usage is paid separately through your own provider account.</p>
-                <p v-if="!subscribed && status.state !== 'review'">Subscribing starts a paid year today. Renews annually; cancel anytime. Taxes shown at checkout.</p>
+                <p v-if="!subscribed && status.state !== 'review'">Your paid {{ interval }} starts today and renews {{ interval === 'month' ? 'monthly' : 'annually' }}. Cancel anytime. Taxes shown at checkout.</p>
             </div>
             <p v-if="route.query.checkout === 'success' && !paid && status.state !== 'review'" role="status" class="billing-notes">Confirming your payment. Your plan will update shortly.</p>
             <footer class="billing-footer">
@@ -163,6 +179,11 @@ watch(userId, id => { if (id && route.query.checkout === 'success') void refresh
 .plan-card h4 { font-size: 1.75rem; font-weight: 600; letter-spacing: -.02em; line-height: 1.15; }
 .plan-description { font-size: .95rem; line-height: 1.5; margin-top: .35rem; }
 .plan-price { display: flex; align-items: baseline; flex-wrap: wrap; gap: .5rem; font-size: 2.4rem; font-weight: 650; letter-spacing: -.035em; line-height: 1.1; margin-top: 1rem; }
+.plan-period { display: grid; gap: .5rem; margin-top: 1rem; }
+.plan-period label { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; cursor: pointer; border: 1px solid var(--md-outline-variant); padding: .65rem .8rem; border-radius: var(--md-border-radius); }
+.plan-period label:has(:checked) { border-color: var(--md-primary); background: var(--md-primary-container); color: var(--md-on-primary-container); }
+.plan-period input { accent-color: var(--md-primary); }
+.plan-period small { margin-left: auto; font-weight: 600; }
 .plan-price span, .storage-amount span { font-size: .95rem; font-weight: 400; letter-spacing: normal; color: var(--md-on-surface-variant); }
 .plan-features { border-top: 1px solid var(--md-outline-variant); padding-block: 1.25rem; margin-top: 1.25rem; display: grid; gap: .9rem; font-size: 1rem; flex: 1; }
 .plan-features li { display: flex; align-items: flex-start; gap: .75rem; padding-left: .25rem; }

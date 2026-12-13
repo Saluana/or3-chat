@@ -45,6 +45,137 @@ describe('optional hosted billing', () => {
     });
     afterEach(() => { vi.restoreAllMocks(); store.close(); rmSync(root, { recursive: true, force: true }); });
 
+    describe('paired monthly and annual offers', () => {
+        const managed = { ...config, priceId: 'price_annual', monthlyPriceId: 'price_monthly', managedPayments: true };
+        const session = (id: string) => ({ id, status: 'open', url: 'https://checkout.stripe.com/' + id, managed_payments: { enabled: true } } as never);
+        beforeEach(async () => {
+            store.close();
+            store = new BillingStore(join(root, 'paired.sqlite'));
+            service = new BillingService(store, stripe, managed);
+            store.claimTrial('alice', 'alice@example.test', '192.0.2.1');
+            await customer();
+            vi.spyOn(stripe.prices, 'retrieve').mockImplementation(async id => ({
+                id, active: true, currency: 'usd', product: 'prod_cloud', billing_scheme: 'per_unit', type: 'recurring',
+                unit_amount: id === 'price_monthly' ? 500 : 5000,
+                recurring: { interval: id === 'price_monthly' ? 'month' : 'year', interval_count: 1, usage_type: 'licensed' },
+            } as never));
+            vi.spyOn(stripe.subscriptions, 'list').mockResolvedValue({ data: [], has_more: false } as never);
+        });
+
+        it('uses the chosen server price and expires the other session before replacing it', async () => {
+            expect(service.status('alice').offer).toMatchObject({ amountCents: 5000, monthlyAmountCents: 500 });
+            const create = vi.spyOn(stripe.checkout.sessions, 'create').mockResolvedValueOnce(session('cs_year')).mockResolvedValue(session('cs_month'));
+            vi.spyOn(stripe.checkout.sessions, 'retrieve').mockResolvedValue(session('cs_year'));
+            const expire = vi.spyOn(stripe.checkout.sessions, 'expire').mockResolvedValue({ status: 'expired' } as never);
+            await service.checkout('alice', 'year');
+            await service.checkout('alice', 'year');
+            expect(create).toHaveBeenCalledTimes(1);
+            expect(await service.checkout('alice', 'month')).toContain('cs_month');
+            expect(expire).toHaveBeenCalledWith('cs_year');
+            expect(create.mock.calls.map(call => call[0]?.line_items?.[0]?.price)).toEqual(['price_annual', 'price_monthly']);
+            for (const [params] of create.mock.calls) expect(params?.managed_payments).toEqual({ enabled: true });
+            expect(store.status('alice').state).toBe('trial');
+        });
+
+        it.each(['create', 'retrieve'] as const)('rejects a stale redirect when the offer changes during session %s', async step => {
+            const offerId = store.currentOffer()!.id;
+            const replaceOffer = async () => {
+                await service.changeOffer({ operationId: 'replace', actor: 'admin', expectedRevision: 1, reason: 'new plan',
+                    command: { kind: 'create_current', priceId: 'price_new', amountCents: 5000, trialDays: 7, paidStorageGb: 80, trialStorageGb: 1 } });
+                return session('cs_old');
+            };
+            const create = vi.spyOn(stripe.checkout.sessions, 'create').mockResolvedValue(session('cs_old'));
+            if (step === 'retrieve') {
+                await service.checkout('alice', 'year', offerId);
+                vi.spyOn(stripe.checkout.sessions, 'retrieve').mockImplementationOnce(replaceOffer);
+            } else {
+                create.mockImplementationOnce(replaceOffer);
+            }
+            await expect(service.checkout('alice', 'year', offerId)).rejects.toMatchObject({ code: 'offer_changed' });
+            expect(create).toHaveBeenCalledOnce();
+            expect(store.account('alice').checkout_session_id).toBe('cs_old');
+        });
+
+        it('never creates a second payable session when expiration races a payment', async () => {
+            const create = vi.spyOn(stripe.checkout.sessions, 'create').mockResolvedValue(session('cs_month'));
+            vi.spyOn(stripe.checkout.sessions, 'retrieve').mockResolvedValue(session('cs_month'));
+            vi.spyOn(stripe.checkout.sessions, 'expire').mockRejectedValue(new Error('already completed'));
+            await service.checkout('alice', 'month');
+            await expect(service.checkout('alice', 'year')).rejects.toThrow('already completed');
+            expect(create).toHaveBeenCalledTimes(1);
+        });
+
+        it('preserves monthly price and merchant mode across a lost response and restart', async () => {
+            const create = vi.spyOn(stripe.checkout.sessions, 'create').mockRejectedValueOnce(new Error('lost')).mockResolvedValue(session('cs_month'));
+            await expect(service.checkout('alice', 'month')).rejects.toThrow('lost');
+            store.close();
+            store = new BillingStore(join(root, 'paired.sqlite'));
+            service = new BillingService(store, stripe, managed);
+            vi.spyOn(stripe.checkout.sessions, 'retrieve').mockResolvedValue(session('cs_month'));
+            await service.checkout('alice', 'month');
+            expect(create.mock.calls[0]).toEqual(create.mock.calls[1]);
+            expect(create.mock.calls[1]?.[0]?.line_items?.[0]?.price).toBe('price_monthly');
+        });
+
+        it('rejects stale offers and refuses an unmanaged redirect', async () => {
+            const create = vi.spyOn(stripe.checkout.sessions, 'create').mockResolvedValue({ id: 'cs_wrong', url: 'https://checkout.stripe.com/wrong' } as never);
+            await expect(service.checkout('alice', 'month', 'old')).rejects.toThrow('Refresh');
+            expect(create).not.toHaveBeenCalled();
+            await expect(service.checkout('alice', 'month')).rejects.toThrow('did not confirm');
+        });
+
+        it('requires a matching monthly invoice and preserves the interval after annual prices change', async () => {
+            const sub = subscription();
+            const item = sub.items.data[0]!;
+            const line = sub.latest_invoice.lines.data[0]!;
+            item.price.id = 'price_monthly';
+            item.current_period_end = line.period.end = item.current_period_start + 30 * 86400;
+            vi.mocked(stripe.subscriptions.list).mockResolvedValue({ data: [sub] } as never);
+            expect((await service.refresh('alice')).paidUntil).toBe(0);
+            line.pricing.price_details.price = 'price_monthly';
+            expect(await service.refresh('alice')).toMatchObject({ state: 'active', paidUntil: item.current_period_end * 1000,
+                offer: { interval: 'month', amountCents: 500 }, storageLimitBytes: 50_000_000_000 });
+            await service.changeOffer({ operationId: 'later', actor: 'admin', expectedRevision: 1, reason: 'later',
+                command: { kind: 'create_current', priceId: 'price_new', amountCents: 5000, trialDays: 7, paidStorageGb: 80, trialStorageGb: 1 } });
+            expect(await service.refresh('alice')).toMatchObject({ state: 'active', offer: { interval: 'month', amountCents: 500 }, storageLimitBytes: 50_000_000_000 });
+        });
+
+        it('blocks mismatched monthly terms and duplicate offer IDs', async () => {
+            const command = { kind: 'create_current' as const, priceId: 'price_next', amountCents: 5000, monthlyPriceId: 'price_monthly',
+                monthlyAmountCents: 600, trialDays: 7, paidStorageGb: 80, trialStorageGb: 1 };
+            const input = { operationId: 'check', actor: 'admin', expectedRevision: 1, reason: 'validate', command };
+            await expect(service.changeOffer(input)).rejects.toThrow('$6/month');
+            command.monthlyAmountCents = 500;
+            await expect(service.changeOffer(input)).rejects.toThrow('already accepted');
+        });
+    });
+
+    it('does not accept monthly checkout on an annual-only deployment', async () => {
+        await expect(service.checkout('alice', 'month')).rejects.toThrow('unavailable');
+    });
+
+    it('upgrades a version 4 database without rewriting the accepted offer or checkout', async () => {
+        const original = store.currentOffer()!;
+        await store.exclusive('alice', async token => store.update('alice', token, {
+            checkout_attempt: 'attempt_before_upgrade', checkout_offer_id: original.id,
+        }));
+        // Reproduce the pre-upgrade schema only in this disposable fixture.
+        store.db.exec(`
+            DROP INDEX billing_monthly_price;
+            ALTER TABLE billing_offers DROP COLUMN monthly_price_id;
+            ALTER TABLE billing_offers DROP COLUMN monthly_amount_cents;
+            ALTER TABLE billing_accounts DROP COLUMN checkout_interval;
+            ALTER TABLE billing_accounts DROP COLUMN checkout_managed;
+            ALTER TABLE billing_accounts DROP COLUMN matched_interval;
+            PRAGMA user_version = 4;
+        `);
+        store.close();
+        store = new BillingStore(join(root, 'billing.sqlite'));
+        expect(store.currentOffer()).toEqual(original);
+        expect(store.account('alice')).toMatchObject({ checkout_attempt: 'attempt_before_upgrade',
+            checkout_interval: 'year', checkout_managed: 0, checkout_offer_id: original.id });
+    });
+
     it('warns when the configured bootstrap price differs from the saved current offer', () => {
         const warning = vi.spyOn(console, 'warn').mockImplementation(() => {});
         new BillingService(store, stripe, { ...config, priceId: 'price_different' });

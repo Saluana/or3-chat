@@ -1,6 +1,6 @@
 import Database from 'better-sqlite3';
 import { createHmac, randomBytes, randomUUID } from 'node:crypto';
-import type { BillingStatus, BillingSettings } from '../types';
+import type { BillingInterval, BillingStatus, BillingSettings } from '../types';
 import { evaluateAccess, type SupportPause, type SupportState } from './entitlement';
 
 
@@ -23,6 +23,9 @@ export interface BillingAccount {
     matched_offer_id: string | null;
     trial_offer_id: string | null;
     checkout_offer_id: string | null;
+    checkout_interval: BillingInterval;
+    checkout_managed: number;
+    matched_interval: BillingInterval;
 }
 
 export type ReviewKind = 'refund' | 'dispute' | 'fraud_warning' | 'conflicting_subscriptions' | 'unknown_offer' | 'ambiguous_offer' | 'legacy';
@@ -49,8 +52,8 @@ export interface AdminActionRecord {
 }
 
 /** Fields whose change alters an administrator's decision context. */
-const REVISIONED_FIELDS = ['subscription_id', 'subscription_status', 'paid_until', 'renewal_grace_until', 'cancel_at_period_end', 'review_required', 'matched_offer_id'] as const;
-const SCHEMA_VERSION = 4;
+const REVISIONED_FIELDS = ['subscription_id', 'subscription_status', 'paid_until', 'renewal_grace_until', 'cancel_at_period_end', 'review_required', 'matched_offer_id', 'matched_interval'] as const;
+const SCHEMA_VERSION = 5;
 export const UNRECORDED_LEGACY_REVIEW = 'legacy-unrecorded';
 
 /** Concrete support commands. There is no arbitrary field patching. */
@@ -63,12 +66,14 @@ export type SupportCommand =
     | { kind: 'resume_account' | 'resume_uploads' | 'resume_jobs' };
 
 export interface BillingOffer {
+    monthlyPriceId: string | null;
+    monthlyAmountCents: number | null;
     id: string; version: number; priceId: string; amountCents: number; currency: 'usd'; interval: 'year';
     paidStorageGb: number; trialStorageGb: number; trialDays: number; status: 'current' | 'grandfathered' | 'retired';
     createdAt: number;
 }
 export type OfferCommand =
-    | { kind: 'create_current'; priceId: string; amountCents: number; paidStorageGb: number; trialStorageGb: number; trialDays: number }
+    | { kind: 'create_current'; monthlyPriceId?: string; monthlyAmountCents?: number; priceId: string; amountCents: number; paidStorageGb: number; trialStorageGb: number; trialDays: number }
     | { kind: 'retire'; offerId: string };
 
 export type OutcomeResult = 'succeeded' | 'failed' | 'unmatched' | 'skipped';
@@ -193,6 +198,20 @@ export class BillingStore {
                     INSERT INTO billing_offer_revision VALUES (1, 1);
                     CREATE INDEX billing_accounts_offer ON billing_accounts(matched_offer_id);
                     CREATE INDEX billing_accounts_trial_offer ON billing_accounts(trial_offer_id);
+                `);
+            }
+            if (version < 5) {
+                // Preserve accepted annual prices and the exact parameters of in-flight retries.
+                this.db.exec(`
+                    ALTER TABLE billing_offers ADD COLUMN monthly_price_id TEXT;
+                    ALTER TABLE billing_offers ADD COLUMN monthly_amount_cents INTEGER
+                        CHECK(monthly_amount_cents IS NULL OR monthly_amount_cents > 0);
+                    CREATE UNIQUE INDEX billing_monthly_price ON billing_offers(monthly_price_id);
+                    ALTER TABLE billing_accounts ADD COLUMN checkout_interval TEXT NOT NULL DEFAULT 'year'
+                        CHECK(checkout_interval IN ('year','month'));
+                    ALTER TABLE billing_accounts ADD COLUMN checkout_managed INTEGER NOT NULL DEFAULT 0;
+                    ALTER TABLE billing_accounts ADD COLUMN matched_interval TEXT NOT NULL DEFAULT 'year'
+                        CHECK(matched_interval IN ('year','month'));
                 `);
             }
             this.migrateLegacyReviews();
@@ -454,24 +473,34 @@ export class BillingStore {
             cancelAtPeriodEnd: Boolean(account.cancel_at_period_end), hasCustomer: Boolean(account.customer_id),
             storageLimitBytes: access.storageLimitBytes,
             paidStorageLimitBytes: (displayedOffer?.paidStorageGb ?? settings.paidStorageGb) * 1_000_000_000,
-            offer: displayedOffer ? { amountCents: displayedOffer.amountCents, currency: 'USD', interval: 'year', trialDays: displayedOffer.trialDays, paidStorageGb: displayedOffer.paidStorageGb } : undefined,
+            offer: displayedOffer ? {
+                id: displayedOffer.id, currency: 'USD',
+                interval: subscriptionOffer ? account.matched_interval : 'year',
+                amountCents: subscriptionOffer && account.matched_interval === 'month'
+                    ? subscriptionOffer.monthlyAmountCents! : displayedOffer.amountCents,
+                monthlyAmountCents: subscriptionOffer ? undefined : displayedOffer.monthlyAmountCents ?? undefined,
+                trialDays: displayedOffer.trialDays, paidStorageGb: displayedOffer.paidStorageGb,
+            } : undefined,
         };
     }
 
     /** Bootstrap only. Later configuration changes cannot silently replace accepted prices. */
-    ensureOffer(priceId: string): void {
+    ensureOffer(priceId: string, monthlyPriceId?: string): void {
         this.db.transaction(() => {
             if (this.currentOffer()) return;
             if (this.db.prepare('SELECT 1 FROM billing_offers LIMIT 1').get()) throw new Error('Current billing offer missing');
             const settings = this.settings();
             const offerId = randomUUID();
-            this.db.prepare(`INSERT INTO billing_offers VALUES (?, 1, ?, 4000, 'usd', 'year', ?, ?, 7, 'current', ?)`).run(offerId, priceId, settings.paidStorageGb, settings.trialStorageGb, Date.now());
+            this.db.prepare(`INSERT INTO billing_offers (id, version, price_id, amount_cents, currency, interval, paid_storage_gb, trial_storage_gb, trial_days, status, created_at, monthly_price_id, monthly_amount_cents) VALUES (?, 1, ?, ?, 'usd', 'year', ?, ?, 7, 'current', ?, ?, ?)`)
+                .run(offerId, priceId, monthlyPriceId ? 5000 : 4000, settings.paidStorageGb, settings.trialStorageGb,
+                    Date.now(), monthlyPriceId ?? null, monthlyPriceId ? 500 : null);
             this.db.prepare('UPDATE billing_accounts SET matched_offer_id = CASE WHEN subscription_id IS NOT NULL THEN ? ELSE NULL END, trial_offer_id = CASE WHEN trial_ends_at > 0 OR EXISTS (SELECT 1 FROM billing_support WHERE billing_support.user_id = billing_accounts.user_id AND trial_extension_until > 0) THEN ? ELSE NULL END').run(offerId, offerId);
         }).immediate();
     }
 
     private offerRows(): BillingOffer[] {
         return this.db.prepare(`SELECT id, version, price_id AS priceId, amount_cents AS amountCents, currency, interval,
+            monthly_price_id AS monthlyPriceId, monthly_amount_cents AS monthlyAmountCents,
             paid_storage_gb AS paidStorageGb, trial_storage_gb AS trialStorageGb, trial_days AS trialDays, status, created_at AS createdAt
             FROM billing_offers ORDER BY version DESC LIMIT 100`).all() as BillingOffer[];
     }
@@ -503,11 +532,12 @@ export class BillingStore {
             let offerId: string;
             if (command.kind === 'create_current') {
                 if (state.items.length >= 100) throw new BillingCommandError(400, 'offer_limit', 'The accepted offer limit has been reached.');
-                if (state.items.some(offer => offer.priceId === command.priceId)) throw new BillingCommandError(409, 'price_already_accepted', 'This price is already accepted. Historical terms cannot be overwritten.');
+                const ids = [command.priceId, command.monthlyPriceId].filter(Boolean);
+                if (state.items.some(offer => ids.includes(offer.priceId) || (offer.monthlyPriceId && ids.includes(offer.monthlyPriceId)))) throw new BillingCommandError(409, 'price_already_accepted', 'This price is already accepted. Historical terms cannot be overwritten.');
                 offerId = randomUUID();
                 this.db.prepare("UPDATE billing_offers SET status = 'grandfathered' WHERE status = 'current'").run();
-                this.db.prepare("INSERT INTO billing_offers VALUES (?, ?, ?, ?, 'usd', 'year', ?, ?, ?, 'current', ?)")
-                    .run(offerId, Math.max(...state.items.map(offer => offer.version), 0) + 1, command.priceId, command.amountCents, command.paidStorageGb, command.trialStorageGb, command.trialDays, Date.now());
+                this.db.prepare("INSERT INTO billing_offers (id, version, price_id, amount_cents, currency, interval, paid_storage_gb, trial_storage_gb, trial_days, status, created_at, monthly_price_id, monthly_amount_cents) VALUES (?, ?, ?, ?, 'usd', 'year', ?, ?, ?, 'current', ?, ?, ?)")
+                    .run(offerId, Math.max(...state.items.map(offer => offer.version), 0) + 1, command.priceId, command.amountCents, command.paidStorageGb, command.trialStorageGb, command.trialDays, Date.now(), command.monthlyPriceId ?? null, command.monthlyAmountCents ?? null);
                 this.db.prepare('UPDATE billing_settings SET paid_storage_gb = ?, trial_storage_gb = ?, revision = revision + 1 WHERE id = 1').run(command.paidStorageGb, command.trialStorageGb);
                 // A prior validation cannot describe the newly current offer.
                 this.db.prepare("DELETE FROM billing_health WHERE name = 'price'").run();
@@ -588,7 +618,7 @@ export class BillingStore {
 
     update(userId: string, token: string, values: Partial<Omit<BillingAccount, 'user_id' | 'trial_ends_at'>>) {
         // Field names come exclusively from this fixed server-side list.
-        const fields = ['customer_id', 'subscription_id', 'subscription_status', 'paid_until', 'renewal_grace_until', 'cancel_at_period_end', 'review_required', 'checkout_attempt', 'checkout_session_id', 'matched_offer_id', 'checkout_offer_id'] as const;
+        const fields = ['customer_id', 'subscription_id', 'subscription_status', 'paid_until', 'renewal_grace_until', 'cancel_at_period_end', 'review_required', 'checkout_attempt', 'checkout_session_id', 'matched_offer_id', 'checkout_offer_id', 'checkout_interval', 'checkout_managed', 'matched_interval'] as const;
         const entries = fields.filter(key => values[key] !== undefined).map(key => [key, values[key]] as const);
         if (!entries.length) return;
         this.db.transaction(() => {

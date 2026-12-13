@@ -278,6 +278,8 @@ ${adapter}`);
                 } : {}),
                 OR3_BILLING_STRIPE_SECRET_KEY: stripeEnv?.OR3_BILLING_STRIPE_SECRET_KEY ?? 'sk_test_disposable_no_network',
                 OR3_BILLING_STRIPE_WEBHOOK_SECRET: stripeEnv?.OR3_BILLING_STRIPE_WEBHOOK_SECRET ?? 'whsec_disposable_no_network',
+                OR3_BILLING_STRIPE_MONTHLY_PRICE_ID: stripeEnv?.OR3_BILLING_STRIPE_MONTHLY_PRICE_ID ?? (!stripeEnv && process.argv.includes('--paired') ? 'price_disposable_month' : ''),
+                OR3_BILLING_STRIPE_MANAGED_PAYMENTS_ENABLED: stripeEnv?.OR3_BILLING_STRIPE_MANAGED_PAYMENTS_ENABLED ?? 'false',
                 OR3_BILLING_STRIPE_PRICE_ID: stripeEnv?.OR3_BILLING_STRIPE_PRICE_ID ?? 'price_disposable_no_network',
                 OR3_BILLING_BASE_URL: `http://127.0.0.1:${port}`,
                 OR3_BILLING_SQLITE_PATH: join(root, 'billing.sqlite'),

@@ -1,6 +1,6 @@
 import { computed, onMounted, onScopeDispose, ref, watch } from 'vue';
 import { useSessionContext } from '~/composables/auth/useSessionContext';
-import type { BillingStatus } from '../types';
+import type { BillingInterval, BillingStatus } from '../types';
 import { $fetch } from 'ofetch';
 
 export function useBilling() {
@@ -82,7 +82,7 @@ export function useBilling() {
         if (deadlineTimer) clearTimeout(deadlineTimer);
         if (typeof window !== 'undefined') window.removeEventListener('focus', onFocus);
     });
-    async function redirect(action: 'checkout' | 'portal') {
+    async function redirect(action: 'checkout' | 'portal', interval: BillingInterval = 'year') {
         if (busy.value || !userId.value) return;
         const owner = userId.value;
         const identity = identityGeneration;
@@ -90,7 +90,7 @@ export function useBilling() {
         error.value = '';
         try {
             const result = await $fetch<{ url: string }>(`/api/billing/${action}`, {
-                method: 'POST', headers: { 'x-or3-cloud-intent': 'mutation' }, body: {}, retry: 0,
+                method: 'POST', headers: { 'x-or3-cloud-intent': 'mutation' }, body: action === 'checkout' ? { interval, offerId: status.value?.offer?.id } : {}, retry: 0,
             });
             if (owner !== userId.value || identity !== identityGeneration) return;
             const url = new URL(result.url);

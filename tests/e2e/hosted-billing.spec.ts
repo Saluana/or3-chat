@@ -13,6 +13,34 @@ import { isDeviceConnectorToolName } from '../../shared/chat/connector-tool-name
 let inspectorBilling: Database.Database | undefined;
 test.afterAll(() => inspectorBilling?.close());
 
+test('OR3 paired billing choices and checkout payload', async ({ page, baseURL }) => {
+    test.skip(process.env.OR3_BILLING_STRIPE_MONTHLY_PRICE_ID !== 'price_disposable_month', 'Requires the offline --paired fixture.');
+    test.setTimeout(120_000);
+    const headers = { origin: baseURL!, 'x-or3-cloud-intent': 'mutation' };
+    const login = await page.request.post('/api/basic-auth/sign-in', { headers,
+        data: { email: 'workspace-e2e@example.test', password: 'DisposableWorkspaceE2e!123' } });
+    expect(login.ok()).toBe(true);
+    const status = await (await page.request.get('/api/billing/status')).json();
+    expect(status.offer).toMatchObject({ amountCents: 5000, monthlyAmountCents: 500 });
+    for (const body of [{ interval: 'week' }, { interval: 'month', priceId: 'price_forged' }]) {
+        expect((await page.request.post('/api/billing/checkout', { headers, data: body })).status()).toBe(400);
+    }
+    await page.route('**/api/billing/checkout', route => route.fulfill({ status: 409, json: {} }));
+    await page.goto('/billing');
+    const annual = page.getByRole('radio', { name: /Annual/ });
+    await expect(annual).toBeChecked({ timeout: 30_000 });
+    await expect(page.getByText('Save $10 a year')).toBeVisible();
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.getByRole('radio', { name: /Monthly/ }).check();
+    await expect(page.getByText(/renews monthly/)).toBeVisible();
+    expect(await page.locator('main').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+    const sent = page.waitForRequest('**/api/billing/checkout');
+    await page.getByRole('button', { name: 'Upgrade to Cloud' }).click();
+    expect((await sent).postDataJSON()).toEqual({ interval: 'month', offerId: status.offer.id });
+    await annual.check();
+    await expect(page.getByText(/renews annually/)).toBeVisible();
+});
+
 test('trial, editable admin allowances, and expiry preserve billing and data access', async ({ page, baseURL }, info) => {
     const root = process.env.OR3_WORKSPACE_CLOUD_E2E_DIR;
     if (!root || dirname(resolve(root)) !== resolve(tmpdir()) ||
@@ -584,7 +612,7 @@ test('accepted offers are read-only on load and invalid changes preserve the off
         expect(invalid.status()).toBe(400);
         await page.goto('/admin/extensions/hosted-billing');
         await page.getByRole('tab', { name: 'Accepted offers' }).click();
-        await expect(page.getByRole('heading', { name: 'Accepted annual offers' })).toBeVisible();
+        await expect(page.getByRole('heading', { name: 'Accepted billing offers' })).toBeVisible();
         await expect(page.getByText('current', { exact: true }).first()).toBeVisible();
         await expect(page.getByRole('button', { name: 'Confirm new offer' })).toBeDisabled();
         expect(db.prepare('SELECT * FROM billing_offers ORDER BY version').all()).toEqual(before);

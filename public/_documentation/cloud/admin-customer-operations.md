@@ -213,8 +213,8 @@ cannot run backup, restore, shell or Docker commands.
 
 ## Accepted historical offers
 
-The billing database seeds v1 from the existing USD $40 annual configuration and
-current storage defaults. The environment price ID is a bootstrap value; changing
+A fresh database starts with USD $50/year and $5/month when both prices are configured,
+or the original USD $40/year for annual-only hosts. Both intervals share storage allowances. The environment price ID is a bootstrap value; changing
 it later cannot silently replace accepted terms. A startup warning identifies a
 mismatch with the saved current offer; manage subsequent changes in **Accepted offers**.
 **Accepted offers** lists the
@@ -222,7 +222,7 @@ current, grandfathered and retired prices. Retired prices remain recognized for
 reconciliation and paid invoice coverage. Unknown or multi-item/multiple live
 subscriptions require review and retain confirmed paid dates.
 
-A new offer uses an existing active licensed annual USD Stripe price, exact cents,
+A new offer uses an active licensed annual USD Stripe price, an optional monthly price on the same product, exact cents,
 paid/trial GB and 1–90 trial days. Validate and preview before confirming with a
 reason and current revision. The command validates Stripe again and records the
 change atomically with its audit decision. It never changes a Stripe price or
