@@ -299,7 +299,7 @@ const groupLabel = computed(() => {
     return labels.join(', ') || (running ? 'Working' : 'Completed activity');
 });
 const groupIcon = computed(() => {
-    if (waitingOtherDevice.value) return 'i-lucide-clock';
+    if (waitingOtherDevice.value) return 'i-lucide-history';
     if (props.toolCalls.some(call => call.status === 'error')) return 'i-lucide-circle-alert';
     if (kinds.value.size !== 1) return 'i-lucide-pencil';
     if (kinds.value.has('edit')) return 'i-lucide-pencil';
