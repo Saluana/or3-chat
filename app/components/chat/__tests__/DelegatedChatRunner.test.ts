@@ -8,6 +8,7 @@ const chat = vi.hoisted(() => ({
     abort: vi.fn(),
     ensureHistorySynced: vi.fn(),
     sendMessage: vi.fn(),
+    retryMessage: vi.fn(),
 }));
 vi.mock('~/composables/chat/useAi', () => ({ useChat: () => chat }));
 
@@ -41,4 +42,18 @@ it.each(['unmounted', 'cancelled'] as const)('interrupts the waiting parent when
         finishSync();
         await completion;
     }
+});
+
+it('uses the existing retry path without sending an extra user turn', async () => {
+    chat.ensureHistorySynced.mockResolvedValue(undefined);
+    chat.retryMessage.mockResolvedValue({ status: 'complete' });
+    const result = queueDelegatedChat({ threadId: 'retry-child', workspaceId: getActiveWorkspaceId() ?? 'local',
+        workspaceGeneration: getWorkspaceGeneration(), assertOrigin: () => {}, retryMessageId: 'turn',
+        content: '', model: 'test/model', thinking: false, signal: new AbortController().signal });
+    const wrapper = mount(DelegatedChatRunner, { props: { job: delegatedChatJobs()[0]! } });
+    try {
+        expect(await result).toMatchObject({ status: 'complete' });
+        expect(chat.retryMessage).toHaveBeenCalledWith('turn', 'test/model');
+        expect(chat.sendMessage).not.toHaveBeenCalled();
+    } finally { wrapper.unmount(); }
 });

@@ -13,6 +13,7 @@ export type DelegatedChatJob = {
     workspaceGeneration: number;
     assertOrigin: () => void;
     content: string;
+    retryMessageId?: string;
     model: string;
     thinking: boolean;
     reasoningEffort?: string | null;

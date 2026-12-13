@@ -35,7 +35,8 @@ const blocks = computed(() => {
         if (ready) out.push({ calls: [call], binding });
         else {
             const previous = out.at(-1);
-            if (previous && !previous.binding && !previous.delegation) previous.calls.push(call);
+            if (previous && !previous.binding && !previous.delegation &&
+                (previous.calls[0]?.name === 'search_models') === (call.name === 'search_models')) previous.calls.push(call);
             else out.push({ calls: [call] });
         }
     }
@@ -44,7 +45,7 @@ const blocks = computed(() => {
 </script>
 <template>
     <template v-for="(block, index) in blocks" :key="block.calls[0]?.id ?? index"
-        ><DelegationActivity v-if="block.delegation" :call="block.calls[0]!" :message-id="message.id" />
+        ><DelegationActivity v-if="block.delegation" :call="block.calls[0]!" :message-id="message.id" @resize="emit('resize')" />
         <ToolCardSlot
             v-else-if="block.binding"
             :key="toolCardBindingKey(block.binding)"

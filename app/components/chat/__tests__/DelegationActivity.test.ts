@@ -8,10 +8,14 @@ import { createHookEngine } from '~/core/hooks/hooks';
 import { createTypedHookEngine } from '~/core/hooks/typed-hooks';
 import { setHookEngine } from '~/core/hooks/useHooks';
 import { testRuntimeConfig } from '~~/tests/setup';
+import { workspaceRevision } from '~~/shared/posts/workspace-revision';
+import { delegatedChatJobs, finishDelegatedChat } from '~/utils/chat/delegated-chat-runtime';
 import ChatToolBlock from '../tool-cards/ChatToolBlock.vue';
 import { prepareToolResultStorage } from '~~/shared/chat/tool-result-artifact';
 import DelegationActivity from '../DelegationActivity.vue';
 
+vi.mock('~/composables/useThemeResolver', () => ({ useThemeOverrides: () => ({}) }));
+vi.mock('~/composables/useIcon', () => ({ useIcon: () => ({ value: 'test-icon' }) }));
 const openChat = vi.hoisted(() => vi.fn(async () => ({ ok: true })));
 const navigation = vi.hoisted(() => ({ mobile: false, openResource: vi.fn(async () => ({ status: 'activated' })) }));
 vi.mock('~/composables/search/useCommandPalette', () => ({ getPaletteHostContext: () => ({ openChat }) }));
@@ -64,8 +68,8 @@ it('shows each batch child and opens its own mobile workspace tab', async () => 
     const wrapper = mount(DelegationActivity, { props: { call, messageId: 'message' } });
     try {
         await vi.waitFor(() => expect(wrapper.findAll('button')).toHaveLength(2));
-        expect(wrapper.text()).toContain('Model 0 completed');
-        expect(wrapper.text()).toContain('Model 1 could not finish');
+        expect(wrapper.text()).toContain('Model 0 · completed');
+        expect(wrapper.text()).toContain('Model 1 · could not finish');
         await wrapper.findAll('button')[0]!.trigger('click');
         await vi.waitFor(() => expect(navigation.openResource).toHaveBeenCalledTimes(1));
         await wrapper.findAll('button')[1]!.trigger('click');
@@ -87,12 +91,12 @@ it('recovers saved batch outcomes and search IDs after sync without displaying r
     const wrapper = mount(ChatToolBlock, { props: { message: { id: 'parent', sourceThreadId: 'origin' }, toolCalls: [
         { id: 'batch', name: 'delegate_chat', status: 'complete', args: JSON.stringify({ tasks: [{}, {}, {}] }), result: batch.result },
         { id: 'search', name: 'search_models', status: 'complete', result: search.result },
-    ] }, global: { stubs: { ToolCallIndicator: { props: ['toolCalls'], template: '<p>{{ toolCalls[0].result }}</p>' } } } });
+    ] }, global: { stubs: { ToolCallIndicator: { props: ['toolCalls'], template: '<div><slot /><p v-if="toolCalls[0].name === &quot;search_models&quot;">{{ toolCalls[0].result }}</p></div>' } } } });
     try {
         await db.kv.bulkPut([...batch.rows, ...search.rows]);
-        await vi.waitFor(() => expect(wrapper.text()).toContain('Chat 1 completed'));
+        await vi.waitFor(() => expect(wrapper.text()).toContain('Chat 1 · completed'));
         expect(wrapper.text()).toContain('Chat 2 · Model unavailable in this workspace');
-        expect(wrapper.text()).toContain('Chat 3 completed');
+        expect(wrapper.text()).toContain('Chat 3 · completed');
         expect(wrapper.text()).toContain('test/sol');
         expect(wrapper.text()).not.toMatch(/or3-tool-result|private reply|unverified/);
     } finally { wrapper.unmount(); }
@@ -112,9 +116,9 @@ it('shows waiting, working and saving children before the batch settles', async 
     const wrapper = mount(DelegationActivity, { props: { call, messageId: 'message' } });
     try {
         await vi.waitFor(() => expect(wrapper.findAll('button')).toHaveLength(1));
-        expect(wrapper.text()).toContain('Terra working');
-        expect(wrapper.text()).toContain('Sol waiting');
-        expect(wrapper.text()).toContain('Luna saving');
+        expect(wrapper.text()).toContain('Terra · working');
+        expect(wrapper.text()).toContain('Sol · waiting');
+        expect(wrapper.text()).toContain('Luna · saving');
     } finally { wrapper.unmount(); }
 });
 
@@ -135,10 +139,10 @@ it.each([['stopped', 'stopped'], ['failed', 'could not finish']] as const)(
     const wrapper = mount(DelegationActivity, { props: { call, messageId: 'message' } });
     try {
         await vi.waitFor(() => expect(wrapper.findAll('button')).toHaveLength(3));
-        expect(wrapper.text()).toContain('Terra completed');
-        expect(wrapper.text()).toContain('Sol completion unverified');
-        expect(wrapper.text()).toContain('Luna result unavailable · completion unverified');
-        expect(wrapper.text()).toContain(`Nova ${label}`);
+        expect(wrapper.text()).toContain('Terra · completed');
+        expect(wrapper.text()).toContain('Sol · completion unverified');
+        expect(wrapper.text()).toContain('Luna · result unavailable · completion unverified');
+        expect(wrapper.text()).toContain(`Nova · ${label}`);
         await wrapper.findAll('button')[1]!.trigger('click');
         await vi.waitFor(() => expect(navigation.openResource).toHaveBeenCalledWith({ kind: 'chat', threadId: 'second' }, 'new-tab', { reuseExisting: true }));
     } finally { wrapper.unmount(); }
@@ -187,4 +191,35 @@ it('shows compact elapsed time, opens a pane, and freezes the completed duration
         await vi.advanceTimersByTimeAsync(5_000);
         expect(wrapper.text()).toContain('GPT 6.1 Sol worked for 1h30m');
     } finally { wrapper.unmount(); }
+});
+
+it('retries only the saved failed turn and collapses the completed group', async () => {
+    const db = setActiveWorkspaceDb(workspace); await db.open();
+    const threadId = 'delegated-' + await workspaceRevision({ messageId: 'parent', callId: 'call:batch:1' });
+    await db.threads.bulkPut(['origin', threadId].map(id => ThreadSchema.parse({ id, created_at: 1, updated_at: 1, clock: 1 })));
+    await db.messages.bulkPut(['parent', 'failed'].map(id => MessageSchema.parse({ id,
+        thread_id: id === 'parent' ? 'origin' : threadId, role: 'assistant', index: 1, data: { content: '' },
+        created_at: 1, updated_at: 1, clock: 1 })));
+    await setKvByName('chat-delegation:parent:call:batch:1', JSON.stringify({ threadId, model: 'test/sol',
+        modelName: 'Sol', startedAt: 1, outcome: 'failed', retryMessageId: 'failed' }), db);
+    const call = { id: 'call', name: 'delegate_chat', status: 'complete' as const,
+        args: JSON.stringify({ tasks: [{ task: 'Technical: Review' }, { task: 'Critical: Review' }] }),
+        result: JSON.stringify({ results: [{ index: 0, status: 'complete' }, { index: 1, error: 'Failed' }] }) };
+    const wrapper = mount(DelegationActivity, { props: { call, messageId: 'parent' } });
+    try {
+        await vi.waitFor(() => expect(wrapper.find('[aria-label="Retry Critical"]').exists()).toBe(true));
+        expect(wrapper.get('details').element.open).toBe(true);
+        expect(wrapper.get('summary').text()).toBe('1 of 2 side chats completed');
+        await wrapper.get('[aria-label="Retry Critical"]').trigger('click');
+        await vi.waitFor(() => expect(delegatedChatJobs()).toHaveLength(1));
+        const job = delegatedChatJobs()[0]!;
+        expect(job).toMatchObject({ threadId, retryMessageId: 'failed', model: 'test/sol' });
+        finishDelegatedChat(job, { status: 'complete', userMessageId: 'turn', assistantMessageId: 'new', requestId: 'retry' });
+        await vi.waitFor(() => expect(wrapper.get('summary').text()).toBe('2 side chats completed'));
+        expect(wrapper.get('details').element.open).toBe(false);
+        expect(wrapper.text()).not.toContain('Retry');
+    } finally {
+        for (const job of delegatedChatJobs()) finishDelegatedChat(job, undefined, new Error('Test cleanup'));
+        wrapper.unmount();
+    }
 });

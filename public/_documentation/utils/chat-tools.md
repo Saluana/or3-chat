@@ -77,8 +77,11 @@ project chats can continue only chats in the same project. A busy target is
 refused. The delegated request uses normal chat permissions and tools, except
 that it cannot delegate again.
 
-The chat icon and elapsed time show the model's activity. For a batch, each
-child has its own activity line. Select a child to open it in another pane on
+The side chat indicator shows elapsed time and how many replies have finished.
+Expand a completed group to see each task, model, and status. A partial failure
+keeps the group open. When a failed browser task has a saved turn, **Retry**
+tries that turn again in its side chat. The original parent reply stays unchanged.
+Select a child to open it in another pane on
 desktop or a workspace tab on mobile, where its conversation remains available
 after completion. Stopping the parent stops the delegated request. Keep the
 originating browser open while it waits; if execution is interrupted, inspect
