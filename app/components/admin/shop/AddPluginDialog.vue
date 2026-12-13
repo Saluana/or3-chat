@@ -2,7 +2,7 @@
     <AppModal
         :open="open"
         size="md"
-        :title="keepCount === null ? 'Add to Shop' : `Include ${review?.name} in the plan?`"
+        :title="hiddenOffer ? 'Review saved version' : keepCount === null ? 'Add to Shop' : `Include ${review?.name} in the plan?`"
         :dismissible="!step"
         :ui="{ content: 'h-[min(44rem,calc(100dvh-2rem))]!' }"
         @update:open="(value: boolean) => { if (!step) emit('update:open', value); }"
@@ -10,7 +10,11 @@
     >
         <!-- Find a plugin -->
         <div v-if="!selected" class="or3-new-content space-y-4">
-            <UInput v-model="search" type="search" icon="i-lucide-search" size="lg" placeholder="Search the marketplace" aria-label="Search the marketplace" maxlength="80" class="w-full" autofocus @update:model-value="onSearch" />
+            <p class="text-sm">Browse public releases here. For site purchases, open
+                <ULink class="underline" to="/admin/shop/pro">OR3 Pro → Included versions</ULink>.
+                Personal purchases stay in your <ULink class="underline" to="/chat?dashboard=library">Marketplace Library</ULink>.
+            </p>
+            <UInput v-model="search" type="search" icon="i-lucide-search" size="lg" placeholder="Search the marketplace" aria-label="Search the marketplace" maxlength="80" class="w-full" @update:model-value="onSearch" />
             <UAlert v-if="searchError" role="alert" color="error" variant="soft" title="Could not search the marketplace" :description="searchError">
                 <template #actions><UButton color="neutral" variant="outline" @click="find">Try again</UButton></template>
             </UAlert>
@@ -36,7 +40,10 @@
 
         <p v-else-if="reviewing" role="status" class="or3-loading-delay text-sm text-[var(--md-on-surface-variant)]">Checking this plugin…</p>
         <UAlert v-else-if="!review" role="alert" color="error" variant="soft" title="This plugin cannot be added right now" :description="failure">
-            <template #actions><UButton color="neutral" variant="outline" @click="choose(selected)">Try again</UButton></template>
+            <template #actions>
+                <UButton color="neutral" variant="outline" @click="choose(selected, selectedVersion)">Try again</UButton>
+                <UButton v-if="paid && !saved" color="neutral" variant="outline" to="/admin/shop/pro">Check OR3 Pro versions</UButton>
+            </template>
         </UAlert>
 
         <div v-else-if="keepCount !== null" ref="message" tabindex="-1" class="or3-new-content space-y-3 outline-none" data-testid="shop-add-keep">
@@ -45,11 +52,11 @@
         </div>
 
         <!-- Decide -->
-        <div v-else class="or3-new-content divide-y divide-[var(--md-outline-variant)]" data-testid="shop-add-review">
+        <div v-else class="or3-new-content wrap-anywhere divide-y divide-[var(--md-outline-variant)]" data-testid="shop-add-review">
             <div class="flex items-start gap-4 pb-5">
                 <MarketplaceCatalogIcon :listing="{ manifestIcon: review.icon, icon: review.icon }" class="size-12 shrink-0 text-4xl" />
                 <div class="min-w-0">
-                    <h3 class="text-lg font-semibold wrap-anywhere">{{ review.name }}</h3>
+                    <h3 ref="reviewHeading" tabindex="-1" class="text-lg font-semibold wrap-anywhere">{{ review.name }}</h3>
                     <p class="text-sm text-[var(--md-on-surface-variant)]">{{ review.publisherName }}</p>
                     <p class="mt-1 wrap-anywhere">{{ review.summary }}</p>
                 </div>
@@ -58,10 +65,25 @@
             <div class="review-row">
                 <h4 id="shop-add-version">Version</h4>
                 <p v-if="review.installed">{{ review.version }}, already installed on this site</p>
+                <div v-else-if="review.access" class="space-y-1">
+                    <p>{{ review.version }}</p>
+                    <p v-if="review.installedVersion" class="text-sm">
+                        This replaces {{ review.installedVersion }} for workspaces using this plugin.
+                        Back up the current package, settings and data before continuing.
+                    </p>
+                </div>
                 <USelect v-else :model-value="review.version" :items="review.versions" aria-labelledby="shop-add-version" class="w-40" :disabled="Boolean(step)" @update:model-value="choose(review.pluginId, $event)" />
             </div>
-            <div class="review-row">
-                <h4 id="shop-add-access">Access</h4>
+            <div v-if="review.access" class="review-row">
+                <h4>Compatibility</h4>
+                <ProReport :report="compatibility?.envelopeDigest === review.access.envelopeDigest ? compatibility : undefined" :chat-version="currentChat" :supported="!!supported" />
+            </div>
+            <div v-if="review.access" class="review-row">
+                <h4>Source</h4>
+                <p>OR3 Pro · {{ siteLabel }} · {{ review.pluginId }}</p>
+            </div>
+            <div v-if="!hiddenOffer" class="review-row">
+                <h4 id="shop-add-access">{{ review.access ? 'Member access' : 'Access' }}</h4>
                 <div class="space-y-2">
                     <div role="group" aria-labelledby="shop-add-access" class="flex gap-2">
                         <UButton color="neutral" :variant="terms === 'free' ? 'solid' : 'soft'" :aria-pressed="terms === 'free'" :disabled="Boolean(step)" @click="terms = 'free'">Free</UButton>
@@ -107,6 +129,12 @@
                     <p class="mt-1 text-sm text-[var(--md-on-surface-variant)]">The plugin is tested there before it is added. It stays off.</p>
                 </div>
             </div>
+            <div v-if="review.access" class="space-y-2 py-4">
+                <p v-if="hiddenOffer">This listing stays hidden. Installation does not grant member access. Manage visibility in <ULink class="underline" to="/admin/shop/plugins">Shop → Plugins</ULink>.</p>
+                <p v-if="review.offer?.listed && existingListing">Already in the Shop. Review changes and manage access in <ULink class="underline" to="/admin/shop/plugins">Shop → Plugins</ULink>.</p>
+                <UCheckbox v-if="!existingListing" v-model="approved" :disabled="Boolean(step)" label="I approve this version for this site"
+                    :description="`${review.name} ${review.version} · ${review.license.expression}`" />
+            </div>
         </div>
 
         <div v-if="review && (step || setup || notice || failure)" ref="status" tabindex="-1" class="mt-4 outline-none">
@@ -114,23 +142,28 @@
             <UAlert v-else-if="setup" role="alert" color="warning" variant="soft" :title="`${review.name} needs setup first`" description="Fill in its settings in the Marketplace, then come back and select Continue. It is not in the Shop yet.">
                 <template #actions><UButton :to="setupLink" target="_blank" color="neutral" variant="outline" trailing-icon="i-lucide-external-link">Open setup</UButton></template>
             </UAlert>
-            <UAlert v-else-if="failure" role="alert" color="error" variant="soft" title="Not added to the Shop" :description="failure" />
+            <UAlert v-else-if="failure" role="alert" color="error" variant="soft" :title="hiddenOffer ? 'Installation incomplete' : 'Not added to the Shop'" :description="failure" />
             <p v-else role="status" class="text-sm font-medium">{{ notice }}</p>
         </div>
 
         <template #footer>
-            <p v-if="review && keepCount === null" class="me-auto min-w-0 text-sm max-sm:w-full">{{ summary }}</p>
+            <p v-if="review && !existingListing && keepCount === null" class="me-auto min-w-0 wrap-anywhere text-sm max-sm:w-full">{{ summary }}</p>
             <UButton v-if="step" color="neutral" variant="soft" size="modal" :disabled="!canStop" @click="stop()">{{ stopping ? 'Stopping…' : 'Stop' }}</UButton>
             <UButton v-else-if="keepCount !== null" color="neutral" variant="soft" size="modal" @click="keepCount = null">Back</UButton>
             <UButton v-else-if="selected && !pluginId" color="neutral" variant="soft" size="modal" @click="back">Back</UButton>
             <UButton v-else color="neutral" variant="soft" size="modal" @click="emit('update:open', false)">Cancel</UButton>
-            <UButton v-if="review" color="neutral" size="modal" :loading="Boolean(step)" :disabled="Boolean(step) || !ready" @click="submit">{{ keepCount !== null ? 'Confirm and add' : setup || failure ? 'Continue' : 'Add to Shop' }}</UButton>
+            <UButton v-if="review && !existingListing" color="neutral" size="modal" :loading="Boolean(step)" :disabled="Boolean(step) || !ready" @click="submit">{{ keepCount !== null ? 'Confirm and add' : setup || failure ? 'Continue' : hiddenOffer ? 'Install and keep hidden' : 'Add to Shop' }}</UButton>
         </template>
     </AppModal>
     <WorkspaceSelector v-model="workspaceOpen" description="Choose where to test this plugin before it is added" @select="workspace = $event" />
 </template>
 
 <script setup lang="ts">
+import { version as currentChat } from '~~/package.json';
+import type { ProCompatibilityItem } from '~~/shared/pro/compatibility';
+import ProReport from './ProReport.vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, useTemplateRef, watch } from 'vue';
+import type { ProReviewQuery } from '~~/shared/pro/releases';
 import type { AdminShopPlugin } from '~~/server/api/admin/shop/offers/index.get';
 import type { AdminShopReview } from '~~/server/api/admin/shop/marketplace/[pluginId].get';
 import type { ShopTerms } from '~~/shared/shop/contracts';
@@ -146,6 +179,10 @@ const props = defineProps<{
     open: boolean;
     /** Skips the search for a plugin that was already started. */
     pluginId?: string;
+    saved?: ProReviewQuery;
+    siteLabel?: string;
+    compatibility?: ProCompatibilityItem;
+    supported?: boolean;
     plugins: readonly AdminShopPlugin[];
 }>();
 const emit = defineEmits<{ 'update:open': [value: boolean]; added: [message: string]; closed: [] }>();
@@ -193,6 +230,9 @@ function more() {
     void find();
 }
 
+const approved = ref(false);
+const selectedVersion = ref<string>();
+const reviewHeading = useTemplateRef<HTMLElement>('reviewHeading');
 const selected = ref<string | null>(null);
 const review = shallowRef<AdminShopReview | null>(null);
 const reviewing = ref(false);
@@ -205,6 +245,7 @@ const keepCount = ref<number | null>(null);
 /** The workspace holding a plugin that waits for its settings. */
 const setup = ref<string | null>(null);
 const failure = ref('');
+const paid = ref(false);
 const notice = ref('');
 const message = useTemplateRef<HTMLElement>('message');
 const statusArea = useTemplateRef<HTMLElement>('status');
@@ -214,19 +255,34 @@ let reviewGeneration = 0;
 async function choose(pluginId: string, version?: string) {
     const current = ++reviewGeneration;
     selected.value = pluginId;
+    selectedVersion.value = version;
     reviewing.value = true;
+    paid.value = false;
     show(null);
     try {
-        const answer = await readShopReview(pluginId, version);
+        const answer = await readShopReview(pluginId, version, props.saved);
         if (current === reviewGeneration) show(answer);
     } catch (error) {
-        if (current === reviewGeneration) failure.value = shopAdminError(error, 'The marketplace could not be reached. Nothing was changed.').message;
+        if (current !== reviewGeneration) return;
+        const problem = shopAdminError(error, props.saved
+            ? 'Check the Pro connection and reopen this version from Previously saved.'
+            : 'The marketplace could not be reached. Nothing was changed.');
+        paid.value = problem.code === 'paid';
+        failure.value = paid.value && !props.saved
+            ? 'Personal purchases stay in Marketplace Library. If your site owns this release, check OR3 Pro → Included versions.'
+            : problem.message;
     } finally {
-        if (current === reviewGeneration) reviewing.value = false;
+        if (current === reviewGeneration) {
+            reviewing.value = false;
+            await nextTick();
+            reviewHeading.value?.focus();
+        }
     }
 }
 function show(next: AdminShopReview | null) {
     review.value = next;
+    approved.value = false;
+    if (next?.access) terms.value = next.offer?.terms.kind ?? 'free';
     alternative.value = undefined;
     confirmed.value = false;
     keepCount.value = null;
@@ -249,14 +305,19 @@ const alternatives = computed(() => (review.value?.license.alternatives ?? []).m
     const free = chargeRule(review.value!.license.expression, value) === 'must-be-free';
     return { label: value, value, disabled: free, description: free ? 'Only lets you offer the plugin for free.' : undefined };
 }));
+const hiddenOffer = computed(() => !!review.value?.access && review.value.offer?.listed === false);
 /** The license opens by itself only when there is something to decide. */
-const licenseDecision = computed(() => terms.value === 'plan' && (alternatives.value.length > 1 || rule.value === 'needs-confirmation'));
+const licenseDecision = computed(() => !hiddenOffer.value && terms.value === 'plan' && (alternatives.value.length > 1 || rule.value === 'needs-confirmation'));
 const missing = computed(() => review.value?.requires.filter(({ installed }) => !installed) ?? []);
 const workspaceId = computed(() => review.value?.workspaceId ?? workspace.value?.id ?? '');
-const ready = computed(() => review.value && !missing.value.length && (review.value.installed || workspaceId.value) &&
+const existingListing = computed(() => review.value?.access && review.value.offer &&
+    review.value.installed && review.value.approved);
+const ready = computed(() => review.value && !existingListing.value && (!review.value.access || approved.value) && !missing.value.length && (review.value.installed || workspaceId.value) &&
     (!licenseDecision.value || ((alternatives.value.length < 2 || alternative.value) && (rule.value === 'allowed' || confirmed.value))));
 const summary = computed(() => {
-    const { installed, name } = review.value!;
+    const { installed, installedVersion, name, version } = review.value!;
+    if (hiddenOffer.value) return `${name} ${version} will stay hidden in the Shop.`;
+    if (!installed && installedVersion) return `${name} ${version} will replace ${installedVersion} and appear in the Shop.`;
     return installed ? `${name} will appear in the Shop.` : `${name} will be installed and appear in the Shop.`;
 });
 const progress = computed(() => step.value === 'approve' ? 'Checking this plugin…'
@@ -276,6 +337,9 @@ async function submit() {
         licenseConfirmed: confirmed.value, workspaceId: workspaceId.value, keepConfirmed,
     });
     switch (outcome.status) {
+        case 'installed-hidden':
+            emit('added', `${name} is installed. The Shop listing stays hidden.`);
+            return;
         case 'added':
             emit('added', `${name} is in the Shop.${outcome.kept ? ` ${outcome.kept} ${outcome.kept === 1 ? 'person keeps' : 'people keep'} it. New users need the plan.` : ''}`);
             return;
@@ -286,7 +350,7 @@ async function submit() {
             return;
         case 'changed':
             show(outcome.review);
-            failure.value = 'This plugin changed since you opened it. Review it again before adding it.';
+            failure.value = 'This plugin changed since you opened it. Review it again before continuing.';
             break;
         case 'setup': setup.value = outcome.workspaceId; break;
         case 'stopped': notice.value = 'Stopped. Nothing was added to the Shop.'; break;
@@ -298,7 +362,7 @@ async function submit() {
 
 // A confirmation covers one basis only.
 watch([alternative, terms], () => { confirmed.value = false; });
-onMounted(() => props.pluginId ? choose(props.pluginId) : find());
+onMounted(() => props.pluginId ? choose(props.pluginId, props.saved?.version) : find());
 onBeforeUnmount(() => {
     clearTimeout(searchTimer);
     searchGeneration++;

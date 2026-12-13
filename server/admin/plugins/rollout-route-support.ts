@@ -19,8 +19,11 @@ const NO_SELECTED_PACKAGE = `sha256-${'0'.repeat(64)}` as const;
 
 export async function rolloutCandidateFor(pluginId: string, forDisable = false) {
     const policies = new SitePluginPolicyStore();
-    if (!forDisable) await ensureSitePolicyMigrated(policies);
-    const policy = forDisable ? await policies.read(pluginId).catch(() => null) : await policies.read(pluginId);
+    let policy = forDisable ? await policies.read(pluginId).catch(() => null) : await policies.read(pluginId);
+    if (!forDisable && !policy) {
+        await ensureSitePolicyMigrated(policies);
+        policy = await policies.read(pluginId);
+    }
     if (!forDisable && (!policy || !policy.catalogVisible)) throw stale('This release is not approved for the site.');
     const packages = new ImmutablePluginPackageStore();
     const pointers = new PluginPackagePointerStore(undefined, packages);
@@ -36,6 +39,20 @@ export async function rolloutCandidateFor(pluginId: string, forDisable = false) 
             authoritySha256: (policy?.approvedRelease.authoritySha256 ?? NO_SELECTED_PACKAGE) as `sha256-${string}`,
             authority: null,
         }, release: null, policy };
+    }
+    // An approved site package must remain usable offline. Rebuild authority from
+    // the verified immutable tree instead of looking up a public listing.
+    if (policy!.approvedRelease.distribution === 'site-pro') {
+        const approved = policy!.approvedRelease;
+        if (digest !== approved.packageTreeSha256) throw stale('The approved release changed.');
+        await packages.verifyStoredPackage(pluginId, digest);
+        const local = { packagePath: packages.packagePath(pluginId, digest), packageDigest: digest };
+        const derived = await packageGrantCandidate(local);
+        const candidate = await packageGrantCandidate({ ...local, release: {
+            releaseId: approved.releaseId, authoritySha256: approved.authoritySha256 as `sha256-${string}`,
+            ...(derived.authority && derived.authoritySha256 === approved.authoritySha256 ? { authority: derived.authority } : {}),
+        } });
+        return { candidate, release: null, policy };
     }
     const release = await signedRelease(pluginId, policy!.approvedRelease.version);
     if (release.releaseId !== policy!.approvedRelease.releaseId ||

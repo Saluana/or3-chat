@@ -63,6 +63,9 @@ export interface PromotePluginPackageInput {
     readonly pluginId: string;
     readonly workspaceId: string;
     readonly expectedCandidateDigest: Sha256;
+    /** Revalidate protected acquisition after canary, migration and workspace checks. */
+    readonly verifyAcquisition?: () => Promise<boolean>;
+    readonly commitAcquisition?: (writePointer: () => Promise<void>) => Promise<void>;
     /** Checked under the package operation lease immediately before promotion. */
     readonly verifySiteApproval?: () => boolean | Promise<boolean>;
     /** Recheck every affected workspace under the package lease just before pointer commit. */
@@ -388,6 +391,11 @@ export class PluginPackagePromotionService {
                 input.pluginId,
                 running ?? pointer.current
             );
+            if (input.verifyAcquisition && !await Promise.resolve().then(input.verifyAcquisition).catch(() => false)) {
+                if (!(await rollbackSetupPromotion())) return blockedPromote('policy', 'setup-promotion-rollback-failed', state);
+                if (state.status === 'migration-required') await input.restoreState(snapshot);
+                return blockedPromote('policy', 'site-approval-required', state);
+            }
             const next: PluginPackagePointer = {
                 schemaVersion: 1,
                 pluginId: input.pluginId,
@@ -430,11 +438,11 @@ export class PluginPackagePromotionService {
                 });
             };
             try {
-                await this.pointers.writePointerWithinOperation(
-                    input.pluginId,
-                    next,
-                    input.pointerWriteOptions
-                );
+                const writePointer = async () => {
+                    await this.pointers.writePointerWithinOperation(input.pluginId, next, input.pointerWriteOptions);
+                };
+                if (input.commitAcquisition) await input.commitAcquisition(writePointer);
+                else await writePointer();
             } catch (error) {
                 const persisted = await this.pointers.readPointer(input.pluginId).catch(() => null);
                 // rename(2) is the pointer commit point. A later fsync/fault

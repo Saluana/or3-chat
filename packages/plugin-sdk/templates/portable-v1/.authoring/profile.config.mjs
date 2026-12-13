@@ -58,6 +58,9 @@ export const authoringConfig = Object.freeze({
  * are filled in by `applyPortableProfileToManifest()` so the manifest cannot
  * disagree with the generated descriptors.
  */
+// For marketplace submission, add your chosen SPDX license expression as
+// "license" here, regenerate, and include LICENSE and THIRD_PARTY_NOTICES.
+// Run or3-plugin marketplace-check . to review the files before submission.
 export const baseManifest = Object.freeze({
     manifestVersion: 2,
     kind: 'plugin',

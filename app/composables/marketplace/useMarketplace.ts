@@ -752,6 +752,7 @@ export function useMarketplaceInstall() {
         readonly expectedWorkspaceId?: string;
         readonly installRequestId?: string;
         readonly installOnly?: true;
+        readonly access?: AcquisitionStatusView['access'];
         readonly expectedRelease?: Pick<AcquisitionStatusView['release'], 'releaseId' | 'packageTreeSha256'>;
     }): Promise<AcquisitionStatusView | null> => {
         if (running.value) return null;
@@ -769,6 +770,7 @@ export function useMarketplaceInstall() {
                         ...(input.workspaceId === undefined ? {} : { workspaceId: input.workspaceId }),
                         ...(input.expectedWorkspaceId === undefined ? {} : { expectedWorkspaceId: input.expectedWorkspaceId }),
                         ...(input.installRequestId === undefined ? {} : { installRequestId: input.installRequestId }),
+                        ...(input.access ? { access: input.access } : {}),
                         ...(input.installOnly ? { installOnly: true } : {}),
                         ...(input.expectedRelease ? { expectedRelease: input.expectedRelease } : {}),
                     },
@@ -778,6 +780,7 @@ export function useMarketplaceInstall() {
             const started = unwrapAcquisitionOperation(response);
             if (!started || started.pluginId !== input.pluginId ||
                 (input.workspaceId !== undefined && started.workspaceId !== input.workspaceId) ||
+                started.access?.reviewProof !== input.access?.reviewProof ||
                 (input.installOnly && !started.installOnly) ||
                 (input.expectedRelease && (
                     started.release.releaseId !== input.expectedRelease.releaseId ||
@@ -991,8 +994,10 @@ export function useMarketplaceInstall() {
      */
     const adopt = async (
         pluginId: string,
-        recordedOperationId: string
-    ): Promise<AcquisitionStatusView | null> => {        const generation = ++operationGeneration;
+        recordedOperationId: string,
+        matchesReview?: (operation: AcquisitionStatusView) => boolean
+    ): Promise<AcquisitionStatusView | null> => {
+        const generation = ++operationGeneration;
         running.value = true;
         error.value = null;
         operationId.value = recordedOperationId;
@@ -1001,6 +1006,10 @@ export function useMarketplaceInstall() {
             const view = await poll(recordedOperationId, pluginId);
             if (generation !== operationGeneration) return null;
             if (!view || view.pluginId !== pluginId) return null;
+            if (matchesReview && !matchesReview(view)) {
+                error.value = 'The saved installation changed. Review the version again.';
+                return null;
+            }
             if (view.status !== 'completed' && view.status !== 'canceled' && view.retryable) {
                 running.value = false;
                 return await retry(pluginId);

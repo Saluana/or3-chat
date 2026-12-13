@@ -106,6 +106,26 @@ describe('V2 package candidate preparation', () => {
         expect(await pointers.readPointer('alpha')).toEqual(pointer);
     });
 
+    it('restages the previous digest exactly once and keeps current active', async () => {
+        const { packages, pointers, service, pointer } = await setup();
+        const prior = source('0.9.0');
+        const stored = await packages.installPackage('alpha', prior);
+        const previous = {
+            ...pointer.current!, packageDigest: stored.digest, manifestDigest: stored.verification.manifestDigest,
+        };
+        await pointers.writePointer('alpha', { ...pointer, revision: 2, previous });
+        const input = baseInput(prior);
+        expect(await service.prepare({ ...input, expectedDigest: pointer.current!.packageDigest }))
+            .toMatchObject({ status: 'blocked', stage: 'verification' });
+        expect(await pointers.readPointer('alpha')).toMatchObject({ revision: 2, previous });
+        expect(await service.prepare(input)).toMatchObject({
+            status: 'candidate-stored',
+            pointer: { revision: 3, current: pointer.current, candidate: { packageDigest: stored.digest }, previous: null },
+        });
+        expect(await service.prepare(input)).toMatchObject({ pointerUnchanged: true });
+        expect(await pointers.readStartupSelection('alpha')).toMatchObject({ status: 'ready', selected: pointer.current });
+    });
+
     it('prepares a first install as an inactive candidate and is idempotent', async () => {
         const root = mkdtempSync(resolve(tmpdir(), 'or3-candidate-store-'));
         const packages = new ImmutablePluginPackageStore(root);

@@ -29,6 +29,7 @@
 
 import { promises as fs } from 'node:fs';
 import { dirname, resolve } from 'node:path';
+import { readBoundedBody } from '../connections/bounded-body';
 import { createHash } from 'node:crypto';
 import { sha256Identity } from '~~/shared/plugins/digest';
 import type { Sha256 } from '~~/shared/plugins/runtime-descriptor';
@@ -207,8 +208,9 @@ function joinOrigin(origin: string, path: string): string {
  */
 async function readRefusalCode(response: Response): Promise<string | null> {
     try {
-        const text = (await response.text()).slice(0, 2048);
-        const parsed: unknown = JSON.parse(text);
+        const body = await readBoundedBody(response, { maxBytes: 2048 });
+        if (!body.ok) return null;
+        const parsed: unknown = JSON.parse(body.text);
         if (!parsed || typeof parsed !== 'object') return null;
         const record = parsed as { data?: unknown; statusMessage?: unknown };
         const data =
@@ -280,7 +282,9 @@ export class RegistryClient {
             );
         }
         try {
-            return { ok: true, value: (await response.json()) as unknown };
+            const body = await readBoundedBody(response, { maxBytes: 8 * 1024 * 1024 });
+            if (!body.ok) return failure('release-metadata-invalid', 'The registry document exceeds the read limit or is incomplete.');
+            return { ok: true, value: JSON.parse(body.text) as unknown };
         } catch {
             return failure('release-metadata-invalid', 'The registry returned an unreadable document.');
         }
@@ -292,6 +296,8 @@ export class RegistryClient {
      */
     async resolveRelease(input: {
         readonly expectation: ReleaseMetadataExpectation;
+        /** Exact signed envelope from a protected acquisition, never a public listing lookup. */
+        readonly siteEnvelope?: Record<string, unknown>;
         readonly catalogAdvisorySequence?: number;
         readonly latestAdvisorySequence?: number;
     }): Promise<RegistryResult<ResolvedRelease>> {
@@ -316,10 +322,10 @@ export class RegistryClient {
             input.expectation.pluginId
         )}/${encodeURIComponent(version)}/metadata`;
 
-        const fetched = await this.#getJson(path);
+        const fetched = input.siteEnvelope ? { ok: true as const, value: input.siteEnvelope } : await this.#getJson(path);
         if (!fetched.ok) return fetched;
 
-        const parsed = parseReleaseMetadata(unwrapMetadataDocument(fetched.value));
+        const parsed = parseReleaseMetadata(input.siteEnvelope ?? unwrapMetadataDocument(fetched.value));
         if (!parsed.document) {
             return failure(
                 'release-metadata-invalid',
@@ -649,6 +655,7 @@ export class RegistryClient {
     async downloadArtifact(input: {
         readonly resolved: ResolvedRelease;
         readonly stagingPath: string;
+        readonly siteArtifact?: { acquisitionId: string; token: string };
         readonly resumeFromBytes?: number;
         readonly signal?: AbortSignal;
         /** Extra request headers, for a linked Library artifact download. */
@@ -662,12 +669,21 @@ export class RegistryClient {
 
         let response: Response;
         try {
-            response = await this.#fetch(input.resolved.artifactUrl, {
+            const site = input.siteArtifact;
+            if (site && (!/^pa_[a-f0-9]{32}$/.test(site.acquisitionId) || !this.#configured() ||
+                new URL(this.#options.registryOrigin).origin !== this.#options.registryOrigin)) {
+                return failure('download-url-invalid', 'Invalid site download destination.');
+            }
+            const url = site ? this.#options.registryOrigin + '/api/v1/pro/host/acquisitions/' +
+                site.acquisitionId + '/artifact' : input.resolved.artifactUrl;
+            response = await this.#fetch(url, {
+                credentials: 'omit',
+                cache: 'no-store',
                 headers: {
                     ...(resumeFrom > 0
                         ? { range: `bytes=${resumeFrom}-`, accept: 'application/octet-stream' }
                         : { accept: 'application/octet-stream' }),
-                    ...(input.headers ?? {}),
+                    ...(site ? { authorization: 'Bearer ' + site.token } : input.headers ?? {}),
                 },
                 signal: input.signal ?? AbortSignal.timeout(10 * 60_000),
                 redirect: 'error',
@@ -675,11 +691,16 @@ export class RegistryClient {
         } catch (error) {
             return failure(
                 'download-failed',
-                `The artifact could not be fetched: ${error instanceof Error ? error.message : 'unknown error'}`,
+                'The artifact could not be fetched. Try again.',
                 true
             );
         }
 
+        if (input.siteArtifact && !response.ok) {
+            await response.body?.cancel().catch(() => undefined);
+            return failure('download-failed', 'The saved package could not be downloaded. Check your Pro link and retry.',
+                response.status === 429 || response.status >= 500);
+        }
         if (response.status === 403 || response.status === 401) {
             // A paid release refuses the public path with a distinguishable body;
             // the caller can then acquire through the linked Library. Anything

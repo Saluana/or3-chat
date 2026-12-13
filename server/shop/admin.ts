@@ -1,3 +1,4 @@
+import { packageCosts } from './package-costs';
 import { createError, type H3Event } from 'h3';
 import { chargeRule, licenseAlternatives } from '~~/shared/shop/license';
 import type { ShopOffer } from '~~/shared/shop/contracts';
@@ -100,7 +101,8 @@ export async function changeOffer(event: H3Event, input: ShopOfferChange, actor:
         // Personal grants are already durable. Only the displayed count needs the library scan.
         const restricts = input.terms.kind !== 'free' && (!previous || previous.terms.kind === 'free');
         const [note, owners] = await Promise.all([
-            externalCostNote(pluginId, previous),
+            reviewedRelease(input).then(release => release.approved.distribution === 'site-pro'
+                ? packageCosts(release.selected.packagePath) : externalCostNote(pluginId, previous)),
             restricts ? lastingOwners(pluginId) : [],
         ]);
         return await lock(async () => {

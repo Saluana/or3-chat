@@ -1,5 +1,6 @@
 {
   "manifestVersion": 2,
+  "license": "GPL-3.0-or-later",
   "kind": "plugin",
   "id": "or3.prompt-workbench",
   "name": "Prompt Workbench",

@@ -1,0 +1,16 @@
+{
+  "lockfileVersion": 1,
+  "configVersion": 1,
+  "workspaces": {
+    "": {
+      "name": "@or3/plugin-model-compare",
+      "peerDependencies": {
+        "@or3/plugin-sdk": "^2.0.0",
+      },
+      "optionalPeers": [
+        "@or3/plugin-sdk",
+      ],
+    },
+  },
+  "packages": {}
+}

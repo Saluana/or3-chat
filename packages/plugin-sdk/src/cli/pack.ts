@@ -24,7 +24,7 @@ export interface PackCommandResult {
 
 export async function packV2Package(
     packageRoot: string,
-    options: { readonly outputDirectory?: string; readonly archivePath?: string } = {}
+    options: { readonly generatedOutput?: boolean; readonly outputDirectory?: string; readonly archivePath?: string } = {}
 ): Promise<PackCommandResult> {
     const sourceRoot = assertPackageRoot(packageRoot);
     const packRoot = resolve(options.outputDirectory ?? resolve(sourceRoot, '.or3-pack'));
@@ -40,6 +40,9 @@ export async function packV2Package(
     // Exclude the destination archive so repeated packs of the same source stay
     // stable: without this, the second run would repack the first archive.
     const files = materializePackTree(sourceRoot, packRoot, {
+        // A build already selected its source inputs. Git tracks neither the
+        // complete generated tree nor the newly bundled assets in dist/.
+        inputs: options.generatedOutput ? null : undefined,
         excludePaths: archivePath ? [archivePath] : [],
     });
     const missingSample = findMissingDeclaredSample({ packRoot, files });

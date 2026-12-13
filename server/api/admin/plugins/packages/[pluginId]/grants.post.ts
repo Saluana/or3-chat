@@ -1,3 +1,4 @@
+import { siteProAccess } from '~~/shared/shop/pro';
 /**
  * Record the explicit workspace consent for one plugin's requested authority.
  *
@@ -46,6 +47,7 @@ const DigestSchema = z.string().regex(/^sha256-[a-f0-9]{64}$/);
 
 const BodySchema = z
     .object({
+        access: siteProAccess.optional(),
         approvedGrants: z.array(z.string().min(1).max(64)).max(64),
         /** Canonical extracted package-tree digest the reviewer saw. */
         expectedPackageDigest: DigestSchema.nullable(),
@@ -82,7 +84,23 @@ export default defineEventHandler(async (event) => {
 
     const pointer = await services.pointers.readPointer(pluginId).catch(() => null);
     let candidate: PluginGrantCandidate;
-    if (body.target === 'current') {
+    if (body.access) {
+        if (!body.version || body.target || body.deploymentWide || !body.expectedPackageDigest)
+            throw createError({ statusCode: 400, statusMessage: 'Choose one reviewed site version.' });
+        const document = await (await import('../../../../../admin/pro/releases'))
+            .reviewedDocument(event, body.access, pluginId, body.version);
+        if (document.packageTreeSha256 !== body.expectedPackageDigest ||
+            document.authoritySha256 !== body.expectedAuthoritySha256 ||
+            !await isSiteReleaseStillApproved(pluginId, document))
+            throw createError({ statusCode: 409, statusMessage: 'Review and approve the exact saved release again.' });
+        candidate = {
+            requestedGrants: document.requestedGrants,
+            releaseId: document.releaseId,
+            packageDigest: document.packageTreeSha256,
+            authoritySha256: document.authoritySha256,
+            authority: document.authority ?? null,
+        };
+    } else if (body.target === 'current') {
         const packageDigest = pointer?.current?.packageDigest;
         if (!packageDigest || body.expectedPackageDigest !== packageDigest) {
             throw createError({ statusCode: 409, statusMessage: 'The selected package changed since review.', data: { code: 'candidate-digest-mismatch' } });
@@ -235,7 +253,7 @@ export default defineEventHandler(async (event) => {
             retainedPointer?.candidate?.packageDigest,
             retainedPointer?.previous?.packageDigest,
         ].filter((digest): digest is NonNullable<typeof digest> => Boolean(digest));
-        if (body.deploymentWide && (!candidate.releaseId || !candidate.packageDigest ||
+        if ((body.access || body.deploymentWide) && (!candidate.releaseId || !candidate.packageDigest ||
             !await isSiteReleaseStillApproved(pluginId, {
                 version: body.version!, packageTreeSha256: candidate.packageDigest as `sha256-${string}`,
                 releaseId: candidate.releaseId, authoritySha256: candidate.authoritySha256!,

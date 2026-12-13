@@ -1,4 +1,5 @@
 import { beforeAll, describe, expect, it, vi } from 'vitest';
+import { PORTABLE_FILE_GRANTS } from '@or3/plugin-sdk';
 import type { PackageV2PluginDescriptor } from '~~/shared/plugins/runtime-descriptor';
 import { WorkspacePluginCoordinator } from '~~/shared/plugins/workspace-plugin-coordinator';
 import { installWorkspacePluginCoordinator } from '~/composables/plugins/workspace-plugin-coordinator';
@@ -142,6 +143,79 @@ it('keeps an open plugin in place when its plan ends and access cannot be checke
         expect(portableRuntime.getPortableClientPause(open.id)).toBeNull();
         expect(portableRuntime.getPortableClientDraft(open.id, open.workspaceId, 'pane').values.body).toBe('Still typing');
         expect(dashboardIds()).toContain('portable:' + closed.id);
+    } finally {
+        await coordinator.dispose();
+        installWorkspacePluginCoordinator(null);
+        vi.restoreAllMocks();
+        vi.unstubAllGlobals();
+    }
+});
+
+it('keeps a loaded file worker through repeated offline refreshes and pauses it on reconnect', async () => {
+    vi.stubGlobal('process', { ...process, client: true });
+    const files = [PORTABLE_FILE_GRANTS.local, PORTABLE_FILE_GRANTS.download];
+    const open = { ...descriptor(), effectiveGrants: files };
+    const remote = { ...open, id: 'remote.plugin', effectiveGrants: [...files, 'network.http'] };
+    const plugins = [open, remote];
+    const context = { workspaceId: open.workspaceId, sessionKey: 'user' };
+    let expired = false;
+    const fetchManifest = vi.fn(async () => ({
+        workspaceId: open.workspaceId, revision: '1', installedPluginIds: plugins.map(plugin => plugin.id),
+        enabledPluginIds: expired ? [] : plugins.map(plugin => plugin.id),
+        runtime: Object.fromEntries(plugins.map(plugin => [plugin.id, expired
+            ? { loadAllowed: false, loadDeniedReason: 'plan-required', descriptorStatus: 'blocked' }
+            : { loadAllowed: true, descriptorStatus: 'ready', descriptor: plugin }])),
+    }));
+    const coordinator = new WorkspacePluginCoordinator({ fetchManifest, onError: error => { throw error; } });
+    installWorkspacePluginCoordinator(coordinator);
+    try {
+        const active = plugins.map<portableRuntime.PortableActivation>((plugin, index) => ({
+            pluginId: plugin.id,
+            version: plugin.version,
+            packageDigest: plugin.artifact.packageDigest,
+            workspaceId: plugin.workspaceId,
+            generation: index + 1,
+            descriptorKey: plugin.descriptorKey,
+            status: 'active',
+            blockCode: null,
+            blockMessage: null,
+            view: { title: null, nodes: [] },
+            contributions: [],
+            capabilities: [],
+            approvedGrants: plugin.effectiveGrants,
+            contributionReadiness: { pane: 'ready', sidebar: 'ready', tools: 'not-required' },
+            degradedContributions: [],
+            logs: [],
+            crashed: false,
+            startedAt: Date.now(),
+        }));
+        const list = vi.spyOn(portableRuntime, 'listPortableActivations');
+        vi.spyOn(portableRuntime, 'getPortableActivation').mockImplementation(id => active.find(item => item.pluginId === id) ?? null);
+        const stop = vi.spyOn(portableRuntime, 'deactivatePortableClient');
+        await ((await import('../portable-clients.client')).default as unknown as () => Promise<void>)();
+        await coordinator.refresh(context);
+        stop.mockClear();
+        list.mockReturnValue(active);
+        const draft = () => portableRuntime.getPortableClientDraft(open.id, open.workspaceId, 'pane');
+        const before = draft();
+        before.values.body = 'Still typing';
+        const offline = { ...context, offline: true };
+        await Promise.all([coordinator.refresh(offline), coordinator.refresh(offline)]);
+        expect(fetchManifest).toHaveBeenCalledTimes(1);
+        expect(stop).toHaveBeenCalledExactlyOnceWith(remote.id);
+        expect(portableRuntime.getPortableClientSource(open.id)).not.toBeNull();
+        expect(portableRuntime.getPortableClientPause(open.id)).toBeNull();
+        expect(draft()).toBe(before);
+        draft().values.body = 'Written offline';
+
+        expired = true;
+        await coordinator.refresh(context);
+        expect(portableRuntime.getPortableClientPause(open.id)).toBe('plan-required');
+        expect(draft().values.body).toBe('Written offline');
+        await coordinator.refresh({ ...offline, sessionKey: 'another-user' });
+        expect(stop).toHaveBeenCalledWith(open.id);
+        expect(portableRuntime.getPortableClientSource(open.id)).toBeNull();
+        expect(draft().values.body).toBeUndefined();
     } finally {
         await coordinator.dispose();
         installWorkspacePluginCoordinator(null);

@@ -87,6 +87,11 @@ async function checkSetup(event: H3Event, workspaceId: string, pluginId: string,
 
 /** Any plugin with an offer or a library entry, as this person sees it in this workspace. */
 export async function shopPlugin(event: H3Event, visitor: ShopVisitor, pluginId: string, visibility?: 'listing' | 'details' | 'library'): Promise<ShopPlugin> {
+    return (await shopPluginView(event, visitor, pluginId, visibility)).plugin;
+}
+
+/** Keep the media decision tied to the same approved release as the member view. */
+export async function shopPluginView(event: H3Event, visitor: ShopVisitor, pluginId: string, visibility?: 'listing' | 'details' | 'library') {
     const { userId, workspaceId, canManage } = visitor;
     const now = Date.now();
     const [offerState, library, releaseState, enabled, access, taxonomy] = await Promise.all([
@@ -143,7 +148,7 @@ export async function shopPlugin(event: H3Event, visitor: ShopVisitor, pluginId:
     }
 
     const display = release?.approved.display;
-    return {
+    const plugin: ShopPlugin = {
         kind: 'plugin',
         pluginId,
         name: display?.name ?? pluginId,
@@ -170,6 +175,7 @@ export async function shopPlugin(event: H3Event, visitor: ShopVisitor, pluginId:
         planEndsAt: access.planEndsAt,
         action: await action(),
     };
+    return { plugin, publicMedia: !!release && release.approved.distribution !== 'site-pro' };
 }
 
 export type ShopCatalogItem = ShopListing | Pick<ShopPlugin,

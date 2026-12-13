@@ -195,6 +195,26 @@ describe('marketplace mutations reconcile the plugin runtime', () => {
         expect(rollbackRequest?.[1].body).not.toHaveProperty('expectedWorkspaceId');
     });
 
+    it('forwards the reviewed site access and rejects a start response without its proof', async () => {
+        const access = { kind: 'site-pro' as const, releaseId: 'rel_1', siteId: 'site_1', linkRevision: 'revision',
+            acquisitionId: 'pa_1', envelopeDigest: 'digest', reviewProof: 'proof' };
+        const expectedRelease = { releaseId: access.releaseId, packageTreeSha256: `sha256-${'ab'.repeat(32)}` as const };
+        const input = { pluginId: 'sample.plugin', version: '1.0.0', installOnly: true as const, access, expectedRelease };
+        fetchMock.mockResolvedValue({ operation: statusView({ installOnly: true, release: expectedRelease }) });
+        const install = useMarketplaceInstall();
+        expect(await install.start(input)).toBeNull();
+        expect(fetchMock).toHaveBeenCalledWith('/api/admin/plugins/acquisitions', expect.objectContaining({ body: input }));
+        expect(fetchMock).toHaveBeenCalledOnce();
+    });
+
+    it('checks the fresh operation before issuing a retry for a reviewed version', async () => {
+        fetchMock.mockResolvedValue({ operation: statusView({ status: 'paused', retryable: true }) });
+        const install = useMarketplaceInstall();
+        expect(await install.adopt('sample.plugin', 'op-1', view => view.access?.reviewProof === 'proof')).toBeNull();
+        expect(fetchMock).toHaveBeenCalledOnce();
+        expect(install.error.value).toContain('Review');
+    });
+
     it('signals when an install operation completes', async () => {
         const operation = statusView();
         fetchMock.mockImplementation((url: string) => {

@@ -60,10 +60,12 @@ export async function resolveSignedRelease(pluginId: string, version: string) {
 
 export const signedRelease = async (pluginId: string, version: string) => (await resolveSignedRelease(pluginId, version)).resolved.document;
 
-export async function verifiedReleaseForSite(pluginId: string, version: string): Promise<ApprovedSiteRelease> {
-    const document = await signedRelease(pluginId, version);
-    const detail = await readCatalogEntry(pluginId);
+export async function verifiedReleaseForSite(pluginId: string, version: string,
+    reviewed?: Awaited<ReturnType<typeof signedRelease>>): Promise<ApprovedSiteRelease> {
+    const document = reviewed ?? await signedRelease(pluginId, version);
+    const detail = reviewed ? { name: pluginId, publisher: { displayName: 'OR3' } } : await readCatalogEntry(pluginId);
     return {
+        ...(reviewed ? { distribution: 'site-pro' as const } : {}),
         releaseId: document.releaseId,
         version: document.version,
         packageTreeSha256: document.packageTreeSha256,
@@ -118,7 +120,7 @@ export async function isSiteReleaseStillApproved(
     release: Pick<ApprovedSiteRelease, 'version' | 'packageTreeSha256'> & Partial<Pick<ApprovedSiteRelease, 'releaseId' | 'authoritySha256'>>,
     store = new SitePluginPolicyStore()
 ): Promise<boolean> {
-    const policy = await store.read(pluginId);
+    const policy = await store.read(pluginId, true);
     return Boolean(policy?.catalogVisible &&
         policy.approvedRelease.version === release.version &&
         policy.approvedRelease.packageTreeSha256 === release.packageTreeSha256 &&

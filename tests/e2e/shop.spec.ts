@@ -30,6 +30,10 @@ let origin = '';
 let adminPage: Page;
 let owner: Person;
 let billing: Database.Database;
+let site: Database.Database | undefined;
+const buyerIdentityPath = join(root, 'shop-buyer.sha256');
+const buyerIdentity = ({ id, workspaceId }: Person) =>
+    createHash('sha256').update(JSON.stringify([id, workspaceId])).digest('hex');
 const people: Person[] = [];
 const userHeaders = () => ({ origin, 'x-or3-cloud-intent': 'mutation' });
 const adminHeaders = () => ({ origin, 'x-or3-admin-intent': 'admin' });
@@ -184,6 +188,7 @@ test.beforeAll(async ({ browser }, info) => {
     await admin('/api/admin/auth/login', { username: 'workspace-e2e-admin', password: 'DisposableAdminE2e!123' });
 });
 test.afterAll(async () => {
+    site?.close();
     billing?.close();
     for (const person of people) await person.context.close();
 });
@@ -367,7 +372,9 @@ test('keeps everyone who could use a free plugin when it moves into the plan', a
     expect((await adminOffer(REPORT)).offer).toBeNull();
 
     // K6: an unreadable member list changes nothing.
-    const site = new Database(process.env.OR3_SQLITE_DB_PATH!);
+    // Keep the fixture connection through the last write. Closing it here can
+    // unlink the WAL if the dev server lost its file locks, losing later writes on restart.
+    site = new Database(process.env.OR3_SQLITE_DB_PATH!, { fileMustExist: true });
     const review = await reviewed(REPORT);
     try {
         site.exec('ALTER TABLE workspace_members RENAME TO workspace_members_hidden');
@@ -377,7 +384,6 @@ test('keeps everyone who could use a free plugin when it moves into the plan', a
         expect(refused.ok()).toBe(false);
     } finally {
         site.exec('ALTER TABLE workspace_members_hidden RENAME TO workspace_members');
-        site.close();
     }
     expect((await adminOffer(REPORT)).offer).toBeNull();
 
@@ -446,6 +452,7 @@ const turnOn = async (person: Person, id: string) =>
 test('saves a claim once and only to the right person and workspace', async ({ browser }) => {
     // No plan and no trial: free plugins are still for everyone.
     const buyer = await register(browser, 'buyer');
+    await writeFile(buyerIdentityPath, buyerIdentity(buyer));
     await startPlanRecord(buyer);
     setPlan(buyer.id, 'expired');
     const before = await plugin(buyer, COLORS);
@@ -532,7 +539,9 @@ test('saves a claim once and only to the right person and workspace', async ({ b
 
 test('contains damaged records and pauses for changed license text', { tag: '@shop-catalog' }, async ({ browser }) => {
     const buyer = await existingPerson('buyer');
+    expect(buyerIdentity(buyer), 'Buyer and active workspace must survive restart').toBe(await readFile(buyerIdentityPath, 'utf8'));
     const after = await existingPerson('after');
+    expect(after.workspaceId).toBe(owner.workspaceId);
     // A2: one damaged offer refuses only its own plugin.
     const offerPath = shopFile('offers', `${CALENDAR}.json`);
     const offer = await readFile(offerPath, 'utf8');
@@ -878,7 +887,7 @@ test('Shop supports keyboard browsing and shows outside costs on the card and de
         const observer = new MutationObserver(() => {
             if (!document.querySelector('#dashboard-sidebar')?.getClientRects().length) return;
             observer.disconnect();
-            void (window as Window & { recordShopDashboardFlash(): Promise<void> }).recordShopDashboardFlash();
+            void (window as typeof window & { recordShopDashboardFlash(): Promise<void> }).recordShopDashboardFlash();
         });
         observer.observe(document, { childList: true, subtree: true });
     });
