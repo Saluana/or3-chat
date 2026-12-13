@@ -1,3 +1,4 @@
+import { createNormalizedStreamState } from '~~/shared/chat/normalized-stream-reducer';
 import { readToolResultStorage } from '~~/shared/chat/tool-result-artifact';
 import { useRuntimeConfig } from '#imports';
 import { registerAuthWorkspaceStore } from '../../../auth/store/registry';
@@ -9,6 +10,7 @@ import {
     consumeBackgroundStream,
     consumeBackgroundStreamWithTools,
     executeBackgroundJob,
+    startBackgroundStream,
 } from '../stream-handler';
 import { clearAllJobs, memoryJobProvider } from '../providers/memory';
 import { reconcileBackgroundJobHistory } from '../history';
@@ -344,6 +346,99 @@ describe('consumeBackgroundStreamWithTools', () => {
         expect(persisted).toBe('x'.repeat(500));
     });
 
+    it('continues from the saved chunk count and removes the echoed continuation prefix', async () => {
+        const { provider, updateJob, completeJob } = createProvider();
+        const body = { model: 'test-model', messages: [], tools: [toolDef] };
+        const initialJob = (await provider.getJob('job-1', 'user-1'))!;
+        vi.stubGlobal('fetch', vi.fn().mockResolvedValue(makeTextResponse('>>hello world')));
+        await toolStream({ body, provider, initialJob: { ...initialJob, chunksReceived: 12, content: 'hello' },
+            context: streamContext({ body, execution: {
+                version: 1, body, workspaceId: 'ws-1', referer: 'http://localhost', apiKeyCiphertext: 'fixture',
+                contentBase: 'hello', continuation: { prefix: '>>' },
+            } }),
+        });
+        expect(updateJob).toHaveBeenCalledWith('job-1', expect.objectContaining({ chunksReceived: 13, contentChunk: ' world' }));
+        expect(completeJob).toHaveBeenCalledWith('job-1', 'hello world');
+    });
+
+    it('does not reopen a completed checkpoint for another model request', async () => {
+        const { provider, completeJob } = createProvider();
+        const body = { model: 'test-model', messages: [], tools: [toolDef] };
+        const fetch = vi.fn();
+        vi.stubGlobal('fetch', fetch);
+        await toolStream({ body, provider, context: streamContext({ body, execution: {
+            version: 1, body, workspaceId: 'ws-1', referer: 'http://localhost', apiKeyCiphertext: 'fixture',
+            contentBase: 'done', normalizedToolState: { ...createNormalizedStreamState(), iteration: 2, terminal: 'complete' },
+        } }) });
+        expect(fetch).not.toHaveBeenCalled();
+        expect(completeJob).toHaveBeenCalledWith('job-1', 'done');
+    });
+
+    it('checks cancellation at boundaries instead of every token', async () => {
+        const { provider, updateJob } = createProvider();
+        const checkJobAborted = vi.fn(async () => false);
+        vi.stubGlobal('fetch', vi.fn().mockResolvedValue(makeManyTextResponse(500)));
+        await toolStream({ body: { model: 'test-model', messages: [], tools: [toolDef] },
+            provider: { ...provider, checkJobAborted, progressWritesCheckAbort: true } });
+        expect(checkJobAborted).toHaveBeenCalledTimes(2);
+        for (const [, update] of updateJob.mock.calls) expect(update).not.toHaveProperty('tool_calls');
+    });
+
+    it('retries the unsaved suffix after a transient checkpoint failure', async () => {
+        const { provider, updateJob, failJob } = createProvider();
+        updateJob.mockRejectedValueOnce(new Error('transient write failure'));
+        vi.stubGlobal('fetch', vi.fn().mockResolvedValue(makeTextResponse('partial')));
+        await expect(toolStream({ body: { model: 'test-model', messages: [], tools: [toolDef] }, provider }))
+            .rejects.toThrow('transient write failure');
+        expect(updateJob.mock.calls.map(([, update]) => update.contentChunk)).toEqual(['partial', 'partial']);
+        expect(failJob).toHaveBeenCalledOnce();
+    });
+
+    it.each(['plain', 'tools'])('streams %s deltas while the first checkpoint is blocked', async kind => {
+        const { provider, updateJob, completeJob } = createProvider();
+        let release!: () => void;
+        updateJob.mockImplementationOnce(() => new Promise<void>(resolve => { release = resolve; }));
+        let controller!: ReadableStreamDefaultController<Uint8Array>;
+        const stream = new ReadableStream<Uint8Array>({ start(value) { controller = value; } });
+        vi.stubGlobal('fetch', vi.fn(async () => new Response(stream)));
+        const running = kind === 'tools'
+            ? toolStream({ body: { model: 'test-model', messages: [], tools: [toolDef] }, provider })
+            : consumeBackgroundStream({ jobId: 'job-1', stream, provider, context: streamContext() });
+        const push = (content: string) => controller.enqueue(new TextEncoder().encode(
+            'data: ' + JSON.stringify({ choices: [{ delta: { content } }] }) + '\n\n'));
+        try {
+            push('a');
+            await vi.waitFor(() => expect(updateJob).toHaveBeenCalledOnce());
+            expect(getJobLiveState('job-1')?.content).toBe('a');
+            push('b');
+            push('c');
+            await vi.waitFor(() => expect(getJobLiveState('job-1')?.content).toBe('abc'), { timeout: 350 });
+            expect(updateJob).toHaveBeenCalledOnce();
+            expect(completeJob).not.toHaveBeenCalled();
+        } finally {
+            controller.enqueue(new TextEncoder().encode('data: [DONE]\n\n'));
+            controller.close();
+            release?.();
+            await running;
+        }
+        expect(completeJob).toHaveBeenCalledWith('job-1', 'abc');
+    });
+
+    it('continues with an omission notice when a tool returns over 256 KiB', async () => {
+        const registry = await import('../../chat/tool-registry');
+        const execute = vi.spyOn(registry, 'executeServerTool').mockResolvedValueOnce({
+            result: 'x'.repeat(256 * 1024 + 1), timedOut: false, runtime: 'server', toolName: 'server_echo',
+        });
+        const { provider, completeJob } = createProvider();
+        const fetch = vi.fn().mockResolvedValueOnce(makeToolCallResponse()).mockResolvedValueOnce(makeTextResponse('done'));
+        vi.stubGlobal('fetch', fetch);
+        try {
+            await toolStream({ body: { model: 'test-model', messages: [], tools: [toolDef] }, provider });
+            expect(fetch.mock.calls[1]?.[1].body).toContain('tool result omitted');
+            expect(completeJob).toHaveBeenCalledWith('job-1', 'done');
+        } finally { execute.mockRestore(); }
+    });
+
     it('keeps web search enabled while executing registered tools across iterations', async () => {
         const { provider, updateJob, completeJob } = createProvider();
         const fetchMock = vi
@@ -667,7 +762,7 @@ describe('consumeBackgroundStreamWithTools', () => {
 
         expect(completeJob).not.toHaveBeenCalled();
         expect(failJob).not.toHaveBeenCalled();
-        expect(events).not.toContainEqual(expect.objectContaining({ type: 'delta' }));
+        expect(events).toEqual([expect.objectContaining({ type: 'delta' })]);
         expect(events).not.toContainEqual(
             expect.objectContaining({ type: 'status', status: 'error' })
         );
@@ -696,7 +791,7 @@ describe('consumeBackgroundStreamWithTools', () => {
 
         expect(completeJob).not.toHaveBeenCalled();
         expect(failJob).not.toHaveBeenCalled();
-        expect(events).not.toContainEqual(expect.objectContaining({ type: 'delta' }));
+        expect(events).toEqual([expect.objectContaining({ type: 'delta' })]);
         expect(events).not.toContainEqual(
             expect.objectContaining({ type: 'status', status: 'error' })
         );
@@ -956,6 +1051,33 @@ describe('background usage through terminal history', () => {
         unregisterServerTool('server_echo');
         resetJobViewersForTests();
         vi.unstubAllGlobals();
+    });
+
+    it('fences project refusal and finalizes the admitted first turn before rejecting', async () => {
+        const policy = await import('../../chat/project-policy');
+        const save = vi.spyOn(memoryJobProvider, 'saveTerminalSnapshot');
+        vi.stubGlobal('useRuntimeConfig', () => ({ backgroundJobs: { encryptionKey: 'fixture' },
+            public: { sync: { provider: 'usage-boundary' } } }));
+        const refusal = new Error('Project execution refused');
+        vi.spyOn(policy, 'assertServerProjectExecutionSupported').mockImplementationOnce(async () => {
+            const now = Date.now();
+            expect(await memoryJobProvider.claimNextJob!('competitor', now, now + 30000)).toBeNull();
+            throw refusal;
+        });
+        const threadId = 'thread', messageId = 'assistant';
+        const history = {
+            version: 1, kind: 'new-turn', admissionId: messageId, generationId: 'generation',
+            workspaceId: 'workspace', threadId, messageId,
+            thread: { id: threadId, clock: 1, status: 'ready', pinned: false, deleted: false, created_at: 1, updated_at: 1 },
+            userMessage: { id: 'user', clock: 1, thread_id: threadId, role: 'user', index: 0, order_key: 'fixture-0', deleted: false, created_at: 1, updated_at: 1 },
+            assistantMessage: { id: messageId, clock: 1, thread_id: threadId, role: 'assistant', index: 1, order_key: 'fixture-1', deleted: false, created_at: 1, updated_at: 1, data: { content: '' } },
+        };
+        await expect(startBackgroundStream(streamContext({ userId: 'owner', workspaceId: 'workspace', threadId, messageId,
+            body: { model: 'test-model', messages: [{ role: 'user', content: 'hello' }], _history: history },
+        }))).rejects.toBe(refusal);
+        expect(save).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ status: 'error' }), expect.any(String));
+        expect(finalize).toHaveBeenCalledOnce();
+        expect(await memoryJobProvider.getJob(save.mock.calls[0]![0], 'owner')).toMatchObject({ historyPhase: 'committed', status: 'error' });
     });
 
     async function admitted(withTools = true, contextEnvelope?: ContextRequestEnvelope, routedSchema?: typeof toolDef) {

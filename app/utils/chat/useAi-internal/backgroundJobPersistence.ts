@@ -311,7 +311,8 @@ export async function persistBackgroundJobUpdate(
     content: string,
     replaceContent = false,
     reasoning?: string,
-    replaceReasoning = false
+    replaceReasoning = false,
+    { previousAttempt }: { previousAttempt?: number } = { previousAttempt: tracker.lastAttempt }
 ): Promise<{
     persisted: boolean;
     /** The target row no longer exists (deleted/superseded). */
@@ -334,12 +335,12 @@ export async function persistBackgroundJobUpdate(
     const usageFingerprint = usage ? JSON.stringify(usage) : undefined;
     const usageChanged = usageFingerprint !== undefined &&
         usageFingerprint !== tracker.lastPersistedUsageFingerprint;
-    const resetUsage = isBackgroundUsageReset(status, tracker.lastAttempt) ||
+    const resetUsage = isBackgroundUsageReset(status, previousAttempt) ||
         tracker.usageResetPending === true;
     const statusChanged = status.status !== tracker.status;
     const attemptChanged =
         typeof status.attempt === 'number' &&
-        status.attempt !== tracker.lastAttempt;
+        status.attempt !== previousAttempt;
     const contentChanged =
         replaceContent || content.length > tracker.lastPersistedLength;
     const reasoningChanged =
@@ -358,12 +359,12 @@ export async function persistBackgroundJobUpdate(
     const shouldPersistContent =
         contentChanged &&
         (replaceContent ||
-            now - tracker.lastPersistAt > BACKGROUND_JOB_PERSIST_INTERVAL_MS ||
+            now - tracker.lastPersistAt >= BACKGROUND_JOB_PERSIST_INTERVAL_MS ||
             status.status !== 'streaming');
     const shouldPersistReasoning =
         reasoningChanged &&
         (replaceReasoning ||
-            now - tracker.lastPersistAt > BACKGROUND_JOB_PERSIST_INTERVAL_MS ||
+            now - tracker.lastPersistAt >= BACKGROUND_JOB_PERSIST_INTERVAL_MS ||
             status.status !== 'streaming');
 
     if (
@@ -376,7 +377,9 @@ export async function persistBackgroundJobUpdate(
         !usageChanged &&
         !resetUsage
     ) {
-        if (tracker.canonicalHistory) {
+        if (tracker.canonicalHistory && (tracker.lastProjectionCheckAt === undefined ||
+            now - tracker.lastProjectionCheckAt >= BACKGROUND_JOB_PERSIST_INTERVAL_MS)) {
+            tracker.lastProjectionCheckAt = now;
             const db = tracker.originDb ?? getDb();
             if (!await ownsInstalledHistory(db)) return rejectedProjection('superseded');
             const existing = await db.messages.get(tracker.messageId) as StoredMessage | undefined;
@@ -516,6 +519,7 @@ export async function persistBackgroundJobUpdate(
 
     tracker.status = status.status;
     tracker.lastPersistAt = now;
+    tracker.lastProjectionCheckAt = now;
     tracker.lastPersistedLength = content.length;
     if (reasoning !== undefined) {
         tracker.lastPersistedReasoningLength = reasoning.length;

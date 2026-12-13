@@ -11,7 +11,7 @@ import {
 } from '../../server/utils/background-jobs/registry';
 
 // Create a mock that will be shared and assigned to global scope
-const mockUseRuntimeConfig = vi.fn();
+const mockUseRuntimeConfig = vi.hoisted(() => vi.fn());
 
 // Make it globally available for auto-imports
 (globalThis as { useRuntimeConfig?: typeof mockUseRuntimeConfig }).useRuntimeConfig = mockUseRuntimeConfig;

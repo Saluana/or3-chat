@@ -446,6 +446,31 @@ describe('POST /api/openrouter/stream credential authorization', () => {
         expect(fetch).not.toHaveBeenCalled();
     });
 
+    it.each([400, 401, 403, 503])('does not charge rejected background requests (%i)', async status => {
+        const { validateBackgroundParams } = await import('../../../utils/background-jobs/stream-handler');
+        const { getRateLimitProvider } = await import('../../../utils/rate-limit/store');
+        const attachments = await import('../../../utils/chat/cloud-attachments');
+        const resolve = vi.spyOn(attachments, 'resolveCloudAttachments');
+        vi.mocked(checkAndRecordLlmRequest).mockClear();
+        vi.mocked(getRateLimitProvider).mockClear();
+        runtimeConfig.limits = { enabled: true, requestsPerMinute: 5, maxMessagesPerDay: 10 };
+        readBodyMock.mockResolvedValue({ model: 'test/model', _background: true });
+        if (status === 400) vi.mocked(validateBackgroundParams).mockReturnValueOnce({ valid: false, error: 'Invalid IDs' });
+        if (status === 401) resolveSessionContextMock.mockResolvedValue({ authenticated: false });
+        if (status === 403) requireCanMock.mockImplementation(() => { throw forbidden(403); });
+        if (status === 503) backgroundStreamingAvailableMock.mockReturnValue(false);
+        try {
+            if (status === 401 || status === 403) await expect(handler(makeEvent())).rejects.toMatchObject({ statusCode: status });
+            else {
+                await handler(makeEvent());
+                expect(setResponseStatusMock).toHaveBeenCalledWith(expect.anything(), status);
+            }
+            expect(checkAndRecordLlmRequest).not.toHaveBeenCalled();
+            expect(getRateLimitProvider).not.toHaveBeenCalled();
+            expect(resolve).not.toHaveBeenCalled();
+        } finally { resolve.mockRestore(); }
+    });
+
     it('requires workspace.write before starting background work', async () => {
         readBodyMock.mockResolvedValue({
             model: 'test/model',

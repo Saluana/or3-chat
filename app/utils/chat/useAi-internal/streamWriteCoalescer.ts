@@ -180,13 +180,17 @@ export function createStreamWriteCoalescer(options?: {
             }
             if (dirtyEvents > 0) await startWrite(write, false);
         },
-        async dispose() {
+        async dispose({ clearRecovery = false } = {}) {
             disposed = true;
             clearTimer();
             updateUnloadGuard();
             // Drain a prepared progress write before the caller finalizes the
             // row, so an older snapshot cannot land after its terminal state.
             await inFlight?.completed.catch(() => {});
+            if (clearRecovery && snapshotPending) {
+                storage?.clear();
+                snapshotPending = false;
+            }
         },
     };
     return coalescer;

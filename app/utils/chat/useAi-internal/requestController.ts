@@ -1,5 +1,5 @@
 import { activeChatRuns } from '~/state/chatActivity';
-import { shallowRef, type ShallowRef, type Ref } from 'vue';
+import { shallowRef, triggerRef, type ShallowRef, type Ref } from 'vue';
 import type { Or3DB } from '~/db/client';
 import type { Message } from '~/db';
 import { getWriteTxTableNames } from '~/db/util';
@@ -290,6 +290,8 @@ export function projectTerminalMessages(
         !view.messages.value.some((message) => message.id === id)
     )
         view.messages.value.push(target);
+    if (view.tailAssistant.value?.id === id)
+        triggerRef(view.tailAssistant);
     view.messages.value = [...view.messages.value];
 }
 

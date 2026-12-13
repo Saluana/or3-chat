@@ -2,6 +2,7 @@ import { projectBackgroundWorkflowState } from '~~/shared/chat/background-workfl
 import { readRequestUsage } from '~~/shared/chat/compaction';
 import { DELEGATE_CHAT_TOOL } from '~~/shared/chat/delegation';
 import { DelegationLiveActivitySchema, DelegationWaitSchema } from '~~/shared/chat/delegation-checkpoint';
+import { MAX_TOOL_UI_RESULT_BYTES, projectToolResultBounded, utf8Bytes } from '~~/shared/chat/tool-limits';
 import { toolCallFingerprint } from '~~/shared/chat/tool-ledger';
 import { delegationAdmissionFingerprint } from '~~/shared/chat/delegation-identities';
 import { normalizeError } from '~~/shared/errors';
@@ -10,6 +11,26 @@ import { getChatJobExecution, type BackgroundJob, type BackgroundJobProvider } f
 import { readViewerSnapshot, type getJobLiveState } from './viewers';
 
 type LiveState = NonNullable<ReturnType<typeof getJobLiveState>>;
+
+/** Keep canonical transcripts and large durable results off viewer transports. */
+export function projectViewerToolCalls(calls: BackgroundJob['tool_calls']): BackgroundJob['tool_calls'] {
+    if (!calls) return undefined;
+    let projected = calls;
+    for (const [index, call] of calls.entries()) {
+        const result = call.result;
+        // Each UTF-16 code unit needs at most three UTF-8 bytes.
+        const bytes = result !== undefined && result.length > MAX_TOOL_UI_RESULT_BYTES / 3
+            ? utf8Bytes(result) : 0;
+        if (!('transcript' in call) && bytes <= MAX_TOOL_UI_RESULT_BYTES) continue;
+        if (projected === calls) projected = calls.slice();
+        const { transcript: _transcript, ...visible } = call;
+        if (result !== undefined && bytes > MAX_TOOL_UI_RESULT_BYTES) {
+            visible.result = projectToolResultBounded(result).ui;
+        }
+        projected[index] = visible;
+    }
+    return projected;
+}
 
 /** Select the viewer-visible state without reading or mutating either source. */
 export function projectJobView(job: BackgroundJob, rawLive?: LiveState | null) {
@@ -55,7 +76,7 @@ export function projectJobView(job: BackgroundJob, rawLive?: LiveState | null) {
         error: advanced || typeof live?.error === 'string' ? live?.error : job.error,
         chunksReceived: live && (advanced || live.chunksReceived > job.chunksReceived)
             ? live.chunksReceived : job.chunksReceived,
-        tool_calls: toolCalls,
+        tool_calls: projectViewerToolCalls(toolCalls),
         workflow_state: projectBackgroundWorkflowState(status, workflow),
         usage, content, reasoning_text: reasoning,
     };

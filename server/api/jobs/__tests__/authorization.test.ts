@@ -48,11 +48,13 @@ const identity = vi.hoisted(() => ({ session: {
 vi.mock('../../../auth/session', () => ({ resolveSessionContext: async () => identity.session }));
 vi.mock('#imports', () => ({ useRuntimeConfig: () => (globalThis as unknown as { useRuntimeConfig: () => unknown }).useRuntimeConfig() }));
 vi.mock('../../../utils/background-jobs/lifecycle', () => ({ claimAndRunBackgroundJob: vi.fn(async () => true), signalBackgroundStop: vi.fn() }));
+const workspaceLookup = vi.hoisted(() => vi.fn());
 const membership = vi.hoisted(() => ({ role: null as 'owner' | 'editor' | 'viewer' | null,
     active: false, onLookup: null as (() => Promise<void>) | null, captureNextLookup: false }));
 vi.mock('../../../auth/store/registry', () => ({
     getAuthWorkspaceStore: () => ({
-        listUserWorkspaces: async () => {
+        listUserWorkspaces: async (userId: string, workspaceId?: string) => {
+            workspaceLookup(userId, workspaceId);
             const captured = membership.captureNextLookup ? [
                 ...(membership.role ? [{ id: 'revoked-workspace', name: 'Original', role: membership.role }] : []),
                 ...(membership.active ? [{ id: 'remaining-workspace', name: 'Current', role: 'editor' }] : []),
@@ -131,6 +133,49 @@ describe('background job workspace authorization at the HTTP boundary', () => {
             server.closeAllConnections(); await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
         }
     }
+
+    it('narrows the membership read to the job workspace', async () => {
+        membership.role = 'viewer';
+        const jobId = await createRevokedWorkspaceJob();
+        const handler = (await import('../[id]/status.get')).default;
+        const send = h3.toWebHandler(h3.createApp().use(h3.createRouter().get('/api/jobs/:id/status', handler)));
+        workspaceLookup.mockClear();
+        expect((await send(new Request(`http://chat.test/api/jobs/${jobId}/status`))).status).toBe(200);
+        expect(workspaceLookup).toHaveBeenCalledExactlyOnceWith('former-member', 'revoked-workspace');
+    });
+
+    it('distinguishes another browser device from ordinary claim contention', async () => {
+        const { jobId } = await createBoundToolJob();
+        expect(await postTool(jobId, 'claim', { callId: 'call', deviceId: 'another' })).toMatchObject({
+            status: 409, body: { data: { code: 'device_mismatch' } },
+        });
+    });
+
+    it('bounds viewer tool results and omits internal transcripts without changing durable storage', async () => {
+        membership.role = 'viewer';
+        const jobId = await createRevokedWorkspaceJob();
+        const result = '界'.repeat(15_000);
+        const calls = [
+            { name: 'large', status: 'complete', result, transcript: { result: 'private transcript' } },
+            { name: 'legacy', status: 'complete', result: 'x'.repeat(300_000) },
+            { name: 'artifact', status: 'complete', result: 'or3-tool-result:v1/example' },
+        ] as CreateJobParams['tool_calls'];
+        await memoryJobProvider.updateJob(jobId, { tool_calls: calls });
+        await memoryJobProvider.completeJob(jobId, 'done');
+        const status = (await import('../[id]/status.get')).default;
+        const stream = (await import('../[id]/stream.get')).default;
+        const send = h3.toWebHandler(h3.createApp().use(h3.createRouter()
+            .get('/api/jobs/:id/status', status).get('/api/jobs/:id/stream', stream)));
+        const url = `http://chat.test/api/jobs/${jobId}`;
+        const view = await (await send(new Request(url + '/status'))).json();
+        const frame = await (await send(new Request(url + '/stream'))).text();
+        expect(JSON.parse(frame.slice(6)).status.tool_calls).toEqual(view.tool_calls);
+        expect(view.tool_calls[0]).not.toHaveProperty('transcript');
+        expect(view.tool_calls[0].result).toContain('omitted');
+        expect(view.tool_calls[1].result).toContain('omitted');
+        expect(view.tool_calls[2].result).toBe('or3-tool-result:v1/example');
+        expect((await memoryJobProvider.getJob(jobId, 'former-member'))?.tool_calls).toEqual(calls);
+    });
 
     it('accepts JSON-escaped browser output and retains complete bytes before acknowledging its claim', async () => {
         const { jobId, execution, claimToken } = await createBoundToolJob({ syncProviderId: 'artifact-http',

@@ -306,7 +306,8 @@ export async function runClaimedBackgroundJob(
 /** Claim and start a newly admitted job. Duplicate starts simply lose the claim. */
 export async function claimAndRunBackgroundJob(
     jobId: string,
-    dependencies: BackgroundJobLifecycleDependencies
+    dependencies: BackgroundJobLifecycleDependencies,
+    beforeLaunch?: (job: BackgroundJob, leaseOwner: string) => Promise<void>
 ): Promise<boolean> {
     if (!getShutdownRuntime().controller.canStartWork() || !supportsDurableBackgroundJobs(dependencies.provider)) return false;
     const workerId = `${dependencies.workerId ?? 'worker'}:${randomUUID()}`;
@@ -319,6 +320,7 @@ export async function claimAndRunBackgroundJob(
         now() + leaseMs
     ));
     if (!job) return false;
+    if (beforeLaunch) await getShutdownRuntime().controller.track(beforeLaunch(job, workerId));
     launchClaimedJob(job, { ...dependencies, workerId });
     return true;
 }

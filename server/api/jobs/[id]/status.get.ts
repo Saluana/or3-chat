@@ -4,12 +4,11 @@
  * Purpose:
  * Polls the current state and content of a background job.
  */
-import { readViewerSnapshot } from '../../../utils/background-jobs/viewers';
+import { getJobLiveState, readViewerSnapshot } from '../../../utils/background-jobs/viewers';
 import { requireJobWorkspaceAccess } from '../../../utils/background-jobs/access';
 import { getJobProvider } from '../../../utils/background-jobs/store';
 import { resolveSessionContext } from '../../../auth/session';
 import { isSsrAuthEnabled } from '../../../utils/auth/is-ssr-auth-enabled';
-import { getJobLiveState } from '../../../utils/background-jobs/viewers';
 import { shouldResetBackgroundContent } from '../../../utils/background-jobs/recovery';
 import { projectJobViewWithChildStatus } from '../../../utils/background-jobs/job-view';
 
@@ -80,8 +79,10 @@ export default defineEventHandler(async (event) => {
     const attemptParam =
         typeof query.attempt === 'string' ? Number(query.attempt) : null;
     const view = await projectJobViewWithChildStatus(provider, job, userId, getJobLiveState(jobId));
-    if (view.tool_calls?.some(call => call.delegation?.version === 3))
+    // Child history lookups can outlive the original membership check.
+    if (view.tool_calls?.some(call => call.delegation?.version === 3)) {
         await requireJobWorkspaceAccess(event, session, job.execution?.workspaceId, 'workspace.read');
+    }
     const { attempt: currentAttempt, content: effectiveContent,
         reasoning_text: effectiveReasoning } = view;
     const attemptChanged = shouldResetBackgroundContent(

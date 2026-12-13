@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { effectScope, nextTick, ref } from 'vue';
+import { effectScope, nextTick, ref, watch } from 'vue';
 import type { SendMessageParams } from '~/utils/chat/types';
 
 // Request/generation IDs remain distinct across requests and module resets.
@@ -1327,6 +1327,92 @@ describe('useChat background detach race', () => {
             requestId: firstRequestId,
         });
         expect(chat.requestState.value).toMatchObject({ status: 'terminal' });
+    });
+
+    it.each(['terminalStatus', 'transportInterrupted', 'idle'])('primes only resumable jobs (%s) and clears job info on navigation', async flag => {
+        holdBackgroundCompletion = true;
+        vi.resetModules();
+        const attachment = await import('~/utils/chat/useAi-internal/backgroundAttachment');
+        const factory = vi.spyOn(attachment, 'createBackgroundAttachmentCoordinator');
+        const { primeBackgroundJobUpdate } = await import('~/utils/chat/useAi-internal/backgroundJobs');
+        const { useChat } = await import('~/composables/chat/useAi');
+        const scope = effectScope();
+        const chat = scope.run(() => useChat())!;
+        try {
+            const createTracker = ensureBackgroundJobTrackerMock.getMockImplementation()!;
+            if (flag !== 'idle') {
+                ensureBackgroundJobTrackerMock.mockImplementation(params => Object.assign(createTracker(params), {
+                    active: false, [flag]: flag === 'terminalStatus' ? { status: 'complete' } : true,
+                }));
+            }
+            messagesByThreadMock.mockImplementation(async thread => thread === 'thread-1' ? [{
+                id: 'assistant', role: 'assistant', pending: true, data: { background_job_id: 'job-idle', content: 'seed' },
+            }] : []);
+            await chat.switchThread('thread-1', {
+                seedMessages: [{ id: 'assistant', role: 'assistant', content: '', pending: true }],
+                historyAlreadyLoaded: true,
+            });
+            const { backgroundJobInfo } = factory.mock.calls[0]![0];
+            expect(backgroundJobInfo.value?.jobId).toBe('job-idle');
+            expect(subscribeBackgroundJobMock).toHaveBeenCalled();
+            expect(primeBackgroundJobUpdate).toHaveBeenCalledTimes(flag === 'idle' ? 1 : 0);
+            expect(chat.messages.value[0]?.text).toBe('seed');
+            if (flag === 'idle') {
+                const subscriber = subscribeBackgroundJobMock.mock.calls[0]![1];
+                subscriber.onUpdate({ content: 'seed!', delta: '!', reasoning: 'why', status: { status: 'streaming' } });
+                expect(chat.tailAssistant.value).toBeNull();
+                expect(chat.messages.value[0]).toMatchObject({ text: 'seed!', reasoning_text: 'why', pending: false });
+            }
+            await chat.switchThread('thread-2', { seedMessages: [], historyAlreadyLoaded: true });
+            expect(backgroundJobInfo.value).toBeNull();
+        } finally {
+            scope.stop();
+            factory.mockRestore();
+        }
+    });
+
+    it('publishes tail metadata while streaming repeated tool snapshots through the accumulator', async () => {
+        holdBackgroundCompletion = true;
+        vi.resetModules();
+        const { useChat } = await import('~/composables/chat/useAi');
+        const scope = effectScope();
+        const chat = scope.run(() => useChat([], 'thread-1'))!;
+        const send = chat.sendMessage('hello', messageOptions());
+        await waitForCall(startBackgroundStreamMock);
+        resolveBackgroundStart!({ jobId: 'job-tail' });
+        await waitForCall(subscribeBackgroundJobMock);
+        const subscriber = latestTracker.subscribers.values().next().value;
+        const changed = vi.fn();
+        const stop = watch(chat.tailAssistant, changed, { flush: 'sync' });
+        try {
+            subscriber.onReconnecting(true);
+            expect(chat.tailAssistant.value?.reconnecting).toBe(true);
+            expect(changed).toHaveBeenCalledTimes(1);
+            subscriber.onReconnecting(true);
+            expect(changed).toHaveBeenCalledTimes(1);
+            subscriber.onReconnecting(false);
+            const tool = { id: 'tool', name: 'browser_tool', runtime: 'client', status: 'pending', waitingOtherDevice: true };
+            subscriber.onUpdate({ content: 'a', delta: 'a', status: { status: 'streaming', tool_calls: [tool] } });
+            expect(changed).toHaveBeenCalledTimes(3);
+            expect(chat.tailAssistant.value).toMatchObject({ pending: false, toolCalls: [tool] });
+            subscriber.onUpdate({ content: 'ab', delta: 'b', reasoning: 'thinking',
+                status: { status: 'streaming', tool_calls: [{ ...tool }] } });
+            expect(changed).toHaveBeenCalledTimes(3);
+            expect(chat.streamState).toMatchObject({ text: 'ab', reasoningText: 'thinking' });
+            subscriber.onUpdate({ content: 'ab', delta: '', status: {
+                status: 'streaming', tool_calls: [{ ...tool, waitingOtherDevice: false }],
+            } });
+            expect(changed).toHaveBeenCalledTimes(4);
+            expect(chat.tailAssistant.value?.toolCalls?.[0]?.waitingOtherDevice).toBe(false);
+            subscriber.onTransportError({ status: { trackingInterruptedKind: 'missing' } });
+            expect(changed).toHaveBeenCalledTimes(5);
+            expect(chat.tailAssistant.value?.error).toBe('stream_interrupted');
+        } finally {
+            stop();
+            latestTracker.resolveCompletion({ id: 'job-tail', status: 'complete', content: 'ab' });
+            await send;
+            scope.stop();
+        }
     });
 
     it('shows validated delegated child metadata in background updates', async () => {

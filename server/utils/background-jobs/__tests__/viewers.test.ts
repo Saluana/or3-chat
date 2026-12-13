@@ -206,6 +206,19 @@ describe('job reconciliation', () => {
         expect(getJobReconcilerCount()).toBe(0);
     });
 
+    it('reports a failed read only to its source and resumes with a sibling', async () => {
+        vi.useFakeTimers();
+        const failure = new Error('viewer read failed');
+        const first = vi.fn(() => leave());
+        const leave = registerJobReconciler('job-1', async () => { throw failure; }, first);
+        const second = vi.fn();
+        const stop = registerJobReconciler('job-1', async () => streamingJob(), second);
+        await vi.advanceTimersByTimeAsync(0);
+        expect(first).toHaveBeenCalledExactlyOnceWith(null, failure);
+        expect(second).toHaveBeenCalledExactlyOnceWith(streamingJob());
+        stop();
+    });
+
     it('hands polling to a connected viewer when the original viewer leaves mid-read', async () => {
         vi.useFakeTimers();
         let finish!: (job: BackgroundJob) => void;

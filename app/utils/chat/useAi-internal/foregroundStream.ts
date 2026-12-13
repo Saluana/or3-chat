@@ -33,6 +33,7 @@
  * - Tool calls always tracked in activeToolCalls Map
  */
 
+import { isRef, triggerRef } from 'vue';
 import { createOrRefFile } from '~/db/files';
 import { showConnectorApproval, type ConnectorReviewContext } from '~/utils/connectors/action-review';
 import { onConnectorReadInterrupted, offerInterruptedConnectorRead, type ConnectorReadContext } from '~/utils/connectors/read-recovery';
@@ -69,7 +70,7 @@ import type {
 import type { ToolExecutionContext } from '~/utils/chat/types';
 import { isReadOnlyTool, snapshotToolDefinitions, toolDefinitionEquals } from '~~/shared/chat/tool-policy';
 import {
-    projectToolResult,
+    projectToolResultBounded,
     utf8Bytes,
 } from '~~/shared/chat/tool-limits';
 import {
@@ -393,33 +394,6 @@ async function runForegroundWithRouter(ctx: ForegroundStreamContext, routerId: s
         normalizedState = beginNormalizedIteration(normalizedState);
         const streamHooks = createStreamHookDispatcher(ctx.hooks);
 
-        const stream = streamInference({
-            model: { routerId, modelId: ctx.modelId },
-            messages: ctx.orMessages,
-            modalities: ctx.modalities,
-            reasoning: ctx.reasoning,
-            tools: admittedTools?.length ? admittedTools : undefined,
-        }, {
-            contextPolicy: ctx.contextPolicy ? { ...ctx.contextPolicy,
-                measuredUsage: normalizedState.requestUsage ?? ctx.contextPolicy.measuredUsage } : undefined,
-            threadId: ctx.threadId,
-            messageId: ctx.assistantId,
-            projectContext: ctx.projectContext,
-            expectedProjectId: ctx.expectedProjectId,
-            onProjectContext: (receipt, iterations) => {
-                if (ctx.tailAssistant.value?.id === ctx.assistantId) ctx.tailAssistant.value.data = { ...ctx.tailAssistant.value.data, project_context: receipt, project_context_iterations: iterations };
-                const row = ctx.rawMessages.value.find(row => row.id === ctx.assistantId);
-                if (row) row.data = { ...row.data, project_context: receipt, project_context_iterations: iterations };
-            },
-            signal: ctx.abortSignal,
-            onProviderAccepted: ctx.onProviderAccepted,
-            filterProviderTools: hasConnectorTools() ? async tools => {
-                if (hasConnectorTools()) await pruneConnectorTools();
-                return tools.filter(tool => !isConnectorToolName(tool.function.name) ||
-                    admittedTools?.some(admitted => admitted.function.name === tool.function.name));
-            } : undefined,
-        });
-
         const rawAssistant: ChatMessage = {
             role: 'assistant',
             content: '',
@@ -436,6 +410,43 @@ async function runForegroundWithRouter(ctx: ForegroundStreamContext, routerId: s
         }
 
         const current = ctx.tailAssistant.value || ensureUiMessage(rawAssistant);
+        // The shallow tail doubles as the latest persistence snapshot. Publish
+        // metadata explicitly, leaving token rendering to the accumulator.
+        function publishMetadata() {
+            if (isRef(ctx.tailAssistant) && ctx.tailAssistant.value === current)
+                triggerRef(ctx.tailAssistant);
+        }
+
+        const stream = streamInference({
+            model: { routerId, modelId: ctx.modelId },
+            messages: ctx.orMessages,
+            modalities: ctx.modalities,
+            reasoning: ctx.reasoning,
+            tools: admittedTools?.length ? admittedTools : undefined,
+        }, {
+            contextPolicy: ctx.contextPolicy ? { ...ctx.contextPolicy,
+                measuredUsage: normalizedState.requestUsage ?? ctx.contextPolicy.measuredUsage } : undefined,
+            threadId: ctx.threadId,
+            messageId: ctx.assistantId,
+            projectContext: ctx.projectContext,
+            expectedProjectId: ctx.expectedProjectId,
+            onProjectContext: (receipt, iterations) => {
+                if (ctx.tailAssistant.value === current) {
+                    current.data = { ...current.data, project_context: receipt, project_context_iterations: iterations };
+                    publishMetadata();
+                }
+                const row = ctx.rawMessages.value.find(row => row.id === ctx.assistantId);
+                if (row) row.data = { ...row.data, project_context: receipt, project_context_iterations: iterations };
+            },
+            signal: ctx.abortSignal,
+            onProviderAccepted: ctx.onProviderAccepted,
+            filterProviderTools: hasConnectorTools() ? async tools => {
+                if (hasConnectorTools()) await pruneConnectorTools();
+                return tools.filter(tool => !isConnectorToolName(tool.function.name) ||
+                    admittedTools?.some(admitted => admitted.function.name === tool.function.name));
+            } : undefined,
+        });
+
         // Provider context is iteration-local. `current.text` remains cumulative
         // for the UI and durable assistant row across the whole tool loop.
         const writeCoalescer = createStreamWriteCoalescer({
@@ -453,9 +464,6 @@ async function runForegroundWithRouter(ctx: ForegroundStreamContext, routerId: s
                     toolCalls: current.toolCalls ?? undefined,
                     requireCurrent: true,
                 });
-                if (ctx.assistantFileHashes.length) {
-                    current.file_hashes = ctx.assistantFileHashes;
-                }
             },
         });
         const pendingToolCalls: ToolCall[] = [];
@@ -472,7 +480,7 @@ async function runForegroundWithRouter(ctx: ForegroundStreamContext, routerId: s
                     if (normalizedState.requestUsage) writeCoalescer.markDirty();
                 } else if (ev.type === 'tool_call') {
                     // Tool call detected - enqueue for execution after stream closes
-                    if (current.pending) current.pending = false;
+                    current.pending = false;
 
                     const toolCall = ev.tool_call;
                     const previousReceipt = ctx.activeToolCalls.get(toolCall.id)?.executionReceipt;
@@ -495,6 +503,7 @@ async function runForegroundWithRouter(ctx: ForegroundStreamContext, routerId: s
                     current.toolCalls = Array.from(
                         ctx.activeToolCalls.values()
                     );
+                    publishMetadata();
 
                     pendingToolCalls.push(toolCall);
                     writeCoalescer.markDirty(
@@ -516,9 +525,13 @@ async function runForegroundWithRouter(ctx: ForegroundStreamContext, routerId: s
                     );
                     writeCoalescer.markDirty(utf8Bytes(ev.text));
                 } else if (ev.type === 'text') {
-                    if (current.pending) current.pending = false;
                     const delta = ev.text;
                     ctx.streamAcc.append(delta, { kind: 'text' });
+                    current.text = normalizedState.cumulativeText;
+                    if (current.pending) {
+                        current.pending = false;
+                        publishMetadata();
+                    }
                     streamHooks.dispatch(
                         'ai.chat.stream:action:delta',
                         delta,
@@ -531,10 +544,12 @@ async function runForegroundWithRouter(ctx: ForegroundStreamContext, routerId: s
                             chunkIndex: normalizedState.chunks - 1,
                         }
                     );
-                    current.text = normalizedState.cumulativeText;
                     writeCoalescer.markDirty(utf8Bytes(delta));
                 } else if (ev.type === 'image') {
-                    if (current.pending) current.pending = false;
+                    if (current.pending) {
+                        current.pending = false;
+                        publishMetadata();
+                    }
                     if (ctx.assistantFileHashes.length < chatLimits.generatedImages) {
                         imageOwner.assertCurrent();
                         const blob = ev.url.startsWith('data:image/') ? dataUrlToBlob(ev.url)
@@ -553,7 +568,8 @@ async function runForegroundWithRouter(ctx: ForegroundStreamContext, routerId: s
                             ctx.streamAcc.append(delta, { kind: 'text' });
                             current.text = normalizedState.cumulativeText;
                         }
-                        current.file_hashes = ctx.assistantFileHashes;
+                        current.file_hashes = [...ctx.assistantFileHashes];
+                        publishMetadata();
                         writeCoalescer.markDirty(placeholder.length);
                     }
                 } else {
@@ -616,6 +632,7 @@ async function runForegroundWithRouter(ctx: ForegroundStreamContext, routerId: s
                     });
                 }
                 current.toolCalls = Array.from(ctx.activeToolCalls.values());
+                publishMetadata();
 
                 for (const [index, toolCall] of iterationCalls.entries()) {
                     ctx.abortSignal.throwIfAborted();
@@ -640,7 +657,8 @@ async function runForegroundWithRouter(ctx: ForegroundStreamContext, routerId: s
                             tool_round_position: index,
                         });
                         current.toolCalls = Array.from(ctx.activeToolCalls.values());
-                        const projectedError = projectToolResult(error);
+                        publishMetadata();
+                        const projectedError = projectToolResultBounded(error);
                         await appendForegroundToolResult({
                             threadId: ctx.threadId,
                             turnId: ctx.parentTurnId ?? ctx.assistantId,
@@ -684,7 +702,7 @@ async function runForegroundWithRouter(ctx: ForegroundStreamContext, routerId: s
                                 projectContext: ctx.projectContext, tools: admittedTools, contextPolicy: continuationPolicy,
                                 signal: ctx.abortSignal, orMessages: [...ctx.orMessages, assistantMessage,
                                     ...toolResultsForNextLoop.map(toolMessage), ...calls.map(call =>
-                                        toolMessage({ call, result: projectToolResult(candidate.get(call.id)!).model }))],
+                                        toolMessage({ call, result: projectToolResultBounded(candidate.get(call.id)!).model }))],
                             })) : results;
                     }
                     let interruptedRead: Parameters<typeof offerInterruptedConnectorRead>[0] | undefined;
@@ -709,6 +727,7 @@ async function runForegroundWithRouter(ctx: ForegroundStreamContext, routerId: s
                             },
                         });
                         current.toolCalls = Array.from(ctx.activeToolCalls.values());
+                        publishMetadata();
                         await ctx.persistAssistant({ content: current.text,
                             reasoning: current.reasoning_text ?? null, toolCalls: current.toolCalls, requireCurrent: true });
                         ctx.abortSignal.throwIfAborted();
@@ -734,6 +753,7 @@ async function runForegroundWithRouter(ctx: ForegroundStreamContext, routerId: s
                                 await ctx.persistAssistant({ content: current.text,
                                     reasoning: current.reasoning_text ?? null, toolCalls, requireCurrent: true });
                                 current.toolCalls = toolCalls;
+                                publishMetadata();
                             },
                             [onConnectorReadInterrupted]: read => {
                                 interruptedRead = { ...read, argumentFingerprint: decision.fingerprint };
@@ -769,7 +789,7 @@ async function runForegroundWithRouter(ctx: ForegroundStreamContext, routerId: s
                     } else {
                         toolResultText = execution.result || '';
                     }
-                    const projectedResult = projectToolResult(toolResultText);
+                    const projectedResult = projectToolResultBounded(toolResultText);
                     const uncertainConnectorWrite = isConnectorToolName(routed?.action === 'call' ? routed.name : toolCall.function.name) &&
                         execution.result === connectorUncertainResult();
 
@@ -834,6 +854,7 @@ async function runForegroundWithRouter(ctx: ForegroundStreamContext, routerId: s
                         });
                         ctx.activeToolCalls.set(toolCall.id, completedTool);
                         current.toolCalls = completedToolCalls;
+                        publishMetadata();
                     } catch (persistenceError) {
                         const error = 'The tool executed, but its result could not be saved. Its outcome is unresolved. Continue chatting; do not retry this operation automatically.';
                         ctx.activeToolCalls.set(toolCall.id, {
@@ -843,6 +864,7 @@ async function runForegroundWithRouter(ctx: ForegroundStreamContext, routerId: s
                                 ? { ...ctx.activeToolCalls.get(toolCall.id)!.executionReceipt!, state: 'unresolved' } : undefined,
                         });
                         current.toolCalls = Array.from(ctx.activeToolCalls.values());
+                        publishMetadata();
                         toolLedger.set(toolCall.id, { callId: toolCall.id, name: toolCall.function.name,
                             argumentFingerprint: decision.fingerprint, state: 'running' });
                         throw persistenceError;
@@ -901,6 +923,7 @@ async function runForegroundWithRouter(ctx: ForegroundStreamContext, routerId: s
                 });
             }
             current.toolCalls = Array.from(ctx.activeToolCalls.values());
+            publishMetadata();
             if (streamError === connectorReadPaused) return normalizedState.completionNotice;
             normalizedState = failNormalizedStream(normalizedState, streamError);
             await streamHooks.flush();
@@ -916,7 +939,7 @@ async function runForegroundWithRouter(ctx: ForegroundStreamContext, routerId: s
                     });
                 }
             } finally {
-                await writeCoalescer.dispose();
+                await writeCoalescer.dispose({ clearRecovery: true });
             }
         }
     }
