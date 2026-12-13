@@ -25,7 +25,7 @@ export async function requireJobWorkspaceAccess(
         throw createError({ statusCode: 503, statusMessage: 'Workspace store unavailable' });
     }
     // Unlike a cached session, this also excludes deleted workspaces.
-    const membership = (await store.listUserWorkspaces(session.user.id)).find(
+    const membership = (await store.listUserWorkspaces(session.user.id, workspaceId)).find(
         (workspace) => workspace.id === workspaceId
     );
     if (!membership) {

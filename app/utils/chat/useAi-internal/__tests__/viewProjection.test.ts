@@ -1,7 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
+import { watch } from 'vue';
 import { createStreamAccumulator } from '~/composables/chat/useStreamAccumulator';
 import type { ChatMessage } from '~/utils/chat/types';
 import { createChatViewProjection } from '../viewProjection';
+import { createChatRequest, projectTerminalMessages } from '../requestController';
 
 const history = (): ChatMessage[] => [
     { id: 'user', role: 'user', content: 'hello', file_hashes: '["hash"]' },
@@ -104,4 +106,54 @@ it('publishes background reasoning snapshots without losing queued text', () => 
         expect(acc.state.text).toBe('replacement');
         expect(acc.state.reasoningText).toBe('replacement reason');
     } finally { vi.useRealTimers(); vi.unstubAllGlobals(); }
+});
+
+it('clears a finalized tailAssistant once canonical history contains the row, while preserving active tails', () => {
+    const acc = createStreamAccumulator();
+    const view = createChatViewProjection([], () => acc);
+    view.tailAssistant.value = { id: 'assistant', role: 'assistant', text: 'partial', pending: true } as any;
+    view.replaceCanonicalHistory(history());
+    expect(view.tailAssistant.value?.id).toBe('assistant');
+
+    view.tailAssistant.value = { id: 'assistant', role: 'assistant', text: 'stale', pending: false } as any;
+    acc.finalize();
+    view.replaceCanonicalHistory(history());
+    expect(view.tailAssistant.value).toBeNull();
+    expect(view.messages.value.find(row => row.id === 'assistant')?.text).toBe('answer');
+});
+
+it('notifies shallowRef tailAssistant watchers when projectTerminalMessages writes terminal fields', () => {
+    const acc = createStreamAccumulator();
+    const view = createChatViewProjection([], () => acc);
+    view.tailAssistant.value = { id: 'assistant', role: 'assistant', text: 'partial', pending: true } as any;
+    const observed: Array<{ pending: boolean | undefined; error: string | null | undefined }> = [];
+    const stop = watch(
+        view.tailAssistant,
+        (tail) => observed.push({ pending: tail?.pending, error: tail?.error }),
+        { flush: 'sync' }
+    );
+    try {
+        const request = createChatRequest({
+            requestId: 'req-1',
+            originDb: {} as any,
+            workspaceId: 'ws-1',
+            accumulator: acc,
+        });
+        request.assistantMessageId = 'assistant';
+        request.ownsView = () => true;
+        projectTerminalMessages(request, {
+            deleted: false,
+            superseded: false,
+            terminal: {
+                outcome: 'failed',
+                content: 'partial',
+                reasoning: null,
+                messageError: 'stream_interrupted',
+                error: new Error('network lost'),
+            },
+        }, view);
+        expect(observed).toEqual([{ pending: false, error: 'stream_interrupted' }]);
+    } finally {
+        stop();
+    }
 });

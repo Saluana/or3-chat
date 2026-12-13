@@ -273,6 +273,7 @@ import {
     shallowRef,
     defineAsyncComponent,
     shallowReactive,
+    toRaw,
     computed,
     watch,
     ref,
@@ -802,14 +803,14 @@ const streamState = computed<StreamState | null>(() => {
 });
 // Stream text + reasoning (from unified stream accumulator)
 // Tail assistant from composable (kept out of history until next user send)
-const tailAssistant = computed<UiChatMessage | null>(() => {
+function readTailAssistant(): UiChatMessage | null {
     const t = visibleChat.value?.tailAssistant as
         | Ref<UiChatMessage | null>
         | UiChatMessage
         | null
         | undefined;
     return unwrapRef<UiChatMessage | null>(t ?? null);
-});
+}
 // Live streaming deltas (while active) to overlay into tailAssistant
 const streamReasoning = computed(() => streamState.value?.reasoningText || '');
 const tailDisplay = computed(() => streamState.value?.text || '');
@@ -821,14 +822,20 @@ provideChatBranchAnchors(() => props.threadId ?? currentThreadId.value);
 // Tail active means stream not finalized
 const streamActive = computed(() => !(streamState.value?.finalized ?? false));
 // Display logic: if tailAssistant exists, use it; merge live accumulator text while active.
-const streamingMessage = computed<UiChatMessage | null>((previous) => {
-    const base = tailAssistant.value;
+const streamingMessage = computed<UiChatMessage | null>(() => {
+    // Read the shallow ref directly so explicit metadata notifications reach
+    // this projection even when the underlying object keeps its identity.
+    const base = readTailAssistant();
     if (!base) return null;
     const active = streamActive.value && streamId.value;
-    if (!active) return base; // finalized: use original object so edits persist
+    if (!active) {
+        // Stop can finalize the accumulator before terminal persistence adds
+        // the same object to history with its final error and tool state.
+        return messages.value.find(row => toRaw(row) === base) ?? { ...base };
+    }
     const text = tailDisplay.value || base.text;
     const reasoning = streamReasoning.value || base.reasoning_text || null;
-    const projected: UiChatMessage = {
+    return {
         ...base,
         text,
         reasoning_text: reasoning,
@@ -837,20 +844,9 @@ const streamingMessage = computed<UiChatMessage | null>((previous) => {
         pending: true,
         stream_id: streamId.value, // Ensure stream_id is present for keying
     };
-    // Intake also updates the persistence snapshot before the accumulator's
-    // frame. Keep every dependency above, but do not publish an identical
-    // display snapshot twice. Metadata changes still produce a fresh row.
-    const keys = Reflect.ownKeys(projected);
-    if (previous && keys.length === Reflect.ownKeys(previous).length &&
-        keys.every((key) => Object.hasOwn(previous, key) &&
-            Object.is(Reflect.get(previous, key), Reflect.get(projected, key)))) {
-        return previous;
-    }
-    return projected;
 });
 
-// All stable messages (excluding the in-flight streaming tail) are virtualized to avoid boundary jumps
-// messages[] already excludes tail assistant; no filtering required
+// A continuation can already be present in stable history.
 const stableMessages = computed<UiChatMessage[]>(() => messages.value);
 
 // Combine stable messages and streaming message for Or3Scroll
@@ -931,10 +927,10 @@ const stableMessagesWithWorkflow = computed(() =>
     stableMessages.value.map(mergeWorkflowState)
 );
 const stableMessageIdentities = computed(() => {
-    const identities = new Set<string>();
-    for (const message of stableMessages.value) {
-        if (message.id) identities.add(`id:${message.id}`);
-        if (message.stream_id) identities.add(`stream:${message.stream_id}`);
+    const identities = new Map<string, number>();
+    for (const [index, message] of stableMessages.value.entries()) {
+        if (message.id) identities.set(`id:${message.id}`, index);
+        if (message.stream_id) identities.set(`stream:${message.stream_id}`, index);
     }
     return identities;
 });
@@ -990,7 +986,7 @@ const retryTargetId = computed(() => {
 });
 // Only the scroller subscribes to tail slot writes. Its resize observer
 // measures height changes without synchronously measuring every mounted row.
-const scrollItems = computed(() => shallowReactive(allMessages.value));
+const scrollItems = shallowRef(shallowReactive(allMessages.value));
 function messageKey(message: UiChatMessage) {
     return message.answerVersions ? `answer-version:${message.answerVersions.groupId}` : message.id || message.stream_id || '';
 }
@@ -1072,55 +1068,33 @@ const threadCompactionBlockedReason = computed(() => {
     const anchor = [...allMessages.value].reverse().find((row) => localCompactionIds.value?.has(row.id));
     return compaction.blockedReason.value ?? (anchor ? anchorCompactionReasons.value.get(anchor.id) : 'Choose a saved conversation with completed replies.');
 });
-let renderedStableSnapshot: UiChatMessage[] | null = null;
-
 watch(
     [stableMessagesWithWorkflow, stableMessageIdentities, streamingMessage, visibleSubmission],
-    ([stable, identities, tail, send]) => {
-        const tailAlreadyStable =
-            Boolean(tail?.id && identities.has(`id:${tail.id}`)) ||
-            Boolean(
-                tail?.stream_id &&
-                    identities.has(`stream:${tail.stream_id}`)
-            );
-
-        if (send && !send.finished && !identities.has(`id:${send.message.id}`)) {
-            allMessages.value = tail && !tailAlreadyStable
-                ? [...stable, mergeWorkflowState(tail), send.message]
-                : [...stable, send.message];
-            renderedStableSnapshot = null;
+    ([stable, identities, tail, send], [previousStable, , previousTail, previousSend]) => {
+        const idIndex = tail ? identities.get(`id:${tail.id}`) : undefined;
+        const index = idIndex ?? (tail?.stream_id ? identities.get(`stream:${tail.stream_id}`) : undefined);
+        // A stream may have acquired a canonical id. Keep that row's key
+        // and saved content until the first accumulator frame arrives.
+        const canonical = idIndex === undefined && index !== undefined ? stable[index] : undefined;
+        const overlay = canonical && tail
+            ? { ...canonical, ...tail, id: canonical.id, text: tailDisplay.value || canonical.text }
+            : tail;
+        const mergedTail = overlay ? mergeWorkflowState(overlay) : null;
+        const submission = send && !send.finished && !identities.has(`id:${send.message.id}`)
+            ? send.message : null;
+        if (mergedTail && stable === previousStable && tail?.id === previousTail?.id &&
+            tail?.stream_id === previousTail?.stream_id && send === previousSend) {
+            scrollItems.value[index ?? stable.length] = mergedTail;
             return;
         }
 
-        if (!tail || tailAlreadyStable) {
-            allMessages.value = stable;
-            renderedStableSnapshot = stable;
-            return;
-        }
-
-        const mergedTail = mergeWorkflowState(tail);
-        const tailKey = mergedTail.id || mergedTail.stream_id || '';
-        const currentTail =
-            allMessages.value.length === stable.length + 1
-                ? allMessages.value[stable.length]
-                : null;
-        const currentTailKey = currentTail
-            ? currentTail.id || currentTail.stream_id || ''
-            : null;
-        if (
-            renderedStableSnapshot === stable &&
-            allMessages.value.length === stable.length + 1 &&
-            currentTailKey !== null &&
-            currentTailKey === tailKey
-        ) {
-            scrollItems.value[stable.length] = mergedTail;
-            return;
-        }
-
-        // Everything else (initial load, insertion/removal, changed tail key,
-        // stable/workflow replacement, deduplication) replaces the array.
-        allMessages.value = [...stable, mergedTail];
-        renderedStableSnapshot = stable;
+        const rows = [...stable];
+        if (mergedTail) rows[index ?? stable.length] = mergedTail;
+        if (submission) rows.push(submission);
+        // Share one owned array, with slot-level notifications only for the
+        // scroller. History consumers subscribe to structural replacements.
+        allMessages.value = rows;
+        scrollItems.value = shallowReactive(rows);
     },
     { immediate: true }
 );

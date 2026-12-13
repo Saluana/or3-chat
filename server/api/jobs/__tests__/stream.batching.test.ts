@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { EventEmitter } from 'node:events';
 import * as h3 from 'h3';
 import {
     memoryJobProvider,
@@ -10,6 +11,7 @@ import {
     emitJobReasoningDelta,
     emitJobStatus,
     hasJobViewers,
+    getJobReconcilerCount,
     resetJobViewersForTests,
 } from '../../../utils/background-jobs/viewers';
 import type {
@@ -130,6 +132,41 @@ describe('fresh authorization of bounded, ordered SSE batches', () => {
         vi.useRealTimers();
         vi.unstubAllGlobals();
     });
+
+    it.each([false, true])('cleans up on response disconnect (already destroyed=%s)', async destroyed => {
+        const jobId = await memoryJobProvider.createJob({
+            userId: 'owner', threadId: 't', messageId: 'm', model: 'test',
+            execution: { workspaceId: 'workspace' } as BackgroundJobExecution,
+        });
+        const handler = (await import('../[id]/stream.get')).default;
+        const req = new EventEmitter();
+        const res = Object.assign(new EventEmitter(), { destroyed, writableFinished: false });
+        vi.stubGlobal('getRouterParam', () => jobId);
+        vi.stubGlobal('getQuery', () => ({}));
+        vi.stubGlobal('setHeader', vi.fn());
+        vi.stubGlobal('sendStream', vi.fn());
+        const opening = handler({ node: { req, res } } as unknown as h3.H3Event);
+        await vi.advanceTimersByTimeAsync(auth.delay);
+        await opening;
+        if (!destroyed) {
+            req.emit('close');
+            expect(hasJobViewers(jobId)).toBe(true);
+            expect(res.listenerCount('close')).toBe(1);
+            res.emit('close');
+        }
+        expect(res.listenerCount('close')).toBe(0);
+        expect(hasJobViewers(jobId)).toBe(false);
+        expect(getJobReconcilerCount()).toBe(0);
+    });
+
+    function mockRemoteSnapshot(read: () => BackgroundJob) {
+        vi.spyOn(memoryJobProvider, 'getJob').mockImplementation(async () => structuredClone(read()));
+        vi.spyOn(memoryJobProvider, 'getJobControl').mockImplementation(async () => {
+            const snapshot = read();
+            return { status: snapshot.status, attempts: snapshot.attempts ?? 0,
+                workspaceId: snapshot.execution?.workspaceId, revision: snapshot.attempts ?? 0 };
+        });
+    }
 
     async function attach(
         jobId?: string,
@@ -333,7 +370,7 @@ describe('fresh authorization of bounded, ordered SSE batches', () => {
         let snapshot: BackgroundJob = {
             ...job, attempts: 1, status: 'complete', content: 'old terminal answer',
         };
-        vi.spyOn(memoryJobProvider, 'getJob').mockImplementation(async () => structuredClone(snapshot));
+        mockRemoteSnapshot(() => snapshot);
         emitJobStatus(jobId, 'streaming', {
             content: 'new', contentLength: 3, chunksReceived: 1, attempt: 2, content_reset: true,
         });
@@ -360,7 +397,7 @@ describe('fresh authorization of bounded, ordered SSE batches', () => {
         });
         const job = (await memoryJobProvider.getJob(jobId, 'owner'))!;
         let snapshot: BackgroundJob = { ...job, attempts: 1 };
-        vi.spyOn(memoryJobProvider, 'getJob').mockImplementation(async () => structuredClone(snapshot));
+        mockRemoteSnapshot(() => snapshot);
         emitJobStatus(jobId, 'streaming', { content: 'old', contentLength: 3, chunksReceived: 1, attempt: 1 });
         const stream = await attach(jobId);
         let release!: () => void;
@@ -388,7 +425,7 @@ describe('fresh authorization of bounded, ordered SSE batches', () => {
         const stream = await attach();
         const job = (await memoryJobProvider.getJob(stream.jobId, 'owner'))!;
         const snapshot = { ...job, usage };
-        vi.spyOn(memoryJobProvider, 'getJob').mockImplementation(async () => structuredClone(snapshot));
+        mockRemoteSnapshot(() => snapshot);
         await vi.advanceTimersByTimeAsync(1100);
         expect(stream.frames.at(-1)?.status.usage).toEqual(usage);
         snapshot.status = 'complete';
@@ -637,7 +674,7 @@ describe('fresh authorization of bounded, ordered SSE batches', () => {
         const job = (await memoryJobProvider.getJob(stream.jobId, 'owner'))!;
         const latest = { ...usage, request_id: 'request-2', iteration: 1, prompt_tokens: 64 };
         const snapshot = { ...job, usage: latest };
-        vi.spyOn(memoryJobProvider, 'getJob').mockImplementation(async () => structuredClone(snapshot));
+        mockRemoteSnapshot(() => snapshot);
         await vi.advanceTimersByTimeAsync(1100);
         expect(stream.frames.at(-1)?.status.usage).toEqual(latest);
         emitJobStatus(stream.jobId, 'streaming', {
@@ -920,10 +957,6 @@ describe('fresh authorization of bounded, ordered SSE batches', () => {
     });
 
     it('skips unchanged remote snapshots without delaying changed or terminal output', async () => {
-        const provider: BackgroundJobProvider = memoryJobProvider;
-        const control = { status: 'streaming' as BackgroundJob['status'], attempts: 0,
-            workspaceId: 'workspace', revision: 0 };
-        provider.getJobControl = vi.fn(async () => ({ ...control }));
         const fullReads = vi.spyOn(memoryJobProvider, 'getJob');
         const stream = await attach();
         try {
@@ -932,17 +965,14 @@ describe('fresh authorization of bounded, ordered SSE batches', () => {
             await vi.advanceTimersByTimeAsync(3000);
             expect(fullReads).toHaveBeenCalledTimes(reads);
             await memoryJobProvider.updateJob(stream.jobId, { contentChunk: 'remote progress', chunksReceived: 1 });
-            control.revision++;
             await vi.advanceTimersByTimeAsync(1100);
             expect(stream.content).toBe('remote progress');
             expect(fullReads).toHaveBeenCalledTimes(reads + 1);
             await memoryJobProvider.completeJob(stream.jobId, 'remote progress');
-            control.status = 'complete'; control.revision++;
             await vi.advanceTimersByTimeAsync(1100);
             expect(stream.done).toBe(true);
             expect(stream.frames.at(-1)?.status.status).toBe('complete');
         } finally {
-            delete provider.getJobControl;
             await stream.reader.cancel();
             await stream.consumed;
         }
@@ -995,7 +1025,7 @@ describe('fresh authorization of bounded, ordered SSE batches', () => {
                     history }, request: { task: 'Research', model: 'test/model' }, jobId: childId }],
         }) }, 'worker')).toBe(true);
         const provider = memoryJobProvider as BackgroundJobProvider;
-        provider.getJobControl = vi.fn(async () => ({ status: 'streaming' as const, attempts: parent.attempts ?? 0,
+        vi.spyOn(provider, 'getJobControl').mockImplementation(async () => ({ status: 'streaming' as const, attempts: parent.attempts ?? 0,
             workspaceId: 'workspace', revision: 1 }));
         const stream = await attach(parentId);
         try {
@@ -1056,7 +1086,7 @@ describe('fresh authorization of bounded, ordered SSE batches', () => {
             const unavailable = stream.send(new Request(`http://chat.test/api/jobs/${parentId}/status`));
             await vi.advanceTimersByTimeAsync(auth.delay * 2);
             expect(((await (await unavailable).json()) as Status).tool_calls?.[0]?.delegation?.children[0]?.outcome).toBe(expectedOutcome);
-        } finally { delete provider.getJobControl; await stream.reader.cancel(); await stream.consumed; }
+        } finally { await stream.reader.cancel(); await stream.consumed; }
     });
 
     it('delivers a full canonical terminal when completion is learned only by reconciliation', async () => {

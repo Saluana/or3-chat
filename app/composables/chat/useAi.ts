@@ -1,6 +1,6 @@
 import { DEFAULT_CHAT_MODEL } from '~~/shared/ai/chat-model';
 /** Public chat facade: composes view, preparation, execution, and durable request owners. */
-import { ref, shallowRef, shallowReactive, computed, watch, onScopeDispose, getCurrentScope } from 'vue';
+import { ref, shallowRef, shallowReactive, triggerRef, computed, watch, onScopeDispose, getCurrentScope } from 'vue';
 import { useToast, useAppConfig, useRuntimeConfig, useUserApiKey, useActivePrompt, useHooks } from '#imports';
 import { newId } from '~/db/util';
 import { getDb, getActiveWorkspaceId, getWorkspaceGeneration } from '~/db/client';
@@ -1440,6 +1440,7 @@ export function useChat(
                 : null;
         backgroundJobId.value = null;
         backgroundJobMode.value = 'none';
+        backgroundJobInfo.value = null;
 
         visibleRequest.value = null;
         if (!isForegroundStreamActive || canDetachAdmission) {
@@ -1785,7 +1786,10 @@ export function useChat(
             /* intentionally empty */
         }
         requestScope.accumulator.finalize({ aborted: true });
-        if (tailAssistant.value?.pending) tailAssistant.value.pending = false;
+        if (tailAssistant.value?.pending) {
+            tailAssistant.value.pending = false;
+            triggerRef(tailAssistant);
+        }
         try {
             const showAbort =
                 typeof appConfig.errors === 'object' &&

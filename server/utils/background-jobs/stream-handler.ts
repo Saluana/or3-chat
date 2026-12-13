@@ -86,6 +86,7 @@ import { sensitiveValueMetadata } from '~~/shared/logging/sensitive-metadata';
 import {
     MAX_CANONICAL_MESSAGE_OUTPUT_BYTES,
     projectToolResult,
+    projectToolResultBounded,
     utf8Bytes,
 } from '~~/shared/chat/tool-limits';
 import {
@@ -662,16 +663,29 @@ export async function startBackgroundStream(
         }
         throw error;
     }
-    // First-turn ownership exists canonically only after admission. Refusing
-    // execution must also leave the admitted job terminal rather than stranded.
-    try {
-        await assertServerProjectExecutionSupported({ subject: params.userId, workspaceId: params.workspaceId, threadId: params.threadId, abortSignal: AbortSignal.timeout(10_000) }, 'workspace.write');
-    } catch (error) {
-        await persistTerminalGenerationSnapshot(provider, jobId, { status: 'error',
-            content: execution.contentBase ?? '', reasoning: execution.reasoningBase ?? '',
-            error: error instanceof Error ? error.message : String(error), completedAt: Date.now() });
-        throw error;
-    }
+    // Ownership exists only after canonical admission. Only the claim winner
+    // may finalize a refusal. Recovery workers also authorize before dispatch.
+    const checkProject = () => assertServerProjectExecutionSupported({
+        subject: params.userId, workspaceId: params.workspaceId, threadId: params.threadId,
+        abortSignal: AbortSignal.timeout(10_000),
+    }, 'workspace.write');
+    const claimed = await claimAndRunBackgroundJob(jobId, {
+        provider, encryptionKey, execute: executeBackgroundJob,
+    }, async (job, leaseOwner) => {
+        try {
+            await checkProject();
+        } catch (error) {
+            await persistTerminalGenerationSnapshot(provider, jobId, {
+                status: 'error', content: job.content, reasoning: job.reasoning,
+                toolCalls: job.tool_calls, usage: job.usage,
+                error: error instanceof Error ? error.message : String(error), completedAt: Date.now(),
+            }, leaseOwner);
+            const terminal = await provider.getJob(jobId, job.userId);
+            if (terminal) await reconcileBackgroundJobHistory(provider, terminal);
+            throw error;
+        }
+    });
+    if (!claimed) await checkProject();
     logBackgroundEvent('info', 'background.chat.started', {
         jobId,
         userId: params.userId,
@@ -680,14 +694,6 @@ export async function startBackgroundStream(
         messageId: params.messageId,
         model,
         hasTools: Array.isArray(params.body.tools) && params.body.tools.length > 0,
-    });
-
-    // Claiming is atomic. A duplicate admission returns the existing job ID,
-    // while only one process can own and execute its lease.
-    await claimAndRunBackgroundJob(jobId, {
-        provider,
-        encryptionKey,
-        execute: executeBackgroundJob,
     });
 
     return { jobId, status: 'streaming', historyVersion: 1 };
@@ -730,6 +736,131 @@ async function* readBackgroundModelEvents(stream: ReadableStream<Uint8Array>, mo
     }
 }
 
+/** Live viewers and durable checkpoints advance independently over the same output. */
+function createStreamProgress(
+    params: { jobId: string; provider: DurableBackgroundJobProvider; context: BackgroundStreamParams; abortSignal?: AbortSignal },
+    read: () => StreamProgress,
+    readTools?: () => BackgroundJob['tool_calls'],
+) {
+    const { jobId, provider, context } = params;
+    const base = read();
+    let liveContent = base.content.length;
+    let liveReasoning = base.reasoning.length;
+    let savedContent = liveContent;
+    let savedReasoning = liveReasoning;
+    let toolRevision = 0;
+    let savedToolRevision = 0;
+    let liveTimer: ReturnType<typeof setTimeout> | undefined;
+    let durableTimer: ReturnType<typeof setTimeout> | undefined;
+    let lastWrite = Date.now();
+    let queued = false;
+    let writes = Promise.resolve();
+    let failure: unknown;
+
+    function flushLive() {
+        clearTimeout(liveTimer);
+        liveTimer = undefined;
+        const { content, reasoning, attempt, chunksReceived } = read();
+        if (content.length > liveContent) {
+            emitJobDelta(jobId, content.slice(liveContent), {
+                attempt, chunksReceived, contentLength: content.length, reasoningLength: liveReasoning,
+            });
+            liveContent = content.length;
+        }
+        if (reasoning.length > liveReasoning) {
+            emitJobReasoningDelta(jobId, reasoning.slice(liveReasoning), {
+                attempt, chunksReceived, reasoningLength: reasoning.length,
+            });
+            liveReasoning = reasoning.length;
+        }
+    }
+
+    function enqueue() {
+        clearTimeout(durableTimer);
+        durableTimer = undefined;
+        if (queued) return;
+        queued = true;
+        writes = writes.then(async () => {
+            queued = false;
+            if (failure) return;
+            const { content, reasoning, chunksReceived } = read();
+            const revision = toolRevision;
+            if (revision === savedToolRevision && content.length === savedContent && reasoning.length === savedReasoning) return;
+            const tools = revision !== savedToolRevision ? { tool_calls: readTools?.() } : {};
+            lastWrite = Date.now();
+            await provider.updateJob(jobId, {
+                contentChunk: content.slice(savedContent) || undefined,
+                reasoningChunk: reasoning.slice(savedReasoning) || undefined,
+                chunksReceived, leaseOwner: context.leaseOwner, ...tools,
+            });
+            // Advance only after success so recovery can retry the unsaved suffix.
+            savedContent = content.length;
+            savedReasoning = reasoning.length;
+            savedToolRevision = revision;
+            if (!provider.progressWritesCheckAbort) await assertJobNotAborted(params);
+        }).catch(error => { failure = error; });
+    }
+
+    function check() {
+        params.abortSignal?.throwIfAborted();
+        if (failure) throw failure;
+    }
+
+    function delta(first: boolean) {
+        if (first) flushLive();
+        else liveTimer ??= setTimeout(flushLive, 40);
+        const { content, reasoning } = read();
+        const remaining = lastWrite + 500 - Date.now();
+        if (first || remaining <= 0 || content.length - savedContent + reasoning.length - savedReasoning >= 16 * 1024)
+            enqueue();
+        else durableTimer ??= setTimeout(enqueue, remaining);
+    }
+
+    async function flush() {
+        flushLive();
+        enqueue();
+        await writes;
+        if (failure) throw failure;
+    }
+
+    async function recover() {
+        flushLive();
+        clearTimeout(durableTimer);
+        await writes;
+        if (isBackgroundJobLeaseLost(failure)) throw failure;
+        failure = undefined;
+        try { await flush(); }
+        catch (error) {
+            if (isBackgroundJobLeaseLost(error)) throw error;
+            // The terminal snapshot carries the full output and original error.
+        }
+    }
+
+    return {
+        check, delta, flush, recover,
+        markToolsDirty() { toolRevision++; },
+        async saveUsage() {
+            // Event consumption pauses here, so no progress can race this write.
+            await flush();
+            await provider.updateJob(jobId, { usage: read().usage, leaseOwner: context.leaseOwner });
+        },
+        dispose() {
+            clearTimeout(liveTimer);
+            clearTimeout(durableTimer);
+        },
+    };
+}
+
+function initialStreamState(context: BackgroundStreamParams, job?: BackgroundJob | null) {
+    const { contentBase = '', reasoningBase = '' } = context.execution ?? {};
+    const outputLimitBytes = Math.max(0, MAX_CANONICAL_MESSAGE_OUTPUT_BYTES -
+        utf8Bytes(contentBase) - utf8Bytes(reasoningBase));
+    return {
+        ...createNormalizedStreamState({ outputLimitBytes }),
+        chunks: job?.chunksReceived ?? 0,
+    };
+}
+
 export async function consumeBackgroundStream(params: {
     abortSignal?: AbortSignal;
     jobId: string;
@@ -757,101 +888,20 @@ export async function consumeBackgroundStream(params: {
         : null;
     let fullContent = contentBase;
     let fullReasoning = reasoningBase;
-    let chunks = 0;
-    const remainingOutputBytes = Math.max(
-        0,
-        MAX_CANONICAL_MESSAGE_OUTPUT_BYTES -
-            utf8Bytes(contentBase) -
-            utf8Bytes(reasoningBase)
-    );
-    let normalizedState = beginNormalizedIteration(
-        createNormalizedStreamState({
-            outputLimitBytes: remainingOutputBytes,
-        })
-    );
-    const UPDATE_BUFFER_CHARS = 16 * 1024;
-    const UPDATE_INTERVAL_MS = 500;
-    const terminal = createStreamTerminal(params, 'chat', () => ({
+    let normalizedState = beginNormalizedIteration(initialStreamState(params.context, initialJob));
+    let chunks = normalizedState.chunks;
+    const readProgress = () => ({
         content: fullContent, reasoning: fullReasoning, usage: requestUsage, attempt, chunksReceived: chunks,
-    }));
+    });
+    const terminal = createStreamTerminal(params, 'chat', readProgress);
+    const progress = createStreamProgress(params, readProgress);
     let firstText = true;
     let firstReasoning = true;
-    let pendingChunk = '';
-    let pendingReasoning = '';
-    let lastUpdateAt = Date.now();
-    let flushTimer: ReturnType<typeof setTimeout> | null = null;
-    let flushScheduled = false;
-    let flushInFlight = Promise.resolve();
-    let flushError: unknown = null;
-
     initJobLiveState(params.jobId, { contentBase, reasoningBase, attempt, usage: requestUsage });
-
-    const clearFlushTimer = () => {
-        if (!flushScheduled) return;
-        clearTimeout(flushTimer as ReturnType<typeof setTimeout>);
-        flushTimer = null;
-        flushScheduled = false;
-    };
-
-    const scheduleFlush = (delayMs: number) => {
-        if (flushScheduled) return;
-        flushScheduled = true;
-        flushTimer = setTimeout(() => {
-            flushScheduled = false;
-            flushTimer = null;
-            void flushPending();
-        }, Math.max(0, delayMs));
-    };
-
-    const maybeScheduleProgressFlush = (firstDelta: boolean) => {
-        const now = Date.now();
-        const shouldFlushBySize = pendingChunk.length + pendingReasoning.length >= UPDATE_BUFFER_CHARS;
-        const shouldFlushByTime = now - lastUpdateAt >= UPDATE_INTERVAL_MS;
-        if (!pendingChunk && !pendingReasoning) return;
-        if (firstDelta || shouldFlushBySize || shouldFlushByTime) {
-            clearFlushTimer();
-            void flushPending();
-        } else {
-            const remaining = UPDATE_INTERVAL_MS - (now - lastUpdateAt);
-            scheduleFlush(remaining);
-        }
-    };
-
-    const flushPending = async () => {
-        flushInFlight = flushInFlight.then(async () => {
-            if (flushError || (!pendingChunk && !pendingReasoning)) return;
-            const chunk = pendingChunk;
-            const reasoningChunk = pendingReasoning;
-            const committed = { attempt, contentLength: fullContent.length, reasoningLength: fullReasoning.length, chunksReceived: chunks };
-            pendingChunk = '';
-            pendingReasoning = '';
-            await params.provider.updateJob(params.jobId, {
-                contentChunk: chunk || undefined,
-                reasoningChunk: reasoningChunk || undefined,
-                chunksReceived: chunks,
-                leaseOwner: params.context.leaseOwner,
-            });
-            if (chunk) emitJobDelta(params.jobId, chunk, { ...committed, reasoningLength: committed.reasoningLength - reasoningChunk.length });
-            if (reasoningChunk) emitJobReasoningDelta(params.jobId, reasoningChunk, committed);
-            lastUpdateAt = Date.now();
-
-            if (!params.provider.progressWritesCheckAbort && params.provider.checkJobAborted) {
-                const aborted = await params.provider.checkJobAborted(params.jobId);
-                if (aborted) {
-                    const abortErr = new Error('Job aborted by user');
-                    abortErr.name = 'AbortError';
-                    throw abortErr;
-                }
-            }
-        }).catch((err) => {
-            flushError = err;
-        });
-
-        return flushInFlight;
-    };
 
     try {
         for await (const evt of readBackgroundModelEvents(params.stream, params.context.body.model, params.streamedFieldMode, params.abortSignal)) {
+            progress.check();
             const usage = evt.type === 'usage' ? normalizeOpenAiUsage(evt.usage, usagePrefix?.model ?? '') : undefined;
             const measuredEvent = evt.type === 'usage' && usage
                 ? { ...evt, usage, requestUsage: attachRequestUsage(usagePrefix, usage, {
@@ -865,32 +915,17 @@ export async function consumeBackgroundStream(params: {
             normalizedState = reduceNormalizedStreamEvent(normalizedState, normalizedEvent);
             if (evt.type === 'usage' && normalizedState.requestUsage) {
                 requestUsage = normalizedState.requestUsage;
-                // A measured iteration must be durable before abort or a later
-                // request can win the race. This is not a text-chunk counter.
-                await params.provider.updateJob(params.jobId, {
-                    usage: requestUsage, leaseOwner: params.context.leaseOwner,
-                });
+                await progress.saveUsage();
             }
-            if (evt.type === 'text') {
+            if (normalizedEvent.type === 'text') {
                 fullContent = contentBase + normalizedState.cumulativeText;
                 chunks = normalizedState.chunks;
-                pendingChunk += normalizedEvent.type === 'text' ? normalizedEvent.text : '';
-
-                maybeScheduleProgressFlush(firstText);
-                if (evt.text) firstText = false;
-                if (flushError) {
-                    throw flushError;
-                }
-            } else if (evt.type === 'reasoning') {
-                // Reasoning is progress: it must be flushed and broadcast even
-                // when no visible answer text exists.
+                progress.delta(firstText);
+                firstText = false;
+            } else if (evt.type === 'reasoning' && evt.text) {
                 fullReasoning = reasoningBase + normalizedState.reasoningText;
-                pendingReasoning += evt.text;
-                maybeScheduleProgressFlush(firstReasoning);
-                if (evt.text) firstReasoning = false;
-                if (flushError) {
-                    throw flushError;
-                }
+                progress.delta(firstReasoning);
+                firstReasoning = false;
             }
         }
 
@@ -902,17 +937,9 @@ export async function consumeBackgroundStream(params: {
             });
             fullContent = contentBase + normalizedState.cumulativeText;
             chunks = normalizedState.chunks;
-            pendingChunk += continuationTail;
         }
 
-        clearFlushTimer();
-        if (pendingChunk || pendingReasoning) {
-            await flushPending();
-        }
-        await flushInFlight;
-        if (flushError) {
-            throw flushError;
-        }
+        await progress.flush();
         normalizedState = finishNormalizedIteration(
             normalizedState,
             params.context.execution?.chatLimits?.toolIterations ?? DEFAULT_CHAT_LIMITS.toolIterations
@@ -923,16 +950,10 @@ export async function consumeBackgroundStream(params: {
     } catch (err) {
         if (isBackgroundJobLeaseLost(err)) throw err;
         normalizedState = failNormalizedStream(normalizedState, err);
-        clearFlushTimer();
-        try {
-            if (pendingChunk || pendingReasoning) await flushPending();
-            await flushInFlight;
-        } catch {
-            /* terminal handling below remains authoritative */
-        }
+        await progress.recover();
         await terminal.fail(err, normalizedState.iteration);
     } finally {
-        clearFlushTimer();
+        progress.dispose();
         pauseJobLiveState(params.jobId, attempt);
     }
 }
@@ -970,22 +991,19 @@ export async function consumeBackgroundStreamWithTools(params: {
     const reasoningBase = params.context.execution?.reasoningBase ?? '';
     let fullContent = contentBase;
     let fullReasoning = reasoningBase;
-    let chunks = 0;
-    let normalizedState = params.context.execution?.normalizedToolState
-        ? {
-              ...params.context.execution.normalizedToolState,
-              cumulativeText: '',
-              iterationText: '',
-              reasoningText: '',
-              terminal: 'active' as const,
-          }
-        : createNormalizedStreamState({
-              outputLimitBytes: MAX_CANONICAL_MESSAGE_OUTPUT_BYTES,
-          });
-    const terminal = createStreamTerminal(params, 'tools', () => ({
+    const initial = initialStreamState(params.context, persistedJob);
+    const resumed = params.context.execution?.normalizedToolState;
+    let normalizedState = resumed ? {
+        ...resumed, cumulativeText: '', iterationText: '', reasoningText: '',
+        outputBytes: 0, outputJsonBytes: 0, outputLimitBytes: initial.outputLimitBytes,
+        chunks: initial.chunks,
+    } : initial;
+    let chunks = initial.chunks;
+    const readProgress = () => ({
         content: fullContent, reasoning: fullReasoning, usage: requestUsage, attempt, chunksReceived: chunks,
-        toolCalls: Array.from(toolStates.values()),
-    }));
+    });
+    const readTools = () => Array.from(toolStates.values());
+    const terminal = createStreamTerminal(params, 'tools', () => ({ ...readProgress(), toolCalls: readTools() }));
     const tools = snapshotToolDefinitions(
         Array.isArray(params.body.tools)
             ? (params.body.tools as ToolDefinition[])
@@ -1013,14 +1031,9 @@ export async function consumeBackgroundStreamWithTools(params: {
     let nextToolRound = 0;
     const setToolState = (id: string, state: JobToolCall) => {
         toolStates.set(id, { ...state, ...toolReplay.get(id) });
+        progress.markToolsDirty();
     };
     const toolLedger = new Map<string, ToolLedgerEntry>();
-    let firstText = true;
-    let firstReasoning = true;
-    let pendingProviderContent = '';
-    let pendingProviderReasoning = '';
-    let providerDirtyEvents = 0;
-    let lastProviderFlushAt = Date.now();
     const attempt = params.context.attempt ?? persistedJob?.attempts;
     let requestUsage = readRequestUsage(persistedJob?.usage) ?? readRequestUsage(normalizedState.requestUsage);
     for (const call of persistedJob?.tool_calls ?? []) {
@@ -1043,40 +1056,11 @@ export async function consumeBackgroundStreamWithTools(params: {
         });
     }
 
-    let flushTimer: ReturnType<typeof setTimeout> | undefined;
-    let progressWrite = Promise.resolve();
-    const flushProviderProgress = (force = false) => {
-        if (!providerDirtyEvents) return progressWrite;
-        const remaining = lastProviderFlushAt + 500 - Date.now();
-        if (!force && remaining > 0 && pendingProviderContent.length + pendingProviderReasoning.length < 16 * 1024) {
-            flushTimer ??= setTimeout(() => { void flushProviderProgress(true).catch(() => {}); }, remaining);
-            return progressWrite;
-        }
-        clearTimeout(flushTimer);
-        flushTimer = undefined;
-        const contentChunk = pendingProviderContent;
-        const reasoningChunk = pendingProviderReasoning;
-        const committed = { attempt, contentLength: fullContent.length, reasoningLength: fullReasoning.length, chunksReceived: chunks };
-        const tool_calls = Array.from(toolStates.values());
-        pendingProviderContent = '';
-        pendingProviderReasoning = '';
-        providerDirtyEvents = 0;
-        lastProviderFlushAt = Date.now();
-        progressWrite = progressWrite.then(async () => {
-            await params.provider.updateJob(params.jobId, {
-                contentChunk: contentChunk || undefined, reasoningChunk: reasoningChunk || undefined,
-                chunksReceived: committed.chunksReceived, tool_calls, leaseOwner: params.context.leaseOwner,
-            });
-            if (contentChunk) emitJobDelta(params.jobId, contentChunk, { ...committed, reasoningLength: committed.reasoningLength - reasoningChunk.length });
-            if (reasoningChunk) emitJobReasoningDelta(params.jobId, reasoningChunk, committed);
-        });
-        return progressWrite;
-    };
+    const progress = createStreamProgress(params, readProgress, readTools);
 
     const emitToolState = async () => {
         const tool_calls = Array.from(toolStates.values());
-        providerDirtyEvents += 1;
-        await flushProviderProgress(true);
+        await progress.flush();
         const publicToolCalls = tool_calls.map((call) => ({
             ...call,
             result: call.result === undefined ? undefined : projectToolResult(call.result).ui,
@@ -1103,7 +1087,7 @@ export async function consumeBackgroundStreamWithTools(params: {
         ) return;
         // The checkpoint must never claim a tool is done before its visible
         // state and streamed text are durable in the job record.
-        await flushProviderProgress(true);
+        await progress.flush();
         const nextToolChoice = isForcedFunctionToolChoice(activeToolChoice)
             ? 'auto'
             : activeToolChoice;
@@ -1384,7 +1368,7 @@ export async function consumeBackgroundStreamWithTools(params: {
                 }
             }
 
-            const projectedResult = projectToolResult(toolResultText);
+            const projectedResult = projectToolResultBounded(toolResultText);
             if (replayReference) projectedResult.durable = replayReference;
             else if (historyJob) projectedResult.durable = await retainBackgroundToolResult(historyJob, projectedResult.durable, toolCall.id);
             logBackgroundEvent('info', 'background.tools.call.completed', {
@@ -1467,21 +1451,23 @@ export async function consumeBackgroundStreamWithTools(params: {
     initJobLiveState(params.jobId, { contentBase, reasoningBase, attempt, usage: requestUsage });
     try {
         const resumedQueue = params.context.execution?.pendingToolCalls as ToolCall[] | undefined;
-        if (resumedQueue?.length) {
+        if (resumed?.terminal === 'failed' || resumed?.terminal === 'aborted')
+            throw new Error('Cannot resume a failed or aborted generation.');
+        if (normalizedState.terminal === 'active' && resumedQueue?.length) {
+            // Older checkpoints may have a queue without a reducer snapshot.
+            if (!resumed) normalizedState.iterationToolCallIds = resumedQueue.map(call => call.id);
             const parked = await processToolQueue(routing ? routingDiscoveriesLast(resumedQueue) : resumedQueue);
             if (parked) return;
-            normalizedState = finishNormalizedIteration(
-                normalizedState,
-                toolIterationLimit
-            ).state;
+        } else if (resumed?.terminal === 'active' && resumed.iteration > 0) {
+            // A browser result can settle the last call without a remaining queue.
+            normalizedState = finishNormalizedIteration(normalizedState, toolIterationLimit).state;
         }
-        for (;;) {
-            // A browser result can resume with no remaining queue. Check the
-            // prior tool iteration before opening another paid model request.
-            normalizedState = finishNormalizedIteration(
-                normalizedState,
-                toolIterationLimit
-            ).state;
+        while (normalizedState.terminal === 'active') {
+            let firstText = true;
+            let firstReasoning = true;
+            const continuation = params.context.execution?.continuation;
+            const normalizer = continuation && normalizedState.iteration === 0
+                ? createContinuationDeltaNormalizer(contentBase, continuation.prefix) : null;
             normalizedState = beginNormalizedIteration(normalizedState);
             const loopIteration = normalizedState.iteration;
             logBackgroundEvent('info', 'background.tools.iteration.started', {
@@ -1538,42 +1524,32 @@ export async function consumeBackgroundStreamWithTools(params: {
             let loopContent = '';
             let providerState: Record<string, unknown>[] = [];
             for await (const evt of readBackgroundModelEvents(upstream.body, params.body.model, params.streamedFieldMode, params.abortSignal)) {
+                progress.check();
                 if (evt.type === 'provider_state') { providerState = evt.items; continue; }
-                await assertJobNotAborted({
-                    provider: params.provider,
-                    jobId: params.jobId,
-                    abortSignal: params.abortSignal,
-                });
                 const usage = evt.type === 'usage' ? normalizeOpenAiUsage(evt.usage, usagePrefix?.model ?? '') : undefined;
                 const measuredEvent = evt.type === 'usage' && usage
                     ? { ...evt, usage, requestUsage: attachRequestUsage(usagePrefix, usage, {
                         requestId: usageRequestId, iteration: loopIteration, measuredAt: Date.now(),
                     }) } : evt;
-                normalizedState = reduceNormalizedStreamEvent(normalizedState, measuredEvent);
+                const event = evt.type === 'text' && normalizer
+                    ? { ...evt, text: normalizer.push(evt.text) } : measuredEvent;
+                if (event.type === 'text' && !event.text) continue;
+                normalizedState = reduceNormalizedStreamEvent(normalizedState, event);
                 if (evt.type === 'usage' && normalizedState.requestUsage) {
                     requestUsage = normalizedState.requestUsage;
-                    await params.provider.updateJob(params.jobId, {
-                        usage: requestUsage, leaseOwner: params.context.leaseOwner,
-                    });
+                    await progress.saveUsage();
                 }
-                if (evt.type === 'text') {
+                if (event.type === 'text') {
                     fullContent = contentBase + normalizedState.cumulativeText;
                     loopContent = normalizedState.iterationText;
                     chunks = normalizedState.chunks;
-                    pendingProviderContent += evt.text;
-                    providerDirtyEvents += 1;
-                    await flushProviderProgress(firstText);
-                    if (evt.text) firstText = false;
+                    progress.delta(firstText);
+                    firstText = false;
                 }
-                if (evt.type === 'reasoning') {
-                    // Reasoning-only progress must persist and broadcast even
-                    // when no answer text exists for this iteration.
-                    fullReasoning =
-                        reasoningBase + normalizedState.reasoningText;
-                    pendingProviderReasoning += evt.text;
-                    providerDirtyEvents += 1;
-                    await flushProviderProgress(firstReasoning);
-                    if (evt.text) firstReasoning = false;
+                if (evt.type === 'reasoning' && evt.text) {
+                    fullReasoning = reasoningBase + normalizedState.reasoningText;
+                    progress.delta(firstReasoning);
+                    firstReasoning = false;
                 }
                 if (evt.type === 'tool_call') {
                     const toolCall = evt.tool_call;
@@ -1609,7 +1585,14 @@ export async function consumeBackgroundStreamWithTools(params: {
                 }
             }
 
-            await flushProviderProgress(true);
+            const tail = normalizer?.finish();
+            if (tail) {
+                normalizedState = reduceNormalizedStreamEvent(normalizedState, { type: 'text', text: tail });
+                fullContent = contentBase + normalizedState.cumulativeText;
+                loopContent = normalizedState.iterationText;
+                chunks = normalizedState.chunks;
+            }
+            await progress.flush();
 
             if (normalizedState.iterationToolCallIds.length === 0) {
                 normalizedState = finishNormalizedIteration(
@@ -1647,31 +1630,18 @@ export async function consumeBackgroundStreamWithTools(params: {
                 await persistToolCheckpoint(iterationCalls, undefined, params.context.execution.delegationRecoveryPolicy === 'v1');
             const parked = await processToolQueue(iterationCalls);
             if (parked) return;
-            await flushProviderProgress(true);
-
-            normalizedState = finishNormalizedIteration(
-                normalizedState,
-                toolIterationLimit
-            ).state;
-
         }
 
         await terminal.requireStreaming();
-        await flushProviderProgress(true);
+        await progress.flush();
         await terminal.complete(normalizedState.completionNotice);
     } catch (err) {
         if (isBackgroundJobLeaseLost(err)) throw err;
         normalizedState = failNormalizedStream(normalizedState, err);
-        // Preserve the last coalesced text/tool snapshot before publishing a
-        // terminal error. A failed flush must not hide the original failure.
-        try {
-            await flushProviderProgress(true);
-        } catch {
-            /* terminal handling below remains authoritative */
-        }
+        await progress.recover();
         await terminal.fail(err, normalizedState.iteration);
     } finally {
-        clearTimeout(flushTimer);
+        progress.dispose();
         pauseJobLiveState(params.jobId, attempt);
     }
 }

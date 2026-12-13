@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { ref, computed } from 'vue';
+import { ref, computed, shallowRef } from 'vue';
+import { createStreamAccumulator } from '~/composables/chat/useStreamAccumulator';
 import type { ChatMessage, SendMessageParams } from '~/utils/chat/types';
 import { useToolRegistry } from '~/utils/chat/tool-registry';
 import type { AssistantPersister } from '../types';
@@ -441,7 +442,7 @@ describe('continue/retry regressions', () => {
                     error: null,
                 },
             ]);
-            const tailAssistant = ref<{
+            const tailAssistant = shallowRef<{
                 id: string;
                 role: string;
                 text: string;
@@ -451,7 +452,8 @@ describe('continue/retry regressions', () => {
                 file_hashes?: string[];
                 toolCalls?: unknown[] | null;
             } | null>(null);
-            const streamAccAppend = vi.fn();
+            const streamAcc = createStreamAccumulator();
+            const hydrate = vi.spyOn(streamAcc, 'hydrate');
 
             continuation = continueMessageImpl(
                 {
@@ -459,20 +461,18 @@ describe('continue/retry regressions', () => {
                     tailAssistant: tailAssistant as any,
                     rawMessages: rawMessages as any,
                     messages: messages as any,
-                    streamAcc: {
-                        reset: vi.fn(),
-                        append: streamAccAppend,
-                        finalize: vi.fn(),
-                        state: { finalized: false },
-                    },
+                    streamAcc,
                 },
                 'a1'
             );
 
             await chunkConsumed;
+            expect(messages.value[0]).toMatchObject({ text: 'Hello', reasoning_text: null });
+            expect(tailAssistant.value).not.toBe(messages.value[0]);
+            expect(hydrate).toHaveBeenCalledExactlyOnceWith({ text: 'Hello', reasoningText: null });
             if (type === 'superseded-image') {
                 await continuation;
-                expect(streamAccAppend.mock.calls.map(([delta]) => delta).join('')).toBe('Hello');
+                expect(streamAcc.getText()).toBe('Hello');
                 expect(tailAssistant.value?.text).toBe('Hello');
                 expect(persistAssistant.mock.calls.every(([patch]) => !String(patch.content).includes('file-hash:'))).toBe(true);
                 expect(reportErrorSpy).not.toHaveBeenCalled();
@@ -493,16 +493,16 @@ describe('continue/retry regressions', () => {
             }
             expect(persistAssistant.mock.lastCall?.[0]).toMatchObject({ content, reasoning });
             expect(persistAssistant.mock.calls[0]?.[0].finalize).not.toBe(true);
-            const liveText = streamAccAppend.mock.calls
-                .filter(([, options]) => options.kind === 'text')
-                .map(([delta]) => delta).join('');
-            expect(liveText).toBe(content);
+            expect(streamAcc.state.text).toBe(content);
+            expect(streamAcc.state.reasoningText).toBe(reasoning ?? '');
 
             release();
             await continuation;
             expect(messages.value.map((m) => m.id)).toEqual(['a1']);
             expect(tailAssistant.value?.text).toBe(content);
-            expect(streamAccAppend).toHaveBeenCalled();
+            expect(messages.value[0]).toMatchObject({ text: content, pending: false });
+            expect(messages.value[0]?.reasoning_text ?? null).toBe(reasoning);
+            expect(streamAcc.state.finalized).toBe(true);
             expect(reportErrorSpy).not.toHaveBeenCalled();
             const writes = persistAssistant.mock.calls.length;
             await vi.advanceTimersByTimeAsync(1_000);

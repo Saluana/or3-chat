@@ -217,6 +217,25 @@ function clearClientToolJournal(key: string): void {
     }
 }
 
+function clearClientToolRetry(key: string): void {
+    const timer = clientToolRetryTimers.get(key);
+    if (timer) clearTimeout(timer);
+    clientToolRetryTimers.delete(key);
+    clientToolRetryAttempts.delete(key);
+    clientToolClaimDeferredUntil.delete(key);
+}
+
+function projectWaitingTools(tracker: BackgroundJobTracker, status: BackgroundJobStatus): BackgroundJobStatus {
+    const waiting = tracker.clientToolOtherDeviceCalls;
+    if (!waiting?.size || !status.tool_calls) return status;
+    return {
+        ...status,
+        tool_calls: status.tool_calls.map(call =>
+            call.id && waiting.has(call.id) && call.status === 'pending' && call.runtime === 'client'
+                ? { ...call, waitingOtherDevice: true } : call),
+    };
+}
+
 async function executePendingClientTool(
     tracker: BackgroundJobTracker,
     callId: string,
@@ -261,7 +280,29 @@ async function executePendingClientTool(
     };
     const dispatch = (async () => {
         if (!(await canExecute())) return;
-        const returned = await claimBackgroundClientTool(tracker.jobId, callId);
+        let mismatch = false;
+        const returned = await claimBackgroundClientTool(tracker.jobId, callId, () => { mismatch = true; });
+        if (mismatch) {
+            if (!canDispatch() || tracker.canonicalFinalized ||
+                (status.attempt !== undefined && tracker.lastAttempt !== undefined &&
+                    status.attempt < tracker.lastAttempt)) return;
+            const calls = latestTools.get(tracker) ?? status.tool_calls;
+            if (!calls?.some(call => call.id === callId && call.status === 'pending')) return;
+            (tracker.clientToolOtherDeviceCalls ??= new Set()).add(callId);
+            clearClientToolRetry(dispatchKey);
+            // The owner may take minutes to finish without another SSE frame.
+            notifyBackgroundSubscribers(tracker, 'onUpdate', {
+                status: projectWaitingTools(tracker, {
+                    ...status, tool_calls: calls, content: tracker.lastContent,
+                    content_length: tracker.lastContent.length, content_delta: undefined,
+                    content_reset: false, reasoning_reset: false, reasoning_delta: undefined,
+                    reasoning_text: tracker.lastReasoning, reasoning_length: tracker.lastReasoning.length,
+                    usage: tracker.lastUsage, workflow_state: tracker.lastWorkflowState,
+                }),
+                content: tracker.lastContent, delta: '', reasoning: tracker.lastReasoning,
+            });
+            return;
+        }
         if (!returned) {
             // Another tab may hold the lease. Status updates can arrive every
             // 250ms, so defer conflicting claims while leaving recovery active.
@@ -447,6 +488,7 @@ function dispatchPendingClientTools(
     if (status.status !== 'streaming') {
         clearClientToolRetriesForJob(tracker.jobId);
         clearClientToolJournalsForJob(tracker.jobId);
+        tracker.clientToolOtherDeviceCalls?.clear();
         for (const [key, active] of clientToolDispatches) {
             if (key.startsWith(`${tracker.jobId}:`)) {
                 active.abortController.abort();
@@ -458,6 +500,7 @@ function dispatchPendingClientTools(
     for (const call of status.tool_calls ?? []) {
         if (call.id && call.runtime === 'client' && call.status === 'pending') {
             const dispatchKey = `${tracker.jobId}:${call.id}`;
+            if (tracker.clientToolOtherDeviceCalls?.has(call.id)) continue;
             if (!clientToolRetryTimers.has(dispatchKey)) {
                 const attempts = clientToolRetryAttempts.get(dispatchKey) ?? 0;
                 clientToolRetryAttempts.set(dispatchKey, attempts + 1);
@@ -483,11 +526,8 @@ function dispatchPendingClientTools(
             });
         } else if (call.id && call.runtime === 'client') {
             const key = `${tracker.jobId}:${call.id}`;
-            const timer = clientToolRetryTimers.get(key);
-            if (timer) clearTimeout(timer);
-            clientToolRetryTimers.delete(key);
-            clientToolRetryAttempts.delete(key);
-            clientToolClaimDeferredUntil.delete(key);
+            tracker.clientToolOtherDeviceCalls?.delete(call.id);
+            clearClientToolRetry(key);
             clearClientToolJournal(clientToolJournalKey(tracker.jobId, call.id));
         }
     }
@@ -629,6 +669,15 @@ function setReconnecting(tracker: BackgroundJobTracker, reconnecting: boolean): 
 }
 
 /** Observe browser connectivity only while this tracker owns a live transport. */
+function resetSseFailures(tracker: BackgroundJobTracker): void {
+    tracker.sseConsecutiveFailures = 0;
+    tracker.sseRetryNotBefore = undefined;
+}
+
+function canRetrySse(tracker: BackgroundJobTracker): boolean {
+    return !tracker.sseRetryNotBefore || Date.now() >= tracker.sseRetryNotBefore;
+}
+
 function observeConnectivity(tracker: BackgroundJobTracker): void {
     if (tracker.disposeConnectivity || typeof window === 'undefined') return;
     const offline = () => {
@@ -644,6 +693,7 @@ function observeConnectivity(tracker: BackgroundJobTracker): void {
         });
     };
     const online = () => {
+        resetSseFailures(tracker);
         if (!tracker.active || tracker.terminalStatus) return;
         const generation = tracker.sseGeneration;
         const drain = tracker.streamChain ?? Promise.resolve();
@@ -822,10 +872,51 @@ async function ensureFullBackgroundStatus(
     }
 }
 
-/**
- * Internal helper. Processes a background job status update and notifies subscribers.
- */
+type ProjectionWrite = () => Promise<void>;
+const queuedTextWrites = new WeakMap<BackgroundJobTracker, { write: ProjectionWrite }>();
+
+function queueStreamingProjection(tracker: BackgroundJobTracker, textOnly: boolean, write: ProjectionWrite): void {
+    // Retain only the latest cumulative text while Dexie is busy. Resets,
+    // attempt changes and metadata transitions are ordering boundaries.
+    const pending = queuedTextWrites.get(tracker);
+    if (textOnly && pending) {
+        pending.write = write;
+        return;
+    }
+    const entry = { write };
+    if (textOnly) queuedTextWrites.set(tracker, entry);
+    else queuedTextWrites.delete(tracker);
+    tracker.persistenceChain = (tracker.persistenceChain ?? Promise.resolve()).then(() => {
+        if (queuedTextWrites.get(tracker) === entry) queuedTextWrites.delete(tracker);
+        return entry.write();
+    }).catch(error => bgStreamWarn('stream-persistence-failed', {
+        jobId: tracker.jobId, error: String(error),
+    }));
+}
+
+// A full snapshot requested during reattachment can race the live transport.
+// Serialize that overlap while terminal persistence drains the accepted frames.
+const terminalHandlers = new WeakMap<BackgroundJobTracker, Promise<boolean>>();
+
 async function handleBackgroundStatus(
+    tracker: BackgroundJobTracker,
+    status: BackgroundJobStatus
+): Promise<boolean> {
+    while (terminalHandlers.has(tracker)) {
+        if (!await terminalHandlers.get(tracker)) return false;
+    }
+    if (tracker.terminalStatus) return false;
+    const handling = applyBackgroundStatus(tracker, status);
+    if (status.status === 'streaming') return handling;
+    terminalHandlers.set(tracker, handling);
+    try {
+        return await handling;
+    } finally {
+        terminalHandlers.delete(tracker);
+    }
+}
+
+async function applyBackgroundStatus(
     tracker: BackgroundJobTracker,
     status: BackgroundJobStatus
 ): Promise<boolean> {
@@ -852,6 +943,10 @@ async function handleBackgroundStatus(
     let nextStatus = status;
     if (nextStatus.status !== 'streaming') {
         nextStatus = await ensureFullBackgroundStatus(tracker, nextStatus);
+        await tracker.persistenceChain;
+    } else if (tracker.canonicalFinalized || (nextStatus.attempt !== undefined &&
+        tracker.staleThroughAttempt !== undefined && nextStatus.attempt <= tracker.staleThroughAttempt)) {
+        return true;
     }
     if (
         typeof nextStatus.attempt === 'number' &&
@@ -862,8 +957,9 @@ async function handleBackgroundStatus(
     if (!isActive()) return false;
     if (nextStatus.status !== 'streaming' || typeof navigator === 'undefined' || navigator.onLine !== false)
         setReconnecting(tracker, false);
-    const resetUsage = isBackgroundUsageReset(nextStatus, tracker.lastAttempt) ||
-        tracker.usageResetPending === true;
+    // A delayed reset write belongs to storage. Live usage already advanced
+    // with the reset frame and may now contain a newer measurement.
+    const resetUsage = isBackgroundUsageReset(nextStatus, tracker.lastAttempt);
     const incomingUsage = readRequestUsage(nextStatus.usage);
     let usage = !resetUsage && tracker.lastUsage &&
         (!incomingUsage || incomingUsage.iteration < tracker.lastUsage.iteration)
@@ -912,32 +1008,54 @@ async function handleBackgroundStatus(
             streaming: tracker.streaming,
         });
     }
-    const persistence = await persistBackgroundJobUpdate(
-        tracker,
-        nextStatus,
-        safeContent,
-        replace,
-        safeReasoning,
-        replaceReasoning
+    const previousAttempt = tracker.lastAttempt;
+    const snapshot = nextStatus;
+    const persist = (): ReturnType<typeof persistBackgroundJobUpdate> => persistBackgroundJobUpdate(
+        tracker, snapshot, safeContent, replace, safeReasoning, replaceReasoning, { previousAttempt }
     ).catch((error) => {
         bgStreamWarn('status-persist-failed', {
             jobId: tracker.jobId,
-            status: nextStatus.status,
+            status: snapshot.status,
             error: error instanceof Error ? error.message : String(error),
         });
         return { persisted: false as const, missing: false as const };
     });
-    if ('staleAttempt' in persistence && persistence.staleAttempt) return true;
-    if ('superseded' in persistence && persistence.superseded) {
+    const streaming = snapshot.status === 'streaming';
+    if (streaming) {
+        // Keep the transport chain free to accept the next delta. Only the
+        // persistence chain owns the durable cursors and the pending reset.
+        const textOnly = !replace && !replaceReasoning && !snapshot.content_reset && !snapshot.reasoning_reset &&
+            snapshot.attempt === previousAttempt && !snapshot.tool_calls && !snapshot.workflow_state && !snapshot.usage;
+        queueStreamingProjection(tracker, textOnly, async () => {
+            if (!tracker.active || tracker.canonicalFinalized ||
+                (snapshot.attempt !== undefined && tracker.staleThroughAttempt !== undefined &&
+                    snapshot.attempt <= tracker.staleThroughAttempt)) return;
+            if (isBackgroundUsageReset(snapshot, previousAttempt)) tracker.usageResetPending = true;
+            const result = await persist();
+            if (!tracker.active) return;
+            if (result.superseded) {
+                await interruptBackgroundTracking(tracker, 'Background response was superseded', {
+                    interrupt: false, kind: 'protocol',
+                });
+            } else if (result.canonicalFinalized) {
+                tracker.canonicalFinalized = true;
+            } else if (result.staleAttempt) {
+                tracker.staleThroughAttempt = snapshot.attempt;
+            }
+        });
+    }
+    const persistence = streaming ? undefined : await persist();
+    if (!isActive()) return false;
+    if (persistence?.staleAttempt) return true;
+    if (persistence?.superseded) {
         await interruptBackgroundTracking(tracker, 'Background response was superseded', {
             interrupt: false, kind: 'protocol',
         });
         return false;
     }
     const canonicalFinalized =
-        'canonicalFinalized' in persistence && persistence.canonicalFinalized === true;
-    if (canonicalFinalized && nextStatus.status === 'streaming') return true;
-    if (persistence.persisted && 'usage' in persistence) {
+        persistence?.canonicalFinalized === true;
+    if (persistence?.persisted && 'usage' in persistence) {
         usage = persistence.usage;
         nextStatus = { ...nextStatus, usage };
     }
@@ -947,11 +1065,12 @@ async function handleBackgroundStatus(
     tracker.lastContent = safeContent;
     tracker.lastReasoning = safeReasoning;
     tracker.lastUsage = usage;
-    tracker.usageResetPending = resetUsage && !usage && !persistence.persisted;
+    if (persistence && !persistence.persisted && resetUsage && !usage)
+        tracker.usageResetPending = true;
     if (nextStatus.workflow_state && typeof nextStatus.workflow_state === 'object') {
         tracker.lastWorkflowState = nextStatus.workflow_state;
     }
-    if (!persistence.persisted && !canonicalFinalized) {
+    if (persistence && !persistence.persisted && !canonicalFinalized) {
         // Local projection failures must never cancel a valid server job. The
         // next status will retry persistence while subscribers keep receiving
         // live progress.
@@ -960,7 +1079,7 @@ async function handleBackgroundStatus(
             status: nextStatus.status,
         });
     }
-    if (persistence.persisted && persistence.workflowState) {
+    if (persistence?.persisted && persistence.workflowState) {
         tracker.lastWorkflowState = persistence.workflowState;
         nextStatus = {
             ...nextStatus,
@@ -972,7 +1091,7 @@ async function handleBackgroundStatus(
     }
 
     const update: BackgroundJobUpdate = {
-        status: nextStatus,
+        status: projectWaitingTools(tracker, nextStatus),
         content: safeContent,
         delta,
         replace,
@@ -982,7 +1101,10 @@ async function handleBackgroundStatus(
         ...(canonicalFinalized ? { canonicalFinalized: true } : {}),
     };
     const workflowVersion = workflowVersionOf(nextStatus.workflow_state);
-    if (!canonicalFinalized)
+    // A canonical heartbeat with no payload must not replace a finalized card.
+    const emptyHeartbeat = tracker.canonicalHistory && streaming && !safeContent && !safeReasoning &&
+        !replace && !replaceReasoning && !nextStatus.tool_calls && !nextStatus.workflow_state && !usage;
+    if (!canonicalFinalized && !emptyHeartbeat)
         notifyBackgroundSubscribers(tracker, 'onUpdate', update);
     if (
         !canonicalFinalized &&
@@ -993,7 +1115,7 @@ async function handleBackgroundStatus(
         dispatchWorkflowStateUpdate(tracker.messageId, nextStatus.workflow_state);
     }
 
-    if (nextStatus.status !== 'streaming') {
+    if (persistence && nextStatus.status !== 'streaming') {
         tracker.disposeConnectivity?.();
         tracker.terminalStatus = nextStatus;
         tracker.terminalContent = safeContent;
@@ -1254,8 +1376,9 @@ async function interruptBackgroundTracking(
         message,
         interrupt: options.interrupt,
     });
-    if (options.interrupt) tracker.status = 'error';
     if (options.interrupt || options.pause) {
+        await tracker.persistenceChain;
+        if (options.interrupt) tracker.status = 'error';
         await persistBackgroundTrackingInterruption(tracker, {
             interrupt: options.interrupt, message, tools: latestTools.get(tracker),
         }).catch((error) => {
@@ -1404,10 +1527,13 @@ async function pollBackgroundJob(tracker: BackgroundJobTracker): Promise<void> {
         }
         if (!isActive() || tracker.pollRunId !== runId) break;
 
+        const beforeContent = tracker.lastContent;
+        const beforeReasoning = tracker.lastReasoning;
+        const beforeTools = latestTools.get(tracker);
         const shouldContinue = await handleBackgroundStatus(tracker, status);
         if (!shouldContinue) break;
         if (
-            tracker.preferSse &&
+            tracker.preferSse && canRetrySse(tracker) &&
             tracker.subscribers.size > 0 &&
             tracker.status === 'streaming' &&
             !tracker.streaming
@@ -1422,10 +1548,19 @@ async function pollBackgroundJob(tracker: BackgroundJobTracker): Promise<void> {
             return;
         }
 
-        const pollInterval =
-            tracker.subscribers.size > 0
-                ? BACKGROUND_JOB_POLL_INTERVAL_ACTIVE_MS
-                : BACKGROUND_JOB_POLL_INTERVAL_MS;
+        let pollInterval = tracker.subscribers.size > 0
+            ? BACKGROUND_JOB_POLL_INTERVAL_ACTIVE_MS : BACKGROUND_JOB_POLL_INTERVAL_MS;
+        if (!tracker.subscribers.size && tracker.preferServerNotifications) {
+            const tools = latestTools.get(tracker);
+            const busy = beforeContent !== tracker.lastContent || beforeReasoning !== tracker.lastReasoning ||
+                JSON.stringify(beforeTools ?? []) !== JSON.stringify(tools ?? []) ||
+                tools?.some(call => call.runtime === 'client' && call.status === 'pending') ||
+                Array.from(clientToolDispatches.keys()).some(key => key.startsWith(`${tracker.jobId}:`));
+            tracker.detachedIdlePolls = busy ? 0 : Math.min(4, (tracker.detachedIdlePolls ?? 0) + 1);
+            pollInterval = Math.min(5_000, pollInterval * 2 ** Math.max(0, tracker.detachedIdlePolls - 1));
+        } else {
+            tracker.detachedIdlePolls = 0;
+        }
         await abortableDelay(pollInterval, pollAbortController.signal);
     }
     } catch (error) {
@@ -1527,7 +1662,8 @@ function startBackgroundJobTracking(
     }
     tracker.active = true;
     observeConnectivity(tracker);
-    if (options?.useSse) {
+    if (options?.useSse && canRetrySse(tracker)) {
+        tracker.sseOpenedAt = Date.now();
         bgStreamLog('start-sse', {
             jobId: tracker.jobId,
             offset: tracker.lastContent.length,
@@ -1565,6 +1701,11 @@ function startBackgroundJobTracking(
 
         const fallbackToPolling = () => {
             if (tracker.sseGeneration !== sseGeneration) return;
+            if (tracker.sseOpenedAt !== undefined && Date.now() - tracker.sseOpenedAt >= 30_000)
+                resetSseFailures(tracker);
+            const failures = (tracker.sseConsecutiveFailures ?? 0) + 1;
+            tracker.sseConsecutiveFailures = failures;
+            tracker.sseRetryNotBefore = Date.now() + ([1_000, 2_000, 5_000, 15_000][failures - 1] ?? 30_000);
             // Drain already-accepted SSE updates before polling so an older
             // event cannot land after polling has advanced the offset.
             void chain.finally(() => {
@@ -1611,6 +1752,8 @@ function startBackgroundJobTracking(
                             }
                             return handleBackgroundStatus(tracker, status).then(
                                 (shouldContinue) => {
+                                    if (!closed && tracker.sseGeneration === sseGeneration)
+                                        resetSseFailures(tracker);
                                     if (!shouldContinue) {
                                         closeStream();
                                     }
@@ -1631,7 +1774,9 @@ function startBackgroundJobTracking(
                             closeStream();
                             fallbackToPolling();
                         });
-                    tracker.streamChain = chain;
+                    // Explicit drains (reattach/offline) include accepted writes.
+                    // Subsequent SSE frames only wait for the live handler above.
+                    tracker.streamChain = chain.then(() => tracker.persistenceChain);
                 },
                 onError: (error) => {
                     if (closed || tracker.sseGeneration !== sseGeneration) return;
@@ -1664,7 +1809,7 @@ function startBackgroundJobTracking(
             });
             setReconnecting(tracker, true);
             closeStream();
-            void pollBackgroundJob(tracker);
+            fallbackToPolling();
             return;
         }
 
@@ -1919,6 +2064,8 @@ export function subscribeBackgroundJob(
 ): () => void {
     if (typeof tracker.pollRunId !== 'number') tracker.pollRunId = 0;
     if (typeof tracker.preferSse !== 'boolean') tracker.preferSse = false;
+    const wakeDetachedPoll = tracker.polling && (tracker.detachedIdlePolls ?? 0) > 1;
+    tracker.detachedIdlePolls = 0;
     tracker.subscribers.add(subscriber);
     try { subscriber.onReconnecting?.(Boolean(tracker.reconnecting)); } catch { /* Viewer callbacks are isolated. */ }
     bgStreamLog('subscriber-added', {
@@ -1930,7 +2077,7 @@ export function subscribeBackgroundJob(
         status: tracker.status,
     });
     if (
-        tracker.preferSse &&
+        tracker.preferSse && canRetrySse(tracker) &&
         tracker.subscribers.size > 0 &&
         tracker.status === 'streaming' &&
         !tracker.streaming
@@ -1946,6 +2093,9 @@ export function subscribeBackgroundJob(
             });
         }
         startBackgroundJobTracking(tracker, { useSse: true });
+    } else if (wakeDetachedPoll && !tracker.terminalStatus) {
+        tracker.polling = false;
+        void pollBackgroundJob(tracker);
     }
     return () => {
         tracker.subscribers.delete(subscriber);

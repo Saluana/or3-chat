@@ -14,7 +14,7 @@ import { getChatJobExecution, type BackgroundJob } from '../../../utils/backgrou
 import { readRequestUsage, type RequestUsage } from '../../../../shared/chat/compaction';
 import { toolCallFingerprint } from '../../../../shared/chat/tool-ledger';
 import { shouldResetBackgroundContent } from '../../../utils/background-jobs/recovery';
-import { projectJobView, projectJobViewWithChildStatus } from '../../../utils/background-jobs/job-view';
+import { projectJobView, projectJobViewWithChildStatus, projectViewerToolCalls } from '../../../utils/background-jobs/job-view';
 import { readViewerSnapshot } from '../../../utils/background-jobs/viewers';
 import { requireJobWorkspaceAccess } from '../../../utils/background-jobs/access';
 import { getJobProvider } from '../../../utils/background-jobs/store';
@@ -193,6 +193,8 @@ export default defineEventHandler(async (event) => {
     const view = projectJobView(canonicalJob, getJobLiveState(jobId));
     const initialJob: BackgroundJob = {
         ...canonicalJob, ...view, attempts: view.attempt, reasoning: view.reasoning_text,
+        tool_calls: structuredClone(view.tool_calls),
+        workflow_state: structuredClone(view.workflow_state),
     };
 
     const query = getQuery(event);
@@ -227,9 +229,20 @@ export default defineEventHandler(async (event) => {
                 ? 0
                 : (initialJob.reasoning).length;
             let lastStatus: BackgroundJob['status'] = initialJob.status;
-            let lastToolCalls = JSON.stringify(initialJob.tool_calls);
+            // Only cache immutable viewer snapshots, never mutable producer objects.
+            const serialized = new WeakMap<object, string>();
+            const stateJson = (value: object | undefined): string | undefined => {
+                if (value === undefined) return undefined;
+                let json = serialized.get(value);
+                if (json === undefined) {
+                    json = JSON.stringify(value);
+                    serialized.set(value, json);
+                }
+                return json;
+            };
+            let lastToolCalls = stateJson(initialJob.tool_calls);
             let lastMeasuredUsage = readRequestUsage(initialJob.usage);
-            let lastUsage = JSON.stringify(lastMeasuredUsage);
+            let lastUsage = stateJson(lastMeasuredUsage);
             let lastWorkflowVersion = workflowStateVersionOf(
                 initialJob.workflow_state
             );
@@ -248,9 +261,14 @@ export default defineEventHandler(async (event) => {
             let suppressedTerminal: StreamEventPayload['status'] | null = null;
             let suppressedTerminalBytes = 0;
 
+            const res = event.node.res;
+            const onClientClose = () => {
+                if (!res.writableFinished) closeStream();
+            };
             const closeStream = () => {
                 if (isClosed()) return;
                 closed = true;
+                res?.off?.('close', onClientClose);
                 clearPendingUpdates();
 
                 try {
@@ -274,14 +292,14 @@ export default defineEventHandler(async (event) => {
             };
             cancelActiveStream = () => closeStream();
 
-            event.node.req.on('close', () => {
-                closeStream();
-            });
+            res?.once?.('close', onClientClose);
+            if (res?.destroyed) onClientClose();
+            if (isClosed()) return;
 
             let sentToolState: string | undefined;
             let sentWorkflowState: string | undefined;
             let sentAttempt: number | undefined;
-            const write = (payload: StreamEventPayload) => {
+            const write = (payload: StreamEventPayload, usage = payload.status.usage) => {
                 if (isClosed()) return;
                 if (suppressedTerminal && (
                     payload.status.attempt !== suppressedTerminal.attempt ||
@@ -303,16 +321,16 @@ export default defineEventHandler(async (event) => {
                         closeStream();
                         return;
                     }
-                    lastMeasuredUsage = payload.status.usage;
-                    lastUsage = JSON.stringify(lastMeasuredUsage);
+                    lastMeasuredUsage = usage;
+                    lastUsage = stateJson(lastMeasuredUsage);
                     return;
                 }
                 suppressedTerminal = null;
                 suppressedTerminalBytes = 0;
 
                 // JSON.stringify can return undefined for absent state at runtime.
-                const toolState = JSON.stringify(payload.status.tool_calls) as string | undefined;
-                const workflowState = JSON.stringify(payload.status.workflow_state) as string | undefined;
+                const toolState = stateJson(payload.status.tool_calls);
+                const workflowState = stateJson(payload.status.workflow_state);
                 const compact = stateDeltas && payload.event === 'delta' &&
                     payload.status.attempt === sentAttempt && !payload.status.content_reset;
                 const status: Record<string, unknown> = { ...payload.status };
@@ -333,8 +351,8 @@ export default defineEventHandler(async (event) => {
                 sentToolState = toolState;
                 sentWorkflowState = workflowState;
                 sentAttempt = payload.status.attempt;
-                lastMeasuredUsage = payload.status.usage;
-                lastUsage = JSON.stringify(lastMeasuredUsage);
+                lastMeasuredUsage = usage;
+                lastUsage = stateJson(lastMeasuredUsage);
             };
 
             // Send initial snapshot
@@ -363,6 +381,7 @@ export default defineEventHandler(async (event) => {
                     }),
                 });
             }
+            if (isClosed()) return;
             lastContentLength = initialJob.content.length;
             lastReasoningLength = (initialJob.reasoning).length;
             // The authorized snapshot already contains the terminal answer.
@@ -386,7 +405,7 @@ export default defineEventHandler(async (event) => {
                 if (terminalPending && sameAttempt &&
                     (liveEvent.type === 'delta' || liveEvent.status === 'streaming')) return;
                 if (!sameAttempt) terminalPending = false;
-                const liveUsage = readRequestUsage(liveEvent.usage);
+                const liveUsage = liveEvent.usage;
                 const retainedUsage = sameAttempt &&
                     !(liveEvent.type === 'status' && liveEvent.content_reset)
                     ? lastMeasuredUsage
@@ -414,12 +433,12 @@ export default defineEventHandler(async (event) => {
                     const hasReasoningDelta =
                         reasoningDelta.length > 0 &&
                         reasoningLength > lastReasoningLength;
-                    const toolCalls = JSON.stringify(
+                    const toolCalls = stateJson(
                         liveEvent.tool_calls ?? (advancedFromInitial ? undefined : initialJob.tool_calls)
                     );
                     const hasStateChange =
                         toolCalls !== lastToolCalls ||
-                        JSON.stringify(readRequestUsage(liveEvent.usage)) !== lastUsage ||
+                        stateJson(liveEvent.usage) !== lastUsage ||
                         hasWorkflowStateAdvanced(
                             lastWorkflowVersion,
                             liveEvent.workflow_state
@@ -490,10 +509,10 @@ export default defineEventHandler(async (event) => {
                                 workflow_state: liveEvent.workflow_state,
                             }
                         ),
-                    });
+                    }, liveEvent.usage);
                     return;
                 }
-                lastToolCalls = JSON.stringify(
+                lastToolCalls = stateJson(
                     liveEvent.tool_calls ?? (advancedFromInitial ? undefined : initialJob.tool_calls)
                 );
                 lastStatus = liveEvent.status;
@@ -555,7 +574,7 @@ export default defineEventHandler(async (event) => {
                                     : undefined,
                         }
                     ),
-                });
+                }, liveEvent.usage);
                 if (liveEvent.status !== 'streaming') {
                     terminalPending = true;
                 }
@@ -603,7 +622,7 @@ export default defineEventHandler(async (event) => {
                     jobReasoning.length > lastReasoningLength;
                 const statusChanged = job.status !== lastStatus;
                 const usageChanged = JSON.stringify(readRequestUsage(job.usage)) !== lastUsage;
-                const toolCallsChanged = JSON.stringify(job.tool_calls) !== lastToolCalls;
+                const toolCallsChanged = stateJson(job.tool_calls) !== lastToolCalls;
                 const workflowStateAdvanced = hasWorkflowStateAdvanced(
                     lastWorkflowVersion,
                     job.workflow_state
@@ -707,7 +726,7 @@ export default defineEventHandler(async (event) => {
                     ? workflowStateVersionOf(job.workflow_state)
                     : Math.max(lastWorkflowVersion, workflowStateVersionOf(job.workflow_state));
                 if (attemptChanged || hasNewContent || hasNewReasoning || statusChanged || workflowStateAdvanced || toolCallsChanged || usageChanged) {
-                    lastToolCalls = JSON.stringify(job.tool_calls);
+                    lastToolCalls = stateJson(job.tool_calls);
                 }
 
                 lastStatus = job.status;
@@ -782,7 +801,7 @@ export default defineEventHandler(async (event) => {
                 ))
                     return;
                 const tail = pending.at(-1);
-                const next = queuedUpdate(update, encoder);
+                const next = queuedUpdate(update, encoder, stateJson);
                 if (tail?.kind === 'live' && next.kind === 'live') {
                     if (
                         tail.live.type === 'delta' &&
@@ -801,9 +820,7 @@ export default defineEventHandler(async (event) => {
                                 (next.live.reasoning_delta ?? ''),
                         };
                         next.deltaBytes += tail.deltaBytes;
-                        next.bytes =
-                            deltaMetadataBytes(next.live, encoder) +
-                            next.deltaBytes;
+                        next.bytes += tail.deltaBytes;
                         pending.pop();
                     } else if (
                         next.live.type === 'status' &&
@@ -820,17 +837,12 @@ export default defineEventHandler(async (event) => {
                         pendingBytes -= tail.bytes;
                         pending.pop();
                         if (next.metadata !== tail.metadata) {
-                            const stateOnly = queuedUpdate(
-                                {
-                                    kind: 'live',
-                                    live: {
-                                        ...tail.live,
-                                        content_delta: '',
-                                        reasoning_delta: '',
-                                    },
-                                },
-                                encoder
-                            );
+                            const stateOnly = {
+                                ...tail,
+                                live: { ...tail.live, content_delta: '', reasoning_delta: '' },
+                                bytes: tail.bytes - tail.deltaBytes,
+                                deltaBytes: 0,
+                            };
                             pending.push(stateOnly);
                             pendingBytes += stateOnly.bytes;
                         }
@@ -867,7 +879,7 @@ export default defineEventHandler(async (event) => {
                             initialJob.attempts ??
                             0,
                         tool_calls:
-                            liveEvent.tool_calls ?? liveState?.tool_calls,
+                            projectViewerToolCalls(liveEvent.tool_calls ?? liveState?.tool_calls),
                         workflow_state:
                             liveEvent.workflow_state ??
                             liveState?.workflow_state,
@@ -912,7 +924,7 @@ export default defineEventHandler(async (event) => {
                                 liveState.attempt ??
                                 initialJob.attempts ??
                                 0,
-                            tool_calls: liveState.tool_calls,
+                            tool_calls: projectViewerToolCalls(liveState.tool_calls),
                             workflow_state: liveState.workflow_state,
                             usage: readRequestUsage(liveState.usage),
                         }),
@@ -920,6 +932,7 @@ export default defineEventHandler(async (event) => {
                 }
             }
 
+            if (isClosed()) return;
             keepAlive = setInterval(() => {
                 if (isClosed()) return;
                 const ping = encoder.encode('event: heartbeat\ndata: {}\n\n');
@@ -957,13 +970,13 @@ export default defineEventHandler(async (event) => {
                     }
                     const job = reuseParkedJob ? cachedParkedJob! : await provider.getJob(jobId, userId, signal);
                     signal.throwIfAborted();
-                    // Capture the revision read before the snapshot. A concurrent
-                    // update can cause an extra refresh, never hide newer output.
-                    observedControlRevision = control?.revision;
                     // A stale terminal must not stop the shared reconciler,
                     // including while a newer live event awaits authorization.
                     const liveAttempt = getJobLiveState(jobId)?.attempt ?? 0;
                     if (job && (job.attempts ?? 0) < Math.max(lastAttempt, liveAttempt)) return undefined;
+                    // Only remember accepted revisions. An older attempt must
+                    // not prevent a later read from catching up with live output.
+                    observedControlRevision = control?.revision;
                     // The listener closes a changed workspace before delivery;
                     // don't inspect its child jobs under the old viewer scope.
                     if (job && job.execution?.workspaceId !== initialJob.execution?.workspaceId) return job;
@@ -1007,10 +1020,14 @@ export default defineEventHandler(async (event) => {
                         closeStream();
                         return;
                     }
-                    enqueueUpdate({
-                        kind: 'snapshot',
-                        job: structuredClone(job),
-                    });
+                    // Derive delegation labels before discarding private recovery
+                    // data. Never clone execution history into a viewer queue.
+                    const { execution: _execution, leaseOwner: _owner, leaseExpiresAt: _expires,
+                        _delegationViewerToolCalls: cachedCalls, ...snapshot } = job as BackgroundJob & {
+                            _delegationViewerToolCalls?: BackgroundJob['tool_calls'];
+                        };
+                    snapshot.tool_calls = cachedCalls ?? projectJobView(job).tool_calls;
+                    enqueueUpdate({ kind: 'snapshot', job: structuredClone(snapshot) });
                 },
                 true,
             );
@@ -1109,26 +1126,13 @@ function mergeTerminalToolProgress(
     return [...merged, ...remaining];
 }
 
-function deltaMetadataBytes(live: LiveEvent, encoder: TextEncoder): number {
-    return encoder.encode(
-        JSON.stringify({ ...live, content_delta: '', reasoning_delta: '' })
-    ).byteLength;
-}
-
 function queuedUpdate(
     update: StreamUpdate,
-    encoder: TextEncoder
+    encoder: TextEncoder,
+    stateJson: (value: object | undefined) => string | undefined,
 ): QueuedUpdate {
     if (update.kind === 'snapshot') {
-        // The viewer never needs recovery input, encrypted credentials or
-        // worker leases. Do not retain/count private execution history in its
-        // bounded queue; admission already captured workspace authorization.
-        const { execution: _execution, leaseOwner: _owner, leaseExpiresAt: _expires,
-            _delegationViewerToolCalls: cachedCalls, ...job } = update.job as BackgroundJob & {
-                _delegationViewerToolCalls?: BackgroundJob['tool_calls'];
-            };
-        const projectedCalls = cachedCalls ?? projectJobView(update.job).tool_calls;
-        job.tool_calls = projectedCalls;
+        const job = update.job;
         return {
             kind: 'snapshot', job,
             bytes: encoder.encode(JSON.stringify(job)).byteLength,
@@ -1137,12 +1141,19 @@ function queuedUpdate(
         };
     }
     const live = update.live;
-    const metadata = JSON.stringify([
-        live.attempt,
-        live.tool_calls,
-        live.workflow_state,
-        readRequestUsage(live.usage),
-    ]);
+    // Every live event has scalar fields. Each present state field therefore
+    // adds exactly a comma, quoted key, colon and its pre-serialized value.
+    const { tool_calls, workflow_state, usage, ...scalars } = live;
+    const tools = stateJson(tool_calls);
+    const workflow = stateJson(workflow_state);
+    const measurement = stateJson(usage);
+    const metadata =
+        (tools === undefined ? '' : ',"tool_calls":' + tools) +
+        (workflow === undefined ? '' : ',"workflow_state":' + workflow) +
+        (measurement === undefined ? '' : ',"usage":' + measurement);
+    const scalarJson = JSON.stringify(live.type === 'delta'
+        ? { ...scalars, content_delta: '', reasoning_delta: '' }
+        : scalars);
     const deltaBytes =
         live.type === 'delta'
             ? encoder.encode(JSON.stringify(live.content_delta)).byteLength -
@@ -1155,10 +1166,7 @@ function queuedUpdate(
         ...update,
         metadata,
         deltaBytes,
-        bytes:
-            live.type === 'delta'
-                ? deltaMetadataBytes(live, encoder) + deltaBytes
-                : encoder.encode(JSON.stringify(live)).byteLength,
+        bytes: encoder.encode(scalarJson).byteLength + encoder.encode(metadata).byteLength + deltaBytes,
     };
 }
 

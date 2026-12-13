@@ -49,8 +49,10 @@ export function isOutputLimitExceededError(
     );
 }
 
+const textEncoder = new TextEncoder();
+
 export function utf8Bytes(value: string): number {
-    return new TextEncoder().encode(value).byteLength;
+    return textEncoder.encode(value).byteLength;
 }
 
 export function assertUtf8Limit(value: string, maximum: number, label: string): void {
@@ -80,3 +82,10 @@ export function projectToolResult(value: string): {
     };
 }
 
+
+/** Keep oversized tool responses out of history while allowing the model to continue. */
+export function projectToolResultBounded(value: string) {
+    return projectToolResult(utf8Bytes(value) > MAX_TOOL_DURABLE_RESULT_BYTES
+        ? omission(value, 'tool result', MAX_TOOL_DURABLE_RESULT_BYTES)
+        : value);
+}

@@ -16,7 +16,7 @@ import { createChatRequest, finalizeRequest, projectTerminalMessages, type ChatR
 import type { StoredMessage } from './nativeExecutionTypes';
 import type { createChatViewProjection } from './viewProjection';
 import type { BackgroundJobStatus } from '~/utils/chat/openrouterStream';
-import type { ToolCallInfo } from '~/utils/chat/uiMessages';
+import type { ToolCallInfo, UiChatMessage } from '~/utils/chat/uiMessages';
 import { presentError } from '~~/shared/errors';
 import { reportError } from '~/utils/errors';
 import { DELEGATE_CHAT_TOOL } from '~~/shared/chat/delegation';
@@ -41,6 +41,20 @@ export interface BackgroundAttachmentParams {
     isReattach?: boolean;
     useSse?: boolean;
     request?: ChatRequest;
+}
+
+// Status snapshots may repeat the same tools with every text delta. Compare
+// scalar payloads directly so large arguments and results need no serialization.
+function sameToolCalls(previous: ToolCallInfo[] | undefined, next: ToolCallInfo[]): boolean {
+    return previous?.length === next.length && next.every((call, index) => {
+        const prior = previous[index];
+        if (!prior) return false;
+        for (const key of Object.keys(call) as (keyof ToolCallInfo)[]) {
+            if (key !== 'delegation' && call[key] !== prior[key]) return false;
+        }
+        return call.delegation === prior.delegation ||
+            JSON.stringify(call.delegation) === JSON.stringify(prior.delegation);
+    });
 }
 
 /** Coordinates view reattachment; trackers and request finalization remain authoritative. */
@@ -116,6 +130,7 @@ export function createBackgroundAttachmentCoordinator(ports: {
                 id: call.id,
                 name: call.name,
                 runtime: call.runtime,
+                waitingOtherDevice: call.waitingOtherDevice,
                 status: mappedStatus,
                 args: call.args,
                 result: call.result,
@@ -273,10 +288,21 @@ export function createBackgroundAttachmentCoordinator(ports: {
             !detached.value &&
             getDb() === request.originDb &&
             threadIdRef.value === request.threadId;
+        function publishMessage(target: UiChatMessage) {
+            if (tailAssistant.value?.id === params.messageId) {
+                tailAssistant.value = { ...target };
+                request.message = tailAssistant.value;
+            } else {
+                messages.value = [...messages.value];
+            }
+        }
+
         if (params.isReattach && typeof params.initialContent === 'string') {
             tracker.lastPersistAt = 0;
             const target = resolveUiMessage(params.messageId);
             if (target) {
+                const previousText = target.text;
+                const previousReasoning = target.reasoning_text;
                 const incomingAttempt = params.initialAttempt;
                 const isNewerAttempt =
                     typeof incomingAttempt === 'number' &&
@@ -307,6 +333,8 @@ export function createBackgroundAttachmentCoordinator(ports: {
                 ) {
                     target.reasoning_text = params.initialReasoning;
                 }
+                if (target.text !== previousText || target.reasoning_text !== previousReasoning)
+                    publishMessage(target);
             }
             logBgStream('attach-bg-job-reattach-seed', {
                 jobId: params.jobId,
@@ -406,7 +434,7 @@ export function createBackgroundAttachmentCoordinator(ports: {
                     const target = resolveUiMessage(params.messageId);
                     if (!target || Boolean(target.reconnecting) === reconnecting) return;
                     target.reconnecting = reconnecting;
-                    messages.value = [...messages.value];
+                    publishMessage(target);
                 },
                 onUpdate: ({ content, delta, replace, reasoning, reasoningReplace, status }) => {
                     if (
@@ -423,6 +451,8 @@ export function createBackgroundAttachmentCoordinator(ports: {
                     const target = resolveUiMessage(params.messageId);
                     if (!target) return;
                     request.message = target;
+                    const hadError = target.error !== undefined;
+                    const wasPending = target.pending;
                     target.error = undefined;
                     const previousText = target.text;
 
@@ -438,7 +468,8 @@ export function createBackgroundAttachmentCoordinator(ports: {
                         status.tool_calls
                     );
                     const hasToolUpdate = nextToolCalls !== undefined;
-                    if (hasToolUpdate) {
+                    const toolsChanged = hasToolUpdate && !sameToolCalls(target.toolCalls, nextToolCalls);
+                    if (toolsChanged) {
                         target.toolCalls = nextToolCalls;
                     }
 
@@ -458,9 +489,11 @@ export function createBackgroundAttachmentCoordinator(ports: {
                         target.pending = false;
                     }
 
+                    const metadataChanged = hadError || wasPending !== target.pending || toolsChanged;
                     if (syncTailAccumulator(params.messageId, content, delta)) {
+                        if (metadataChanged) publishMessage(target);
                         return;
-                    } else if (delta || hasToolUpdate || contentChanged) {
+                    } else if (delta || metadataChanged || contentChanged) {
                         if (
                             contentChanged &&
                             delta.length > 0 &&
@@ -497,7 +530,7 @@ export function createBackgroundAttachmentCoordinator(ports: {
                         if (target) {
                             target.pending = false;
                             target.error = missing ? 'stream_interrupted' : status.error;
-                            messages.value = [...messages.value];
+                            publishMessage(target);
                         }
                         if (!missing) retryOnline(params.messageId, () => {
                             if (!ports.disposed() && ports.navigationRevision() === attachmentRevision &&
@@ -521,7 +554,8 @@ export function createBackgroundAttachmentCoordinator(ports: {
                 trackerPolling: tracker.polling,
                 trackerStreaming: tracker.streaming,
             });
-            if (params.isReattach && !tracker.polling && !tracker.streaming) {
+            if (params.isReattach && !tracker.terminalStatus && !tracker.transportInterrupted &&
+                !tracker.polling && !tracker.streaming) {
                 // Only prime if polling hasn't started yet
                 logBgStream('attach-bg-job-prime-triggered', {
                     jobId: params.jobId,
