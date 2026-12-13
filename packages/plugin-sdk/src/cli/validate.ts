@@ -1,4 +1,5 @@
-import { rmSync, existsSync, readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { mkdtempSync, rmSync, existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import {
     checkV2PackageConformance,
@@ -22,12 +23,12 @@ export interface ValidateCommandResult {
  * otherwise valid project. Materialising first separates source validation from
  * exact-artifact review.
  */
-export async function validateV2Package(packageRoot: string): Promise<ValidateCommandResult> {
+export async function validateV2Package(packageRoot: string, inputs?: ReadonlySet<string> | null): Promise<ValidateCommandResult> {
     const root = assertPackageRoot(packageRoot);
-    const packRoot = resolve(root, '.or3-pack-validate');
+    const packRoot = mkdtempSync(resolve(tmpdir(), 'or3-pack-validate-'));
     let result: V2ConformanceResult;
     try {
-        const files = materializePackTree(root, packRoot);
+        const files = materializePackTree(root, packRoot, { inputs });
         const missingSample = findMissingDeclaredSample({ packRoot, files });
         result = missingSample
             ? {

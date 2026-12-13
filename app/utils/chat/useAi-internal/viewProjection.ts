@@ -1,4 +1,4 @@
-import { ref } from 'vue';
+import { ref, shallowRef, triggerRef } from 'vue';
 import type { StreamAccumulatorApi } from '~/composables/chat/useStreamAccumulator';
 import type { ChatMessage } from '~/utils/chat/types';
 import { ensureUiMessage, type UiChatMessage } from '~/utils/chat/uiMessages';
@@ -34,7 +34,7 @@ export function createChatViewProjection(msgs: ChatMessage[], getAccumulator: ()
     const messages = ref<UiChatMessage[]>(associateUiToolResultMessages(msgs
         .filter(message => message.role !== 'tool').map(message => ensureUiMessage(message)), msgs));
     const rawMessages = ref<ChatMessage[]>([...msgs]);
-    const tailAssistant = ref<UiChatMessage | null>(null);
+    const tailAssistant = shallowRef<UiChatMessage | null>(null);
     /**
      * Purpose:
      * Flushes the in-progress assistant message into the UI list.
@@ -129,6 +129,9 @@ export function createChatViewProjection(msgs: ChatMessage[], getAccumulator: ()
         }
         if (tailAssistant.value?.id === id) {
             tailAssistant.value.text = text;
+            const accumulator = getAccumulator();
+            if (!accumulator.state.finalized) syncTailAccumulator(id, text, '');
+            triggerRef(tailAssistant);
             updated = true;
         }
         return updated;
@@ -142,11 +145,20 @@ export function createChatViewProjection(msgs: ChatMessage[], getAccumulator: ()
             .filter((message) => message.role !== 'tool')
             .map((message) => ensureUiMessage(message));
         rawMessages.value = nextRaw;
-        messages.value = associateUiToolResultMessages(nextUi, nextRaw).map((message) => {
+        const projected = associateUiToolResultMessages(nextUi, nextRaw).map((message) => {
             const previous = previousById.get(message.id);
             if (previous && sameUiMessage(previous, message)) return previous;
             return message;
         });
+        messages.value = projected;
+        const tail = tailAssistant.value;
+        if (tail && !tail.pending && getAccumulator().state.finalized) {
+            const canonical = projected.find((message) =>
+                message.id === tail.id ||
+                Boolean(tail.stream_id && message.stream_id === tail.stream_id)
+            );
+            if (canonical) tailAssistant.value = null;
+        }
     }
 
     return { messages, rawMessages, tailAssistant, flushTailAssistant, resolveUiMessage,

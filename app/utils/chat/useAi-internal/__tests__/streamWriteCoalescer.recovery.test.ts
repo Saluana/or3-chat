@@ -12,6 +12,25 @@ describe('failed streamed progress durability', () => {
     beforeEach(() => vi.useFakeTimers());
     afterEach(async () => { for (const coalescer of coalescers.splice(0)) await coalescer.dispose(); vi.useRealTimers(); });
 
+    it.each([true, false])('clears a dirty pagehide snapshot only for terminal disposal (%s)', async clearRecovery => {
+        const scope = { dbName: 'workspace', messageId: 'assistant', generationId: 'dirty' };
+        const gate = deferred();
+        const writer = createStreamWriteCoalescer({
+            writeProgress: () => gate.promise,
+            recovery: { ...scope, snapshot: () => ({ text: 'saved', reasoning: null }) },
+        });
+        coalescers.push(writer);
+        writer.markDirty();
+        window.dispatchEvent(new Event('pagehide'));
+        writer.markDirty();
+        const disposal = writer.dispose({ clearRecovery });
+        expect(streamRecovery(scope).read()?.text).toBe('saved');
+        gate.resolve();
+        await disposal;
+        expect(streamRecovery(scope).read()?.text).toBe(clearRecovery ? undefined : 'saved');
+        streamRecovery(scope).clear();
+    });
+
     it('snapshots a dirty suffix during an in-flight pagehide save until the latest commit', async () => {
         const scope = { dbName: 'workspace', messageId: 'assistant', generationId: 'generation' };
         let text = 'first';

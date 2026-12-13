@@ -465,7 +465,10 @@ describe('library acquisition transport', () => {
 
         respond(200, response);
         respond(200, {
-            keys: fixture.keys.map((key) => ({ ...key, status: 'compromised' })),
+            keys: [...fixture.keys, ...fixture.keys.map((key) => ({
+                ...key, keyId: 'other-id', status: 'compromised',
+                publicKeyJwk: { kid: 'historical', ...key.publicKeyJwk },
+            }))],
         });
         await expect(transport.acquire(TOKEN, 'rel_fixture_100')).resolves.toMatchObject({
             ok: false,

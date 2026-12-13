@@ -86,7 +86,7 @@ const makeChatInstance = vi.hoisted(
             aborted: false,
             version: 0,
         });
-        const tailAssistant = ref<Record<string, unknown> | null>(null);
+        const tailAssistant = shallowRef<Record<string, unknown> | null>(null);
         const instance = {
             messages,
             rawMessages: ref<Record<string, unknown>[]>([]),
@@ -892,6 +892,8 @@ describe('ChatContainer', () => {
         const exposed = scroller.vm.$.exposed as {
             scrollToBottom: (options?: { smooth?: boolean }) => void;
         };
+        // jsdom does not implement smooth element scrolling.
+        Object.defineProperty(scroller.element, 'scrollTo', { value: vi.fn(), configurable: true });
         const scroll = vi.spyOn(exposed, 'scrollToBottom');
         try {
             await scroller.trigger('wheel', { deltaY: -500 });
@@ -1088,6 +1090,28 @@ describe('ChatContainer', () => {
             expect(scroller.props('maintainBottom')).toBe(true);
         });
 
+        it('overlays continuation frames in the existing row without replacing history', async () => {
+            const instance = makeStreamingInstance();
+            instance.tailAssistant.value = { ...instance.tailAssistant.value!, id: 'stable-2', text: 'First answer' };
+            instance.streamState.text = 'First answer';
+            const wrapper = mountChatInstance(instance);
+            await nextTick();
+            const scroller = wrapper.findComponent({ name: 'Or3Scroll' });
+            const items = scroller.props('items');
+            const row = rowFor(wrapper, 'stable-2').element;
+            instance.tailAssistant.value!.text += ' raw';
+            await nextTick();
+            expect(rowFor(wrapper, 'stable-2').find('.test-text').text()).toBe('First answer');
+            instance.streamState.text += ' batched';
+            instance.streamState.reasoningText = 'thought';
+            await nextTick();
+            expect(rowFor(wrapper, 'stable-2').find('.test-text').text()).toBe('First answer batched');
+            expect(rowFor(wrapper, 'stable-2').find('.test-reasoning').text()).toBe('thought');
+            expect(rowFor(wrapper, 'stable-2').element).toBe(row);
+            expect(scroller.props('items')).toBe(items);
+            expect(instance.messages.value[1]!.text).toBe('First answer');
+        });
+
         it('renders reasoning, pending, and same-length text transitions in place', async () => {
             const instance = makeStreamingInstance();
             const wrapper = mountChatInstance(instance);
@@ -1148,14 +1172,14 @@ describe('ChatContainer', () => {
             const toolCalls = reactive([
                 { name: 'search', status: 'loading' },
             ]);
-            instance.tailAssistant.value!.toolCalls = toolCalls;
+            instance.tailAssistant.value = { ...instance.tailAssistant.value!, toolCalls };
             await nextTick();
             await nextTick();
             expect(rowFor(wrapper, 'tail-1').find('.test-tools').text()).toBe(
                 'search:loading'
             );
 
-            instance.tailAssistant.value!.file_hashes = ['hash-a'];
+            instance.tailAssistant.value = { ...instance.tailAssistant.value!, file_hashes: ['hash-a'] };
             await nextTick();
             await nextTick();
             expect(rowFor(wrapper, 'tail-1').find('.test-hashes').text()).toBe(
@@ -1168,6 +1192,7 @@ describe('ChatContainer', () => {
             await nextTick();
             expect(rowFor(wrapper, 'tail-1').find('.test-tools').text()).toBe('search:complete');
             delete instance.tailAssistant.value!.toolCalls;
+            instance.tailAssistant.value = { ...instance.tailAssistant.value! };
             await nextTick();
             await nextTick();
             expect(rowFor(wrapper, 'tail-1').find('.test-tools').text()).toBe('');

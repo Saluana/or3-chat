@@ -6,6 +6,7 @@ import { PLUGIN_ICON_NAME_PATTERN } from '../../../packages/plugin-sdk/src/manif
 import { RELEASE_RUNTIME_KINDS } from '~~/shared/plugins/acquisition/release-metadata';
 import { fileSnapshot } from '../../utils/file-snapshot';
 import { EXTENSIONS_BASE_DIR } from '../extensions/paths';
+import { PluginPackagePointerStore } from './package-pointer-store';
 import { ImmutablePluginPackageStore } from './package-store';
 
 const PluginId = z.string().regex(/^[a-z0-9][a-z0-9._-]{0,127}$/).refine((id) => !id.includes('..'));
@@ -15,6 +16,7 @@ const Release = z.object({
     version: z.string().min(1).max(64),
     packageTreeSha256: Sha256,
     authoritySha256: Sha256,
+    distribution: z.literal('site-pro').optional(),
     runtimeKind: z.enum(RELEASE_RUNTIME_KINDS).optional(),
     worksOffline: z.boolean().optional(),
     display: z.object({
@@ -40,6 +42,9 @@ const RecordSchema = z.object({
     revision: z.number().int().min(1),
     catalogVisible: z.boolean(),
     approvedRelease: Release,
+    // Keep the running release approved while a reviewed site update is staged.
+    // The package pointer, including after crash recovery, selects the active decision.
+    retained: z.object({ approvedRelease: Release, futureDefault: FutureDefault.nullable() }).strict().optional(),
     futureDefault: FutureDefault.nullable(),
     updatedBy: z.string().min(1).max(256),
     updatedAt: z.number().int().nonnegative(),
@@ -61,9 +66,11 @@ const visiblePolicies = fileSnapshot<readonly SitePluginPolicy[]>(30_000);
 /** Site discovery decisions share the package operation lease with promotion. */
 export class SitePluginPolicyStore {
     readonly #dir: string;
+    readonly #root: string;
     readonly #packages: ImmutablePluginPackageStore;
 
     constructor(root = EXTENSIONS_BASE_DIR) {
+        this.#root = root;
         this.#dir = join(root, '.plugin-admin');
         this.#packages = new ImmutablePluginPackageStore(root);
     }
@@ -73,7 +80,7 @@ export class SitePluginPolicyStore {
         return join(this.#dir, `${pluginId}.json`);
     }
 
-    async read(pluginId: string): Promise<SitePluginPolicy | null> {
+    async read(pluginId: string, forAcquisition = false): Promise<SitePluginPolicy | null> {
         const path = this.#path(pluginId);
         let handle;
         try {
@@ -87,7 +94,13 @@ export class SitePluginPolicyStore {
             if (!stat.isFile() || stat.size > 64 * 1024) throw new Error('Invalid policy file');
             const parsed = RecordSchema.safeParse(JSON.parse(await handle.readFile('utf8')));
             if (!parsed.success || parsed.data.pluginId !== pluginId) throw new Error('Invalid policy record');
-            return parsed.data;
+            const { retained, ...policy } = parsed.data;
+            if (!forAcquisition && retained) {
+                const pointer = await new PluginPackagePointerStore(this.#root, this.#packages).readPointer(pluginId);
+                if (pointer?.current?.packageDigest === retained.approvedRelease.packageTreeSha256)
+                    return { ...policy, ...retained };
+            }
+            return policy;
         } catch {
             throw new SitePolicyError('policy-invalid', `The policy for ${pluginId} is corrupt; repair it before changing this plugin`);
         } finally {
@@ -116,7 +129,7 @@ export class SitePluginPolicyStore {
 
     /** Shared browse snapshot only; installs and approvals use fresh reads. */
     listVisibleForCatalog(): Promise<readonly SitePluginPolicy[]> {
-        return visiblePolicies([this.#dir], async () => (await this.list())
+        return visiblePolicies([this.#dir, join(this.#root, '.active')], async () => (await this.list())
             .filter((record) => record.catalogVisible)
             .sort((a, b) => b.updatedAt - a.updatedAt || a.pluginId.localeCompare(b.pluginId)));
     }
@@ -130,7 +143,12 @@ export class SitePluginPolicyStore {
     async saveWithinOperation(pluginId: string, expectedRevision: number, decision: Pick<SitePluginPolicy, 'catalogVisible' | 'approvedRelease' | 'futureDefault'>, actor: string): Promise<SitePluginPolicy> {
             const current = await this.read(pluginId);
             if ((current?.revision ?? 0) !== expectedRevision) throw new SitePolicyError('policy-conflict', 'Site approval changed; refresh and review it again');
+            const retain = decision.catalogVisible && current?.catalogVisible &&
+                decision.approvedRelease.distribution === 'site-pro' &&
+                current.approvedRelease.packageTreeSha256 !== decision.approvedRelease.packageTreeSha256 &&
+                (await new PluginPackagePointerStore(this.#root, this.#packages).readPointer(pluginId))?.current?.packageDigest === current.approvedRelease.packageTreeSha256;
             const record = RecordSchema.parse({
+                ...(retain ? { retained: { approvedRelease: current.approvedRelease, futureDefault: current.futureDefault } } : {}),
                 schemaVersion: 1, pluginId, revision: expectedRevision + 1,
                 catalogVisible: decision.catalogVisible,
                 approvedRelease: decision.approvedRelease,

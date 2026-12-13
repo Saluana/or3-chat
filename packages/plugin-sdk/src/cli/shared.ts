@@ -9,6 +9,7 @@ import {
     writeFileSync,
 } from 'node:fs';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
+import { isGeneratedRoot, isSecretFile, sourceInputs } from './source-inputs';
 import { PACKAGE_SETUP_FILE, parseSetupDescriptor } from '../profile';
 
 export const CLI_NAME = 'or3-plugin';
@@ -33,8 +34,6 @@ export const PACK_IGNORE_NAMES = new Set([
     '.svn',
     '.DS_Store',
     '.or3-pack',
-    'dist',
-    'coverage',
     '.turbo',
     '.output',
     'bun.lock',
@@ -83,7 +82,7 @@ export function isShippablePackageFile(relativePath: string): boolean {
 
 export function listPackageFiles(
     root: string,
-    options: { readonly shippableOnly?: boolean; readonly excludeRoots?: readonly string[] } = {}
+    options: { readonly inputs?: ReadonlySet<string> | null; readonly shippableOnly?: boolean; readonly excludeRoots?: readonly string[] } = {}
 ): string[] {
     const files: string[] = [];
     const excludeRoots = (options.excludeRoots ?? []).map((entry) => resolve(entry));
@@ -95,13 +94,7 @@ export function listPackageFiles(
         if (isExcluded(directory)) return;
         for (const entry of readdirSync(directory, { withFileTypes: true })) {
             if (PACK_IGNORE_NAMES.has(entry.name) || entry.name.startsWith('.')) continue;
-            if (
-                entry.name === 'dist' ||
-                entry.name.startsWith('dist-') ||
-                entry.name.startsWith('pack-')
-            ) {
-                continue;
-            }
+            if (directory === root && entry.isDirectory() && isGeneratedRoot(entry.name)) continue;
             const absolute = resolve(directory, entry.name);
             if (isExcluded(absolute)) continue;
             if (entry.isDirectory()) {
@@ -109,7 +102,8 @@ export function listPackageFiles(
                 visit(absolute);
             } else if (entry.isFile()) {
                 const relativePath = posix(relative(root, absolute));
-                if (options.shippableOnly && !isShippablePackageFile(relativePath)) continue;
+                if (options.shippableOnly && (!isShippablePackageFile(relativePath) || isSecretFile(relativePath))) continue;
+                if (options.inputs && !options.inputs.has(relativePath)) continue;
                 files.push(absolute);
             }
         }
@@ -181,7 +175,7 @@ export function findMissingDeclaredSample(input: {
 export function materializePackTree(
     sourceRoot: string,
     outputRoot: string,
-    options: { readonly excludePaths?: readonly string[] } = {}
+    options: { readonly inputs?: ReadonlySet<string> | null; readonly excludePaths?: readonly string[] } = {}
 ): string[] {
     const absoluteSource = resolve(sourceRoot);
     const absoluteOutput = resolve(outputRoot);
@@ -196,6 +190,7 @@ export function materializePackTree(
     const copied: string[] = [];
     for (const file of listPackageFiles(absoluteSource, {
         shippableOnly: true,
+        inputs: options.inputs === undefined ? sourceInputs(absoluteSource) : options.inputs,
         excludeRoots,
     })) {
         // Never re-pack previous build/pack outputs nested under the source tree.
@@ -207,15 +202,6 @@ export function materializePackTree(
             continue;
         }
         const relativePath = posix(relative(absoluteSource, file));
-        if (
-            relativePath === 'dist' ||
-            relativePath.startsWith('dist/') ||
-            relativePath.startsWith('dist-') ||
-            relativePath.startsWith('pack-') ||
-            relativePath.includes('/pack-')
-        ) {
-            continue;
-        }
         const target = resolve(absoluteOutput, relativePath);
         ensureDir(dirname(target));
         if (basename(file) === 'or3.manifest.json' || basename(file) === 'package.json') {

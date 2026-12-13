@@ -80,6 +80,7 @@ export interface PackageZipReadResult {
     /** Digest of the extracted tree, identical to `verifyPackageTree(root).digest`. */
     readonly digest: VerifiedPackageTree['digest'];
     readonly entries: number;
+    readonly files: readonly { readonly path: string; readonly bytes: number }[];
     /** The extracted root when `extractDirectory` was supplied, otherwise null. */
     readonly extractedRoot: string | null;
 }
@@ -776,6 +777,9 @@ export async function readPackageZip(
         return {
             digest: verification.digest,
             entries: verification.entryCount,
+            files: entries
+                .filter((entry) => entry.kind === 'file')
+                .map((entry) => ({ path: entry.path, bytes: entry.bytes?.byteLength ?? 0 })),
             extractedRoot: ownsDirectory ? null : target,
         };
     } finally {

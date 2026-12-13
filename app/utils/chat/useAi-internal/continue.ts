@@ -39,7 +39,7 @@ import { acceptsAudioInput, acceptsVideoInput, acceptsImageInput } from '~/utils
  * - Relies on hooks system for message filtering
  */
 
-import type { Ref } from 'vue';
+import { toRaw, triggerRef, type Ref } from 'vue';
 import { compareMessageOrder, patchMessageInDb } from '~/db/messages';
 import { projectTranscriptForOpenRouter, storedMessagesToCanonicalTranscript } from '~/utils/chat/transcript';
 import type { ChatMessage, ContentPart } from '~/utils/chat/types';
@@ -520,16 +520,12 @@ export async function continueMessageImpl(
         ctx.streamId.value = newStreamId;
         request.phase.value = 'streaming';
         ctx.aborted.value = false;
-        let existingUiIndex = ctx.messages.value.findIndex((m) => m.id === target.id);
-        let existingUi: UiChatMessage | null = null;
-        if (existingUiIndex >= 0) {
-            existingUi = ctx.messages.value[existingUiIndex] ?? null;
-        }
-
-        const current =
-            (ctx.tailAssistant.value && ctx.tailAssistant.value.id === target.id
-                ? ctx.tailAssistant.value
-                : existingUi) ||
+        // History is deeply reactive. Keep a separate plain snapshot until
+        // terminal projection so token intake never invalidates stable rows.
+        const existingUi = ctx.tailAssistant.value?.id === target.id
+            ? ctx.tailAssistant.value
+            : ctx.messages.value.find(message => message.id === target.id);
+        const current: UiChatMessage = existingUi ? { ...existingUi } :
             ensureUiMessage({
                 role: 'assistant',
                 content: existingText,
@@ -539,12 +535,16 @@ export async function continueMessageImpl(
                 file_hashes: target.file_hashes ?? undefined,
                 error: null,
             });
+        current.stream_id = newStreamId;
         current.text = existingText;
         current.reasoning_text = existingReasoning;
         current.pending = true;
         current.error = null;
         if (existingHashes.length) current.file_hashes = existingHashes;
         ctx.tailAssistant.value = current;
+        function publishMetadata() {
+            if (toRaw(ctx.tailAssistant.value) === current) triggerRef(ctx.tailAssistant);
+        }
         activeCurrent = current;
         request.message = current;
 
@@ -688,8 +688,8 @@ export async function continueMessageImpl(
             projectContext,
             expectedProjectId: initialProjectId,
             onProjectContext: (receipt, iterations) => {
-                if (ctx.tailAssistant.value?.id === target.id) ctx.tailAssistant.value.data = { ...ctx.tailAssistant.value.data,
-                    project_context: receipt, project_context_iterations: iterations };
+                current.data = { ...current.data, project_context: receipt, project_context_iterations: iterations };
+                publishMetadata();
                 const row = ctx.rawMessages.value.find(row => row.id === target.id);
                 if (row) row.data = { ...row.data, project_context: receipt, project_context_iterations: iterations };
             },
@@ -736,7 +736,6 @@ export async function continueMessageImpl(
                     toolCalls: current.toolCalls ?? undefined,
                     requireCurrent: true,
                 });
-                if (assistantFileHashes.length) current.file_hashes = assistantFileHashes;
             },
         });
 
@@ -767,10 +766,16 @@ export async function continueMessageImpl(
                     ctx.streamAcc.append(ev.text, { kind: 'reasoning' });
                     writeCoalescer.markDirty(utf8Bytes(ev.text));
                 } else if (ev.type === 'text') {
-                    if (current.pending) current.pending = false;
+                    if (current.pending) {
+                        current.pending = false;
+                        publishMetadata();
+                    }
                     appendTextDelta(continuationNormalizer.push(ev.text));
                 } else if (ev.type === 'image') {
-                    if (current.pending) current.pending = false;
+                    if (current.pending) {
+                        current.pending = false;
+                        publishMetadata();
+                    }
                     if (assistantFileHashes.length < chatLimits.generatedImages) {
                         imageOwner.assertCurrent();
                         continuationAbortController.signal.throwIfAborted();
@@ -791,7 +796,8 @@ export async function continueMessageImpl(
                         assistantFileHashes.push(meta.hash);
                         const placeholder = `![file-hash:${meta.hash}](${TRANSPARENT_PIXEL_GIF_DATA_URI})`;
                         if (!current.text.includes(placeholder)) appendTextDelta((current.text ? '\n\n' : '') + placeholder);
-                        current.file_hashes = assistantFileHashes;
+                        current.file_hashes = [...assistantFileHashes];
+                        publishMetadata();
                         writeCoalescer.markDirty(placeholder.length);
                     }
                 }
@@ -859,7 +865,7 @@ export async function continueMessageImpl(
                     toast: true,
                 });
         } finally {
-            await writeCoalescer.dispose();
+            await writeCoalescer.dispose({ clearRecovery: true });
             if (ctx.abortController.value === continuationAbortController) {
                 ctx.abortController.value = null;
             }
@@ -918,6 +924,15 @@ export async function continueMessageImpl(
                 tags: { domain: 'chat', op: 'continueMessage' },
             });
     } finally {
+        // Canonical projection may already have replaced the tail. Only
+        // commit our own settled snapshot while we still own this view.
+        const settled = activeCurrent;
+        if (settled && request.ownsView() && request.terminal &&
+            toRaw(ctx.tailAssistant.value) === settled && !settled.pending) {
+            const index = ctx.messages.value.findIndex(message => message.id === settled.id);
+            if (index >= 0) ctx.messages.value[index] = { ...settled };
+            triggerRef(ctx.tailAssistant);
+        }
         // Covers setup failures that happen before the inner stream finally.
         stopHeartbeat?.();
 

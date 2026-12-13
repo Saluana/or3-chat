@@ -153,6 +153,7 @@ export async function acquisitionServiceFor(
     const state = await registryState.read();
     return new PluginAcquisitionService({
         config,
+        siteAccess: (await import('../../../admin/pro/releases')).siteAccessFor(event),
         store: new PluginAcquisitionOperationStore(),
         registry: registryClientFor(
             config,

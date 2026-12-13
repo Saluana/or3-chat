@@ -168,6 +168,7 @@ export interface BackgroundJobStatus {
         result?: string;
         error?: string;
         runtime?: 'client' | 'server' | 'hybrid';
+        waitingOtherDevice?: boolean;
         /** Server metadata is validated against the call before display. */
         delegation?: import('~~/shared/chat/delegation-checkpoint').DelegationDisplayActivity;
         /** Length of the assistant text when this call's results arrived. */
@@ -620,7 +621,7 @@ export async function pollJobStatus(
     const url = `/api/jobs/${jobId}/status${suffix}`;
     let resp: Response;
     try {
-        resp = await fetchWithResponseDeadline(url, {}, { signal });
+        resp = await fetchWithResponseDeadline(url, { credentials: 'include' }, { signal });
     } catch (error) {
         if (signal?.aborted || (error instanceof Error && error.name === 'AbortError')) {
             throw error;
@@ -713,6 +714,7 @@ export async function abortBackgroundJob(
     onOutcome?: (state: BackgroundAbortState) => void
 ): Promise<boolean> {
     const resp = await fetch(`/api/jobs/${jobId}/abort`, {
+        credentials: 'include',
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'x-or3-cloud-intent': CLOUD_MUTATION_INTENT },
         body: '{}',
@@ -755,7 +757,8 @@ export async function validateBackgroundClientToolClaim(params: {
 
 export async function claimBackgroundClientTool(
     jobId: string,
-    callId: string
+    callId: string,
+    onDeviceMismatch?: () => void
 ): Promise<BackgroundClientToolClaim | null> {
     const response = await fetch(`/api/jobs/${jobId}/client-tool/claim`, {
         method: 'POST',
@@ -766,7 +769,19 @@ export async function claimBackgroundClientTool(
         },
         body: JSON.stringify({ callId, deviceId: getDeviceId() }),
     });
-    if (response.status === 409) return null;
+    if (response.status === 409) {
+        const body = await response.json().catch(() => null) as {
+            data?: { code?: string };
+            code?: string;
+            statusMessage?: string;
+            message?: string;
+        } | null;
+        if (body?.data?.code === 'device_mismatch' || body?.code === 'device_mismatch' ||
+            /another browser device/i.test(body?.statusMessage || body?.message || '')) {
+            onDeviceMismatch?.();
+        }
+        return null;
+    }
     if (!response.ok) throw new Error(`Client tool claim failed: ${response.status}`);
     return (await response.json()) as BackgroundClientToolClaim;
 }

@@ -4,7 +4,7 @@ import type { ShopPluginDetails } from '~~/shared/shop/view';
 import { taxonomyFor } from '../../../shop/access';
 import { findListing, publicListing } from '../../../shop/listings';
 import { shopPluginId, shopRead } from '../../../shop/route';
-import { requireShopOpen, shopPlugin } from '../../../shop/service';
+import { requireShopOpen, shopPluginView } from '../../../shop/service';
 import { acquisitionConfig } from '../../../utils/plugins/acquisition/config';
 import { readCatalogEntry } from '../../../utils/plugins/marketplace/service';
 
@@ -25,11 +25,13 @@ export default defineEventHandler(async (event): Promise<ShopPluginDetails> => {
             ...(listing.content.kind === 'prompt' ? { promptText: listing.content.text } : {}),
         };
     }
-    const plugin = await shopPlugin(event, visitor, id, listingOnly ? 'listing' : 'details').catch((error: unknown) => {
+    const { plugin, publicMedia } = await shopPluginView(event, visitor, id, listingOnly ? 'listing' : 'details').catch((error: unknown) => {
         // Private details stay available for owned plugins when the storefront is closed.
         if ((error as { statusCode?: number } | null)?.statusCode === 404) requireShopOpen(event);
         throw error;
     });
+    // A private package supplies its own summary. Never look up its ID in the public catalog.
+    if (!publicMedia) return { plugin, detailsAvailable: true, description: '', screenshots: [] };
     // Local terms and permissions never wait for the remote registry.
     const media = shopMedia(id, getQuery(event).media === '1');
     return media ? { plugin, ...await media }

@@ -8,6 +8,7 @@
  * are mapped to the small set of states the service and UI act on. No secret
  * ever appears in a URL.
  */
+import { compromisedReceiptKey } from '../../utils/plugins/acquisition/receipt-trust';
 import { z } from 'zod';
 import type { LibraryLinkConfig } from './config';
 import { canonicalJson } from '~~/shared/plugins/descriptor-key';
@@ -216,7 +217,7 @@ function parseReceiptKeys(value: unknown): readonly RemoteReceiptKey[] | null {
             jwk.kty !== 'OKP' ||
             jwk.crv !== 'Ed25519' ||
             typeof jwk.x !== 'string' ||
-            !BASE64URL_PATTERN.test(jwk.x)
+            !/^[A-Za-z0-9_-]{43}$/.test(jwk.x)
         ) {
             return null;
         }
@@ -656,7 +657,7 @@ export function createHttpLibraryLinkTransport(
             );
             if (!keys.ok) return keys;
             const key = keys.value.find((candidate) => candidate.keyId === parsed.receipt.keyId);
-            if (!key || key.status === 'compromised' || !(await verifyAcquisitionReceipt(parsed.receipt, key))) {
+            if (!key || compromisedReceiptKey(key, keys.value) || !(await verifyAcquisitionReceipt(parsed.receipt, key))) {
                 return {
                     ok: false,
                     failure: failure(

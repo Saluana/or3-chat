@@ -1,0 +1,45 @@
+name: Marketplace CLI
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths: &cli-paths
+      - '.github/workflows/marketplace-cli.yml'
+      - '.github/workflows/or3-marketplace*.yml'
+      - 'packages/marketplace-cli/**'
+      - 'packages/plugin-sdk/**'
+      - 'scripts/cli/marketplace-submit.mjs'
+      - 'scripts/__tests__/marketplace-*.test.mjs'
+      - 'package.json'
+      - 'bunfig.toml'
+  push:
+    branches: [main, or3-cloud]
+    paths: *cli-paths
+
+permissions:
+  contents: read
+
+concurrency:
+  group: marketplace-cli-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  cli:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24.22.1'
+          package-manager-cache: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: '1.3.14'
+          no-cache: true
+      - name: Install only CLI dependencies
+        run: npm install --prefix packages/marketplace-cli --ignore-scripts --no-audit --no-fund --no-package-lock
+      - name: Exercise source CLI, local OAuth and packaged install
+        run: bun run marketplace:submit:test

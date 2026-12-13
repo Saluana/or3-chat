@@ -127,6 +127,7 @@ export function createStreamAccumulator(): StreamAccumulatorApi {
     let pendingReasoning: string[] = [];
     let reasoningReplacement: string | null = null;
     let frame: number | null = null;
+    let frameLead = 8;
     let timeout: ReturnType<typeof setTimeout> | null = null;
     let pendingLength = 0;
     let lastFlush: number | null = null;
@@ -181,20 +182,28 @@ export function createStreamAccumulator(): StreamAccumulatorApi {
         if (microtaskToken != null || _finalized) return;
         if (typeof (globalThis as GlobalWithRAF).requestAnimationFrame === 'function') {
             const interval = flushInterval();
-            // On short replies the next eligible animation frame is close
-            // enough to wait for directly, without a timer before that frame.
-            const delay = lastFlush == null || interval === NORMAL_FLUSH_INTERVAL_MS
+            const delay = lastFlush == null
                 ? 0 : Math.max(0, interval - (performance.now() - lastFlush));
-            if (delay > 0) {
+            if (delay > 16) {
                 if (timeout != null || frame != null) return;
                 timeout = setTimeout(() => {
                     timeout = null;
                     frame = getRAF()(flushWhenDue);
-                }, Math.ceil(delay));
+                }, Math.max(0, Math.ceil(delay - frameLead)));
             } else if (frame == null) {
                 if (timeout != null) clearTimeout(timeout);
                 timeout = null;
-                frame = getRAF()(flushWhenDue);
+                if (lastFlush == null) {
+                    // Normally the first token flushes in a microtask. When
+                    // resuming on a frame, allow for its observed latency.
+                    const requestedAt = performance.now();
+                    frame = getRAF()(() => {
+                        frameLead = Math.min(16, Math.max(8, performance.now() - requestedAt));
+                        flushWhenDue();
+                    });
+                } else {
+                    frame = getRAF()(flushWhenDue);
+                }
             }
             return;
         }
@@ -283,6 +292,7 @@ export function createStreamAccumulator(): StreamAccumulatorApi {
         cancelScheduled();
         pendingLength = 0;
         lastFlush = null;
+        frameLead = 8;
         pendingMain = [];
         pendingReasoning = [];
         reasoningReplacement = null;
@@ -299,6 +309,7 @@ export function createStreamAccumulator(): StreamAccumulatorApi {
         cancelScheduled();
         pendingLength = 0;
         lastFlush = null;
+        frameLead = 8;
         pendingMain = [];
         pendingReasoning = [];
         reasoningReplacement = null;
@@ -316,8 +327,10 @@ export function createStreamAccumulator(): StreamAccumulatorApi {
 
     const getReasoning = () => (reasoningReplacement ?? state.reasoningText) + pendingReasoning.join('');
     function replaceReasoning(text: string) {
-        if (!ensureNotFinalized('replaceReasoning') || text === getReasoning()) return;
-        pendingLength += text.length - (reasoningReplacement?.length ?? state.reasoningText.length) - pendingReasoning.reduce((sum, part) => sum + part.length, 0);
+        if (!ensureNotFinalized('replaceReasoning')) return;
+        const previous = getReasoning();
+        if (text === previous) return;
+        pendingLength = Math.max(0, pendingLength + text.length - previous.length);
         reasoningReplacement = text;
         pendingReasoning = [];
         schedule();

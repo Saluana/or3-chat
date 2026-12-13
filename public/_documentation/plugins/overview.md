@@ -50,8 +50,10 @@ cannot. Examples intended for source development are not drop-in package entries
    reload, and verify disable/re-enable behavior.
 2. [Add features](/documentation/plugins/add-features): workspace UI, storage, chat tools, document
    context, model calls, and trusted-host commands.
-3. [Publish your plugin](/documentation/plugins/publish): freeze the exact tested files and submit
-   them for review.
+3. [Submit your first plugin or app](/documentation/plugins/first-submission)
+   walks you through creating a private draft and sending it for review.
+4. [Publish your plugin](/documentation/plugins/publish) covers testing the
+   exact release files, using an agent, and preparing updates from GitHub.
 
 Use [Manifest](/documentation/plugins/manifest), [SDK](/documentation/plugins/plugin-sdk), and [CLI](/documentation/plugins/plugin-sdk-cli) when
 looking up an exact contract. [Connections](/documentation/plugins/connections) explains credential

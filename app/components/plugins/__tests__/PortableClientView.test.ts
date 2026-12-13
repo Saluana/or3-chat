@@ -331,6 +331,36 @@ describe('PortableClientView host actions', () => {
         expect(invokeMock).not.toHaveBeenCalled();
     })
 
+    it.each(['render', 'startup'])('keeps a renewed pane paused until both startup and render finish (%s first)', async (first) => {
+        const nodes = [{ type: 'field.textarea', id: 'notes', label: 'Notes', value: '' }];
+        const wrapper = shell(nodes);
+        const banner = '[data-testid="portable-plugin-paused"]';
+        await wrapper.get('textarea').setValue('Still typing');
+        pause.value = 'shop-unavailable';
+        await flushPromises();
+        const old = activations.get('sample.plugin') as { status: string };
+        old.status = 'stopped';
+        pause.value = null;
+        await flushPromises();
+        expect(wrapper.get(banner).text()).toContain('Reopening');
+
+        const view = { title: null, nodes } as never;
+        activations.set('sample.plugin', activation({
+            generation: 2, status: first === 'startup' ? 'active' : 'starting',
+            view: first === 'render' ? view : null,
+        }));
+        await flushPromises();
+        expect(wrapper.find(banner).exists()).toBe(true);
+        expect(wrapper.get('textarea').attributes('disabled')).toBeDefined();
+
+        activations.set('sample.plugin', activation({ generation: 2, view }));
+        await flushPromises();
+        expect(wrapper.find(banner).exists()).toBe(false);
+        expect(wrapper.get('textarea').attributes('disabled')).toBeUndefined();
+        expect(wrapper.get('textarea').element.value).toBe('Still typing');
+        wrapper.unmount();
+    });
+
     it('keeps typed fields and offers restart after a stopped activation', async () => {
         sourceMock.mockReturnValue({ descriptor: {}, workspaceId: 'ws-1', runtimeEntry: undefined });
         activations.set(

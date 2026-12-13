@@ -270,7 +270,10 @@ export class PluginPackageCandidateService {
                 revision: (currentPointer?.revision ?? 0) + 1,
                 current: currentPointer?.current ?? null,
                 candidate,
-                previous: currentPointer?.previous ?? null,
+                // A verified restore moves the previous digest into the candidate slot.
+                // Pointer slots must be distinct. Current stays active until promotion.
+                previous: currentPointer?.previous?.packageDigest === stored.digest
+                    ? null : currentPointer?.previous ?? null,
             };
             await this.pointers.writePointerWithinOperation(input.pluginId, nextPointer);
             return Object.freeze({

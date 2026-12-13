@@ -1,3 +1,4 @@
+import { chargeRule, licenseAlternatives } from '~~/shared/shop/license';
 import { randomUUID } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import { z } from 'zod';
@@ -78,6 +79,15 @@ export async function saveOfferWithinOperation(
     actor: string,
     keepUserIds: readonly string[] = []
 ): Promise<ShopOffer> {
+    if (decision.listed && decision.terms.kind === 'plan') {
+        const { expression, selectedAlternative, basis } = decision.license;
+        const rule = chargeRule(expression, selectedAlternative);
+        const alternatives = licenseAlternatives(expression);
+        if (rule === 'must-be-free' || basis === 'free' || (rule === 'needs-confirmation' && basis !== 'confirmed') ||
+            (alternatives && alternatives.length > 1 && (!selectedAlternative || !alternatives.includes(selectedAlternative)))) {
+            throw new ShopStoreError('offer-invalid', 'The reviewed license does not permit these Shop terms.');
+        }
+    }
     const current = await readOffer(pluginId);
     if ((current?.revision ?? 0) !== expectedRevision) {
         throw new ShopStoreError('offer-conflict', 'This listing changed in another tab. Reload and review it again.');

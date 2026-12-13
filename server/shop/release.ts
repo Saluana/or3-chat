@@ -44,7 +44,20 @@ export async function installedRelease(pluginId: string): Promise<InstalledRelea
         return 'not-installed';
     }
     const license = await packageLicense(selected.packagePath, selected.manifest);
-    return license ? { selected, approved: policy.approvedRelease, manifest: selected.manifest, license } : 'license-missing';
+    if (!license) return 'license-missing';
+    const { manifest } = selected;
+    const approved = policy.approvedRelease;
+    if (approved.distribution === 'site-pro') {
+        // Private versions may never have had a public card.
+        approved.display = {
+            ...approved.display,
+            name: manifest.name.slice(0, 160),
+            summary: manifest.description?.slice(0, 500) ?? '',
+            category: manifest.libraryCategory ?? 'other',
+            ...(manifest.iconName ? { iconName: manifest.iconName } : {}),
+        };
+    }
+    return { selected, approved, manifest, license };
 }
 
 /** The license a package declares, with the text it actually carries. */

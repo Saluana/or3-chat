@@ -53,7 +53,7 @@ async function withServer(run) {
         else if (req.headers.authorization !== 'Bearer or3_at_test') { res.writeHead(401).end(); return; }
         else if (req.url === '/api/v1/developer/profile') body = { namespace: 'author', status: 'active', submissionEnabled: true };
         else if (req.url === '/api/v1/developer/submissions/sub_test' && req.method === 'GET') {
-            body = { id: 'sub_test', status: 'draft', submittable: true, checklist: [] };
+            body = { id: 'sub_test', status: 'draft', listingRevision: 0, submittable: true, checklist: [] };
         } else if (req.url === '/api/v1/developer/submissions/sub_test' && req.method === 'PATCH') {
             body = { id: 'sub_test' };
         } else { res.writeHead(404).end(); return; }
@@ -94,12 +94,15 @@ for (const mode of ['browser', 'device']) {
                 await writeFile(listing, JSON.stringify({ category: 'automation', supportUrl: 'https://example.com/support' }));
                 const submit = await runCli(['--resume', 'sub_test', '--listing', listing, '--origin', origin, '--draft'], directory);
                 assert.equal(submit.code, 0, submit.output);
+                const patch = calls.find(call => call.method === 'PATCH');
+                assert.equal(JSON.parse(patch.raw).expectedListingRevision, 0);
                 assert.match(submit.output, /Draft saved/);
                 assert.ok(calls.some((call) => call.url === '/api/v1/developer/submissions/sub_test' && call.authorization === 'Bearer or3_at_test'));
                 const logout = await runCli(['logout', '--origin', origin], directory);
                 assert.equal(logout.code, 0, logout.output);
                 assert.ok(calls.some((call) => call.url === '/api/v1/oauth/revoke' && JSON.parse(call.raw).refresh_token === 'or3_rt_test'));
-                assert.deepEqual(await readdir(sessionDirectory), []);
+                assert.deepEqual(await readdir(sessionDirectory), [sessionName]);
+                assert.deepEqual(JSON.parse(await readFile(join(sessionDirectory, sessionName), 'utf8')), { store: 'file' });
             });
         } finally { await rm(directory, { recursive: true, force: true }); }
     });

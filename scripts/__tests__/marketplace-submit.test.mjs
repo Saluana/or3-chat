@@ -29,8 +29,9 @@ async function candidate(name) {
     return directory;
 }
 
-async function withMarketplace(submittable, run, submitError = false) {
+async function withMarketplace(submittable, run, submitError = false, browserEditBeforeRead = 0) {
     const seen = [];
+    let listingRevision = 0, reads = 0;
     const server = createServer(async (req, res) => {
         const chunks = [];
         for await (const chunk of req) chunks.push(chunk);
@@ -46,13 +47,15 @@ async function withMarketplace(submittable, run, submitError = false) {
         } else if (req.method === 'POST' && path.endsWith('/finalize')) {
             response = { reservationId: path.split('/').at(-2) };
         } else if (req.method === 'POST' && path === '/api/v1/developer/submissions') {
-            response = { id: 'sub_example' };
+            response = { id: 'sub_example', listingRevision };
         } else if (req.method === 'POST' && path.endsWith('/receipt')) {
+            listingRevision++;
             response = { receiptSha256: 'sha256-test' };
         } else if (req.method === 'PATCH' && path.endsWith('/sub_example')) {
-            response = { id: 'sub_example' };
+            response = { id: 'sub_example', listingRevision: ++listingRevision };
         } else if (req.method === 'GET' && path.endsWith('/sub_example')) {
-            response = { id: 'sub_example', status: 'draft', submittable, checklist: submittable ? [] : [
+            if (++reads === browserEditBeforeRead) listingRevision++;
+            response = { id: 'sub_example', listingRevision, status: 'draft', submittable, checklist: submittable ? [] : [
                 { id: 'support-privacy', severity: 'blocker', satisfied: false, detail: 'Add support and privacy links.' },
             ] };
         } else if (req.method === 'POST' && path.endsWith('/submit')) {
@@ -94,9 +97,23 @@ test('uploads the exact candidate bytes, attaches its receipt, saves listing, an
         assert.deepEqual(JSON.parse(seen.find((call) => call.path.endsWith('/receipt')).body.toString()).receipt,
             { pluginId: 'or3.example', version: '1.0.0' });
         assert.equal(seen.at(-1).path, '/api/v1/developer/submissions/sub_example/submit');
+        const writes = seen.filter(call => /\/(receipt|submit)$/.test(call.path) || call.method === 'PATCH');
+        assert.deepEqual(writes.map(call => JSON.parse(call.body).expectedListingRevision), [0, 1, 2]);
         assert.ok(seen.every((call) => call.origin === origin && call.cookie === 'session=valid'));
     });
 });
+
+for (const read of [1, 2]) {
+    test('does not overwrite or submit a browser edit before draft read ' + read, async () => {
+        const directory = await candidate('conflict-' + read);
+        await withMarketplace(true, async ({ api, origin, seen }) => {
+            await assert.rejects(submitCandidate({ request: api, origin, candidateDirectory: directory,
+                listing: { category: 'automation' } }), { code: 'draft-changed', draftId: 'sub_example' });
+            assert.equal(seen.filter(call => call.method === 'PATCH').length, read - 1);
+            assert.equal(seen.some(call => call.path.endsWith('/submit')), false);
+        }, false, read);
+    });
+}
 
 test('uploads trusted package and source archives without inventing a candidate receipt', async () => {
     const directory = await candidate('trusted');

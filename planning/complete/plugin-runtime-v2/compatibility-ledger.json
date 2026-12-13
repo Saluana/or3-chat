@@ -2836,7 +2836,7 @@
     },
     {
       "source": "app/composables/index.ts",
-      "apiSha256": "6b05e4f6602aa07a6ccd23ee98d87359e73aa0f9f3cd5bce3b661242e9fcf928",
+      "apiSha256": "1572c5cf93667eed36b8a094efcdd6f78e119cd9493db5f6112f2671a67bf3e5",
       "runtime": "client",
       "publicPaths": [
         "~/composables"
@@ -7781,7 +7781,7 @@
               "resolvedReturnType": null,
               "declaration": {
                 "source": "app/composables/chat/useStreamAccumulator.ts",
-                "line": 330,
+                "line": 343,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function useStreamAccumulator();"
               }
@@ -7790,7 +7790,7 @@
           "declarations": [
             {
               "source": "app/composables/chat/useStreamAccumulator.ts",
-              "line": 330,
+              "line": 343,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function useStreamAccumulator();"
             }

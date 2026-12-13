@@ -36,6 +36,7 @@ const pages = [
     { label: 'Connectors', to: '/admin/shop/connectors' },
     { label: 'Prompts', to: '/admin/shop/prompts' },
     { label: 'Categories and tags', to: '/admin/shop/categories' },
+    { label: 'OR3 Pro', to: '/admin/shop/pro' },
 ];
 const current = computed(() => pages.find((page) => page.to === route.path.replace(/\/$/, '')) ?? pages[0]!);
 useHead({ title: () => `${current.value.label} · Shop` });

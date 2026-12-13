@@ -158,7 +158,7 @@ export default defineEventHandler(async (event) => {
         if (!isSsrAuthEnabled(event)) return null;
         return cachedSession ??= await resolveSessionContext(event);
     };
-    if (isSsrAuthEnabled(event)) requireCloudMutation(event);
+    if (backgroundRequested || isSsrAuthEnabled(event)) requireCloudMutation(event);
     const modelSession = await getSession();
     if (hasDeviceConnectorTools(body.tools) && (backgroundRequested || !await canUseDeviceConnectors(event, modelSession))) {
         setResponseStatus(event, 403);
@@ -180,10 +180,40 @@ export default defineEventHandler(async (event) => {
     // Credential guidance names the router that owns the selected model.
     const router = isOpenAiModel(body.model) ? 'openai' as const : undefined;
     const apiKey = selected.apiKey;
-    if (backgroundRequested) requireCloudMutation(event);
     if (!apiKey) {
         setResponseStatus(event, 400);
         return publicErrorEnvelope({ code: 'ERR_AUTH', status: 400, source: 'provider', credentialSource: selected.source, router, retryable: false });
+    }
+
+    if (backgroundRequested && !isBackgroundStreamingAvailable()) {
+        // A request that asked for durable background execution must never
+        // silently fall through to a client-bound foreground SSE response: the
+        // client would retry admission and the foreground requests would bypass
+        // background admission deduplication. Return a structured, non-retryable
+        // capability error instead.
+
+        setResponseStatus(event, 503);
+        return {
+            error: 'Background streaming is not enabled on this server',
+            code: 'background_streaming_disabled',
+        };
+    }
+
+    let background;
+    if (backgroundRequested) {
+        const userId = modelSession?.user?.id;
+        const workspaceId = modelSession?.workspace?.id;
+        if (!modelSession?.authenticated || !userId || !workspaceId) {
+            setResponseStatus(event, 401);
+            return { error: 'Authentication required for background streaming' };
+        }
+        requireCan(modelSession, 'workspace.write', { kind: 'workspace', id: workspaceId });
+        const validation = validateBackgroundParams(body);
+        if (!validation.valid) {
+            setResponseStatus(event, 400);
+            return { error: validation.error };
+        }
+        background = { userId, workspaceId, validation };
     }
 
     const limits = config.limits;
@@ -271,52 +301,8 @@ export default defineEventHandler(async (event) => {
 
     await resolveCloudAttachments(event, modelSession, body);
 
-    // =============================
-    // BACKGROUND MODE HANDLING
-    // =============================
-    // If background mode is requested and enabled, start a background job
-    // and return immediately with the job ID.
-    if (backgroundRequested && isBackgroundStreamingAvailable()) {
-
-        // Resolve user ID for authorization
-        let userId: string | null = null;
-        let workspaceId: string | null = null;
-        const session = await getSession();
-        if (session) {
-            if (session.authenticated && session.user?.id && session.workspace?.id) {
-                userId = session.user.id;
-                workspaceId = session.workspace.id;
-            }
-            if (!userId || !workspaceId) {
-                if (process.env.NODE_ENV !== 'production') {
-                    console.warn('[openrouter][stream][bg] session missing for background request', {
-                        authenticated: session.authenticated,
-                        hasUser: Boolean(session.user?.id),
-                        hasWorkspace: Boolean(session.workspace?.id),
-                    });
-                }
-
-            }
-        }
-
-        if (!userId || !workspaceId) {
-
-            setResponseStatus(event, 401);
-            return { error: 'Authentication required for background streaming' };
-        }
-
-        requireCan(session, 'workspace.write', {
-            kind: 'workspace',
-            id: workspaceId,
-        });
-
-        const validation = validateBackgroundParams(body);
-        if (!validation.valid) {
-
-            setResponseStatus(event, 400);
-            return { error: validation.error };
-        }
-
+    if (background) {
+        const { userId, workspaceId, validation } = background;
         const host = getHeader(event, 'host') || 'localhost';
         const proto = getProxyRequestProtocol(
             event,
@@ -408,27 +394,12 @@ export default defineEventHandler(async (event) => {
             return { error: err instanceof Error ? err.message : 'Background stream failed' };
         }
     }
-    if (backgroundRequested && !isBackgroundStreamingAvailable()) {
-        // A request that asked for durable background execution must never
-        // silently fall through to a client-bound foreground SSE response: the
-        // client would retry admission and the foreground requests would bypass
-        // background admission deduplication. Return a structured, non-retryable
-        // capability error instead.
-
-        setResponseStatus(event, 503);
-        return {
-            error: 'Background streaming is not enabled on this server',
-            code: 'background_streaming_disabled',
-        };
-    }
-
     // =============================
     // FOREGROUND STREAMING (existing behavior)
     // =============================
 
     // These fields are routing metadata for OR3, not OpenRouter request
-    // fields. A background request can reach this fallback when the durable
-    // worker is unavailable; never leak its internal identifiers upstream.
+    // fields. Never leak internal identifiers upstream.
     const {
         _background: _backgroundRequest,
         _threadId: _backgroundThreadId,

@@ -200,7 +200,23 @@ const working = computed(
 );
 /** The person's plan ended, or it could not be checked. Only one last download still works. */
 const paused = computed(() => getPortableClientPause(props.pluginId));
-const locked = computed(() => working.value || paused.value !== null);
+// Access is restored before the replacement worker starts. Keep the retained
+// tree visibly paused until that worker can actually accept its events.
+const resuming = ref(false);
+watch(
+    () => [paused.value, activation.value, activation.value?.status, activation.value?.view] as const,
+    ([reason, current, status, view], [previousReason, previous]) => {
+        if (reason || !current || status === 'blocked' || (status === 'active' && view)) {
+            resuming.value = false;
+        } else if (previousReason) {
+            // The old worker is stopped while the new handle is being minted.
+            resuming.value = current === previous || status !== 'stopped';
+        } else if (status === 'stopped') {
+            resuming.value = false;
+        }
+    }
+);
+const locked = computed(() => working.value || paused.value !== null || resuming.value);
 const lastDownload = computed(() => !working.value && !!activation.value?.view);
 const canDownload = computed(() => lastDownload.value && fileAccess.value.download && hasDownload(nodes.value));
 function hasDownload(items: readonly PortableUiNode[]): boolean {
@@ -855,23 +871,26 @@ async function forwardUiEvent(payload: PortableUiEvent, liveField?: true): Promi
             </p>
 
             <div
-                v-if="paused"
+                v-if="paused || resuming"
                 role="status"
                 class="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-2 rounded-lg border border-(--ui-border) p-3"
                 :class="surface === 'pane' && 'mx-3 mt-3'"
                 data-testid="portable-plugin-paused"
             >
-                <div class="min-w-0 flex-1 basis-56">
-                    <p class="text-sm font-medium">
-                        {{ paused === 'plan-required' ? 'Your plan has ended' : 'We can’t check access right now' }}
-                    </p>
-                    <p class="text-sm text-(--ui-text-muted)">
-                        Your text is still here.<template v-if="canDownload"> You can download once more.</template>
-                    </p>
-                </div>
-                <!-- A new tab, so checkout never replaces the page holding the typed text. -->
-                <UButton v-if="paused === 'plan-required'" to="/billing" target="_blank" size="sm">Upgrade</UButton>
-                <UButton v-else size="sm" color="neutral" variant="soft" @click="requestWorkspacePluginReconcile()">Try again</UButton>
+                <span v-if="resuming">Reopening {{ pluginName }}…</span>
+                <template v-else>
+                    <div class="min-w-0 flex-1 basis-56">
+                        <p class="text-sm font-medium">
+                            {{ paused === 'plan-required' ? 'Your plan has ended' : 'We can’t check access right now' }}
+                        </p>
+                        <p class="text-sm text-(--ui-text-muted)">
+                            Your text is still here.<template v-if="canDownload"> You can download once more.</template>
+                        </p>
+                    </div>
+                    <!-- A new tab, so checkout never replaces the page holding the typed text. -->
+                    <UButton v-if="paused === 'plan-required'" to="/billing" target="_blank" size="sm">Upgrade</UButton>
+                    <UButton v-else size="sm" color="neutral" variant="soft" @click="requestWorkspacePluginReconcile()">Try again</UButton>
+                </template>
             </div>
 
             <div

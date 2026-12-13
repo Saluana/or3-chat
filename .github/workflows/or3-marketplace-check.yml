@@ -1,0 +1,130 @@
+name: Check an OR3 Marketplace candidate
+
+on:
+  workflow_call:
+    inputs:
+      project:
+        type: string
+        required: true
+      root:
+        type: string
+        default: '.'
+      origin:
+        type: string
+        default: https://marketplace.or3.chat
+      tags:
+        type: boolean
+        default: false
+      cli-sha256:
+        type: string
+        required: true
+      save-artifact:
+        type: boolean
+        default: false
+    outputs:
+      artifact:
+        description: Immutable artifact ID for the draft workflow
+        value: ${{ jobs.build.outputs.artifact }}
+
+permissions: {}
+
+env:
+  OR3_PROJECT: ${{ inputs.project }}
+  OR3_ROOT: ${{ inputs.root }}
+  OR3_ORIGIN: ${{ inputs.origin }}
+  OR3_DIGEST: ${{ inputs.cli-sha256 }}
+  OR3_TAGS: ${{ inputs.tags }}
+  OR3_DEFAULT: ${{ github.event.repository.default_branch }}
+  OR3_PROTECTED: ${{ github.ref_protected }}
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    outputs:
+      artifact: ${{ steps.candidate.outputs.artifact-id }}
+    steps:
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+
+      # Recompute eligibility on each runner. Never take authorization from the build.
+      - name: Validate project and event
+        id: gate
+        run: |
+          node --input-type=module <<'NODE'
+          import { appendFileSync } from 'node:fs'
+          const { OR3_PROJECT, OR3_ROOT, OR3_ORIGIN, OR3_DIGEST, OR3_TAGS, OR3_DEFAULT,
+            OR3_PROTECTED, GITHUB_EVENT_NAME, GITHUB_REF, GITHUB_OUTPUT } = process.env
+          const segment = s => /^[a-zA-Z0-9_.-]+$/.test(s) && !s.startsWith('-') &&
+            !['.', '..', '.git'].includes(s.toLowerCase())
+          if (!['https://marketplace.or3.chat', 'https://staging.marketplace.or3.chat'].includes(OR3_ORIGIN) ||
+              !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(OR3_PROJECT) ||
+              !/^[0-9a-f]{64}$/.test(OR3_DIGEST) || OR3_ROOT.length > 240 ||
+              (OR3_ROOT !== '.' && !OR3_ROOT.split('/').every(segment))) {
+            throw Error('Check the OR3 project, root, origin and CLI digest in the calling workflow.')
+          }
+          const version = GITHUB_REF.slice('refs/tags/v'.length)
+          const semver = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-(?:0|[1-9]\d*|\d*[a-zA-Z-][a-zA-Z0-9-]*)(?:\.(?:0|[1-9]\d*|\d*[a-zA-Z-][a-zA-Z0-9-]*))*)?(?:\+[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)*)?$/
+          const tag = GITHUB_EVENT_NAME === 'push' && OR3_TAGS === 'true' && OR3_PROTECTED === 'true' &&
+            GITHUB_REF.startsWith('refs/tags/v') && version.length <= 64 && semver.test(version)
+          const manual = GITHUB_EVENT_NAME === 'workflow_dispatch' && GITHUB_REF === 'refs/heads/' + OR3_DEFAULT
+          appendFileSync(GITHUB_OUTPUT, 'eligible=' + (manual || tag) + '\n')
+          NODE
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.3.14
+          no-cache: true
+
+      - name: Install the verified CLI outside the checkout
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/or3-cli"
+          cd "$RUNNER_TEMP/or3-cli"
+          curl --proto '=https' --fail --silent --show-error --max-time 90 --max-filesize 67108864 \
+            -o cli.tgz "$OR3_ORIGIN/downloads/or3-marketplace-$OR3_DIGEST.tgz"
+          printf '%s  cli.tgz\n' "$OR3_DIGEST" | sha256sum --check --strict -
+          npm install --ignore-scripts --no-audit --no-fund --prefix "$PWD" ./cli.tgz
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check and prepare the portable candidate
+        run: |
+          set -euo pipefail
+          project="$GITHUB_WORKSPACE/$OR3_ROOT"
+          [[ "$OR3_ROOT" == . ]] || [[ "$(realpath -e -- "$project")" == "$project" ]] || {
+            echo 'Project root must be a real directory inside the checkout.' >&2
+            exit 1
+          }
+          cd "$project"
+          # Keep installed dependencies out of the clean-checkout check on this runner only.
+          exclude="$(git rev-parse --git-path info/exclude)"
+          mkdir -p "$(dirname "$exclude")"
+          printf '\nnode_modules/\n' >> "$exclude"
+          bun install --frozen-lockfile --ignore-scripts
+          out="$RUNNER_TEMP/or3-candidate"
+          "$RUNNER_TEMP/or3-cli/node_modules/.bin/or3-marketplace" check . --github --prepare --out "$out" --non-interactive
+          [[ -d "$out" && ! -L "$out" ]]
+          for name in package.zip source.zip receipt.json; do
+            [[ -f "$out/$name" && ! -L "$out/$name" ]]
+          done
+
+      - name: Save only the three draft inputs
+        id: candidate
+        if: inputs.save-artifact && steps.gate.outputs.eligible == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: or3-${{ inputs.project }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/or3-candidate/package.zip
+            ${{ runner.temp }}/or3-candidate/source.zip
+            ${{ runner.temp }}/or3-candidate/receipt.json
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error

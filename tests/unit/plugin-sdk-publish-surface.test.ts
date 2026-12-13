@@ -53,6 +53,45 @@ describe('plugin SDK published surface', () => {
             run('bun', ['install'], example);
             expect(realpathSync(resolve(example, 'node_modules/@or3/plugin-sdk'))).toContain(realpathSync(external));
             run(cli, ['validate', './example']);
+            const pkg = JSON.parse(readFileSync(resolve(example, 'package.json'), 'utf8'));
+            expect(pkg.devDependencies['@or3/plugin-sdk']).toBe('file:.vendor/or3-plugin-sdk.tgz');
+            const config = resolve(example, '.authoring/profile.config.mjs');
+            writeFileSync(config, readFileSync(config, 'utf8').replace(
+                'manifestVersion: 2,', 'manifestVersion: 2, license: "LicenseRef-Fixture OR MIT",'
+            ));
+            run('bun', ['run', 'profile:generate'], example);
+            writeFileSync(resolve(example, 'LICENSE'), 'Fixture license');
+            writeFileSync(resolve(example, 'THIRD_PARTY_NOTICES'), 'Fixture notices');
+            run('git', ['init', '-q'], example);
+            run('git', ['add', '.'], example);
+            run('git', ['-c', 'user.name=SDK Test', '-c', 'user.email=sdk@example.invalid', '-c', 'commit.gpgsign=false', 'commit', '-qm', 'fixture'], example);
+            const clone = resolve(external, 'clean-clone');
+            run('git', ['clone', '-q', example, clone]);
+            rmSync(resolve(external, tarball));
+            run('bun', ['install', '--frozen-lockfile'], clone);
+            const clonedCli = resolve(clone, 'node_modules/.bin/or3-plugin');
+            const report = JSON.parse(run(clonedCli, ['marketplace-check', '.'], clone));
+            expect(report).toMatchObject({ status: 'ready', issues: [], source: { dirty: false } });
+            run(clonedCli, ['candidate', '.', '--out', '../candidate'], clone);
+            const verified = JSON.parse(run(clonedCli, ['candidate', '--verify', '../candidate'], clone));
+            expect(verified).not.toHaveProperty('packageFiles');
+            const inventory = JSON.parse(run(clonedCli, ['candidate', '--verify', '../candidate', '--inventory'], clone));
+            expect(inventory.sourceFiles).toContainEqual({ path: '.vendor/or3-plugin-sdk.tgz', bytes: expect.any(Number) });
+            expect(inventory.packageFiles).not.toContainEqual(expect.objectContaining({ path: '.vendor/or3-plugin-sdk.tgz' }));
+            run(clonedCli, ['candidate', '--qualify', '.', '--candidate', '../candidate'], clone);
+            // Copy filtering alone cannot prevent a local module from being inlined.
+            writeFileSync(resolve(clone, '.git/info/exclude'), 'ignored.js\n');
+            writeFileSync(resolve(clone, 'ignored.js'), 'console.log("local only")');
+            const client = resolve(clone, 'client.mjs');
+            const originalClient = readFileSync(client, 'utf8');
+            writeFileSync(client, 'import "./ignored.js";\n' + originalClient);
+            expect(() => run(clonedCli, ['build', '.'], clone)).toThrow(/ignored.js.*excluded/);
+            writeFileSync(resolve(external, 'outside.js'), 'console.log("private")');
+            symlinkSync(resolve(external, 'outside.js'), resolve(clone, 'link.js'));
+            for (const path of ['../outside.js', './link.js']) {
+                writeFileSync(client, `import "${path}";\n` + originalClient);
+                expect(() => run(clonedCli, ['build', '.'], clone)).toThrow(/outside.js.*excluded/);
+            }
             run(cli, ['test', './example']);
             const built = JSON.parse(run(cli, ['build', './example']));
             const builtEntry = readFileSync(resolve(example, 'dist/client.mjs'), 'utf8');

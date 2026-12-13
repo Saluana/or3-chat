@@ -407,3 +407,25 @@ test('namespaces variable field ids and maps them back to variable names', async
     const preview = flatNodes(host).find((node) => node.type === 'result');
     expect(preview.text).toBe('T / M / P');
 });
+
+test('Writing desk previews the draft and saves a reusable preset with models off', async () => {
+    const host = await activate({ catalogOverrides: { configured: false, models: [] } });
+    const template = 'Edit for clarity: {{draft}}';
+    await host.invokeRequest('runtime.ui-event', {
+        action: 'workbench.preview',
+        values: { template },
+    });
+    expect(flatNodes(host).some(node => node.id === 'variable:draft')).toBe(true);
+    const values = { template, 'variable:draft': 'We will meet on Monday.' };
+    await host.invokeRequest('runtime.ui-event', { action: 'workbench.preview', values });
+    expect(flatNodes(host).find(node => node.type === 'result')?.text)
+        .toBe('Edit for clarity: We will meet on Monday.');
+    await host.invokeRequest('runtime.ui-event', {
+        action: 'workbench.save-preset',
+        values: { ...values, presetName: 'Clarity' },
+    });
+    expect(host.storage.get('presets').presets).toEqual([
+        { slug: 'clarity', name: 'Clarity', template, version: 1 },
+    ]);
+    expect(host.calls.some(call => ['ai.complete', 'network.http'].includes(call.method))).toBe(false);
+});

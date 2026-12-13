@@ -1,3 +1,4 @@
+import { proReviewQuery } from '~~/shared/shop/pro';
 import { createError, defineEventHandler, getQuery, setResponseHeader } from 'h3';
 import { requireAdminApiContext } from '../../../../admin/api';
 import { reviewMarketplacePlugin } from '../../../../shop/marketplace';
@@ -9,9 +10,12 @@ export type AdminShopReview = Awaited<ReturnType<typeof reviewMarketplacePlugin>
 export default defineEventHandler(async (event) => {
     const context = await requireAdminApiContext(event, { ownerOnly: true, superAdminOnly: true });
     setResponseHeader(event, 'Cache-Control', 'no-store');
-    const { version } = getQuery(event);
+    const query = getQuery(event);
+    const { version } = query;
+    const site = Object.keys(query).some(key => key !== 'version') ? proReviewQuery.safeParse(query) : null;
+    if (site && !site.success) throw createError({ statusCode: 400, statusMessage: 'Invalid saved version' });
     if (version !== undefined && (typeof version !== 'string' || !/^[0-9A-Za-z.+-]{1,64}$/.test(version))) {
         throw createError({ statusCode: 400, statusMessage: 'Invalid version' });
     }
-    return { ...(await reviewMarketplacePlugin(shopPluginId(event), version)), workspaceId: context.session?.workspace?.id ?? null };
+    return { ...(await reviewMarketplacePlugin(shopPluginId(event), version, site ? { event, query: site.data } : undefined)), workspaceId: context.session?.workspace?.id ?? null };
 });

@@ -31,6 +31,8 @@ export function useDialogFocus(
     const usable = (element: HTMLElement | null): element is HTMLElement => Boolean(
         element?.isConnected && element !== document.body &&
         !element.closest('[inert], [aria-hidden="true"]') &&
+        // Chromium can return client rects for unfocusable collapsed content.
+        !element.closest('details:not([open]) > :not(summary)') &&
         !element.matches(':disabled') && element.getClientRects().length
     );
 
@@ -60,7 +62,7 @@ export function useDialogFocus(
             // Safari can skip buttons in its native Tab order. Advance through
             // the dialog's actual controls so focus cannot fall into browser chrome.
             const controls = Array.from(dialog.querySelectorAll<HTMLElement>(
-                'button, a[href], input:not([type="hidden"]), select, textarea, [contenteditable="true"], [tabindex]'
+                'button, summary, a[href], input:not([type="hidden"]), select, textarea, [contenteditable="true"], [tabindex]'
             )).filter(element => usable(element) && element.tabIndex >= 0);
             if (!controls.length) return;
             const index = controls.indexOf(document.activeElement as HTMLElement);

@@ -28,6 +28,7 @@
  * - Deciding what a stage means (the acquisition service owns the pipeline).
  */
 
+import { siteProAccess } from '~~/shared/shop/pro';
 import { constants } from 'node:fs';
 import { promises as fs } from 'node:fs';
 import { randomUUID } from 'node:crypto';
@@ -89,7 +90,7 @@ export interface AcquisitionOperationPatch {
     readonly advisoryCheckpointIssuedAt?: string | null;
     readonly advisoryCheckpointExpiresAt?: number | null;
     readonly acquisitionReceipt?: PluginAcquisitionReceipt | null;
-    readonly acquisitionSource?: 'public' | 'library' | null;
+    readonly acquisitionSource?: 'public' | 'library' | 'site-pro' | null;
     readonly downloadedBytes?: number;
     readonly stagingObject?: string | null;
     readonly downloadUrlExpiresAt?: number | null;
@@ -113,6 +114,7 @@ export interface CreateOperationInput {
     readonly requesterUserId: string;
     readonly setupOwnerUserId?: string;
     readonly installOnly?: true;
+    readonly access?: PluginAcquisitionOperation['access'];
     readonly libraryGrant?: PluginAcquisitionOperation['libraryGrant'];
     readonly instanceId: string;
     readonly release: PluginAcquisitionReleaseIdentity;
@@ -149,6 +151,13 @@ export function parseAcquisitionOperation(value: unknown): PluginAcquisitionOper
     if (typeof value.stage !== 'string' || typeof value.status !== 'string') return null;
     if (typeof value.createdAt !== 'number' || typeof value.updatedAt !== 'number') return null;
     if (!isRecord(value.release)) return null;
+    if (value.access !== undefined || value.acquisitionSource === 'site-pro') {
+        const parsed = siteProAccess.safeParse(value.access);
+        if (!parsed.success || value.acquisitionSource !== 'site-pro' || value.libraryGrant !== undefined ||
+            value.acquisitionReceipt != null || parsed.data.releaseId !== value.release.releaseId ||
+            value.pluginId !== value.release.pluginId || value.version !== value.release.version ||
+            value.installOnly !== true) return null;
+    }
     if (value.libraryGrant !== undefined) {
         if (!isRecord(value.libraryGrant) ||
             typeof value.libraryGrant.requestId !== 'string' || !/^lir_[a-f0-9]{32}$/.test(value.libraryGrant.requestId) ||
@@ -451,6 +460,7 @@ export class PluginAcquisitionOperationStore {
             requesterUserId: input.requesterUserId,
             ...(input.setupOwnerUserId ? { setupOwnerUserId: input.setupOwnerUserId } : {}),
             ...(input.installOnly ? { installOnly: true as const } : {}),
+            ...(input.access ? { access: input.access } : {}),
             ...(input.libraryGrant ? { libraryGrant: input.libraryGrant } : {}),
             instanceId: input.instanceId,
             release: input.release,
@@ -467,7 +477,7 @@ export class PluginAcquisitionOperationStore {
             advisoryCheckpointIssuedAt: input.advisoryCheckpointIssuedAt ?? null,
             advisoryCheckpointExpiresAt: input.advisoryCheckpointExpiresAt ?? null,
             acquisitionReceipt: null,
-            acquisitionSource: null,
+            acquisitionSource: input.access ? 'site-pro' : null,
             downloadedBytes: 0,
             stagingObject: null,
             downloadUrlExpiresAt: null,
@@ -477,6 +487,7 @@ export class PluginAcquisitionOperationStore {
             updatedAt: now,
             completedAt: null,
         };
+        if (!parseAcquisitionOperation(record)) throw new PluginAcquisitionOperationError('operation-invalid', 'Invalid acquisition identity');
         return await this.#withLock(async () => {
             // The active-operation check and the write share one critical
             // section, so two concurrent starts cannot both observe "no active
@@ -598,6 +609,10 @@ export class PluginAcquisitionOperationStore {
                         `Operation ${operationId} is ${current.status} and can only be retried.`
                     );
                 }
+            }
+            if (current.access && (!parseAcquisitionOperation(next) || patch.release !== undefined &&
+                JSON.stringify(patch.release) !== JSON.stringify(current.release))) {
+                throw new PluginAcquisitionOperationError('operation-invalid', 'The saved site identity cannot change.');
             }
             await this.#write(next);
             if (isTerminalAcquisitionStatus(next.status) && !next.failure?.retryable) {

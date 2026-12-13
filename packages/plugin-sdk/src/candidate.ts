@@ -1,9 +1,11 @@
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { encodeFileZip, writeDeterministicPackageZip } from './cli/archive';
+import { gitSourceInventory, sourceInputs, isGeneratedRoot, isSecretFile, type SourceOptions } from './cli/source-inputs';
+import { sdkSourceIssue } from './cli/vendor-sdk';
 import { buildV2Package } from './cli/build';
 import {
     assertPackageRoot,
@@ -414,17 +416,6 @@ export function hashPackageLockfile(packageRoot: string): Sha256 | null {
     return null;
 }
 
-/** Basenames and suffixes that are never included in a source snapshot. */
-const SECRET_BASENAMES = new Set(['.env']);
-const SECRET_SUFFIXES = ['.pem', '.key', '.p12', '.pfx'];
-function isSecretFile(relativePath: string): boolean {
-    const base = relativePath.split('/').pop() ?? relativePath;
-    if (SECRET_BASENAMES.has(base) || base.startsWith('.env.')) return true;
-    const lower = base.toLowerCase();
-    if (SECRET_SUFFIXES.some((suffix) => lower.endsWith(suffix))) return true;
-    return lower.includes('secret') || lower.includes('credential');
-}
-
 /**
  * Names that are never part of a source snapshot. Unlike packaging (which
  * skips every dot-entry and `__tests__`), the snapshot must contain the
@@ -437,23 +428,18 @@ const SOURCE_SNAPSHOT_IGNORE_NAMES = new Set([
     '.git',
     '.hg',
     '.svn',
-    'dist',
-    'coverage',
     '.turbo',
     '.output',
     '.or3-pack',
     '.or3-dev',
+    '.or3',
     '.DS_Store',
+    '.candidate-build',
+    '.candidate-pack',
 ]);
 
-function isSnapshotIgnoredName(name: string): boolean {
-    if (SOURCE_SNAPSHOT_IGNORE_NAMES.has(name)) return true;
-    if (name === '.candidate-build' || name === '.candidate-pack') return true;
-    return (
-        name.startsWith('dist-') ||
-        name.startsWith('pack-')
-    );
-}
+export type SourceOmissionReason = 'local-metadata' | 'generated' | 'symlink' | 'credential' | 'ignored' | 'missing';
+export type SourceOmission = { readonly file: string; readonly reason: SourceOmissionReason };
 
 /**
  * Deterministic source snapshot: every rebuild-required file, including
@@ -465,10 +451,19 @@ function isSnapshotIgnoredName(name: string): boolean {
  * rebuilds there, so an omission the walker makes is an omission the rebuild
  * feels — it can never silently succeed from the live checkout instead.
  */
-export function collectSourceSnapshot(packageRoot: string, excludeRoots: readonly string[] = []): {
+export function collectSourceSnapshot(
+    packageRoot: string,
+    excludeRoots: readonly string[] = [],
+    options: SourceOptions = {}
+): {
     readonly files: readonly string[];
     readonly excludedSecrets: readonly string[];
+    readonly excludedFiles: readonly string[];
+    readonly trackedOmissions: readonly SourceOmission[];
 } {
+    const inventory = gitSourceInventory(packageRoot, options);
+    const inputs = inventory?.files;
+    const symlinks = new Set<string>();
     const resolvedExcludes = excludeRoots.map((entry) => resolve(entry));
     const isExcluded = (absolute: string): boolean =>
         resolvedExcludes.some(
@@ -476,13 +471,17 @@ export function collectSourceSnapshot(packageRoot: string, excludeRoots: readonl
         );
     const files: string[] = [];
     const excludedSecrets: string[] = [];
+    const excludedFiles: string[] = [];
     const visit = (directory: string): void => {
         if (isExcluded(directory)) return;
         for (const entry of readdirSync(directory, { withFileTypes: true })) {
-            if (isSnapshotIgnoredName(entry.name)) continue;
+            if (SOURCE_SNAPSHOT_IGNORE_NAMES.has(entry.name)) continue;
+            if (directory === packageRoot && entry.isDirectory() && isGeneratedRoot(entry.name)) continue;
             const absolute = resolve(directory, entry.name);
             if (isExcluded(absolute)) continue;
-            if (entry.isDirectory()) {
+            if (entry.isSymbolicLink()) {
+                symlinks.add(posix(relative(packageRoot, absolute)));
+            } else if (entry.isDirectory()) {
                 visit(absolute);
             } else if (entry.isFile()) {
                 const relativePath = posix(relative(packageRoot, absolute));
@@ -490,13 +489,43 @@ export function collectSourceSnapshot(packageRoot: string, excludeRoots: readonl
                     excludedSecrets.push(relativePath);
                     continue;
                 }
+                if (inputs && !inputs.has(relativePath)) {
+                    excludedFiles.push(relativePath);
+                    continue;
+                }
                 files.push(relativePath);
             }
         }
     };
     visit(packageRoot);
+    // Compare against Git's complete index, including directories intentionally
+    // pruned above. Never follow a symlink just to diagnose a missing input.
+    const trackedOmissions: SourceOmission[] = [];
+    if (inventory) {
+        const included = new Set(files);
+        for (const file of inventory.tracked) {
+            if (included.has(file)) continue;
+            const parts = file.split('/');
+            let reason: SourceOmissionReason;
+            if (parts.some((part) => part === '.or3' || part === '.or3-dev')) reason = 'local-metadata';
+            else if (symlinks.has(file)) reason = 'symlink';
+            else if (isSecretFile(file)) reason = 'credential';
+            else if (
+                (parts.length > 1 && isGeneratedRoot(parts[0]!)) ||
+                parts.some((part) => SOURCE_SNAPSHOT_IGNORE_NAMES.has(part))
+            ) reason = 'generated';
+            else if (inventory.ignored.has(file)) reason = 'ignored';
+            else reason = 'missing';
+            trackedOmissions.push({ file, reason });
+        }
+    }
     files.sort((left, right) => (left < right ? -1 : left > right ? 1 : 0));
-    return { files: Object.freeze(files), excludedSecrets: Object.freeze(excludedSecrets) };
+    return {
+        files: Object.freeze(files),
+        excludedSecrets: Object.freeze(excludedSecrets.sort()),
+        excludedFiles: Object.freeze(excludedFiles.sort()),
+        trackedOmissions: Object.freeze(trackedOmissions),
+    };
 }
 
 /** Content identity of a source snapshot, independent of archive encoding. */
@@ -538,6 +567,7 @@ export function deriveAuthoritySha256(manifest: Record<string, unknown>): Sha256
 }
 
 export interface CreateCandidateOptions {
+    readonly development?: boolean;
     readonly outputDirectory: string;
     /** Exact command line recorded in the receipt (bounded, no environment). */
     readonly command?: string;
@@ -554,6 +584,7 @@ export interface CreateCandidateResult {
     readonly receiptPath: string;
     readonly receipt: CandidateReceipt;
     readonly excludedSecrets: readonly string[];
+    readonly excludedFiles: readonly string[];
 }
 
 /**
@@ -575,7 +606,10 @@ export async function createV2Candidate(
     }
     mkdirSync(candidateDirectory, { recursive: true });
 
-    const validation = await validateV2Package(sourceRoot);
+    const inputOptions = { development: options.development, requireTrackedManifest: true };
+    const snapshot = collectSourceSnapshot(sourceRoot, [candidateDirectory], inputOptions);
+    const inputs = new Set(snapshot.files);
+    const validation = await validateV2Package(sourceRoot, inputs);
     if (validation.result.status !== 'conformant') {
         const reasons =
             validation.result.status === 'nonconformant'
@@ -591,6 +625,7 @@ export async function createV2Candidate(
     }
 
     const build = await buildV2Package(sourceRoot, {
+        inputs,
         buildDirectory: join(candidateDirectory, '.candidate-build'),
         packDirectory: join(candidateDirectory, '.candidate-pack'),
         ...(options.bundler ? { bundler: options.bundler } : {}),
@@ -599,14 +634,12 @@ export async function createV2Candidate(
         const packageBytes = await writeDeterministicPackageZip(build.pack.packRoot);
         const archiveSha256 = sha256Hex(packageBytes);
 
-        const snapshot = collectSourceSnapshot(sourceRoot, [candidateDirectory]);
-        const sourceBytes = encodeFileZip(
-            snapshot.files.map((relativePath) => ({
-                path: relativePath,
-                bytes: readFileSync(join(sourceRoot, relativePath)),
-            }))
-        );
-        const sourceSha256 = hashSourceSnapshot(sourceRoot, snapshot.files);
+        const sourceEntries = snapshot.files.map((path) => ({
+            path,
+            bytes: readFileSync(join(sourceRoot, path)),
+        }));
+        const sourceBytes = encodeFileZip(sourceEntries);
+        const sourceSha256 = hashSnapshotEntries(sourceEntries);
         const sourceArchiveSha256 = sha256Hex(sourceBytes);
 
         const probe = options.probeSourceControl ?? (() => probeGitSourceControl(sourceRoot));
@@ -628,7 +661,7 @@ export async function createV2Candidate(
 
         const source: CandidateSourceIdentity = {
             revision: sourceControl.revision,
-            dirty: sourceControl.dirty,
+            dirty: Boolean(options.development) || sourceControl.dirty,
         };
         const buildInputs: CandidateBuildInputs = {
             bunVersion: probeRuntimeVersion(),
@@ -669,6 +702,7 @@ export async function createV2Candidate(
             receiptPath,
             receipt,
             excludedSecrets: snapshot.excludedSecrets,
+            excludedFiles: snapshot.excludedFiles,
         };
     } finally {
         const { rmSync } = await import('node:fs');
@@ -678,6 +712,8 @@ export async function createV2Candidate(
 }
 
 export interface VerifiedCandidate {
+    readonly packageFiles: readonly { readonly path: string; readonly bytes: number }[];
+    readonly sourceFiles: readonly { readonly path: string; readonly bytes: number }[];
     readonly candidateDirectory: string;
     readonly receipt: CandidateReceipt;
     readonly receiptSha256: Sha256;
@@ -732,7 +768,11 @@ export async function verifyCandidateDirectory(candidateDirectory: string): Prom
     if (hashSnapshotEntries(sourceEntries) !== receipt.sourceSha256) {
         throw new CandidateValidationError('digest-invalid', 'Candidate source.zip content does not match the receipt source digest');
     }
-    return { candidateDirectory: directory, receipt, receiptSha256: candidateReceiptSha256(receipt) };
+    return {
+        candidateDirectory: directory, receipt, receiptSha256: candidateReceiptSha256(receipt),
+        packageFiles: read.files,
+        sourceFiles: sourceEntries.map(({ path, bytes }) => ({ path, bytes: bytes.byteLength })),
+    };
 }
 
 export interface QualifyCandidateOptions {
@@ -784,8 +824,18 @@ export async function qualifyCandidateDirectory(
             'Dependency inputs differ from the recorded candidate inputs; create a new candidate'
         );
     }
-    const scratch = resolve(tmpdir(), `or3-candidate-qualify-${Date.now()}`);
-    mkdirSync(scratch, { recursive: true });
+    // Older clean receipts could contain files ignored by Git. Reject them
+    // before installing anything from their snapshots.
+    if (!options.probeSourceControl || sourceInputs(sourceRoot, { requireTrackedManifest: true })) {
+        const currentSnapshot = collectSourceSnapshot(sourceRoot, [candidateDirectory], { requireTrackedManifest: true });
+        if (hashSourceSnapshot(sourceRoot, currentSnapshot.files) !== receipt.sourceSha256) {
+            throw new CandidateValidationError(
+                'digest-invalid',
+                'Frozen source differs from the tracked files in this commit. Review marketplace-check and create a new candidate.'
+            );
+        }
+    }
+    const scratch = mkdtempSync(join(tmpdir(), 'or3-candidate-qualify-'));
     try {
         // Rebuild from the frozen snapshot, not the checkout: extract
         // source.zip, confirm it carries the recorded lockfile, install its
@@ -815,6 +865,7 @@ export async function qualifyCandidateDirectory(
             installFrozenDependencies(snapshotDir);
         }
         const build = await buildV2Package(snapshotDir, {
+            inputs: new Set(verified.sourceFiles.map(({ path }) => path)),
             buildDirectory: join(scratch, 'build'),
             packDirectory: join(scratch, 'pack'),
         });
@@ -842,8 +893,10 @@ export function installFrozenDependencies(snapshotDir: string): void {
             'Qualification needs a recorded dependency lockfile; create a candidate from a source with one'
         );
     }
+    const issue = sdkSourceIssue(snapshotDir);
+    if (issue) throw new CandidateValidationError('field-invalid', issue);
     try {
-        execFileSync('bun', ['install', '--frozen-lockfile'], { cwd: snapshotDir, stdio: 'pipe' });
+        execFileSync('bun', ['install', '--frozen-lockfile', '--ignore-scripts'], { cwd: snapshotDir, stdio: 'pipe' });
     } catch (error) {
         throw new CandidateValidationError(
             'field-invalid',

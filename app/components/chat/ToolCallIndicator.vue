@@ -25,7 +25,7 @@
                 ]"
             >
                 <UIcon
-                    v-if="isRunning"
+                    v-if="isRunning && !waitingOtherDevice"
                     :name="loaderIcon"
                     class="size-4 shrink-0 animate-spin"
                 />
@@ -64,6 +64,9 @@
                             {{ toolLabel(call) }}
                         </span>
                     </summary>
+                    <p v-if="isWaitingOtherDevice(call)" class="mb-1">
+                        This browser tool can only run on the device that started this chat.
+                    </p>
                     <code v-if="call.name !== toolLabel(call)" class="text-xs opacity-60">{{ call.name }}</code>
                     <pre
                         v-if="call.args"
@@ -128,6 +131,7 @@ interface ToolCall {
     name: string;
     label?: string;
     status: 'loading' | 'complete' | 'error' | 'pending';
+    waitingOtherDevice?: boolean;
     args?: string;
     result?: string;
     error?: string;
@@ -183,8 +187,14 @@ async function openSource(receipt: WorkspaceSourceReceipt) {
     }
 }
 
+function isWaitingOtherDevice(call: ToolCall): boolean {
+    return call.waitingOtherDevice === true &&
+        (call.status === 'pending' || call.status === 'loading');
+}
+
 function hasDetails(call: ToolCall): boolean {
     return Boolean(
+        isWaitingOtherDevice(call) ||
         call.args?.trim() ||
         (call.status === 'complete' && call.result?.trim()) ||
         (call.status === 'error' && call.error?.trim())
@@ -210,6 +220,7 @@ function toolKind(call: ToolCall): ToolKind {
 
 const detailedCalls = computed(() => props.toolCalls.filter(hasDetails));
 const isExpandable = computed(() => detailedCalls.value.length > 0);
+const waitingOtherDevice = computed(() => props.toolCalls.find(isWaitingOtherDevice));
 const isRunning = computed(() =>
     props.toolCalls.some(
         (call) => call.status === 'loading' || call.status === 'pending'
@@ -225,6 +236,8 @@ const kinds = computed(() => {
     return groups;
 });
 const groupLabel = computed(() => {
+    if (waitingOtherDevice.value)
+        return `Waiting for originating device · ${toolLabel(waitingOtherDevice.value)}`;
     const waitingForBrowser = props.toolCalls.filter(
         (call) => call.runtime === 'client' && call.status === 'pending'
     );
@@ -286,6 +299,7 @@ const groupLabel = computed(() => {
     return labels.join(', ') || (running ? 'Working' : 'Completed activity');
 });
 const groupIcon = computed(() => {
+    if (waitingOtherDevice.value) return 'i-lucide-history';
     if (props.toolCalls.some(call => call.status === 'error')) return 'i-lucide-circle-alert';
     if (kinds.value.size !== 1) return 'i-lucide-pencil';
     if (kinds.value.has('edit')) return 'i-lucide-pencil';

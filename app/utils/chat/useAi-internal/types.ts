@@ -112,6 +112,15 @@ export type BackgroundJobTracker = {
     streamChain?: Promise<unknown>;
     /** Incremented per SSE connection; late events from old connections drop. */
     sseGeneration?: number;
+    sseConsecutiveFailures?: number;
+    sseRetryNotBefore?: number;
+    sseOpenedAt?: number;
+    detachedIdlePolls?: number;
+    clientToolOtherDeviceCalls?: Set<string>;
+    persistenceChain?: Promise<void>;
+    canonicalFinalized?: boolean;
+    staleThroughAttempt?: number;
+    lastProjectionCheckAt?: number;
     /** Set when tracking stopped due to connection/protocol/auth problems. */
     transportInterrupted?: boolean;
     reconnecting?: boolean;
