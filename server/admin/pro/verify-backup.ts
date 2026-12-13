@@ -73,11 +73,16 @@ export async function verifyProBackup(input: {
         const tree = await verifyPackageTree(scratch, {
             expectedDigest: packageTreeSha256,
         });
-        const manifest = JSON.parse(await readFile(join(scratch, 'or3.manifest.json'), 'utf8'));
+        const manifest: unknown = JSON.parse(
+            await readFile(join(scratch, 'or3.manifest.json'), 'utf8')
+        );
         if (
             tree.manifestVersion !== 2 ||
             tree.manifestDigest !== manifestSha256 ||
             tree.manifestId !== pluginId ||
+            !manifest ||
+            typeof manifest !== 'object' ||
+            !('version' in manifest) ||
             manifest.version !== version
         )
             throw new Error('Pro manifest mismatch');
