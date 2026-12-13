@@ -4,8 +4,10 @@
  * Purpose:
  * Updates workspace metadata.
  */
+import { z } from 'zod';
+import { readLimitedJsonBody } from '../../utils/security/limited-json-body';
 import { requireCloudMutation } from '../../utils/security/cloud-mutation';
-import { defineEventHandler, readBody, createError, getRouterParam } from 'h3';
+import { defineEventHandler, createError, getRouterParam } from 'h3';
 import {
     requireWorkspaceSession,
     resolveTargetWorkspaceSession,
@@ -15,10 +17,10 @@ import { requireCan } from '../../auth/can';
 import { invalidateSharedSessionCacheForIdentity } from '../../auth/session';
 import { useRuntimeConfig } from '#imports';
 
-type UpdateWorkspaceBody = {
-    name?: string;
-    description?: string | null;
-};
+const BodySchema = z.object({
+    name: z.string(),
+    description: z.string().nullish(),
+}).strict();
 
 export default defineEventHandler(async (event) => {
     requireCloudMutation(event);
@@ -30,8 +32,12 @@ export default defineEventHandler(async (event) => {
         throw createError({ statusCode: 400, statusMessage: 'Workspace id is required' });
     }
 
-    const body = (await readBody(event)) as UpdateWorkspaceBody;
-    const name = body.name?.trim() ?? '';
+    const parsed = BodySchema.safeParse(await readLimitedJsonBody(event));
+    if (!parsed.success) {
+        throw createError({ statusCode: 400, statusMessage: 'Invalid workspace request' });
+    }
+    const body = parsed.data;
+    const name = body.name.trim();
     const description = body.description?.trim() ?? null;
 
     if (!name) {

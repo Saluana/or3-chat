@@ -45,6 +45,22 @@ async function mountManager() {
     };
 }
 
+it('never displays or caches a gateway list attributed to another account', async () => {
+    const { GatewayWorkspaceApi } = await import('~/core/workspace/gateway-workspace-api');
+    const { setKvByName } = await import('~/db/kv');
+    const fetch = vi.fn().mockResolvedValue({ accountId: 'other', workspaces: [workspace] });
+    vi.stubGlobal('$fetch', fetch);
+    const bound = vi.fn((owner: string) => new GatewayWorkspaceApi(owner));
+    Object.assign(api, { forAccount: bound });
+    try {
+        const vm = await mountManager();
+        expect(bound).toHaveBeenCalledWith('owner');
+        expect(fetch).toHaveBeenCalledWith('/api/workspaces', expect.objectContaining({ headers: { 'x-or3-account-id': 'owner' } }));
+        expect(vm).toMatchObject({ workspaces: [] });
+        expect(setKvByName).not.toHaveBeenCalled();
+    } finally { Reflect.deleteProperty(api, 'forAccount'); }
+});
+
 it('keeps the workspace open when the durability check fails', async () => {
     const vm = await mountManager();
     warning.mockResolvedValueOnce('Wait for attachments');

@@ -2,17 +2,23 @@ import { ref, type Ref } from 'vue';
 import Dexie from 'dexie';
 import { useRuntimeConfig } from '#imports';
 import { getDb, getWorkspaceGeneration, logicalStoreName } from '~/db/client';
+import { getHookBridge } from '~/core/sync/hook-bridge';
 import { invalidateFirstBindEligibility } from '~/core/sync/history-incarnation';
 import { getCachedSessionContext, useSessionContext } from '~/composables/auth/useSessionContext';
 import { hasCloudAccess } from '~/core/cloud/access';
 import { isCloudWorkspaceBackupEnabled } from '~/core/storage/file-policy';
 import { CLOUD_BACKUP_MAGIC, CloudBackupError, peekCloudBackup } from '~~/shared/storage/workspace-archive';
-import { STATIC_FILE_CEILING } from '~~/shared/storage/file-policy';
 import { reportError, err, asAppError, type AppError, type ErrorCode } from '~/utils/errors';
 import { useHooks } from '~/core/hooks/useHooks';
 import type { InferHookParams } from '~/core/hooks/hook-types';
 import { useLazyBoundaries } from '~/composables/core/useLazyBoundaries';
 import {
+    clearLocalBackupTables,
+    captureBackupPolicy,
+    checkBackupDestination,
+    validateBackupBlob,
+    validateBackupRow,
+    validateBackupTables,
     detectWorkspaceBackupFormat,
     importWorkspaceStream,
     peekWorkspaceBackupMetadata,
@@ -165,6 +171,33 @@ function validateBackupMeta(meta: unknown, database = getDb()): ImportMetadata {
         );
     }
     return backupMeta.data;
+}
+
+function validateDexieEnvelope(text: string, db: ReturnType<typeof getDb>, replace: boolean) {
+    const archive: unknown = JSON.parse(text);
+    const meta = validateBackupMeta(archive, db);
+    const blocks = (archive as { data?: { data?: unknown } } | null)?.data?.data;
+    if (!Array.isArray(meta.tables) || !Array.isArray(blocks) || blocks.length !== meta.tables.length ||
+        !Number.isFinite(meta.databaseVersion)) throw new Error('Invalid Dexie backup metadata.');
+    const expected = new Map<string, number>();
+    const declared = new Set<string>();
+    for (const { name, rowCount } of meta.tables) {
+        const logical = logicalStoreName(name);
+        if (!Number.isSafeInteger(rowCount) || rowCount < 0 || expected.has(logical) ||
+            !db.tables.some(table => logicalStoreName(table.name) === logical)) {
+            throw new Error('Invalid Dexie backup table.');
+        }
+        expected.set(logical, rowCount);
+        declared.add(name);
+    }
+    for (const block of blocks as Array<{ tableName?: unknown; inbound?: unknown; rows?: unknown }>) {
+        if (typeof block?.tableName !== 'string' || !declared.delete(block.tableName) || block.inbound !== true || !Array.isArray(block.rows) ||
+            block.rows.length !== expected.get(logicalStoreName(block.tableName))) {
+            throw new Error('Invalid or incomplete Dexie backup table.');
+        }
+    }
+    if (replace) validateBackupTables(db, new Set(expected.keys()));
+    return expected;
 }
 
 function captureBackupOrigin(message: string) {
@@ -655,10 +688,13 @@ export function useWorkspaceBackup(): WorkspaceBackupApi {
                     },
                 });
             } else if (format === 'dexie') {
-                const { importInto, peakImportFile } = await loadDexieExportImport();
-                const metadata = await peakImportFile(file);
+                const portable = captureBackupPolicy();
+                const { importInto } = await loadDexieExportImport();
+                // The streaming Dexie decoder tolerates truncated JSON. Check the
+                // complete envelope, including empty tables, before decoding.
+                const expected = validateDexieEnvelope(await file.text(), importDb, importMode === 'replace');
                 assertImportOrigin();
-                validateBackupMeta(metadata, importDb);
+                const decoded = new Map<string, Map<string, Record<string, unknown>>>();
                 interface DexieImportProgress {
                     totalTables: number;
                     totalRows?: number;
@@ -668,12 +704,23 @@ export function useWorkspaceBackup(): WorkspaceBackupApi {
                 const baseOptions = {
                     acceptVersionDiff: true, // The preceding validation permits older compatible backups only.
                     chunkSizeBytes: DEFAULT_KILOBYTES_PER_CHUNK,
-                    filter: (table: string, row: { blob?: Blob; firstBindEligible?: boolean }) => {
-                        const logicalTable = logicalStoreName(table);
-                        if (logicalTable === 'sync_state') row.firstBindEligible = false;
+                    filter: (table: string, row: Record<string, unknown>) => {
                         assertImportOrigin();
-                        if (logicalTable === 'file_blobs' && row.blob && row.blob.size > STATIC_FILE_CEILING) throw new Error('Local restore cannot import files larger than 50 MiB.');
-                        return true;
+                        const name = logicalStoreName(table);
+                        const remaining = expected.get(name);
+                        if (!remaining) throw new Error('Invalid Dexie backup row count.');
+                        expected.set(name, remaining - 1);
+                        if (!portable(name, row)) return false;
+                        validateBackupRow(name, row, true);
+                        const key: unknown = Dexie.getByKeyPath(row, importDb.table(table).schema.primKey.keyPath!);
+                        if (typeof key !== 'string' || !key) throw new Error('Invalid backup primary key.');
+                        const rows = decoded.get(table) ?? new Map<string, Record<string, unknown>>();
+                        if (rows.has(key)) throw new Error('Duplicate backup primary key.');
+                        rows.set(key, row);
+                        decoded.set(table, rows);
+                        // Use the library only for Typeson decoding. No rows may
+                        // reach the destination before the entire archive passes.
+                        return false;
                     },
                     progressCallback: (progress: DexieImportProgress) => {
                         assertImportOrigin();
@@ -690,18 +737,26 @@ export function useWorkspaceBackup(): WorkspaceBackupApi {
                     },
                 };
 
-                await importDb.transaction('rw', importDb.tables, async () => {
+                await importInto(importDb, file, { ...baseOptions, noTransaction: true, clearTablesBeforeImport: false });
+                if ([...expected.values()].some(count => count !== 0)) throw new Error('Incomplete Dexie backup.');
+                for (const [table, rows] of decoded) {
+                    if (logicalStoreName(table) !== 'file_blobs') continue;
+                    for (const [hash, row] of rows) await validateBackupBlob(hash, row.blob as Blob);
+                }
+                assertImportOrigin();
+                await importDb.transaction('rw', importDb.tables, async tx => {
                     assertImportOrigin();
+                    getHookBridge(importDb).markSyncTransaction(tx);
+                    for (const [table, rows] of decoded) {
+                        await checkBackupDestination(importDb.table(table), [...rows.keys()], portable);
+                    }
+                    if (importMode === 'replace') await clearLocalBackupTables(importDb, portable);
                     await invalidateFirstBindEligibility(importDb);
-                    // Include header reads and replacement clearing in the same
-                    // transaction as proof consumption and imported data.
-                    await Dexie.waitFor(importInto(importDb, file, {
-                        ...baseOptions,
-                        noTransaction: true,
-                        clearTablesBeforeImport: importMode === 'replace',
-                        overwriteValues,
-                    }));
-                    await invalidateFirstBindEligibility(importDb);
+                    for (const [table, rows] of decoded) {
+                        const target = importDb.table(table);
+                        if (overwriteValues || importMode === 'replace') await target.bulkPut([...rows.values()]);
+                        else await target.bulkAdd([...rows.values()]);
+                    }
                     assertImportOrigin();
                 });
             } else {

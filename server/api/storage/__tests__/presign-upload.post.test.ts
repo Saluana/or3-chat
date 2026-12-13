@@ -57,10 +57,10 @@ vi.mock('../../../utils/storage/is-storage-enabled', () => ({
     isStorageEnabled: isStorageEnabledMock as any,
 }));
 
-const checkSyncRateLimitMock = vi.fn();
+const checkAndRecordSyncRateLimitMock = vi.fn();
 const recordSyncRequestMock = vi.fn();
 vi.mock('../../../utils/sync/rate-limiter', () => ({
-    checkSyncRateLimit: checkSyncRateLimitMock as any,
+    checkAndRecordSyncRateLimit: checkAndRecordSyncRateLimitMock as any,
     recordSyncRequest: recordSyncRequestMock as any,
 }));
 
@@ -108,7 +108,7 @@ describe('POST /api/storage/presign-upload', () => {
         requireCanMock.mockReset();
         isSsrAuthEnabledMock.mockReset().mockReturnValue(true);
         isStorageEnabledMock.mockReset().mockReturnValue(true);
-        checkSyncRateLimitMock.mockReset().mockReturnValue({ allowed: true, remaining: 10 });
+        checkAndRecordSyncRateLimitMock.mockReset().mockReturnValue({ allowed: true, remaining: 10 });
         recordSyncRequestMock.mockReset();
         recordUploadStartMock.mockReset();
         useRuntimeConfigMock.mockReset().mockReturnValue({
@@ -131,6 +131,18 @@ describe('POST /api/storage/presign-upload', () => {
             id: 'adapter-1',
             presignUpload: presignUploadMock as any,
         });
+    });
+
+    it('reserves the final upload slot across concurrent policy reads', async () => {
+        const limiter = await vi.importActual<typeof import('../../../utils/sync/rate-limiter')>('../../../utils/sync/rate-limiter');
+        limiter.resetSyncRateLimits();
+        useRuntimeConfigMock.mockReturnValue({ limits: { operationRateLimits: { 'storage:upload': { maxRequests: 1 } } } });
+        checkAndRecordSyncRateLimitMock.mockImplementation(limiter.checkAndRecordSyncRateLimit);
+        readBodyMock.mockResolvedValue(makeValidBody());
+        const handler = (await import('../presign-upload.post')).default;
+        const results = await Promise.allSettled([handler(makeEvent()), handler(makeEvent())]);
+        expect(results.filter(result => result.status === 'rejected')).toMatchObject([{ reason: { statusCode: 429 } }]);
+        expect(presignUploadMock).toHaveBeenCalledTimes(1);
     });
 
     it('returns 404 when auth or storage is disabled', async () => {
@@ -217,7 +229,7 @@ describe('POST /api/storage/presign-upload', () => {
     it('returns 429 with Retry-After when rate limited', async () => {
         const handler = (await import('../presign-upload.post')).default as (event: H3Event) => Promise<unknown>;
         readBodyMock.mockResolvedValue(makeValidBody());
-        checkSyncRateLimitMock.mockReturnValue({ allowed: false, retryAfterMs: 2001 });
+        checkAndRecordSyncRateLimitMock.mockReturnValue({ allowed: false, retryAfterMs: 2001 });
 
         await expect(handler(makeEvent())).rejects.toMatchObject({ statusCode: 429 });
         expect(setResponseHeaderMock).toHaveBeenCalledWith(expect.anything(), 'Retry-After', 3);
@@ -383,7 +395,7 @@ describe('POST /api/storage/presign-upload', () => {
             expiresInMs: 12_345,
             disposition: 'inline',
         });
-        expect(recordSyncRequestMock).toHaveBeenCalledWith('user-1', 'storage:upload');
+        expect(checkAndRecordSyncRateLimitMock).toHaveBeenCalledWith('user-1', 'storage:upload');
         expect(recordUploadStartMock).toHaveBeenCalledTimes(1);
     });
 

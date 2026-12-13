@@ -43,6 +43,8 @@ export default defineEventHandler(async event => {
         ? await sync.getExplorerCapability(event, { workspaceId })
         : sync.capabilities?.explorer === EXPLORER_CAPABILITY ? EXPLORER_CAPABILITY : undefined;
     const directory = await mkdtemp(join(tmpdir(), 'or3-workspace-backup-'));
+    let cleanupPromise: Promise<void> | undefined;
+    const cleanup = () => cleanupPromise ??= rm(directory, { recursive: true, force: true });
     const path = join(directory, 'records.jsonl');
     let rows = 0;
     const originals = new Set<string>();
@@ -57,11 +59,18 @@ export default defineEventHandler(async event => {
             do {
                 const request: SnapshotRequest = { scope: { workspaceId }, pageSize: 200, pageToken, tables: [...ARCHIVE_TABLES], fileKindCapability: FILE_KIND_CAPABILITY, workspaceItemCapability: WORKSPACE_ITEM_CAPABILITY, explorerCapability };
                 const page = SnapshotResponseSchema.parse(await sync.backupSnapshot!(event, request));
-                checkExplorerPage(explorerCapability, page.items, page.unavailable ?? []);
                 if (getSnapshotResponseContractError(request, page)) throw new Error('Invalid snapshot page.');
                 if (snapshotId && (snapshotId !== page.snapshotId || watermark !== page.highWatermark)) throw new Error('Backup snapshot changed while paging.');
                 snapshotId = page.snapshotId; watermark = page.highWatermark;
                 await requireStorageWorkspaceAccess(event, session, workspaceId, 'workspace.settings.manage');
+                if (page.unavailable?.length) {
+                    throw createError({
+                        statusCode: 409,
+                        statusMessage: 'Backup incomplete. Recover unavailable records and retry.',
+                        data: { code: 'UNAVAILABLE_RECORDS', unavailable: page.unavailable },
+                    });
+                }
+                checkExplorerPage(explorerCapability, page.items, page.unavailable ?? []);
                 for (const item of page.items) {
                     if (item.kind !== 'row') continue;
                     const table = item.tableName as typeof ARCHIVE_TABLES[number];
@@ -93,7 +102,7 @@ export default defineEventHandler(async event => {
             } while (pageToken);
             if ([...references].some(hash => !originals.has(hash))) throw new Error('A referenced original is missing from the Cloud snapshot.');
         } finally { await file.close(); }
-    } catch (error) { await rm(directory, { recursive: true, force: true }); throw error; }
+    } catch (error) { await cleanup(); throw error; }
 
     async function* stream() {
         const digest = createHash('sha256');
@@ -153,9 +162,21 @@ export default defineEventHandler(async event => {
                 files++;
             }
             yield encodeCloudHeader({ type: 'end', size: 0, rows, files, sha256: digest.digest('hex') });
-        } finally { await rm(directory, { recursive: true, force: true }); }
+        } finally { await cleanup(); }
     }
-    setResponseHeader(event, 'Content-Type', 'application/octet-stream');
-    setResponseHeader(event, 'Content-Disposition', 'attachment; filename="or3-cloud-workspace.or3cloud"');
-    return sendStream(event, Readable.from(stream()));
+    const output = Readable.from(stream());
+    // A destroyed, never-read generator does not enter its finally block.
+    const dispose = () => { void cleanup().catch(() => console.warn('[backup] Temporary directory cleanup failed')); };
+    output.once('close', dispose).once('error', dispose);
+    event.node?.res?.once?.('close', () => output.destroy());
+    try {
+        if (event.node?.res?.destroyed) throw createError({ statusCode: 499 });
+        setResponseHeader(event, 'Content-Type', 'application/octet-stream');
+        setResponseHeader(event, 'Content-Disposition', 'attachment; filename="or3-cloud-workspace.or3cloud"');
+        return await sendStream(event, output);
+    } catch (error) {
+        output.destroy();
+        await cleanup();
+        throw error;
+    }
 });

@@ -20,6 +20,16 @@
  */
 
 import Dexie from 'dexie';
+import { z } from 'zod';
+import { useRuntimeConfig } from '#imports';
+import { getLocalWorkspaceSession } from '~/composables/auth/useLocalWorkspaceSession';
+import { FALLBACK_NOTIFICATION_USER_ID } from '~/core/notifications/notification-user';
+import { getHookBridge, getLocalOnlyKvNames } from '~/core/sync/hook-bridge';
+import { isLocalOnlyKvChange } from '~~/shared/sync/local-only-kv';
+import {
+    ProjectSchema, ThreadSchema, MessageSchema, PostSchema, KvSchema,
+    AttachmentSchema, FileMetaSchema, NotificationSchema,
+} from '~/db/schema';
 import { invalidateFirstBindEligibility } from '~/core/sync/history-incarnation';
 import type { IndexableType } from 'dexie';
 import { logicalStoreName, type Or3DB } from '~/db/client';
@@ -90,6 +100,99 @@ export interface WorkspaceBackupProgress {
     totalTables: number;
     completedRows: number;
     totalRows: number;
+}
+
+const internalTables = new Set([
+    'sync_state', 'pending_ops', 'tombstones', 'sync_runs', 'snapshot_staging',
+    'sync_quarantine', 'file_transfers', 'chat_request_recoveries',
+]);
+
+const draft = z.object({
+    version: z.literal(1), text: z.string(), updatedAt: z.number(),
+    attachments: z.array(z.object({ hash: z.string() })), largeTextBlocks: z.array(z.object({})),
+});
+const draftRow = z.object({
+    id: z.string(), account_key: z.string(), tab_id: z.string(), updated_at: z.number(), draft,
+});
+const rowSchemas: Record<string, z.ZodType> = {
+    projects: ProjectSchema, threads: ThreadSchema, messages: MessageSchema,
+    posts: PostSchema, kv: KvSchema, attachments: AttachmentSchema,
+    file_meta: FileMetaSchema, notifications: NotificationSchema,
+    workspace_tab_drafts: draftRow,
+    workspace_draft_versions: draftRow.extend({
+        writer_id: z.string(), sequence: z.number().int(), kind: z.enum(['version', 'state', 'retired']),
+        draft: draft.nullable(),
+    }),
+    file_blobs: z.object({ hash: z.string().min(1), blob: z.object({ data: z.string(), type: z.string() }) }),
+};
+
+const scopedTables = new Set(['kv', 'notifications', 'workspace_tab_drafts', 'workspace_draft_versions']);
+
+export function captureBackupPolicy() {
+    const localOnly = getLocalOnlyKvNames();
+    const session = getLocalWorkspaceSession();
+    const principal = session?.authenticated ? session.user?.id : undefined;
+    const local = !session?.authenticated && useRuntimeConfig().public.ssrAuthEnabled !== true;
+    const notificationOwner = principal || (local ? FALLBACK_NOTIFICATION_USER_ID : undefined);
+    const draftOwner = principal || (local ? 'local' : undefined);
+    return (table: string, row: unknown): boolean => {
+        if (internalTables.has(table)) return false;
+        const record = row as { user_id?: unknown; account_key?: unknown } | null;
+        if (table === 'notifications') return !!notificationOwner && record?.user_id === notificationOwner;
+        if (table === 'workspace_tab_drafts' || table === 'workspace_draft_versions') {
+            return !!draftOwner && record?.account_key === draftOwner;
+        }
+        return !isLocalOnlyKvChange(table, '', row, localOnly);
+    };
+}
+
+type BackupPolicy = ReturnType<typeof captureBackupPolicy>;
+
+export function validateBackupTables(db: Or3DB, names: ReadonlySet<string>) {
+    if (db.tables.some(table => {
+        const name = logicalStoreName(table.name);
+        return !internalTables.has(name) && !names.has(name);
+    })) throw new Error('Replace backup must include every database table before existing data can be cleared.');
+}
+
+/** A forged owner field must never grant overwrite access to an existing private key. */
+export async function checkBackupDestination(table: Dexie.Table, keys: IndexableType[], portable: BackupPolicy) {
+    const name = logicalStoreName(table.name);
+    if (!scopedTables.has(name) || !keys.length) return;
+    const existing = await table.bulkGet(keys);
+    if (existing.some(row => row !== undefined && !portable(name, row))) {
+        throw new Error('Backup conflicts with a protected local record.');
+    }
+}
+
+const decodedFile = z.object({ hash: z.string().min(1), blob: z.instanceof(Blob) });
+
+export function validateBackupRow(name: string, row: unknown, decoded = false) {
+    const schema = decoded && name === 'file_blobs' ? decodedFile : rowSchemas[name];
+    if (!schema?.safeParse(row).success) throw new Error(`Invalid row in table "${name}".`);
+}
+
+export async function validateBackupBlob(hash: string, blob: Blob) {
+    if (blob.size > STATIC_FILE_CEILING) throw new Error('Local restore cannot import files larger than 50 MiB.');
+    const identity = parseHash(hash);
+    if (identity && await computeHashHex(blob, identity.algorithm) !== identity.hex) {
+        throw new Error(`Backup original failed its content hash check: ${hash}`);
+    }
+}
+
+export async function clearLocalBackupTables(db: Or3DB, portable: BackupPolicy) {
+    for (const table of db.tables) {
+        const name = logicalStoreName(table.name);
+        if (scopedTables.has(name)) {
+            await table.filter(row => portable(name, row)).delete();
+        } else {
+            await table.clear();
+        }
+    }
+    if (db.tables.some(table => logicalStoreName(table.name) === 'sync_state')) {
+        await db.table('sync_state').put({ id: 'sync_history', historyIncarnation: null, phase: 'unbound', resetTarget: null,
+            firstBindEligible: false, cursor: 0, lastSyncAt: 0, deviceId: '' });
+    }
 }
 
 const DEFAULT_EXPORT_LIMIT = 500;
@@ -203,6 +306,7 @@ export async function streamWorkspaceExport({
     assertCurrent?: () => void;
     onProgress?: (progress: WorkspaceBackupProgress) => void;
 }): Promise<void> {
+    const portable = captureBackupPolicy();
     const writable = await fileHandle.createWritable();
     const writer: WorkspaceBackupWriter = {
         write: (chunk) => writable.write(chunk as unknown as Blob),
@@ -212,6 +316,7 @@ export async function streamWorkspaceExport({
 
     await streamWorkspaceExportCore({
         db,
+        portable,
         writer,
         chunkSize,
         assertCurrent,
@@ -266,6 +371,7 @@ export async function streamWorkspaceExportToWritable({
 
     await streamWorkspaceExportCore({
         db,
+        portable: captureBackupPolicy(),
         writer,
         chunkSize,
         assertCurrent,
@@ -275,12 +381,14 @@ export async function streamWorkspaceExportToWritable({
 
 async function streamWorkspaceExportCore({
     db,
+    portable,
     writer,
     chunkSize,
     assertCurrent,
     onProgress,
 }: {
     db: Or3DB;
+    portable: BackupPolicy;
     writer: WorkspaceBackupWriter;
     chunkSize: number;
     assertCurrent?: () => void;
@@ -324,10 +432,12 @@ async function streamWorkspaceExportCore({
             await sink?.write(bytes);
         };
         const summaries = await Promise.all(
-            db.tables.map(async (table) => ({
+            db.tables.filter(table => !internalTables.has(logicalStoreName(table.name))).map(async (table) => ({
                 name: logicalStoreName(table.name),
                 inbound: Boolean(table.schema.primKey.keyPath),
-                rowCount: await table.count(),
+                rowCount: scopedTables.has(logicalStoreName(table.name))
+                    ? await table.filter(row => portable(logicalStoreName(table.name), row)).count()
+                    : await table.count(),
             }))
         );
 
@@ -441,24 +551,20 @@ async function streamWorkspaceExportCore({
 
                     await flushPayload();
                 } else if (summary.inbound) {
-                    await writeSnapshotLine({
+                    const included = rows.filter(row => portable(summary.name, row));
+                    if (included.length) await writeSnapshotLine({
                         type: 'rows',
                         table: summary.name,
-                        rows,
+                        rows: included,
                     });
-                    progress.completedRows += rows.length;
+                    progress.completedRows += included.length;
                     emitProgress(progress, reportProgress);
                 } else {
                     keys = await collection.primaryKeys();
-                    await writeSnapshotLine({
-                        type: 'rows',
-                        table: summary.name,
-                        rows: keys.map((key, idx) => ({
-                            key,
-                            value: rows[idx],
-                        })),
-                    });
-                    progress.completedRows += rows.length;
+                    const included = keys.map((key, idx) => ({ key, value: rows[idx] }))
+                        .filter(row => portable(summary.name, row.value));
+                    if (included.length) await writeSnapshotLine({ type: 'rows', table: summary.name, rows: included });
+                    progress.completedRows += included.length;
                     emitProgress(progress, reportProgress);
                 }
 
@@ -577,6 +683,7 @@ export async function importWorkspaceStream({
     assertCurrent?: () => void;
     onProgress?: (progress: WorkspaceBackupProgress) => void;
 }): Promise<void> {
+    const portable = captureBackupPolicy();
     const lineIterator = iterateLinesFromBlob(file);
     const firstEntry = await lineIterator.next();
     if (firstEntry.done || !firstEntry.value) {
@@ -615,19 +722,7 @@ export async function importWorkspaceStream({
         }
         expectedRowsByTable.set(table.name, table.rowCount);
     }
-    if (
-        clearTables &&
-        (
-            expectedRowsByTable.size !== tableByName.size ||
-            [...tableByName.keys()].some(
-                (tableName) => !expectedRowsByTable.has(tableName)
-            )
-        )
-    ) {
-        throw new Error(
-            'Replace backup must include every database table before existing data can be cleared.'
-        );
-    }
+    if (clearTables) validateBackupTables(db, new Set(expectedRowsByTable.keys()));
 
     for (const table of tableByName.values()) {
         if (expectedRowsByTable.has(logicalStoreName(table.name)) && !table.schema.primKey.keyPath) {
@@ -672,7 +767,8 @@ export async function importWorkspaceStream({
         }
     };
 
-    await db.transaction('rw', db.tables, async () => {
+    await db.transaction('rw', db.tables, async tx => {
+        getHookBridge(db).markSyncTransaction(tx);
         let currentTable: string | null = null;
         let sawEnd = false;
         const completedTables = new Set<string>();
@@ -681,11 +777,7 @@ export async function importWorkspaceStream({
 
         try {
             assertCurrent?.();
-            if (clearTables) {
-                for (const table of db.tables) {
-                    await table.clear();
-                }
-            }
+            if (clearTables) await clearLocalBackupTables(db, portable);
 
             for (;;) {
                 const next = await Dexie.waitFor(lineIterator.next());
@@ -764,10 +856,15 @@ export async function importWorkspaceStream({
                             `Backup table "${currentTable}" contains more rows than declared.`
                         );
                     }
+                    importedRowsByTable.set(currentTable, nextRowCount);
+                    if (internalTables.has(currentTable)) continue;
+                    const name = currentTable;
+                    entry.rows = entry.rows.filter(raw => portable(name, inbound ? raw : (raw as { value?: unknown })?.value));
                     // Use the actual table key path, never the header's claim.
                     // JSONL keys are numbers, strings, or arrays of those values.
                     // IndexedDB validation rejects missing/invalid identities; the
                     // serialized key distinguishes types and compound boundaries.
+                    const keys: IndexableType[] = [];
                     for (const rawRow of entry.rows) {
                         const row = inbound ? rawRow : (rawRow as { value: unknown }).value;
                         if (!row || typeof row !== 'object') throw new Error(`Invalid row in table "${currentTable}".`);
@@ -777,10 +874,13 @@ export async function importWorkspaceStream({
                         const identity = JSON.stringify(key);
                         if (sourceKeys.has(identity)) throw new Error(`Duplicate primary key in backup table "${currentTable}".`);
                         sourceKeys.add(identity);
+                        validateBackupRow(name, row);
+                        keys.push(key as IndexableType);
                     }
-                    importedRowsByTable.set(currentTable, nextRowCount);
+                    await checkBackupDestination(table, keys, portable);
 
                     if (currentTable === 'file_blobs') {
+                        if (!inbound) throw new Error('Invalid file blob key format.');
                         const typedRows = entry.rows as Array<{
                             hash: string;
                             blob: { data: string; type: string };
@@ -788,13 +888,7 @@ export async function importWorkspaceStream({
                         const payload: Array<{ hash: string; blob: Blob }> = [];
                         for (const row of typedRows) {
                             const blob = base64ToBlob(row.blob);
-                            const identity = parseHash(row.hash);
-                            // Preserve opaque keys from older/custom archives.
-                            // Recognized SHA-256/MD5 identities must match the
-                            // original before any replacement can commit.
-                            if (identity && await Dexie.waitFor(computeHashHex(blob, identity.algorithm)) !== identity.hex) {
-                                throw new Error(`Backup original failed its content hash check: ${row.hash}`);
-                            }
+                            await Dexie.waitFor(validateBackupBlob(row.hash, blob));
                             payload.push({ hash: row.hash, blob });
                         }
                         if (overwriteValues) {

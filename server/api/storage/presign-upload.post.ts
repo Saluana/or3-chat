@@ -28,8 +28,7 @@ import { readFilePolicy } from '../../utils/storage/file-policy';
 import { requireNotPaused } from '../../admin/pauses';
 import { DEFAULT_STORAGE_ALLOWED_MIME_TYPES } from '~~/shared/config/constants';
 import {
-    checkSyncRateLimit,
-    recordSyncRequest,
+    checkAndRecordSyncRateLimit,
 } from '../../utils/sync/rate-limiter';
 import { enforceRateLimit } from '../../utils/rate-limit/enforce';
 import { recordUploadStart } from '../../utils/storage/metrics';
@@ -126,7 +125,7 @@ export default defineEventHandler(async (event) => {
 
     // Rate limiting
     const userId = session.user.id;
-    const rateLimitResult = checkSyncRateLimit(userId, 'storage:upload');
+    const rateLimitResult = checkAndRecordSyncRateLimit(userId, 'storage:upload');
     enforceRateLimit(event, rateLimitResult);
 
     // Private admin settings override the initial configured workspace limit.
@@ -163,8 +162,6 @@ export default defineEventHandler(async (event) => {
 
     // Operator pause of new uploads. Downloads and already issued upload links are unaffected.
     await requireNotPaused(event, 'uploads');
-
-    recordSyncRequest(userId, 'storage:upload');
 
     // Get storage gateway adapter from registry
     const adapter = getActiveStorageGatewayAdapter();

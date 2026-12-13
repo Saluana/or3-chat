@@ -67,6 +67,29 @@ describe('active workspace cross-tab revisions', () => {
         vi.useRealTimers();
     });
 
+    it('reapplies C when a late A repair writes B after C commits', async () => {
+        const { storage } = createSharedStorage();
+        const coordinator = createActiveWorkspaceRevisionCoordinator({ actorId: 'tab', storage });
+        const server = { workspaceId: 'initial', authorizationRevision: 0 };
+        const session = createSessionContext(server);
+        const manager = useWorkspaceManagerSession(session, { revisionCoordinator: coordinator, delaysMs: [0] });
+        const a = deferred(), repair = deferred(), repairing = deferred();
+        const write = async (id: string) => { server.workspaceId = id; server.authorizationRevision++; };
+        const first = manager.changeActiveWorkspace('A', async id => {
+            if (id === 'A') await a.promise;
+            if (id === 'B') { repairing.resolve(); await repair.promise; }
+            await write(id);
+        });
+        await manager.changeActiveWorkspace('B', write);
+        a.resolve();
+        await repairing.promise;
+        await manager.changeActiveWorkspace('C', write);
+        repair.resolve();
+        await expect(first).resolves.toMatchObject({ committed: false, revision: { workspaceId: 'C' } });
+        expect(server.workspaceId).toBe('C');
+        expect(session.data.value.session.workspace.id).toBe('C');
+    });
+
     it('totally orders concurrent tab revisions and ignores the losing stale commit', () => {
         const { storage } = createSharedStorage();
         const tabA = createActiveWorkspaceRevisionCoordinator({
