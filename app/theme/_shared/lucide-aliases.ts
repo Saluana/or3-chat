@@ -51,6 +51,7 @@ const LUCIDE_ICON_TOKENS: Record<string, IconToken> = {
     'circle-minus': 'connectors.skipped',
     'circle-x': 'connectors.failed',
     'clipboard-list': 'ui.tasklist',
+    clock: 'ui.clock',
     cloud: 'ui.cloud',
     code: 'connectors.code',
     'columns-2': 'editor.inspector',
