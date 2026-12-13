@@ -24,6 +24,13 @@ describe('history incarnation boundary (provider double; native transaction fenc
         f.adapter = { id: 'test', capabilities: { historyIncarnation: 'v1' }, getHistoryIncarnation: vi.fn(async () => 'J'),
             pull: vi.fn(), snapshot: vi.fn(), push: vi.fn(), updateCursor: vi.fn(), watchVersion: vi.fn() };
     });
+    it.each(['pull', 'snapshot', 'push', 'update-cursor'])('rejects an account switch before %s dispatch', async name => {
+        const route = (await import(`../${name}.post.ts`)).default;
+        const switched = { ...event, node: { ...event.node, req: { headers: { 'x-or3-account-id': 'other' } } } };
+        await expect(route(switched)).rejects.toMatchObject({ statusCode: 401, statusMessage: 'Workspace session changed' });
+        expect(f.adapter.getHistoryIncarnation).not.toHaveBeenCalled();
+        expect(f.adapter.pull).not.toHaveBeenCalled();
+    });
     it.each(['pull', 'snapshot', 'push', 'update-cursor', 'events'])('P0-5.9 rejects old browser on %s before dispatch', async name => {
         delete f.body.historyIncarnationCapability; delete f.query.historyIncarnationCapability;
         const route = (await import(`../${name}.${name === 'events' ? 'get' : 'post'}.ts`)).default;

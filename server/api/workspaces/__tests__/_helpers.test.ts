@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { H3Event } from 'h3';
 
 vi.mock('h3', () => ({
+    getHeader: (event: H3Event, key: string) => event.node?.req?.headers?.[key],
     createError: (opts: { statusCode: number; statusMessage?: string }) => {
         const err = new Error(opts.statusMessage ?? 'Error') as Error & {
             statusCode: number;
@@ -41,6 +42,12 @@ function makeEvent(): H3Event {
 }
 
 describe('workspace helpers', () => {
+    it('rejects a stale account header', async () => {
+        const { requireWorkspaceSession } = await import('../_helpers');
+        const event = { node: { req: { headers: { 'x-or3-account-id': 'other' } } } } as unknown as H3Event;
+        await expect(requireWorkspaceSession(event)).rejects.toMatchObject({ statusCode: 401, message: 'Workspace session changed' });
+    });
+
     beforeEach(() => {
         isSsrAuthEnabledMock.mockReset().mockReturnValue(true);
         resolveSessionContextMock.mockReset().mockResolvedValue({

@@ -150,8 +150,9 @@ export function createPendingOpsTable(initial: PendingOp[] = []) {
                             typeof lower[1] === 'number' ? (lower[1] as number) : Number.NEGATIVE_INFINITY;
                         const upperReady =
                             typeof upper[1] === 'number' ? (upper[1] as number) : Number.POSITIVE_INFINITY;
+                        let accepts = (_op: PendingOp) => true;
                         const getMatches = () =>
-                            list()
+                            list().filter(accepts)
                                 .filter(
                                     (row) =>
                                         row.status === status &&
@@ -160,6 +161,10 @@ export function createPendingOpsTable(initial: PendingOp[] = []) {
                                 )
                                 .sort(mockSchedulingOrder);
                         const collection = {
+                            filter(predicate: (op: PendingOp) => boolean) {
+                                accepts = predicate;
+                                return collection;
+                            },
                             async count() {
                                 return getMatches().length;
                             },
@@ -186,13 +191,18 @@ export function createPendingOpsTable(initial: PendingOp[] = []) {
             }
             return {
                 equals(value: PendingOp[keyof PendingOp]) {
+                    let accepts = (_op: PendingOp) => true;
                     const getMatches = () =>
-                        list().filter(
+                        list().filter(accepts).filter(
                             (row) =>
                                 (row as unknown as Record<string, unknown>)[field] === value
                         );
 
                     const collection = {
+                        filter(predicate: (op: PendingOp) => boolean) {
+                            accepts = predicate;
+                            return collection;
+                        },
                         async sortBy(sortField: keyof PendingOp) {
                             return getMatches().sort((a, b) => {
                                 const left = a[sortField] as number;

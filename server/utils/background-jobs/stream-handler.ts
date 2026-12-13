@@ -686,7 +686,12 @@ export async function startBackgroundStream(
             throw error;
         }
     });
-    if (!claimed) await checkProject();
+    if (!claimed) {
+        await checkProject();
+        const current = await provider.getJob(jobId, params.userId);
+        if (current && current.status !== 'streaming' && current.historyPhase === 'ready')
+            await reconcileBackgroundJobHistory(provider, current);
+    }
     logBackgroundEvent('info', 'background.chat.started', {
         jobId,
         userId: params.userId,

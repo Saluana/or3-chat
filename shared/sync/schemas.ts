@@ -127,11 +127,15 @@ export const SyncScopeSchema = z.object({
     projectId: z.string().trim().min(1).max(MAX_SYNC_IDENTIFIER_LENGTH).refine(isLosslessSyncIdentifier).optional(),
 });
 
+// The last sendable revision is terminal. Local writers must reject any further increment.
+export const MAX_SYNC_CLOCK = Number.MAX_SAFE_INTEGER - 1;
+const SyncClockSchema = z.number().int().nonnegative().max(MAX_SYNC_CLOCK);
+
 export const ChangeStampSchema = z.object({
     deviceId: z.string().trim().min(1).max(MAX_SYNC_IDENTIFIER_LENGTH),
     opId: z.string().uuid(),
     hlc: z.string().min(1).max(512),
-    clock: z.number().int().nonnegative(),
+    clock: SyncClockSchema,
 });
 
 export const PendingOpSchema = z.object({
@@ -220,7 +224,7 @@ export const ThreadPayloadSchema = createTablePayloadSchema('threads', {
         pinned: z.boolean(),
         created_at: z.number(),
         updated_at: z.number(),
-        clock: z.number(),
+        clock: SyncClockSchema,
     });
 
 export const MessagePayloadSchema = createTablePayloadSchema('messages', {
@@ -232,7 +236,7 @@ export const MessagePayloadSchema = createTablePayloadSchema('messages', {
         deleted: z.boolean(),
         created_at: z.number(),
         updated_at: z.number(),
-        clock: z.number(),
+        clock: SyncClockSchema,
         hlc: z.string().optional(),
     });
 
@@ -242,7 +246,7 @@ export const ProjectPayloadSchema = createTablePayloadSchema('projects', {
         deleted: z.boolean(),
         created_at: z.number(),
         updated_at: z.number(),
-        clock: z.number(),
+        clock: SyncClockSchema,
     });
 
 export const PostPayloadSchema = createTablePayloadSchema('posts', {
@@ -254,7 +258,7 @@ export const PostPayloadSchema = createTablePayloadSchema('posts', {
         deleted: z.boolean(),
         created_at: z.number(),
         updated_at: z.number(),
-        clock: z.number(),
+        clock: SyncClockSchema,
     });
 
 export const FileMetaPayloadSchema = createTablePayloadSchema('file_meta', {
@@ -265,7 +269,7 @@ export const FileMetaPayloadSchema = createTablePayloadSchema('file_meta', {
         deleted: z.boolean(),
         created_at: z.number(),
         updated_at: z.number(),
-        clock: z.number(),
+        clock: SyncClockSchema,
     });
 
 export const KvPayloadSchema = createTablePayloadSchema('kv', {
@@ -274,7 +278,7 @@ export const KvPayloadSchema = createTablePayloadSchema('kv', {
         value: z.unknown().optional().nullable(),
         created_at: z.number(),
         updated_at: z.number(),
-        clock: z.number(),
+        clock: SyncClockSchema,
     });
 
 export const NotificationPayloadSchema = createTablePayloadSchema(
@@ -293,7 +297,7 @@ export const NotificationPayloadSchema = createTablePayloadSchema(
         deleted_at: z.number().optional(),
         created_at: z.number(),
         updated_at: z.number(),
-        clock: z.number(),
+        clock: SyncClockSchema,
     }
 );
 
@@ -404,7 +408,7 @@ export const SnapshotRequestSchema = z.object({
 });
 
 export const SnapshotRevisionSchema = z.object({
-    clock: z.number().int().nonnegative(),
+    clock: SyncClockSchema,
     hlc: z.string().min(1),
     opId: z.string().min(1),
 });
@@ -517,11 +521,11 @@ export const PushWinnerSchema = z.discriminatedUnion('kind', [
     z.object({
         kind: z.literal('put'),
         payload: z.record(z.string(), z.unknown()),
-        revision: z.object({ clock: z.number().int().nonnegative(), hlc: z.string().min(1), opId: z.string().min(1) }),
+        revision: z.object({ clock: SyncClockSchema, hlc: z.string().min(1), opId: z.string().min(1) }),
     }),
     z.object({
         kind: z.literal('delete'),
-        revision: z.object({ clock: z.number().int().nonnegative(), hlc: z.string().min(1), opId: z.string().min(1) }),
+        revision: z.object({ clock: SyncClockSchema, hlc: z.string().min(1), opId: z.string().min(1) }),
         serverDeletedAt: z.number().nonnegative().optional(),
     }),
 ]);
@@ -670,7 +674,7 @@ export const TombstoneSchema = z.object({
     tableName: SyncRecordIdentifierSchema,
     pk: SyncRecordIdentifierSchema,
     deletedAt: z.number(),
-    clock: z.number().int().nonnegative(),
+    clock: SyncClockSchema,
     hlc: z.string().min(1).optional(),
     opId: z.string().min(1).optional(),
     serverVersion: z.number().int().nonnegative().optional(),

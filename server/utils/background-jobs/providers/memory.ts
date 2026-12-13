@@ -40,6 +40,9 @@ import { logBackgroundEvent } from '../logging';
  * Internal job record that includes an AbortController.
  */
 interface MemoryJob extends BackgroundJob {
+    historyRetryAt?: number;
+    historyRetryCount?: number;
+    lastHistoryAttemptAt?: number;
     revision: number;
     abortController: AbortController;
     idempotencyKey?: string;
@@ -104,7 +107,7 @@ async function cleanupExpiredJobs(): Promise<number> {
         // is still pending must never be reclaimed by retention.
         const historySettled =
             !job.historyPhase ||
-            job.historyPhase === 'ready' ||
+            (job.historyPhase === 'ready' && !getChatJobExecution(job)?.history) ||
             job.historyPhase === 'committed' ||
             job.historyPhase === 'superseded';
         const isStale =
@@ -191,6 +194,9 @@ function throwLeaseLost(): never {
 
 function toPublicJob(job: MemoryJob): BackgroundJob {
     const {
+        historyRetryAt: _historyRetryAt,
+        historyRetryCount: _historyRetryCount,
+        lastHistoryAttemptAt: _lastHistoryAttemptAt,
         revision: _revision,
         abortController: _,
         idempotencyKey: _idempotencyKey,
@@ -671,6 +677,33 @@ export const memoryJobProvider: DurableBackgroundJobProvider = {
         return true;
     },
 
+    async completeAdmissionHistoryPhase(jobId, userId) {
+        const job = jobs.get(jobId);
+        if (!job || job.userId !== userId) return null;
+        if (job.historyPhase === 'admission_pending') {
+            job.historyPhase = job.status === 'streaming' ? 'ready' : 'finalization_pending';
+            job.revision++;
+            delete job.historyRetryAt;
+            delete job.historyRetryCount;
+            delete job.lastHistoryAttemptAt;
+        }
+        return toPublicJob(job);
+    },
+
+    async deferHistoryRetry(jobId, userId, options) {
+        const job = jobs.get(jobId);
+        if (!job || job.userId !== userId) return;
+        const attempt = job.historyRetryCount ?? 0;
+        job.historyRetryCount = attempt + 1;
+        job.lastHistoryAttemptAt = Date.now();
+        const baseDelay = Math.min(60_000, 10_000 * 2 ** Math.min(attempt, 3));
+        const policyMin = getChatJobExecution(job)?.delegationRecoveryPolicy === 'v1' ? 30_000 : 0;
+        const minDelay = typeof options?.minDelayMs === 'number' && Number.isFinite(options.minDelayMs)
+            ? Math.max(policyMin, options.minDelayMs) : policyMin;
+        const nextRetryAt = job.lastHistoryAttemptAt + Math.max(baseDelay, minDelay);
+        job.historyRetryAt = Math.max(job.historyRetryAt ?? 0, nextRetryAt);
+    },
+
     async setHistoryPhase(
         jobId: string,
         phase: GenerationHistoryPhase,
@@ -685,6 +718,11 @@ export const memoryJobProvider: DurableBackgroundJobProvider = {
             return false;
         }
         job.revision++;
+        if (job.historyPhase !== phase) {
+            delete job.historyRetryAt;
+            delete job.historyRetryCount;
+            delete job.lastHistoryAttemptAt;
+        }
         job.historyPhase = phase;
         return true;
     },
@@ -692,11 +730,15 @@ export const memoryJobProvider: DurableBackgroundJobProvider = {
     async getPendingHistoryJobs(limit: number): Promise<BackgroundJob[]> {
         return Array.from(jobs.values())
             .filter(
-                (job) =>
+                (job) => (job.historyRetryAt ?? 0) <= Date.now() && (
                     job.historyPhase === 'admission_pending' ||
-                    job.historyPhase === 'finalization_pending'
+                    job.historyPhase === 'finalization_pending' ||
+                    (job.historyPhase === 'ready' && job.status !== 'streaming' && !!getChatJobExecution(job)?.history)
+                )
             )
-            .sort((left, right) => left.startedAt - right.startedAt)
+            .sort((left, right) => (left.historyRetryAt ?? left.startedAt) - (right.historyRetryAt ?? right.startedAt)
+                || left.startedAt - right.startedAt
+                || left.id.localeCompare(right.id))
             .slice(0, Math.max(1, limit))
             .map(toPublicJob);
     },
@@ -713,7 +755,8 @@ export const memoryJobProvider: DurableBackgroundJobProvider = {
     async getShutdownBlockerCount(): Promise<number> {
         return Array.from(jobs.values()).filter(job => job.status === 'streaming'
             || job.historyPhase === 'admission_pending'
-            || job.historyPhase === 'finalization_pending').length;
+            || job.historyPhase === 'finalization_pending'
+            || (job.historyPhase === 'ready' && !!getChatJobExecution(job)?.history)).length;
     },
 };
 

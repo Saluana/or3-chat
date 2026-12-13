@@ -1,3 +1,7 @@
+import type { Table } from 'dexie';
+import { getStorageTransferQueue } from '~/core/storage/transfer-queue';
+import { createRuntimeUuid } from '~~/shared/runtime-id';
+import { nextSyncClock } from '~~/shared/sync/prepare-sync-write';
 import { computed, onScopeDispose, ref, type Ref } from 'vue';
 import type { SessionPayload } from '~/composables/auth/useSessionContext';
 import { canUseOfflineWorkspaceDb } from '~/composables/auth/offline-workspace';
@@ -35,14 +39,14 @@ export async function copyLegacyWorkspaceData(
         fileBlobs,
         posts,
     ] = await Promise.all([
-        baseDb.projects.toArray(),
-        baseDb.threads.toArray(),
-        baseDb.messages.toArray(),
-        baseDb.kv.toArray(),
-        baseDb.attachments.toArray(),
-        baseDb.file_meta.toArray(),
+        baseDb.projects.filter(row => !row.deleted).toArray(),
+        baseDb.threads.filter(row => !row.deleted).toArray(),
+        baseDb.messages.filter(row => !row.deleted).toArray(),
+        baseDb.kv.filter(row => !row.deleted).toArray(),
+        baseDb.attachments.filter(row => !row.deleted).toArray(),
+        baseDb.file_meta.filter(row => !row.deleted).toArray(),
         baseDb.file_blobs.toArray(),
-        baseDb.posts.toArray(),
+        baseDb.posts.filter(row => !row.deleted).toArray(),
     ]);
 
     assertCurrent();
@@ -61,8 +65,32 @@ export async function copyLegacyWorkspaceData(
         targetDb.attachments,
         targetDb.file_meta,
         targetDb.file_blobs,
+        targetDb.file_transfers,
         targetDb.posts,
     ];
+
+    const hashes = new Set(fileMeta.map(row => row.hash));
+    const blobs = fileBlobs.filter(row => hashes.has(row.hash));
+    const uploads = new Set(blobs.map(row => row.hash));
+    const workspaceId = targetDb.name.replace(/^or3-db-/, '');
+    const queue = uploads.size ? getStorageTransferQueue() : null;
+
+    async function copyRows<T extends { clock: number; id?: string; hash?: string }>(
+        table: Table<T, string>, name: string, rows: T[]
+    ) {
+        if (!rows.length) return;
+        const keys = rows.map(row => name === 'file_meta' ? row.hash! : row.id!);
+        const tombstoneIds = keys.map(key => `${name}:${key}`);
+        const [existing, tombstones] = await Promise.all([
+            table.bulkGet(keys), targetDb.tombstones.bulkGet(tombstoneIds),
+        ]);
+        const values = rows.map((row, index) => ({
+            ...row,
+            clock: nextSyncClock(Math.max(row.clock ?? 0, existing[index]?.clock ?? 0, tombstones[index]?.clock ?? 0)),
+        }));
+        await table.bulkPut(values);
+        await targetDb.tombstones.bulkDelete(tombstoneIds.filter((_, i) => !!tombstones[i]));
+    }
 
     // The workspace manager is normally mounted while the sync engine is
     // running, but make capture explicit so imports cannot silently remain
@@ -75,18 +103,46 @@ export async function copyLegacyWorkspaceData(
         async () => {
             assertCurrent();
             await invalidateFirstBindEligibility(targetDb);
-            if (projects.length) await targetDb.projects.bulkPut(projects);
-            if (threads.length) await targetDb.threads.bulkPut(threads);
-            if (messages.length) await targetDb.messages.bulkPut(messages);
-            if (workspaceKv.length) await targetDb.kv.bulkPut(workspaceKv);
-            if (attachments.length) {
-                await targetDb.attachments.bulkPut(attachments);
+            await copyRows(targetDb.projects, 'projects', projects);
+            await copyRows(targetDb.threads, 'threads', threads);
+            await copyRows(targetDb.messages, 'messages', messages);
+            for (const row of workspaceKv) {
+                const match = await targetDb.kv.where('name').equals(row.name).first();
+                if (match) row.id = match.id;
+                else if (await targetDb.kv.get(row.id)) throw new Error('Legacy setting ID belongs to a different setting.');
             }
-            if (fileMeta.length) await targetDb.file_meta.bulkPut(fileMeta);
-            if (fileBlobs.length) {
-                await targetDb.file_blobs.bulkPut(fileBlobs);
+            await copyRows(targetDb.kv, 'kv', workspaceKv);
+            await copyRows(targetDb.attachments, 'attachments', attachments);
+            const destinationFiles = await targetDb.file_meta.bulkGet(fileMeta.map(row => row.hash));
+            for (const [index, row] of fileMeta.entries()) {
+                const existing = destinationFiles[index];
+                delete row.storage_id;
+                delete row.storage_provider_id;
+                if (existing && !existing.deleted && existing.hash === row.hash && existing.storage_id && existing.storage_provider_id) {
+                    row.storage_id = existing.storage_id;
+                    row.storage_provider_id = existing.storage_provider_id;
+                }
             }
-            if (posts.length) await targetDb.posts.bulkPut(posts);
+            await copyRows(targetDb.file_meta, 'file_meta', fileMeta);
+            if (blobs.length) await targetDb.file_blobs.bulkPut(blobs);
+            for (const { hash, storage_id } of fileMeta) {
+                if (storage_id || !uploads.has(hash)) continue;
+                if (queue) {
+                    await queue.enqueue(hash, 'upload', { db: targetDb, workspaceId, assertLocalUpload: assertCurrent });
+                    continue;
+                }
+                // No provider is running yet. Persist the intent for its next startup.
+                const pending = await targetDb.file_transfers.where('[hash+direction]').equals([hash, 'upload'])
+                    .filter(row => row.workspace_id === workspaceId && row.state !== 'done' && row.state !== 'failed').first();
+                if (pending) continue;
+                const now = Math.floor(Date.now() / 1000);
+                await targetDb.file_transfers.add({
+                    id: createRuntimeUuid(), hash, workspace_id: workspaceId, direction: 'upload',
+                    state: 'queued', bytes_total: 0, bytes_done: 0, attempts: 0, consecutive_deferrals: 0,
+                    retry_at: 0, created_at: now, updated_at: now,
+                });
+            }
+            await copyRows(targetDb.posts, 'posts', posts);
             // Throwing inside the transaction rolls back rows and outbox together.
             assertCurrent();
         }

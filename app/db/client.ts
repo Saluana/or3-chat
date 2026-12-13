@@ -904,7 +904,15 @@ export async function rebindWorkspaceDb(workspaceId: string, expected: Or3DB): P
  * Non-Goals:
  * - Does not update the active workspace reference.
  */
-export function evictWorkspaceDb(workspaceId: string): void {
+export function evictWorkspaceDb(workspaceId: string): void;
+export function evictWorkspaceDb(workspaceId: string, options: { force: boolean }): void;
+export function evictWorkspaceDb(workspaceId: string, options?: { force?: boolean }): void {
+    if (options?.force && workspaceId === activeWorkspaceId) {
+        const handle = activeDb;
+        setActiveWorkspaceDb(null);
+        // Passive eviction may already have removed it pending a deferred re-pin.
+        if (workspaceDbCache.peek(workspaceId) !== handle) closeWorkspaceDb(handle, workspaceId);
+    }
     workspaceDbCache.delete(workspaceId);
 }
 

@@ -100,40 +100,31 @@ export function useWorkspaceManagerSession(
         staleRevision: ActiveWorkspaceRevision,
         setActiveWorkspace: (workspaceId: string) => Promise<void>
     ): Promise<ActiveWorkspaceRevision> {
-        const winner = revisionCoordinator.current();
-        if (!winner || revisionCoordinator.isCurrent(staleRevision)) {
-            return staleRevision;
-        }
+        for (;;) {
+            const winner = revisionCoordinator.current();
+            if (!winner || revisionCoordinator.isCurrent(staleRevision)) return staleRevision;
+            if (winner.phase === 'rejected' || !winner.workspaceId) {
+                await sessionContext.refresh();
+                if (!revisionCoordinator.isCurrent(winner)) continue;
+                return winner;
+            }
 
-        if (winner.phase !== 'rejected' && winner.workspaceId) {
-            await setActiveWorkspace(winner.workspaceId);
+            try {
+                await setActiveWorkspace(winner.workspaceId);
+            } catch (error) {
+                if (!revisionCoordinator.isCurrent(winner)) continue;
+                throw error;
+            }
             const confirmed = await refreshSessionUntilWorkspace(
                 winner.workspaceId,
                 () => revisionCoordinator.isCurrent(winner)
             ).catch(() => false);
-            if (!revisionCoordinator.isCurrent(winner)) {
-                return revisionCoordinator.current() ?? winner;
-            }
-            if (!confirmed) {
-                return (
-                    revisionCoordinator.updatePhase(
-                        winner,
-                        'rejected',
-                        currentAuthorizationRevision()
-                    ) ?? winner
-                );
-            }
-            return (
-                revisionCoordinator.updatePhase(
-                    winner,
-                    'committed',
-                    currentAuthorizationRevision()
-                ) ?? winner
-            );
+            // A late repair can itself overwrite a third switch.
+            if (!revisionCoordinator.isCurrent(winner)) continue;
+            return revisionCoordinator.updatePhase(
+                winner, confirmed ? 'committed' : 'rejected', currentAuthorizationRevision()
+            ) ?? winner;
         }
-
-        await sessionContext.refresh();
-        return winner;
     }
 
     /**

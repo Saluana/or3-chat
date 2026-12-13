@@ -24,7 +24,10 @@ export function useWorkspaceManagerCache(
     function captureAccount() {
         const owner = accountId.value;
         const token = accountRevision;
-        return () => !!owner && accountId.value === owner && accountRevision === token;
+        return Object.assign(
+            () => !!owner && accountId.value === owner && accountRevision === token,
+            { owner }
+        );
     }
 
     async function loadCache() {
@@ -50,9 +53,8 @@ export function useWorkspaceManagerCache(
         }
     }
 
-    async function saveCache(list: WorkspaceSummary[]) {
-        const owner = accountId.value;
-        if (!owner) return;
+    async function saveCache(list: WorkspaceSummary[], owner = accountId.value) {
+        if (!owner || owner !== accountId.value) return;
         const token = ++revision;
         snapshot.value = list;
         const activeId = list.find(workspace => workspace.isActive)?.id ?? null;

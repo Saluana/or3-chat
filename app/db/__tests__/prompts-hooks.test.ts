@@ -48,6 +48,7 @@ const tableState = vi.hoisted(() => {
     const rows = new Map<string, any>();
     return {
         rows,
+        generation: 0,
         clear() {
             rows.clear();
         },
@@ -62,6 +63,7 @@ vi.mock('../client', () => {
     const posts = {
         __rows: state.rows,
         __clear: () => state.clear(),
+        async delete(id: string) { state.rows.delete(id); },
         async put(row: any) {
             state.rows.set(row.id, state.clone(row));
             return row.id;
@@ -72,7 +74,7 @@ vi.mock('../client', () => {
         },
     };
     const db = { posts, isOpen: () => true };
-    return { db, getDb: () => db };
+    return { db, getDb: () => db, getWorkspaceGeneration: () => state.generation };
 });
 
 vi.mock('../util', async (importOriginal) => ({
@@ -88,6 +90,8 @@ import {
     normalizePromptTags,
     parsePromptMeta,
     updatePrompt,
+    softDeletePrompt,
+    hardDeletePrompt,
 } from '../prompts';
 import { db } from '../client';
 
@@ -221,5 +225,44 @@ describe('prompt hooks integration', () => {
             tags: ['Coding', 'Review'],
             favorite: true,
         });
+    });
+});
+
+describe('prompt write fences', () => {
+    beforeEach(() => {
+        hookEngine.removeAllCallbacks();
+        postsTable.__clear();
+    });
+
+    it.each(['create', 'update', 'delete'])('rejects a workspace round trip during %s', async operation => {
+        if (operation !== 'create') await createPrompt({ title: 'Base' });
+        hookEngine.addAction(`db.prompts.${operation}:action:${operation === 'delete' ? 'hard:' : ''}before`,
+            () => { tableState.generation++; });
+        await expect(operation === 'create' ? createPrompt() : operation === 'update'
+            ? updatePrompt('prompt-1', { title: 'Changed' }) : hardDeletePrompt('prompt-1')).rejects.toThrow(/workspace changed/);
+        expect(tableState.rows.get('prompt-1')?.title).toBe(operation === 'create' ? undefined : 'Base');
+    });
+
+    it('permanently removes a soft-deleted prompt', async () => {
+        const { id } = await createPrompt();
+        await softDeletePrompt(id);
+        expect(tableState.rows.get(id).deleted).toBe(true);
+        await hardDeletePrompt(id);
+        expect(tableState.rows.has(id)).toBe(false);
+    });
+
+    it('cannot resurrect a prompt deleted during update or read it as a system prompt', async () => {
+        const { id } = await createPrompt();
+        hookEngine.addAction('db.prompts.update:action:before', () => softDeletePrompt(id));
+        await expect(updatePrompt(id, { title: 'Late' })).rejects.toThrow(/conflict/);
+        expect(await getPrompt(id)).toBeUndefined();
+        expect(tableState.rows.get(id).deleted).toBe(true);
+    });
+
+    it('refuses deletion after an edit with the same clock', async () => {
+        const { id } = await createPrompt();
+        hookEngine.addAction('db.prompts.delete:action:hard:before', () => { tableState.rows.get(id).title = 'New'; });
+        await expect(hardDeletePrompt(id)).rejects.toThrow(/conflict/);
+        expect((await getPrompt(id))?.title).toBe('New');
     });
 });

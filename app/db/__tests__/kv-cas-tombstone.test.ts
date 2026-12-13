@@ -222,7 +222,7 @@ describe('KV transactions with IndexedDB', () => {
     });
     afterEach(async () => { _resetHookBridge(); await db.delete(); });
 
-    it.each(['observer error', 'revocation'] as const)('retains generic KV rollback after %s in its notification', async failure => {
+    it.each(['observer error', 'revocation'] as const)('keeps the committed KV write after %s in its notification', async failure => {
         const abort = new AbortController();
         dbState.afterWrite.mockImplementation(async name => {
             if (name !== 'db.kv.upsertByName:action:after') return;
@@ -230,8 +230,10 @@ describe('KV transactions with IndexedDB', () => {
             if (failure === 'observer error') throw new Error('Synthetic KV observer failure');
             abort.abort();
         });
-        await expect(setKvByName('p:a', 'a', db, { signal: abort.signal })).rejects.toThrow();
-        expect(await db.kv.count()).toBe(0);
+        const write = setKvByName('p:a', 'a', db, { signal: abort.signal });
+        if (failure === 'observer error') await expect(write).rejects.toThrow('Synthetic KV observer failure');
+        else await expect(write).resolves.toMatchObject({ value: 'a' });
+        expect(await db.kv.count()).toBe(1);
     });
 
     it('accounts for existing/imported rows without a synchronized counter', async () => {

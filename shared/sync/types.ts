@@ -44,6 +44,10 @@ export interface ChangeStamp {
  * Pending operation in the outbox waiting to be pushed
  */
 export interface PendingOp {
+    /** Local ownership only. Unattributed intent cannot be assigned by a later login. */
+    accountId?: string;
+    /** Local winner sharing this operation's in-flight lease. */
+    supersededBy?: string;
     id: string;
     tableName: string;
     operation: 'put' | 'delete';

@@ -10,6 +10,8 @@ import { getActiveStorageProvider } from '~/core/storage/provider-registry';
 import { FileMetaSchema, type FileMeta } from '~/db/schema';
 import { createRuntimeUuid } from '~~/shared/runtime-id';
 import { ARCHIVE_TABLES, CloudBackupError, createCloudBackupStreamCheck, readCloudBackupRows, scanCloudBackup } from '~~/shared/storage/workspace-archive';
+import { MAX_SYNC_PUSH_BATCH_BYTES, syncJsonByteLength } from '~~/shared/sync/schemas';
+import { prepareSyncWrite, SyncWriteError } from '~~/shared/sync/prepare-sync-write';
 import type { PendingOp } from '~~/shared/sync/types';
 import { normalizeError } from '~~/shared/errors';
 import { loadFilePolicy } from '~/core/storage/file-policy';
@@ -72,9 +74,15 @@ export async function exportCloudWorkspace(createWriter: () => Promise<BackupWri
             await new Promise(resolve => setTimeout(resolve, 250));
         }
         origin.assertCurrent();
-        const response = await fetch(`/api/workspaces/backup?workspaceId=${encodeURIComponent(origin.workspaceId)}`, { cache: 'no-store' });
+        const response = await fetch(`/api/workspaces/backup?workspaceId=${encodeURIComponent(origin.workspaceId)}`, { cache: 'no-store', headers: { 'x-or3-account-id': origin.subject } });
         origin.assertCurrent();
-        if (response.status === 409) throw new CloudBackupError('A workspace file, including possibly a file in Trash, has incomplete or incompatible Cloud storage metadata. Contact your administrator to inspect the file and its original.');
+        if (response.status === 409) {
+            const detail = await response.json().catch(() => null) as { data?: { code?: unknown } } | null;
+            if (detail?.data?.code === 'UNAVAILABLE_RECORDS') {
+                throw new CloudBackupError('Backup incomplete. Recover unavailable workspace records and retry.');
+            }
+            throw new CloudBackupError('A workspace file, including possibly a file in Trash, has incomplete or incompatible Cloud storage metadata. Contact your administrator to inspect the file and its original.');
+        }
         if (!response.ok || !response.body) throw new CloudBackupError('Cloud backup could not start. Check sync and storage availability.');
         reader = response.body.getReader();
         writer = await createWriter();
@@ -102,9 +110,28 @@ export async function restoreCloudWorkspace(file: Blob, session: ReturnType<type
     const metadata = new Map<string, FileMeta>();
     let rowCount = 0;
     const scan = { containsExplorer: false };
+    function restorePayload(table: string, row: Record<string, unknown>, clock: number) {
+        const payload: Record<string, unknown> = { ...row, clock, deleted: false };
+        delete payload.hlc; delete payload.op_id; delete payload.server_version;
+        delete payload.workspace_id;
+        if (table === 'notifications') payload.user_id = origin.subject;
+        return payload;
+    }
     const meta = await scanCloudBackup(file, async frame => {
         origin.assertCurrent();
         if (frame.header.type === 'row') {
+            const table = frame.header.table;
+            const payload = restorePayload(table, frame.row!, 1);
+            try {
+                prepareSyncWrite({
+                    tableName: table, pk: String(table === 'file_meta' ? payload.hash : payload.id),
+                    operation: 'put', payload,
+                    stamp: { deviceId: getDeviceId(), opId: createRuntimeUuid(), clock: 1, hlc: generateHLC() },
+                });
+            } catch (cause) {
+                if (!(cause instanceof SyncWriteError)) throw cause;
+                throw new CloudBackupError(`Cannot restore a record in ${table}. ${cause.message}. No workspace was created.`, { cause });
+            }
             rowCount++;
             scan.containsExplorer ||= hasExplorerSemantics(frame.header.table, String(frame.row?.id), frame.row);
             if (frame.header.table === 'file_meta') {
@@ -119,7 +146,7 @@ export async function restoreCloudWorkspace(file: Blob, session: ReturnType<type
     }
     const largestFile = originals.reduce((largest, original) => Math.max(largest, original.body.size), 0);
     if (largestFile > 1024 * 1024 * 1024) throw new CloudBackupError('A backup original exceeds the supported 1 GiB Cloud upload limit. No workspace was created.');
-    const api = createGatewayWorkspaceApi();
+    const api = createGatewayWorkspaceApi(origin.subject);
     const name = `${meta.workspaceName.replace(/(?: \(restored\))+$/, '').slice(0, 75)} (restored)`;
     let targetId: string | undefined;
     let switched = false;
@@ -180,7 +207,7 @@ export async function restoreCloudWorkspace(file: Blob, session: ReturnType<type
         let historyIncarnation: string | null = null;
         do {
             destination.assertCurrent();
-            const page = await retryRateLimit(() => sync.snapshot!({ scope: { workspaceId: target.id },
+            const page = await retryRateLimit(() => sync.snapshot!({ scope: { workspaceId: target.id, principalId: destination.subject },
                 historyIncarnation, tables: [...ARCHIVE_TABLES], pageSize: 200, pageToken }), destination.assertCurrent);
             destination.assertCurrent();
             if (!page.historyIncarnation || (historyIncarnation !== null && page.historyIncarnation !== historyIncarnation)) {
@@ -195,7 +222,7 @@ export async function restoreCloudWorkspace(file: Blob, session: ReturnType<type
         const flush = async () => {
             if (!ops.length) return;
             destination.assertCurrent();
-            const result = await retryRateLimit(() => sync.push({ scope: { workspaceId: target.id }, historyIncarnation, ops }), destination.assertCurrent);
+            const result = await retryRateLimit(() => sync.push({ scope: { workspaceId: target.id, principalId: destination.subject }, historyIncarnation, ops }), destination.assertCurrent);
             destination.assertCurrent();
             if (result.historyIncarnation !== historyIncarnation) throw new CloudBackupError(HISTORY_CHANGED);
             if (result.results.some(item => !item.success || item.applied !== true)) throw new CloudBackupError('Some restored records were not applied.');
@@ -203,20 +230,19 @@ export async function restoreCloudWorkspace(file: Blob, session: ReturnType<type
             onProgress(Math.round(completed / (originals.length + rowCount || 1) * 100));
         };
         const enqueue = async (op: PendingOp) => {
-            const size = new TextEncoder().encode(JSON.stringify(op)).length;
-            if (size > 256 * 1024) throw new CloudBackupError('A restored record exceeds the sync record limit.');
-            if (ops.length >= 50 || bytes + size > 1024 * 1024) await flush();
+            prepareSyncWrite(op);
+            // Include scope, history and delimiters, with room for gateway capability fields.
+            const overhead = syncJsonByteLength({ scope: { workspaceId: target.id, principalId: destination.subject }, historyIncarnation, ops: [] }) + 1024;
+            const size = syncJsonByteLength(op) + 1;
+            if (overhead + size > MAX_SYNC_PUSH_BATCH_BYTES) throw new CloudBackupError('A restored record exceeds the sync batch limit.');
+            if (ops.length >= 50 || overhead + bytes + size > MAX_SYNC_PUSH_BATCH_BYTES) await flush();
             ops.push(op); bytes += size;
         };
         for await (const { table, row } of readCloudBackupRows(file)) {
             destination.assertCurrent();
             const pk = String(table === 'file_meta' ? row.hash : row.id);
             const clock = clocks.get(`${table}:${pk}`) ?? 1;
-            const payload = { ...(table === 'file_meta' ? rebound.get(pk)! : row), clock, deleted: false } as Record<string, unknown>;
-            // Identity belongs to the new workspace; transport revisions never come from backup.
-            delete payload.hlc; delete payload.op_id; delete payload.server_version;
-            delete payload.workspace_id;
-            if (table === 'notifications') payload.user_id = destination.subject;
+            const payload = restorePayload(table, table === 'file_meta' ? rebound.get(pk)! : row, clock);
             const opId = createRuntimeUuid();
             const op: PendingOp = { id: opId, tableName: table, operation: 'put', pk,
                 payload, stamp: { deviceId: getDeviceId(), opId, clock, hlc: generateHLC() }, createdAt: Date.now(), attempts: 0, status: 'pending' };

@@ -566,6 +566,12 @@ export interface BackgroundJobProvider {
         options?: { from?: GenerationHistoryPhase[] }
     ): Promise<boolean>;
 
+    /** Atomically choose ready or finalization_pending from the stored status. */
+    completeAdmissionHistoryPhase?(jobId: string, userId: string): Promise<BackgroundJob | null>;
+
+    /** Delay a failed history delivery without holding up other jobs. */
+    deferHistoryRetry?(jobId: string, userId: string, options?: { minDelayMs?: number }): Promise<void>;
+
     /** Return a bounded page of jobs whose canonical history delivery is pending. */
     getPendingHistoryJobs?(limit: number): Promise<BackgroundJob[]>;
 

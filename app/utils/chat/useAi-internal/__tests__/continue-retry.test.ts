@@ -319,7 +319,7 @@ describe('continue/retry regressions', () => {
         } finally { vi.useRealTimers(); }
     });
 
-    it.each(['deleted', 'superseded_by', 'generation_state', 'background_job_id'] as const)('does not retry terminal output after same-generation %s takeover', async (field) => {
+    it.each(['pending', 'deleted', 'superseded_by', 'generation_state', 'background_job_id'] as const)('does not retry terminal output after same-generation %s takeover', async (field) => {
         vi.useFakeTimers();
         try {
             const row = { id: 'same-generation-takeover', role: 'assistant', pending: true, deleted: false, data: { generation_id: 'same-generation' } as Record<string, unknown> };
@@ -329,7 +329,12 @@ describe('continue/retry regressions', () => {
             request.persistAssistant = vi.fn().mockRejectedValue(new Error('Synthetic terminal write failure'));
             const afterPersist = vi.fn(async () => {});
             await finalizeRequest(request, { outcome: 'completed', content: 'unsaved former suffix', afterPersist });
-            if (field === 'deleted') row.deleted = true;
+            if (field === 'pending') {
+                row.pending = false;
+                row.data.content = 'user edit';
+                await vi.advanceTimersByTimeAsync(1_000);
+                expect(request.persistence.value).toBe('superseded');
+            } else if (field === 'deleted') row.deleted = true;
             else row.data[field] = field === 'generation_state' ? 'superseded' : 'synthetic-new-owner';
             const result = await retryRequestFinalization(request);
             expect(result?.superseded).toBe(true); expect(request.persistence.value).toBe('superseded');
@@ -531,7 +536,7 @@ describe('continue/retry regressions', () => {
             deleted: false,
             clock: 1,
         };
-        dbState.messagesGet.mockResolvedValue(target);
+        dbState.messagesGet.mockResolvedValueOnce(target).mockResolvedValue({ ...target, pending: true });
         const whereChain = {
             between: vi.fn().mockReturnThis(),
             filter: vi.fn().mockReturnThis(),
@@ -539,7 +544,8 @@ describe('continue/retry regressions', () => {
         };
         dbState.where.mockReturnValue(whereChain);
 
-        makeAssistantPersisterSpy.mockReturnValue(vi.fn(async () => null));
+        const persist = vi.fn(async () => null);
+        makeAssistantPersisterSpy.mockReturnValue(persist);
         openRouterStreamSpy.mockReturnValue(
             (async function* () {
                 throw new Error('stream exploded');
@@ -582,16 +588,11 @@ describe('continue/retry regressions', () => {
             'a1'
         );
 
-        expect(updateMessageRecordSpy).toHaveBeenCalledWith(
-            expect.anything(),
-            'a1',
-            expect.objectContaining({
-                pending: false,
-                error: 'stream_interrupted',
-            }),
-            expect.anything(),
-            expect.any(Function)
-        );
+        expect(persist).toHaveBeenCalledWith(expect.objectContaining({
+            finalize: true,
+            terminalPatch: expect.objectContaining({ error: 'stream_interrupted' }),
+            ifCurrent: expect.any(Function),
+        }));
         expect(reportErrorSpy).toHaveBeenCalled();
         expect(tailAssistant.value?.pending).toBe(false);
         expect(tailAssistant.value?.error).toBe('stream_interrupted');

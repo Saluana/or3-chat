@@ -1,3 +1,4 @@
+import Dexie from 'dexie';
 import { policyNumber } from '../../shared/config/operator-policy';
 import { workspaceRevision } from '~~/shared/posts/workspace-revision';
 import { WORKSPACE_CHANGE_KEY } from '~~/shared/posts/document-change';
@@ -8,6 +9,7 @@ import type { TipTapDocument } from '~/types/database';
 import { collectDocumentFileHashes } from '~/utils/documents/document-content';
 import {
     assertRevisionSyncPayloadSize,
+    isCorruptRevision,
     type DocumentRevisionEncoding,
     type DocumentRevisionSnapshot,
 } from '~/utils/documents/revision-codec';
@@ -28,6 +30,7 @@ export interface DocumentRevisionManifest {
     documentId: string;
     source: DocumentRevisionSource;
     createdAt: number;
+    sequence?: number;
     titleContentHash: string;
     encoding: DocumentRevisionEncoding;
     originalBytes: number;
@@ -67,6 +70,7 @@ function parseManifest(row: Post): DocumentRevisionManifest | null {
                 ? value.source
                 : 'auto',
             createdAt: value.createdAt as number,
+            sequence: Number.isSafeInteger(value.sequence) && value.sequence! > 0 ? value.sequence : undefined,
             titleContentHash: value.titleContentHash,
             encoding: value.encoding,
             originalBytes: value.originalBytes as number,
@@ -115,22 +119,37 @@ export async function readDocumentRevision(
     manifest: DocumentRevisionManifest,
     db = getDb()
 ): Promise<CompleteDocumentRevision | null> {
-    const rows = await db.posts.bulkGet(manifest.chunkIds);
-    if (rows.some((row, index) => !row || row.deleted || row.postType !== DOCUMENT_REVISION_CHUNK_POST_TYPE
-        || row.title !== manifest.revisionId || row.id !== `${manifest.revisionId}:chunk:${index}`)) {
-        return null;
-    }
+    const result = await assessDocumentRevision(manifest, db);
+    return result.status === 'complete' ? result.revision : null;
+}
+
+async function assessDocumentRevision(manifest: DocumentRevisionManifest, db: Or3DB) {
     try {
-        const snapshot = await decodeRevisionInWorker({
-            encoding: manifest.encoding,
-            hash: manifest.titleContentHash,
-            originalBytes: manifest.originalBytes,
-            chunks: rows.map((row) => row?.content ?? ''),
-        });
-        return { manifest, snapshot };
+        const chunks = await db.posts.bulkGet(manifest.chunkIds);
+        if (chunks.some((row, index) => !row || row.deleted || row.postType !== DOCUMENT_REVISION_CHUNK_POST_TYPE
+            || row.title !== manifest.revisionId || row.id !== `${manifest.revisionId}:chunk:${index}`)) {
+            return { status: 'incomplete', chunks } as const;
+        }
+        try {
+            const snapshot = await decodeRevisionInWorker({
+                encoding: manifest.encoding,
+                hash: manifest.titleContentHash,
+                originalBytes: manifest.originalBytes,
+                chunks: chunks.map(row => row!.content),
+            });
+            return { status: 'complete', chunks, revision: { manifest, snapshot } } as const;
+        } catch (error) {
+            if (isCorruptRevision(error)) return { status: 'corrupt', chunks } as const;
+            throw error;
+        }
     } catch {
-        return null;
+        return { status: 'unavailable' } as const;
     }
+}
+
+function newestFirst(left: DocumentRevisionManifest, right: DocumentRevisionManifest) {
+    return right.createdAt - left.createdAt || (right.sequence ?? 0) - (left.sequence ?? 0)
+        || right.revisionId.localeCompare(left.revisionId);
 }
 
 export async function listCompleteDocumentRevisions(
@@ -140,8 +159,7 @@ export async function listCompleteDocumentRevisions(
     const manifests = (await manifestRows(documentId, db))
         .map(parseManifest)
         .filter((value): value is DocumentRevisionManifest => Boolean(value))
-        .sort((left, right) => right.createdAt - left.createdAt
-            || right.revisionId.localeCompare(left.revisionId));
+        .sort(newestFirst);
     const complete: CompleteDocumentRevision[] = [];
     for (const manifest of manifests) {
         const revision = await readDocumentRevision(manifest, db);
@@ -149,6 +167,8 @@ export async function listCompleteDocumentRevisions(
     }
     return complete;
 }
+
+let lastSequence = 0;
 
 export async function prepareDocumentRevision(input: {
     documentId: string;
@@ -165,7 +185,11 @@ export async function prepareDocumentRevision(input: {
     const createdAt = nowSec();
     const chunkIds = encoded.chunks.map((_, index) => `${revisionId}:chunk:${index}`);
     const fileHashes = collectDocumentFileHashes(input.content);
+    // Also supply an ordering hint for callers that embed prepared rows in
+    // their own atomic document/receipt write.
+    lastSequence = Math.max(lastSequence + 1, Date.now() * 1000);
     const manifest: DocumentRevisionManifest = {
+        sequence: lastSequence,
         version: 1,
         revisionId,
         documentId: input.documentId,
@@ -199,6 +223,26 @@ export async function prepareDocumentRevision(input: {
     return { manifest, rows };
 }
 
+export async function writePreparedDocumentRevisionInTx(
+    db: Or3DB, prepared: Awaited<ReturnType<typeof prepareDocumentRevision>>,
+) {
+    const tx = Dexie.currentTransaction;
+    if (!tx || tx.db !== db || tx.mode !== 'readwrite')
+        throw new Error('Document revisions require the captured posts write transaction.');
+    // Serialize concurrent tabs under the posts write lock.
+    for (const row of await manifestRows(prepared.manifest.documentId, db)) {
+        const prior = parseManifest(row);
+        if (prior?.sequence !== undefined) {
+            prepared.manifest.sequence = Math.max(prepared.manifest.sequence!, prior.sequence + 1);
+        }
+    }
+    if (!Number.isSafeInteger(prepared.manifest.sequence)) throw new Error('Revision sequence exhausted.');
+    const row = prepared.rows.at(-1)!;
+    row.content = JSON.stringify(prepared.manifest);
+    assertRevisionSyncPayloadSize(row);
+    await db.posts.bulkPut(prepared.rows);
+}
+
 export async function createDocumentRevision(input: {
     documentId: string;
     title: string;
@@ -209,14 +253,12 @@ export async function createDocumentRevision(input: {
     const newest = (await manifestRows(input.documentId, db))
         .map(parseManifest)
         .filter((value): value is DocumentRevisionManifest => Boolean(value))
-        .sort((left, right) => right.createdAt - left.createdAt
-            || right.revisionId.localeCompare(left.revisionId))[0];
+        .sort(newestFirst)[0];
     if (newest?.titleContentHash === prepared.manifest.titleContentHash && await readDocumentRevision(newest, db)) {
         return null;
     }
-    await db.transaction('rw', getWriteTxTableNames(db, 'posts'), async () => {
-        await db.posts.bulkPut(prepared.rows);
-    });
+    await db.transaction('rw', getWriteTxTableNames(db, 'posts'),
+        () => writePreparedDocumentRevisionInTx(db, prepared));
     await pruneDocumentRevisions(input.documentId, db);
     return prepared.manifest;
 }
@@ -226,8 +268,7 @@ export function selectRevisionIdsForRetention(
     now = nowSec(),
     budgetBytes = DOCUMENT_REVISION_BUDGET_BYTES
 ): Set<string> {
-    const sorted = [...manifests].sort((left, right) => right.createdAt - left.createdAt
-        || right.revisionId.localeCompare(left.revisionId));
+    const sorted = [...manifests].sort(newestFirst);
     if (!sorted.length) return new Set();
 
     const preferred = new Set(sorted.slice(0, policyNumber('documents.history.recentRevisions', 20)).map((item) => item.revisionId));
@@ -266,14 +307,23 @@ export async function pruneDocumentRevisions(documentId: string, db = getDb()): 
     const document = await db.posts.get(documentId);
     const documentRevision = document ? await workspaceRevision(document) : null;
     const rows = await manifestRows(documentId, db);
+    // An unfamiliar manifest may be readable by a newer client.
+    if (rows.some(row => {
+        try {
+            const parsed = JSON.parse(row.content) as { encoding?: unknown } | null;
+            const encoding = parsed?.encoding;
+            return typeof encoding === 'string' && !['identity-base64url', 'gzip-base64url'].includes(encoding);
+        } catch { return false; }
+    })) return { removed: 0, overBudget: true };
     const manifests = rows.map(parseManifest)
         .filter((value): value is DocumentRevisionManifest => Boolean(value));
     // Decode outside the write transaction, then fence every assessed row in it.
     // A synced/imported manifest is not evidence that a checkpoint is recoverable.
     const assessed: Array<{ manifest: DocumentRevisionManifest; chunks: Array<Post | undefined>; complete: boolean }> = [];
     for (const manifest of manifests) {
-        const chunks = await db.posts.bulkGet(manifest.chunkIds);
-        assessed.push({ manifest, chunks, complete: Boolean(await readDocumentRevision(manifest, db)) });
+        const result = await assessDocumentRevision(manifest, db);
+        if (result.status === 'unavailable') return { removed: 0, overBudget: true };
+        assessed.push({ manifest, chunks: result.chunks, complete: result.status === 'complete' });
     }
     if (assessed.length && !assessed.some(item => item.complete)) {
         // Worker/storage failure must never turn cleanup into loss of all history.

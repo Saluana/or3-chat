@@ -9,6 +9,7 @@ import {
 import type { Post } from '../schema';
 import { reportError } from '~/utils/errors';
 import {
+    createDocumentInDb, hardDeleteDocumentInDb,
     DocumentConflictError,
     getDocumentInDb,
     listDocumentFileHashes,
@@ -65,6 +66,81 @@ describe('document storage integrity and reference reads', () => {
         setActiveWorkspaceDb(null);
         evictWorkspaceDb(workspaceId);
         await Dexie.delete(db.name);
+    });
+
+    it.each(['missing', 'deleted'])('rejects new ownership of a %s image even with provisional intake', async state => {
+        const hash = `sha256:${'c'.repeat(64)}`;
+        const content = { type: 'doc' as const, content: [{ type: 'or3Image', attrs: { hash } }] };
+        const base = await createDocumentInDb(db, { title: 'Base' });
+        if (state === 'deleted') await db.file_meta.put({ hash, kind: 'image', name: 'image', mime_type: 'image/png',
+            size_bytes: 1, ref_count: 1, created_at: 1, updated_at: 1, clock: 1, deleted: true });
+        await expect(updateDocumentInDb(db, base.id, { content })).rejects.toThrow();
+        await expect(createDocumentInDb(db, { title: 'Recovered', content }, undefined, new Map([[hash, 1]]))).rejects.toThrow();
+        expect(await db.posts.count()).toBe(1);
+        expect((await db.posts.get(base.id))?.file_hashes).toBeFalsy();
+    });
+
+    it('transfers duplicate intake, releases removed images, and counts recovery copies independently', async () => {
+        const store = await import('~/composables/documents/useDocumentsStore');
+        const hash = `sha256:${'d'.repeat(64)}`;
+        const image = { type: 'or3Image', attrs: { hash } };
+        const content = { type: 'doc' as const, content: [image, image] };
+        const empty = { type: 'doc' as const, content: [{ type: 'paragraph' }] };
+        const { id, title } = await createDocumentInDb(db, { title: 'Images', content: empty });
+        await store.loadDocument(id, db);
+        await db.file_meta.put({ hash, kind: 'image', name: 'image', mime_type: 'image/png', size_bytes: 1, ref_count: 2,
+            created_at: 1, updated_at: 1, clock: 1, deleted: false });
+        const count = async () => (await db.file_meta.get(hash))?.ref_count;
+        store.setDocumentContent(id, content, db);
+        store.registerDocumentIntake(id, hash, db);
+        store.registerDocumentIntake(id, hash, db);
+        await store.flush(id, db);
+        expect(await count()).toBe(1);
+        const copy = await store.saveDocumentRecoveryCopy(id, { title, content }, { isCurrent: () => true }, db);
+        expect(await count()).toBe(2);
+        await softDeleteDocumentInDb(db, copy.id);
+        await hardDeleteDocumentInDb(db, copy.id);
+        expect(await count()).toBe(1);
+        store.setDocumentContent(id, empty, db);
+        await store.flush(id, db);
+        expect(await count()).toBe(0);
+        await db.file_meta.update(hash, { ref_count: 1 });
+        store.setDocumentContent(id, content, db);
+        store.registerDocumentIntake(id, hash, db);
+        store.setDocumentContent(id, empty, db);
+        await store.releaseDocument(id, {}, db);
+        expect(await count()).toBe(0);
+        await updateDocumentInDb(db, id, { content });
+        expect(await count()).toBe(1);
+        await hardDeleteDocumentInDb(db, id);
+        expect(await count()).toBe(0);
+    });
+
+    it('releases discarded intake and consumes only the recovered draft on conflict', async () => {
+        const store = await import('~/composables/documents/useDocumentsStore');
+        const hash = `sha256:${'e'.repeat(64)}`;
+        const content = { type: 'doc' as const, content: [{ type: 'or3Image', attrs: { hash } }] };
+        const { id, title } = await createDocumentInDb(db, { title: 'Draft' });
+        await store.loadDocument(id, db);
+        await db.file_meta.put({ hash, kind: 'image', name: 'image', mime_type: 'image/png', size_bytes: 1, ref_count: 1,
+            created_at: 1, updated_at: 1, clock: 1, deleted: false });
+        store.setDocumentContent(id, content, db);
+        store.registerDocumentIntake(id, hash, db);
+        await store.releaseDocument(id, { flush: false }, db);
+        expect((await db.file_meta.get(hash))?.ref_count).toBe(0);
+        await db.file_meta.update(hash, { ref_count: 1 });
+        store.registerDocumentIntake(id, hash, db);
+        store.discardDocumentDraft(id, undefined, db);
+        await vi.waitFor(async () => expect((await db.file_meta.get(hash))?.ref_count).toBe(0));
+        await db.file_meta.update(hash, { ref_count: 1 });
+        store.setDocumentContent(id, content, db);
+        store.registerDocumentIntake(id, hash, db);
+        await db.posts.update(id, { title: 'Concurrent title' });
+        const copy = await store.saveDocumentRecoveryCopy(id, { title, content }, { isCurrent: () => true }, db);
+        expect((await db.file_meta.get(hash))?.ref_count).toBe(1);
+        await hardDeleteDocumentInDb(db, copy.id);
+        expect((await db.file_meta.get(hash))?.ref_count).toBe(0);
+        expect((await db.posts.get(id))?.title).toBe('Concurrent title');
     });
 
     // A sidebar rename calls updateDocument without an expected editor snapshot;

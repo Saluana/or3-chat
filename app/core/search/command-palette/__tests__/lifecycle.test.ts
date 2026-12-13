@@ -58,6 +58,17 @@ describe('bindPaletteLifecycle', () => {
         }
     );
 
+    it('refreshes only the thread whose selected answer changed', async () => {
+        const refreshSources = vi.fn();
+        const { bindPaletteLifecycle } = await import('../lifecycle');
+        const dispose = bindPaletteLifecycle({ refreshSources } as unknown as PaletteCoordinator);
+        try {
+            actions.get('ai.chat.answer:action:selected')?.({ threadId: 'thread', versionId: 'answer' });
+            await vi.advanceTimersByTimeAsync(250);
+            expect(refreshSources).toHaveBeenCalledWith(['chat'], new Map([['chat', ['thread']]]));
+        } finally { dispose(); }
+    });
+
     it('coalesces affected conversations and lets unknown mutations or sync require a full refresh', async () => {
         const refreshSources = vi.fn(async () => undefined);
         const { bindPaletteLifecycle } = await import('../lifecycle');

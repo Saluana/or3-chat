@@ -395,6 +395,13 @@ describe('mounted document editor workspace lifecycle', () => {
         const { getDocumentEditorSession } = await import('~/composables/documents/useDocumentEditorSessions');
         await getDocumentEditorSession({ paneId: 'fixture-pane', tabId: 'fixture-tab' })!.ensureLocalDurability();
         expect((await dbA.posts.get(documentId))?.file_hashes).toContain(saved.hash);
+        expect((await dbA.file_meta.get(saved.hash))?.ref_count).toBe(1);
+        await input.trigger('change'); await Promise.all(pending); await flushPromises();
+        await getDocumentEditorSession({ paneId: 'fixture-pane', tabId: 'fixture-tab' })!.ensureLocalDurability();
+        expect((await dbA.file_meta.get(saved.hash))?.ref_count).toBe(1);
+        editor.commands.setContent(content('Removed images'), { emitUpdate: true });
+        await getDocumentEditorSession({ paneId: 'fixture-pane', tabId: 'fixture-tab' })!.ensureLocalDurability();
+        expect((await dbA.file_meta.get(saved.hash))?.ref_count).toBe(0);
         expect(await dbA.file_meta.count()).toBe(1); expect(await dbA.file_blobs.count()).toBe(1);
     });
 

@@ -12,6 +12,8 @@ vi.mock('dexie', () => ({
 }));
 
 vi.mock('~/db/client', () => ({
+    evictWorkspaceDb: vi.fn(),
+    getActiveWorkspaceId: () => null,
     getDefaultDb: () => ({ name: 'or3-db' }),
 }));
 

@@ -39,6 +39,7 @@ import {
     type Thread,
 } from './schema';
 import type { MessageEntity } from '../core/hooks/hook-types';
+import { changeMessageFileRefs, notifyFileRefChanges, type FileRefNotification } from './files';
 import { serializeFileHashes } from './files-util';
 import { answerRevisionData, answerRevisionOf, nextAnswerSelection, selectedAnswerVersionRows } from '~/utils/chat/answer-revisions';
 
@@ -291,6 +292,16 @@ export async function patchMessageInDb(
     entryPatch?: { field: string; key: string; value: unknown | null },
     commitGuard?: { tables: string[]; assertCurrent: () => void | Promise<void>; edit?: MessageEditBaseline },
 ): Promise<Message | undefined> {
+    const prepared = await prepareMessagePatchInDb(db, id, patch, fallback, ifCurrent, entryPatch, commitGuard);
+    if (!prepared) return;
+    const next = await prepared.commit();
+    if (next) await prepared.afterCommit(next);
+    return next;
+}
+
+/** Prepare before opening an outer write transaction. Dispatch afterCommit only once it resolves. */
+export async function prepareMessagePatchInDb(...args: Parameters<typeof patchMessageInDb>) {
+    const [db, id, patch, fallback, ifCurrent, entryPatch, commitGuard] = args;
     const hooks = useHooks();
     // Preparation hooks run outside the write transaction (see upsertMessageInDb:
     // awaiting arbitrary plugin code between Dexie operations can idle-commit it).
@@ -390,7 +401,7 @@ export async function patchMessageInDb(
         }
     }
 
-    const next = await db.transaction(
+    const commit = () => db.transaction(
         'rw',
         getWriteTxTableNames(db, 'messages', { include: commitGuard?.tables }),
         async () => {
@@ -458,12 +469,11 @@ export async function patchMessageInDb(
             return fresh;
         },
     );
-    if (!next) return;
-    await hooks.doAction('db.messages.upsert:action:after', {
+    const afterCommit = (next: Message) => hooks.doAction('db.messages.upsert:action:after', {
         entity: toMessageEntity(next),
         tableName: 'messages',
     });
-    return next;
+    return { commit, afterCommit };
 }
 
 /**
@@ -858,9 +868,10 @@ async function transferMessage(kind: 'move' | 'copy', messageId: string, toThrea
     const preparedSource = await db.messages.get(messageId);
     if (!preparedSource || preparedSource.deleted) return;
     const transfer = await prepareTransferredToolResults(db, preparedSource, toThreadId);
+    let refs: FileRefNotification[] = [];
     const changed = await db.transaction(
         'rw',
-        getWriteTxTableNames(db, 'messages', { include: ['threads', 'kv'] }),
+        getWriteTxTableNames(db, 'messages', { include: ['threads', 'kv', 'file_meta'] }),
         async () => {
             const current = await db.messages.get(messageId);
             if (!current || current.deleted) return;
@@ -880,6 +891,7 @@ async function transferMessage(kind: 'move' | 'copy', messageId: string, toThrea
                 clock: kind === 'copy' ? nextClock() : nextClock(current.clock),
             });
 
+            if (kind === 'copy' && current.file_hashes) refs = await changeMessageFileRefs(db, [current], 1);
             const now = nowSec();
             const thread = await db.threads.get(toThreadId);
             if (thread) {
@@ -891,6 +903,7 @@ async function transferMessage(kind: 'move' | 'copy', messageId: string, toThrea
         }
     );
     if (!changed) return;
+    if (refs.length) await notifyFileRefChanges(refs);
     if (kind === 'copy') await hooks.doAction('db.messages.copy:action:after', { from: messageId, toThreadId });
     else await hooks.doAction('db.messages.move:action:after', { messageId, toThreadId });
 }

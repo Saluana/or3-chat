@@ -8,6 +8,7 @@ vi.mock('../../../utils/security/cloud-mutation', () => ({ requireCloudMutation:
 vi.mock('h3', () => ({
     defineEventHandler: (handler: unknown) => handler,
     readBody: (...args: unknown[]) => readBodyMock(...args),
+    getHeader: (event: H3Event, key: string) => event.node?.req?.headers?.[key],
     createError: (opts: { statusCode: number; statusMessage?: string }) => {
         const err = new Error(opts.statusMessage ?? 'Error') as Error & {
             statusCode: number;
@@ -42,6 +43,14 @@ function makeEvent(): H3Event {
 }
 
 describe('POST /api/workspaces/active', () => {
+    it('rejects invalid field types and oversized bodies', async () => {
+        const handler = (await import('../active.post')).default;
+        readBodyMock.mockResolvedValue({ id: 123 });
+        await expect(handler(makeEvent())).rejects.toMatchObject({ statusCode: 400 });
+        readBodyMock.mockResolvedValue({ name: 'a'.repeat(9000) });
+        await expect(handler(makeEvent())).rejects.toMatchObject({ statusCode: 413 });
+    });
+
     beforeEach(() => {
         readBodyMock.mockReset();
         requireWorkspaceSessionMock.mockReset().mockResolvedValue({

@@ -21,8 +21,7 @@
 
 import { useRuntimeConfig } from '#imports';
 import type { NuxtApp } from 'nuxt/app';
-import { kv } from '~/db';
-import { getDb, getWorkspaceGeneration } from '~/db/client';
+import { getDefaultDb, getWorkspaceGeneration } from '~/db/client';
 import { clearPersistedUserApiKey, getUserApiKeyGeneration } from '~/core/auth/useUserApiKey';
 import { clearWorkspaceDbsOnLogout } from '~/utils/workspace-db-logout';
 import type { SessionPayload } from '~/composables/auth/useSessionContext';
@@ -114,6 +113,7 @@ export async function logoutCleanup(
     const pending = nuxtApp && !options ? pendingConfirmedLogouts.get(nuxtApp) : undefined;
     if (pending) return pending;
     options ??= {};
+    const principalId = options.workspaceAccountId;
     const config = (nuxtApp?.$config ?? useRuntimeConfig()).public;
     const defaultLogoutPolicy = config.ssrAuthEnabled && config.clearWorkspaceOnLogout === true ? 'clear' : 'keep';
     if (!options.preservePluginSecrets) clearDevicePluginSecrets();
@@ -125,13 +125,13 @@ export async function logoutCleanup(
 
     const syncEngine = nuxtApp?.$syncEngine;
     const keyGeneration = getUserApiKeyGeneration();
-    const workspaceGeneration = getWorkspaceGeneration();
+    let workspaceGeneration = getWorkspaceGeneration();
     const isCurrent = () =>
         keyGeneration === getUserApiKeyGeneration() &&
         workspaceGeneration === getWorkspaceGeneration();
-    let targetDb: ReturnType<typeof getDb> | undefined;
+    let targetDefaultDb: ReturnType<typeof getDefaultDb> | undefined;
     try {
-        targetDb = getDb();
+        targetDefaultDb = getDefaultDb();
     } catch {
         // Storage can be unavailable; credential invalidation still happened.
     }
@@ -154,7 +154,10 @@ export async function logoutCleanup(
     await clearApiKey;
     if (!isCurrent()) return;
     if (!options.preserveWorkspaceCaches && (!config.ssrAuthEnabled || options.workspaceAccountId)) {
-        await clearWorkspaceDbsOnLogout(isCurrent, defaultLogoutPolicy, options.workspaceAccountId);
+        await clearWorkspaceDbsOnLogout(isCurrent, defaultLogoutPolicy, options.workspaceAccountId, () => {
+            // Only accept the single generation change caused by our own detach.
+            workspaceGeneration++;
+        });
     }
     if (!isCurrent()) return;
 
@@ -197,8 +200,16 @@ export async function logoutCleanup(
 
     // Clear cached workspace list
     try {
-        if (targetDb) {
-            await kv.delete('workspace.manager.cache', targetDb, { isValid: isCurrent });
+        if (targetDefaultDb) {
+            const table = targetDefaultDb.kv;
+            await targetDefaultDb.transaction('rw', table, async () => {
+                const row = await table.where('name').equals('workspace.manager.cache').first();
+                if (!row?.value || !isCurrent()) return;
+                const cache = JSON.parse(row.value) as { accountId?: unknown } | null;
+                if (cache && typeof cache === 'object' && cache.accountId === principalId) {
+                    await table.delete(row.id);
+                }
+            });
         }
     } catch {
         // Best-effort.

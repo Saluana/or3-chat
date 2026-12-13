@@ -17,7 +17,7 @@ import type { PendingOp, SnapshotItem, SnapshotResponse, SyncScope, SyncState } 
 import { compareSyncRevision } from '~~/shared/sync/revision';
 import { SYNCED_TABLES, getHookBridge, getLocalOnlyKvNames } from './hook-bridge';
 import { normalizeSyncPayload, retainedExplorerPost } from './sync-payload-normalizer';
-import { QUARANTINE_SUPPORT_TABLES, collectReplayableOps, pruneResolvedQuarantineBestEffort } from './sync-quarantine';
+import { QUARANTINE_SUPPORT_TABLES, archiveUnattributedOp, collectReplayableOps, pruneResolvedQuarantineBestEffort } from './sync-quarantine';
 
 const STAGE_BATCH_SIZE = 300;
 
@@ -482,11 +482,26 @@ export class SnapshotStager {
             // restored too: replacing the table would otherwise erase the only
             // copy of that content. Corrupt operations are quarantined and
             // rebuilt from the still-present local rows before anything is cleared.
+            const unattributed: PendingOp[] = [];
             const pendingOps = holdHistory ? [] : await collectReplayableOps(
                 tx,
                 (tableName, pk) => tableNames.includes(tableName) && !this.unavailableKeys.has(JSON.stringify([tableName, pk])),
-                deviceId
+                deviceId,
+                this.scope.principalId,
+                unattributed
             );
+            // A partial bootstrap only overwrites individual incoming keys.
+            const legacyByKey = new Map<string, PendingOp[]>();
+            for (const op of unattributed) {
+                if (replacementTables.includes(op.tableName)) {
+                    await archiveUnattributedOp(tx, op);
+                } else {
+                    const key = JSON.stringify([op.tableName, op.pk]);
+                    const ops = legacyByKey.get(key) ?? [];
+                    ops.push(op);
+                    legacyByKey.set(key, ops);
+                }
+            }
             // Streaming assistants intentionally have no sync operation. Their
             // local progress and lease must survive the same atomic replacement
             // as the outbox, including expired leases recoverable after reload.
@@ -567,6 +582,11 @@ export class SnapshotStager {
                         continue;
                     }
                     if (isLocalOnlyKv(item, localOnlyKv)) continue;
+                    if (legacyByKey.size) {
+                        const key = JSON.stringify([item.tableName, item.pk]);
+                        for (const op of legacyByKey.get(key) ?? []) await archiveUnattributedOp(tx, op);
+                        legacyByKey.delete(key);
+                    }
                     if (item.kind === 'row') {
                         if (!item.payload || typeof item.payload !== 'object' || Array.isArray(item.payload)) {
                             throw new Error(`Snapshot row payload is invalid for ${item.tableName}:${item.pk}`);

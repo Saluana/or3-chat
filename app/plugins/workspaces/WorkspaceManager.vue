@@ -231,7 +231,13 @@ const logoutPolicyPrefix = 'workspace.logout.policy.';
 const config = useRuntimeConfig().public;
 const defaultLogoutPolicy = config.ssrAuthEnabled && config.clearWorkspaceOnLogout === true ? 'clear' : 'keep';
 
-const workspaceApi = useWorkspaceApi();
+const workspaceApi = useWorkspaceApi() as ReturnType<typeof useWorkspaceApi> & {
+    forAccount?: (owner: string) => ReturnType<typeof useWorkspaceApi>;
+};
+function accountApi(current: ReturnType<typeof captureAccount>) {
+    if (!current() || !current.owner) throw new Error('Workspace session changed');
+    return workspaceApi.forAccount?.(current.owner) ?? workspaceApi;
+}
 const isPending = ref(true);
 const listError = ref('');
 
@@ -314,9 +320,9 @@ async function fetchWorkspaces(removedId?: string) {
     isPending.value = true;
     listError.value = '';
     try {
-        const list = await workspaceApi.list();
+        const list = await accountApi(current).list();
         if (!current()) return;
-        await saveCache(removedId ? list.filter(item => item.id !== removedId) : list);
+        await saveCache(removedId ? list.filter(item => item.id !== removedId) : list, current.owner);
     } catch {
         if (!current()) return;
         listError.value = workspaces.value.length
@@ -437,7 +443,7 @@ async function activateWorkspace(existing?: WorkspaceSummary) {
         if (!target) {
             const details = { name: createName.value.trim(), description: createDescription.value.trim() || null };
             const policy = createLogoutPolicy.value;
-            const { id } = await workspaceApi.create(details);
+            const { id } = await accountApi(current).create(details);
             if (!current()) return;
             savedChange = 'Workspace created';
             target = { ...details, id, role: 'owner', createdAt: Date.now() };
@@ -446,7 +452,7 @@ async function activateWorkspace(existing?: WorkspaceSummary) {
         }
         const { committed } = await changeActiveWorkspace(target.id, async id => {
             if (!current()) throw new Error('The active account changed.');
-            await workspaceApi.setActive({ id });
+            await accountApi(current).setActive({ id });
             savedChange ||= 'Active workspace changed';
         });
         if (!current()) return;
@@ -485,7 +491,7 @@ async function saveEdit(workspace: WorkspaceSummary) {
     const policy = editLogoutPolicy.value;
     let updated = false;
     try {
-        await workspaceApi.update(details);
+        await accountApi(current).update(details);
         if (!current()) return;
         updated = true;
         await saveCache(workspaces.value.map(item => item.id === workspace.id ? { ...item, ...details } : item));
@@ -523,7 +529,7 @@ async function deleteWorkspace(workspace: WorkspaceSummary) {
             sessionContext.data.value?.session?.workspace?.id === workspace.id;
         if (wasActive && !await canLeaveWorkspace(current)) return;
         if (!current()) return;
-        await workspaceApi.remove({ id: workspace.id });
+        await accountApi(current).remove({ id: workspace.id });
         if (!current()) return;
         deleted = true;
         // Never re-display a confirmed deletion if subsequent session or list reads fail.

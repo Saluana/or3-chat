@@ -357,7 +357,7 @@ import DocumentTableToolbar from './DocumentTableToolbar.vue';
 import { useIcon } from '~/composables/useIcon';
 import { useResponsiveState } from '~/composables/core/useResponsiveState';
 import AutocompleteState from '~/plugins/EditorAutocomplete/state';
-import { acceptCommittedDocument, discardDocumentDraft, flush, loadDocument, refreshDocument, retainDocumentEditor, saveDocumentRecoveryCopy, setDocumentContent, setDocumentEditorConflict, setDocumentTitle, useDocumentState } from '~/composables/documents/useDocumentsStore';
+import { acceptCommittedDocument, discardDocumentDraft, flush, loadDocument, refreshDocument, registerDocumentIntake, retainDocumentEditor, saveDocumentRecoveryCopy, setDocumentContent, setDocumentEditorConflict, setDocumentTitle, useDocumentState } from '~/composables/documents/useDocumentsStore';
 import { getDb, getWorkspaceGeneration, subscribeActiveWorkspaceDb } from '~/db/client';
 import { getLocalWorkspaceSession } from '~/composables/auth/useLocalWorkspaceSession';
 import { liveQuery } from 'dexie';
@@ -388,7 +388,7 @@ import {
 import { useHooks } from '~/core/hooks/useHooks';
 import { loadDocumentEditorExtensions } from '~/utils/documents/document-editor-schema';
 import { DEFAULT_DOCUMENT_TITLE } from '~/db/documents';
-import { createOrRefFile } from '~/db/files';
+import { changeRefCount, createOrRefFile } from '~/db/files';
 import { createDocumentRevision, type CompleteDocumentRevision } from '~/db/document-revisions';
 import { emptyDocument, normalizedContent } from '~/utils/documents/document-content';
 import { parseNativeDocumentContent, validateDocumentContent } from '~/utils/documents/validate-document-content';
@@ -925,11 +925,19 @@ async function insertFiles(files: File[]) {
         try {
             owner.assertCurrent();
             const stored = await createOrRefFile(file, file.name || 'Document image', owner);
-            owner.assertCurrent();
-            current.chain().focus().insertContent({
-                type: 'or3Image',
-                attrs: { hash: stored.hash, alt: file.name.replace(/\.[^.]+$/u, ''), width: 100 },
-            }).run();
+            let transferred = false;
+            try {
+                owner.assertCurrent();
+                const inserted = current.chain().focus().insertContent({
+                    type: 'or3Image',
+                    attrs: { hash: stored.hash, alt: file.name.replace(/\.[^.]+$/u, ''), width: 100 },
+                }).run();
+                if (!inserted) throw new Error('Document image insertion failed.');
+                captureContent(id, db);
+                if (!paneConflict.value) transferred = registerDocumentIntake(id, stored.hash, db);
+            } finally {
+                if (!transferred) await changeRefCount(stored.hash, -1, db);
+            }
         } catch {
             if (isCurrent()) imageIntakeFailed.value = true;
             return;

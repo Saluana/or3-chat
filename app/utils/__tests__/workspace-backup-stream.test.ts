@@ -200,7 +200,7 @@ describe('workspace backup import stream integrity', () => {
             name: 'test-db',
             verno: 1,
             tables: [table],
-            transaction: vi.fn(async (_mode, _tables, operation) => operation()),
+            transaction: vi.fn(async (_mode, _tables, operation) => operation({})),
         };
         return { db, table };
     }

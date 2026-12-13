@@ -4,23 +4,29 @@
  * Purpose:
  * Creates a new workspace for the current user.
  */
+import { z } from 'zod';
+import { readLimitedJsonBody } from '../../utils/security/limited-json-body';
 import { requireCloudMutation } from '../../utils/security/cloud-mutation';
-import { defineEventHandler, readBody, createError } from 'h3';
+import { defineEventHandler, createError } from 'h3';
 import { requireWorkspaceSession, resolveWorkspaceStore } from './_helpers';
 import { provisionWorkspaceDefaults } from '../../workspaces/provisioning';
 
-type CreateWorkspaceBody = {
-    name?: string;
-    description?: string | null;
-};
+const BodySchema = z.object({
+    name: z.string(),
+    description: z.string().nullish(),
+}).strict();
 
 export default defineEventHandler(async (event) => {
     requireCloudMutation(event);
     const session = await requireWorkspaceSession(event);
     const store = resolveWorkspaceStore(event);
 
-    const body = (await readBody(event)) as CreateWorkspaceBody;
-    const name = body.name?.trim() ?? '';
+    const parsed = BodySchema.safeParse(await readLimitedJsonBody(event));
+    if (!parsed.success) {
+        throw createError({ statusCode: 400, statusMessage: 'Invalid workspace request' });
+    }
+    const body = parsed.data;
+    const name = body.name.trim();
     const description = body.description?.trim() ?? null;
 
     if (!name) {

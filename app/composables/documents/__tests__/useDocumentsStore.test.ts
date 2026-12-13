@@ -125,7 +125,8 @@ describe('useDocumentsStore - memory leaks', () => {
         expect(localStorage.getItem(key)).toBe(newer);
         setDocumentTitle(id, 'My current text', db);
         setDocumentTitle(id, 'x'.repeat(1_000_001), db);
-        expect(localStorage.getItem(key)).toBeNull();
+        expect(localStorage.getItem(key)).toBe(newer);
+        localStorage.removeItem(key);
         const { discardDocumentDraft } = await import('../useDocumentsStore');
         discardDocumentDraft(id, undefined, db);
     });
@@ -349,4 +350,149 @@ it('journals failed saves and pane conflicts across close and reload without reb
     conflictOnly.discardDocumentDraft(id, 'old-tab', db);
     vi.resetModules();
     expect((await import('../useDocumentsStore')).useDocumentState(id, db).editorConflicts).toBeUndefined();
+});
+
+it('keeps simultaneous writers separate and recovers only the unacknowledged draft', async () => {
+    const id = 'multi-writer';
+    const db = { name: 'shared-journal' } as import('~/db/client').Or3DB;
+    const base = { id, title: 'Base', content: null, created_at: 1, updated_at: 1, deleted: false };
+    const a = await import('../useDocumentsStore');
+    vi.mocked((await import('~/db/documents')).getDocumentInDb).mockResolvedValue(base);
+    await a.loadDocument(id, db);
+    vi.resetModules();
+    const b = await import('../useDocumentsStore');
+    const storage = await import('~/db/documents');
+    vi.mocked(storage.getDocumentInDb).mockResolvedValue(base);
+    await b.loadDocument(id, db);
+    a.setDocumentTitle(id, 'Tab A', db);
+    b.setDocumentTitle(id, 'Tab B', db);
+    vi.resetModules();
+    const both = (await import('../useDocumentsStore')).useDocumentState(id, db);
+    expect([both.pendingTitle, ...Array.from(both.editorConflicts!.values(), d => d.title)].sort()).toEqual(['Tab A', 'Tab B']);
+    vi.mocked(storage.updateDocumentInDb).mockResolvedValue({ ...base, title: 'Tab B' });
+    await b.flush(id, db);
+    vi.resetModules();
+    const remaining = (await import('../useDocumentsStore')).useDocumentState(id, db);
+    expect(remaining.pendingTitle).toBe('Tab A');
+    expect(remaining.editorConflicts).toBeUndefined();
+    a.discardDocumentDraft(id, undefined, db);
+});
+
+it('cleans an acknowledged legacy recovery journal', async () => {
+    const db = { name: 'legacy-journal' } as import('~/db/client').Or3DB;
+    const id = 'legacy';
+    const { documentRecoveryScope } = await import('~/utils/documents/document-recovery');
+    const key = `or3:document:v1:${documentRecoveryScope(db.name)}:${id}`;
+    const baseline = { id, title: 'Base', content: null, created_at: 1, updated_at: 1, deleted: false };
+    localStorage.setItem(key, JSON.stringify({ baseline, writer: 'legacy', title: 'Restore', conflicts: [] }));
+    const store = await import('../useDocumentsStore');
+    expect(store.useDocumentState(id, db).pendingTitle).toBe('Restore');
+    vi.mocked((await import('~/db/documents')).updateDocumentInDb).mockResolvedValue({ ...baseline, title: 'Restore' });
+    await store.flush(id, db);
+    expect(localStorage.getItem(key)).toBeNull();
+});
+
+it('does not acknowledge a peer edit that replaced the recovered snapshot during save', async () => {
+    const db = { name: 'peer-edits' } as import('~/db/client').Or3DB;
+    const id = 'shared';
+    const { documentDraftKey, documentRecoveryScope } = await import('~/utils/documents/document-recovery');
+    const key = documentDraftKey(documentRecoveryScope(db.name), id, 'peer');
+    const baseline = { id, title: 'Base', content: null, created_at: 1, updated_at: 1, deleted: false };
+    const draft = { baseline, writer: 'peer', title: 'Restore', conflicts: [] };
+    localStorage.setItem(key, JSON.stringify(draft));
+    const store = await import('../useDocumentsStore');
+    expect(store.useDocumentState(id, db).pendingTitle).toBe('Restore');
+    const newer = JSON.stringify({ ...draft, title: 'Keep' });
+    vi.mocked((await import('~/db/documents')).updateDocumentInDb).mockImplementationOnce(async () => {
+        localStorage.setItem(key, newer);
+        return { ...baseline, title: 'Restore' };
+    });
+    await store.flush(id, db);
+    expect(localStorage.getItem(key)).toBe(newer);
+    localStorage.removeItem(key);
+});
+
+it('keeps a recovered title through a content edit and acknowledges it only after save', async () => {
+    const db = { name: 'edited-recovery' } as import('~/db/client').Or3DB;
+    const id = 'edited';
+    const { documentDraftKey, documentRecoveryScope } = await import('~/utils/documents/document-recovery');
+    const key = documentDraftKey(documentRecoveryScope(db.name), id, 'peer');
+    const baseline = { id, title: 'Base', content: null, created_at: 1, updated_at: 1, deleted: false };
+    const raw = JSON.stringify({ baseline, writer: 'peer', title: 'Restore', conflicts: [] });
+    localStorage.setItem(key, raw);
+    const store = await import('../useDocumentsStore');
+    expect(store.useDocumentState(id, db).pendingTitle).toBe('Restore');
+    const content = { type: 'doc' as const, content: [{ type: 'paragraph' }] };
+    store.setDocumentContent(id, content, db);
+    expect(localStorage.getItem(key)).toBe(raw);
+    vi.mocked((await import('~/db/documents')).updateDocumentInDb).mockResolvedValue({ ...baseline, title: 'Restore', content });
+    await store.flush(id, db);
+    expect(localStorage.getItem(key)).toBeNull();
+    vi.resetModules();
+    const reopened = (await import('../useDocumentsStore')).useDocumentState(id, db);
+    expect(reopened.pendingTitle).toBeUndefined();
+    expect(reopened.editorConflicts).toBeUndefined();
+});
+
+it.each(['save', 'discard'])('restores writer intake exactly once on %s after reload', async action => {
+    const db = { name: 'intake-' + action } as import('~/db/client').Or3DB;
+    const id = 'images';
+    const hash = 'sha256:' + 'a'.repeat(64);
+    const base = { id, title: 'Base', content: null, created_at: 1, updated_at: 1, deleted: false };
+    const content = { type: 'doc' as const, content: [{ type: 'or3Image', attrs: { hash } }] };
+    const writer = await import('../useDocumentsStore');
+    vi.mocked((await import('~/db/documents')).getDocumentInDb).mockResolvedValue(base);
+    await writer.loadDocument(id, db);
+    writer.setDocumentContent(id, content, db);
+    writer.registerDocumentIntake(id, hash, db);
+    writer.registerDocumentIntake(id, hash, db);
+    vi.resetModules();
+    const store = await import('../useDocumentsStore');
+    const storage = await import('~/db/documents');
+    const release = vi.spyOn(await import('~/db/files'), 'changeRefCount').mockResolvedValue(undefined);
+    try {
+        expect(store.useDocumentState(id, db).pendingContent).toEqual(content);
+        if (action === 'save') {
+            const update = vi.mocked(storage.updateDocumentInDb).mockResolvedValue({ ...base, content });
+            await store.flush(id, db);
+            await store.flush(id, db);
+            expect(update.mock.calls.at(-1)?.[4]).toEqual(new Map([[hash, 2]]));
+            expect(release).not.toHaveBeenCalled();
+        } else {
+            store.discardDocumentDraft(id, undefined, db);
+            store.discardDocumentDraft(id, undefined, db);
+            expect(release).toHaveBeenCalledExactlyOnceWith(hash, -2, db);
+        }
+        vi.resetModules();
+        expect((await import('../useDocumentsStore')).useDocumentState(id, db).pendingContent).toBeUndefined();
+    } finally { release.mockRestore(); }
+});
+
+it('releases only the discarded writer’s intake when two image drafts are recovered', async () => {
+    const db = { name: 'peer-intake' } as import('~/db/client').Or3DB;
+    const id = 'concurrent-images';
+    const { documentDraftKey, documentRecoveryScope } = await import('~/utils/documents/document-recovery');
+    const baseline = { id, title: 'Base', content: null, created_at: 1, updated_at: 1, deleted: false };
+    const keys = ['a', 'b'].map(writer => {
+        const key = documentDraftKey(documentRecoveryScope(db.name), id, writer);
+        const hash = 'sha256:' + writer.repeat(64);
+        const content = { type: 'doc', content: [{ type: 'or3Image', attrs: { hash } }] };
+        localStorage.setItem(key, JSON.stringify({ baseline, writer, content, conflicts: [], provisionalRefs: { [hash]: 1 } }));
+        return key;
+    });
+    const store = await import('../useDocumentsStore');
+    const release = vi.spyOn(await import('~/db/files'), 'changeRefCount').mockResolvedValue(undefined);
+    try {
+        const state = store.useDocumentState(id, db);
+        expect(state.editorConflicts?.size).toBe(1);
+        store.discardDocumentDraft(id, keys[1], db);
+        expect(release).toHaveBeenCalledExactlyOnceWith('sha256:' + 'b'.repeat(64), -1, db);
+        expect(localStorage.getItem(keys[1]!)).toBeNull();
+        expect(localStorage.getItem(keys[0]!)).not.toBeNull();
+        store.discardDocumentDraft(id, undefined, db);
+        expect(release).toHaveBeenLastCalledWith('sha256:' + 'a'.repeat(64), -1, db);
+    } finally {
+        for (const key of keys) localStorage.removeItem(key);
+        release.mockRestore();
+    }
 });

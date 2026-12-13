@@ -1,3 +1,4 @@
+import { parseDocumentFileHashes } from '~/utils/documents/document-content';
 import { policyNumber } from '../../shared/config/operator-policy';
 import { PostSchema, type Post } from './schema';
 import { createOrRefFile, changeRefCount, changeFileRefRows, notifyFileRefChanges, type FileRefNotification, getFileBlob } from './files';
@@ -267,7 +268,7 @@ export async function removeWorkspaceFile(scope: WorkspaceOperationScope, id: st
     if (workspaceItemMetadata(base.meta)?.trashed_at == null) throw new Error('Move this entry to Trash before removing it.');
     if (await workspaceRevision(base) !== revision) throw changed();
     scope.assertCurrent('write');
-    const hashes = parseFileHashes(base.file_hashes);
+    const hashes = base.postType === 'doc' ? parseDocumentFileHashes(base.file_hashes) : parseFileHashes(base.file_hashes);
     if (base.postType === FILE_CATALOG_POST_TYPE && hashes.length !== 1) throw new Error('Invalid file catalog reference.');
     const removed = PostSchema.parse({ ...base, deleted: true, updated_at: nowSec(), clock: nextClock(base.clock) });
     const event = await prepareFileChange(scope, 'remove', base, removed);

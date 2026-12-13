@@ -48,6 +48,32 @@ describe('PaletteSourceIndex', () => {
         vi.resetModules();
     });
 
+    it.each(['abort', 'failure'])('rebuilds all chunks after %s between real Orama batches', async mode => {
+        vi.doUnmock('~/core/search/orama');
+        const orama = await import('~/core/search/orama');
+        const insert = orama.insertDocumentsBatched;
+        const controller = new AbortController();
+        const batches = vi.spyOn(orama, 'insertDocumentsBatched').mockImplementationOnce(
+            (db, docs, options) => insert(db, docs, { ...options, onBatchComplete: () => {
+                if (mode === 'failure') throw new Error('Interrupted batch');
+                controller.abort();
+            } })
+        );
+        const { PaletteSourceIndex } = await import('../source-index');
+        const index = new PaletteSourceIndex('chat');
+        const resource = { ...resources[0]!, content: 'prefixword '.repeat(30000) + 'finalneedle' };
+        try {
+            await expect(index.upsertResource(resource, { signal: controller.signal })).rejects.toMatchObject({ name: mode === 'abort' ? 'AbortError' : 'Error' });
+            expect(batches.mock.calls[0]![1].length).toBeGreaterThan(50);
+            expect(index.resourceCount).toBe(0);
+            await index.reconcileAll([resource]);
+            expect(batches).toHaveBeenCalledTimes(2);
+            const result = await index.search({ term: 'finalneedle' });
+            expect(result.usingFallback).toBe(false);
+            expect(result.results[0]?.key).toBe(resource.key);
+        } finally { batches.mockRestore(); index.dispose(); }
+    });
+
     it('uses real Orama to return distinct resources without paging through a large conversation', async () => {
         vi.doUnmock('~/core/search/orama');
         const orama = await import('~/core/search/orama');

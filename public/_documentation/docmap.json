@@ -179,7 +179,7 @@
                     "category": "Records",
                     "categoryOrder": 1,
                     "order": 1,
-                    "summary": "Message CRUD, atomic retry admission, canonical ordering and revision-checked transfers that retain tool-result bytes."
+                    "summary": "Message CRUD, atomic retry admission, canonical ordering and revision-checked transfers that retain attachments and tool-result bytes."
                 },
                 {
                     "name": "branching.md",
@@ -314,7 +314,7 @@
                     "category": "Start here",
                     "categoryOrder": 0,
                     "order": 3,
-                    "summary": "Find Backup & Restore, export Cloud archives as a workspace owner, export local recovery copies, and restore with file hash checks and workspace history fencing."
+                    "summary": "Find Backup & Restore, export Cloud archives as a workspace owner, export sanitized local recovery copies, and restore with file hash checks and workspace history fencing."
                 }
             ]
         },
@@ -443,7 +443,7 @@
                     "category": "Source integration",
                     "categoryOrder": 1,
                     "order": 5,
-                    "summary": "Maintain local JSONL export limits and workspace-scoped transactional restore, and Cloud binary archives with bounded buffers, original-file hashes, and fresh-workspace recovery."
+                    "summary": "Maintain local JSONL privacy filters and export limits and workspace-scoped transactional restore, and Cloud binary archives with bounded buffers, original-file hashes, and fresh-workspace recovery."
                 }
             ]
         },
@@ -629,7 +629,7 @@
                     "category": "Using Cloud",
                     "categoryOrder": 1,
                     "order": 4,
-                    "summary": "Understand server-side jobs, admission recovery, heartbeat timeouts, optional tool round limits, browser and server requirements for delegated chats, retained tool results, incremental text and reasoning polling, in-memory stream retention, workspace capacity, Stop settlement, and continuing a saved answer after worker interruption."
+                    "summary": "Understand server-side jobs, admission recovery, deferred history retries, heartbeat timeouts, optional tool round limits, browser and server requirements for delegated chats, retained tool results, incremental text and reasoning polling, in-memory stream retention, workspace capacity, Stop settlement, and continuing a saved answer after worker interruption."
                 },
                 {
                     "name": "notifications.md",

@@ -130,13 +130,13 @@ async function coveredByLiveOp(
     tx: Transaction,
     tableName: string,
     pk: string,
-    excludeId: string,
+    excluded: Pick<PendingOp, 'id' | 'accountId'>,
     atLeast: SyncRevision
 ): Promise<boolean> {
     const siblings = await tx.table('pending_ops')
         .where('[tableName+pk]').equals([tableName, pk]).toArray() as PendingOp[];
     return siblings.some((sibling) => {
-        if (sibling.id === excludeId || !LIVE_STATUSES.has(sibling.status)) return false;
+        if (sibling.id === excluded.id || sibling.accountId !== excluded.accountId || !LIVE_STATUSES.has(sibling.status)) return false;
         const stamp = validStamp(sibling.stamp);
         return !!stamp && diagnoseOp(sibling).length === 0 && compareSyncRevision(stamp, atLeast) >= 0;
     });
@@ -183,7 +183,7 @@ async function reconstruct(
             kind: 'repaired',
             note: 'rebuilt from tombstone with a new op_id',
             op: {
-                id: createRuntimeUuid(), tableName, operation: 'delete', pk, payload,
+                id: createRuntimeUuid(), accountId: op.accountId, tableName, operation: 'delete', pk, payload,
                 stamp: { deviceId, ...fresh },
                 createdAt: Date.now(), attempts: 0, status: 'pending',
             },
@@ -194,7 +194,7 @@ async function reconstruct(
 
     if (!isRecord(local)) {
         if (tombRevision && compareSyncRevision(tombRevision, stamp) >= 0
-            && (await coveredByLiveOp(tx, tableName, pk, op.id, tombRevision) || typeof tomb?.syncedAt === 'number')) {
+            && (await coveredByLiveOp(tx, tableName, pk, op, tombRevision) || typeof tomb?.syncedAt === 'number')) {
             return { kind: 'superseded', note: 'a newer delete already covers this record' };
         }
         return { kind: 'ambiguous', note: 'no local row to rebuild from' };
@@ -206,7 +206,7 @@ async function reconstruct(
 
     const order = compareSyncRevision(stamp, revision);
     if (order < 0) {
-        return await coveredByLiveOp(tx, tableName, pk, op.id, revision)
+        return await coveredByLiveOp(tx, tableName, pk, op, revision)
             ? { kind: 'superseded', note: 'a newer queued operation already covers this record' }
             : { kind: 'ambiguous', note: 'local row is newer than the operation and nothing queued covers it' };
     }
@@ -233,7 +233,7 @@ async function reconstruct(
         kind: 'repaired',
         note: 'rebuilt from local row with a new op_id',
         op: {
-            id: createRuntimeUuid(), tableName, operation: 'put', pk, payload,
+            id: createRuntimeUuid(), accountId: op.accountId, tableName, operation: 'put', pk, payload,
             stamp: { deviceId, ...fresh },
             createdAt: Date.now(), attempts: 0, status: 'pending',
         },
@@ -272,7 +272,7 @@ export async function quarantineOpInTx(
 
     const now = Date.now();
     const row: SyncQuarantineRow = {
-        id, tableName, pk, source, op, diagnostics,
+        id, accountId: rawOp?.accountId, tableName, pk, source, op, diagnostics,
         localRow: local, localTombstone: tombstone,
         status: outcome.kind === 'ambiguous' ? 'quarantined' : 'repaired',
         quarantinedAt: existing?.quarantinedAt ?? now,
@@ -295,6 +295,33 @@ async function readOps(tx: Transaction, statuses: readonly string[]): Promise<Pe
     return ops.sort((a: Partial<PendingOp>, b: Partial<PendingOp>) => (a.createdAt ?? 0) - (b.createdAt ?? 0) || String(a.id).localeCompare(String(b.id)));
 }
 
+/** Preserve pre-account intent without reconstructing it under the current identity. */
+export async function archiveUnattributedOp(tx: Transaction, op: PendingOp) {
+    if (op.accountId) return;
+    const { tableName, pk } = op;
+    const entries = tx.table('sync_quarantine');
+    const localRow: unknown = pk ? await tx.table(tableName).get(pk) : undefined;
+    const localTombstone: unknown = await tx.table('tombstones').get(`${tableName}:${pk}`);
+    const notificationOwner = tableName === 'notifications'
+        ? (
+            (isRecord(localRow) && typeof localRow.user_id === 'string' && localRow.user_id) ||
+            (isRecord(op.payload) && typeof op.payload.user_id === 'string' && op.payload.user_id) ||
+            (isRecord(localTombstone) && typeof localTombstone.user_id === 'string' && localTombstone.user_id) ||
+            'unknown'
+        )
+        : undefined;
+    const entry: SyncQuarantineRow = {
+        id: await entries.get(op.id) ? createRuntimeUuid() : op.id,
+        variant: 'stored_record', tableName, pk, accountId: notificationOwner, op,
+        source: 'snapshot_apply', status: 'quarantined', quarantinedAt: Date.now(),
+        diagnostics: ['Unattributed pre-upgrade local edit preserved before snapshot replacement.'],
+        localRow,
+        localTombstone,
+    };
+    await entries.add(entry);
+    await tx.table('pending_ops').delete(op.id);
+}
+
 /**
  * Operations whose local content must be restored once remote state has been
  * installed: everything unsynced, including permanently failed work, since the
@@ -305,11 +332,17 @@ async function readOps(tx: Transaction, statuses: readonly string[]): Promise<Pe
 export async function collectReplayableOps(
     tx: Transaction,
     includesTable: (tableName: string, pk: string) => boolean,
-    deviceId: string
+    deviceId: string,
+    principalId?: string,
+    unattributed?: PendingOp[]
 ): Promise<PendingOp[]> {
     const replayable: PendingOp[] = [];
     for (const op of await readOps(tx, REPLAY_STATUSES)) {
-        if (!includesTable(op.tableName, op.pk)) continue;
+        if (principalId && !op.accountId && unattributed && includesTable(op.tableName, op.pk)) {
+            unattributed.push(op);
+            continue;
+        }
+        if (op.accountId !== principalId || !includesTable(op.tableName, op.pk)) continue;
         // Wire size is not a local-storage validity rule. A valid oversized
         // edit must survive table replacement with its full durable intent.
         const diagnostics = diagnoseOp(op, false);
@@ -327,7 +360,8 @@ export async function collectReplayableOps(
 export async function quarantineCorruptOps(
     db: Or3DB,
     source: 'snapshot_apply' | 'manual' = 'manual',
-    selected?: PendingOp[]
+    selected?: PendingOp[],
+    principalId?: string
 ): Promise<QuarantineSummary> {
     const bridge = getHookBridge(db);
     const scopeTables = [...QUARANTINE_SUPPORT_TABLES, ...SYNCED_TABLES, 'sync_state'].map((name) => db.table(name));
@@ -340,7 +374,7 @@ export async function quarantineCorruptOps(
             bridge.markSyncTransaction(tx);
             // Re-read: the row may have been resolved or completed since the scan.
             const current = await tx.table('pending_ops').get(candidate.id) as PendingOp | undefined;
-            if (!current || !SCAN_STATUSES.includes(current.status as (typeof SCAN_STATUSES)[number])) return;
+            if (!current || current.accountId !== principalId || !SCAN_STATUSES.includes(current.status as (typeof SCAN_STATUSES)[number])) return;
             const diagnostics = diagnoseOp(current);
             if (!diagnostics.length) return;
             const repaired = await quarantineOpInTx(tx, current, diagnostics, source, bridge.getDeviceId());
@@ -374,8 +408,39 @@ export async function pruneResolvedQuarantineBestEffort(db: Or3DB): Promise<void
     }
 }
 
+/** Unattributed history must still protect its bytes, including before login. */
+export async function hasHeldHistoryResetForHashes(
+    db: Or3DB, hashes: readonly string[], _principalId?: string
+): Promise<boolean> {
+    const targets = new Set(hashes);
+    if (!targets.size) return false;
+    const references = (value: unknown): boolean => {
+        if (!isRecord(value)) return false;
+        if (typeof value.hash === 'string' && targets.has(value.hash)) return true;
+        let refs: unknown = value.file_hashes;
+        if (typeof refs === 'string' && refs) {
+            try { refs = JSON.parse(refs); } catch { return true; }
+        }
+        return Array.isArray(refs) && refs.some(hash => targets.has(hash));
+    };
+    return !!await db.sync_quarantine.filter(entry => {
+        if (entry.variant !== 'history_reset' || entry.status !== 'quarantined') return false;
+        return (entry.tableName === 'file_meta' && targets.has(entry.pk)) ||
+            references(entry.localRow) || references(entry.op) ||
+            (isRecord(entry.op) && references(entry.op.payload)) ||
+            !!entry.pendingIntent?.some(intent => references(intent.payload));
+    }).first();
+}
+
+function visibleQuarantineEntry(entry: SyncQuarantineRow, principalId?: string): boolean {
+    if (entry.tableName === 'notifications') {
+        return !!principalId && entry.accountId === principalId;
+    }
+    return !entry.accountId || entry.accountId === principalId;
+}
+
 export function listQuarantined(db: Or3DB, principalId?: string): Promise<SyncQuarantineRow[]> {
-    return db.sync_quarantine.orderBy('quarantinedAt').filter(entry => !['history_reset', 'stored_record'].includes(entry.variant ?? '') || !entry.accountId || entry.accountId === principalId).toArray();
+    return db.sync_quarantine.orderBy('quarantinedAt').filter(entry => visibleQuarantineEntry(entry, principalId)).toArray();
 }
 
 /** Self-contained JSON for support or manual recovery. */
@@ -387,7 +452,7 @@ export async function exportQuarantined(db: Or3DB, principalId?: string): Promis
 export async function discardQuarantined(db: Or3DB, id: string, principalId?: string): Promise<boolean> {
     const discarded = await db.transaction('rw', db.sync_quarantine, async () => {
         const entry = await db.sync_quarantine.get(id);
-        if (entry?.status !== 'quarantined' || ['history_reset', 'stored_record'].includes(entry.variant ?? '') && entry.accountId && entry.accountId !== principalId) return false;
+        if (entry?.status !== 'quarantined' || !visibleQuarantineEntry(entry, principalId)) return false;
         await db.sync_quarantine.put({
             ...entry, status: 'discarded', resolvedAt: Date.now(), resolution: 'discarded by user',
         });
@@ -403,8 +468,10 @@ export async function holdHistoryInTx(tx: Transaction, scope: import('~~/shared/
     const archive = async (kind: string, tableName: string, key: string, record: Record<string, unknown>) => {
         const id = JSON.stringify(['history_reset', sourceIncarnation, kind, tableName, key]);
         if (await tx.table('sync_quarantine').get(id)) return;
-        await tx.table('sync_quarantine').put({ id, variant: 'history_reset', sourceIncarnation, scope,
-            accountId: tableName === 'notifications' ? String(record.user_id ?? (record.payload as { user_id?: string } | undefined)?.user_id ?? 'unknown') : scope.principalId,
+        const accountId = tableName === 'notifications'
+            ? String(record.user_id ?? (record.payload as { user_id?: string } | undefined)?.user_id ?? 'unknown')
+            : kind === 'op' && typeof record.accountId === 'string' ? record.accountId : scope.principalId;
+        await tx.table('sync_quarantine').put({ id, variant: 'history_reset', sourceIncarnation, scope, accountId,
             tableName, pk: typeof record.pk === 'string' ? record.pk : key,
             source: 'snapshot_apply', status: 'quarantined', op: record,
             ...(kind === 'row' ? { localRow: record } : kind === 'tombstone' ? { localTombstone: record } : {}),

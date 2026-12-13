@@ -1,3 +1,4 @@
+import { getCachedSessionContext } from '~/composables/auth/useSessionContext';
 import { CLOUD_MUTATION_INTENT } from '~~/shared/sync/types';
 /**
  * @module app/core/workspace/gateway-workspace-api.ts
@@ -40,10 +41,24 @@ import type {
 export class GatewayWorkspaceApi implements WorkspaceApi {
     id = 'gateway';
 
+    constructor(private readonly owner?: string) {}
+
+    forAccount(owner: string) {
+        return new GatewayWorkspaceApi(owner);
+    }
+
+    private account() {
+        const owner = this.owner ?? getCachedSessionContext()?.user?.id;
+        if (!owner) throw new Error('Workspace session changed');
+        return owner;
+    }
+
     async list(): Promise<WorkspaceSummary[]> {
-        const response = await $fetch<{ workspaces: WorkspaceSummary[] }, '/api/workspaces'>(
-            '/api/workspaces'
+        const owner = this.account();
+        const response = await $fetch<{ accountId: string; workspaces: WorkspaceSummary[] }, '/api/workspaces'>(
+            '/api/workspaces', { headers: { 'x-or3-account-id': owner }, cache: 'no-store' }
         );
+        if (response.accountId !== owner) throw new Error('Workspace session changed');
         return response.workspaces;
     }
 
@@ -52,7 +67,7 @@ export class GatewayWorkspaceApi implements WorkspaceApi {
     ): Promise<CreateWorkspaceResponse> {
         return await $fetch<CreateWorkspaceResponse, '/api/workspaces'>('/api/workspaces', {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json', 'x-or3-cloud-intent': CLOUD_MUTATION_INTENT },
+            headers: { 'x-or3-account-id': this.account(), 'Content-Type': 'application/json', 'x-or3-cloud-intent': CLOUD_MUTATION_INTENT },
             body: input,
         });
     }
@@ -60,7 +75,7 @@ export class GatewayWorkspaceApi implements WorkspaceApi {
     async update(input: UpdateWorkspaceRequest): Promise<void> {
         await $fetch<void, `/api/workspaces/${string}`>(`/api/workspaces/${input.id}`, {
             method: 'PATCH',
-            headers: { 'Content-Type': 'application/json', 'x-or3-cloud-intent': CLOUD_MUTATION_INTENT },
+            headers: { 'x-or3-account-id': this.account(), 'Content-Type': 'application/json', 'x-or3-cloud-intent': CLOUD_MUTATION_INTENT },
             body: {
                 name: input.name,
                 description: input.description,
@@ -71,14 +86,14 @@ export class GatewayWorkspaceApi implements WorkspaceApi {
     async remove(input: RemoveWorkspaceRequest): Promise<void> {
         await $fetch<void, `/api/workspaces/${string}`>(`/api/workspaces/${input.id}`, {
             method: 'DELETE',
-            headers: { 'Content-Type': 'application/json', 'x-or3-cloud-intent': CLOUD_MUTATION_INTENT },
+            headers: { 'x-or3-account-id': this.account(), 'Content-Type': 'application/json', 'x-or3-cloud-intent': CLOUD_MUTATION_INTENT },
         });
     }
 
     async setActive(input: SetActiveWorkspaceRequest): Promise<void> {
         await $fetch<void, '/api/workspaces/active'>('/api/workspaces/active', {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json', 'x-or3-cloud-intent': CLOUD_MUTATION_INTENT },
+            headers: { 'x-or3-account-id': this.account(), 'Content-Type': 'application/json', 'x-or3-cloud-intent': CLOUD_MUTATION_INTENT },
             body: { id: input.id },
         });
     }
@@ -90,6 +105,6 @@ export class GatewayWorkspaceApi implements WorkspaceApi {
  *
  * @returns A new GatewayWorkspaceApi instance
  */
-export function createGatewayWorkspaceApi(): WorkspaceApi {
-    return new GatewayWorkspaceApi();
+export function createGatewayWorkspaceApi(owner?: string): WorkspaceApi {
+    return new GatewayWorkspaceApi(owner);
 }

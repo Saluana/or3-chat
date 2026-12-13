@@ -117,3 +117,56 @@ it('refuses malformed persisted JSON without replacing the raw content', async (
     await expect(getDocumentInDb(db, created.id)).rejects.toThrow();
     expect((await db.posts.get(created.id))?.content).toBe('{truncated');
 });
+
+it('suspends pruning when gzip support is missing even with readable identity history', async () => {
+    const old = await prepareDocumentRevision({ documentId: 'gzip', title: 'Old', content: content('long '.repeat(500)), source: 'manual' });
+    expect(old.manifest.encoding).toBe('gzip-base64url');
+    old.manifest.createdAt = 1;
+    old.rows.at(-1)!.content = JSON.stringify(old.manifest);
+    vi.stubGlobal('CompressionStream', undefined);
+    const current = await prepareDocumentRevision({ documentId: 'gzip', title: 'New', content: content('short'), source: 'manual' });
+    await db.posts.bulkPut([...old.rows, ...current.rows]);
+    vi.stubGlobal('DecompressionStream', undefined);
+    expect(await pruneDocumentRevisions('gzip', db)).toEqual({ removed: 0, overBudget: true });
+    expect(await db.posts.get(old.manifest.revisionId)).toBeDefined();
+    expect(await db.posts.get(old.manifest.chunkIds[0]!)).toBeDefined();
+});
+
+it('suspends destructive pruning after a transient chunk read failure', async () => {
+    const seed = await prepareDocumentRevision({ documentId: 'io', title: 'Old', content: content('original'), source: 'manual' });
+    await db.posts.bulkPut(seed.rows);
+    vi.spyOn(db.posts, 'bulkGet').mockRejectedValueOnce(new Error('temporary read failure'));
+    expect(await pruneDocumentRevisions('io', db)).toEqual({ removed: 0, overBudget: true });
+    expect(await db.posts.get(seed.manifest.revisionId)).toBeDefined();
+});
+
+it('orders same-second checkpoints by locked sequence regardless of random id', async () => {
+    const { createDocumentRevision, selectRevisionIdsForRetention } = await import('../document-revisions');
+    vi.spyOn(Date, 'now').mockReturnValue(2_000_000_000_000);
+    const input = { documentId: 'sequence', content: content('test'), source: 'manual' as const };
+    const old = (await createDocumentRevision({ ...input, title: 'First' }, db))!;
+    const row = (await db.posts.get(old.revisionId))!;
+    old.sequence = old.sequence! + 100;
+    await db.posts.put({ ...row, content: JSON.stringify(old) });
+    const latest = (await createDocumentRevision({ ...input, title: 'Second' }, db))!;
+    expect(latest.createdAt).toBe(old.createdAt);
+    expect(latest.sequence).toBe(old.sequence + 1);
+    expect((await listCompleteDocumentRevisions('sequence', db)).map(r => r.snapshot.title)).toEqual(['Second', 'First']);
+    expect([...selectRevisionIdsForRetention([{ ...old, revisionId: 'z' }, { ...latest, revisionId: 'a' }], latest.createdAt, 1)]).toEqual(['a']);
+});
+
+it('defers cleanup for an unknown codec but reclaims confirmed checksum failures', async () => {
+    const input = { documentId: 'unknown', content: content('same'), source: 'manual' as const };
+    const good = await prepareDocumentRevision({ ...input, title: 'Good' });
+    const damaged = await prepareDocumentRevision({ ...input, title: 'Bad' });
+    const future = await prepareDocumentRevision({ ...input, title: 'Future' });
+    damaged.rows.at(-1)!.content = JSON.stringify({ ...damaged.manifest, createdAt: 1, titleContentHash: '0'.repeat(64) });
+    future.rows.at(-1)!.content = JSON.stringify({ ...future.manifest, createdAt: 1, encoding: 'future' });
+    await db.posts.bulkPut([...good.rows, ...damaged.rows, ...future.rows]);
+    expect((await pruneDocumentRevisions('unknown', db)).removed).toBe(0);
+    expect(await db.posts.get(future.manifest.revisionId)).toBeDefined();
+    await db.posts.delete(future.manifest.revisionId);
+    expect((await pruneDocumentRevisions('unknown', db)).removed).toBe(1);
+    expect(await db.posts.get(damaged.manifest.revisionId)).toBeUndefined();
+    expect(await db.posts.get(good.manifest.revisionId)).toBeDefined();
+});

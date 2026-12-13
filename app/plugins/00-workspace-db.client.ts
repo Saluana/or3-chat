@@ -1,3 +1,4 @@
+import { cleanupSyncCircuitBreakers } from '~~/shared/sync/circuit-breaker';
 import { watch } from 'vue';
 import { liveQuery } from 'dexie';
 import { getDb, setActiveWorkspaceDb, subscribeActiveWorkspaceDb } from '~/db/client';
@@ -48,13 +49,13 @@ export default defineNuxtPlugin(async () => {
     };
     enterOfflineWorkspace();
     // A failed session check is not evidence that local data needs cleanup.
-    const [validated, { cleanupCursorManager }, { cleanupHookBridge }, { cleanupSubscriptionManager },
+    const [validated, { cleanupCursorManager }, { cleanupHookBridge }, { cleanupSubscriptionManagersByWorkspace },
         { logoutCleanup, clearDevicePluginSecrets, cleanupConfirmedLogout },
         { useWorkspaceManager }] = await Promise.all([
         refresh({ dedupe: 'defer' }).catch(() => { enterOfflineWorkspace(); return undefined; }),
         import('~/core/sync/cursor-manager'),
         import('~/core/sync/hook-bridge'),
-        import('~/core/sync/subscription-manager'),
+        import('~/core/sync/subscription-registry'),
         import('~/utils/logout-cleanup'),
         import('~/composables/workspace/useWorkspaceManager'),
     ]);
@@ -127,7 +128,8 @@ export default defineNuxtPlugin(async () => {
             const dbName = `or3-db-${oldWorkspaceId}`;
             cleanupCursorManager(dbName);
             cleanupHookBridge(dbName);
-            cleanupSubscriptionManager(`${oldWorkspaceId}:default`);
+            cleanupSubscriptionManagersByWorkspace(oldWorkspaceId);
+            cleanupSyncCircuitBreakers(oldWorkspaceId);
         }
         void import('~/utils/chat/useAi-internal/backgroundJobs').then(({ abortBackgroundClientToolDispatchesForWorkspace }) => {
             abortBackgroundClientToolDispatchesForWorkspace(oldWorkspaceId);

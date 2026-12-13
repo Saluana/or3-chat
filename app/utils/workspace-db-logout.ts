@@ -15,7 +15,7 @@
 
 import Dexie from 'dexie';
 import { OFFLINE_WORKSPACE_OWNER_PREFIX } from '~/composables/auth/offline-workspace';
-import { getDefaultDb } from '~/db/client';
+import { evictWorkspaceDb, getActiveWorkspaceId, getDefaultDb } from '~/db/client';
 import { getKvByName } from '~/db/kv';
 
 const WORKSPACE_DB_PREFIX = 'or3-db-';
@@ -108,6 +108,7 @@ export async function clearWorkspaceDbsOnLogout(
     isCurrent: () => boolean = () => true,
     defaultPolicy: WorkspaceLogoutPolicy = 'keep',
     accountId?: string,
+    onActiveDetached?: () => void,
 ): Promise<void> {
     if (!isCurrent()) return;
     const baseDb = getDefaultDb();
@@ -152,6 +153,10 @@ export async function clearWorkspaceDbsOnLogout(
             if (accountId) clearWorkspaceRecoveryStorage(name, accountId);
             // Another account can open this workspace while the policy read is in flight.
             if (accountId && !canClearAccountCache(workspaceId, accountId)) return;
+            const active = getActiveWorkspaceId() === workspaceId;
+            evictWorkspaceDb(workspaceId, { force: true });
+            if (active) onActiveDetached?.();
+            if (!isCurrent()) return;
             await Dexie.delete(name);
             if (!accountId && isCurrent()) clearWorkspaceRecoveryStorage(name);
             if (accountId && isCurrent() && canClearAccountCache(workspaceId, accountId)) {

@@ -11,6 +11,7 @@
  * Non-responsibilities:
  * - Business logic or persistence operations
  */
+import { MAX_SYNC_CLOCK } from '~~/shared/sync/schemas';
 import type { ZodTypeAny, infer as ZodInfer } from 'zod';
 import { createRuntimeUuid } from '~~/shared/runtime-id';
 import { logicalStoreName, type Or3DB } from './client';
@@ -65,7 +66,12 @@ export const nowSec = (): number => Math.floor(Date.now() / 1000);
  * Non-Goals:
  * - Does not handle HLC values.
  */
-export const nextClock = (clock?: number): number => (clock ?? 0) + 1;
+export const nextClock = (clock = 0): number => {
+    if (!Number.isSafeInteger(clock) || clock < 0 || clock >= MAX_SYNC_CLOCK) {
+        throw new RangeError('Record clock exhausted or invalid');
+    }
+    return clock + 1;
+};
 
 /**
  * Purpose:

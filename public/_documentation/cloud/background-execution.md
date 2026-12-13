@@ -72,7 +72,12 @@ Background chat admission requires a coherent job-provider capability set:
 `saveTerminalSnapshot`, `setHistoryPhase`, and `getPendingHistoryJobs`. A
 provider missing any of these is rejected before job creation or model execution;
 recovery workers use the same requirement. Providers must implement fenced
-checkpoint and terminal writes, including for server-side tools.
+checkpoint and terminal writes, including for server-side tools. Providers can
+also implement optional `completeAdmissionHistoryPhase` (atomically transitioning
+`admission_pending` to `ready` while still streaming or `finalization_pending` if
+already terminal) and `deferHistoryRetry` (per-job retry backoff so one failing
+history delivery cannot starve unrelated workspaces); recovery workers fall back
+safely and isolate per-job errors when those optional hooks are absent.
 
 Polling and SSE project the same current attempt and visible content, reasoning,
 tools, workflow, usage, and terminal state. An attempt change resets the client

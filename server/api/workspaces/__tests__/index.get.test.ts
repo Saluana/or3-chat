@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { H3Event } from 'h3';
 
+vi.mock('../../../utils/headers', () => ({ setNoCacheHeaders: vi.fn() }));
 vi.mock('h3', () => ({
     defineEventHandler: (handler: unknown) => handler,
     createError: (opts: { statusCode: number; statusMessage?: string }) => {
@@ -49,6 +50,7 @@ describe('GET /api/workspaces', () => {
         ]);
 
         await expect(handler(makeEvent())).resolves.toEqual({
+            accountId: 'user-1',
             workspaces: [
                 {
                     id: 'ws-1',
@@ -70,6 +72,7 @@ describe('GET /api/workspaces', () => {
         ]);
 
         await expect(handler(makeEvent())).resolves.toEqual({
+            accountId: 'user-1',
             workspaces: [
                 {
                     id: 'ws-newer',
@@ -95,7 +98,9 @@ describe('GET /api/workspaces', () => {
         const handler = (await import('../index.get')).default as (event: H3Event) => Promise<unknown>;
         listUserWorkspacesMock.mockResolvedValue([]);
 
-        await expect(handler(makeEvent())).resolves.toEqual({ workspaces: [] });
+        const event = makeEvent();
+        await expect(handler(event)).resolves.toEqual({ accountId: 'user-1', workspaces: [] });
+        expect((await import('../../../utils/headers')).setNoCacheHeaders).toHaveBeenCalledWith(event);
     });
 
     it('propagates store failure', async () => {
