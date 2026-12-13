@@ -130,7 +130,9 @@ Project Home opens in **Explorer** by default. Scroll the sidebar to reach the r
 
 Explorer announces successful item removals to screen readers. If any selected items remain after a removal, Explorer shows how many it couldn’t remove.
 
-Under **Recent projects** on Home, open a project’s **⋯** menu and choose **New folder** to create a folder at the project root. The shortcut expands so you can see the folder without leaving Home.
+Under **Recent projects** on Home, use the arrow beside a project to show or hide its shortcuts. The list expands once its folders and items are ready. Collapsing it leaves the project contents intact.
+
+Open a project’s **⋯** menu and choose **New folder** to create a folder at the project root. The shortcut expands so you can see the folder without leaving Home.
 
 With a project row focused, Right expands a folder or enters its first child. Left collapses a folder or returns to its parent. Space toggles selection, and Enter opens the focused item.
 

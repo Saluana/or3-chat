@@ -57,7 +57,8 @@ const view = useLocalStorage<'automatic' | 'recent' | 'explorer'>(
 );
 const expanded = useLocalStorage<string[]>('or3:project-explorer:expanded:' + deviceKey, []);
 const organization = shallowRef<Awaited<ReturnType<typeof readExplorerOrganization>>>();
-const items = shallowRef<Node[]>([]);
+const items = shallowRef<Node[]>();
+const loadingTree = computed(() => !error.value && (!organization.value || !items.value));
 const viewport = ref<HTMLElement | null>(null);
 const revealRequest = useProjectExplorerReveal();
 const filesReveal = useFilesExplorerReveal();
@@ -128,7 +129,7 @@ async function projectContent() {
 watch(() => explorer.value || (!props.compact && revealRequest.value?.projectId === props.projectId
     && revealRequest.value.generation === origin.generation), (active, _, onCleanup) => {
     if (!active) {
-        items.value = [];
+        items.value = undefined;
         organization.value = undefined;
         return;
     }
@@ -148,7 +149,7 @@ const tree = computed(() => {
     const projection = organization.value?.tree;
     if (!projection) return [];
     const byParent = new Map<string | null, Node[]>();
-    for (const item of items.value) {
+    for (const item of items.value ?? []) {
         const parent = projection.placements.get(item.key)?.parentId ?? null;
         const path = projection.path(parent).map(projection.label).join(' / ');
         const siblings = byParent.get(parent) ?? [];
@@ -293,7 +294,7 @@ async function revealInTree(node: Node) {
 }
 watch([revealRequest, items, organization], ([request, content, state]) => {
     if (!state || props.compact || !request || request.projectId !== props.projectId || request.generation !== origin.generation) return;
-    const item = content.find(row => row.key === request.key);
+    const item = content?.find(row => row.key === request.key);
     if (!item) return;
     revealRequest.value = null;
     void revealInTree(item);
@@ -480,7 +481,7 @@ const parentOf = computed(() => {
     const parents = new Map<string, string | null>();
     if (!projection) return parents;
     for (const [id, location] of projection.folderLocations) parents.set(id, location.parentId);
-    for (const item of items.value) parents.set(item.key, projection.placements.get(item.key)?.parentId ?? null);
+    for (const item of items.value ?? []) parents.set(item.key, projection.placements.get(item.key)?.parentId ?? null);
     return parents;
 });
 /** True when `key` sits somewhere below `folder`. */
@@ -681,6 +682,7 @@ function recoveredLocation(node: Node) {
 <template>
     <section v-if="explorer || !compact" :aria-label="explorer ? (compact ? 'Project shortcuts for ' + projectName : 'Project Explorer') : undefined"
         class="project-explorer"
+        :aria-busy="explorer && loadingTree"
         :class="{
             'project-explorer--compact': compact,
             'flex min-h-0 flex-1 flex-col': !compact && explorer,
@@ -790,7 +792,7 @@ function recoveredLocation(node: Node) {
                     </div>
                 </TreeItem>
             </TreeRoot>
-            <p v-else class="explorer-empty">{{ activeQuery ? 'No matches in this project' : 'Nothing in this project yet' }}</p>
+            <p v-else-if="!loadingTree && !error" class="explorer-empty">{{ activeQuery ? 'No matches in this project' : 'Nothing in this project yet' }}</p>
         </div>
         </template>
         <ExplorerMoveDialog v-model="moveDialog" :label="scopeLabel" :folders="destinations" :busy="busy" :error="error" :create-folder="(name, parent) => createExplorerFolder(origin, scope, parent, name)" @move="move" />

@@ -12,6 +12,7 @@ import {
     closeSplit as transitionCloseSplit,
     closeTab as transitionCloseTab,
     createInitialState,
+    isOnlyBlankChat,
     newBlankTab,
     openTab,
     promoteBlankChat as transitionPromoteBlankChat,
@@ -429,7 +430,7 @@ export function useWorkspaceTabs(options: WorkspaceTabsOptions) {
     }
 
     async function closeTab(tabId: string): Promise<boolean> {
-        if (disposed) return false;
+        if (disposed || isOnlyBlankChat(state.value, tabId)) return false;
         const finishMeasure = measureWorkspaceTabAction('close');
         try {
         const generation = scopeGeneration;

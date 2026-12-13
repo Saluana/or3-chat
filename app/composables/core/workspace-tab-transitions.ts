@@ -343,6 +343,11 @@ export function newBlankTab(
     return openTab(state, { kind: 'chat', threadId: null }, options, factory);
 }
 
+export function isOnlyBlankChat(state: WorkspaceTabsState, tabId: string): boolean {
+    const tab = state.tabs[0];
+    return state.tabs.length === 1 && tab?.id === tabId && isBlankChat(tab);
+}
+
 export function closeTab(
     input: WorkspaceTabsState,
     tabId: string,
@@ -351,7 +356,9 @@ export function closeTab(
     const state = repairState(input, factory);
     const tabIndex = state.tabs.findIndex((tab) => tab.id === tabId);
     const tab = state.tabs[tabIndex];
-    if (!tab) return { state, paneToClose: null, closed: false };
+    if (!tab || isOnlyBlankChat(state, tabId)) {
+        return { state, paneToClose: null, closed: false };
+    }
 
     const paneId = findPaneForTab(state, tabId);
     const snapshot: ClosedTabSnapshot = {

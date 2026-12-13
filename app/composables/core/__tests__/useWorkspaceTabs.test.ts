@@ -231,6 +231,20 @@ describe('useWorkspaceTabs', () => {
         } finally { await vi.runOnlyPendingTimersAsync(); vi.useRealTimers(); }
     });
 
+    it('ignores close on the only new chat without saving or replacing it', async () => {
+        const captureOutgoing = vi.fn();
+        const tabs = createTabs(createHost(), { captureOutgoing });
+        const original = tabs.tabs.value;
+
+        expect(await tabs.closeTab(tabs.activeTabId.value)).toBe(false);
+        expect(captureOutgoing).not.toHaveBeenCalled();
+        expect(tabs.tabs.value).toBe(original);
+
+        await tabs.newTab();
+        expect(await tabs.closeTab(tabs.activeTabId.value)).toBe(true);
+        expect(tabs.tabs.value.map((tab) => tab.id)).toEqual([original[0]!.id]);
+    });
+
     it('creates a distinct blank tab for every explicit New tab command', async () => {
         const fake = createHost();
         const tabs = useWorkspaceTabs({

@@ -332,6 +332,21 @@ test('Project Home opens its explorer and creates a document in a folder', async
     const closedShortcut = navigation.getByRole('button', { name: 'Expand Test Library shortcuts', exact: true });
     if (await closedShortcut.isVisible()) await closedShortcut.click();
     await expect(shortcut.getByRole('button', { name: 'Untitled', exact: true })).toBeVisible();
+    await navigation.getByRole('button', { name: 'Collapse Test Library shortcuts', exact: true }).click();
+    await expect(navigation.locator('[aria-label="Project shortcuts for Test Library"]')).toHaveCount(0);
+    // Observe the first render too. A final-state assertion misses a temporary empty message.
+    const flashedEmpty = await closedShortcut.evaluate(async (button: HTMLButtonElement) => {
+        const project = button.closest('[data-project-shortcut]')!;
+        button.click();
+        for (let frame = 0; frame < 120; frame++) {
+            await new Promise(requestAnimationFrame);
+            if (project.querySelector('.explorer-empty')) return true;
+            if (project.querySelector('[data-project-row]')) return false;
+        }
+        throw new Error('Project shortcuts did not render');
+    });
+    expect(flashedEmpty).toBe(false);
+    await expect(shortcut.getByRole('button', { name: 'Untitled', exact: true })).toBeVisible();
     await shortcut.getByRole('button', { name: 'Notes', exact: true }).click();
     await expect(shortcut.getByRole('button', { name: 'Untitled', exact: true })).toBeHidden();
     await shortcut.getByRole('button', { name: 'Notes', exact: true }).click();

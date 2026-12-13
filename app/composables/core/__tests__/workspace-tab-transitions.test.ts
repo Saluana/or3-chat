@@ -114,7 +114,10 @@ describe('workspace tab transitions', () => {
         expect(state.paneBindings.size).toBe(0);
 
         state = createInitialState({ paneId: 'pane-a' }, f);
+        expect(closeTab(state, state.activeTabId, f).closed).toBe(false);
+        state = promoteBlankChat(state, state.activeTabId, 'thread-a', f);
         const result = closeTab(state, state.activeTabId, f);
+        expect(result.closed).toBe(true);
         expect(result.state.tabs).toHaveLength(1);
         expect(result.state.tabs[0]?.resource).toEqual({ kind: 'chat', threadId: null });
         expect(result.state.paneBindings.get('pane-a')).toBe(result.state.activeTabId);
