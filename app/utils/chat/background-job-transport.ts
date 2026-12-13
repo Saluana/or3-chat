@@ -770,7 +770,12 @@ export async function claimBackgroundClientTool(
         body: JSON.stringify({ callId, deviceId: getDeviceId() }),
     });
     if (response.status === 409) {
-        const body = await response.json().catch(() => null);
+        const body = await response.json().catch(() => null) as {
+            data?: { code?: string };
+            code?: string;
+            statusMessage?: string;
+            message?: string;
+        } | null;
         if (body?.data?.code === 'device_mismatch' || body?.code === 'device_mismatch' ||
             /another browser device/i.test(body?.statusMessage || body?.message || '')) {
             onDeviceMismatch?.();
