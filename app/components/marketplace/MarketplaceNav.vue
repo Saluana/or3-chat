@@ -3,10 +3,10 @@ import { useRoute, useRouter } from '#imports';
 import { useDashboardNavigation } from '~/composables/dashboard/useDashboardPlugins';
 
 const pages = [
-    ['discover', 'Discover'],
-    ['installed', 'Installed'],
-    ['updates', 'Updates'],
-    ['library', 'Library'],
+    ['discover', 'Discover', 'i-lucide-compass'],
+    ['installed', 'Installed', 'i-lucide-blocks'],
+    ['updates', 'Updates', 'i-lucide-refresh-cw'],
+    ['library', 'Library', 'i-lucide-library'],
 ] as const;
 type Page = typeof pages[number][0];
 defineProps<{ current: string }>();
@@ -31,9 +31,12 @@ function visit(page: Page) {
 
 <template>
     <nav class="market-nav" aria-label="Marketplace">
-        <button v-for="[id, label] in pages" :key="id" type="button"
+        <button v-for="[id, label, icon] in pages" :key="id" type="button"
             :aria-current="current === id ? 'page' : undefined"
-            @click="current !== id && visit(id)">{{ label }}</button>
+            @click="current !== id && visit(id)">
+            <UIcon :name="icon" class="market-tab-icon" aria-hidden="true" />
+            {{ label }}
+        </button>
     </nav>
 </template>
 
@@ -41,28 +44,45 @@ function visit(page: Page) {
 .market-nav {
     display: flex;
     flex-wrap: wrap;
-    margin: 4px var(--dashboard-gutter, 24px) 12px;
+    margin: 0 var(--dashboard-gutter, 24px) 14px;
     flex-shrink: 0;
-    padding: 4px;
-    gap: 2px;
-    background: var(--ui-bg-elevated);
-    border-radius: 14px;
+    box-shadow: inset 0 -1px var(--ui-border);
 }
 .market-nav button {
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: center;
     flex: 1 0 auto;
-    border-radius: 10px;
-    padding: 0 4px;
-    min-height: 40px;
-    font-size: clamp(12px, 3.45vw, 14px);
+    gap: 7px;
+    padding-inline: 3px;
+    min-height: 46px;
+    font-size: clamp(13px, 3.55cqi, 15px);
     font-weight: 550;
     cursor: pointer;
     color: var(--ui-text-muted);
 }
-.market-nav button:hover { color: var(--ui-text-highlighted); }
+.market-tab-icon { width: 18px; height: 18px; }
+@container (max-width: 474px) {
+    .market-tab-icon { display: none; }
+}
+.market-nav button:not([aria-current]):hover { color: var(--ui-text-highlighted); }
+.market-nav button:focus-visible {
+    outline: 2px solid light-dark(#086db8, #82ccff);
+    outline-offset: -2px;
+    border-radius: 8px;
+}
 .market-nav [aria-current] {
-    background: var(--ui-bg);
-    color: var(--ui-text-highlighted);
-    box-shadow: 0 1px 4px #071e401c, 0 0 0 1px #071e4009;
+    font-weight: 650;
+    color: light-dark(#086db8, #82ccff);
     cursor: default;
+}
+.market-nav [aria-current]::after {
+    content: '';
+    position: absolute;
+    inset: auto 6% 0;
+    height: 3px;
+    border-radius: 4px;
+    background: currentColor;
 }
 </style>

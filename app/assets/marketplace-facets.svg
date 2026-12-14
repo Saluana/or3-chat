@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 344 120" fill="none">
+  <defs>
+    <linearGradient id="top" x2=".8" y2="1">
+      <stop stop-color="#b7f2ff"/><stop offset="1" stop-color="#39bbff"/>
+    </linearGradient>
+    <linearGradient id="front" x2=".4" y2="1">
+      <stop stop-color="#36c1ff"/><stop offset="1" stop-color="#0872cf"/>
+    </linearGradient>
+    <linearGradient id="side" x2="1" y2=".8">
+      <stop stop-color="#034da6"/><stop offset="1" stop-color="#159bee"/>
+    </linearGradient>
+    <linearGradient id="fade"><stop stop-color="white" stop-opacity="0"/><stop offset=".55" stop-color="white"/><stop offset="1" stop-color="white" stop-opacity=".2"/></linearGradient>
+    <mask id="grid"><path fill="url(#fade)" d="M0 0h344v120H0z"/></mask>
+    <g id="block">
+      <path d="M0 17 30 0 60 17 30 34Z" fill="url(#top)"/>
+      <path d="M0 17 30 34V69L0 52Z" fill="url(#front)"/>
+      <path d="M60 17 30 34V69L60 52Z" fill="url(#side)"/>
+      <path d="M0 17 30 0 22 20Z" fill="#fff" opacity=".36"/>
+      <path d="M30 0 60 17 22 20Z" fill="#fff" opacity=".15"/>
+      <path d="M0 17 30 34 0 52Z" fill="#fff" opacity=".14"/>
+      <path d="M30 34 60 52 30 69Z" fill="#003d99" opacity=".36"/>
+      <path d="M0 17 30 34 60 17M30 34V69" stroke="white" opacity=".56" stroke-width="1.2"/>
+    </g>
+    <path id="spark" d="M0-7Q.8-.9 6 0 .8.8 0 7-.8.8-6 0-.8-.9 0-7" fill="#158bdd"/>
+  </defs>
+  <g mask="url(#grid)" stroke="#55ace4" opacity=".24">
+    <path d="m0 105 220-125M50 120 275-8M132 120 344 0M214 120 344 46M295 120 344 92M0 59 106 0M0 13 26 0M0 0l212 120M81 0l212 120M162 0l182 103M243 0l101 57M324 0l20 11M0 46l131 74M0 92l49 28"/>
+  </g>
+  <path d="m122 81 54-31 54 31-54 30Z" fill="#52c6ff" opacity=".17"/>
+  <path d="m143 81 33-19 33 19-33 19Z" fill="#1989d7" opacity=".2"/>
+  <use href="#block" transform="translate(143 11) scale(1.1)"/>
+  <use href="#block" transform="translate(95 49) scale(.52)" opacity=".72"/>
+  <use href="#block" transform="translate(229 47) scale(.65)" opacity=".84"/>
+  <use href="#block" transform="translate(220 9) scale(.24)" opacity=".55"/>
+  <use href="#spark" transform="translate(119 25) scale(.93)"/>
+  <use href="#spark" transform="translate(282 43) scale(.7)"/>
+  <use href="#spark" transform="translate(76 72) scale(.52)"/>
+</svg>

@@ -45,7 +45,7 @@
                 </aside>
 
                 <section class="dashboard-main">
-                    <header id="dashboard-page-header" :class="{ 'is-scrolled': pageScrolled, 'dashboard-page-header--template': isTemplatePublisher, 'dashboard-page-header--compact': subpage?.scrollInside }">
+                    <header id="dashboard-page-header" :class="{ 'market-header': marketplacePage, 'is-scrolled': pageScrolled, 'dashboard-page-header--template': isTemplatePublisher, 'dashboard-page-header--compact': subpage?.scrollInside }">
                         <div class="dashboard-header-text">
                             <button
                                 v-if="backTarget"
@@ -541,6 +541,34 @@ const landingPageButtonProps = computed(() => {
 .dashboard-main:has(.model-picker) #dashboard-page-header.is-scrolled { box-shadow: inset 0 -1px var(--ui-border); }
 @media (prefers-reduced-motion: no-preference) {
     #dashboard-page-header { transition: box-shadow 140ms ease-out; }
+}
+
+/* Keep the artwork in the existing header so it costs no space in the list. */
+#dashboard-page-header.market-header {
+    background:
+        url('../../assets/marketplace-facets.svg') right 32px center / min(48%, 312px) auto no-repeat,
+        linear-gradient(178deg, light-dark(#c4e7f97a, #298ed529), transparent 96%),
+        radial-gradient(ellipse at 88% 16%, light-dark(#c4f8ee8a, #238c8821), transparent 66%);
+}
+@container (min-width: 560px) {
+    .market-header .dashboard-header-text { justify-content: center; }
+}
+.market-header .dashboard-shell-title {
+    font-weight: 700;
+    font-size: clamp(27px, 5cqi, 36px);
+    letter-spacing: -.045em;
+}
+.market-header .dashboard-close-button { border-radius: 50%; }
+@container (max-width: 480px) {
+    #dashboard-page-header.market-header {
+        background-position: right 12px bottom, center, center;
+        background-size: min(45%, 180px) auto, cover, cover;
+    }
+}
+@container (max-width: 346px) {
+    #dashboard-page-header.market-header {
+        background-size: 34% auto, cover, cover;
+    }
 }
 
 .dashboard-header-text {

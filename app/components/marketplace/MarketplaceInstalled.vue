@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import MarketplaceState from './MarketplaceState.vue';
-import MarketplaceCatalogIcon from './MarketplaceCatalogIcon.vue';
+import MarketplaceTile from './MarketplaceTile.vue';
 import { pluginName } from './pluginPresentation';
 import { useDashboardNavigation } from '~/composables/dashboard/useDashboardPlugins';
 import { shallowRef, computed, inject, onMounted, ref, watch } from 'vue';
@@ -322,25 +322,23 @@ async function apiGet<T>(url: string): Promise<T> {
                 description="Find a plugin in Discover to add it to your workspace.">
                 <UButton @click="navigation.openPage('marketplace', 'discover')">Browse plugins</UButton>
             </MarketplaceState>
-            <ul v-else class="divide-y divide-(--ui-border)">
-                <li v-for="{ entry, status, enabled, name } in rows" :key="entry.pluginId" class="relative py-4">
-                    <div class="flex min-h-12 items-center gap-2 pr-11 sm:gap-3">
-                        <span class="plugin-icon" aria-hidden="true">
-                            <MarketplaceCatalogIcon :listing="{ iconName: entry.display?.iconName }" class="size-6" />
-                        </span>
+            <ul v-else class="market-list">
+                <li v-for="{ entry, status, enabled, name } in rows" :key="entry.pluginId" class="market-row relative">
+                    <div class="plugin-head">
+                        <MarketplaceTile :plugin-id="entry.pluginId" :listing="{ iconName: entry.display?.iconName }" />
                         <div class="min-w-0 flex-1">
-                            <h3 class="text-base font-semibold leading-snug tracking-tight [overflow-wrap:anywhere]">{{ name }}</h3>
-                            <span class="mt-1 inline-flex items-center gap-1.5 text-xs text-(--ui-text-muted)"
+                            <h3 class="plugin-title [overflow-wrap:anywhere]">{{ name }}</h3>
+                            <span class="plugin-status"
                                 :data-lifecycle-state="status.state">
-                                <span class="size-2 shrink-0 rounded-full" :class="status.state.startsWith('needs-') || status.label === 'Active with issues'
+                                <span class="size-1.5 shrink-0 rounded-full" :class="status.state.startsWith('needs-') || status.label === 'Active with issues'
                                     ? 'bg-warning' : status.state === 'active' ? 'bg-success' : 'bg-current opacity-60'" />
                                 {{ status.state === 'enabled-unconfirmed' ? 'Enabled' : status.label }}
                             </span>
                         </div>
                         <UButton v-if="entry.display?.canOpen && enabled && !status.state.startsWith('needs-')" size="sm" color="neutral" variant="soft"
-                            class="min-h-10 px-4" :disabled="!hasCurrentWorkspace" @click="openPlugin(entry.pluginId)">Open</UButton>
+                            class="open-plugin" :disabled="!hasCurrentWorkspace" @click="openPlugin(entry.pluginId)">Open</UButton>
                         <UButton v-else-if="!enabled && installed.canManageWorkspacePlugins.value && status.action === 'enable'"
-                            size="sm" class="min-h-10" :loading="busyPluginId === entry.pluginId"
+                            size="sm" class="open-plugin" :loading="busyPluginId === entry.pluginId"
                             :disabled="!hasCurrentWorkspace || installed.loading.value || installed.mutating.value"
                             @click="toggle(entry.pluginId)">Enable</UButton>
                         <UButton v-else-if="status.action === 'configure' && installed.canManageWorkspacePlugins.value"
@@ -354,7 +352,7 @@ async function apiGet<T>(url: string): Promise<T> {
                         </UButton>
                     </div>
                     <details class="plugin-options">
-                        <summary :aria-label="'Manage ' + name">
+                        <summary :aria-label="'Manage ' + name" :title="'Manage ' + name">
                             <UIcon name="i-lucide-ellipsis" class="size-5" />
                         </summary>
                         <div class="market-actions my-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
@@ -446,32 +444,65 @@ async function apiGet<T>(url: string): Promise<T> {
 </template>
 
 <style scoped>
-.market-actions > * { justify-content: center; min-height: 42px; }
-.plugin-icon {
-    display: grid;
-    place-items: center;
-    flex: none;
-    width: 48px;
-    height: 48px;
-    border-radius: 14px;
-    background: linear-gradient(135deg, #d1ebff, #e1fcf7);
-    color: #0863aa;
+.market-list {
+    --row-padding: clamp(16px, 3cqi, 22px);
+    --row-gap: clamp(12px, 2.4cqi, 18px);
 }
+.market-row { padding-block: var(--row-padding); }
+.market-row:first-child { padding-top: 10px; --row-padding-top: 10px; }
+.market-row + .market-row { border-top: 1px solid color-mix(in srgb, var(--ui-border), transparent 30%); }
+.plugin-head {
+    display: flex;
+    align-items: center;
+    gap: var(--row-gap);
+    padding-inline-end: 48px;
+}
+.market-list .plugin-head h3.plugin-title {
+    font-size: clamp(16px, 3cqi, 18px);
+    font-weight: 625;
+    line-height: 1.3;
+    letter-spacing: -.025em;
+}
+.plugin-status {
+    display: flex;
+    align-items: center;
+    margin-top: 4px;
+    gap: 6px;
+    font-size: 13px;
+    color: var(--ui-text-muted);
+}
+.plugin-head .open-plugin {
+    border-radius: 999px;
+    min-height: 40px;
+    padding-inline: 21px;
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--ui-text-highlighted);
+    background: color-mix(in srgb, var(--ui-text-highlighted) 6%, var(--ui-bg));
+}
+.plugin-head .open-plugin:hover { background: var(--ui-bg-accented); }
+.market-actions > * { justify-content: center; min-height: 42px; }
 .plugin-options > summary {
     display: inline-flex;
     align-items: center;
-    min-height: 40px;
     justify-content: center;
     position: absolute;
-    top: 20px;
+    top: calc(var(--row-padding-top, var(--row-padding)) + clamp(24px, 6cqi, 29px) - 21px);
     right: 0;
-    width: 40px;
-    border-radius: 12px;
+    width: 42px;
+    height: 42px;
+    border-radius: 50%;
+    color: var(--ui-text-muted);
     cursor: pointer;
-    gap: 4px;
-    font-size: 0.875rem;
-    font-weight: 500;
 }
 .plugin-options > summary::-webkit-details-marker { display: none; }
-.plugin-options[open] > summary, .plugin-options > summary:hover { background: var(--ui-bg-elevated); }
+.plugin-options[open] > summary, .plugin-options > summary:hover {
+    color: var(--ui-text-highlighted);
+    background: var(--ui-bg-elevated);
+}
+@container (max-width: 375px) {
+    .plugin-head { padding-inline-end: 38px; gap: 9px; }
+    .plugin-head .open-plugin { padding-inline: 13px; }
+    .plugin-options > summary { right: -6px; }
+}
 </style>

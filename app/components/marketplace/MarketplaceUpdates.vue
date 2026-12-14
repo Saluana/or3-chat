@@ -610,7 +610,8 @@ async function activate(entry: {
             title="Managed by your administrator" description="Ask your administrator about plugin updates." />
         <MarketplaceState v-else-if="!installed.packages.value.length" icon="i-lucide-puzzle"
             title="No plugins yet" description="Updates will appear here after you install a plugin." />
-        <div v-else class="flex flex-wrap items-center justify-between gap-3">
+        <div v-else class="update-actions" :class="{ 'update-actions--empty': !updateCheck.result.value && !candidates.length && !postSelectionResults.length && !updateCheck.error.value }">
+            <UIcon name="i-lucide-cloud-download" class="updates-art" aria-hidden="true" />
             <p v-if="!updateCheck.error.value" class="text-sm text-(--ui-text-muted)" role="status">
                 <template v-if="updateCheck.loading.value">Checking for updates…</template>
                 <template v-else-if="updateCheck.result.value?.configured === false">Connect Marketplace to check for updates.</template>
@@ -841,3 +842,32 @@ async function activate(entry: {
         </section>
     </div>
 </template>
+
+<style scoped>
+.update-actions {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 16px;
+}
+.update-actions :deep(button) { border-radius: 999px; padding-inline: 20px; min-height: 44px; }
+.updates-art { display: none; }
+.update-actions--empty {
+    flex-direction: column;
+    text-align: center;
+    padding: clamp(40px, 9cqi, 76px) 16px;
+    background: radial-gradient(ellipse at center top, light-dark(#c4e7f950, #1576bb20), transparent 72%);
+    border-radius: 24px;
+}
+.update-actions--empty .updates-art {
+    display: block;
+    width: 54px;
+    height: 54px;
+    color: light-dark(#086db8, #82ccff);
+}
+.update-actions--empty :deep(button) {
+    background: var(--ui-text-highlighted);
+    color: var(--ui-bg);
+}
+</style>

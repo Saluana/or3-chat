@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import MarketplaceTile from '../marketplace/MarketplaceTile.vue';
 import MarketplaceState from '../marketplace/MarketplaceState.vue';
 import { pluginName } from '../marketplace/pluginPresentation';
 import { CLOUD_MUTATION_INTENT } from '~~/shared/sync/types';
@@ -396,10 +397,12 @@ const terminalReason = computed(() => {
             v-else-if="library.state.value === 'linked' && library.link.value"
             class="space-y-4"
         >
-            <div class="rounded-xl border border-(--ui-border) p-4">
+            <div class="library-account">
                 <details class="text-sm">
                     <summary class="cursor-pointer font-medium">
-                        <span class="text-(--ui-text-muted)">Connected</span> · {{ accountLabel(library.link.value) }}
+                        <UIcon name="i-lucide-circle-check" class="size-5 shrink-0 text-(--ui-success)" />
+                        <span class="flex-1"><span class="text-(--ui-text-muted)">Connected</span> · {{ accountLabel(library.link.value) }}</span>
+                        <UIcon name="i-lucide-chevron-down" class="account-arrow size-4 shrink-0" />
                     </summary>
                     <p class="mt-3 break-all">{{ library.link.value.label }} · {{ library.link.value.origin }}</p>
                     <dl class="mt-3 grid gap-3 sm:grid-cols-2">
@@ -437,8 +440,8 @@ const terminalReason = computed(() => {
                 </p>
             </div>
 
-            <div class="rounded-xl border border-(--ui-border) p-4">
-                <h2 class="text-base font-semibold text-(--ui-text-highlighted)">Your purchases</h2>
+            <div class="library-purchases">
+                <h2 class="text-xl font-semibold tracking-tight">Your purchases</h2>
 
                 <p v-if="purchasesLoading" class="mt-4 text-sm text-(--ui-text-muted)" aria-live="polite">
                     Loading your purchases…
@@ -484,10 +487,11 @@ const terminalReason = computed(() => {
                         <li
                             v-for="release in purchases.acquired"
                             :key="release.releaseId"
-                            class="flex flex-wrap items-center justify-between gap-2 py-3"
+                            class="flex flex-wrap items-center gap-3 py-4"
                         >
-                            <div class="min-w-0">
-                                <p class="font-medium text-sm text-(--ui-text-highlighted)">{{ pluginName(release.pluginId) }}</p>
+                            <MarketplaceTile class="purchase-icon" :plugin-id="release.pluginId" :listing="{ iconName: 'lucide:package' }" />
+                            <div class="min-w-0 flex-1 basis-24">
+                                <p class="font-semibold tracking-tight">{{ pluginName(release.pluginId) }}</p>
                                 <details class="text-xs text-(--ui-text-muted)">
                                     <summary class="cursor-pointer py-1">Version {{ release.version }}</summary>
                                     <p>Acquired {{ formatDateTime(release.acquiredAt) }}</p>
@@ -550,3 +554,29 @@ const terminalReason = computed(() => {
         </p>
     </section>
 </template>
+
+<style scoped>
+.library-account {
+    padding: 12px 18px;
+    border-radius: 16px;
+    background: color-mix(in srgb, var(--ui-text-highlighted) 4%, var(--ui-bg));
+}
+.library-account summary {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-height: 32px;
+}
+.library-account summary::-webkit-details-marker { display: none; }
+.library-account details[open] .account-arrow { transform: rotate(180deg); }
+.library-purchases { padding-top: 10px; }
+.library-purchases :deep(a), .library-purchases :deep(button) {
+    border-radius: 999px;
+    min-height: 40px;
+    padding-inline: 15px;
+}
+.purchase-icon { --market-tile-size: 42px; }
+@container (max-width: 365px) {
+    .library-purchases .purchase-icon { display: none; }
+}
+</style>

@@ -21,7 +21,7 @@ import { useRoute, useRouter, useRuntimeConfig, useToast } from '#imports';
 import ConfirmDialog from '~/components/admin/ConfirmDialog.vue';
 import { getCachedSessionContext } from '~/composables/auth/useSessionContext';
 import MarketplaceFailure from './MarketplaceFailure.vue';
-import MarketplaceCatalogIcon from './MarketplaceCatalogIcon.vue';
+import MarketplaceTile from './MarketplaceTile.vue';
 import {
     acquisitionDiagnosticReport,
     acquisitionFailureHelp,
@@ -932,12 +932,12 @@ function blockActionLabel(block: { action: string }): string | null {
                 <UButton @click="navigation.openPage('workspaces', 'manage')">Choose workspace</UButton>
             </template>
         </UAlert>
-        <div v-if="!selectedPluginId && catalog.configured.value && !catalog.error.value" class="flex items-center gap-2">
+        <div v-if="!selectedPluginId && catalog.configured.value && !catalog.error.value" class="market-filters flex items-center gap-2">
             <UInput
                 v-model="catalog.search.value"
                 icon="i-lucide-search"
                 placeholder="Search plugins"
-                class="min-w-0 flex-1" aria-label="Search the marketplace"
+                class="min-w-0 flex-1" size="lg" aria-label="Search the marketplace"
                 data-testid="marketplace-search"
                 :aria-busy="catalog.loading.value"
                 @input="onSearchInput"
@@ -957,7 +957,7 @@ function blockActionLabel(block: { action: string }): string | null {
                 :items="categoryItems"
                 value-key="value"
                 :search-input="false"
-                aria-label="Marketplace category" class="max-w-[48%]"
+                aria-label="Marketplace category" size="lg" class="max-w-[48%]"
                 @update:model-value="changeCategory"
             />
         </div>
@@ -1003,7 +1003,7 @@ function blockActionLabel(block: { action: string }): string | null {
         <div v-if="selectedPluginId" :key="selectedPluginId" class="flex flex-col gap-5 [overflow-wrap:anywhere]" data-testid="marketplace-detail">
             <div class="flex items-start justify-between gap-4">
                 <div class="flex min-w-0 items-start gap-3">
-                    <MarketplaceCatalogIcon :listing="listingOf(detail.entry.value)" class="mt-1 size-8 shrink-0" />
+                    <MarketplaceTile :plugin-id="selectedPluginId" :listing="listingOf(detail.entry.value)" />
                     <div>
                         <h3 class="text-xl font-semibold tracking-tight">{{ detailName }}</h3>
                         <p v-if="detail.entry.value && publisherName(detail.entry.value)" class="text-xs text-(--ui-text-muted)">{{ publisherName(detail.entry.value) }}</p>
@@ -1429,15 +1429,13 @@ function blockActionLabel(block: { action: string }): string | null {
             <li v-for="card in catalog.cards.value" :key="pluginIdOf(card)">
                 <button type="button" class="market-card" data-testid="marketplace-card"
                     :data-marketplace-plugin="pluginIdOf(card)" @click="openDetail(pluginIdOf(card))">
-                    <span class="market-art">
-                        <MarketplaceCatalogIcon :listing="listingOf(card)" class="size-7 text-2xl" />
-                    </span>
+                    <MarketplaceTile :plugin-id="pluginIdOf(card)" :listing="listingOf(card)" />
                     <span class="min-w-0 flex-1">
-                        <span class="block text-base font-semibold tracking-tight">{{ card.name }}</span>
+                        <span class="market-title">{{ card.name }}</span>
                         <span class="mt-1 line-clamp-2 text-sm text-(--ui-text-muted)">{{ card.summary }}</span>
-                        <span class="mt-1.5 flex flex-wrap gap-x-3 text-xs text-(--ui-text-muted)">
+                        <span class="market-meta">
                             <span v-if="publisherName(card)">{{ publisherName(card) }}</span>
-                            <span v-if="!installed.stale.value && installedIds.has(pluginIdOf(card))" class="font-medium text-(--ui-text)">Installed</span>
+                            <span v-if="!installed.stale.value && installedIds.has(pluginIdOf(card))" class="market-installed"><UIcon name="i-lucide-check" class="size-3.5" />Installed</span>
                             <span v-else-if="marketplaceWorksOffline(card.latestRelease)">Works offline</span>
                         </span>
                     </span>
@@ -1473,31 +1471,65 @@ function blockActionLabel(block: { action: string }): string | null {
 </template>
 
 <style scoped>
+.market-filters :deep(input), .market-filters :deep([aria-label="Marketplace category"]) {
+    min-height: 44px;
+    border-radius: 12px;
+    border-color: var(--ui-border);
+}
 .market-grid {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr));
-    gap: 0 18px;
+    gap: 16px;
 }
 .market-card {
     display: flex;
     width: 100%;
     height: 100%;
+    gap: 14px;
     align-items: flex-start;
-    gap: 12px;
-    padding: 16px 4px;
+    padding: 19px 16px;
     text-align: left;
     overflow-wrap: anywhere;
-    border-bottom: 1px solid var(--ui-border);
     cursor: pointer;
+    border: 1px solid color-mix(in srgb, var(--ui-border), transparent 30%);
+    border-radius: 18px;
+    box-shadow: 0 3px 9px #0b467709;
 }
-.market-card:hover, .market-card:focus-visible { background: var(--ui-bg-elevated); }
-.market-art {
-    display: grid;
-    place-items: center;
-    width: 48px;
-    height: 48px;
-    border-radius: 14px;
-    color: #0863aa;
-    background: linear-gradient(135deg, #d1ebff, #e1fcf7);
+.market-card:hover, .market-card:focus-visible {
+    background: light-dark(#2ba5eb0a, #2ba5eb16);
+    border-color: light-dark(#086db877, #82ccff87);
+}
+.market-title {
+    display: block;
+    font-weight: 625;
+    font-size: 17px;
+    line-height: 1.3;
+    letter-spacing: -.025em;
+}
+.market-meta, .market-installed {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+}
+.market-meta {
+    flex-wrap: wrap;
+    gap: 12px;
+    margin-top: 8px;
+    color: var(--ui-text-muted);
+    font-size: 12px;
+}
+.market-installed {
+    color: light-dark(#086db8, #82ccff);
+    font-weight: 600;
+}
+@container (max-width: 635px) {
+    .market-grid { gap: 0; }
+    .market-card {
+        padding-inline: 2px;
+        border-width: 0 0 1px;
+        border-radius: 0;
+        box-shadow: none;
+    }
+    .market-card:focus-visible { outline-offset: -2px; }
 }
 </style>
