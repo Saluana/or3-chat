@@ -43,6 +43,8 @@
             </UButton>
         </div>
 
+        <AdminInviteEmail v-if="canManageSitePlugins && !workspaceScope" />
+
         <section v-if="canManageSitePlugins && !workspaceScope" id="site-plugin-catalog" class="min-w-0 rounded-[var(--md-sys-shape-corner-medium,12px)] border border-[var(--md-outline-variant)] bg-[var(--md-surface)] p-4">
             <div class="flex flex-wrap items-start justify-between gap-3">
                 <div>
@@ -456,6 +458,7 @@
 </template>
 
 <script setup lang="ts">
+import AdminInviteEmail from '~/components/admin/AdminInviteEmail.vue';
 import { motionScrollBehavior } from '~/utils/motion';
 import { describePluginGrant } from '~~/shared/plugins/grant-description';
 import { ADMIN_HEADERS, type ExtensionItem } from '~/composables/admin/useAdminExtensions';

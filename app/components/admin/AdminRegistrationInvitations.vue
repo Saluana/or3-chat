@@ -30,7 +30,7 @@
                     <label for="signup-expiry" class="block text-sm mb-1">Expires after</label>
                     <USelect id="signup-expiry" v-model="form.hours" :items="expiryOptions" class="w-48" />
                 </div>
-                <p class="text-sm opacity-70">OR3 doesn't send emails. After you create the invite, copy the link or code and send it to the recipient yourself. It only works with the email address above.</p>
+                <p class="text-sm opacity-70">If invite email is enabled, OR3 will try to send the invitation. You can also share the link or code privately. It only works with the email address above.</p>
                 <UButton type="submit" :loading="creating" :disabled="creating">Create invite</UButton>
             </UForm>
             <UAlert v-if="inviteSetupRequired" role="alert" color="warning" variant="soft" title="Invitations need one-time setup" class="mt-3">
@@ -45,7 +45,7 @@
             </UAlert>
             <p v-else-if="message" role="alert" class="mt-3 text-sm">{{ message }}</p>
             <div v-if="created" class="mt-4 space-y-3">
-                <p class="text-sm">Send this to <strong class="break-all">{{ created.email }}</strong>. It only works with that email address and expires {{ formatDateTime(created.expiresAt) }}. Copy it now; it cannot be shown again.</p>
+                <p class="text-sm">If needed, share privately with <strong class="break-all">{{ created.email }}</strong>. It only works with that email address and expires {{ formatDateTime(created.expiresAt) }}. Copy it now. It cannot be shown again.</p>
                 <div class="flex flex-wrap items-end gap-3">
                     <div>
                         <label for="signup-code" class="mb-1 block text-sm">Invite code</label>

@@ -92,6 +92,17 @@ try {
         assert.equal((await client.resolve({ scope, selector: { name: 'fixture' } })).value, 'synthetic-source-startup-fixture');
         assert.equal(await hash(), initialHash);
     } finally { await profileOwner.close(); }
+    const installation = { scope: { namespace: 'or3', ownerUserId: '@deployment', workspaceId: '@deployment', consumerId: '@or3.invite-email' }, name: 'installation' };
+    const initial = await client.put({ ...installation, expectedRevision: 0, value: 'fixture' });
+    await assert.rejects(client.put({ ...installation, expectedRevision: 0, value: 'stale' }));
+    const second = createClient({ socketPath: configured.NUXT_SECRETS_SOCKET_PATH!, tokenFile: configured.NUXT_SECRETS_TOKEN_FILE!, vaultId: configured.NUXT_SECRETS_VAULT_ID!, serviceUid: Number(configured.NUXT_SECRETS_SERVICE_UID) });
+    assert.equal((await second.resolve({ scope: installation.scope, selector: { name: installation.name } })).value, 'fixture');
+    assert.equal(await second.inspect({ ...installation, scope }), null);
+    await client.delete({ ...installation, expectedRevision: initial.ref.revision });
+    const deleted = await second.inspect(installation);
+    assert.equal(deleted?.state, 'deleted');
+    await second.put({ ...installation, expectedRevision: deleted!.ref.revision, value: 'reinstalled' });
+    passed.push('invite email deployment scope isolation, stale writes, deletion and reinstall');
     const legacy = await prepareSourceSecrets(root, configured, { custodyRoot: profile });
     try {
         assert.equal((await client.resolve({ scope, selector: { name: 'fixture' } })).value, 'synthetic-source-startup-fixture');

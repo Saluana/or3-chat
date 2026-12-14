@@ -214,7 +214,7 @@
                     <div class="min-w-0">
                         <h2 class="text-lg font-medium">Team invitations</h2>
                         <p class="text-sm opacity-70">Give someone access to {{ workspace.name }}. They will join this workspace.</p>
-                        <p class="mt-1 text-sm opacity-70">OR3 does not email invitations. Copy the link and send it yourself. It only works for the email you enter.</p>
+                        <p class="mt-1 text-sm opacity-70">If invite email is enabled, OR3 will try to send the link. You can also share it privately.</p>
                         <NuxtLink to="/admin/registration?tab=invitations" class="mt-2 inline-block text-sm text-[var(--md-primary)] underline">Create a new account with a private workspace instead</NuxtLink>
                     </div>
                     <UButton size="sm" variant="soft" color="neutral" :loading="isLoadingInvites" @click="loadInvites">Refresh</UButton>
@@ -531,7 +531,7 @@ async function createInvite() {
     if (!inviteEmail.value.trim() || isCreatingInvite.value || workspace.value?.deleted) return;
     const confirmed = await confirm({
         title: `Invite to ${workspace.value?.name || 'workspace'}?`,
-        message: `Create an invitation for ${inviteEmail.value.trim()} to join ${workspace.value?.name || 'this workspace'} as ${inviteRole.value}? OR3 does not email invitations. You will need to copy and send the link.`,
+        message: `Create an invitation for ${inviteEmail.value.trim()} to join ${workspace.value?.name || 'this workspace'} as ${inviteRole.value}? Email may be sent immediately.`,
         confirmText: 'Create invite',
     });
     if (!confirmed) return;
@@ -562,7 +562,7 @@ async function createInvite() {
 
         toast.add({
             title: 'Invite created',
-            description: 'Copy the link and send it to the recipient.',
+            description: 'If needed, copy the link and share it privately.',
             color: 'success',
         });
     });

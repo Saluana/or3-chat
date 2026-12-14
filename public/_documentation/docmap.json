@@ -119,7 +119,7 @@
                     "category": "Reference",
                     "categoryOrder": 2,
                     "order": 3,
-                    "summary": "Host hook types, tool call settlement and async MCP job completion, workspace lifecycle events, per-turn tool filtering, bounded sync observation delivery, filter ownership, native preparation, delegated commit, and how read-only retries bypass the legacy before-send filter."
+                    "summary": "Private invite delivery, host hook types, tool call settlement and async MCP job completion, workspace lifecycle events, per-turn tool filtering, bounded sync observation delivery, filter ownership, native preparation, delegated commit, and how read-only retries bypass the legacy before-send filter."
                 },
                 {
                     "name": "hook-catalog.md",
@@ -602,7 +602,7 @@
                     "category": "Start here",
                     "categoryOrder": 0,
                     "order": 1,
-                    "summary": "Managed Cloud setup, separate owner and admin passwords, legacy credential rotation, private signup invites, workspace team invitations, and custom invite email delivery."
+                    "summary": "Managed Cloud setup, separate owner and admin passwords, legacy credential rotation, private signup invites, workspace team invitations, and Cloudflare or custom invite email delivery."
                 },
                 {
                     "name": "configure.md",
@@ -926,7 +926,7 @@
                     "category": "Using plugins",
                     "categoryOrder": 1,
                     "order": 0,
-                    "summary": "Find Pro installation guidance, browse the site catalog, review offline support, listing media and version notes, manage plugins in Instance and Workspace controls, and find enabled tools in the plugin library."
+                    "summary": "Set up site-wide Cloudflare invite email, find Pro installation guidance, browse the site catalog, review offline support, listing media and version notes, manage plugins in Instance and Workspace controls, and find enabled tools in the plugin library."
                 },
                 {
                     "name": "library.md",
