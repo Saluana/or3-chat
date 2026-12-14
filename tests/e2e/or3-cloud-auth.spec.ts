@@ -190,8 +190,14 @@ if (process.env.OR3_WORKSPACE_CLOUD_E2E === 'true') {
             const published = await save(owner!, 0, layout, [{ id: assetId, data: `data:image/gif;base64,${image}` }]);
             expect(published.ok(), await published.text()).toBe(true);
             expect(await published.json()).toMatchObject({ revision: 1, layout });
-            expect((await request.get(mediaPath)).status()).toBe(401);
-            expect((await viewer!.get(mediaPath)).status()).toBe(404);
+            const anonymousArt = await request.get(mediaPath);
+            expect(anonymousArt.status()).toBe(401);
+            expect(anonymousArt.headers()['cache-control']).toContain('no-store');
+            const outsideArt = await viewer!.get(mediaPath);
+            expect(outsideArt.status()).toBe(404);
+            // Nitro may render a generic no-cache 404 instead of the route's no-store response.
+            expect(outsideArt.headers()['cache-control']).toMatch(/\bno-(?:cache|store)\b/);
+            expect(outsideArt.headers()['content-type']).not.toMatch(/^image\//);
             expect((await viewer!.get(homePath, { params: { workspaceId } })).status()).toBe(409);
 
             for (const [client, session, role] of [[editor!, editorSession, 'editor'], [viewer!, viewerSession, 'viewer']] as const) {
@@ -208,7 +214,10 @@ if (process.env.OR3_WORKSPACE_CLOUD_E2E === 'true') {
                 });
                 const art = await client.get(mediaPath);
                 expect(art.headers()['content-type']).toBe('image/gif');
-                expect(art.headers()['cache-control']).toContain('no-store');
+                // Hash-addressed artwork can be cached by the authenticated client only.
+                expect(art.headers()['cache-control']).toBe('private, max-age=3600, immutable');
+                const vary = art.headers().vary?.toLowerCase().split(/,\s*/);
+                expect(vary).toEqual(expect.arrayContaining(['cookie', 'authorization']));
                 expect(await art.body()).toEqual(Buffer.from(image, 'base64'));
                 expect((await save(client, 1, null)).status()).toBe(403);
             }

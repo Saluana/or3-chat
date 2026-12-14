@@ -204,6 +204,8 @@ test('first binding preserves offline authorship across restart and a second tab
                     data: { content: 'saved streaming progress', generation_lease_id: 'offline-lease', generation_heartbeat_at: Date.now() },
                     clock: 1, deleted: false, created_at: 1, updated_at: 1 });
             });
+            // A fresh profile has no saved selection until the user makes one.
+            await setKvByName('theme_selection', 'cloud', db);
             await setKvByName('prebind-conflict', 'local loses', db);
             await setKvByName('prebind-edit', 'before edit', db); await setKvByName('prebind-edit', 'after edit', db);
             await setKvByName('prebind-delete', 'local row', db);
@@ -266,7 +268,9 @@ test('first binding preserves offline authorship across restart and a second tab
     expect(snapshot.ok(), await snapshot.text()).toBe(true);
     const installed = await snapshot.json();
     expect(installed.items).toEqual(expect.arrayContaining([expect.objectContaining({ tableName: 'threads', pk: 'offline-thread' }),
-        expect.objectContaining({ tableName: 'messages', pk: 'offline-message' }), expect.objectContaining({ tableName: 'kv', pk: 'kv:theme_selection' }),
+        expect.objectContaining({ tableName: 'messages', pk: 'offline-message' }), expect.objectContaining({
+            tableName: 'kv', pk: 'kv:theme_selection', kind: 'row', payload: expect.objectContaining({ value: 'cloud' }),
+        }),
         expect.objectContaining({ tableName: 'kv', pk: 'kv:prebind-delete', kind: 'tombstone' })]));
     await writeFile(info.outputPath('first-bind-receipt.json'), JSON.stringify({ before, installed, receipt }, null, 2));
     await other?.close();

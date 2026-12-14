@@ -2,7 +2,7 @@
     "name": "or3-chat",
     "type": "module",
     "private": false,
-    "version": "0.1.146",
+    "version": "0.1.147",
     "license": "GPL-3.0",
     "engines": {
         "node": "^24.22.1"

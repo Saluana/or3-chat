@@ -4,6 +4,7 @@ import { listSavedThemes } from '~/core/theme/saved-themes';
 import { useUserThemeOverrides } from '~/core/theme/useUserThemeOverrides';
 import { COLOR_TOKEN_REGISTRY, type RegisteredColorToken } from '~/theme/_shared/design-token-registry';
 import type { ThemePlugin } from '~/theme/_shared/types';
+import { ensureDeferredBootGroup } from '~/utils/deferred-boot';
 import { useToolRegistry } from '~/utils/chat/tool-registry';
 import { readTemplateToolExclusions } from '~/utils/chat/tool-preferences';
 import { categories, maxTemplateSlugLength, type Appearance, type Category, type Choice, type TemplatePage } from '~~/shared/workspace-templates/schema';
@@ -112,6 +113,8 @@ export function useWorkspaceTemplateInventory() {
             listPrompts(),
             listSavedThemes(db),
             readTemplateToolExclusions(db),
+            // The editor can open before chat has loaded the built-in tools.
+            ensureDeferredBootGroup('tools'),
         ]);
         assertCurrent();
         if (editor.workspace !== id) throw new Error('The active workspace changed.');
