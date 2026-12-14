@@ -207,9 +207,23 @@ reserves the difference above its verified retained size.
 
 Pre-receipt files and raw incomplete uploads are outside this verified ledger;
 metadata alone cannot prove their physical size. Existing consumed receipts are
-retained and reconciled during upgrade. Physical filesystem/S3 GC remains
-disabled. The provider advertises `atomicUploadQuota: 'retained-v1'`; configure
+retained and reconciled during upgrade. Legacy filesystem and mutable S3 objects remain outside generation cleanup. The provider advertises `atomicUploadQuota: 'retained-v1'`; configure
 `OR3_STORAGE_WORKSPACE_QUOTA_BYTES` to enforce a quota (the default is unlimited).
+
+### Versioned S3 uploads
+
+The [versioned S3 profile](/documentation/cloud/provider-s3#opt-in-versioned-storage)
+requires local, persistent SQLite with WAL, synchronous FULL or EXTRA and
+foreign keys enabled. D1 and Turso cannot coordinate this mode. Keep an
+independent recovery journal and verify offline checkpoints against that
+journal before restoring. Follow the linked enrollment steps before startup.
+
+The SQLite coordinator binds reservations to an owner, workspace and immutable
+object identity. It charges the retained ledger on allocation, fences pending
+metadata and file references, and holds quota through Trash and interrupted
+cleanup. A verified restore reuses the charge. The deployment must keep the
+same provider pair, namespace and journal after enrollment. Both manual and scheduled
+cleanup require a separate switch and a workspace allowlist.
 
 Migration 028 namespaces device acknowledgements by workspace, authenticated
 user and device ID. Accounts sharing one browser maintain independent monotonic

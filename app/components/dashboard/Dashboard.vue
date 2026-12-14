@@ -332,7 +332,7 @@ const pageTitle = computed(() => {
 const backTarget = computed(() => {
     if (state.view === 'dashboard') return null;
     if (subpage.value) {
-        return { label: activePageTitle.value, action: subpage.value.back, home: false };
+        return { label: subpage.value.backLabel ?? activePageTitle.value, action: subpage.value.back, home: false };
     }
     if (state.activePageId && landingPages.value.length > 1) {
         return { label: headerPluginLabel.value, action: goBack, home: false };
@@ -386,6 +386,17 @@ const dashboardModalProps = computed(() => {
     const base = (dashboardModalOverrides.value ?? {}) as Record<string, any>;
     return {
         ...base,
+        ...(subpage.value?.backOnEscape ? {
+            content: {
+                ...base.content,
+                onEscapeKeyDown(event: KeyboardEvent) {
+                    base.content?.onEscapeKeyDown?.(event);
+                    if (event.defaultPrevented) return;
+                    event.preventDefault();
+                    if (!event.isComposing && !event.repeat) subpage.value?.back();
+                },
+            },
+        } : {}),
         ui: {
             ...(base.ui ?? {}),
             content: [base.ui?.content, 'app-modal--dashboard'].filter(Boolean).join(' '),

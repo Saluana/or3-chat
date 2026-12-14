@@ -1,3 +1,4 @@
+import { assertUserOpen } from '../../../utils/account-deletion/registry';
 import {
     createError,
     defineEventHandler,
@@ -84,6 +85,7 @@ export default defineEventHandler(async (event) => {
             userId: authorization.approved_user_id ?? '',
             workspaceId: authorization.approved_workspace_id ?? '',
         };
+        assertUserOpen(context.userId);
         const credential = decryptConnectCredential<ConnectCredential>(
             authorization.credential_ciphertext,
             config.encryptionKey,
@@ -116,6 +118,7 @@ export default defineEventHandler(async (event) => {
                 Date.now()
             );
         }
+        assertUserOpen(context.userId);
         return {
             status: 'approved',
             credential,

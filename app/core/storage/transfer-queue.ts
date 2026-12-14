@@ -23,7 +23,8 @@ import {
 } from '~~/shared/files/file-kind';
 import { err, reportError } from '~/utils/errors';
 import { getActiveStorageProvider } from './provider-registry';
-import type { ObjectStorageProvider } from './types';
+import type { ObjectStorageProvider, PresignedUrlResult } from './types';
+import { isGenerationStorageId } from './generation';
 import { cacheDownloadedFile, cleanupFileCache, markUploadedFileCached, usableFileBlob } from './file-cache';
 import { isCloudFileStorageConfigured, isCloudFileStorageEnabled, loadFilePolicy } from './file-policy';
 import type { FilePolicy } from '~~/shared/storage/file-policy';
@@ -194,6 +195,25 @@ export class FileTransferQueue {
 
     hasDirectUploads(): boolean { return this.directUploads > 0; }
 
+    /** Reopening deleted metadata requires a fresh quota reservation even without local bytes. */
+    async reserveRestore(meta: FileMeta, context: BoundQueueContext, assertCurrent: () => void): Promise<void> {
+        const bound = { ...context, scopeGeneration: this.scopeGeneration };
+        this.assertBoundContext(bound);
+        assertCurrent();
+        if (!this.uploadsEnabled || !isGenerationStorageId(meta.storage_id)) {
+            throw new Error('Cloud file restore is unavailable.');
+        }
+        const result = await withStorageDeadline(signal => this.provider.getPresignedUploadUrl({
+            workspaceId: context.workspaceId, hash: meta.hash, mimeType: normalizeTransferMime(meta.mime_type),
+            sizeBytes: meta.size_bytes, expectedStorageId: meta.storage_id, signal,
+        }));
+        this.assertBoundContext(bound);
+        assertCurrent();
+        if (!this.uploadsEnabled || !result.reused || result.storageId !== meta.storage_id || result.url !== '') {
+            throw new Error('Cloud file restore could not verify the original version.');
+        }
+    }
+
     /** Large user-selected files remain outside IndexedDB and are published after commit. */
     async uploadDirect(meta: FileMeta, blob: Blob, context: BoundQueueContext, assertCurrent: () => void): Promise<FileMeta> {
         this.assertBoundContext(context);
@@ -213,7 +233,8 @@ export class FileTransferQueue {
             this.assertBoundContext(context);
             assertCurrent();
             if (isCloudFileStorageEnabled()) await markUploadedFileCached(context.db, context.workspaceId, this.provider.id, meta.hash).catch(() => {});
-            return { ...meta, storage_id: storageId, storage_provider_id: this.provider.id };
+            return { ...meta, storage_id: storageId, storage_provider_id: this.provider.id,
+                ...(isGenerationStorageId(storageId) ? { mime_type: normalizeTransferMime(meta.mime_type) } : {}) };
         } finally {
             this.abortControllers.delete(transfer.id);
             this.running.delete(transfer.id);
@@ -972,6 +993,7 @@ export class FileTransferQueue {
             bytes_done: 0,
         }, context.db, transfer.lease_token);
 
+        const expectedStorageId = isGenerationStorageId(meta.storage_id) ? meta.storage_id : undefined;
         // Direct uploads have no durable retry row. Retry admission only, before
         // sending bytes, so an overlapping billing lease is invisible to the user.
         const presign = await (async () => {
@@ -979,6 +1001,7 @@ export class FileTransferQueue {
                 await this.assertTransferActive(transfer, context.db, signal);
                 try { return await this.provider.getPresignedUploadUrl({
                     workspaceId: transfer.workspace_id, hash: meta.hash,
+                    ...(expectedStorageId ? { expectedStorageId } : {}),
                     mimeType: meta.mime_type, sizeBytes: meta.size_bytes,
                     expiresInMs: urlOptions.expiry_ms, disposition: urlOptions.disposition, signal,
                 }); } catch (error) {
@@ -996,17 +1019,75 @@ export class FileTransferQueue {
         })();
         await this.assertTransferActive(transfer, context.db, signal);
 
-        // Convex storage requires Content-Type header set to the file's MIME type
-        // See: https://docs.convex.dev/file-storage/upload-files#calling-the-upload-apis-from-a-web-page
-        const uploadHeaders: Record<string, string> = {
-            'Content-Type': meta.mime_type,
-            ...(presign.headers ?? {}),
-        };
+        if (expectedStorageId && (!presign.reused || presign.storageId !== expectedStorageId)) {
+            throw new Error('The remote file version changed. Refresh before retrying.');
+        }
+        const managed = isGenerationStorageId(presign.storageId);
+        if (managed && !this.provider.commitUpload) throw new Error('Verified Cloud uploads are unavailable.');
+        if (presign.reused && (!managed || presign.url !== '')) throw new Error('Invalid Cloud reuse response.');
+        const storageId = presign.reused ? presign.storageId! : await this.sendBytes(
+            presign, meta, blobRow.blob, transfer, context.db, signal);
 
+        if (this.provider.commitUpload) {
+            await this.assertTransferActive(transfer, context.db, signal);
+            const current = await context.db.file_meta.get(meta.hash);
+            if ((initialRow && !current) || (current?.deleted && initialRow?.deleted !== true) ||
+                (managed && current?.storage_id !== initialRow?.storage_id && current?.storage_id !== storageId)) {
+                throw createAbortError();
+            }
+            await this.assertTransferActive(transfer, context.db, signal);
+            // Storage commit authors canonical sync metadata without a history
+            // envelope. A lost response must not preserve local-only provenance.
+            await context.db.transaction('rw', ['sync_state'], () => invalidateFirstBindEligibility(context.db));
+            await this.assertTransferActive(transfer, context.db, signal);
+            if (!presign.reused) await this.provider.commitUpload({
+                workspaceId: transfer.workspace_id,
+                hash: meta.hash,
+                storageId,
+                intentId: presign.intentId,
+                meta: toCommitMeta(managed ? { ...meta, mime_type: normalizeTransferMime(meta.mime_type) } : meta),
+                storageProviderId: this.provider.id,
+                signal,
+            });
+        }
+
+        await this.assertTransferActive(transfer, context.db, signal);
+        if (!source) await this.persistUploadMetadata(meta, storageId, context.db, transfer, signal);
+
+        await hooks.doAction('storage.files.upload:action:after', {
+            hash: meta.hash,
+            workspace_id: transfer.workspace_id,
+            storage_id: storageId,
+        });
+        return storageId;
+    }
+
+    private async sendBytes(
+        presign: PresignedUrlResult, meta: FileMeta, blob: Blob,
+        transfer: FileTransfer, db: Or3DB, signal: AbortSignal,
+    ): Promise<string> {
+        if (!presign.url) throw new Error('Upload URL missing.');
+        // Signed S3 keys are lower-case. Merging a second Content-Type can
+        // cause fetch to concatenate the values, invalidating the signature.
+        const uploadHeaders = new Headers(presign.headers);
+        if (!uploadHeaders.has('content-type')) uploadHeaders.set('content-type', meta.mime_type);
+        const managed = isGenerationStorageId(presign.storageId);
+        if (managed) {
+            const digest = parseHash(meta.hash);
+            if (!presign.intentId || resolveUploadMethod(presign) !== 'PUT' ||
+                uploadHeaders.get('if-none-match') !== '*' ||
+                uploadHeaders.get('content-type') !== normalizeTransferMime(meta.mime_type) ||
+                digest?.algorithm !== 'sha256' ||
+                uploadHeaders.get('x-amz-checksum-sha256') !==
+                    btoa(String.fromCharCode(...digest.hex.match(/../g)!.map(pair => Number.parseInt(pair, 16))))) {
+                throw new Error('Invalid immutable Cloud upload authorization.');
+            }
+        }
         const uploadResponse = await fetch(presign.url, {
             method: resolveUploadMethod(presign),
             headers: uploadHeaders,
-            body: blobRow.blob,
+            ...(managed ? { credentials: 'omit', redirect: 'error' } as const : {}),
+            body: blob,
             signal,
         }).catch((error: unknown) => {
             // A transport can abort its request without aborting this transfer.
@@ -1017,9 +1098,11 @@ export class FileTransferQueue {
             }
             throw error;
         });
-        await this.assertTransferActive(transfer, context.db, signal);
+        await this.assertTransferActive(transfer, db, signal);
 
-        if (!uploadResponse.ok) {
+        // A lost successful PUT may be retried against the same immutable key.
+        // Only the server's independent commit verification can accept its bytes.
+        if (!uploadResponse.ok && !(managed && uploadResponse.status === 412)) {
             // 413 Content Too Large - file exceeds storage provider's size limit
             if (uploadResponse.status === 413) {
                 const sizeMB = (meta.size_bytes / (1024 * 1024)).toFixed(2);
@@ -1062,35 +1145,6 @@ export class FileTransferQueue {
             );
         }
 
-        if (this.provider.commitUpload) {
-            await this.assertTransferActive(transfer, context.db, signal);
-            const current = await context.db.file_meta.get(meta.hash);
-            if ((initialRow && !current) || (current?.deleted && initialRow?.deleted !== true)) {
-                throw createAbortError();
-            }
-            await this.assertTransferActive(transfer, context.db, signal);
-            // Storage commit authors canonical sync metadata without a history
-            // envelope. A lost response must not preserve local-only provenance.
-            await context.db.transaction('rw', ['sync_state'], () => invalidateFirstBindEligibility(context.db));
-            await this.provider.commitUpload({
-                workspaceId: transfer.workspace_id,
-                hash: meta.hash,
-                storageId,
-                intentId: presign.intentId,
-                meta: toCommitMeta(meta),
-                storageProviderId: this.provider.id,
-                signal,
-            });
-        }
-
-        await this.assertTransferActive(transfer, context.db, signal);
-        if (!source) await this.persistUploadMetadata(meta, storageId, context.db, transfer, signal);
-
-        await hooks.doAction('storage.files.upload:action:after', {
-            hash: meta.hash,
-            workspace_id: transfer.workspace_id,
-            storage_id: storageId,
-        });
         return storageId;
     }
 
@@ -1137,6 +1191,8 @@ export class FileTransferQueue {
         });
         await this.assertTransferActive(transfer, context.db, signal);
 
+        const managed = isGenerationStorageId(meta.storage_id);
+        if (managed && presign.storageId !== meta.storage_id) throw new Error('Cloud file version changed.');
         const scopeGeneration = this.scopeGeneration;
         const browserLocation = Reflect.get(globalThis, 'location') as { href: string; origin: string } | undefined;
         let fsDownload = false;
@@ -1157,7 +1213,7 @@ export class FileTransferQueue {
         let response = await fetch(presign.url, {
             method: presign.method ?? 'GET',
             headers,
-            credentials: 'include',
+            credentials: managed ? 'omit' : 'include',
             signal,
         });
         if (partial && (response.status === 416 || (response.status === 206 &&
@@ -1483,8 +1539,11 @@ export class FileTransferQueue {
                 await this.assertTransferActive(transfer, db, signal);
                 const existing = await db.file_meta.get(meta.hash);
                 if (!existing || existing.deleted) return;
+                if (isGenerationStorageId(storageId) && existing.storage_id !== meta.storage_id &&
+                    existing.storage_id !== storageId) throw createAbortError();
                 await db.file_meta.put({
                     ...existing,
+                    ...(isGenerationStorageId(storageId) ? { mime_type: normalizeTransferMime(meta.mime_type) } : {}),
                     storage_id: storageId,
                     storage_provider_id: this.provider.id,
                     updated_at: nowSec(),

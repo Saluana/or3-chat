@@ -1,3 +1,5 @@
+import { usesVersionedUploads } from '~/core/storage/generation';
+import { parseDocumentFileHashes } from '~/utils/documents/document-content';
 import { MAX_PENDING_OPS, countQueuedSyncOperations } from './outbox-queue';
 import { invalidateFirstBindEligibility, readHistory, sameHistory, requestHistoryReset, changedHistoryFromError, isHistoryProtocolBoundary, pauseHistoryProtocol, protocolPauseId, type HistoryGuard } from './history-incarnation';
 import { createRuntimeUuid } from '~~/shared/runtime-id';
@@ -736,6 +738,44 @@ export class OutboxManager {
         return packed;
     }
 
+    /** Immutable uploads must reserve quota and verify bytes before the first
+     * canonical metadata or reference. Never rewrite a captured UUID's payload.
+     * The transfer publishes its own higher-clock metadata in a new transaction.
+     */
+    private async waitingForFiles(op: PendingOp): Promise<boolean> {
+        if (op.operation !== 'put' || !op.payload) return false;
+        const payload = op.payload as Record<string, unknown>;
+        if (op.tableName === 'file_meta' && !payload.storage_id) {
+            // A later metadata capture or hard-delete tombstone can have
+            // flushed separately while the provisional version was waiting.
+            await this.db.transaction('rw', ['pending_ops', 'sync_state', 'file_meta', 'tombstones'], async tx => {
+                if (!await this.ownsClaim(op, tx)) return;
+                const current = await this.db.file_meta.get(op.pk);
+                const tombstone = !current && await this.db.tombstones.get('file_meta:' + op.pk);
+                if (((current?.storage_id || current?.deleted) && current.clock > op.stamp.clock) ||
+                    (tombstone && tombstone.clock > op.stamp.clock)) {
+                    await this.settleSuperseded(op, tx);
+                    await this.db.pending_ops.delete(op.id);
+                } else {
+                    const nextAttemptAt = Date.now() + DEFAULT_FLUSH_INTERVAL_MS;
+                    await this.settleSuperseded(op, tx, nextAttemptAt);
+                    await this.db.pending_ops.put({ ...op, status: 'retry_wait', nextAttemptAt,
+                        claimId: undefined, claimExpiresAt: undefined });
+                }
+            });
+            return true;
+        } else if ((op.tableName === 'messages' || op.tableName === 'posts') && payload.file_hashes) {
+            const hashes = Array.isArray(payload.file_hashes)
+                ? payload.file_hashes.filter((hash): hash is string => typeof hash === 'string')
+                : parseDocumentFileHashes(typeof payload.file_hashes === 'string' ? payload.file_hashes : null);
+            if (!hashes.length) return false;
+            const files = await this.db.file_meta.bulkGet([...new Set(hashes)]);
+            if (!files.some(file => file && !file.deleted && !file.storage_id)) return false;
+        } else return false;
+        await this.updateClaimedOp(op, { ...op, status: 'retry_wait', nextAttemptAt: Date.now() + DEFAULT_FLUSH_INTERVAL_MS });
+        return true;
+    }
+
     private async pushBatchWithSplit(
         batch: PendingOp[],
         generation: number,
@@ -763,10 +803,12 @@ export class OutboxManager {
         const valid: PendingOp[] = [];
         const sanitizedBatch: PendingOp[] = [];
         let localFailCount = 0;
+        const versioned = usesVersionedUploads();
         for (const op of batch) {
             if (generation !== this.lifecycleGeneration) {
                 return { successCount: 0, failCount: 0, deferred: false };
             }
+            if (versioned && await this.waitingForFiles(op)) continue;
             // Old code used the send-time wall clock for missing thread times.
             // An attempted legacy op cannot be safely normalized under its UUID.
             const payload = op.payload as Record<string, unknown> | undefined;
@@ -901,6 +943,9 @@ export class OutboxManager {
                         res.error === `Conflicting operation reuses processed op_id ${op.stamp.opId}`;
                     if (res.errorCode === 'STORED_RECORD_UNAVAILABLE') await this.holdOp(op, res.error!, undefined, res.evidenceRef);
                     else if (identityReuse) await this.holdOp(op, 'Server rejected reused operation identity');
+                    else if (op.tableName === 'file_meta' && res.errorCode === 'CONFLICT' && res.error === 'STORAGE_GENERATION_STALE') {
+                        await this.holdOp(op, 'This Cloud file version is no longer current. Refresh the workspace and check your backup before restoring.');
+                    }
                     else {
                         await this.handleFailedOp(op, generation, res.error, res.errorCode);
                         // Retryable content conflicts and throttling are not

@@ -176,6 +176,7 @@ export interface KvEntry {
 }
 
 export type Permission =
+    | 'account.delete'
     | 'workspace.read'
     | 'workspace.write'
     | 'workspace.settings.manage'

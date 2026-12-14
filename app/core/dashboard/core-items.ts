@@ -6,6 +6,7 @@ import { useIcon } from '~/composables/useIcon';
 import { listWorkspaceProfiles } from '~/core/workspace-profiles';
 
 export const coreSettingsPageLoaders = {
+    account: () => import('~/components/dashboard/account/AccountPage.vue'),
     appearance: () => import('~/components/dashboard/ThemePage.vue'),
     ai: () => import('~/components/dashboard/AiPage.vue'),
 };
@@ -23,6 +24,15 @@ export function createCoreDashboardItems(ssrAuthEnabled: boolean): DashboardPlug
             order: 1,
             access,
             pages: [
+                ...(ssrAuthEnabled ? [{
+                    id: 'account-settings',
+                    title: 'Account',
+                    description: 'Profile and account settings',
+                    iconToken: 'sidebar.user' as const,
+                    order: 100,
+                    access: { authRequired: true },
+                    component: coreSettingsPageLoaders.account,
+                }] : []),
                 {
                     id: 'theme-settings',
                     title: 'Appearance',

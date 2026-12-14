@@ -1,3 +1,4 @@
+import { assertUserOpen } from '../../../utils/account-deletion/registry';
 import { createError, defineEventHandler } from 'h3';
 import { requireWorkspaceSession } from '../../workspaces/_helpers';
 import { getConnectServerConfig } from '../../../connect/config';
@@ -93,6 +94,7 @@ export default defineEventHandler(async (event) => {
                             environment.access_credential_ciphertext
                         )
                     ) {
+                        assertUserOpen(userId);
                         await store.rotateEnvironmentCredential(
                             environment.id,
                             'access',
@@ -116,6 +118,9 @@ export default defineEventHandler(async (event) => {
                         basePath: binding.basePath,
                     };
                 })
-        ).then((environments) => environments.filter(Boolean)),
+        ).then((environments) => {
+            assertUserOpen(userId);
+            return environments.filter(Boolean);
+        }),
     };
 });

@@ -3,6 +3,7 @@ import Dexie from 'dexie';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Or3DB } from '~/db/client';
 import { getWriteTxTableNames } from '~/db/util';
+import * as generations from '~/core/storage/generation';
 import { OutboxManager } from '../outbox-manager';
 import { getHookBridge, _resetHookBridge } from '../hook-bridge';
 import { FULL_HISTORY_PULL_RETENTION, type PendingOp, type PushBatch, type PushResult, type SyncProvider } from '~~/shared/sync/types';
@@ -84,6 +85,69 @@ describe('outbox durable recovery integration', () => {
         await scanned.promise;
         return { outbox, flushSpy };
     }
+
+    it('delays provisional metadata and its references until upload verification without starving unrelated edits', async () => {
+        vi.spyOn(generations, 'usesVersionedUploads').mockReturnValue(true);
+        const push = vi.fn(async ({ ops }: PushBatch) => accepted(ops));
+        const outbox = manager(provider(push));
+        const hash = 'sha256:' + 'a'.repeat(64);
+        const file = { hash, name: 'upload.png', kind: 'image' as const, mime_type: 'image/png', size_bytes: 5,
+            deleted: false, clock: 1, created_at: 1, updated_at: 1, ref_count: 1 };
+        await db.transaction('rw', getWriteTxTableNames(db, 'file_meta'), () => db.file_meta.put(file));
+        await db.transaction('rw', getWriteTxTableNames(db, 'messages'), () => db.messages.bulkPut([
+            { ...message('attachment'), file_hashes: JSON.stringify([hash]) }, message('unrelated')]));
+        await outbox.flush();
+        expect(push.mock.calls.flatMap(([batch]) => batch.ops.map(item => item.pk))).toEqual(['unrelated']);
+        const deferred = await db.pending_ops.toArray();
+        expect(deferred).toHaveLength(2);
+        expect(deferred.every(item => item.status === 'retry_wait' && item.attempts === 0)).toBe(true);
+        const storage_id = 'or3-generations-v1/namespace/workspace/version/digest';
+        await db.transaction('rw', getWriteTxTableNames(db, 'file_meta'), () => db.file_meta.put({ ...file, clock: 2, storage_id }));
+        await outbox.flush();
+        await db.pending_ops.toCollection().modify({ nextAttemptAt: 0 });
+        await outbox.flush();
+        const sent = push.mock.calls.flatMap(([batch]) => batch.ops);
+        expect(sent.filter(item => item.tableName === 'file_meta')).toEqual([
+            expect.objectContaining({ payload: expect.objectContaining({ storage_id }) })]);
+        expect(sent.some(item => item.pk === 'attachment')).toBe(true);
+        expect(await db.pending_ops.count()).toBe(0);
+    });
+
+    it('retires deferred metadata when a hard-delete tombstone flushes before the upload', async () => {
+        vi.spyOn(generations, 'usesVersionedUploads').mockReturnValue(true);
+        const push = vi.fn(async ({ ops }: PushBatch) => accepted(ops));
+        const outbox = manager(provider(push));
+        const hash = 'sha256:' + 'a'.repeat(64);
+        await db.transaction('rw', getWriteTxTableNames(db, 'file_meta'), () => db.file_meta.put({
+            hash, name: 'cancel.png', kind: 'image', mime_type: 'image/png', size_bytes: 5,
+            deleted: false, clock: 1, created_at: 1, updated_at: 1, ref_count: 1 }));
+        await outbox.flush();
+        await db.transaction('rw', getWriteTxTableNames(db, 'file_meta'), () => db.file_meta.delete(hash));
+        await outbox.flush();
+        await db.pending_ops.toCollection().modify({ nextAttemptAt: 0 });
+        await outbox.flush();
+        expect(push.mock.calls.flatMap(([batch]) => batch.ops.map(item => item.operation))).toEqual(['delete']);
+        expect(await db.pending_ops.count()).toBe(0);
+    });
+
+    it('holds stale generation metadata for review instead of indefinitely retrying it', async () => {
+        const push = vi.fn(async ({ ops }: PushBatch): Promise<PushResult> => ({
+            serverVersion: 1, results: ops.map(item => ({ opId: item.stamp.opId, success: false,
+                errorCode: 'CONFLICT', error: 'STORAGE_GENERATION_STALE' })),
+        }));
+        const outbox = manager(provider(push));
+        const hash = 'sha256:' + 'b'.repeat(64);
+        await db.transaction('rw', getWriteTxTableNames(db, 'file_meta'), () => db.file_meta.put({
+            hash, name: 'stale.png', kind: 'image', mime_type: 'image/png', size_bytes: 5,
+            storage_id: 'or3-generations-v1/namespace/ws/old/digest',
+            deleted: false, clock: 1, created_at: 1, updated_at: 1, ref_count: 1 }));
+        await outbox.flush();
+        await outbox.flush();
+        expect(push).toHaveBeenCalledOnce();
+        expect(await db.pending_ops.count()).toBe(0);
+        expect(await db.sync_quarantine.toArray()).toMatchObject([{ pk: hash, status: 'quarantined',
+            localRow: { storage_id: 'or3-generations-v1/namespace/ws/old/digest' } }]);
+    });
 
     it('wakes after a local transaction commits and coalesces its due rows in one push', async () => {
         const push = vi.fn(async ({ ops }: PushBatch) => accepted(ops));

@@ -362,6 +362,9 @@ export default defineNuxtConfig({
         '@nuxt/fonts',
         '@vite-pwa/nuxt',
         ...applicationPlan.modules,
+        ...(effectiveSsrAuthEnabled && effectiveStorageEnabled && effectiveSyncEnabled &&
+            or3CloudConfig.sync.provider === 'sqlite' && or3CloudConfig.storage.provider === 's3' &&
+            !isStaticGenerateBuild ? ['./packages/versioned-storage/module'] : []),
     ],
     // Use the "app" folder as the source directory (where app.vue, pages/, layouts/, etc. live)
     srcDir: 'app',

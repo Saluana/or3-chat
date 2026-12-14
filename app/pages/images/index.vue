@@ -27,7 +27,7 @@ import { useToast, useIcon } from '#imports';
 import { useThemeOverrides } from '~/composables/useThemeResolver';
 import { captureWorkspaceOwner, useImageFileActions } from './image-file-actions';
 import { useImageGallery } from './useImageGallery';
-import type { ImageLibraryView } from './image-library';
+import { imageRestoreFailure, type ImageLibraryView } from './image-library';
 
 const gallery = useImageGallery({
     onWorkspaceChange: () => {
@@ -326,13 +326,13 @@ async function applyImageMutation(mode: keyof typeof imageMutations, attempted: 
         return { changed: changed.length > 0, partial };
     } catch (error) {
         if (restoring) {
-            reportError(error, { code: 'ERR_DB_WRITE_FAILED', message: 'Failed to restore images.', tags: { domain: 'images', action: 'restore' } });
+            reportError(error, { silent: true, code: 'ERR_DB_WRITE_FAILED', message: 'Failed to restore images.', tags: { domain: 'images', action: 'restore' } });
         } else {
             reportError(fileDeleteError(mode === 'hard-delete' ? 'Failed to permanently delete images' : 'Failed to delete images', error));
         }
         toast.add({
             title: operation.failedTitle,
-            description: restoring ? 'We could not restore the selected images.' : 'We could not remove the selected images.',
+            description: restoring ? imageRestoreFailure(error) : 'We could not remove the selected images.',
             color: 'error',
         });
         return { changed: false, partial: true };

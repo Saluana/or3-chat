@@ -188,6 +188,10 @@ export default defineEventHandler(async (event) => {
         throw createError({ statusCode: 500, statusMessage: 'Storage adapter not configured' });
     }
 
+    if (adapter.externalStorageGenerations && body.data.storage_id && body.data.storage_id !== liveFile.storageId) {
+        throw createError({ statusCode: 409, statusMessage: 'File changed. Refresh before downloading.' });
+    }
+
     // Cached request sessions must not authorize signing after membership changes.
     await requireStorageWorkspaceAccess(event, session, body.data.workspace_id);
 

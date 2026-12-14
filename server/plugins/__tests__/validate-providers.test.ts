@@ -1,3 +1,7 @@
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const state = vi.hoisted(() => ({ config: {} as Record<string, unknown> }));
@@ -13,6 +17,29 @@ describe('provider startup validation', () => {
         vi.restoreAllMocks();
         vi.unstubAllEnvs();
         vi.unstubAllGlobals();
+    });
+
+    it('prevents switching an enrolled SQLite file to an unaudited FS writer', async () => {
+        const root = mkdtempSync(join(tmpdir(), 'or3-sqlite-switch-'));
+        const file = join(root, 'data.sqlite');
+        try {
+            const database = new DatabaseSync(file);
+            try {
+                database.exec("CREATE TABLE storage_generation_uploads(storage_provider_id TEXT); INSERT INTO storage_generation_uploads VALUES ('s3')");
+            } finally { database.close(); }
+            vi.stubEnv('OR3_SQLITE_DRIVER', 'better-sqlite3');
+            vi.stubEnv('OR3_SQLITE_DB_PATH', file);
+            vi.stubEnv('OR3_STORAGE_S3_GENERATION_NAMESPACE_ID', undefined);
+            vi.stubEnv('OR3_STORAGE_S3_GENERATION_JOURNAL_PATH', undefined);
+            vi.stubEnv('OR3_STORAGE_S3_GENERATION_CLEANUP_ENABLED', undefined);
+            state.config = { auth: { enabled: true }, sync: { enabled: true, provider: 'sqlite' }, storage: { enabled: true, provider: 'fs' } };
+            const { default: validate } = await import('../99.validate-providers');
+            const run = validate as unknown as () => void;
+            expect(run).toThrow(/S3 generation history/);
+            vi.stubEnv('OR3_STORAGE_S3_GENERATION_NAMESPACE_ID', '3c41ffd2-7ca1-4792-b0ed-7ad30254ac79');
+            vi.stubEnv('OR3_STORAGE_S3_GENERATION_JOURNAL_PATH', join(root, 'ledger.sqlite'));
+            expect(run).toThrow(/SQLite and S3/);
+        } finally { rmSync(root, { recursive: true, force: true }); }
     });
 
     it('requires a pinned separate service identity for the built-in production vault', async () => {

@@ -194,7 +194,8 @@ export async function restoreCloudWorkspace(file: Blob, session: ReturnType<type
             destination.assertCurrent();
             const row = metadata.get(original.hash)!;
             // The backup File is the durable source. Never stage its originals in IndexedDB.
-            rebound.set(row.hash, await retryRateLimit(() => queue!.uploadDirect(row, original.body,
+            rebound.set(row.hash, await retryRateLimit(() => queue!.uploadDirect(
+                { ...row, storage_id: undefined, storage_provider_id: undefined }, original.body,
                 { db: destination.db, workspaceId: target.id }, destination.assertCurrent), destination.assertCurrent));
             destination.assertCurrent();
             onProgress(Math.round(++completed / (originals.length + rowCount || 1) * 100));

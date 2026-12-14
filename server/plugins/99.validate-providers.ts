@@ -4,6 +4,7 @@
  * Purpose:
  * Strict-mode validation for provider registrations.
  */
+import { readVersionedStorageMode, requireUnenrolledStorage } from '../utils/storage/versioned-runtime-config';
 import { isAbsolute } from 'node:path';
 import { env } from 'node:process';
 import { listSecretStoreIds } from '../secrets/registry';
@@ -29,6 +30,17 @@ function isStrictMode(): boolean {
 export default defineNitroPlugin(() => {
     const completeConfig = useRuntimeConfig();
     if (import.meta.prerender) return;
+    const versioned = readVersionedStorageMode(env);
+    if (Boolean(versioned) !== (completeConfig.public?.storage?.versionedUploads === true)
+        || (versioned && (!completeConfig.auth?.enabled || !completeConfig.sync?.enabled
+            || completeConfig.sync.provider !== 'sqlite' || !completeConfig.storage?.enabled
+            || completeConfig.storage.provider !== 's3'))) {
+        throw new Error('[or3-cloud-config] S3 generation storage requires an authenticated SQLite and S3 server build.');
+    }
+    if (!versioned && completeConfig.auth?.enabled && completeConfig.sync?.provider === 'sqlite'
+        && (!completeConfig.sync.enabled || !completeConfig.storage?.enabled || completeConfig.storage.provider !== 's3')) {
+        requireUnenrolledStorage(env);
+    }
     const secrets = completeConfig.secrets as typeof completeConfig.secrets | undefined;
     if (secrets?.provider === 'or3-secrets') {
         const rawUid: unknown = secrets.serviceUid;

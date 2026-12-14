@@ -1,5 +1,19 @@
+import { PendingCloudDeleteError } from '~/core/storage/generation';
+import { normalizeError, presentError } from '~~/shared/errors';
 import type { FileMeta } from '~/db/schema';
 import type { ImageSummary } from '~/db/files-select';
+
+export function imageRestoreFailure(error: unknown): string {
+    if (error instanceof PendingCloudDeleteError) return error.message;
+    const detail = normalizeError(error, { source: 'storage' });
+    if (detail.status === 409 || detail.status === 410 || detail.status === 404) {
+        return 'The original Cloud version could not be verified. Refresh Trash and check your backup if the image is missing.';
+    }
+    if (detail.code === 'ERR_STORAGE_QUOTA_EXCEEDED' || detail.status === 403 || detail.status === 429) {
+        return presentError(detail).message;
+    }
+    return 'Check your connection and Cloud access, then refresh Trash and try again.';
+}
 
 export type ImageLibraryView =
     | 'all'

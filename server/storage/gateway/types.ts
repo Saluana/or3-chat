@@ -47,6 +47,8 @@ export interface PresignUploadRequest {
     expiresInMs?: number;
     /** Optional disposition hint (e.g. inline/attachment). Provider may honor. */
     disposition?: string;
+    /** A restore must reuse this exact verified generation, never allocate a successor. */
+    expectedStorageId?: string;
     /** Optional hard workspace quota. Providers with reservation support enforce this atomically. */
     workspaceQuotaBytes?: number;
 }
@@ -63,6 +65,8 @@ export interface PresignUploadRequest {
  * - `storageId`: Optional backend-specific storage identifier
  */
 export interface PresignUploadResponse {
+    /** A verified reuse has no upload credentials. Skip both PUT and commit. */
+    reused?: true;
     url: string;
     expiresAt?: number;
     headers?: Record<string, string>;
@@ -153,9 +157,11 @@ export interface StorageGatewayAdapter {
      * any upload authority. Logical deletion/receipt expiry cannot release bytes.
      */
     atomicUploadQuota?: 'retained-v1';
-    /** Dormant external immutable-generation pairing. Never set solely because
+    /** Opt-in external immutable-generation pairing. Never set solely because
      * canonical queries or native-provider deletion coordination are present. */
     externalStorageGenerations?: { version: 1; syncProviderId: string;
+        /** Separate cursor for interrupted uploads. A cleanup selection never implicitly widens its scope. */
+        recoverUploads?: (input: { workspaceId: string; retentionSeconds: number; limit: number; cursor?: string }, coordinator: ExternalStorageGenerationCoordinatorV1) => Promise<StorageReclamationProgress>;
         /** Only a qualified pair may expose this destructive operation. It must
          * recheck canonical eligibility and remove only the specified IDs. */
         reclaimBatch?: (input: { workspaceId: string; retentionSeconds: number; limit: number; cursor?: string; generationIds: string[] }, coordinator: ExternalStorageGenerationCoordinatorV1) => Promise<StorageReclamationProgress>;

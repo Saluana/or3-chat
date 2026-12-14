@@ -24,6 +24,8 @@ import type { FileKind } from '~~/shared/files/file-kind';
 
 /** Result of generating a presigned URL for upload or download. */
 export interface PresignedUrlResult {
+    /** A verified generation was reserved. Do not upload or commit again. */
+    reused?: true;
     url: string;
     headers?: Record<string, string>;
     expiresAt: number;
@@ -60,6 +62,7 @@ export interface ObjectStorageProvider {
     };
 
     getPresignedUploadUrl(input: {
+        expectedStorageId?: string;
         workspaceId: string;
         hash: string;
         mimeType: string;

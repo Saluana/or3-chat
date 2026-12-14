@@ -1,3 +1,4 @@
+import { assertLegacyBackupStorage } from './generation-safety';
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { lstat, readdir } from 'node:fs/promises';
 import { isAbsolute, join, resolve } from 'node:path';
@@ -243,6 +244,8 @@ export async function enumerateBackups(directory: string): Promise<BackupListing
 }
 
 export function assertBackupMatchesDeployment(manifest: Partial<BackupManifest>, backupEnv: Record<string, string>, state: ManagedState, env: Record<string, string>) {
+  assertLegacyBackupStorage(backupEnv);
+  assertLegacyBackupStorage(env);
   if (manifest.mode !== state.mode || manifest.appVersion === undefined || manifest.image === undefined) {
     throw new Error(`Backup ${manifest.backupId} does not match the managed deployment mode.`);
   }
