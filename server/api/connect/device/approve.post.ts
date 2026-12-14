@@ -1,3 +1,4 @@
+import { assertUserOpen } from '../../../utils/account-deletion/registry';
 import { randomBytes } from 'node:crypto';
 import { createError, defineEventHandler, getRequestIP } from 'h3';
 import { readLimitedJsonBody } from '../../../utils/security/limited-json-body';
@@ -55,6 +56,7 @@ export default defineEventHandler(async (event) => {
         createConnectUserCodeLookup(code, config.encryptionKey),
         Date.now()
     );
+    assertUserOpen(session.user.id);
     if (
         authorization &&
         authorization.status !== 'pending' &&
@@ -162,6 +164,7 @@ export default defineEventHandler(async (event) => {
         encryptionKey: config.encryptionKey,
         store,
     }).catch(() => undefined);
+    assertUserOpen(session.user.id);
     return {
         connected: true,
         environment: {

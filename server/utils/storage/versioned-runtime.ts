@@ -12,6 +12,10 @@ import { getActiveSyncGatewayAdapter, registerSyncGatewayPairing } from '../../s
 import { getActiveStorageGatewayAdapter, registerStorageGatewayPairing } from '../../storage/gateway/registry';
 import { readVersionedStorageMode, requireUnenrolledStorage, versionedStorageScopeId } from './versioned-runtime-config';
 import { guardedPush, installVersionedWriteGuards } from './versioned-runtime-guards';
+import { hasAccountTable, deletionDigest } from '../account-deletion/journal';
+import { registerWebhookStore } from '../webhooks/store/registry';
+import { durableWebhookStore } from '../account-deletion/webhooks';
+import { installDurableConnectionStore } from '../plugins/connections/store/sqlite-closure';
 import { openVersionedJournal } from './versioned-journal';
 import { createVersionedStorageAdapter } from './versioned-adapter';
 
@@ -108,7 +112,8 @@ export async function prepareVersionedStorage(runtime: Runtime) {
         requestChecksumCalculation: 'WHEN_REQUIRED', responseChecksumValidation: 'WHEN_REQUIRED',
         maxAttempts: 2,
     });
-    const dispose = () => { client.destroy(); journal.close(); };
+    let accountJournal: ReturnType<typeof openVersionedJournal> | undefined;
+    const dispose = () => { client.destroy(); accountJournal?.close(); journal.close(); };
     try {
         journal.verify();
         const versioning = await client.send(new GetBucketVersioningCommand({ Bucket: bucket }),
@@ -119,19 +124,59 @@ export async function prepareVersionedStorage(runtime: Runtime) {
         // The provider also refreshes versioning inside every retirement.
         const store = new S3GenerationStore({ client, bucket, keyPrefix, namespaceId, enabled: true, cleanupEnabled });
         const guarded = journal.guard(coordinator);
+        const accepting = process.env.OR3_ACCOUNT_DELETION_ENABLED === 'true';
+        const enrolled = accepting || hasAccountTable(database);
+        const account = enrolled ? await import('../account-deletion/runtime') : null;
+        if (account) {
+            // This guard is deliberately inaccessible to ordinary admin or
+            // scheduled cleanup. Only confirmed, fenced account jobs use it.
+            accountJournal = openVersionedJournal({
+                path: journalPath, database, namespaceId, cleanupEnabled: true,
+                scopeId: versionedStorageScopeId({ endpoint, bucket, keyPrefix }),
+            });
+        }
         const removeGuards = installVersionedWriteGuards(database);
+        const deps: Prepared = {
+            namespaceId, cleanupEnabled, coordinator: guarded, store,
+            getRawDb: () => {
+                if (database !== getRawDb()) throw new Error('Canonical SQLite connection changed.');
+                return database;
+            },
+            uploadLifetimeSeconds: Math.min(config.urlTtlSeconds, 900), maxUploadBytes: 1024 ** 3,
+        };
         return () => {
+            let uninstall: (() => void) | undefined;
             try {
-                const uninstall = installPairing({
-                    namespaceId, cleanupEnabled, coordinator: guarded, store,
-                    getRawDb: () => {
-                        if (database !== getRawDb()) throw new Error('Canonical SQLite connection changed.');
-                        return database;
-                    },
-                    uploadLifetimeSeconds: Math.min(config.urlTtlSeconds, 900), maxUploadBytes: 1024 ** 3,
+                uninstall = installPairing(deps);
+                // Provider defaults would silently lower synchronous to NORMAL
+                // on lazy initialization, including deployments with intake off.
+                registerWebhookStore({ id: 'sqlite', order: 100, create: () => durableWebhookStore(deps.getRawDb()) });
+                installDurableConnectionStore(database);
+                const finish = () => { uninstall?.(); removeGuards(); dispose(); };
+                if (!account || !accountJournal) return finish;
+                const sync = getActiveSyncGatewayAdapter();
+                const legacy = getActiveStorageGatewayAdapter();
+                if (!sync || !legacy || sync.id !== 'sqlite' || legacy.id !== 's3') throw new Error('Missing enrolled storage.');
+                const privateDeps = {
+                    ...deps, coordinator: accountJournal.guard(coordinator), cleanupEnabled: true,
+                    store: new S3GenerationStore({ client, bucket, keyPrefix, namespaceId, enabled: true, cleanupEnabled: true }),
+                };
+                const gateway = createS3GenerationGateway({
+                    enabled: true, cleanupEnabled: true,
+                    resolve: () => ({ ...privateDeps, sync, syncProviderId: sync.id }),
                 });
-                return () => { uninstall(); removeGuards(); dispose(); };
+                const vault = runtime.secrets;
+                const stop = account.installAccountDeletion({
+                    getDb: deps.getRawDb, journal: accountJournal.accounts,
+                    providerId: runtime.auth.provider, accepting, keyPrefix, bucket, client,
+                    deps: { ...privateDeps, sync, gateway, legacy },
+                    billingEnabled: runtime.public.hostedBillingEnabled === true,
+                    vaultBinding: deletionDigest(JSON.stringify([vault?.provider ?? '', vault?.namespace,
+                        vault?.vaultId, process.env.OR3_ACCOUNT_DELETION_VAULT_CATALOG_PATH])),
+                });
+                return async () => { try { await stop(); } finally { finish(); } };
             } catch (error) {
+                uninstall?.();
                 removeGuards();
                 dispose();
                 throw error;

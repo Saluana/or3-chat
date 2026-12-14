@@ -2,6 +2,7 @@
  * Keep this journal on an independently protected volume. Restored sync
  * databases must still contain each irreversible S3 decision.
  */
+import { accountJournal, hasAccountTable, verifyAccountHistory } from '../account-deletion/journal';
 import { createHash } from 'node:crypto';
 import { closeSync, constants, fsyncSync, lstatSync, openSync, realpathSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -92,6 +93,7 @@ export function initializeVersionedJournal(options: Binding & { database?: Versi
     const path = privateDirectory(options);
     if (options.database) {
         requireSeparateDatabase(options.database, path);
+        requireProof(!hasAccountTable(options.database));
         for (const table of ['storage_generation_uploads', 'storage_object_generations']) {
             requireProof(!options.database.prepare("SELECT 1 FROM " + table + " WHERE storage_provider_id='s3' LIMIT 1").get());
         }
@@ -155,6 +157,7 @@ function verifyNamespace(database: VersionedJournalDatabase, namespaceId: string
 function verifyHistory(db: DatabaseSync, database: VersionedJournalDatabase, namespaceId: string) {
     requireProof(db.prepare('PRAGMA quick_check(1)').get()?.quick_check === 'ok');
     verifyNamespace(database, namespaceId);
+    verifyAccountHistory(db, database);
     const find = db.prepare('SELECT phase, receipt FROM decisions WHERE id=?');
     let sealed = 0;
     for (const row of database.prepare(HISTORY).iterate()) {
@@ -297,5 +300,5 @@ export function openVersionedJournal(options: Options) {
         closed = true;
         db.close();
     }
-    return { verify, guard, close };
+    return { verify, guard, close, accounts: accountJournal(db, database, check) };
 }

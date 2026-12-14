@@ -12,6 +12,7 @@ import { SqliteSyncGatewayAdapter } from '~~/node_modules/or3-provider-sqlite/di
 import { getActiveStorageGatewayAdapter, getStorageGatewayAdapter, registerStorageGatewayAdapter, registerStorageGatewayDecorator } from '../../../storage/gateway/registry';
 import { getActiveSyncGatewayAdapter, getSyncGatewayAdapter, registerSyncGatewayAdapter } from '../../../sync/gateway/registry';
 import type { StorageGatewayAdapter } from '../../../storage/gateway/types';
+import { getActiveWebhookStore } from '../../webhooks/store/registry';
 import { initializeVersionedJournal } from '../versioned-journal';
 import { readVersionedStorageMode, requireUnenrolledStorage, versionedStorageScopeId } from '../versioned-runtime-config';
 import { installVersionedStorage } from '../versioned-runtime';
@@ -27,7 +28,7 @@ vi.mock('../../../utils/webhooks/runtime', () => ({ emitWebhookSystemHook: vi.fn
 const roots: string[] = [];
 const shutdown: Array<() => void> = [];
 afterEach(async () => {
-    shutdown.splice(0).reverse().forEach(stop => stop());
+    for (const stop of shutdown.splice(0).reverse()) await stop();
     await destroySqliteDb();
     vi.restoreAllMocks();
     vi.unstubAllEnvs();
@@ -68,6 +69,19 @@ describe('S3 generation activation', () => {
         expect(readVersionedStorageMode({ ...settings, OR3_STORAGE_S3_GENERATION_CLEANUP_ENABLED: 'true' })?.cleanupEnabled).toBe(true);
         expect(() => readVersionedStorageMode({ ...settings, OR3_STORAGE_S3_GENERATION_CLEANUP_ENABLED: 'yes' })).toThrow(/flag/);
     });
+    it('activates account removal separately from ordinary cleanup and stops intake on restart', async () => {
+        fixture();
+        vi.stubEnv('OR3_ACCOUNT_DELETION_ENABLED', 'true');
+        const { accountDeletionEnabled } = await import('../../account-deletion/registry');
+        const stop = await install();
+        try {
+            expect(accountDeletionEnabled()).toBe(true);
+            expect(getRawDb().prepare('SELECT count(*) AS n FROM account_deletions').get()).toEqual({ n: 0 });
+        } finally { await stop(); }
+        vi.stubEnv('OR3_ACCOUNT_DELETION_ENABLED', 'false');
+        shutdown.push(await install());
+        expect(accountDeletionEnabled()).toBe(false);
+    });
     it('fails before reaching the object store if durability is insufficient', async () => {
         const send = fixture();
         vi.stubEnv('OR3_SQLITE_PRAGMA_SYNCHRONOUS', 'NORMAL');
@@ -91,6 +105,9 @@ describe('S3 generation activation', () => {
         shutdown.push(registerStorageGatewayDecorator(decorate));
         shutdown.push(await install());
         expect(send).toHaveBeenCalledOnce();
+        const webhooks = getActiveWebhookStore();
+        expect(await webhooks?.listAdminWebhooks()).toEqual([]);
+        expect(getRawDb().pragma?.('synchronous')).toEqual([{ synchronous: 2 }]);
         const sync = getActiveSyncGatewayAdapter()!;
         expect(getSyncGatewayAdapter('sqlite')).toBe(sync);
         expect(sync.capabilities?.externalStorageGenerations).toBe('v1');

@@ -20,7 +20,12 @@ async function waitForWorkspaceClient(page: Page, clientUrl: string, workspaceId
         const client = await import(url);
         const { tryGetHooks } = await import(new URL('../core/hooks/useHooks.ts', url).href);
         return client.getActiveWorkspaceId() === target && Boolean(tryGetHooks());
-    }, { url: clientUrl, target: workspaceId }), { timeout: 30_000 }).toBe(true);
+    }, { url: clientUrl, target: workspaceId }).catch((error: unknown) => {
+        // A startup redirect can replace the document during the dynamic
+        // import. Recheck the new document under the same readiness deadline.
+        if (/Execution context was destroyed/.test(String(error))) return false;
+        throw error;
+    }), { timeout: 30_000 }).toBe(true);
 }
 
 async function start(page: Page, beforeBind?: (context: { clientUrl: string; workspaceId: string; headers: Record<string, string>; syncHistory: Record<string, string>; releaseBind(): void }) => Promise<void>) {

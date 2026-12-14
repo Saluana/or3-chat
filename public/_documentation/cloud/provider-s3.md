@@ -116,7 +116,7 @@ Workspace metadata can sync even if the original upload fails.
 
 #### Production release gate for direct transfers
 
-Use a separate private production bucket and server-only credentials scoped
+Use a private production bucket isolated from test data and server-only credentials scoped
 as narrowly as the provider supports. Keep public access blocked and allow
 only the actual production HTTPS origin and required methods and headers.
 Do not include a staging origin or wildcard. CORS is a browser control, not
@@ -331,7 +331,9 @@ its original generation ID in the storage path and a verified restore reservatio
 Neither path issues another upload grant. A claimed generation cannot be
 restored. Replacement waits for confirmed deletion and gets a new identity.
 Older canonical files remain readable, including legacy hashes. Versioned mode
-refuses mutable writes, implicit adoption and cleanup of those legacy objects.
+refuses mutable writes and implicit adoption of those legacy objects. Ordinary
+retention leaves them in place. [Account deletion](/documentation/cloud/admin-customer-operations#account-deletion)
+handles legacy versions after verifying exclusive ownership in the existing bucket.
 Use the offline backup preparation below for legacy MD5 imports.
 
 ### Cleanup and disaster recovery
@@ -405,6 +407,31 @@ incomplete cleanup before rerunning.
 mode, qualify the complete browser transfer/Trash-restore flow, fresh-workspace
 backup recovery, retention policy, CORS, and the installed provider pair. There is
 no automatic rollout or conversion of legacy data.
+
+## Account credential inventory
+
+Deployments without a server vault can skip this step. For OR3 Secrets, the runtime API can list only an exact scope. Seed a separate, durable SQLite inventory before enabling account deletion so the worker can find credentials for disabled plugins and workspaces a user has left. Use one inventory per vault and namespace, shared by every Chat writer on the same host.
+
+1. Stop Chat, all other credential writers and the vault service. Work from the vault custody environment with the current database. Verify the audit chain against an independently retained receipt. Only for a trusted first initialization without an earlier receipt, omit `--receipt-file`. Use new private output paths.
+2. From the Chat source root with Node 24 and dependencies installed, run the following with the configured namespace and vault ID. Use absolute paths, a private operator-owned directory (0700) for the catalog, and regular single-link files (0600) for the receipt and database.
+
+```sh
+umask 077
+mkdir -m 700 /srv/maintenance/new-catalog
+or3-secrets audit verify --vault-dir /srv/vault --key-file /srv/keys/master.key \
+  --receipt-file /srv/independent/previous-receipt.json > /srv/maintenance/head.json
+node --import tsx scripts/storage/init-account-vault.ts \
+  --database /srv/vault/vault.sqlite --receipt /srv/maintenance/head.json \
+  --catalog /srv/maintenance/new-catalog/catalog.sqlite \
+  --namespace or3 --vault-id "$VAULT_ID"
+```
+
+3. Continue only after both commands succeed. The importer matches the verified vault ID, audit sequence and MAC to the database and inventories scope metadata without reading secret values. Retain the new receipt independently. Install only the completed catalog in a separate durable, private Chat-owned directory (0700, file 0600). Keep the vault database, master key and verification receipts outside Chat.
+4. Set `OR3_ACCOUNT_DELETION_VAULT_CATALOG_PATH=/srv/recovery/private/catalog.sqlite` on every Chat worker before resuming writes. Keep this setting even when pausing new deletion requests. Ensure the service token allows metadata listing and deletion for all relevant scopes. Prevent untracked external writes. Restart the vault and Chat. Missing or mismatched inventory blocks deletion intake.
+
+Chat records a pending write before sending a credential and clears it after acknowledgement. An interrupted write can block the affected account's cleanup. Stop all writers and the vault again. Securely copy the **current** catalog into a fresh private maintenance directory, repeat audit verification to a fresh receipt, then run the importer against that copy with `--rescan`. The importer verifies continuity from the previous audit head before reconciling pending writes. Install the verified replacement while stopped and resume the worker. Never manually remove pending rows or restore the catalog independently. If the audit chain changed during a restore, reconcile deletion records and prevent credential resurrection before qualifying a new inventory.
+
+The worker deletes by revision and checks remaining metadata. Removing a saved credential does not revoke the token at its upstream provider. To exercise the flow against a disposable local vault with the OR3 Secrets CLI installed, run `bun run test:live scripts/test/account-credentials.live.test.ts --maxWorkers=1`.
 
 ## Prepare legacy SHA-256 backups offline
 

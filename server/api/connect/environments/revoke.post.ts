@@ -1,3 +1,4 @@
+import { assertUserOpen } from '../../../utils/account-deletion/registry';
 import {
     createError,
     defineEventHandler,
@@ -43,6 +44,7 @@ export default defineEventHandler(async (event) => {
     if (!environment) {
         throw createError({ statusCode: 404, statusMessage: 'Not Found' });
     }
+    assertUserOpen(userId);
     let result;
     try {
         result = await revokeConnectEnvironment(

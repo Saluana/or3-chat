@@ -87,6 +87,23 @@ describe('Connect device token public endpoint security', () => {
             .mockResolvedValue({ allowed: true, remaining: 10 });
     });
 
+    it('never delivers approved credentials after the owner closed the account', async () => {
+        const tokenHandler = await handler();
+        const { registerDeletionService } = await import('../../../utils/account-deletion/registry');
+        const release = registerDeletionService({
+            accepting: false, isClosed: id => id === 'user-one', identityClosed: () => false,
+            preview: vi.fn(), confirm: vi.fn(),
+        });
+        try {
+            getAuthorizationMock.mockResolvedValueOnce({
+                status: 'approved', approved_user_id: 'user-one', approved_workspace_id: 'workspace-one',
+                environment_id: 'environment-one', credential_ciphertext: 'closed',
+            });
+            await expect(tokenHandler({})).rejects.toMatchObject({ statusCode: 401 });
+            expect(rotateAuthorizationMock).not.toHaveBeenCalled();
+        } finally { release(); }
+    });
+
     it('allows a compliant three-second poll budget', async () => {
         const tokenHandler = await handler();
         await expect(tokenHandler({})).resolves.toEqual({

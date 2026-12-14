@@ -1,4 +1,6 @@
 import Stripe from 'stripe';
+import { closeBillingLocked } from './account-closure';
+import { isAccountClosed } from '../../../../server/utils/account-deletion/registry';
 import { createHash, randomUUID } from 'node:crypto';
 import { BillingAccountMissingError, BillingBusyError, BillingCommandError, BillingStore, type BillingAccount, type BillingOffer, type OfferCommand, type SupportCommand } from './store';
 import type { BillingInterval, BillingSettings } from '../types';
@@ -249,8 +251,32 @@ export class BillingService {
         return this.status(userId);
     }
 
+    private requireOpen(userId: string) {
+        if (isAccountClosed(userId)) throw new BillingCommandError(409, 'account_closed', 'Account closure is in progress.');
+    }
+
+    private async closeLocked(userId: string, token: string) {
+        const check = () => {
+            if (!isAccountClosed(userId)) throw new BillingBusyError();
+        };
+        try {
+            await closeBillingLocked(this.store, this.stripe, /^(?:sk|rk)_live_/.test(this.config.secretKey), userId, token, check);
+        } catch {
+            this.store.recordReconcile(userId, token, 'failed');
+            throw new Error('Account billing closure requires verification.');
+        }
+    }
+
+    async closeAccount(userId: string) {
+        if (!isAccountClosed(userId)) throw new BillingBusyError();
+        if (!this.store.findAccount(userId)) return;
+        await this.store.exclusive(userId, token => this.closeLocked(userId, token), { existingOnly: true });
+    }
+
     async checkout(userId: string, interval: BillingInterval = 'year', expectedOfferId?: string): Promise<string> {
-        return this.store.exclusive(userId, async token => {
+        this.requireOpen(userId);
+        const url = await this.store.exclusive(userId, async token => {
+            this.requireOpen(userId);
             // An operator purchase pause stops creating or handing out Checkout sessions.
             // Sessions already opened can still complete at Stripe; their webhooks are processed normally.
             if (await isPaused('purchases')) throw new BillingCommandError(503, 'service_paused', 'New purchases are paused. Existing subscriptions and billing management are unaffected.');
@@ -265,6 +291,7 @@ export class BillingService {
                 : this.store.currentOffer()!;
             if (!account.customer_id) {
                 await this.validatePrice(offer);
+                this.requireOpen(userId);
                 const customer = await this.stripe.customers.create({}, {
                     idempotencyKey: `or3-customer-${createHash('sha256').update(userId).digest('hex')}`,
                 });
@@ -326,6 +353,8 @@ export class BillingService {
             const session = await this.createCheckoutSession(userId, token, account.customer_id!, price, attempt, managed);
             return this.checkoutUrl(session, managed, expectedOfferId);
         });
+        this.requireOpen(userId);
+        return url;
     }
 
     private checkoutUrl(session: Stripe.Checkout.Session, managed: boolean, expectedOfferId?: string) {
@@ -340,6 +369,8 @@ export class BillingService {
 
     /** Creates, or with a reused attempt key replays, one Checkout session and records it. */
     private async createCheckoutSession(userId: string, token: string, customer: string, offer: PriceTerms, attempt: string, managed: boolean): Promise<Stripe.Checkout.Session> {
+        this.requireOpen(userId);
+        this.store.assertLease(userId, token);
         const session = await this.stripe.checkout.sessions.create({
             mode: 'subscription', customer,
             ...(managed ? { managed_payments: { enabled: true } } : {}),
@@ -354,9 +385,11 @@ export class BillingService {
     }
 
     async portal(userId: string): Promise<string> {
+        this.requireOpen(userId);
         const customer = this.store.account(userId).customer_id;
         if (!customer) throw new Error('No billing customer exists yet.');
         const session = await this.stripe.billingPortal.sessions.create({ customer, return_url: `${this.config.baseUrl}/billing` });
+        this.requireOpen(userId);
         return session.url;
     }
 
@@ -510,7 +543,10 @@ export class BillingService {
             await this.store.exclusive(account.user_id, async token => {
                 if (this.store.processed(event.id)) return;
                 if (review) this.store.openReview(account.user_id, token, review.kind, review.source);
-                await this.reconcileLocked(account.user_id, token);
+                // A portal opened before the fence can still change renewal.
+                // Enforce closure from current Stripe facts even after account cleanup.
+                if (isAccountClosed(account.user_id)) await this.closeLocked(account.user_id, token);
+                else await this.reconcileLocked(account.user_id, token);
                 this.store.markProcessed(event.id);
                 this.store.recordOutcome({ id: event.id, kind: event.type, userId: account.user_id, result: 'succeeded', code: null });
             });

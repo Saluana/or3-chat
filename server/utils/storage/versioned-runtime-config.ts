@@ -16,6 +16,11 @@ export function readVersionedStorageMode(env: NodeJS.ProcessEnv = process.env) {
     if (cleanup !== undefined && cleanup !== 'true' && cleanup !== 'false') {
         throw new Error('Invalid S3 generation cleanup flag. Use true or false.');
     }
+    const deletion = env.OR3_ACCOUNT_DELETION_ENABLED;
+    if (deletion !== undefined && deletion !== 'true' && deletion !== 'false') {
+        throw new Error('Invalid account deletion flag. Use true or false.');
+    }
+    if (deletion === 'true' && !namespaceId) throw new Error('Account deletion requires versioned SQLite and S3 storage.');
     if (!namespaceId && !journalPath && cleanup !== 'true') return null;
     if (!namespaceId || !/^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/.test(namespaceId)) {
         throw new Error('S3 generations require a stable, lowercase UUID v4 namespace.');
@@ -37,6 +42,9 @@ export function requireUnenrolledStorage(env: NodeJS.ProcessEnv = process.env) {
     const db = new DatabaseSync(file, { readOnly: true, allowExtension: false, defensive: true });
     try {
         db.exec('PRAGMA trusted_schema=OFF; PRAGMA busy_timeout=2000');
+        if (db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name IN ('account_deletions','closed_users')").get()) {
+            throw new Error('Account deletion history requires the original S3 namespace and recovery journal.');
+        }
         for (const table of ['storage_object_generations', 'storage_generation_uploads']) {
             if (db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(table) &&
                 db.prepare(`SELECT 1 FROM ${table} WHERE storage_provider_id='s3' LIMIT 1`).get()) {

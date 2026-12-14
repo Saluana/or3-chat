@@ -851,7 +851,7 @@
                     "category": "Advanced",
                     "categoryOrder": 5,
                     "order": 25,
-                    "summary": "Customer support, complimentary access and expiry limits, validated offer changes, storage accounting, operator-managed Linux filesystem cleanup, allowlisted S3 retention and interrupted upload recovery, completed-sync observations, provider checks, recovery coverage and audited activity."
+                    "summary": "Customer support, account deletion and receipt checks, complimentary access and expiry limits, validated offer changes, storage accounting, operator-managed Linux filesystem cleanup, allowlisted S3 retention and interrupted upload recovery, completed-sync observations, provider checks, recovery coverage and audited activity."
                 },
                 {
                     "name": "hosted-billing.md",

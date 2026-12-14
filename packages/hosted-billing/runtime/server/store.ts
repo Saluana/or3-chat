@@ -1,4 +1,5 @@
 import Database from 'better-sqlite3';
+import { isAccountClosed } from '../../../../server/utils/account-deletion/registry';
 import { createHmac, randomBytes, randomUUID } from 'node:crypto';
 import type { BillingInterval, BillingStatus, BillingSettings } from '../types';
 import { evaluateAccess, type SupportPause, type SupportState } from './entitlement';
@@ -425,7 +426,7 @@ export class BillingStore {
 
     /** A one-time, atomic decision. The caller supplies normalized, validated identities. */
     claimTrial(userId: string, email: string | null, network: string | null, now = Date.now()): void {
-        if (!email || !network) return; // A later request with a usable identity can retry.
+        if (!email || !network || isAccountClosed(userId)) return; // A later request with a usable identity can retry.
         const existingAccount = this.db.prepare('SELECT trial_ends_at, subscription_id, customer_id, paid_until FROM billing_accounts WHERE user_id = ?').get(userId) as BillingAccount | undefined;
         if (existingAccount && (existingAccount.trial_ends_at || existingAccount.subscription_id || existingAccount.customer_id || existingAccount.paid_until)) return;
         if (this.db.prepare('SELECT 1 FROM billing_trial_decisions WHERE user_id = ?').get(userId)) return;

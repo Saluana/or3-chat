@@ -80,6 +80,15 @@ function openCanonicalDatabase(Database, databasePath) {
     db.pragma('trusted_schema=OFF');
     db.pragma('query_only=ON');
     if (db.pragma('quick_check', { simple: true }) !== 'ok') throw new Error('Backup inspection SQLite quick_check failed');
+    // Enrollment survives a paused intake flag. Even an empty enrolled checkpoint
+    // can predate a closure in the independent journal. Reject partial schemas too,
+    // before any legacy, sync, filesystem or S3 inspection can certify the archive.
+    if (db.prepare(`SELECT 1 FROM sqlite_master WHERE name COLLATE NOCASE IN (
+      'account_deletions', 'account_deletion_targets', 'account_deletion_challenges',
+      'closed_users', 'closed_workspaces', 'closed_template_media'
+    ) LIMIT 1`).get()) {
+      throw new Error('Managed backup inspection cannot certify account deletion history. Verify the isolated checkpoint against its independent deletion journal.');
+    }
     for (const name of ['s_file_meta', 'kysely_migration']) {
       if (db.prepare('SELECT type FROM sqlite_master WHERE name = ?').get(name)?.type !== 'table') throw new Error('Unsupported offline canonical SQLite schema');
     }

@@ -8,6 +8,7 @@ import { PassThrough, Readable } from 'node:stream';
 import { createServer } from 'node:http';
 import { S3Client } from '@aws-sdk/client-s3';
 import * as inspector from '../../../scripts/docker/backup-inspect.mjs';
+import { assertLegacyBackupStorage } from '../src/backup/generation-safety';
 import { assertBackupMatchesDeployment } from '../src/backup/manifests';
 import { restoreBackupData, restorePreMutationSnapshot } from '../src/backup/restore';
 import { isSupportedS3BackupVersion, preflightRemoteRestore, remoteSource } from '../src/backup/remote';
@@ -58,6 +59,40 @@ test('S3 generations prevent managed restore and reconciliation before I/O', asy
     await expect(preflightRemoteRestore('', manifest, env, '')).rejects.toThrow(/S3 generations/);
     await expect(restoreBackupData('', state, env, '')).rejects.toThrow(/S3 generations/);
     await expect(restorePreMutationSnapshot('', state, env)).rejects.toThrow(/S3 generations/);
+  }
+});
+
+test('account deletion blocks managed backup and restore before I/O even without generation flags', async () => {
+  const state = {} as Parameters<typeof restoreBackupData>[1];
+  const manifest = {} as Parameters<typeof preflightRemoteRestore>[1];
+  for (const env of [
+    ...['true', '', '1', 'FALSE', ' false '].map(value => ({ OR3_ACCOUNT_DELETION_ENABLED: value })),
+    { OR3_ACCOUNT_DELETION_ENABLED: 'false', OR3_ACCOUNT_DELETION_VAULT_CATALOG_PATH: '/fixture' },
+  ] as Record<string, string>[]) {
+    expect(() => remoteSource(env)).toThrow(/account deletion/);
+    expect(() => assertBackupMatchesDeployment(manifest, env, state, {})).toThrow(/account deletion/);
+    expect(() => assertBackupMatchesDeployment(manifest, {}, state, env)).toThrow(/account deletion/);
+    await expect(preflightRemoteRestore('', manifest, env, '')).rejects.toThrow(/account deletion/);
+    await expect(restoreBackupData('', state, env, '')).rejects.toThrow(/account deletion/);
+    await expect(restorePreMutationSnapshot('', state, env)).rejects.toThrow(/account deletion/);
+  }
+  expect(() => assertLegacyBackupStorage({ OR3_ACCOUNT_DELETION_ENABLED: 'false' })).not.toThrow();
+  expect(() => assertLegacyBackupStorage({})).not.toThrow();
+});
+
+test('account deletion enrollment or history blocks archive certification without uploads or generation flags', () => {
+  for (const table of ['account_deletions', 'account_deletion_targets', 'account_deletion_challenges',
+    'closed_users', 'closed_workspaces', 'closed_template_media', 'CLOSED_USERS']) {
+    const { db, path, read } = fixture();
+    try {
+      expect(read()).toEqual([]);
+      db.exec(`CREATE TABLE ${table}(request_id TEXT)`);
+      expect(() => read()).toThrow(/account deletion history/);
+      db.exec(`INSERT INTO ${table} VALUES('request')`);
+      expect(() => inspector.summarizeS3References(OfflineDatabase, path, { keyPrefix: '' })).toThrow(/account deletion history/);
+      expect(() => inspector.inspectCanonicalReferences(OfflineDatabase, path, { entries: new Map() }, '/data')).toThrow(/account deletion history/);
+      expect(() => inspector.inspectLegacyHistory(OfflineDatabase, path)).toThrow(/account deletion history/);
+    } finally { db.close(); }
   }
 });
 

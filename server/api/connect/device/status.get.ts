@@ -1,3 +1,4 @@
+import { assertUserOpen } from '../../../utils/account-deletion/registry';
 import {
     createError,
     defineEventHandler,
@@ -188,6 +189,7 @@ export default defineEventHandler(async (event) => {
             workspaceId: session.workspace.id,
         }
     );
+    assertUserOpen(session.user.id);
     const accessToken = access.controlToken;
     const environmentBinding = normalizeConnectRuntimeMetadata({
         runtime: environment.runtime,

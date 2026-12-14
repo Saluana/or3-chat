@@ -6,6 +6,7 @@ export function requiresHostedAccess(method: string, path: string): boolean {
     if (method === 'DELETE' && path === '/api/plugins/isolation/activation') return false;
     if (/^\/api\/(?:auth|basic-auth|billing|admin)\//.test(path)) return false;
     if (method === 'POST' && new Set([
+        '/api/account/deletion/preview', '/api/account/deletion/confirm',
         '/api/storage/presign-download', '/api/storage/commit', '/api/workspaces/active',
         '/api/workspace-templates/use',
         '/api/plugins/isolation/activation', '/api/plugins/isolation/capability',
