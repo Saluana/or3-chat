@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import * as inspector from '../../../scripts/docker/backup-inspect.mjs';
 import { incomingRecordDefect } from '../../../shared/sync/incoming-records';
-import { TABLE_PAYLOAD_SCHEMAS, ChangeStampSchema, SnapshotRevisionSchema, PullResponseSchema } from '../../../shared/sync/schemas';
+import { MAX_SYNC_CLOCK, TABLE_PAYLOAD_SCHEMAS, ChangeStampSchema, SnapshotRevisionSchema, PullResponseSchema } from '../../../shared/sync/schemas';
 
 beforeAll(() => {
   const prepared = Bun.spawnSync(['node', 'scripts/docker/prepare-backup-inspection.mjs'], { cwd: new URL('../../../', import.meta.url).pathname });
@@ -86,6 +86,7 @@ test.each([
   ]),
   ['invalid JSON', "UPDATE change_log SET payload_json='{PRIVATE-CONTENT'", 'change_log', 'invalid_json'],
   ['invalid payload', "UPDATE change_log SET payload_json='{}'", 'change_log', 'invalid_payload'],
+  ['clock without increment headroom', 'UPDATE change_log SET clock=9007199254740991', 'change_log', 'invalid_clock'],
   ['overflow clock', 'UPDATE change_log SET clock=9007199254740992', 'change_log', 'invalid_clock'],
   ['long HLC', "UPDATE change_log SET hlc=replace(hex(zeroblob(257)),'0','a')", 'change_log', 'invalid_hlc'],
   ['empty HLC', "UPDATE change_log SET hlc=''", 'change_log', 'invalid_hlc'],
@@ -162,9 +163,12 @@ test.each([
   ['posts', 'titleSource', 'generated', true],
   ['messages', 'hlc', '', true],
   ['notifications', 'actions', [null, { arbitrary: true }], true],
-  ['kv', 'clock', -1, true],
-  ['kv', 'clock', 0.5, true],
-  ['kv', 'clock', 1e20, true],
+  ['kv', 'clock', 0, true],
+  ['kv', 'clock', MAX_SYNC_CLOCK, true],
+  ['kv', 'clock', -1, false],
+  ['kv', 'clock', 0.5, false],
+  ['kv', 'clock', MAX_SYNC_CLOCK + 1, false],
+  ['kv', 'clock', 1e20, false],
 ] as const)('offline payload agrees with reader for %s.%s=%j', async (table, field, value, accepted) => {
   const record = { ...readerPayload, [field]: value };
   expect(TABLE_PAYLOAD_SCHEMAS[table]!.safeParse(record).success).toBe(accepted);
@@ -178,10 +182,10 @@ test.each([
 test('offline revisions preserve exact incremental and legacy reader rules', async () => {
   const f = await fixture('', 32);
   const hlc = 'opaque '.repeat(73).slice(0, 512);
-  expect(ChangeStampSchema.safeParse({ deviceId: ' device ', opId, hlc, clock: Number.MAX_SAFE_INTEGER }).success).toBe(true);
+  expect(ChangeStampSchema.safeParse({ deviceId: ' device ', opId, hlc, clock: MAX_SYNC_CLOCK }).success).toBe(true);
   expect(SnapshotRevisionSchema.safeParse({ opId: 'legacy:kv:key:1', hlc: hlc + 'x', clock: 1 }).success).toBe(true);
   const db = new Database(f.path);
-  db.query('UPDATE change_log SET hlc=?,clock=?,device_id=?').run(hlc, Number.MAX_SAFE_INTEGER, ' device ');
+  db.query('UPDATE change_log SET hlc=?,clock=?,device_id=?').run(hlc, MAX_SYNC_CLOCK, ' device ');
   db.query('UPDATE sync_snapshot_items SET hlc=?,op_id=?').run(hlc + 'x', 'legacy:kv:key:1');
   db.exec("UPDATE s_kv SET hlc='',op_id=''; UPDATE tombstones SET hlc='',op_id=''");
   db.close();
