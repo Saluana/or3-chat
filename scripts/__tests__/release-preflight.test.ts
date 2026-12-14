@@ -45,6 +45,9 @@ describe('fixed-profile lock qualification', () => {
             await writeFile(join(directory, 'package-lock.json'), JSON.stringify(lock));
             return spawnSync('bun', [join(root, 'scripts/release/check-lock-drift.mjs')], {
                 cwd: directory,
+                // This fixture contains only the managed lock. The hosted
+                // overlay is exercised independently in the two-profile tests.
+                env: { ...process.env, OR3_DOCKER_PROFILE: 'basic-sqlite-fs' },
                 encoding: 'utf8',
                 timeout: 10_000,
             });

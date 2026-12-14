@@ -9,6 +9,10 @@
     },
     "packageManager": "bun@1.3.14",
     "scripts": {
+        "deploy:ui": "node scripts/cli/deploy-ui.mjs",
+        "deploy:build": "bash scripts/hosted/build.sh",
+        "deploy:status": "node scripts/cli/deploy-ui.mjs --status",
+        "deploy:rollback": "node scripts/cli/deploy-ui.mjs --rollback",
         "build": "tsx scripts/cli/nuxt-task.ts build",
         "start": "node scripts/cli/start.mjs",
         "dev": "tsx scripts/cli/dev.ts",

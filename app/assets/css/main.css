@@ -1141,10 +1141,19 @@ html[data-or3-shell] :is(.or3-prose, .cm-text-user) {
 	}
 }
 
-/* Clerk positions the account card with viewport coordinates and its unscaled
-   offsetHeight. Keep both measurements in those same units inside the portal. */
+/* Clerk measures the portal and subtracts its origin from the card's
+   coordinates. Make that box the absolute card's actual containing block,
+   and use viewport units even when the app has a custom interface zoom. */
 html[data-or3-shell] .cl-userButtonPopoverRootBox {
+	position: relative;
 	zoom: calc(1 / var(--app-ui-zoom));
+}
+
+/* A fixed 100vw shrinks with body zoom. Stretch to the viewport edges
+   without changing the scale of the account or sign-in dialog. */
+html[data-or3-shell] .cl-modalBackdrop {
+	inset-inline: 0 !important;
+	width: auto !important;
 }
 
 /* Floating UI measures a fixed popper wrapper in viewport pixels but places it
