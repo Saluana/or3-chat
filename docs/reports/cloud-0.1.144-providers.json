@@ -1,0 +1,87 @@
+{
+  "date": "2026-12-13",
+  "node": "24.22.1",
+  "packages": [
+    {
+      "name": "or3-provider-basic-auth",
+      "version": "0.0.23",
+      "sourceCommit": "bc0dd345d1a35b01f47f2ac82b9c5e9de5592e41",
+      "tag": "v0.0.23",
+      "integrity": "sha512-DcJJnhPvDD5fT654jjnXSNgry2AVXBCQz0rI71Qt3nvMzwPHSpGVo9cgvXJokQNjyAf5k8ZLFXsMe3BYfxxAvg==",
+      "shasum": "396e2a8d6e8b01ea1499d2190b54a8f60bd27caa",
+      "tarball": "https://registry.npmjs.org/or3-provider-basic-auth/-/or3-provider-basic-auth-0.0.23.tgz",
+      "registryVerifiedAt": "2026-12-13T23:58:14.324Z",
+      "previousVersion": "0.0.23",
+      "workflow": "https://github.com/Saluana/or3-provider-basic-auth/actions/runs/49080948133",
+      "workflowConclusion": "success"
+    },
+    {
+      "name": "or3-provider-clerk",
+      "version": "0.0.14",
+      "sourceCommit": "1ce997c776a4166dba59d858dffa2998e9e9b5f8",
+      "tag": "v0.0.14",
+      "integrity": "sha512-Xx14Efiu03xoVSPv/x977sU60es1xnk+xZlswrU/Qb+u8GCQOere0NoIfKyLvTR8GG3gevsYvIT+w47nVfioFA==",
+      "shasum": "e674c9764d6147e6d11d7e0e7a21766c952dac2d",
+      "tarball": "https://registry.npmjs.org/or3-provider-clerk/-/or3-provider-clerk-0.0.14.tgz",
+      "registryVerifiedAt": "2026-12-13T23:58:14.489Z",
+      "previousVersion": "0.0.13",
+      "workflow": "https://github.com/Saluana/or3-provider-clerk/actions/runs/49181281236",
+      "workflowConclusion": "failure",
+      "registryMatchesWorkflowArchive": true,
+      "note": "The publish step succeeded. The registry check timed out just before the version appeared. A separate SHA-512 check and byte comparison of the published tarball with the GitHub archive passed."
+    },
+    {
+      "name": "or3-provider-convex",
+      "version": "0.0.31",
+      "sourceCommit": "f48562f836f3462af69d5a59fd86f13ad2bbb35a",
+      "tag": "v0.0.31",
+      "integrity": "sha512-ZGPugmrTQ9mYNtkaPdf6xRxwrf90EX3z8QdGxSJjelva79gwD06Q1z/EFEQhNK+zbLCiAG/+AnSeNEkMloltAw==",
+      "shasum": "1ee341879c4045a857c5d87c7c5b0e39a9e4f178",
+      "tarball": "https://registry.npmjs.org/or3-provider-convex/-/or3-provider-convex-0.0.31.tgz",
+      "registryVerifiedAt": "2026-12-13T23:58:14.617Z",
+      "previousVersion": "0.0.31",
+      "workflow": "https://github.com/Saluana/or3-provider-convex/actions/runs/49081714978",
+      "workflowConclusion": "success"
+    },
+    {
+      "name": "or3-provider-fs",
+      "version": "0.0.20",
+      "sourceCommit": "4d518f0687772372a8d6277320da6f0e8bafc92d",
+      "tag": "v0.0.20",
+      "integrity": "sha512-7cT/nkZnlID89XdL01mUlx6BTkHnUxtnglDs4ulU5xQXOZqZnxVixOIt5foNxFFCddKUR65erw93IM1Se/O/pg==",
+      "shasum": "8647cc5146bbb6b7fc17092bbb627189123925e4",
+      "tarball": "https://registry.npmjs.org/or3-provider-fs/-/or3-provider-fs-0.0.20.tgz",
+      "registryVerifiedAt": "2026-12-13T23:58:14.688Z",
+      "previousVersion": "0.0.20",
+      "workflow": "https://github.com/Saluana/or3-provider-fs/actions/runs/49081162811",
+      "workflowConclusion": "success"
+    },
+    {
+      "name": "or3-provider-s3",
+      "version": "0.0.18",
+      "sourceCommit": "917fcd9f254a6e8e4179dc1148191144e0cca301",
+      "tag": "v0.0.18",
+      "integrity": "sha512-JWguehx3QV41pm5up9wD14GE80hRrImsvHWWlmbcV+w7e4lUOGX6yCpLAeSVKZh9X0Ipl6VA2nP7UouQpuNSGQ==",
+      "shasum": "d9d2d06d0d961d76fad39543c0cbb36411aa086a",
+      "tarball": "https://registry.npmjs.org/or3-provider-s3/-/or3-provider-s3-0.0.18.tgz",
+      "registryVerifiedAt": "2026-12-13T23:58:14.777Z",
+      "previousVersion": "0.0.18",
+      "workflow": "https://github.com/Saluana/or3-provider-s3/actions/runs/49081221904",
+      "workflowConclusion": "success"
+    },
+    {
+      "name": "or3-provider-sqlite",
+      "version": "0.0.36",
+      "sourceCommit": "d7e9f173e6a2e636e545f67f0ac7b59434009123",
+      "tag": "v0.0.36",
+      "integrity": "sha512-j3ocU6bjrm7oC/boFScgxROp5xoaqdR3ctA3ji79nwFOjs1PcaJQgKcWXXx6QJCshvJyWdMoKDohhOYWupEXkg==",
+      "shasum": "99d6bcf86d8cba8e7632248632777a820e087e11",
+      "tarball": "https://registry.npmjs.org/or3-provider-sqlite/-/or3-provider-sqlite-0.0.36.tgz",
+      "registryVerifiedAt": "2026-12-13T23:58:14.986Z",
+      "previousVersion": "0.0.35",
+      "workflow": "https://github.com/Saluana/or3-provider-sqlite/actions/runs/49181420533",
+      "workflowConclusion": "success",
+      "registryMatchesWorkflowArchive": true
+    }
+  ]
+}

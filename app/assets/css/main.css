@@ -1141,6 +1141,12 @@ html[data-or3-shell] :is(.or3-prose, .cm-text-user) {
 	}
 }
 
+/* Clerk positions the account card with viewport coordinates and its unscaled
+   offsetHeight. Keep both measurements in those same units inside the portal. */
+html[data-or3-shell] .cl-userButtonPopoverRootBox {
+	zoom: calc(1 / var(--app-ui-zoom));
+}
+
 /* Floating UI measures a fixed popper wrapper in viewport pixels but places it
    in the wrapper's own zoomed units, so the wrapper sits at the viewport scale
    and its content carries the zoom. */

@@ -1,5 +1,5 @@
 {
-  "sha256": "334b83a785521d92faa5ac727f3253301139278767d41e5dc9f58518f2763b2a",
+  "sha256": "7f6c2c96048475d2180c539172e6971ea00249f28d1511d59fb84bd529d6628d",
   "remove": [
     "node_modules/@emnapi/runtime",
     "node_modules/@tailwindcss/oxide-wasm32-wasi/node_modules/@emnapi/core",
@@ -49,9 +49,9 @@
         "lru-cache": "^11.5.2",
         "mammoth": "^1.13.0",
         "nuxt": "4.6.4",
-        "or3-provider-clerk": "0.0.13",
+        "or3-provider-clerk": "0.0.14",
         "or3-provider-s3": "0.0.18",
-        "or3-provider-sqlite": "0.0.35",
+        "or3-provider-sqlite": "0.0.36",
         "or3-scroll": "0.1.6",
         "pathe": "2.0.3",
         "pdfjs-dist": "^6.5.438",
@@ -755,12 +755,12 @@
     },
     "node_modules/optionator": {
       "node_modules/or3-provider-clerk": {
-        "version": "0.0.13",
-        "resolved": "https://registry.npmjs.org/or3-provider-clerk/-/or3-provider-clerk-0.0.13.tgz",
-        "integrity": "sha512-w7Xl5MBwWCDaCJdXlh6sxniFe9NmR6Teq7rkJHVqjWesSq1A+NLxPEtR5XaFZ/1LQmbN2UsxhwnoJV6NSZutPQ==",
+        "version": "0.0.14",
+        "resolved": "https://registry.npmjs.org/or3-provider-clerk/-/or3-provider-clerk-0.0.14.tgz",
+        "integrity": "sha512-Xx14Efiu03xoVSPv/x977sU60es1xnk+xZlswrU/Qb+u8GCQOere0NoIfKyLvTR8GG3gevsYvIT+w47nVfioFA==",
         "license": "MIT",
         "dependencies": {
-          "@clerk/nuxt": "^1.13.34"
+          "@clerk/nuxt": "3.1.44"
         },
         "engines": {
           "node": "^24.22.1"

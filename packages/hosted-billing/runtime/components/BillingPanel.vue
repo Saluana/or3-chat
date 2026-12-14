@@ -63,7 +63,13 @@ watch(userId, id => { if (id && route.query.checkout === 'success') void refresh
         <div v-else-if="!userId" class="plan-card"><p>Sign in to view your plan.</p><UButton to="/chat" class="mt-4">Go to sign in</UButton></div>
         <template v-else-if="status">
             <p v-if="trial" class="trial-status" role="status"><span class="status-dot" />Cloud trial · Ends {{ date(status.accessExpiresAt || status.trialEndsAt) }}</p>
-            <UAlert v-else-if="status.state === 'grant'" color="info" title="Complimentary Cloud access" :description="`Provided by support until ${date(status.accessExpiresAt ?? 0)}. This is not a paid subscription.`" class="mb-5" />
+            <UAlert
+                v-else-if="status.state === 'grant'"
+                color="info"
+                title="Complimentary Cloud access"
+                :description="`Provided by support until ${date(status.accessExpiresAt ?? 0)}. This is not a paid subscription.`"
+                class="billing-grant mb-5"
+            />
             <UAlert v-else-if="status.state === 'paused'" color="warning" title="Cloud is paused for your account" description="Contact support. You can keep working locally, export your data and manage billing." class="mb-5" />
             <UAlert v-else-if="status.state === 'review'" color="warning" title="Contact support about your subscription" description="You can continue working locally while we help." class="mb-5" />
             <UAlert v-else-if="status.state === 'payment_required'" color="warning" title="Cloud is paused" description="Update your subscription to resume syncing. You can keep working locally." class="mb-5" />
@@ -168,6 +174,11 @@ watch(userId, id => { if (id && route.query.checkout === 'success') void refresh
 .billing-hero-note svg { width: 2.6rem; flex: none; margin-top: .9rem; }
 .billing-hero-note-indent { padding-left: 1.25rem; }
 
+/* Solid alerts normally use inverse text, even when the information surface is pale. */
+.billing-grant {
+    background-color: var(--md-info, var(--md-surface-container));
+    color: var(--md-on-info, var(--md-on-surface));
+}
 .trial-status { display: flex; align-items: center; gap: .6rem; width: fit-content; padding: .55rem .9rem; margin-bottom: 1.25rem; border-radius: var(--md-border-radius); background: var(--md-primary-container); color: var(--md-on-primary-container); font-size: .9rem; font-weight: 600; }
 .status-dot { width: .45rem; height: .45rem; border-radius: 50%; background: currentColor; }
 .plan-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; }

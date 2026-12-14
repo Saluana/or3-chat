@@ -11,14 +11,6 @@ not install the Clerk, Convex or S3 providers, so the template build leaves
 those providers' patches out. The Docker build likewise removes the patches for
 the providers its profile prunes before applying the rest.
 
-## or3-provider-clerk 0.0.13
-
-The app pins Clerk Nuxt 3 to support instances that enforce ClerkJS 6.
-The published provider still imports SignedIn and SignedOut. This patch uses
-Show with the corresponding sign-in state in the sidebar and lock page.
-Keep the Vue SDK accessible to both the provider and the Nuxt module.
-Remove the patch and reassess the override when the provider ships Core 3 support.
-
 ## @nuxt/icon 2.6.3
 
 Nuxt Icon resolves collection names without sorting shared application config.
