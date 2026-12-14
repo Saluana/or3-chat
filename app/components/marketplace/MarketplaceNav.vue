@@ -68,13 +68,13 @@ function visit(page: Page) {
 }
 .market-nav button:not([aria-current]):hover { color: var(--ui-text-highlighted); }
 .market-nav button:focus-visible {
-    outline: 2px solid light-dark(#086db8, #82ccff);
+    outline: 2px solid light-dark(#075e9e, #82ccff);
     outline-offset: -2px;
     border-radius: 8px;
 }
 .market-nav [aria-current] {
     font-weight: 650;
-    color: light-dark(#086db8, #82ccff);
+    color: light-dark(#075e9e, #82ccff);
     cursor: default;
 }
 .market-nav [aria-current]::after {

@@ -932,7 +932,7 @@ function blockActionLabel(block: { action: string }): string | null {
                 <UButton @click="navigation.openPage('workspaces', 'manage')">Choose workspace</UButton>
             </template>
         </UAlert>
-        <div v-if="!selectedPluginId && catalog.configured.value && !catalog.error.value" class="market-filters flex items-center gap-2">
+        <div v-if="!selectedPluginId && catalog.configured.value && !catalog.error.value" class="market-filters flex items-stretch gap-2">
             <UInput
                 v-model="catalog.search.value"
                 icon="i-lucide-search"
@@ -1476,6 +1476,15 @@ function blockActionLabel(block: { action: string }): string | null {
     border-radius: 12px;
     border-color: var(--ui-border);
 }
+.market-filters :deep(input) { height: 100%; }
+.market-filters :deep(input::placeholder) { color: var(--ui-text-muted); opacity: 1; }
+@container (max-width: 365px) {
+    .market-filters { flex-wrap: wrap; }
+    .market-filters :deep([aria-label="Marketplace category"]) {
+        width: 100%;
+        max-width: none;
+    }
+}
 .market-grid {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr));
@@ -1519,7 +1528,7 @@ function blockActionLabel(block: { action: string }): string | null {
     font-size: 12px;
 }
 .market-installed {
-    color: light-dark(#086db8, #82ccff);
+    color: light-dark(#075e9e, #82ccff);
     font-weight: 600;
 }
 @container (max-width: 635px) {

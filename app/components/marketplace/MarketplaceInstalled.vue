@@ -458,6 +458,8 @@ async function apiGet<T>(url: string): Promise<T> {
     padding-inline-end: 48px;
 }
 .market-list .plugin-head h3.plugin-title {
+    /* Row labels use the theme’s body typeface, as they do in Discover. */
+    --app-font-heading-current: var(--app-font-sans-current, var(--font-sans));
     font-size: clamp(16px, 3cqi, 18px);
     font-weight: 625;
     line-height: 1.3;
@@ -501,8 +503,8 @@ async function apiGet<T>(url: string): Promise<T> {
     background: var(--ui-bg-elevated);
 }
 @container (max-width: 375px) {
-    .plugin-head { padding-inline-end: 38px; gap: 9px; }
+    .plugin-head { padding-inline-end: 44px; gap: 8px; }
     .plugin-head .open-plugin { padding-inline: 13px; }
-    .plugin-options > summary { right: -6px; }
+    .market-list { --market-tile-size: 44px; }
 }
 </style>
