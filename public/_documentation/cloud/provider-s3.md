@@ -2,9 +2,9 @@
 
 S3-compatible storage provider for OR3 Cloud.
 
-Version `0.0.11` preserves stored blobs after failed commits, retrieves HEAD
-checksums explicitly, and keeps destructive deletion and GC disabled until
-provider-owned coordination is available.
+By default the provider uses mutable keys and leaves physical cleanup disabled.
+The [opt-in versioned storage mode](#opt-in-versioned-storage) pairs S3 with
+local SQLite and an independent recovery journal.
 
 This provider:
 
@@ -81,7 +81,7 @@ Because uploads/downloads are **direct from browser → S3 host**, your bucket m
 Minimum guidance:
 
 - Methods: `GET`, `PUT`, `HEAD`
-- Allowed headers: `Content-Type`, `Content-MD5`, `x-amz-*`
+- Allowed headers: `Content-Type`, `Content-MD5`, `x-amz-*` and, for versioned uploads, `If-None-Match`
 - Expose headers: `ETag`, `Content-Length`
 - Allowed origins: your OR3 site origin(s)
 
@@ -140,7 +140,7 @@ build and bucket with disposable fixtures:
   until corrected. Re-run the gate after changes to the provider, origin,
   credential scope, signing code, or shared cache policy.
 
-## How it works
+## How the default adapter works
 
 Server-side S3 calls have a 2-second connection timeout and a 5-second response
 timeout, with standard SDK retries capped at three attempts per operation.
@@ -196,7 +196,7 @@ explicit. Old object versions, incomplete multipart uploads, physical disk capac
 and the storage host's billed usage are not included. No observation deletes
 objects or releases quota.
 
-## Garbage Collection Safety
+## Default adapter cleanup limits
 
 Like filesystem storage, S3 cannot atomically coordinate physical object deletion
 with metadata restores and reference writes in a separate sync database. Canonical
@@ -255,38 +255,110 @@ These capabilities ship in `or3-provider-s3@0.0.15` and later. The original qual
 Legacy MD5 downloads never perform a server-side full-object read merely because
 a caller asks for a verification receipt. They return a signed download link
 without that receipt; commit still verifies legacy bytes. New browser uploads
-use SHA-256. MD5 remains accepted for legacy restores (including an empty target
+use SHA-256. The default adapter accepts MD5 for legacy restores (including an empty target
 workspace); it is not collision resistant and should not be used for new content.
 
 Browser transfer deadlines scale with file size, up to 50 minutes within the
 one-hour signed-link lifetime. Direct uploads retry transient presign admission
 failures before sending bytes. Uploads do not support resumable multipart transfer.
 
-## Dormant immutable generations
+## Opt-in versioned storage
 
-This checkout also carries an **unregistered, disabled** S3 generation factory.
-The ordinary S3 adapter still uses its existing keys and refuses destructive GC.
-No environment flag switches an existing installation to generation storage.
+Use a server build with authenticated SQLite sync and S3 storage, the matching
+installed providers and a persistent local database. Keep one authoritative
+writer. Stop older servers and drain pending legacy uploads before enrollment.
+All writers must use the same mode before accepting the first generation.
+Update clients before allowing uploads. Existing legacy metadata can retain
+only its previously live binding.
+This mode requires explicit server configuration and a qualified private
+bucket. It does not enable bucket versioning or migrate existing objects.
+Use an editable source deployment. The managed Cloud backup and restore
+commands reject this profile because their legacy object inventory cannot
+prove generation and deletion history. Workspace exports are a separate flow.
 
-The new factory requires a versioned bucket, conditional PUT support, a private
-generation namespace, and the matching local SQLite generation coordinator with
-WAL, synchronous FULL/EXTRA and foreign keys enabled. It does not change those
-settings itself. Uploads require signed `If-None-Match: *` and a SHA-256 checksum;
-future browser activation also requires `If-None-Match` in bucket CORS. Commit
-independently hashes the uploaded immutable version. Downloads pin that version.
+### Prepare the storage pair
 
-Cleanup has a separate disabled gate. After a durable canonical claim, it leaves
-a permanent tombstone at the upload key and removes only the exact payload
-version. The tombstone and small receipts must not be removed by bucket lifecycle
-rules: they prevent stale upload credentials from recreating deleted objects.
-Versioning suspension, external key mutation and uncoordinated bucket lifecycle
-cleanup are incompatible with this protocol.
+1. Enable bucket versioning and verify conditional writes, checksum handling,
+   version-specific reads and deletion using a disposable bucket first. Permit
+   the server to check bucket versioning. Allow `If-None-Match`, `Content-Type`,
+   `x-amz-checksum-sha256` and `x-amz-meta-or3-*` headers from your exact browser
+   origin. Test a signed preflight. Exclude the generation namespace from
+   lifecycle deletion, version expiry and external writers.
+2. Use the [local SQLite profile](/documentation/cloud/provider-sqlite) with
+   WAL, synchronous FULL or EXTRA and foreign keys enabled. Stop the server,
+   back up the database and use a fully checkpointed, current-schema database
+   without sidecars. Never discard WAL files to pass this check.
+3. Generate one private lowercase UUID v4 and keep it stable. Provision a
+   separate owner-only directory (mode `0700`) for the recovery journal on an
+   independent durable volume outside the sync database backup tree.
+4. From the Chat source root with Node 24, initialize once while offline.
+   Replace the example paths and values, using the exact endpoint, bucket and
+   key prefix configured for the server. Omit `--prefix` when unset. Add
+   `--new` only if the database does not exist yet. The initializer rejects
+   prior S3 generation history.
 
-Allocation, Trash and claimed bytes stay charged in the existing SQLite retained
-ledger until confirmed removal is acknowledged. Restore reuses that charge. A
-replacement generation waits for confirmed removal; old workers cannot release
-its charge or delete its bytes. Legacy retained objects are never implicitly
-adopted or reclaimed. No schema migration is added by this implementation.
+```sh
+node --import tsx scripts/storage/init-generation-journal.ts \
+  --database /srv/sync/or3.sqlite --journal /srv/recovery/journal.sqlite \
+  --namespace "$NAMESPACE_UUID" --endpoint https://s3.hippius.com \
+  --bucket "$BUCKET" --prefix or3-storage
+```
+
+Add these server settings to the matching SQLite and S3 configuration, then
+start the server. Keep deletion off during initial verification.
+
+```sh
+OR3_SQLITE_DB_PATH=/srv/sync/or3.sqlite
+OR3_SQLITE_PRAGMA_JOURNAL_MODE=WAL
+OR3_SQLITE_PRAGMA_SYNCHRONOUS=FULL
+OR3_STORAGE_S3_GENERATION_NAMESPACE_ID=<same-lowercase-uuid-v4>
+OR3_STORAGE_S3_GENERATION_JOURNAL_PATH=/srv/recovery/journal.sqlite
+OR3_STORAGE_S3_GENERATION_CLEANUP_ENABLED=false
+```
+
+### Upload, resume and restore
+
+New uploads require SHA-256. The server reserves retained quota before issuing
+a conditional PUT bound to the workspace, generation, MIME type, checksum and
+size. Signed grants last at most 900 seconds. Commit verifies the immutable
+payload by reading and hashing its bytes. Downloads use the published version.
+A retry by the same owner can reuse the same unexpired reservation without
+extending it. A completed transfer awaiting metadata can resume after
+verification without another PUT. Credential expiry alone never releases quota.
+
+An exact live match can reuse verified bytes. Restoring a removed file requires
+its original generation ID in the storage path and a verified restore reservation.
+Neither path issues another upload grant. A claimed generation cannot be
+restored. Replacement waits for confirmed deletion and gets a new identity.
+Older canonical files remain readable, including legacy hashes. Versioned mode
+refuses mutable writes, implicit adoption and cleanup of those legacy objects.
+Use the offline backup preparation below for legacy MD5 imports.
+
+### Cleanup and disaster recovery
+
+Both manual and scheduled S3 cleanup require
+`OR3_STORAGE_S3_GENERATION_CLEANUP_ENABLED=true` and the exact workspace ID
+in `OR3_STORAGE_RETENTION_WORKSPACES`, a comma-separated list of up to 100
+IDs. Enable these only after qualification and restart after changes.
+Allowlisting enables scheduled cleanup and interrupted upload recovery.
+Manual cleanup acts on selected generations only. The worker rotates through
+one workspace per hour and checks up to 25 records per scan. See
+[admin operations](/documentation/cloud/admin-customer-operations#versioned-s3-cleanup-and-interrupted-uploads)
+for retention and retry rules. The 30-day minimum depends on canonical
+eligibility. It does not promise removal 30 days after cancellation or purge
+backups.
+
+Removal requires a durable claim, leaves a permanent tombstone and receipts,
+and removes only the exact payload version. Quota stays charged until confirmed
+removal is acknowledged. Never suspend versioning or delete those small records.
+
+Before restoring a sync database, keep it isolated and rerun the initialization
+command against the checkpoint with `--verify` and the **current original
+journal**. Never rewind, replace or recreate the journal alongside a database
+restore. On mismatch, keep the server stopped and locate the latest trusted
+matching checkpoint. This check protects deletion history. It does not recover
+lost payloads. Retain the original namespace and settings after enrollment,
+including when disabling cleanup.
 
 Live qualification uses **new disposable buckets**, never the configured data
 bucket. Run `bun run test:e2e:s3-generations:protocol --env <private-env-file>`
@@ -296,10 +368,43 @@ qualification, including HTTP authorization, restore, stale uploads, interrupted
 cleanup and retained quota. `OR3_S3_ARTIFACT_ROOT` and `OR3_SQLITE_ARTIFACT_ROOT`
 can point at package roots to qualify built artifacts.
 
+For the Chat host restart and recovery test, use a private test environment
+file containing the HTTPS endpoint, region and test access keys. Use an
+isolated account with permission to create, version, inspect and remove a
+fresh bucket and its object versions. This test makes **billable network
+requests** and performs destructive cleanup of its fixtures. Keep production
+credentials out of the test environment.
+
+```sh
+OR3_GENERATION_TEST_ENV=/absolute/private/file bun run test:live scripts/test/versioned-recovery.live.test.ts --maxWorkers=1
+```
+
+Confirm the test ran and the JSON receipt under `output/versioned-recovery/`
+shows both `verified` and `removed` as true. Inspect any incomplete fixture
+before retrying. A skipped run provides no qualification.
+
+For browser qualification, use Node 24 and an installed Playwright Chromium.
+Run `bun --no-env-file run test:e2e:s3-generations:browser --dry-run` to check
+test discovery and disposable journal initialization without network access.
+Use the same private file (absolute path, regular file, mode `600`) for the
+billable run. The account also needs bucket CORS permissions.
+
+```sh
+OR3_GENERATION_TEST_ENV=/absolute/private/file bun --no-env-file run test:e2e:s3-generations:browser --live
+```
+
+The runner ignores configured buckets and prefixes. It creates a new versioned
+bucket, allows one loopback browser origin, and tests Trash recovery, backup to a
+new workspace, stale downloads and offline uploads across a closed tab. It
+removes only exact versions in the test namespace and verifies the bucket is
+gone. Check the private receipt in `output/versioned-browser/` for `passed: 2`,
+`materializedWorkspaces: 3`, `verified: true` and `removed: true`. Investigate any
+incomplete cleanup before rerunning.
+
 **Production activation remains a separate operation.** Before selecting this
-factory, qualify the complete browser transfer/Trash-restore flow, fresh-workspace
+mode, qualify the complete browser transfer/Trash-restore flow, fresh-workspace
 backup recovery, retention policy, CORS, and the installed provider pair. There is
-no automatic rollout, migration or cleanup job.
+no automatic rollout or conversion of legacy data.
 
 ## Prepare legacy SHA-256 backups offline
 

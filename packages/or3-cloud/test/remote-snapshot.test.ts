@@ -8,7 +8,9 @@ import { PassThrough, Readable } from 'node:stream';
 import { createServer } from 'node:http';
 import { S3Client } from '@aws-sdk/client-s3';
 import * as inspector from '../../../scripts/docker/backup-inspect.mjs';
-import { isSupportedS3BackupVersion } from '../src/backup/remote';
+import { assertBackupMatchesDeployment } from '../src/backup/manifests';
+import { restoreBackupData, restorePreMutationSnapshot } from '../src/backup/restore';
+import { isSupportedS3BackupVersion, preflightRemoteRestore, remoteSource } from '../src/backup/remote';
 
 test('S3 backup summaries accept known writer versions only', () => {
   for (const version of ['0.0.15', '0.0.16', '0.0.17', '0.0.18']) {
@@ -41,6 +43,35 @@ function fixture() {
   const read = (keyPrefix = 'prefix/') => [...inspector.iterateS3References(OfflineDatabase, path, { keyPrefix })];
   return { db, path, put, read };
 }
+
+test('S3 generations prevent managed restore and reconciliation before I/O', async () => {
+  const state = {} as Parameters<typeof restoreBackupData>[1];
+  const manifest = {} as Parameters<typeof preflightRemoteRestore>[1];
+  for (const env of [
+    { OR3_STORAGE_S3_GENERATION_NAMESPACE_ID: 'test' },
+    { OR3_STORAGE_S3_GENERATION_JOURNAL_PATH: '/fixture' },
+    { OR3_STORAGE_S3_GENERATION_CLEANUP_ENABLED: 'true' },
+  ] as Record<string, string>[]) {
+    expect(() => remoteSource(env)).toThrow(/S3 generations/);
+    expect(() => assertBackupMatchesDeployment(manifest, env, state, {})).toThrow(/S3 generations/);
+    expect(() => assertBackupMatchesDeployment(manifest, {}, state, env)).toThrow(/S3 generations/);
+    await expect(preflightRemoteRestore('', manifest, env, '')).rejects.toThrow(/S3 generations/);
+    await expect(restoreBackupData('', state, env, '')).rejects.toThrow(/S3 generations/);
+    await expect(restorePreMutationSnapshot('', state, env)).rejects.toThrow(/S3 generations/);
+  }
+});
+
+test('S3 generations prevent empty legacy inventory certification even with only tombstones or reservations', () => {
+  for (const table of ['storage_object_generations', 'storage_generation_uploads']) {
+    const { db, read } = fixture();
+    try {
+      db.exec(`CREATE TABLE ${table}(storage_provider_id TEXT); INSERT INTO ${table} VALUES('fs')`);
+      expect(read()).toEqual([]);
+      db.exec(`INSERT INTO ${table} VALUES('s3')`);
+      expect(() => read()).toThrow(/S3 generations/);
+    } finally { db.close(); }
+  }
+});
 
 // Space preflight must count only committed canonical objects and their exact
 // payload sizes; invalid rows must refuse the backup instead of undercounting.

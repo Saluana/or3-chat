@@ -212,6 +212,79 @@ describe('FileTransferQueue', () => {
         expect(hookState.doAction).toHaveBeenCalledWith('storage.files.upload:action:after', expect.anything());
     });
 
+    const generationId = 'tenant/or3-generations-v1/namespace/ws-1/version/digest';
+    const signed = {
+        method: 'PUT', storageId: generationId, url: 'https://upload.example', intentId: 'intent', expiresAt: 1000,
+        headers: { 'content-type': 'text/plain', 'if-none-match': '*',
+            'x-amz-checksum-sha256': 'LPJNul+wow4m6DsqxbninhsWHlwfp0JecwQzYpOLmCQ=', 'x-amz-meta-version': 'opaque' },
+    };
+
+    it.each([200, 412])('verifies immutable signed PUT after HTTP %i before storing the exact generation', async status => {
+        const meta = makeMeta({ mime_type: 'Text/Plain; charset=utf-8' });
+        const db = createDbStub([meta], [{ hash: meta.hash, blob: new Blob(['hello']) }]);
+        const provider = makeProvider({ getPresignedUploadUrl: async () => signed, commitUpload: vi.fn(async () => {}) });
+        const send = vi.fn(async (_url: string, init: RequestInit) => {
+            expect(init.method).toBe('PUT');
+            expect(Object.fromEntries(new Headers(init.headers).entries())).toEqual(signed.headers);
+            return new Response('', { status });
+        });
+        vi.stubGlobal('fetch', send);
+        const queue = new FileTransferQueue(db as any, provider);
+        queue.setWorkspaceId('ws-1');
+        const transfer = await queue.enqueue(meta.hash, 'upload');
+        await pumpQueue();
+        await queue.waitForTransfer(transfer!.id);
+        expect(send).toHaveBeenCalledOnce();
+        expect(provider.commitUpload).toHaveBeenCalledWith(expect.objectContaining({ storageId: generationId,
+            intentId: 'intent', meta: expect.objectContaining({ mimeType: 'text/plain' }) }));
+        expect(await db.file_meta.get(meta.hash)).toMatchObject({ storage_id: generationId, mime_type: 'text/plain' });
+    });
+
+    it('skips PUT and commit for verified reuse and rejects stale restore targets without local bytes', async () => {
+        const meta = makeMeta();
+        const db = createDbStub([meta], []);
+        const reused = { reused: true as const, storageId: generationId, url: '', expiresAt: 0 };
+        const request = vi.fn(async () => reused);
+        const provider = makeProvider({ getPresignedUploadUrl: request, commitUpload: vi.fn(async () => {}) });
+        vi.stubGlobal('fetch', vi.fn());
+        const queue = new FileTransferQueue(db as any, provider);
+        queue.setWorkspaceId('ws-1');
+        const context = { workspaceId: 'ws-1', db: db as any };
+        const uploaded = await queue.uploadDirect(meta, new Blob(['hello']), context, () => {});
+        expect(uploaded.storage_id).toBe(generationId);
+        const deleted = { ...uploaded, deleted: true };
+        await queue.reserveRestore(deleted, context, () => {});
+        expect(request).toHaveBeenLastCalledWith(expect.objectContaining({ expectedStorageId: generationId }));
+        request.mockResolvedValueOnce({ ...reused, storageId: generationId + '-other' });
+        await expect(queue.reserveRestore(deleted, context, () => {})).rejects.toThrow('original version');
+        request.mockImplementationOnce(async () => { queue.setWorkspaceId('ws-1', 'new-user'); return reused; });
+        await expect(queue.reserveRestore(deleted, context, () => {})).rejects.toThrow('workspace changed');
+        expect(fetch).not.toHaveBeenCalled();
+        expect(provider.commitUpload).not.toHaveBeenCalled();
+    });
+
+    it('never sends unsigned or mismatched generation bytes and does not replace a competing generation', async () => {
+        const meta = makeMeta();
+        const db = createDbStub([meta], []);
+        const request = vi.fn(async () => signed);
+        const provider = makeProvider({ getPresignedUploadUrl: request, commitUpload: vi.fn(async () => {}) });
+        vi.stubGlobal('fetch', vi.fn(async () => {
+            await db.file_meta.update(meta.hash, { storage_id: generationId + '-other' });
+            return new Response('');
+        }));
+        const queue = new FileTransferQueue(db as any, provider);
+        queue.setWorkspaceId('ws-1');
+        const upload = () => queue.uploadDirect(meta, new Blob(['hello']), { workspaceId: 'ws-1', db: db as any }, () => {});
+        for (const header of ['if-none-match', 'x-amz-checksum-sha256']) {
+            request.mockResolvedValueOnce({ ...signed, headers: { ...signed.headers, [header]: 'wrong' } });
+            await expect(upload()).rejects.toThrow('authorization');
+        }
+        expect(fetch).not.toHaveBeenCalled();
+        await expect(upload()).rejects.toMatchObject({ name: 'AbortError' });
+        expect(provider.commitUpload).not.toHaveBeenCalled();
+        expect((await db.file_meta.get(meta.hash))?.storage_id).toBe(generationId + '-other');
+    });
+
     it('uploads a zero-byte generic file without treating an empty response as a failure', async () => {
         const meta = makeMeta({
             kind: 'file',

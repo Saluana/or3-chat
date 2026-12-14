@@ -4,13 +4,19 @@ import { Blob as NodeBlob } from 'node:buffer';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { restoreMany, softDeleteFile, softDeleteMany, hardDeleteMany } from '../files';
 import { commitDraftVersion, listDraftVersions, removeDraftVersion } from '../workspace-draft-recovery';
-import { evictWorkspaceDb, getDb, setActiveWorkspaceDb } from '../client';
+import { evictWorkspaceDb, getDb, getActiveWorkspaceId, setActiveWorkspaceDb } from '../client';
 import type { FileMeta } from '../schema';
 
 const mocks = vi.hoisted(() => ({
     doAction: vi.fn(async (_name: string) => {}),
     applyFilters: vi.fn(async (_: string, val: any) => val),
+    reserve: vi.fn(async () => {}),
     nowSec: 1234567890,
+}));
+
+vi.mock('~/core/storage/file-policy', () => ({ isCloudFileStorageEnabled: () => true }));
+vi.mock('~/core/storage/transfer-queue', () => ({
+    getStorageTransferQueue: () => ({ getWorkspaceId: getActiveWorkspaceId, reserveRestore: mocks.reserve }),
 }));
 
 vi.mock('../../core/hooks/useHooks', () => ({
@@ -124,6 +130,32 @@ describe('restoreMany', () => {
         await removeDraftVersion(db, 'local', (await listDraftVersions(db, 'local'))[0]!);
         expect(await hardDeleteMany(['recovery-only'])).toEqual(['recovery-only']);
         expect(await db.file_blobs.get('recovery-only')).toBeUndefined();
+    });
+
+    it('keeps a versioned file deleted until online quota admission succeeds, even without a local blob', async () => {
+        const workspace = getActiveWorkspaceId();
+        const db = setActiveWorkspaceDb('restore-check');
+        try {
+            const file = { hash: 'managed', name: 'file.txt', kind: 'file' as const, mime_type: 'text/plain',
+                storage_id: 'or3-generations-v1/namespace/workspace/version/digest',
+                size_bytes: 3, deleted: true, clock: 1, created_at: 1, updated_at: 1, ref_count: 0 };
+            await db.file_meta.put(file);
+            await db.pending_ops.put({ id: 'delete', tableName: 'file_meta', pk: file.hash, operation: 'delete',
+                attempts: 0, createdAt: 1, status: 'in_flight',
+                stamp: { clock: 1, hlc: '1:0:local', deviceId: 'local', opId: crypto.randomUUID() } });
+            await expect(restoreMany([file.hash])).rejects.toThrow('finish syncing');
+            expect(mocks.reserve).not.toHaveBeenCalled();
+            await db.pending_ops.delete('delete');
+            mocks.reserve.mockRejectedValueOnce(new Error('Storage quota exceeded.'));
+            await expect(restoreMany([file.hash])).rejects.toThrow('quota');
+            expect((await db.file_meta.get(file.hash))?.deleted).toBe(true);
+            await expect(restoreMany([file.hash])).resolves.toEqual([file.hash]);
+            expect(mocks.reserve).toHaveBeenCalledWith(file, { db, workspaceId: 'restore-check' }, expect.any(Function));
+            expect(await db.file_meta.get(file.hash)).toMatchObject({ storage_id: file.storage_id, deleted: false });
+        } finally {
+            setActiveWorkspaceDb(workspace);
+            evictWorkspaceDb('restore-check');
+        }
     });
 
     it('restores deleted files', async () => {

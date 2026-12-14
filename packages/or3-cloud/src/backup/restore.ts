@@ -1,3 +1,4 @@
+import { assertLegacyBackupStorage } from './generation-safety';
 import { supportsHistoryReset, requireHistoryResetTarget, prepareHistoryReset, commitHistoryReset, qualifyLegacySnapshot, prepareLegacyReplacement, verifyLegacyReplacement } from './history-incarnation';
 import { join } from 'node:path';
 import { assertExistingVaultCustody } from './vault';
@@ -155,6 +156,7 @@ export async function restoreBackupData(
   backupPath: string,
   options: { recreateDataVolume?: boolean; beforeStart?: () => Promise<void>; previousSafetySnapshot?: boolean; remoteReferencePolicy?: 'warn'; replacement?: 'safety' | LegacySnapshotPolicy; replacementRole?: 'safety' } = {},
 ) {
+  assertLegacyBackupStorage(env);
   const manifest = await readManifest(backupPath, directory);
   const safety = options.replacement === 'safety' || options.replacementRole === 'safety';
   const legacy = typeof options.replacement === 'object' ? options.replacement : undefined;
@@ -309,13 +311,15 @@ export async function restorePreMutationSnapshot(
   state: ManagedState,
   env: Record<string, string>,
 ) {
+  assertLegacyBackupStorage(env);
   const pending = state.incompleteOperation;
   if (!pending) throw new Error('No incomplete operation is available to restore.');
   const previous = await recordedBackupPath(directory, pending);
+  const config = parseEnv(await readAuthenticatedBackupConfig(previous.path, previous.manifest));
+  assertLegacyBackupStorage(config);
   let replacement = pending.legacySource?.backupId === previous.manifest.backupId ? pending.legacySource : undefined;
   if (!replacement && pending.operation === 'update' && pending.explicitLossConsent && previous.manifest.appVersion === '0.1.116'
     && !await supportsHistoryReset(directory, imageAtDigest(previous.manifest.image, previous.manifest.imageDigest))) {
-    const config = parseEnv(await readAuthenticatedBackupConfig(previous.path, previous.manifest));
     replacement = await qualifyLegacySnapshot(directory, state, previous.manifest, config, pending.targetImage ?? env.OR3_IMAGE!, previous.path);
   }
   await updatePending(directory, state, { phase: 'restoring-previous' });

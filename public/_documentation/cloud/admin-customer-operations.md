@@ -233,32 +233,48 @@ only the current cohort. Live activation requires the disposable Stripe gate.
 
 ## Reclamation gate
 
-Mutable legacy files remain excluded from physical reclamation. The explicit workspace dry-run button uses trusted SQLite
-generation inspection (25 identities per HTTP page; at most 100 for trusted internal callers) and reports exact
-blocked reasons without changing objects, claims or accounting. Its estimate is
-logical managed bytes, not freed disk space. Claims repeat the eligibility proof.
-The review dialog shows the current page's estimated scope. A cleanup request can
-include only generation IDs shown in the preview, and the qualified provider must
-recheck eligibility. The dashboard reports each batch's completed, blocked and
-pending counts; an interrupted or pending page can be inspected and retried.
-Confirmation remains disabled and no cleanup or retention job is started until the
-pairing qualifies. No provider advertises cleanup capability until
-the exact installed SQLite/filesystem or SQLite/S3 pairing passes
-its independent crash, admission, backup/restore and restart gate. Expired-account
-purge remains unavailable.
+The workspace dry run inspects up to 25 enrolled versions per page. It shows
+canonical SQLite blockers and estimates logical bytes. Actual space reclaimed
+depends on the storage backend. Inspection leaves files, claims and accounting
+unchanged. Mutable legacy files and expired-account purge remain excluded.
 
-Automatic retained-file cleanup is opt-in through
-`OR3_STORAGE_RETENTION_WORKSPACES=workspace_id,another_workspace_id` (at most 100
-explicit workspace IDs; empty disables it). Restart after changing the value.
-Each hourly tick processes at most 25 managed generations in one selected
-workspace, rotating across the list. The retention cutoff is seven days.
-Every destructive batch uses the same qualification gate, canonical claim and
-audit path as manual cleanup. An unqualified provider refuses the batch.
-The scheduler retries pending work without advancing its cursor; after a restart
-it scans again from the beginning and resumes persisted claims. Activity records
-show each destructive batch's result, and inspecting a workspace shows claims
-that still need retry. Shutdown waits for the active batch. This setting never
-enables legacy-file cleanup or expired-account purge.
+Manual cleanup selects the eligible or interrupted generation IDs from the
+current page. The server checks the selection again, including references and
+retention, before claiming anything. Inspect the page again after an
+interruption to see outstanding claims. Activity history records completed,
+blocked and pending counts. A retry uses the same durable claim.
+
+Automatic cleanup is opt-in through
+`OR3_STORAGE_RETENTION_WORKSPACES=workspace_id,another_workspace_id`. Use up to
+100 explicit workspace IDs. An empty list disables the schedule. Each hourly
+turn visits one workspace in rotation and examines up to 25 generations.
+Shutdown waits for the active batch. Restart starts each scan at the beginning
+and preserves claims. Filesystem retention is seven days and a pending batch
+retries on the same page.
+
+### Versioned S3 cleanup and interrupted uploads
+
+Follow the [S3 provider guide](/documentation/cloud/provider-s3#opt-in-versioned-storage) to configure an enrolled
+SQLite/S3 pair, its stable namespace and its independent recovery journal.
+Both manual and scheduled S3 cleanup require
+`OR3_STORAGE_S3_GENERATION_CLEANUP_ENABLED=true` and the exact workspace in
+`OR3_STORAGE_RETENTION_WORKSPACES`. Restart after changing these settings.
+Without approval the preview stays read-only. Adding a workspace to the list
+also enables scheduled maintenance for that workspace.
+
+A managed S3 version needs at least 30 days since its last relevant activity.
+An expired upload or restore waits at least 30 days after expiry, readiness,
+publication or later relevant activity, whichever came last. Live references
+and unverified evidence prevent removal. Each scheduled S3 turn independently
+checks up to 25 upload records, even when no generation exists yet. A failed
+initial reservation can regain a durable readiness receipt without granting
+another upload URL. Manual cleanup never scans unrelated uploads.
+
+Both S3 scans move past pending objects and revisit them on subsequent passes.
+The server checks the independent journal, verifies removal of the exact
+payload version and retains the upload fence. Charged bytes stay in the
+workspace ledger until removal is acknowledged and no other generation or
+reservation needs the charge. No retention job scans the bucket.
 
 The offer editor is available after disposable Stripe API and browser
 qualification. It requires explicit price validation and impact preview, a reason,

@@ -48,6 +48,8 @@ export function prepareDockerManifest(input, profile = dockerProfile()) {
     for (const name of inactiveDockerProviders(profile)) {
         delete manifest.dependencies?.[name];
     }
+    // Only the versioned S3 server profile imports this SDK directly.
+    if (profile === 'basic-sqlite-fs') delete manifest.dependencies?.['@aws-sdk/client-s3'];
     for (const name of ['convex']) {
         delete manifest.devDependencies?.[name];
     }

@@ -392,6 +392,14 @@ export function* iterateS3References(Database, databasePath, { keyPrefix }) {
   const keys = new Set();
   let inspected = 0;
   try {
+    // Tombstones and incomplete uploads must survive restore even if there
+    // are zero live file references. A legacy inventory cannot prove this.
+    for (const table of ['storage_object_generations', 'storage_generation_uploads']) {
+      const schema = db.prepare('SELECT type FROM sqlite_master WHERE name=?').get(table);
+      if (schema && (schema.type !== 'table' || db.prepare(`SELECT 1 FROM ${table} WHERE storage_provider_id='s3' LIMIT 1`).get())) {
+        throw new Error('Legacy S3 inventory cannot certify S3 generations. Verify the isolated checkpoint against its independent deletion journal.');
+      }
+    }
     const rows = db.prepare('SELECT workspace_id,id,deleted,length(CAST(data_json AS BLOB)) AS bytes,CASE WHEN length(CAST(data_json AS BLOB)) <= ? THEN data_json ELSE NULL END AS data_json FROM s_file_meta WHERE deleted IS NOT 1 ORDER BY workspace_id,id').iterate(MAX_ROW_BYTES);
     for (const row of rows) {
       if (++inspected > MAX_ENTRIES || Date.now() - started > 60_000 || row.bytes > MAX_ROW_BYTES) throw new Error('Backup canonical reference inspection resource limit exceeded');

@@ -17,6 +17,12 @@ export function applyDeploymentCredentials(config, env) {
     config.openrouterApiKey = env.OPENROUTER_API_KEY ?? '';
     config.openaiApiKey = env.OR3_OPENAI_API_KEY ?? '';
 
+    // Publish only the protocol selector. The namespace and journal are server-only.
+    if (config.public.storage) {
+        config.public.storage.versionedUploads = Boolean(env.OR3_STORAGE_S3_GENERATION_NAMESPACE_ID)
+            && config.public.storage.provider === 's3' && config.public.storage.enabled === true
+            && config.public.sync?.provider === 'sqlite' && config.public.sync.enabled === true;
+    }
     const auth = env.NITRO_PUBLIC_SSR_AUTH_ENABLED ?? env.NUXT_PUBLIC_SSR_AUTH_ENABLED ?? env.SSR_AUTH_ENABLED;
     const allowed = config.public.ssrAuthEnabled && !config.public.hostedBillingEnabled && auth !== 'false';
     const openRouter = env.NITRO_OPENROUTER_API_KEY ?? env.NUXT_OPENROUTER_API_KEY ?? config.openrouterApiKey;

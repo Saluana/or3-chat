@@ -65,8 +65,11 @@
         "test:e2e:network-cloud": "PW_SKIP_WEB_SERVER=true bunx playwright test tests/e2e/network-cloud.spec.ts --workers=1 --reporter=line",
         "test:e2e:sync:fault": "bun scripts/test/run-file-backup-cloud-e2e.ts --sync-fault",
         "test:e2e:sync:cloud": "bun scripts/test/run-file-backup-cloud-e2e.ts --sync-recovery",
+        "test:e2e:s3-generations:browser": "node --import tsx scripts/test/run-versioned-browser.ts",
         "test:e2e:file-backup:s3": "bun scripts/test/run-file-backup-cloud-e2e.ts --s3",
         "test:e2e:s3-generations:protocol": "tsx scripts/test/qualify-s3-generations.ts",
+        "test:e2e:s3-deletion:protocol": "node --import tsx scripts/test/qualify-s3-deletion.ts",
+        "audit:retention": "node --import tsx scripts/audit/retention.ts",
         "storage:prepare-sha256-backup": "tsx scripts/storage/prepare-sha256-backup.ts",
         "test:e2e:file-backup:cloud": "bun scripts/test/run-file-backup-cloud-e2e.ts",
         "test:e2e:admin-auth": "bun run scripts/test/run-admin-auth-e2e.ts",
@@ -188,6 +191,7 @@
         "or3-marketplace": "./scripts/cli/marketplace-submit.mjs"
     },
     "dependencies": {
+        "@aws-sdk/client-s3": "^3.1156.0",
         "@cfworker/json-schema": "4.1.6",
         "@noble/hashes": "^2.4.0",
         "@nuxt/ui": "4.13.0",

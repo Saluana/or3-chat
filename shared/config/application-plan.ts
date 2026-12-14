@@ -418,6 +418,7 @@ export function buildApplicationPlan(input: {
             },
             storage: {
                 enabled: effectiveStorageEnabled,
+                versionedUploads: false,
                 provider: or3CloudConfig.storage.provider,
                 allowAnyFileType:
                     or3CloudConfig.storage.allowAnyFileType ?? true,
