@@ -226,6 +226,27 @@ describe('confirmed account deletion', () => {
             expect(mock.secrets).toHaveBeenCalledTimes(2);
         } finally { release(); }
     }, 30_000);
+    it.each(['billing', 'secrets'] as const)('rechecks storage after an interrupted final %s check', async stage => {
+        await confirm(service.preview(subject).confirmation);
+        await runDeletionTurn(ctx);
+        expect(status()).toMatchObject({ final_pass: 1, completed_at: null });
+        mock[stage].mockRejectedValueOnce(new Error('temporary outage'));
+        await runDeletionTurn(ctx);
+        expect(mock.legacy).toHaveBeenCalledTimes(2);
+        expect(status()).toMatchObject({ final_pass: 0, completed_at: null, last_error: stage + '_done' });
+        // A previously empty prefix can contain a late upload when the provider returns.
+        mock.legacy.mockResolvedValueOnce({ state: 'waiting', removed: 1, emptySince: 123 });
+        clock += 3_600_000;
+        await runDeletionTurn(ctx);
+        await runDeletionTurn(ctx);
+        expect(mock.legacy).toHaveBeenCalledTimes(3);
+        expect(status()).toMatchObject({ completed_at: null });
+        clock += 900_000;
+        await runDeletionTurn(ctx);
+        expect(mock.legacy).toHaveBeenLastCalledWith(expect.objectContaining({ emptySince: 123 }));
+        expect(status()).toMatchObject({ completed_at: clock, last_error: null });
+    });
+
     it('serializes workers, rejects an expired acknowledgment and recovers committed but unsealed intake', async () => {
         vi.spyOn(ctx.journal, 'seal').mockImplementationOnce(() => { throw new Error('interrupted'); });
         await expect(confirm(service.preview(subject).confirmation)).rejects.toThrow(/interrupted/);

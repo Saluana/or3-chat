@@ -181,11 +181,18 @@ export async function runDeletionTurn(context: WorkerContext) {
                 }).immediate();
                 return true;
             }
-            // Catch late checkout events and stale in-flight credential writes.
+            // Consume the completed scan before yielding to external providers.
+            // If either check fails or the process dies, recovery must revisit
+            // every target before it can acknowledge deletion.
             fenced();
-            await billing();
-            fenced();
-            await secrets();
+            if (job.final_pass) {
+                proof(db.prepare(`UPDATE account_deletions SET final_pass=0
+                    WHERE request_id=? AND lease=? AND completed_at IS NULL AND final_pass=1`)
+                    .run(id, token).changes === 1);
+            }
+            await step('billing_done', billing);
+            await step('secrets_done', secrets);
+            proof(!failure);
             db.transaction(() => {
                 fenced();
                 proof(ready());
