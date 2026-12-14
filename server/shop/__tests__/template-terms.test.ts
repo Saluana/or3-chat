@@ -5,7 +5,8 @@ import type { SessionContext } from '~~/shared/hooks/hook-domain-types';
 import { offerFor } from '../access';
 import { installedRelease, type InstalledRelease } from '../release';
 import { shopPlugin, getPlugin } from '../service';
-import { setUpTemplatePlugin, templateTerms } from '../templates';
+import { getWorkspaceSettingsStore } from '../../admin/stores/registry';
+import { dismissRecommended, saveRecommended, setUpTemplatePlugin, templateTerms } from '../templates';
 
 vi.mock('../../admin/plugins/enable-approved-plugin');
 vi.mock('../../admin/stores/registry');
@@ -27,6 +28,19 @@ beforeEach(() => {
     vi.mocked(offerFor).mockResolvedValue({
         revision: 1, terms: { kind: 'free' }, listed: true, externalCostNote: null,
     } as Awaited<ReturnType<typeof offerFor>>);
+});
+
+it('preserves dismissed recommendations on retry with a get/set provider', async () => {
+    let saved: string | null = null;
+    vi.mocked(getWorkspaceSettingsStore).mockReturnValue({
+        get: async () => saved,
+        set: async (_workspace, _key, value) => { saved = value; },
+    });
+    const items = [{ pluginId: id, name: 'Reports', description: '', optional: true }];
+    await saveRecommended(event, 'workspace', items);
+    await dismissRecommended(event, 'workspace', id);
+    await saveRecommended(event, 'workspace', items);
+    expect(JSON.parse(saved ?? '[]')).toEqual([{ ...items[0], dismissed: true }]);
 });
 
 describe('template plugin consent', () => {

@@ -13,6 +13,7 @@ async function read(relativePath: string): Promise<string> {
 describe('admin route policy contracts', () => {
     it('enforces mutation checks on mutating admin endpoints', async () => {
         const files = [
+            'server/api/admin/workspace-template-default.post.ts',
             'server/api/admin/workspaces.post.ts',
             'server/api/admin/workspaces/[id]/restore.post.ts',
             'server/api/admin/workspaces/[id]/soft-delete.post.ts',
@@ -47,7 +48,9 @@ describe('admin route policy contracts', () => {
 
     it('enforces super-admin policy on global workspace operations', async () => {
         const files = [
+            'server/api/admin/workspace-template-default.get.ts',
             'server/api/admin/workspaces.get.ts',
+            'server/api/admin/workspace-template-default.post.ts',
             'server/api/admin/workspaces.post.ts',
             'server/api/admin/workspaces/[id].get.ts',
             'server/api/admin/workspaces/[id]/restore.post.ts',

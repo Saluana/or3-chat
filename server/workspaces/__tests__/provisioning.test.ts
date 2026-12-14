@@ -20,7 +20,7 @@ const { provisionWorkspaceDefaults } = await import('../provisioning');
 
 beforeEach(() => {
     for (const mock of Object.values(mocks)) mock.mockReset();
-    mocks.config.mockReturnValue({ plugins: { defaultEnabled: ['acme.marketplace'] } });
+    mocks.config.mockReturnValue({ public: { ssrAuthEnabled: false }, plugins: { defaultEnabled: ['acme.marketplace'] } });
     mocks.listPointerIds.mockResolvedValue([]);
     mocks.listPolicies.mockResolvedValue([{ pluginId: 'acme.marketplace', catalogVisible: false, futureDefault: null }]);
     mocks.migrate.mockResolvedValue(undefined);

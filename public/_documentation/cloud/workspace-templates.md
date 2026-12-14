@@ -30,6 +30,16 @@ The sync provider keeps the publication, moderation decisions and unfinished set
 
 Starting signup saves the selected link for 30 minutes in an HTTP-only cookie. The most recent selection in the browser wins. Registration and team invitations follow the configured sign-in provider and site policy. After an interruption, the next signed-in app visit resumes the confirmed setup for that account. If the unfinished workspace was deleted and its template is still available, OR3 creates one replacement during that visit.
 
+## Default template for new workspaces
+
+As a site administrator, open **Admin → Workspaces → Default workspace template**. Choose **Choose template**, paste a published link from this site, and select **Review template**. Check the settings and choose **Set as default**. Use **Change template** to replace it or **Clear default** to return to standard site settings.
+
+The default applies to first workspaces at registration and additional workspaces created by users or administrators. OR3 saves a copy of the approved setup at creation and finishes applying it when a current owner opens the workspace. If ownership changes before setup finishes, the new owner can resume it. Retrying setup preserves model choices the owner has already edited. The workspace keeps its own name and description. Changing or clearing the default leaves existing workspaces alone, including those waiting for their first visit.
+
+A template chosen through a shared link takes priority. Restoring a Cloud backup skips the site template. Joining an existing team does not change that team’s settings. Automatic setup does not count as a referral or a visit to the public link. The template supplies the plugin selection in place of site plugin defaults. People can review plugins that need a decision under **Recommended plugins**.
+
+If the link goes offline or its source workspace is deleted, new workspaces use standard settings. Publishing a new version also pauses the default. To approve the new version, choose **Change template**, review the link again, and select **Set as default**.
+
 ## What you’ll need
 
 In the editor, mark each selected plugin **Required** or **Optional** and add a description of what it does. Existing templates default to Required. Visitors can review capabilities and live terms before creating a workspace. Optional plugins stay off at setup. Required plugins can turn on when access and approval allow it. If terms change before setup, create the workspace and review outstanding choices under **Recommended plugins** in workspace settings. With the Shop closed, descriptions are still shown and setup issues no new claims.

@@ -1,5 +1,7 @@
 import type { H3Event } from 'h3';
 import { useRuntimeConfig } from '#imports';
+import { templateHostEnabled } from '../workspace-templates/store';
+import { assignSiteDefault } from '../workspace-templates/site-default';
 import { bootstrapDefaultEnabledPlugins } from '../admin/plugins/workspace-plugin-store';
 import { getWorkspaceSettingsStore } from '../admin/stores/registry';
 import { ImmutablePluginPackageStore } from '../admin/plugins/package-store';
@@ -34,9 +36,18 @@ export function getDefaultEnabledPluginIds(event?: H3Event): string[] {
 export async function provisionWorkspaceDefaults(
     event: H3Event,
     workspaceId: string,
-    createdWorkspace?: { ownerUserId: string; name: string }
+    createdWorkspace?: { ownerUserId: string; name: string; restore?: boolean }
 ): Promise<{ warnings: string[] }> {
     const warnings: string[] = [];
+    if (createdWorkspace && !createdWorkspace.restore) {
+        try {
+            // As with an explicit template, the template supplies its own plugin selection.
+            if (templateHostEnabled(event) && await assignSiteDefault(event, createdWorkspace.ownerUserId, workspaceId))
+                return { warnings };
+        } catch {
+            warnings.push('The default workspace template could not be loaded. Using standard settings.');
+        }
+    }
     const repairs: PluginProvisioningRepair[] = [];
     let repairRecordWritten = false;
     const warn = (message: string, pluginId: string | null = null, operationId: string | null = null) => {

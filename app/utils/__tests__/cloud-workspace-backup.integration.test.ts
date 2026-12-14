@@ -164,6 +164,7 @@ it.each(['stable', 'exact-limit', 'snapshot-reset', 'push-reset', 'snapshot-resp
             expect(saved).toHaveLength(51);
             expect(saved[0]?.payload).toMatchObject({ storage_id: 'destination-object', clock: 9 });
             expect(context.workspaceId).toBe('destination');
+            expect(context.create).toHaveBeenCalledWith(expect.objectContaining({ restore: true }));
             expect(context.update).toHaveBeenCalledWith(expect.objectContaining({ name: 'Original workspace (restored)' }));
             expect(progress).toHaveBeenLastCalledWith(100);
             expect(pushAttempts).toBe(3);

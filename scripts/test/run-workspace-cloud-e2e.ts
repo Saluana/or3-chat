@@ -267,6 +267,7 @@ ${adapter}`);
             ...bucket?.env,
             OR3_STORAGE_FS_ROOT: join(state, 'storage'), OR3_STORAGE_FS_TOKEN_SECRET: kept.storage,
             OR3_PRODUCTION_JOURNEY_TEST_HARNESS: journeys ? 'true' : 'false',
+            OR3_PUBLIC_DOMAIN: 'workspace.example.test',
             OR3_BACKGROUND_STREAMING_ENABLED: 'false', OR3_WORKSPACE_CLOUD_E2E: 'true', OR3_WORKSPACE_CLOUD_E2E_DIR: root,
             OR3_WORKSPACE_CHAT_HOME_E2E: chatHome ? 'true' : 'false',
             ...(calendarCandidate ? {

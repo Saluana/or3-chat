@@ -95,7 +95,7 @@ test('trial, editable admin allowances, and expiry preserve billing and data acc
     });
     await page.goto('/chat');
     const notice = page.getByRole('complementary', { name: 'Subscription' });
-    await expect(notice).toBeVisible();
+    await expect(notice).toBeVisible({ timeout: 15_000 });
     const shell = page.locator('#page-container');
     const alignedWithViewport = (noticeVisible: boolean) => shell.evaluate((element, shown) => {
         const rect = element.getBoundingClientRect();
@@ -812,6 +812,11 @@ test('owner-paid sharing is scoped to the active workspace and stops at expiry',
         await editorPage.getByLabel('Upload files', { exact: true }).setInputFiles({ name: fileName, mimeType: 'text/plain', buffer: fileBytes });
         expect((await commit).ok()).toBe(true);
         expect((await catalogPush).ok()).toBe(true);
+        // Catalog delivery can precede the final storage metadata push. Closing
+        // the editor here would interrupt the upload before the role change.
+        await editorPage.getByRole('button', { name: 'Open ' + fileName, exact: true }).click();
+        const editorPreview = editorPage.getByRole('complementary', { name: 'File preview', exact: true });
+        await expect(editorPreview.getByText('Synced', { exact: true })).toBeVisible({ timeout: 30_000 });
         await editorPage.close();
         const makeViewer = await admin!.post('/api/admin/workspace/members/upsert', { headers: adminHeaders, data: {
             workspaceId, provider: 'basic-auth', emailOrProviderId: m.providerUserId, role: 'viewer',

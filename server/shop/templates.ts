@@ -4,6 +4,7 @@ import { z } from 'zod';
 import type { SessionContext } from '~~/shared/hooks/hook-domain-types';
 import type { RecommendedPlugin, TemplatePluginLabel } from '~~/shared/shop/view';
 import { enableApprovedPlugin, type EnableResult } from '../admin/plugins/enable-approved-plugin';
+import { initializeSetting } from '../admin/stores/initialize-setting';
 import { getWorkspaceSettingsStore } from '../admin/stores/registry';
 import { offerFor } from './access';
 import { installedRelease, reviewProblem } from './release';
@@ -82,7 +83,7 @@ async function readSaved(event: H3Event, workspaceId: string): Promise<{ raw: st
 /** Saved before setup starts, so an interrupted setup still has its list. */
 export async function saveRecommended(event: H3Event, workspaceId: string, items: Omit<Saved[number], 'dismissed'>[]): Promise<void> {
     if (!items.length) return;
-    await getWorkspaceSettingsStore(event).set(workspaceId, KEY, JSON.stringify(items.map((item) => ({ ...item, dismissed: false }))));
+    await initializeSetting(getWorkspaceSettingsStore(event), workspaceId, KEY, JSON.stringify(items.map((item) => ({ ...item, dismissed: false }))));
 }
 
 /** Status is worked out on every read, so it cannot go stale. */
