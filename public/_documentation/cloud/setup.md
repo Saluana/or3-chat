@@ -36,7 +36,7 @@ Older installers gave the owner and the super-admin the same initial password. A
 
 Managed registration is invite-only. The bootstrap account is the initial owner. Use **Admin → Registration → Invitations** to give a new user their own private workspace. Use **Workspaces → a workspace → Team invites** when you intend to share that workspace. Signup invites need provider support from the updated Basic Auth and SQLite packages. Older deployments retain team invites until updated through the [Cloud update guide](https://github.com/Saluana/or3-chat/blob/or3-cloud/docs/cloud-updates.md).
 
-To email either kind of invitation through your own provider, register a server plugin for [invite email delivery](/documentation/hooks/reference#invite-email-delivery).
+For both invite types, a super admin can [enable Cloudflare invite email](/documentation/plugins/install-and-manage#invite-email). To use your own provider, register a server plugin for [invite email delivery](/documentation/hooks/reference#invite-email-delivery).
 
 Connect an OpenRouter account or paste an OpenRouter key to send AI messages. Cloud account credentials do not provide model access. See [accounts and access](/documentation/cloud/auth-system) for the distinction.
 

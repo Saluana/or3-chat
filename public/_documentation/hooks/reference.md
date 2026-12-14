@@ -231,6 +231,8 @@ context.hooks.onAction('ai.document.edit:action:reviewed', review => {
 
 ## Invite email delivery
 
+This credential-bearing event is reserved. Generic webhooks cannot subscribe to it or deliver previously queued copies. Check prior webhook registrations and delivery metadata during upgrade. If private links were shared unexpectedly, revoke affected outstanding invitations. Choose either the [site-wide Cloudflare sender](/documentation/plugins/install-and-manage#invite-email) or a custom listener to avoid duplicate emails.
+
 A server integration can subscribe to `auth.invite:action:created` in a Nitro plugin. OR3 emits it once per successful invite creation when a public origin is configured. A signup invitation creates access to a new private workspace. A workspace invitation grants the specified role in an existing workspace.
 
 | Field | Meaning |

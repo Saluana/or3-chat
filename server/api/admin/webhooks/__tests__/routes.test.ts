@@ -361,7 +361,7 @@ describe('admin webhook API routes', () => {
         expect(await getRegisteredStore().getWebhook(created.webhook.id)).toBeNull();
     });
 
-    it('rejects invalid custom hook names', async () => {
+    it.each(['not-a-real-hook', 'auth.invite:action:created'])('rejects invalid custom hook names %s', async (name) => {
         const handler =
             (await import('../index.post')).default as (
                 event: H3Event
@@ -373,7 +373,7 @@ describe('admin webhook API routes', () => {
                     body: {
                         url: 'https://example.com/admin-hooks/bad-custom',
                         events: [],
-                        custom_hooks: ['not-a-real-hook'],
+                        custom_hooks: [name],
                     },
                 })
             )

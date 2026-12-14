@@ -1,3 +1,4 @@
+import { isPrivateWebhookEvent } from '../../../utils/webhooks/private-event';
 import type { H3Event } from 'h3';
 import { createError } from 'h3';
 import { useRuntimeConfig } from '#imports';
@@ -91,11 +92,11 @@ export function normalizeCustomHookNames(input: unknown): string[] {
         }
 
         const hookName = value.trim();
-        if (!hookName || !CUSTOM_HOOK_PATTERN.test(hookName)) {
+        if (!hookName || isPrivateWebhookEvent(hookName) || !CUSTOM_HOOK_PATTERN.test(hookName)) {
             throw createError({
                 statusCode: 400,
                 statusMessage:
-                    'Custom hook names must be non-empty and include :action: or :filter:',
+                    'Invalid or reserved custom hook name',
             });
         }
 

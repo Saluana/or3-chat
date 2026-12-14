@@ -168,3 +168,16 @@ This check executes trusted code in the host browser; it is not a security sandb
 ## Shop and My plugins
 
 On signed-in sites with the storefront enabled, use [OR3 Shop](/documentation/plugins/shop) to get Free and Included in plan plugins. Open **My plugins** from the main **Plugins** area to manage your personal entries even when the Shop is closed. Workspace plugin management continues to control where plugins are turned on.
+
+## Invite email
+
+A site super admin can enable Cloudflare Email Sending for all workspace and signup invitations. Use an authenticated Node deployment with the OR3 secrets service, invite signing, and an HTTPS origin set through `OR3_INVITE_PUBLIC_ORIGIN` or `OR3_PUBLIC_DOMAIN`. Remove any previous standalone sender from the host build before enabling this integration.
+
+1. Open **Admin → Plugins → Whole site → Invite email** and select `or3-cloudflare-invites.admin.zip`. This card accepts only the small settings package. Source archives and workspace plugins belong elsewhere.
+2. Enter the Cloudflare account ID, sender on an enabled domain, app name and a dedicated account token with Email Sending Write permission. Save the sender. Keep the token out of tickets and screenshots.
+3. Check the package version and digest against your release. Enable email only if you approve sending recipients and private invitation links to Cloudflare.
+4. Verify one team and one signup invite using authorized test inboxes. Check Cloudflare activity for queued mail, bounces and suppression. Creation only confirms the saved invite. Share the manual link privately if needed.
+
+Replacing the package or saving the sender disables delivery until you enable it again. To rotate credentials, save the new token, enable and verify, then revoke the old token. Disable stops new sends. Uninstall removes the vault record. Revoke the dedicated token in Cloudflare when retiring the integration.
+
+The sender waits up to five seconds without retrying. Per process, it allows up to three attempts per recipient, thirty per workspace and one hundred overall per hour. Safe mode, an unavailable vault or a missing trusted origin prevents sending. The original invitation remains usable.

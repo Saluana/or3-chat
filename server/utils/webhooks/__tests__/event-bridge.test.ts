@@ -322,3 +322,18 @@ describe('webhook event bridge', () => {
         expect(harness.enqueue).not.toHaveBeenCalled();
     });
 });
+
+it('does not forward private invitations through a legacy registration or fallback', async () => {
+    const h = createTestHarness();
+    const name = 'auth.invite:action:created';
+    h.byCustomHook.set(name, [activeWebhook({ scope: 'admin' })]);
+    h.setActiveCustomHooks([name]);
+    const bridge = createWebhookEventBridge(h.store, h.dispatcher, h.nitroApp);
+    bridge.start();
+    await bridge.refreshCustomHookListeners();
+    await h.nitroApp.hooks.callHookParallel(name, { workspaceId: 'ws-1' });
+    await h.nitroApp.hooks.callHook(name, { workspaceId: 'ws-1' });
+    expect(h.store.listWebhooksByCustomHook).not.toHaveBeenCalled();
+    expect(h.enqueue).not.toHaveBeenCalled();
+    bridge.stop();
+});

@@ -1,3 +1,4 @@
+import { isPrivateWebhookEvent } from './private-event';
 import { policyNumber } from '../../../shared/config/operator-policy';
 import { randomUUID } from 'node:crypto';
 import type {
@@ -164,6 +165,7 @@ export function canReceiveWebhookPayload(
     eventType: string,
     payload: unknown
 ): boolean {
+    if (isPrivateWebhookEvent(eventType)) return false;
     if (eventType !== 'notification.created' || webhook.scope === 'admin') return true;
     if (typeof payload === 'string') {
         try {

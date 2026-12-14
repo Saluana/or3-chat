@@ -485,6 +485,8 @@ export default defineNuxtConfig({
         // verification during module initialization before accepting requests.
         esbuild: { options: { target: 'es2022' } },
         plugins: [
+            ...(process.env.NODE_ENV !== 'production' && process.env.OR3_ADMIN_AUTH_E2E_HARNESS === 'true' && process.env.OR3_E2E_INVITE_EMAIL === '1'
+                ? [resolve(__dirname, 'tests/e2e/fixtures/invite-email.ts')] : []),
             ...(process.env.NODE_ENV !== 'production' && process.env.OR3_CHAT_TOOLS_CLOUD_TEST_HARNESS === 'true'
                 ? [resolve(__dirname, 'tests/e2e/fixtures/chat-tools-server.ts')] : []),
             ...(process.env.OR3_PRODUCTION_JOURNEY_TEST_HARNESS === 'true' && process.env.OR3_RESTART_E2E === 'true'

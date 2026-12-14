@@ -767,3 +767,23 @@ describe('webhook dispatcher', () => {
     });
 
 });
+
+it('rejects invite webhook jobs and cancels previously enqueued invitations', async () => {
+    const { store } = createTestContext();
+    const webhook = await createStoredWebhook(store, { scope: 'admin' });
+    const fetchImpl = vi.fn(async () => new Response('ok'));
+    const dispatcher = createWebhookDispatcher(store, { rateLimitPerMinute: 10, deliveryTimeoutMs: 1000,
+        blockPrivateIps: false, encryptionKey: 'test-encryption-key', maxRetryHours: 1, fetchImpl });
+    const eventType = 'auth.invite:action:created';
+    await dispatcher.enqueue({ webhookId: webhook.id, eventType, eventId: randomUUID(), payload: {} });
+    expect(await store.getDeliveryLogs(webhook.id, 0)).toEqual([]);
+    await store.createDeliveryLog({
+        webhook_id: webhook.id, event_type: eventType, event_id: randomUUID(), attempt: 1,
+        status: 'pending', claimed_by: null, claimed_at: null, http_status: null,
+        request_payload: '{}', response_body: null, duration_ms: null, error_message: null,
+        next_retry_at: Date.now(), created_at: Date.now(),
+    });
+    await dispatcher.claimAndProcess();
+    expect(fetchImpl).not.toHaveBeenCalled();
+    expect((await store.getDeliveryLogs(webhook.id, 0))[0]?.status).toBe('cancelled');
+});
