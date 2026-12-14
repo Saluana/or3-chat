@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import MarketplaceState from '../marketplace/MarketplaceState.vue';
+import { pluginName } from '../marketplace/pluginPresentation';
 import { CLOUD_MUTATION_INTENT } from '~~/shared/sync/types';
 
 import { presentError } from '~~/shared/errors';
@@ -277,13 +279,13 @@ const terminalReason = computed(() => {
     const reason = library.status.value?.reason;
     if (reason === 'approval-denied') return 'The approval was denied on the marketplace.';
     if (reason === 'pairing-expired') return 'The comparison code expired before it was approved.';
-    if (reason === 'pairing-replaced') return 'The marketplace replaced this pairing attempt.';
+    if (reason === 'pairing-replaced') return 'A newer connection request replaced this one.';
     if (reason === 'lost-response') {
-        return 'The marketplace issued the credential but the response was lost. For safety it cannot be recovered; connect again.';
+        return 'We couldn’t finish connecting. Please try again.';
     }
     if (reason === 'marketplace-revocation') return 'The marketplace revoked this link.';
     if (reason === 'account-unavailable') return 'The marketplace account was deleted or restricted.';
-    if (reason === 'link-expired') return 'This link reached its fixed 90-day expiry.';
+    if (reason === 'link-expired') return 'Your connection expired. Connect again to access your purchases.';
     if (reason === 'binding-undecryptable') {
         return 'Your saved connection is no longer available. Connect your account again.';
     }
@@ -293,38 +295,32 @@ const terminalReason = computed(() => {
 </script>
 
 <template>
-    <section class="mx-auto max-w-3xl p-6" aria-label="Marketplace library">
-        <p v-if="library.status.value && library.configured.value" class="mt-1 text-sm text-[var(--md-on-surface-variant)]">
-            Connect your marketplace account to download plugins you own.
-            The link grants temporary download access and is private to you.
-        </p>
-
+    <section class="dashboard-page-frame [overflow-wrap:anywhere]" aria-label="Marketplace library">
         <p
             v-if="library.loading.value && !library.status.value"
-            class="mt-6 text-sm text-slate-500 or3-loading-delay"
+            class="mt-6 text-sm text-(--ui-text-muted) or3-loading-delay"
             aria-live="polite"
         >
-            Loading your Library link…
+            Loading your library…
         </p>
 
-        <div
-            v-else-if="!library.configured.value"
-            class="mt-6 rounded-xl border border-amber-200 bg-amber-50 p-5 text-sm text-amber-900"
-        >
-            <p class="font-medium">Marketplace library is unavailable on this server.</p>
-            <p class="mt-1">
-                Ask your administrator to enable marketplace account linking so you can view your purchased plugins.
-            </p>
-            <NuxtLink v-if="installer.canInstall.value" to="/documentation/plugins/library" class="mt-2 inline-block underline">Administrator setup guide</NuxtLink>
-        </div>
+        <MarketplaceState v-else-if="!library.status.value && library.failure.value"
+            icon="i-lucide-circle-alert" title="Couldn’t load your library" description="Check your connection and try again.">
+            <UButton @click="library.load()">Try again</UButton>
+        </MarketplaceState>
+        <MarketplaceState v-else-if="!library.configured.value"
+            icon="i-lucide-library" title="Library isn’t connected"
+            description="Your administrator can turn on access to Marketplace purchases.">
+            <NuxtLink v-if="installer.canInstall.value" to="/documentation/plugins/library" class="text-sm underline">Administrator setup guide</NuxtLink>
+        </MarketplaceState>
 
         <div
             v-else-if="library.state.value === 'unlinked' || library.state.value === 'denied' || library.state.value === 'expired' || library.state.value === 'lost' || library.state.value === 'revoked'"
-            class="mt-6 space-y-4"
+            class="space-y-4"
         >
             <div
                 v-if="library.state.value !== 'unlinked'"
-                class="rounded-xl border border-slate-200 bg-slate-50 p-4 text-sm text-slate-700"
+                class="rounded-xl border border-(--ui-border) bg-(--ui-bg-elevated) p-4 text-sm text-(--ui-text)"
                 aria-live="polite"
             >
                 <p class="font-medium">
@@ -341,39 +337,35 @@ const terminalReason = computed(() => {
                 <p class="mt-1">{{ terminalReason }}</p>
                 <p
                     v-if="library.status.value?.centralRevokePending"
-                    class="mt-2 text-xs text-slate-500"
+                    class="mt-2 text-xs text-(--ui-text-muted)"
                 >
-                    The marketplace has not confirmed the revocation yet; this
-                    server retries automatically and already stopped using the
-                    credential.
+                    Disconnected here. We’ll keep trying to confirm with Marketplace.
                 </p>
             </div>
 
-            <UButton :loading="library.busy.value" @click="library.connect()">
-                Connect marketplace account
-            </UButton>
-            <p class="text-xs text-slate-500">
-                Installed plugins keep working while a link is disconnected.
-            </p>
+            <MarketplaceState icon="i-lucide-library" title="Access your purchases"
+                description="Connect your Marketplace account to download plugins you own. This link is private to you.">
+                <UButton :loading="library.busy.value" @click="library.connect()">Connect marketplace account</UButton>
+            </MarketplaceState>
         </div>
 
         <div
             v-else-if="library.state.value === 'pending' && library.pairing.value"
-            class="mt-6 rounded-xl border border-sky-200 bg-sky-50 p-6"
+            class="mt-6 rounded-xl border border-(--ui-border) bg-(--ui-bg-elevated) p-6"
             aria-live="polite"
         >
-            <h2 class="text-base font-semibold text-slate-900">
+            <h2 class="text-base font-semibold text-(--ui-text-highlighted)">
                 Approve the connection on the marketplace
             </h2>
-            <p class="mt-1 text-sm text-slate-700">
+            <p class="mt-1 text-sm text-(--ui-text)">
                 Open the verification link, sign in, and confirm that the code
                 shown there matches this one.
             </p>
 
-            <p class="mt-4 font-mono text-3xl font-semibold tracking-widest text-slate-900">
+            <p class="mt-4 font-mono text-3xl font-semibold tracking-widest text-(--ui-text-highlighted)">
                 {{ library.pairing.value.code }}
             </p>
-            <p class="mt-1 text-xs text-slate-500">
+            <p class="mt-1 text-xs text-(--ui-text-muted)">
                 Expires in {{ expiryCountdown }}. Waiting for approval…
             </p>
 
@@ -402,56 +394,42 @@ const terminalReason = computed(() => {
 
         <div
             v-else-if="library.state.value === 'linked' && library.link.value"
-            class="mt-6 space-y-6"
+            class="space-y-4"
         >
-            <div class="rounded-xl border border-slate-200 p-6">
-                <div class="flex flex-wrap items-start justify-between gap-4">
-                    <div>
-                        <h2 class="text-base font-semibold text-slate-900">
-                            Connected account
-                        </h2>
-                        <p class="mt-1 text-sm text-slate-700">
-                            {{ accountLabel(library.link.value) }}
-                        </p>
-                        <p class="mt-1 break-all text-xs text-slate-500">
-                            {{ library.link.value.label }} · {{ library.link.value.origin }}
-                        </p>
-                    </div>
-                    <UButton
-                        color="neutral"
-                        variant="outline"
-                        :loading="library.busy.value"
-                        @click="library.disconnect()"
-                    >
-                        Disconnect
-                    </UButton>
-                </div>
-
-                <dl class="mt-5 grid gap-3 text-sm sm:grid-cols-2">
-                    <div>
-                        <dt class="font-medium text-slate-700">Authority</dt>
-                        <dd class="text-slate-600">
-                            <ul class="list-inside list-disc">
-                                <li v-for="scope in library.link.value.scopes" :key="scope">
-                                    {{ scopeLabel(scope) }}
-                                </li>
-                            </ul>
-                        </dd>
-                    </div>
-                    <div>
-                        <dt class="font-medium text-slate-700">Expires</dt>
-                        <dd class="text-slate-600">
-                            {{ formatDateTime(library.link.value.expiresAt) }}
-                            <span class="block text-xs text-slate-500">
-                                Fixed 90-day lifetime; reconnect to continue.
-                            </span>
-                        </dd>
-                    </div>
-                </dl>
+            <div class="rounded-xl border border-(--ui-border) p-4">
+                <details class="text-sm">
+                    <summary class="cursor-pointer font-medium">
+                        <span class="text-(--ui-text-muted)">Connected</span> · {{ accountLabel(library.link.value) }}
+                    </summary>
+                    <p class="mt-3 break-all">{{ library.link.value.label }} · {{ library.link.value.origin }}</p>
+                    <dl class="mt-3 grid gap-3 sm:grid-cols-2">
+                        <div>
+                            <dt class="font-medium text-(--ui-text)">Access</dt>
+                            <dd class="text-(--ui-text-muted)">
+                                <ul class="list-inside list-disc">
+                                    <li v-for="scope in library.link.value.scopes" :key="scope">
+                                        {{ scopeLabel(scope) }}
+                                    </li>
+                                </ul>
+                            </dd>
+                        </div>
+                        <div>
+                            <dt class="font-medium text-(--ui-text)">Expires</dt>
+                            <dd class="text-(--ui-text-muted)">
+                                {{ formatDateTime(library.link.value.expiresAt) }}
+                                <span class="block text-xs text-(--ui-text-muted)">
+                                    Reconnect after this date.
+                                </span>
+                            </dd>
+                        </div>
+                    </dl>
+                    <UButton class="mt-3" color="neutral" variant="outline"
+                        :loading="library.busy.value" @click="library.disconnect()">Disconnect</UButton>
+                </details>
 
                 <p
                     v-if="library.status.value?.notice"
-                    class="mt-4 text-xs text-amber-700"
+                    class="mt-4 text-xs text-(--ui-text)"
                     aria-live="polite"
                 >
                     {{ library.status.value.notice.message }} The link keeps
@@ -459,20 +437,15 @@ const terminalReason = computed(() => {
                 </p>
             </div>
 
-            <div class="rounded-xl border border-slate-200 p-6">
-                <h2 class="text-base font-semibold text-slate-900">Your purchases</h2>
-                <p class="mt-1 text-sm text-slate-600">
-                    Releases this account acquired on the marketplace. Installing
-                    them from here uses the same verified installer as the
-                    marketplace; nothing is downloaded automatically.
-                </p>
+            <div class="rounded-xl border border-(--ui-border) p-4">
+                <h2 class="text-base font-semibold text-(--ui-text-highlighted)">Your purchases</h2>
 
-                <p v-if="purchasesLoading" class="mt-4 text-sm text-slate-500" aria-live="polite">
+                <p v-if="purchasesLoading" class="mt-4 text-sm text-(--ui-text-muted)" aria-live="polite">
                     Loading your purchases…
                 </p>
                 <p
                     v-else-if="purchasesFailure"
-                    class="mt-4 flex flex-wrap items-center gap-3 text-sm text-amber-700"
+                    class="mt-4 flex flex-wrap items-center gap-3 text-sm text-(--ui-text)"
                     aria-live="polite"
                 >
                     <span>{{ purchasesFailure }}</span>
@@ -481,20 +454,20 @@ const terminalReason = computed(() => {
                 <template v-else-if="purchases?.linked">
                     <p
                         v-if="purchases.plus?.status === 'active' && purchases.plus.until"
-                        class="mt-4 rounded-lg bg-slate-50 px-4 py-2 text-xs text-slate-600"
+                        class="mt-4 rounded-lg bg-(--ui-bg-elevated) px-4 py-2 text-xs text-(--ui-text-muted)"
                     >
                         Plus is active for this account until
                         {{ formatDateTime(purchases.plus.until) }}.
                     </p>
 
-                    <div v-if="purchases.pluginCoverage?.length" class="mt-5">
-                        <h3 class="text-sm font-medium text-slate-900">Plugin update coverage</h3>
-                        <p class="mt-1 text-xs text-slate-500">Review a newer release in Marketplace. Installation still checks compatibility, permissions, and release safety.</p>
-                        <ul class="mt-2 divide-y divide-slate-100 border-y border-slate-100">
+                    <details v-if="purchases.pluginCoverage?.length" class="mt-5" :open="!purchases.acquired?.length">
+                        <summary class="cursor-pointer text-sm font-medium text-(--ui-text-highlighted)">Plugin update coverage</summary>
+                        <p class="mt-1 text-xs text-(--ui-text-muted)">Check which versions your purchase covers.</p>
+                        <ul class="mt-2 divide-y divide-(--ui-border) border-y border-(--ui-border)">
                             <li v-for="coverage in purchases.pluginCoverage" :key="`${coverage.pluginId}:${coverage.until}:${coverage.status}`" class="flex flex-wrap items-center justify-between gap-2 py-3">
                                 <div>
-                                    <p class="font-mono text-sm text-slate-900">{{ coverage.pluginId }}</p>
-                                    <p class="text-xs text-slate-500">
+                                    <p class="font-medium text-sm text-(--ui-text-highlighted)">{{ pluginName(coverage.pluginId) }}</p>
+                                    <p class="text-xs text-(--ui-text-muted)">
                                         {{ coverage.status === 'valid' ? 'Coverage through' : coverage.status === 'refunded' ? 'Coverage refunded' : 'Coverage withdrawn' }}
                                         {{ formatDateTime(coverage.until) }}
                                     </p>
@@ -502,66 +475,66 @@ const terminalReason = computed(() => {
                                 <UButton v-if="installer.canInstall.value" :to="pluginLink(coverage.pluginId)" size="sm" color="neutral" variant="outline">Review releases</UButton>
                             </li>
                         </ul>
-                    </div>
+                    </details>
 
                     <ul
                         v-if="purchases.acquired?.length"
-                        class="mt-4 divide-y divide-slate-100 border-y border-slate-100"
+                        class="mt-4 divide-y divide-(--ui-border) border-y border-(--ui-border)"
                     >
                         <li
                             v-for="release in purchases.acquired"
                             :key="release.releaseId"
-                            class="flex flex-wrap items-baseline justify-between gap-2 py-3"
+                            class="flex flex-wrap items-center justify-between gap-2 py-3"
                         >
-                            <div>
-                                <p class="font-mono text-sm text-slate-900">{{ release.pluginId }}</p>
-                                <p class="text-xs text-slate-500">
-                                    Version {{ release.version }} · acquired
-                                    {{ formatDateTime(release.acquiredAt) }}
-                                </p>
+                            <div class="min-w-0">
+                                <p class="font-medium text-sm text-(--ui-text-highlighted)">{{ pluginName(release.pluginId) }}</p>
+                                <details class="text-xs text-(--ui-text-muted)">
+                                    <summary class="cursor-pointer py-1">Version {{ release.version }}</summary>
+                                    <p>Acquired {{ formatDateTime(release.acquiredAt) }}</p>
+                                    <p>{{ release.coverageKind === 'plus' ? 'Plus coverage' : 'Update pass' }}
+                                        until {{ formatDateTime(release.coverageUntil) }}</p>
+                                </details>
                             </div>
-                            <div class="flex flex-wrap items-center gap-2">
-                                <p class="text-xs text-slate-500">
-                                    {{ release.coverageKind === 'plus' ? 'Plus coverage' : 'Update pass' }}
-                                    until {{ formatDateTime(release.coverageUntil) }}
-                                </p>
+                            <div>
                                 <UButton v-if="installer.canInstall.value" :to="pluginLink(release.pluginId, release.version)" size="sm" color="neutral" variant="outline">Install or restore</UButton>
                                 <UButton v-else-if="installer.checked.value" size="sm" color="neutral" variant="outline" :loading="requestBusy === release.releaseId" :disabled="requestedReleaseIds.has(release.releaseId)" @click="requestInstall(release)">{{ requestedReleaseIds.has(release.releaseId) ? 'Request sent' : 'Request installation' }}</UButton>
                             </div>
                         </li>
                     </ul>
-                    <p v-else-if="!purchases.pluginCoverage?.length" class="mt-4 text-sm text-slate-600">
+                    <p v-else-if="!purchases.pluginCoverage?.length" class="mt-4 text-sm text-(--ui-text-muted)">
                         No marketplace purchases appear for this account yet.
                     </p>
-                    <p v-if="pageFailure" class="mt-3 text-sm text-amber-700" aria-live="polite">{{ pageFailure }}</p>
+                    <p v-if="pageFailure" class="mt-3 text-sm text-(--ui-text)" aria-live="polite">{{ pageFailure }}</p>
                     <UButton v-if="purchases.acquiredCursor || purchases.pluginCoverageCursor" class="mt-4" size="sm" color="neutral" variant="outline" :loading="pageLoading" :disabled="pageLoading" @click="loadMorePurchases()">Load more purchases</UButton>
-                    <p v-if="installer.checked.value && !installer.canInstall.value && (purchases.acquired?.length || purchases.pluginCoverage?.length)" class="mt-3 text-xs text-slate-500">
-                        Installing plugins needs an administrator of this instance. Request an acquired release above; an administrator can review it in this server’s Library.
+                    <p v-if="installer.checked.value && !installer.canInstall.value && (purchases.acquired?.length || purchases.pluginCoverage?.length)" class="mt-3 text-xs text-(--ui-text-muted)">
+                        An administrator will review your installation request.
                     </p>
                 </template>
-                <p v-else class="mt-4 text-sm text-slate-600">
-                    Releases this account is entitled to appear here once the
-                    marketplace offers entitlements to servers.
+                <p v-else class="mt-4 text-sm text-(--ui-text-muted)">
+                    Your purchases aren’t available right now.
                 </p>
             </div>
         </div>
 
-        <section v-if="installer.canInstall.value" class="mt-6 rounded-xl border border-slate-200 p-6" aria-labelledby="library-install-requests-heading">
+        <section v-if="installer.canInstall.value && (adminRequests.length || adminRequestsFailure)" class="rounded-xl border border-(--ui-border) p-4" aria-labelledby="library-install-requests-heading">
             <div class="flex flex-wrap items-center justify-between gap-2">
-                <h2 id="library-install-requests-heading" class="text-base font-semibold text-slate-900">Install requests</h2>
+                <h2 id="library-install-requests-heading" class="text-base font-semibold text-(--ui-text-highlighted)">Install requests</h2>
                 <UButton size="sm" color="neutral" variant="outline" :loading="adminRequestsLoading" @click="loadAdminRequests()">Refresh requests</UButton>
             </div>
-            <p class="mt-1 text-sm text-slate-600">A buyer asked you to review an exact acquired release. Marketplace still checks trust, compatibility, permissions, and quarantine before installation.</p>
-            <p v-if="adminRequestsFailure" class="mt-3 text-sm text-amber-700" aria-live="polite">{{ adminRequestsFailure }}</p>
-            <p v-else-if="adminRequestsLoading && !adminRequests.length" class="mt-3 text-sm text-slate-500">Loading requests…</p>
-            <p v-else-if="!adminRequests.length" class="mt-3 text-sm text-slate-500">No open requests.</p>
-            <ul v-else class="mt-3 divide-y divide-slate-100 border-y border-slate-100">
+            <p class="mt-1 text-sm text-(--ui-text-muted)">Review each request before installing.</p>
+            <p v-if="adminRequestsFailure" class="mt-3 text-sm text-(--ui-text)" aria-live="polite">{{ adminRequestsFailure }}</p>
+            <p v-else-if="adminRequestsLoading && !adminRequests.length" class="mt-3 text-sm text-(--ui-text-muted)">Loading requests…</p>
+            <ul v-else class="mt-3 divide-y divide-(--ui-border) border-y border-(--ui-border)">
                 <li v-for="request in adminRequests" :key="request.id" class="flex flex-wrap items-center justify-between gap-3 py-3">
                     <div>
-                        <p class="font-mono text-sm text-slate-900">{{ request.pluginId }} · {{ request.version }}</p>
-                        <p class="text-xs text-slate-500">Buyer {{ request.buyerUserId }} · workspace {{ request.workspaceId }} · account …{{ request.accountId.slice(-8) }}</p>
-                        <p v-if="request.operationId" class="text-xs text-slate-500">Operation {{ request.operationId }} · {{ request.operationStatus }}</p>
-                        <p v-else-if="sessionWorkspaceId !== request.workspaceId" class="text-xs text-amber-700">Switch to workspace {{ request.workspaceId }} to review this request.</p>
+                        <p class="font-medium text-sm text-(--ui-text-highlighted)">{{ pluginName(request.pluginId) }} · {{ request.version }}</p>
+                        <details class="text-xs text-(--ui-text-muted)">
+                            <summary class="cursor-pointer">Request details</summary>
+                            <p>{{ request.pluginId }}</p>
+                            <p>Buyer {{ request.buyerUserId }} · workspace {{ request.workspaceId }} · account …{{ request.accountId.slice(-8) }}</p>
+                        <p v-if="request.operationId" class="text-xs text-(--ui-text-muted)">Operation {{ request.operationId }} · {{ request.operationStatus }}</p>
+                        </details>
+                        <p v-if="!request.operationId && sessionWorkspaceId !== request.workspaceId" class="text-xs text-(--ui-text)">Switch to workspace {{ request.workspaceId }} to review this request.</p>
                     </div>
                     <UButton v-if="sessionWorkspaceId === request.workspaceId && request.operationStatus !== 'completed'" :to="pluginLink(request.pluginId, request.version, request.id)" size="sm" color="neutral" variant="outline">{{ request.operationId ? 'Continue review' : 'Review and install' }}</UButton>
                 </li>
@@ -569,8 +542,8 @@ const terminalReason = computed(() => {
         </section>
 
         <p
-            v-if="library.failure.value"
-            class="mt-4 text-sm text-red-700"
+            v-if="library.failure.value && library.status.value"
+            class="mt-4 text-sm text-(--ui-text-error)"
             aria-live="polite"
         >
             {{ presentError(library.failure.value, { fallbackMessage: 'Could not load your Library. Check your connection and try again.' }).message }}

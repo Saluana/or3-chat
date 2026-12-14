@@ -87,6 +87,7 @@
                         />
                     </header>
 
+                    <MarketplaceNav v-if="marketplacePage" :current="marketplacePage" />
                     <UProgress
                         v-if="contentBusy"
                         id="dashboard-content-progress"
@@ -199,6 +200,7 @@ import { presentError } from '~~/shared/errors';
 import { computed, nextTick, provide, ref, shallowRef, watch } from 'vue';
 import { useMediaQuery } from '@vueuse/core';
 import PluginIcons from './PluginIcons.vue';
+import MarketplaceNav from '../marketplace/MarketplaceNav.vue';
 import DashboardListRow from './DashboardListRow.vue';
 import AppModal from '~/components/ui/AppModal.vue';
 import AppIcon from '~/components/ui/AppIcon.vue';
@@ -281,12 +283,19 @@ watch(
 const dashboardItems = computed(() => {
     const session = sessionContext?.data.value;
     const showMarketplace = !session?.shopEnabled || session.canManageWorkspacePlugins || marketplaceAccount.canInstall.value;
-    return projectProfileItems('dashboard', rawDashboardItems.value.filter(
+    const items = projectProfileItems('dashboard', rawDashboardItems.value.filter(
         (item) => item.id !== 'marketplace' || showMarketplace,
     ));
+    // Shop-only profiles still need their personal Library shortcut.
+    return items.some(item => item.id === 'marketplace')
+        ? items.filter(item => item.id !== 'library') : items;
 });
 
 const handlePluginClick = (pluginId: string) => {
+    if (pluginId === 'marketplace') {
+        void openPage(pluginId, 'discover');
+        return;
+    }
     void openPlugin(pluginId);
 };
 
@@ -311,7 +320,8 @@ const sidebarEntries = computed(() => {
             icon: item.icon,
             iconToken: item.iconToken,
             image: item.image,
-            active: state.view === 'page' && state.activePluginId === item.id,
+            active: state.view === 'page' && (state.activePluginId === item.id ||
+                (item.id === 'marketplace' && !!marketplacePage.value)),
             divided: settings !== undefined && index === 1,
             open: () => handlePluginClick(item.id),
         })),
@@ -322,9 +332,18 @@ const isTemplatePublisher = computed(() =>
     state.activePluginId === 'workspaces' && state.activePageId === 'template-setup' && !subpage.value,
 );
 
+const marketplacePage = computed(() => {
+    // Old Library links share the hub when Marketplace is available.
+    if (state.activePluginId === 'library' && dashboardItems.value.some(item => item.id === 'marketplace')) {
+        return 'library';
+    }
+    return state.activePluginId === 'marketplace' && state.activePageId !== 'configure'
+        ? state.activePageId : null;
+});
 const pageTitle = computed(() => {
     if (state.view === 'dashboard') return 'Dashboard';
     if (subpage.value) return subpage.value.title;
+    if (marketplacePage.value) return 'Marketplace';
     return activePageTitle.value || headerPluginLabel.value;
 });
 
@@ -334,7 +353,7 @@ const backTarget = computed(() => {
     if (subpage.value) {
         return { label: activePageTitle.value, action: subpage.value.back, home: false };
     }
-    if (state.activePageId && landingPages.value.length > 1) {
+    if (!marketplacePage.value && state.activePageId && landingPages.value.length > 1) {
         return { label: headerPluginLabel.value, action: goBack, home: false };
     }
     return { label: 'Dashboard', action: reset, home: true };

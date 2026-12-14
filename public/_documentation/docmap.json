@@ -119,7 +119,7 @@
                     "category": "Reference",
                     "categoryOrder": 2,
                     "order": 3,
-                    "summary": "Host hook types, tool call settlement and async MCP job completion, workspace lifecycle events, per-turn tool filtering, bounded sync observation delivery, filter ownership, native preparation, delegated commit, and how read-only retries bypass the legacy before-send filter."
+                    "summary": "Private invite delivery, host hook types, tool call settlement and async MCP job completion, workspace lifecycle events, per-turn tool filtering, bounded sync observation delivery, filter ownership, native preparation, delegated commit, and how read-only retries bypass the legacy before-send filter."
                 },
                 {
                     "name": "hook-catalog.md",
@@ -602,7 +602,7 @@
                     "category": "Start here",
                     "categoryOrder": 0,
                     "order": 1,
-                    "summary": "Managed Cloud setup, separate owner and admin passwords, legacy credential rotation, private signup invites, workspace team invitations, and custom invite email delivery."
+                    "summary": "Managed Cloud setup, separate owner and admin passwords, legacy credential rotation, private signup invites, workspace team invitations, and Cloudflare or custom invite email delivery."
                 },
                 {
                     "name": "configure.md",
@@ -690,7 +690,7 @@
                     "category": "Providers",
                     "categoryOrder": 2,
                     "order": 9,
-                    "summary": "Configure SQLite sync, background history and storage accounting, runtime-reader backup inspection, the exact 0.0.36/039 image profile and supported 032/033 histories, and capability-gated stored-record push holds."
+                    "summary": "Configure SQLite sync, background history, versioned S3 coordination and storage accounting, runtime-reader backup inspection, the exact 0.0.36/039 image profile and supported 032/033 histories, and capability-gated stored-record push holds."
                 },
                 {
                     "name": "provider-fs.md",
@@ -726,7 +726,7 @@
                     "category": "Providers",
                     "categoryOrder": 2,
                     "order": 13,
-                    "summary": "S3 and Hippius setup, exact-origin CORS and production release checks, bounded server retries, verified transfers, dormant immutable generations and coordinated cleanup, retained quotas, offline SHA-256 backup preparation, and qualification."
+                    "summary": "S3 and Hippius setup, exact-origin CORS and production release checks, bounded server retries, verified transfers, opt-in versioned uploads, restore, independent recovery journal and coordinated cleanup, retained quotas, offline SHA-256 backup preparation, and qualification."
                 },
                 {
                     "name": "deployment-operations.md",
@@ -851,7 +851,7 @@
                     "category": "Advanced",
                     "categoryOrder": 5,
                     "order": 25,
-                    "summary": "Customer support, complimentary access and expiry limits, validated offer changes, storage accounting, operator-managed Linux filesystem cleanup settings preserved by setup, completed-sync observations, provider checks, recovery coverage and audited activity."
+                    "summary": "Customer support, account deletion and receipt checks, complimentary access and expiry limits, validated offer changes, storage accounting, operator-managed Linux filesystem cleanup, allowlisted S3 retention and interrupted upload recovery, completed-sync observations, provider checks, recovery coverage and audited activity."
                 },
                 {
                     "name": "hosted-billing.md",
@@ -926,7 +926,7 @@
                     "category": "Using plugins",
                     "categoryOrder": 1,
                     "order": 0,
-                    "summary": "Find Pro installation guidance, browse the site catalog, review offline support, listing media and version notes, manage plugins in Instance and Workspace controls, and find enabled tools in the plugin library."
+                    "summary": "Use Discover, Installed, Updates and Library in Dashboard → Marketplace. Open and manage plugins, check permissions, restore a version and set up site-wide Cloudflare invite email."
                 },
                 {
                     "name": "library.md",
@@ -935,7 +935,7 @@
                     "category": "Using plugins",
                     "categoryOrder": 1,
                     "order": 1,
-                    "summary": "Distinguish personal Plus and individual passes from site Pro, connect a marketplace account, browse purchases and coverage, understand reversals, and reconnect after an account restriction."
+                    "summary": "Find Library in Marketplace, connect a personal account, review purchases and update coverage, and request an installation."
                 },
                 {
                     "name": "shop.md",

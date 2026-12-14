@@ -129,7 +129,7 @@ describe('marketplace mutations reconcile the plugin runtime', () => {
                         lifecycleCoverage: 'managed-v2',
                         descriptorStatus: 'ready',
                         loadAllowed: true,
-                        descriptor: { manifestVersion: 2, version: '0.2.0', artifact: { kind: 'package-v2', packageDigest: digest } },
+                        descriptor: { manifestVersion: 2, name: 'My tasks', iconName: 'lucide:list', version: '0.2.0', artifact: { kind: 'package-v2', packageDigest: digest } },
                     },
                 },
             });
@@ -137,7 +137,7 @@ describe('marketplace mutations reconcile the plugin runtime', () => {
         const installed = useMarketplaceInstalled();
         expect(await installed.load('ws-1')).toBe(true);
         expect(installed.error.value).toBeNull();
-        expect(installed.packages.value[0]?.display).toMatchObject({ version: '0.2.0', selectedDigest: digest, canOpen: true });
+        expect(installed.packages.value[0]?.display).toMatchObject({ name: 'My tasks', iconName: 'lucide:list', version: '0.2.0', selectedDigest: digest, canOpen: true });
         expect(installed.canManageWorkspacePlugins.value).toBe(false);
         await expect(installed.setEnabled('or3sal.tasks', false)).rejects.toThrow('administrator');
         expect(fetchMock).toHaveBeenCalledTimes(2);

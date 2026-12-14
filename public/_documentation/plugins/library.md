@@ -2,7 +2,7 @@
 
 [OR3 Pro](/documentation/plugins/pro) belongs to a site and adds nothing to your personal Library. Existing Plus subscriptions and individual update passes keep their own dates, receipts and recovery rights. To switch, explicitly cancel Plus renewal and buy for the chosen site after the paid period ends. Personal acquisitions stay here. Buying both concurrently requires acknowledging both charges.
 
-**Dashboard → Marketplace library** shows plugin releases acquired by your marketplace
+**Dashboard → Marketplace → Library** shows plugin releases acquired by your marketplace
 account. Connect that account to the local OR3 user you are signed in as, then
 install an acquired release or request an administrator to install it.
 
@@ -12,7 +12,7 @@ not merge accounts.
 
 ## Connect your account
 
-1. Sign in to Chat and open **Dashboard → Marketplace library**.
+1. Sign in to Chat and open **Dashboard → Marketplace → Library**. If your site shows Shop instead of Marketplace, use **Marketplace library** in the dashboard.
 2. Choose **Connect marketplace account**. Note the comparison code and open
    the verification link.
 3. Sign in on the marketplace and compare the code before approving the link.
