@@ -214,6 +214,8 @@ In the deployment **Admin** panel, use **Workspaces** to search by name, open wo
 requires a name and an existing owner account; owner search also works with Enter
 and explains when no accounts match.
 
+Site administrators can [set a default workspace template](/documentation/cloud/workspace-templates#default-template-for-new-workspaces) under **Admin → Workspaces**. It applies to newly created workspaces, including personal workspaces at signup. A shared template selected during signup takes priority.
+
 Workspace details distinguish member access from guest access. Viewers can read,
 editors can make changes, and owners manage the workspace and its members. The
 last owner's role and removal controls are disabled until another owner is added.

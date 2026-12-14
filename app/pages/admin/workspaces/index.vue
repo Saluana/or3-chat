@@ -24,6 +24,8 @@
                 </div>
             </div>
 
+            <WorkspaceTemplateDefault />
+
             <!-- Filters -->
             <div class="flex flex-wrap gap-4">
                 <UInput
@@ -135,6 +137,7 @@
 </template>
 
 <script setup lang="ts">
+import WorkspaceTemplateDefault from '~/components/admin/WorkspaceTemplateDefault.vue';
 import { makeLeavingInert } from '~/utils/motion';
 import { formatDate } from '~/utils/date';
 import { refDebounced } from '@vueuse/core';

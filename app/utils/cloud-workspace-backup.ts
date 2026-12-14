@@ -152,7 +152,7 @@ export async function restoreCloudWorkspace(file: Blob, session: ReturnType<type
     let switched = false;
     let destinationGeneration: number | undefined;
     try {
-        const target = await api.create({ name: `${name} — incomplete`, description: 'Restoring a Cloud workspace backup.' });
+        const target = await api.create({ name: `${name} — incomplete`, description: 'Restoring a Cloud workspace backup.', restore: true });
         targetId = target.id;
         origin.assertCurrent();
         await api.setActive({ id: target.id });

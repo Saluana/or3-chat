@@ -29,12 +29,15 @@ export function useWorkspaceModels() {
     /** `force` skips the cache, e.g. for an explicit refresh. */
     async function load(options: { force?: boolean } = {}) {
         reset();
-        if (!cloud || getCachedSessionPayload()?.session?.authenticated !== true) return;
-        if (pending) return pending;
+        const session = getCachedSessionPayload()?.session;
+        if (!cloud || !session?.authenticated) return;
+        if (pending && !options.force) return pending;
         if (!options.force && loadedAt && Date.now() - loadedAt < MAX_AGE_MS) return;
         const owner = generation;
-        const request = $fetch<unknown, '/api/workspaces/models'>('/api/workspaces/models').then(result => {
-            if (generation === owner && getWorkspaceGeneration() === owner) {
+        const request = $fetch<unknown, '/api/workspaces/models'>('/api/workspaces/models', {
+            query: { workspaceId: session.workspace?.id },
+        }).then(result => {
+            if (pending === request && generation === owner && getWorkspaceGeneration() === owner) {
                 policy.value = WorkspaceModelsSchema.parse(result);
                 loadedAt = Date.now();
             }

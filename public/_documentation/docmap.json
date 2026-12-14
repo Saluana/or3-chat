@@ -620,7 +620,7 @@
                     "category": "Using Cloud",
                     "categoryOrder": 1,
                     "order": 3,
-                    "summary": "Configure sign-in, registration, invitations, accounts, workspace access, local imports, shared-device sign-out and recovery cleanup, offline reopening, session refresh and retry, and Basic Auth rate limits."
+                    "summary": "Configure sign-in, registration, invitations, accounts, default workspace templates, workspace access, local imports, shared-device sign-out and recovery cleanup, offline reopening, session refresh and retry, and Basic Auth rate limits."
                 },
                 {
                     "name": "background-execution.md",
@@ -673,7 +673,7 @@
                     "title": "Workspace signup templates",
                     "category": "Workspaces",
                     "order": 1,
-                    "summary": "Publish signup pages, share workspace configuration, show plugin terms and recommendations, and resume interrupted template setup."
+                    "summary": "Set the site default for new workspaces, publish signup pages, share workspace configuration, show plugin terms and recommendations, and resume interrupted setup after an ownership change."
                 },
                 {
                     "name": "workspace-chat-home.md",
@@ -851,7 +851,7 @@
                     "category": "Advanced",
                     "categoryOrder": 5,
                     "order": 25,
-                    "summary": "Customer support, validated offer changes, storage accounting, operator-managed Linux filesystem cleanup settings preserved by setup, completed-sync observations, provider checks, recovery coverage and audited activity."
+                    "summary": "Customer support, complimentary access and expiry limits, validated offer changes, storage accounting, operator-managed Linux filesystem cleanup settings preserved by setup, completed-sync observations, provider checks, recovery coverage and audited activity."
                 },
                 {
                     "name": "hosted-billing.md",

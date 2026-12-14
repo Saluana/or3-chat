@@ -243,7 +243,13 @@
                 </UFormField>
                 <template v-if="needsExpiry">
                     <UCheckbox v-if="expiryOptional" v-model="actionIndefinite" label="No expiry" :disabled="submitting" />
-                    <UFormField v-if="!actionIndefinite || !expiryOptional" label="Ends" required>
+                    <UFormField
+                        v-if="!actionIndefinite || !expiryOptional"
+                        label="Ends"
+                        required
+                        :description="`Choose a time within ${supportExpiryDays(actionKind)} days, in your local time zone.`"
+                        :error="expiryError"
+                    >
                         <UInput v-model="actionExpires" type="datetime-local" :disabled="submitting" />
                     </UFormField>
                 </template>
@@ -264,6 +270,7 @@
 </template>
 
 <script setup lang="ts">
+import { supportExpiryDays, supportExpiryError } from '~~/shared/admin/support-expiry';
 import AppModal from '~/components/ui/AppModal.vue';
 import { actionLabels, blockerLabels, formatBytes, formatTime, newOperationId, reviewLabels, sourceLabels } from '~/utils/admin/customer-display';
 
@@ -486,10 +493,15 @@ const expiresAt = computed(() => {
     const time = actionExpires.value ? new Date(actionExpires.value).getTime() : NaN;
     return Number.isFinite(time) ? time : NaN;
 });
+const expiryCheckedAt = ref(Date.now());
+const expiryError = computed(() => {
+    if (!needsExpiry.value || expiresAt.value === null) return undefined;
+    return supportExpiryError(actionKind.value, expiresAt.value, Math.max(expiryCheckedAt.value, Date.now()));
+});
 const actionValid = computed(() => {
     const reason = actionReason.value.trim();
     if (!reason || reason.length > 500) return false;
-    if (needsExpiry.value && expiresAt.value !== null && !(Number(expiresAt.value) > Date.now())) return false;
+    if (expiryError.value) return false;
     if (actionKind.value === 'grant') return Number.isFinite(actionGb.value) && actionGb.value >= 1;
     if (actionKind.value === 'storage_bonus') return Number.isFinite(actionGb.value) && actionGb.value >= 0;
     return true;
@@ -510,7 +522,8 @@ const actionEffect = computed(() => ({
 function openAction(kind: ActionKind) {
     actionKind.value = kind;
     actionGb.value = kind === 'grant' ? Math.max(1, Math.round((billing.value?.access.nominalStorageLimitBytes || 50e9) / 1e9)) : kind === 'storage_bonus' ? Math.round((support.value?.bonusBytes ?? 0) / 1e9) : 0;
-    const week = new Date(Date.now() + 7 * 86_400_000);
+    expiryCheckedAt.value = Date.now();
+    const week = new Date(expiryCheckedAt.value + 7 * 86_400_000);
     actionExpires.value = new Date(week.getTime() - week.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
     actionIndefinite.value = kind !== 'storage_bonus';
     dialogError.value = null;
@@ -533,7 +546,8 @@ function buildCommand() {
 }
 
 async function submitAction() {
-    if (!billing.value) return;
+    expiryCheckedAt.value = Date.now();
+    if (!billing.value || !actionValid.value || submitting.value || dialogError.value?.stale) return;
     submitting.value = true;
     dialogError.value = null;
     const operationId = pendingOperation.value ?? newOperationId();
@@ -556,7 +570,11 @@ async function submitAction() {
             dialogError.value = { title: 'Not applied', description: `${getMessage(error)} Your reason is kept.`, stale: (error as { data?: { data?: { code?: string } } }).data?.data?.code === 'stale_revision' };
         } else if (status && status < 500) {
             pendingOperation.value = null;
-            dialogError.value = { title: 'Not applied', description: getMessage(error) };
+            const code = (error as { data?: { data?: { code?: string } } }).data?.data?.code;
+            const fallback = code === 'invalid_command' && needsExpiry.value
+                ? `Check the allowance and end time. Any end time must be within the next ${supportExpiryDays(actionKind.value)} days.`
+                : undefined;
+            dialogError.value = { title: 'Not applied', description: getMessage(error, fallback) };
         } else {
             dialogError.value = { title: 'The result is not confirmed', description: `${getMessage(error) || 'The request did not finish.'} Submit again to check the same operation.` };
         }

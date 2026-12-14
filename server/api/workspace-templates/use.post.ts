@@ -6,7 +6,7 @@ import { requireWorkspaceSession, resolveTargetWorkspaceSession, resolveWorkspac
 import { requireCan } from '../../auth/can';
 import { eventForWorkspace, invalidateSharedSessionCacheForIdentity } from '../../auth/session';
 import { parseRecord, published, templateStore } from '../../workspace-templates/store';
-import { beginSetup, claimSetup, pendingSetups, requiredTemplatePluginIds, useKey, type SetupRecord } from '../../workspace-templates/setup';
+import { beginSetup, claimSetup, defaultSetupKey, pendingSetups, type AssignedDefault, requiredTemplatePluginIds, useKey, type SetupRecord } from '../../workspace-templates/setup';
 import { requireCloudMutation } from '../../utils/security/cloud-mutation';
 import { readLimitedJsonBody } from '../../utils/security/limited-json-body';
 import { applyTemplate } from '../../workspace-templates/apply';
@@ -18,6 +18,7 @@ const inputSchema = z.object({
     action: z.enum(['inspect', 'create']),
     terms: templateTermsSchema.optional(),
     deferPlugins: z.boolean().optional(),
+    defaultWorkspaceId: z.string().min(1).max(1024).optional(),
 });
 
 export default defineEventHandler(async (event) => {
@@ -32,8 +33,23 @@ export default defineEventHandler(async (event) => {
     const { slug, requestId, action } = input.data;
     const user = session.user.id;
     const db = templateStore(event);
-    const [requested] = await db.read([useKey(user, requestId)]);
+    // Resolve the storage key from the server-owned assignment, never from a
+    // client-supplied user ID. A concurrent completion must not create a link copy.
+    const { defaultWorkspaceId } = input.data;
+    let recordUser = user;
+    if (defaultWorkspaceId) {
+        if (defaultWorkspaceId !== session.workspace.id || session.role !== 'owner')
+            throw createError({ statusCode: 403 });
+        const [raw] = await db.read([defaultSetupKey(defaultWorkspaceId)]);
+        const assigned = parseRecord<AssignedDefault>(raw);
+        if (!assigned) return { target: defaultWorkspaceId, requestId, warnings: [], pluginsPending: false };
+        if (assigned.id !== requestId || assigned.slug !== slug) throw createError({ statusCode: 409 });
+        recordUser = assigned.user;
+    }
+    const [requested] = await db.read([useKey(recordUser, requestId)]);
     const existing = parseRecord<SetupRecord>(requested);
+    if (defaultWorkspaceId && (!existing?.siteDefault || existing.target !== defaultWorkspaceId))
+        throw createError({ statusCode: 409 });
     if (existing && existing.slug !== slug)
         throw createError({ statusCode: 409, statusMessage: 'Reopen the link you started workspace setup from.' });
     const pending = existing ? null : (await pendingSetups(event, user)).find(item => item.slug === slug);
@@ -43,10 +59,12 @@ export default defineEventHandler(async (event) => {
         id = await beginSetup(event, user, slug, requestId, await published(event, slug, 'setup'), input.data.terms) ?? undefined;
         if (!id) throw createError({ statusCode: 409 });
     }
-    const claim = await claimSetup(event, user, id);
+    const claim = await claimSetup(event, recordUser, id);
     try {
         const { record } = claim;
         let { snapshot } = claim;
+        if (record.siteDefault && (record.target !== session.workspace.id || session.role !== 'owner'))
+            throw createError({ statusCode: 403, statusMessage: 'Open the new workspace as its owner to finish setup.' });
         if (record.slug !== slug) throw createError({ statusCode: 409, statusMessage: 'Reopen the link you started workspace setup from.' });
         const store = resolveWorkspaceStore(event);
         const memberships = await store.listUserWorkspaces(user);

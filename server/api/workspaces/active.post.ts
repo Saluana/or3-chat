@@ -17,6 +17,7 @@ import { requireCan } from '../../auth/can';
 import { invalidateSharedSessionCacheForIdentity } from '../../auth/session';
 import { revokeHostActivationsForUserWorkspace } from '../../utils/plugins/isolation/activation-registry';
 import { useRuntimeConfig } from '#imports';
+import { templateHostEnabled } from '../../workspace-templates/store';
 
 const BodySchema = z.object({
     id: z.string().trim().min(1).max(1024),
@@ -51,6 +52,16 @@ export default defineEventHandler(async (event) => {
     // The session still carries the workspace being left; capture it before the
     // switch commits so stale portable handles can be revoked authoritatively.
     const previousWorkspaceId = session.workspace?.id;
+
+    if (targetSession.role === 'owner' && templateHostEnabled(event)) {
+        try {
+            const { prepareDefaultOnActivation } = await import('../../workspace-templates/activate-default');
+            await prepareDefaultOnActivation(event, targetSession);
+        } catch {
+            // A pending setup is resumable. It must never prevent selecting the workspace.
+            console.warn('[templates] Default setup will resume when the workspace opens.', { workspaceId });
+        }
+    }
 
     await store.setActiveWorkspace({
         userId: session.user.id,

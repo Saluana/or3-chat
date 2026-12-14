@@ -3,24 +3,35 @@ import { createError, isError, type H3Event } from 'h3';
 import { freezeSetup, parseRecord, published, templateStore, unavailable, type Snapshot, type TemplateUse } from './store';
 
 export interface PendingSetup { id: string; slug: string; source: string }
-export type SetupRecord = Omit<TemplateUse, 'snapshot'> & { slug: string; source: string; prepared?: boolean; contentApplied?: boolean };
+// The original user identifies the stored record and its lease. Only the active
+// workspace's verified owner may resume it, always using their own permissions.
+export type AssignedDefault = PendingSetup & { user: string };
+export type SetupRecord = Omit<TemplateUse, 'snapshot'> & { slug: string; source: string; prepared?: boolean; contentApplied?: boolean; siteDefault?: boolean };
 export const useKey = (user: string, id: string) => 'use:' + user + ':' + id;
-export async function pendingSetups(event: H3Event, user: string) {
-    const [raw] = await templateStore(event).read(['pending:' + user]);
-    return parseRecord<PendingSetup[]>(raw) ?? [];
+export const defaultSetupKey = (workspace: string) => 'default-setup:' + workspace;
+
+// A shared link can resume across workspaces. A default belongs only to the workspace being opened.
+export async function pendingSetups(event: H3Event, user: string, ownerWorkspace?: string) {
+    const keys = ['pending:' + user];
+    if (ownerWorkspace) keys.push(defaultSetupKey(ownerWorkspace));
+    const [raw, assigned] = await templateStore(event).read(keys);
+    const pending = parseRecord<(PendingSetup & { user?: string })[]>(raw) ?? [];
+    const siteDefault = parseRecord<AssignedDefault>(assigned);
+    if (siteDefault) pending.unshift(siteDefault);
+    return pending;
 }
 export function requiredTemplatePluginIds(setup: Snapshot['setup']) {
     return setup.plugins.filter(id => !setup.optionalPlugins?.includes(id));
 }
 export async function pendingTemplatePluginsForWorkspace(event: H3Event, user: string, workspaceId: string) {
-    const pending = await pendingSetups(event, user);
+    const pending = await pendingSetups(event, user, workspaceId);
     if (!pending.length) return [];
     const db = templateStore(event);
-    const records = await db.read(pending.map(({ id }) => useKey(user, id)));
+    const records = await db.read(pending.map(item => useKey(item.user ?? user, item.id)));
     const record = records.map(raw => parseRecord<SetupRecord>(raw)).find(candidate =>
         candidate?.target === workspaceId && !candidate.complete && candidate.contentApplied === true);
     if (!record) return [];
-    const [seed] = await db.read(['seed:' + useKey(user, record.id)]);
+    const [seed] = await db.read(['seed:' + useKey(record.user, record.id)]);
     const snapshot = parseRecord<Snapshot>(seed);
     return snapshot ? requiredTemplatePluginIds(snapshot.setup) : [];
 }
@@ -69,9 +80,19 @@ export async function claimSetup(event: H3Event, user: string, id: string) {
             Object.assign(record, next);
             if (!await db.commit({ checks: { [lock]: lease }, set: { [key]: JSON.stringify(record) } })) setupBusy();
         },
-        finish: (warnings: string[]) => close({ [key]: JSON.stringify({ ...record, complete: true, warnings }) },
-            ['created:' + record.source, ...(record.signup ? ['signups:' + record.source] : [])]),
+        async finish(warnings: string[]) {
+            const completed = JSON.stringify({ ...record, complete: true, warnings });
+            if (record.siteDefault && record.target) {
+                if (!await db.commit({
+                    checks: { [lock]: lease },
+                    set: { [key]: completed, ['seed:' + key]: null, [defaultSetupKey(record.target)]: null },
+                })) setupBusy();
+                return;
+            }
+            await close({ [key]: completed }, ['created:' + record.source, ...(record.signup ? ['signups:' + record.source] : [])]);
+        },
         async restart() {
+            if (record.siteDefault) unavailable();
             // Keep the request and lease while replacing the target so another tab cannot start a second setup.
             try {
                 const publication = await published(event, record.slug, 'setup');

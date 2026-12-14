@@ -44,7 +44,7 @@ reuses the same operation ID, so it cannot apply twice.
 |---|---|
 | Refresh from Stripe | Targeted reconciliation under the account lease. Failure keeps the last confirmed facts and any hold. Never clears a review. |
 | Resolve review | Refreshes first; removes only the reviewed holds. Paid dates are not changed. |
-| Grant temporary access | Hosted access with an explicit storage allowance until a required expiry (at most one year). Not a payment; never grants the `paid` capability; never overrides a hold or pause. |
+| Grant temporary access | Choose a storage allowance and a future end time within 366 days. The form starts one week ahead, so check the day and month when changing the year. Complimentary access leaves payments unchanged, excludes the `paid` capability and respects holds and pauses. |
 | Extend trial | Trial access until a new time (at most 90 days). The original trial decision and deadline are kept. Refused while a subscription exists. |
 | Additional storage | Bytes added to the current plan, trial or grant allowance, with optional expiry. On its own it does not grant access. |
 | Pause hosted access | Stops sync, uploads and new background jobs for this account. Sign-in, Free Local, foreground chat with the customer's own key, downloads, export and billing stay available. |

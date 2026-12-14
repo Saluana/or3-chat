@@ -4,6 +4,7 @@ import { BillingAccountMissingError, BillingBusyError, BillingCommandError, Bill
 import type { BillingInterval, BillingSettings } from '../types';
 import { automaticTrialsEnabled, type BillingConfig } from './config';
 import { evaluateAccess } from './entitlement';
+import { supportExpiryError } from '../../../../shared/admin/support-expiry';
 import { isPaused } from '../../../../server/admin/pauses';
 
 export { BillingCommandError };
@@ -16,24 +17,26 @@ function requireReason(reason: unknown): string {
 }
 
 const MAX_BYTES = 1_000_000_000_000_000;
-const YEAR_MS = 366 * 86_400_000;
 function validateSupportCommand(command: SupportCommand, now: number) {
     const invalid = (message: string) => new BillingCommandError(400, 'invalid_command', message);
-    const future = (value: unknown, max = YEAR_MS) => Number.isSafeInteger(value) && (value as number) > now && (value as number) <= now + max;
+    const requireFuture = (time: number) => {
+        const error = supportExpiryError(command.kind, time, now);
+        if (error) throw invalid(error);
+    };
     switch (command.kind) {
         case 'grant':
-            if (!future(command.expiresAt)) throw invalid('Choose an expiry within the next year.');
+            requireFuture(command.expiresAt);
             if (!Number.isSafeInteger(command.storageBytes) || command.storageBytes < 1 || command.storageBytes > MAX_BYTES) throw invalid('Choose an explicit storage allowance.');
             return;
         case 'extend_trial':
-            if (!future(command.expiresAt, 90 * 86_400_000)) throw invalid('Choose a trial end within the next 90 days.');
+            requireFuture(command.expiresAt);
             return;
         case 'storage_bonus':
             if (!Number.isSafeInteger(command.bytes) || command.bytes < 0 || command.bytes > MAX_BYTES) throw invalid('Enter a non-negative number of bytes.');
-            if (command.expiresAt !== null && !future(command.expiresAt)) throw invalid('Choose a future expiry or no expiry.');
+            if (command.expiresAt !== null) requireFuture(command.expiresAt);
             return;
         case 'pause_account': case 'pause_uploads': case 'pause_jobs':
-            if (command.expiresAt !== null && !future(command.expiresAt)) throw invalid('Choose a future expiry or no expiry.');
+            if (command.expiresAt !== null) requireFuture(command.expiresAt);
             return;
         case 'revoke_grant': case 'resume_account': case 'resume_uploads': case 'resume_jobs':
             return;

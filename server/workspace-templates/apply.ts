@@ -8,6 +8,7 @@ import { getActiveSyncGatewayAdapter } from '../sync/gateway/registry';
 import { eligibleTemplatePlugins } from './inventory';
 import type { TemplateUse } from './store';
 import { requiredTemplatePluginIds, type SetupRecord } from './setup';
+import { initializeSetting } from '../admin/stores/initialize-setting';
 import { getWorkspaceSettingsStore } from '../admin/stores/registry';
 import { setPluginEnabled } from '../admin/plugins/workspace-plugin-store';
 import { saveRecommended, setUpTemplatePlugin, templateTerms } from '../shop/templates';
@@ -129,8 +130,8 @@ export async function applyTemplateContent(event: H3Event, session: SessionConte
             throw createError({ statusCode: 503, statusMessage: 'Select Create workspace again to finish copying the system prompts.' });
     }
     const settings = getWorkspaceSettingsStore(event);
-    if (setup.models) await settings.set(workspace, WORKSPACE_MODEL_CHOICES_KEY, JSON.stringify(setup.models));
-    await settings.set(workspace, 'template.appearance', JSON.stringify(setup.appearance));
+    if (setup.models) await initializeSetting(settings, workspace, WORKSPACE_MODEL_CHOICES_KEY, JSON.stringify(setup.models));
+    await initializeSetting(settings, workspace, 'template.appearance', JSON.stringify(setup.appearance));
     const connectorUrls = new Set<string>();
     for (const [i, service] of snapshot.services.entries()) {
         if (connectorUrls.has(service.url)) continue;

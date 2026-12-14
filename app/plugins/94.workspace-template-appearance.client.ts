@@ -11,14 +11,16 @@ export default defineNuxtPlugin((app) => {
     const defaults = useState('workspace-template-appearance-revision', () => 0);
     watch(
         [() => session.value?.session?.workspace?.id, defaults],
-        async ([workspace], _, invalidate) => {
+        async ([workspace], [previousWorkspace], invalidate) => {
             let current = true;
             invalidate(() => {
                 current = false;
             });
-            // Restore local preferences immediately when leaving a templated workspace.
-            prefs.setWorkspacePalette(undefined);
-            await theme.setTemplateWorkspace?.(null, null, () => current);
+            // Keep the current palette visible during a same-workspace refresh.
+            if (workspace !== previousWorkspace) {
+                prefs.setWorkspacePalette(undefined);
+                await theme.setTemplateWorkspace?.(null, null, () => current);
+            }
             if (!current || !workspace || !session.value?.workspaceTemplatesEnabled) return;
             try {
                 const data = await $fetch<unknown, '/api/workspace-templates/defaults'>('/api/workspace-templates/defaults');
