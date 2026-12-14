@@ -2048,8 +2048,24 @@ test('Invite email lifecycle', async ({ page }) => {
         buffer: Buffer.from(zipSync({ 'or3.manifest.json': strToU8(JSON.stringify(manifest)) })) });
     await card.getByLabel('Cloudflare account ID').fill('a'.repeat(32));
     await card.getByLabel('Sender address').fill('invites@example.test');
-    await card.getByLabel('Email Sending Write token').fill('only-for-e2e');
-    await card.getByText('Save sender').click();
+    const token = card.getByLabel('Email Sending Write token');
+    await token.fill('only-for-e2e');
+    const save = card.getByText('Save sender');
+    for (const [status, message] of [[400, 'Check the admin ZIP'], [409, 'Settings changed'],
+        [413, 'too large'], [429, 'Too many requests'], [503, 'storage is unavailable']] as const) {
+        await page.route('**' + url, route => route.fulfill({ status, json: {} }), { times: 1 });
+        await save.focus();
+        await save.press('Enter');
+        await expect(card.getByRole('alert')).toContainText(message);
+        await expect(save).toBeFocused();
+        await expect(token).toHaveValue('only-for-e2e');
+    }
+    await save.click();
+    await expect(token).toHaveValue('');
+    await expect(save).toBeFocused();
+    await page.route('**' + url, route => route.fulfill({ status: 422, json: { statusMessage: 'Configure invite signing first.' } }), { times: 1 });
+    await card.getByText('Enable email').click();
+    await expect(card.getByRole('alert')).toContainText('Configure invite signing first.');
     await card.getByText('Enable email').click();
     await expect(card.getByText('Disable email')).toBeVisible();
     const active = await page.request.get(url);
@@ -2070,4 +2086,15 @@ test('Invite email lifecycle', async ({ page }) => {
     expect(await receipt()).toBe('sent\n');
     await card.getByText('Uninstall', { exact: true }).click();
     await expect(card.getByText('Not installed')).toBeVisible();
+    await expect(card.getByRole('heading')).toBeFocused();
+    for (const [data, label] of [
+        [{ storageConfigured: false }, 'Configure the OR3 secrets service'],
+        [{ storageConfigured: true, corrupt: true }, 'Invalid'],
+        [{ storageConfigured: true, enabled: true, version: '1.0.0', blocked: 'Safe mode' }, 'Enabled (blocked)'],
+    ] as const) {
+        await page.route('**' + url, route => route.fulfill({ json: data }), { times: 1 });
+        await page.reload();
+        await expect(card.getByText(label)).toBeVisible();
+        await expect(card.getByRole('alert')).toHaveCount(0);
+    }
 });

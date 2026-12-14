@@ -180,4 +180,4 @@ A site super admin can enable Cloudflare Email Sending for all workspace and sig
 
 Replacing the package or saving the sender disables delivery until you enable it again. To rotate credentials, save the new token, enable and verify, then revoke the old token. Disable stops new sends. Uninstall removes the vault record. Revoke the dedicated token in Cloudflare when retiring the integration.
 
-The sender waits up to five seconds without retrying. Per process, it allows up to three attempts per recipient, thirty per workspace and one hundred overall per hour. Safe mode, an unavailable vault or a missing trusted origin prevents sending. The original invitation remains usable.
+The sender waits up to five seconds without retrying. Per process, it allows up to three attempts per recipient, thirty per workspace, thirty per inviting user across workspaces and one hundred overall per rolling hour. Safe mode, an unavailable vault or a missing trusted origin prevents sending. The original invitation remains usable.

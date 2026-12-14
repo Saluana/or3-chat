@@ -1,6 +1,6 @@
 import type { WorkspaceRole } from '~/core/hooks/hook-types';
 
-type InviteScope = { kind: 'signup' } | { kind: 'workspace'; workspaceId: string; role: WorkspaceRole };
+type InviteScope = { kind: 'signup' } | { kind: 'workspace'; workspaceId: string; invitedByUserId: string; role: WorkspaceRole };
 type CreatedInvite = InviteScope & { inviteId: string; email: string; expiresAt: number; inviteUrl: string };
 
 declare module 'nitropack' {
@@ -24,7 +24,8 @@ export function inviteOrigin() {
 export async function notifyInviteCreated(invite: CreatedInvite) {
     const url = inviteOrigin();
     if (!url) {
-        if (process.env.OR3_INVITE_PUBLIC_ORIGIN || process.env.OR3_PUBLIC_DOMAIN) console.warn('[invites] Invalid invite public origin. Skipping email notification.');
+        const domain = process.env.OR3_PUBLIC_DOMAIN;
+        if (process.env.OR3_INVITE_PUBLIC_ORIGIN || (domain && domain !== 'localhost')) console.warn('[invites] Invalid invite public origin. Skipping email notification.');
         return;
     }
     try {

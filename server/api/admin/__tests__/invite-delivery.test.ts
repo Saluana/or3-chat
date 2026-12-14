@@ -8,7 +8,7 @@ import createWorkspace from '../workspace/invites/create.post';
 // confuse seconds and milliseconds, or turn a mail failure into a failed creation.
 const fixture = vi.hoisted(() => ({
     saveSignup: vi.fn(), saveWorkspace: vi.fn(),
-    config: { secrets: { provider: 'fixture' }, auth: { invite: { tokenSecret: 'test-invite-secret' } }, public: { sync: { provider: 'test' } } },
+    config: { secrets: { provider: 'fixture', namespace: 'or3' }, auth: { invite: { tokenSecret: 'test-invite-secret' } }, public: { sync: { provider: 'test' } } },
 }));
 vi.mock('h3', async (original) => ({
     ...await original<typeof import('h3')>(), readBody: () => ({ email: 'Recipient@Example.com' }), setResponseHeader: vi.fn(),
@@ -48,7 +48,7 @@ it.each(['signup', 'workspace'] as const)('delivers a redeemable %s link only af
         kind, inviteId: invite.id, email: 'recipient@example.com',
         expiresAt: 'expires_at' in invite ? invite.expires_at : invite.expiresAt * 1000,
         inviteUrl: new URL(invite.inviteUrl, 'https://chat.example.com').href,
-        ...(kind === 'workspace' && { workspaceId: 'team', role: 'viewer' }),
+        ...(kind === 'workspace' && { workspaceId: 'team', invitedByUserId: 'owner', role: 'viewer' }),
     }]]);
     vi.stubEnv('OR3_INVITE_PUBLIC_ORIGIN', 'javascript:bad');
     await create({} as never);
@@ -90,4 +90,18 @@ it.each(['signup', 'workspace'] as const)('keeps the saved %s invite usable afte
         }
         expect(JSON.stringify(warning.mock.calls)).not.toMatch(/@|invite=|synthetic-key/);
     } finally { vi.restoreAllMocks(); }
+});
+
+it('quietly skips default localhost but warns for an explicit invalid origin', async () => {
+    const warning = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+        vi.stubEnv('OR3_PUBLIC_DOMAIN', 'localhost');
+        vi.stubEnv('OR3_INVITE_PUBLIC_ORIGIN', '');
+        fixture.saveSignup.mockResolvedValue({});
+        await createSignup({} as never);
+        expect(warning).not.toHaveBeenCalled();
+        vi.stubEnv('OR3_INVITE_PUBLIC_ORIGIN', 'invalid');
+        await createSignup({} as never);
+        expect(warning).toHaveBeenCalledOnce();
+    } finally { warning.mockRestore(); }
 });

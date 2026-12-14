@@ -56,7 +56,13 @@ function vaultError(error: unknown): never {
     if ((error as {code?: string})?.code === 'revision_conflict') throw conflict();
     throw unavailable();
 }
+export function hasInviteStorage() {
+    const config = useRuntimeConfig().secrets;
+    return Boolean(config?.provider && config.namespace?.trim());
+}
+
 function vault() {
+    if (!hasInviteStorage()) throw unavailable();
     const store = getActiveSecretStore();
     const namespace = useRuntimeConfig().secrets?.namespace;
     if (!store || !namespace) throw unavailable();
@@ -76,9 +82,14 @@ export async function currentInstallation() {
     catch { throw new InvalidInstallation(); }
 }
 
-export async function status() {
+function inspectInstallation() {
     const { store, scope, name } = vault();
-    const meta = await store.inspect({ scope, name }).catch(vaultError);
+    return store.inspect({ scope, name }).catch(vaultError);
+}
+
+export async function status() {
+    const storageConfigured = hasInviteStorage();
+    const meta = storageConfigured ? await inspectInstallation() : null;
     let corrupt = false;
     const current = meta?.state === 'available' ? await currentInstallation().catch((error: unknown) => {
         if (!(error instanceof InvalidInstallation)) throw error;
@@ -88,6 +99,7 @@ export async function status() {
     if (meta?.state === 'available' && !current && !corrupt) throw conflict();
     const item = current?.item;
     return {
+        storageConfigured,
         revision: current?.revision ?? meta?.ref.revision ?? 0,
         version: item?.manifest.version, appearance: item?.manifest.appearance, digest: item?.digest,
         enabled: item?.enabled ?? false, corrupt,
@@ -124,7 +136,8 @@ export async function applyChange(input: z.infer<typeof change>, actorId: string
             if (!token) throw invalid();
             next.settings = { accountId, appName, from, token };
         } else if (action === 'enable') {
-            if (blockedReason() || !next.settings) throw conflict();
+            const reason = blockedReason() ?? (!next.settings ? 'Save sender settings before enabling email.' : null);
+            if (reason) throw createError({ statusCode: 422, statusMessage: reason });
             next.enabled = true;
         }
     }

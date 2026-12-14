@@ -98,7 +98,7 @@ it('limits a workspace burst even with distinct recipients', async () => {
     await update('enable');
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     for (let i = 0; i < 31; i++) await app.hooks.callHookParallel(name, { ...invite,
-        kind: 'workspace', role: 'viewer', workspaceId: 'burst', email: 'person' + i + '@example.org' });
+        kind: 'workspace', role: 'viewer', workspaceId: 'burst', invitedByUserId: 'owner-' + i, email: 'person' + i + '@example.org' });
     expect(send).toHaveBeenCalledTimes(30);
 });
 
@@ -123,4 +123,54 @@ it('retains a guarded removal path for corrupted configuration', async () => {
     await expect(update('enable')).rejects.toMatchObject({ statusCode: 409 });
     await update('uninstall');
     expect((await status()).corrupt).toBe(false);
+});
+
+it('treats disabled or incomplete vault settings as an optional feature', async () => {
+    for (const secrets of [{}, { provider: 'fixture', namespace: '' }, { provider: '', namespace: 'or3' }]) {
+        vi.stubGlobal('useRuntimeConfig', () => ({ secrets }));
+        expect(await status()).toMatchObject({ storageConfigured: false, configured: false });
+        await expect(update('enable')).rejects.toMatchObject({ statusCode: 503 });
+    }
+});
+
+it('separates blocked activation from a stale edit', async () => {
+    vi.stubEnv('OR3_INVITE_PUBLIC_ORIGIN', '');
+    vi.stubEnv('OR3_PUBLIC_DOMAIN', 'localhost');
+    await expect(update('enable')).rejects.toMatchObject({ statusCode: 422, statusMessage: 'Configure the public HTTPS invite origin first.' });
+    await expect(update('enable', { expectedRevision: 0 })).rejects.toMatchObject({ statusCode: 409 });
+});
+
+it('only charges valid attempts and limits a single inviter across workspaces', async () => {
+    register(app as never);
+    await update('enable');
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const email = 'retry@example.org';
+    const emit = (fields: Partial<typeof invite>) => app.hooks.callHookParallel(name, { ...invite, email, ...fields });
+    for (let i = 0; i < 3; i++) await emit({ expiresAt: 1 });
+    for (let i = 0; i < 33; i++) await app.hooks.callHookParallel(name, {
+        ...invite, kind: 'workspace', workspaceId: 'team-' + (i % 4), invitedByUserId: 'multi-owner',
+        role: 'editor', email: i < 30 ? 'member' + i + '@example.org' : email,
+    });
+    expect(send).toHaveBeenCalledTimes(30);
+    await Promise.all(Array.from({ length: 4 }, () => emit({})));
+    expect(send).toHaveBeenCalledTimes(33);
+});
+
+it('does not spend recipient quota while the process is at capacity', async () => {
+    // Start an isolated process budget. A later recipient must retain three attempts
+    // after the first batch expires, even if refused repeatedly during that hour.
+    vi.resetModules();
+    const { default: registerFresh } = await import('../sender');
+    registerFresh(app as never);
+    await update('enable');
+    vi.useFakeTimers();
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const emit = (email: string) => app.hooks.callHookParallel(name, { ...invite, email });
+    for (let i = 0; i < 100; i++) await emit('first' + i + '@example.org');
+    vi.advanceTimersByTime(60_000);
+    for (let i = 0; i < 3; i++) await emit('later@example.org');
+    expect(send).toHaveBeenCalledTimes(100);
+    vi.advanceTimersByTime(3_540_000);
+    for (let i = 0; i < 4; i++) await emit('later@example.org');
+    expect(send).toHaveBeenCalledTimes(103);
 });

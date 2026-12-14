@@ -76,7 +76,7 @@ export default defineEventHandler(async (event) => {
 
     const inviteUrl = `/?invite=${encodeURIComponent(token)}`;
     await notifyInviteCreated({
-        kind: 'workspace', inviteId: created.inviteId, email, workspaceId, role: body.role,
+        kind: 'workspace', inviteId: created.inviteId, email, workspaceId, invitedByUserId, role: body.role,
         expiresAt: expiresAt * 1000, inviteUrl,
     });
     return {

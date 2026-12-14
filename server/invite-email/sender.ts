@@ -1,7 +1,6 @@
 import { createHmac, randomBytes } from 'node:crypto';
-import { checkRateLimit } from '../utils/rate-limit';
 import { inviteOrigin } from '../auth/invite-created';
-import { blockedReason, currentInstallation, type Settings } from './installation';
+import { blockedReason, currentInstallation, hasInviteStorage, type Settings } from './installation';
 
 import type { NitroApp, NitroRuntimeHooks } from 'nitropack';
 
@@ -65,13 +64,8 @@ type Reply = {
     result?: { delivered?: string[]; queued?: string[]; permanent_bounces?: string[]; suppressed_recipients?: string[] };
 };
 
-async function send(invite: Invitation, settings: Settings, appearance: 'teal' | 'slate', signal: AbortSignal) {
+async function send(body: NonNullable<ReturnType<typeof message>>, settings: Settings, signal: AbortSignal) {
     try {
-        const body = message(invite, settings, appearance);
-        if (!body) {
-            console.warn(prefix, 'Skipped an invalid or expired invitation.');
-            return;
-        }
         // OR3 awaits this hook. Never retry an ambiguous result or follow redirects with the link.
         const response = await fetch(`https://api.cloudflare.com/client/v4/accounts/${settings.accountId}/email/sending/send`, {
             method: 'POST', redirect: 'error', signal,
@@ -96,19 +90,44 @@ async function send(invite: Invitation, settings: Settings, appearance: 'teal' |
     }
 }
 
-const rateKey = randomBytes(32);
+// The site ceiling bounds this process-local list to 100 entries. Check and
+// reserve all limits synchronously, so a refusal consumes no other allowance.
+let rateKey: Buffer | undefined;
+type Attempt = { at: number; recipient: string; workspace?: string; inviter?: string };
+let attempts: Attempt[] = [];
+function reserveAttempt(invite: Invitation) {
+    const at = Date.now();
+    attempts = attempts.filter(entry => entry.at > at - 3_600_000);
+    if (attempts.length >= 100) return false;
+    // Workers prohibit random generation while evaluating the module.
+    const recipient = createHmac('sha256', rateKey ??= randomBytes(32)).update(invite.email.toLowerCase()).digest('hex');
+    if (attempts.filter(entry => entry.recipient === recipient).length >= 3) return false;
+    if (invite.kind === 'workspace') {
+        const { workspaceId: workspace, invitedByUserId: inviter } = invite;
+        if (!workspace || !inviter ||
+            attempts.filter(entry => entry.workspace === workspace).length >= 30 ||
+            attempts.filter(entry => entry.inviter === inviter).length >= 30) return false;
+        attempts.push({ at, recipient, workspace, inviter });
+    } else {
+        attempts.push({ at, recipient });
+    }
+    return true;
+}
+
 async function deliver(invite: Invitation, signal: AbortSignal) {
-    if (!useRuntimeConfig().secrets?.provider || blockedReason()) return;
+    if (!hasInviteStorage() || blockedReason()) return;
     const current = await currentInstallation();
     if (!current?.item.enabled || !current.item.settings || signal.aborted) return;
-    const recipient = createHmac('sha256', rateKey).update(invite.email.toLowerCase()).digest('hex');
-    if (!await checkRateLimit('invite:recipient:' + recipient, { max: 3, window: 3600 }) ||
-        (invite.kind === 'workspace' && !await checkRateLimit('invite:workspace:' + invite.workspaceId, { max: 30, window: 3600 })) ||
-        !await checkRateLimit('invite:site', { max: 100, window: 3600 })) {
+    const body = message(invite, current.item.settings, current.item.manifest.appearance);
+    if (!body) {
+        console.warn(prefix, 'Skipped an invalid or expired invitation.');
+        return;
+    }
+    if (!reserveAttempt(invite)) {
         console.warn(prefix, 'Delivery rate limited.');
         return;
     }
-    if (!signal.aborted) await send(invite, current.item.settings, current.item.manifest.appearance, signal);
+    await send(body, current.item.settings, signal);
 }
 
 const registration = Symbol.for('or3.admin-invite-email.dispose');
