@@ -6,7 +6,7 @@ CLI. No command here publishes npm packages or pushes Git refs.
 
 ## After activation
 
-Use Node 24, the pinned Bun version, Docker Buildx and the trusted SSH alias
+Use Node 24, Python 3, the pinned Bun version, Docker Buildx and the trusted SSH alias
 `or3-gcp`. Install the locked dependencies in this checkout with
 `bun install --frozen-lockfile` and `bun install --cwd packages/hosted-billing --frozen-lockfile`.
 Review and push your UI commit on `production`. Keep one clean checkout for releases.
@@ -94,7 +94,8 @@ steps while this override is installed. All release procedures must use
 For a fully qualified app release that is backward compatible with the prior
 data and configuration, build the reviewed production commit using
 `bun run deploy:build`. Load its verified UI tag on the VM with the same
-procedure as initial activation. Adoption and promotion require a verified backup under 30 minutes old. Confirm the restore test passed.
+procedure as initial activation. Adoption and promotion require a verified
+backup under 30 minutes old. Confirm the restore test passed.
 Use `bun run deploy:status` to find the current image ID. Run this on the VM
 with both complete image IDs (including the sha256 prefix) and the full SHA.
 
@@ -129,7 +130,8 @@ backup freshness and archiving so a stale backup or full cache cannot block
 emergency restoration. Open tabs from the reverted release may need a refresh.
 If only the public check fails during restoration the helper keeps the locally
 verified app running. A `private-only` history entry means public access still
-needs investigation. Run `sudo /usr/local/sbin/or3-ui preflight` to recheck. Inspect `journalctl -u or3-ui-rollout` and
+needs investigation. Run `sudo /usr/local/sbin/or3-ui preflight` to recheck.
+Inspect `journalctl -u or3-ui-rollout` and
 /srv/or3/ui-history.jsonl after any failed or disconnected run. If
 ui-pending.json remains, confirm the job has stopped, inspect both images and
 run `sudo /usr/local/sbin/or3-ui recover` on the VM to retry restoration.
@@ -150,5 +152,5 @@ python3 -B scripts/hosted/smoke.py /path/to/saved/production-config
 The Docker test patches temporary copies of the three saved config files and
 uses disposable Node servers, a simulated vault and a real nginx container on
 an internal network. It exercises replacement, stale assets across a full
-promotion and recreation, rollback and forced health failure. It does not access production, execute systemd, test
-SSH transport or validate real accounts.
+promotion and recreation, rollback and forced health failure. It does not
+access production, execute systemd, test SSH transport or validate real accounts.

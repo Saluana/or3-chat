@@ -35,6 +35,7 @@ function changes(base, head, reviewedVue) {
     }
     const lint = [];
     let blocked = false;
+    let needsReview = false;
     for (let i = 0; i < fields.length; i += 2) {
         const [before, after, , , status] = fields[i].slice(1).split(' ');
         const path = fields[i + 1];
@@ -44,15 +45,15 @@ function changes(base, head, reviewedVue) {
             && !path.includes('/_tests/');
         console.log(allowed ? 'UI' : 'BLOCK', status, JSON.stringify(path));
         if (allowed && path.endsWith('.vue')) {
-            if (reviewedVue !== head) {
-                console.log('Vue requires review of the complete diff. After review append --reviewed-vue ' + head);
-                blocked = true;
-            }
+            needsReview ||= reviewedVue !== head;
             if (status !== 'D') lint.push(path);
         }
         blocked ||= !allowed;
     }
     if (blocked) throw new Error('Full deployment required for blocked paths or file modes.');
+    if (needsReview) {
+        throw new Error('Vue requires review of the complete diff. After review append --reviewed-vue ' + head);
+    }
     return lint;
 }
 
@@ -88,6 +89,13 @@ function activate(action, ...args) {
         '--unit=or3-ui-rollout', helper, action, ...args);
     const { current } = status();
     if (current.id !== args.at(-1)) throw new Error('Unexpected final image');
+    if (action === 'rollback') {
+        try {
+            remote('check-live', current.id);
+        } catch {
+            throw new Error('Previous image restored locally. Public verification failed. Check the edge and rollout journal.');
+        }
+    }
 }
 
 function verifyPush(head) {

@@ -40,6 +40,10 @@ class RolloutTest(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             r.backup()
         (r.BACKUP / 'failed').unlink()
+        os.utime(marker, (time.time()-2400,)*2)
+        self.assertEqual(r.backup(), key)
+        with self.assertRaises(RuntimeError):
+            r.backup(full=True)
         os.utime(marker, (time.time()-8000,)*2)
         with self.assertRaises(RuntimeError):
             r.backup()
@@ -52,6 +56,15 @@ class RolloutTest(unittest.TestCase):
             r.activate(self.state, self.b, 'deploy')
         switch.assert_not_called()
         self.assertFalse(r.PENDING.exists())
+
+    @patch.object(Path, 'is_mount', return_value=True)
+    def test_busy_full_release_lock_blocks_ui_deployment(self, _):
+        self.addCleanup(os.chdir, os.getcwd())
+        self.addCleanup(os.umask, os.umask(0o077))
+        with r.RELEASE_LOCK.open('a') as lock:
+            r.fcntl.flock(lock, r.fcntl.LOCK_EX)
+            with self.assertRaises(BlockingIOError):
+                r.main('deploy', self.a['id'], self.b['commit'], self.b['id'])
 
     @patch('rollout.backup', side_effect=RuntimeError('backup stale'))
     @patch('rollout.archive', side_effect=RuntimeError('no cache space'))
