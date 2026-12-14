@@ -13,6 +13,10 @@ are often all called "updating":
 source changes, use [Normal update](#normal-update). Everything else in this
 guide is reference material for the uncommon cases.
 
+For the custom, operator-managed or3.chat installation only, follow the
+[hosted UI release runbook](production-ui.md). It uses a separate app image
+override and release lock. Never use that helper on a managed installation.
+
 ## Normal update
 
 The repository has two supported deployment shapes:
