@@ -74,6 +74,8 @@ test('trial, editable admin allowances, and expiry preserve billing and data acc
     // No outbound payment requests are needed for the no-card trial.
     await page.goto('/billing');
     await expect(page.getByRole('heading', { name: 'Keep your workspace in sync.' })).toBeVisible();
+    // The hero is server-rendered. Wait for Vue before checking the live offer.
+    await page.waitForFunction(() => Boolean((document.querySelector('#__nuxt') as HTMLElement & { __vue_app__?: unknown })?.__vue_app__));
     await expect(page.getByText('50 GB of cloud storage')).toBeVisible({ timeout: 15_000 });
     await expect(page.getByText(/No card needed for your trial/)).toBeVisible();
     const bounds = await page.locator('main').boundingBox();
@@ -702,7 +704,7 @@ test('retained cleanup confirmation and retry UI', async ({ page, baseURL }, inf
     });
     await page.goto('/admin/storage');
     await page.waitForFunction(() => Boolean((document.querySelector('#__nuxt') as HTMLElement & { __vue_app__?: unknown })?.__vue_app__));
-    await page.getByRole('button', { name: 'Choose workspace file settings' }).click();
+    await page.getByRole('button', { name: 'Choose a workspace', exact: true }).click();
     await page.getByRole('button', { name: /Cleanup fixture/ }).click();
     await page.getByRole('button', { name: 'Inspect managed generations' }).click();
     await page.getByRole('button', { name: 'Review cleanup' }).click();
@@ -729,7 +731,7 @@ test('retained cleanup confirmation and retry UI', async ({ page, baseURL }, inf
 
 // This complements the non-billing workspace role suite: the actual hosted
 // policy must admit a member's browser transport without upgrading their account.
-test('owner-paid sharing is scoped to the active workspace and stops at expiry', async ({ browser, baseURL }) => {
+test('owner-paid sharing is scoped to the active workspace and stops at expiry', { tag: '@fresh-accounts' }, async ({ browser, baseURL }) => {
     const root = process.env.OR3_WORKSPACE_CLOUD_E2E_DIR;
     if (!root || dirname(resolve(root)) !== resolve(tmpdir()) ||
         !/^or3-workspace-cloud-e2e-[a-zA-Z0-9]+$/.test(basename(root)) ||
@@ -876,7 +878,7 @@ test('owner-paid sharing is scoped to the active workspace and stops at expiry',
     }
 });
 
-test('Free Local Connectors · desktop uses a read in a new unsynced chat', async ({ page, browser, baseURL }) => {
+test('Free Local Connectors · desktop uses a read in a new unsynced chat', { tag: '@fresh-accounts' }, async ({ page, browser, baseURL }) => {
     test.setTimeout(90_000);
     const root = process.env.OR3_WORKSPACE_CLOUD_E2E_DIR;
     if (!root || dirname(resolve(root)) !== resolve(tmpdir()) ||

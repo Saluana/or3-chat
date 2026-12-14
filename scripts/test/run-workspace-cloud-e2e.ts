@@ -26,6 +26,19 @@ if (billing && chatHome) throw new Error('Select --billing, --shop or --chat-hom
 const grepIndex = process.argv.indexOf('--grep');
 const grep = grepIndex < 0 ? (shopAdmin ? 'Shop admin' : null) : process.argv[grepIndex + 1];
 if (grepIndex >= 0 && !grep) throw new Error('--grep requires a Playwright test pattern.');
+// The shared admin suite exercises signup limits and changes saved offers.
+// Run new-account journeys against their own server, SQLite files and rate
+// limits. A filtered or interactive run still uses one disposable server.
+if (process.argv.length === 3 && process.argv[2] === '--billing') {
+    for (const pattern of ['^(?!.*@fresh-accounts)', '@fresh-accounts']) {
+        const suite = Bun.spawn(['bun', import.meta.path, '--billing', '--grep', pattern], {
+            cwd: sourceRoot, stdout: 'inherit', stderr: 'inherit',
+        });
+        const result = await suite.exited;
+        if (result !== 0) process.exit(result);
+    }
+    process.exit(0);
+}
 const stripeEnvIndex = process.argv.indexOf('--stripe-env');
 const stripeEnv = stripeEnvIndex < 0 ? null : parseEnv(await readFile(resolve(process.argv[stripeEnvIndex + 1] || ''), 'utf8'));
 if (stripeEnv && (!billing ||
@@ -368,7 +381,7 @@ ${adapter}`);
     }
     const profile = `cloud-${convex ? 'convex' : 'sqlite'}-${storageProvider}-${development ? 'development' : 'installed'}`;
     const output = join(sourceRoot, writingDesk ? 'output/writing-desk' : pro ? 'output/shop-pro' : shop ? (shopAdmin ? 'output/shop-admin' : 'output/shop')
-        : billing ? 'output/hosted-billing'
+        : billing ? (grep === '@fresh-accounts' ? 'output/hosted-billing/fresh-accounts' : 'output/hosted-billing')
         : chatHome ? `output/workspace-chat-home/${profile}`
         : `output/workspace-assistant-files/review-fixes/${profile}`);
     await mkdir(output, { recursive: true });

@@ -246,6 +246,10 @@ jobs:
       digest: ${{ steps.build-operator.outputs.digest }}
     steps:
       - uses: actions/checkout@v7
+      # Only the small Debian operator update runs target dpkg during the build.
+      - uses: docker/setup-qemu-action@v3
+        with:
+          platforms: arm64
       - uses: docker/setup-buildx-action@v3
       - uses: docker/login-action@v3
         with:

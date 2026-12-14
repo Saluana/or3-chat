@@ -50,6 +50,13 @@ FROM node:24-bookworm-slim@sha256:55fb5f5a527ea2c5c4a95f963e48ef90aa38c7b346054f
 RUN --mount=from=runtime-tools,source=/bin/busybox,target=/busybox ["/busybox", "rm", "-f", "/usr/lib/x86_64-linux-gnu/libz.so.1.2.13", "/usr/lib/x86_64-linux-gnu/libz.so.1.3.1", "/usr/lib/aarch64-linux-gnu/libz.so.1.2.13", "/usr/lib/aarch64-linux-gnu/libz.so.1.3.1"]
 COPY --from=patched-zlib /zlib/root/ /
 COPY --from=patched-zlib /zlib/operator/ /
+# The pinned Node 24.22.1 image predates Debian's glibc security update.
+# Install the signed-index-verified packages after the zlib status overlay.
+ARG TARGETARCH
+RUN --mount=type=bind,source=scripts/docker/vendor/glibc,target=/glibc \
+    cd /glibc && sha256sum -c SHA256SUMS && \
+    DEBIAN_FRONTEND=noninteractive dpkg -i "libc6_${TARGETARCH}.deb" "libc-bin_${TARGETARCH}.deb" && \
+    test "$(dpkg-query -W -f='${Version}' libc6)" = '2.36-9+deb12u15'
 COPY --from=operator-npm /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/npm
 COPY --from=docker-client /usr/local/bin/docker /usr/local/bin/docker
 COPY --from=docker-client /usr/local/libexec/docker/cli-plugins/docker-compose /usr/local/libexec/docker/cli-plugins/docker-compose
@@ -196,7 +203,7 @@ RUN echo '23a6f8a774d5dceda5f759b4ecdcdd652dfbefbf8271912e6a7ab0ee3250dc75  /zst
     cp /zstd/control/control /runtime/var/lib/dpkg/status.d/libzstd1 && \
     cp /zstd/control/md5sums /runtime/var/lib/dpkg/status.d/libzstd1.md5sums
 
-FROM gcr.io/distroless/base-nossl-debian13:nonroot@sha256:4006ac92504be607b70de01d1f64f38288c69fcd8faa820f6d3aed266ea32ac5 AS runtime
+FROM gcr.io/distroless/base-nossl-debian13:nonroot@sha256:a6d287ece9070d33e24682f426e24c95f3ee30ca5a5ffc0826d6be87aba0441b AS runtime
 COPY --from=node-distribution /nodejs /nodejs
 COPY --from=node-libraries /runtime/ /
 COPY --from=patched-zlib /zlib/root/ /
