@@ -6,18 +6,18 @@ import { getRawDb, getSqliteDriver, initializeSqliteDb } from '~~/node_modules/o
 import { runMigrations } from '~~/node_modules/or3-provider-sqlite/dist/runtime/server/db/migrate.js';
 import { SqliteExternalStorageGenerationUploadCoordinator } from '~~/node_modules/or3-provider-sqlite/dist/runtime/server/storage/sqlite-generation-upload-coordinator.js';
 import { SqliteSyncGatewayAdapter } from '~~/node_modules/or3-provider-sqlite/dist/runtime/server/sync/sqlite-sync-gateway-adapter.js';
-import type { StorageGatewayAdapter } from '../../storage/gateway/types';
-import type { SyncGatewayAdapter } from '../../sync/gateway/types';
-import { getActiveSyncGatewayAdapter, registerSyncGatewayPairing } from '../../sync/gateway/registry';
-import { getActiveStorageGatewayAdapter, registerStorageGatewayPairing } from '../../storage/gateway/registry';
-import { readVersionedStorageMode, requireUnenrolledStorage, versionedStorageScopeId } from './versioned-runtime-config';
-import { guardedPush, installVersionedWriteGuards } from './versioned-runtime-guards';
-import { hasAccountTable, deletionDigest } from '../account-deletion/journal';
-import { registerWebhookStore } from '../webhooks/store/registry';
-import { durableWebhookStore } from '../account-deletion/webhooks';
-import { installDurableConnectionStore } from '../plugins/connections/store/sqlite-closure';
-import { openVersionedJournal } from './versioned-journal';
-import { createVersionedStorageAdapter } from './versioned-adapter';
+import type { StorageGatewayAdapter } from '../../../../server/storage/gateway/types';
+import type { SyncGatewayAdapter } from '../../../../server/sync/gateway/types';
+import { getActiveSyncGatewayAdapter, registerSyncGatewayPairing } from '../../../../server/sync/gateway/registry';
+import { getActiveStorageGatewayAdapter, registerStorageGatewayPairing } from '../../../../server/storage/gateway/registry';
+import { readVersionedStorageMode, requireUnenrolledStorage, versionedStorageScopeId } from '../../../../server/utils/storage/versioned-runtime-config';
+import { guardedPush, installVersionedWriteGuards } from '../../../../server/utils/storage/versioned-runtime-guards';
+import { hasAccountTable, deletionDigest } from '../../../../server/utils/account-deletion/journal';
+import { registerWebhookStore } from '../../../../server/utils/webhooks/store/registry';
+import { durableWebhookStore } from '../../../../server/utils/account-deletion/webhooks';
+import { installDurableConnectionStore } from '../../../../server/utils/plugins/connections/store/sqlite-closure';
+import { openVersionedJournal } from '../../../../server/utils/storage/versioned-journal';
+import { createVersionedStorageAdapter } from '../../../../server/utils/storage/versioned-adapter';
 
 export interface VersionedStorageDependencies {
     legacy: StorageGatewayAdapter;
@@ -126,7 +126,7 @@ export async function prepareVersionedStorage(runtime: Runtime) {
         const guarded = journal.guard(coordinator);
         const accepting = process.env.OR3_ACCOUNT_DELETION_ENABLED === 'true';
         const enrolled = accepting || hasAccountTable(database);
-        const account = enrolled ? await import('../account-deletion/runtime') : null;
+        const account = enrolled ? await import('./account-deletion-runtime') : null;
         if (account) {
             // This guard is deliberately inaccessible to ordinary admin or
             // scheduled cleanup. Only confirmed, fenced account jobs use it.

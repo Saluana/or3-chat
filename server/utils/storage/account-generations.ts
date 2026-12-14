@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { ExternalStorageGenerationUploadKey } from '../../storage/gateway/generation-upload';
-import type { VersionedStorageDependencies } from './versioned-runtime';
+import type { VersionedStorageDependencies } from '../../../packages/versioned-storage/runtime/server/versioned-runtime';
 import { assertVersionedJournalGuard } from './versioned-journal';
 import { STORAGE_BATCH_LIMIT } from './retention-policy';
 

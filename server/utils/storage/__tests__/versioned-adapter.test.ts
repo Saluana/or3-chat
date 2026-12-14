@@ -2,7 +2,7 @@ import { DatabaseSync } from 'node:sqlite';
 import type { H3Event } from 'h3';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createVersionedStorageAdapter } from '../versioned-adapter';
-import type { VersionedStorageDependencies } from '../versioned-runtime';
+import type { VersionedStorageDependencies } from '../../../../packages/versioned-storage/runtime/server/versioned-runtime';
 
 const access = vi.hoisted(() => vi.fn());
 vi.mock('../workspace-access', () => ({ requireStorageWorkspaceAccess: access }));

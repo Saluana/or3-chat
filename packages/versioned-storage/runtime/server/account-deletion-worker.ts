@@ -1,14 +1,14 @@
 import { randomUUID } from 'node:crypto';
-import { eraseAccountIdentity } from '../../auth/account-identity';
-import { accountBillingBinding, closeAccountBilling } from './billing';
-import { deletionDigest } from './journal';
-import { eraseAccountSecrets } from './secrets';
-import { revokeClosureConnections } from './sqlite-connect';
-import { assertClosureFenced, assertPrivateTarget, closureTemplateMedia, finishClosure } from './sqlite';
-import { eraseAccountTemplateBatch, eraseLegacyWorkspaceBatch, type LegacyWorkspaceErasure } from '../storage/account-legacy';
-import { eraseAccountGenerationBatch } from '../storage/account-generations';
-import type { VersionedStorageDependencies } from '../storage/versioned-runtime';
-import type { DeletionContext, JobDetails } from './types';
+import { eraseAccountIdentity } from '../../../../server/auth/account-identity';
+import { accountBillingBinding, closeAccountBilling } from '../../../../server/utils/account-deletion/billing';
+import { deletionDigest } from '../../../../server/utils/account-deletion/journal';
+import { eraseAccountSecrets } from '../../../../server/utils/account-deletion/secrets';
+import { revokeClosureConnections } from '../../../../server/utils/account-deletion/sqlite-connect';
+import { assertClosureFenced, assertPrivateTarget, closureTemplateMedia, finishClosure } from '../../../../server/utils/account-deletion/sqlite';
+import { eraseAccountTemplateBatch, eraseLegacyWorkspaceBatch, type LegacyWorkspaceErasure } from './account-legacy';
+import { eraseAccountGenerationBatch } from '../../../../server/utils/storage/account-generations';
+import type { VersionedStorageDependencies } from './versioned-runtime';
+import type { DeletionContext, JobDetails } from '../../../../server/utils/account-deletion/types';
 
 export interface WorkerContext extends DeletionContext {
     client: LegacyWorkspaceErasure['client'];

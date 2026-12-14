@@ -5,7 +5,7 @@ import {
     ListMultipartUploadsCommand, ListObjectsV2Command, ListObjectVersionsCommand,
     type S3Client,
 } from '@aws-sdk/client-s3';
-import { STORAGE_BATCH_LIMIT } from './retention-policy';
+import { STORAGE_BATCH_LIMIT } from '../../../../server/utils/storage/retention-policy';
 
 // The previous provider caps signed GET/PUT grants at one hour. Double that
 // for signing clock skew and in-flight work. The fence must remain in place.

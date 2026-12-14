@@ -10,7 +10,7 @@ import { createS3GenerationGateway } from '~~/node_modules/or3-provider-s3/dist/
 import type { S3GenerationStore } from '~~/node_modules/or3-provider-s3/dist/runtime/server/storage/s3-generations.js';
 import { createVersionedStorageAdapter } from '../versioned-adapter';
 import { initializeVersionedJournal, openVersionedJournal } from '../versioned-journal';
-import type { VersionedStorageDependencies } from '../versioned-runtime';
+import type { VersionedStorageDependencies } from '../../../../packages/versioned-storage/runtime/server/versioned-runtime';
 import { S3_RETENTION_SECONDS } from '../retention-policy';
 
 export const payload = Buffer.from('recovery fixture');
