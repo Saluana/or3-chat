@@ -1,5 +1,5 @@
 {
-  "sha256": "50e742b40acee12eb3d09520145a4f61d7632eecb713e3c9b90a5aa84a260aed",
+  "sha256": "fd28ef9acca5ed43e1803bf4a4dd803350403131fdc445019ce31f70c2417a31",
   "remove": [
     "node_modules/@emnapi/runtime",
     "node_modules/@tailwindcss/oxide-wasm32-wasi/node_modules/@emnapi/core",
@@ -57,6 +57,7 @@
         "pathe": "2.0.3",
         "pdfjs-dist": "^6.5.438",
         "reka-ui": "2.11.0",
+        "saxes": "6.0.0",
         "semver": "^7.8.6",
         "spark-md5": "^3.0.2",
         "streamdown-vue": "2.0.0",
