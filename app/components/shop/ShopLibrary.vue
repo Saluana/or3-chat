@@ -10,7 +10,7 @@ import ShopActionButton from './ShopActionButton.vue';
 import ShopArtwork from './ShopArtwork.vue';
 import { shopCostNote, shopError, shopTerms } from './shop-ui';
 
-const props = defineProps<{ items: readonly ShopPlugin[]; complete: boolean; shopOpen: boolean }>();
+const props = defineProps<{ items: readonly ShopPlugin[]; hiddenItems: readonly ShopPlugin[]; showHidden: boolean; complete: boolean; shopOpen: boolean }>();
 const emit = defineEmits<{ open: [plugin: ShopPlugin]; dirty: []; refresh: []; browse: [] }>();
 const session = useSessionContext();
 const changes = useShopChanges();
@@ -26,6 +26,7 @@ const rows = computed(() => {
     const ids = new Set(props.items.map(({ pluginId }) => pluginId));
     return [...props.items, ...Array.from(restored.value.values()).filter(({ pluginId }) => !ids.has(pluginId))];
 });
+const hiddenRows = computed(() => props.hiddenItems.filter(plugin => !restored.value.has(plugin.pluginId)));
 const hasVisibleRows = computed(() => rows.value.some(({ pluginId }) => !hiddenIds.value.has(pluginId)));
 const canDisable = computed(() => session.data.value?.canManageWorkspacePlugins === true);
 const selected = shallowRef<ShopPlugin | null>(null);
@@ -151,6 +152,17 @@ async function setHidden(plugin: ShopPlugin, value: boolean): Promise<void> {
             <UButton size="sm" color="neutral" variant="soft" @click="$emit('refresh')">Try again</UButton>
         </div>
 
+        <section v-if="showHidden && hiddenRows.length" aria-label="Hidden plugins" class="rounded-xl bg-(--ui-bg-muted) px-4">
+            <h3 class="pt-3 text-sm font-semibold text-(--ui-text-muted)">Hidden plugins</h3>
+            <ul>
+                <li v-for="plugin in hiddenRows" :key="plugin.pluginId" class="flex items-center gap-3 py-3">
+                    <ShopArtwork :plugin="plugin" tile class="size-10 shrink-0 rounded-xl" />
+                    <span class="min-w-0 flex-1 font-medium wrap-anywhere">{{ plugin.name }}</span>
+                    <UButton color="neutral" variant="outline" :aria-label="`Restore ${plugin.name}`" :disabled="!!pending || !!disabling" @click="setHidden(plugin, false)">Restore</UButton>
+                </li>
+            </ul>
+        </section>
+
         <ul v-if="rows.length" class="flex flex-col" :class="{ 'border-t border-(--ui-border)': hasVisibleRows }">
             <Transition v-for="plugin in rows" :key="plugin.pluginId" name="shop-owned">
                 <li v-if="!hiddenIds.has(plugin.pluginId)" class="shop-owned" data-testid="shop-library-item">
@@ -178,7 +190,7 @@ async function setHidden(plugin: ShopPlugin, value: boolean): Promise<void> {
                 </li>
             </Transition>
         </ul>
-        <div v-if="!hasVisibleRows && complete" class="or3-new-content flex flex-col items-start gap-3 py-8" data-testid="shop-library-empty">
+        <div v-if="!hasVisibleRows && complete && !hiddenItems.length" class="or3-new-content flex flex-col items-start gap-3 py-8" data-testid="shop-library-empty">
             <h3 class="text-lg font-semibold">No plugins here yet</h3>
             <p class="max-w-[55ch] text-(--ui-text-muted)">
                 {{ shopOpen ? 'Plugins you add from the Shop are saved here and follow you to every workspace.' : 'Plugins you own appear here and follow you to every workspace.' }}

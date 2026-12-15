@@ -30,7 +30,7 @@ In the **Plugins** sidebar, choose **Shop** to browse or **My plugins** to open 
 
 If you manage workspace plugins, open the **…** menu beside the plugin and choose **Disable** to stop a plugin for everyone in the current workspace. Your data stays saved. Choose **Enable** to use it again.
 
-**My plugins** stays available when the storefront is closed. Your entries and eligible retained grants follow you across workspaces. **… → Hide from list** removes an entry from view and preserves any rights you hold.
+**My plugins** stays available when the storefront is closed. Your entries and eligible retained grants follow you across workspaces. **… → Hide from list** removes an entry from view and preserves any rights you hold. To bring it back later, open **My plugins → Show hidden** and select **Restore**. This changes only your list. It never enables or disables a plugin.
 
 When a plan is about to end, an open plugin can show the end date. If your plan expires while connected, the pane pauses, preserves typed text, and allows one last supported export. Renewing can resume the same open pane. If the site cannot verify access when the plan ends, the pane pauses the same way and checks again by itself. You can also use **Try again**. A voice recording in progress is stopped and saved to Files. If you were already using an offline-capable plugin when you disconnected, access is checked again on reconnection.
 

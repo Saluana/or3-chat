@@ -944,7 +944,7 @@
                     "category": "Using plugins",
                     "categoryOrder": 1,
                     "order": 2,
-                    "summary": "Understand member access after Pro coverage ends, browse shelves, add and open private Pro tools without Marketplace, set up plugins, add connectors and prompts, and manage the storefront."
+                    "summary": "Understand member access after Pro coverage ends, browse shelves, add and open private Pro tools without Marketplace, set up plugins, restore hidden plugins, add connectors and prompts, and manage the storefront."
                 },
                 {
                     "name": "pro.md",

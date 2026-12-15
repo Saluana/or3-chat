@@ -488,7 +488,9 @@ test('saves a claim once and only to the right person and workspace', async ({ b
 
     // O7, O8: hiding is personal and changes nothing else.
     await json(await buyer.api.post(`/api/shop/plugins/${COLORS}/hide`, { headers: userHeaders(), data: { workspaceId: buyer.workspaceId, hidden: true } }));
-    expect((await json(await buyer.api.get('/api/shop/library'))).items).toEqual([]);
+    expect(await json(await buyer.api.get('/api/shop/library'))).toMatchObject({
+        items: [], hiddenItems: [{ pluginId: COLORS, enabledHere: true }],
+    });
     expect(await plugin(buyer, COLORS)).toMatchObject({ owned: true, enabledHere: true, action: 'open' });
     await json(await buyer.api.post(`/api/shop/plugins/${COLORS}/hide`, { headers: userHeaders(), data: { workspaceId: buyer.workspaceId, hidden: false } }));
     expect((await json(await buyer.api.get('/api/shop/library'))).items).toHaveLength(1);
@@ -1194,6 +1196,17 @@ test('Shop closed preserves owned plugins, template capabilities and workspace s
     await expect(pane.getByRole('status').filter({ hasText: 'is back in My plugins' })).toBeFocused();
     await expect(notes).toBeVisible();
     await expect(notes.getByText('Active', { exact: true })).toBeVisible();
+    await notes.getByRole('button', { name: 'More options for Quick Notes' }).click();
+    await page.getByRole('menuitem', { name: 'Hide from list' }).click();
+    const hiddenToggle = pane.getByRole('button', { name: 'Show hidden (1)' });
+    await expect(hiddenToggle).toBeVisible();
+    await page.reload();
+    await expect(notes).toHaveCount(0);
+    await hiddenToggle.click();
+    await pane.getByRole('button', { name: 'Restore Quick Notes' }).click();
+    await expect(notes.getByText('Active', { exact: true })).toBeVisible();
+    await expect(pane.getByRole('button', { name: /Show hidden|Collapse/ })).toHaveCount(0);
+    await expectReady(buyer, QUICK_NOTES);
     await switchTo(buyer, originalWorkspaceId);
     await expectReady(buyer, QUICK_NOTES);
 

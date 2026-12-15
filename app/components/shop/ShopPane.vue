@@ -50,7 +50,11 @@ const tabView = reactive({ view: view.value });
 const shopOpen = ref(session.data.value?.shopEnabled === true);
 const catalog = shallowRef<ShopCatalogPage | null>(null);
 const rows = shallowRef<ShopCatalogPage['categoryPreviews']>([]);
-const library = shallowRef<{ items: ShopPlugin[]; complete: boolean } | null>(null);
+type PluginLibrary = { items: ShopPlugin[]; hiddenItems: ShopPlugin[]; complete: boolean };
+const library = shallowRef<PluginLibrary | null>(null);
+const showHidden = ref(false);
+const hiddenCount = computed(() => library.value?.hiddenItems?.length ?? 0);
+watch(hiddenCount, count => { if (!count) showHidden.value = false; });
 const search = ref('');
 const category = ref('');
 const kind = ref<ShopItemKind | ''>('');
@@ -145,7 +149,7 @@ async function load(): Promise<void> {
 
     try {
         if (loadingLibrary) {
-            const answer = await $fetch<{ items: ShopPlugin[]; complete: boolean }, '/api/shop/library'>('/api/shop/library', { signal });
+            const answer = await $fetch<PluginLibrary, '/api/shop/library'>('/api/shop/library', { signal });
             if (!signal.aborted && revision === libraryRevision) {
                 library.value = answer;
                 libraryDirty.value = false;
@@ -659,7 +663,12 @@ onBeforeUnmount(() => {
                         <header class="flex flex-wrap items-center justify-between gap-3">
                             <h2 class="text-2xl font-semibold outline-none" tabindex="-1" data-shop-heading>{{ view === 'library' ? 'My plugins' : 'Shop' }}</h2>
                             <UButton v-if="view === 'home'" color="neutral" variant="soft" icon="i-lucide-library" data-testid="shop-open-library" @click="navigateView('library')">My plugins</UButton>
-                            <UButton v-else-if="shopOpen" color="neutral" variant="soft" icon="i-lucide-store" data-testid="shop-open-home" @click="navigateView('home')">Shop</UButton>
+                            <div v-else class="flex flex-wrap items-center gap-2">
+                                <UButton v-if="hiddenCount" color="neutral" variant="ghost" icon="i-lucide-eye-off" :aria-expanded="showHidden" @click="showHidden = !showHidden">
+                                    {{ showHidden ? 'Collapse' : 'Show hidden' }} ({{ hiddenCount }})
+                                </UButton>
+                                <UButton v-if="shopOpen" color="neutral" variant="soft" icon="i-lucide-store" data-testid="shop-open-home" @click="navigateView('home')">Shop</UButton>
+                            </div>
                         </header>
 
                         <UButton v-if="view === 'home' && shelfReturn" class="self-start" color="neutral" variant="ghost" icon="i-lucide-arrow-left" @click="backToShop">Back to Shop</UButton>
@@ -688,6 +697,8 @@ onBeforeUnmount(() => {
                         <ShopLibrary
                             v-if="view === 'library' && library"
                             :items="library.items"
+                            :hidden-items="library.hiddenItems ?? []"
+                            :show-hidden="showHidden"
                             :complete="library.complete"
                             :shop-open="shopOpen"
                             data-shop-section="library"
