@@ -380,7 +380,7 @@
                     "category": "Using tools",
                     "categoryOrder": 0,
                     "order": 0,
-                    "summary": "Configure chat tools, web search, appearance editing with shared setting descriptions, workspace-bound tool execution, side chat progress and retries, model access for delegated tasks, and retained results."
+                    "summary": "Configure chat tools, web search, appearance editing, tool discovery, widget guides, live data bindings, public feed sources, validation and revision checks for widget edits, workspace-bound tool execution, side chat progress and retries, model access for delegated tasks, and retained results."
                 },
                 {
                     "name": "chat-tool-reliability.md",
@@ -681,7 +681,7 @@
                     "title": "Workspace start screen",
                     "category": "Workspaces",
                     "order": 2,
-                    "summary": "Move and resize widgets by touch, mouse, or keyboard, check text contrast, publish a workspace start screen, and recover drafts or missing artwork."
+                    "summary": "Pin multiple widgets from a chat reply, design live cards, allow RSS, Atom and JSON sources once, remember exact addresses or disconnect them, choose a city for animated weather, edit shared settings, reset personal progress, draft prompts, arrange the start screen, and recover draft conflicts with published widgets or missing artwork."
                 },
                 {
                     "name": "provider-sqlite.md",

@@ -2,6 +2,7 @@ import { inject, provide, type InjectionKey } from "vue";
 interface LiveFrame {
   active: boolean;
   visible: boolean;
+  canActivate: boolean;
   touched: number;
   suspend(): void;
   resume(): void;
@@ -51,11 +52,13 @@ export function createToolCardFrameBudget() {
       suspend: () => void,
       visible: boolean,
       resume: () => void,
+      canActivate = false,
     ) {
       if (!frames.has(id)) {
         frames.set(id, {
           active: false,
           visible,
+          canActivate,
           touched: performance.now(),
           suspend,
           resume,
@@ -63,6 +66,24 @@ export function createToolCardFrameBudget() {
       }
       balance(id);
       return frames.get(id)!.active;
+    },
+    activate(id: symbol) {
+      const frame = frames.get(id);
+      if (!frame || frame.active || !frame.visible) return;
+      const active = [...frames.values()].filter(candidate => candidate.active);
+      if (active.length >= 12) {
+        // Prefer a card with its own activation button when all are visible.
+        const victim = active.sort((a, b) =>
+          Number(a.visible) - Number(b.visible) ||
+          Number(b.canActivate) - Number(a.canActivate) ||
+          a.touched - b.touched,
+        )[0]!;
+        victim.active = false;
+        victim.suspend();
+      }
+      frame.touched = performance.now();
+      frame.active = true;
+      frame.resume();
     },
     touch(id: symbol, visible: boolean) {
       const frame = frames.get(id);

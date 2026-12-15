@@ -78,6 +78,7 @@ import type { StoredAttachmentSource } from '~/components/chat/file-upload-utils
 interface ChatInputImperativeApi {
     tabId?: string;
     setText(t: string): void;
+    appendWidgetPrompt?: (text: string) => Promise<void>;
     focus(): void;
     triggerSend(): Promise<SendResult>; // send current text/attachments
     sendText?: (text: string) => Promise<SendResult>; // submit without changing the draft
@@ -170,6 +171,12 @@ export async function programmaticSend(
             error: e instanceof Error ? e.message : String(e),
         };
     }
+}
+
+/** Append plain text only to the tab that displayed the widget. */
+export function appendHomePrompt(paneId: string, tabId: string | undefined, text: string) {
+    const input = find(paneId)?.api;
+    if (input && input.tabId === tabId) return input.appendWidgetPrompt?.(text);
 }
 
 /** Focus the originating composer without changing its text, attachments, or tab. */

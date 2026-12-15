@@ -1,3 +1,4 @@
+import { generatedBlock } from './generated';
 import { z } from 'zod';
 import { EMPTY_CHAT_ACTION_IDS } from '../../app/theme/_shared/chat-empty-state';
 
@@ -18,6 +19,7 @@ const settingKey = widgetId.refine(
 );
 
 const block = z.discriminatedUnion('kind', [
+    generatedBlock,
     z.strictObject({ kind: z.literal('heading'), ...copyFields }),
     z.strictObject({ kind: z.literal('text'), ...copyFields }),
     z.strictObject({
@@ -64,6 +66,12 @@ export const WorkspaceHomeLayoutSchema = z.strictObject({
     backdrop: backdrop.nullable().optional(),
     rows: z.array(row).max(workspaceHomeMaxRows),
 }).superRefine((layout, context) => {
+    const generated = generatedAssetIds(layout);
+    const checkImage = (image?: { assetId: string } | null) => {
+        if (image && generated.has(image.assetId)) context.addIssue({ code: 'custom', message: 'Widget assets cannot be artwork' });
+    };
+    checkImage(layout.backdrop?.light);
+    checkImage(layout.backdrop?.dark);
     const ids = new Set<string>();
     const checkId = (value: string, path: (string | number)[]) => {
         if (ids.has(value)) {
@@ -82,7 +90,10 @@ export const WorkspaceHomeLayoutSchema = z.strictObject({
                 context.addIssue({ code: 'custom', path: [...cellPath, 'span'], message: 'Cell span exceeds row columns' });
             }
             blockCount += cell.blocks.length;
-            cell.blocks.forEach((block, blockIndex) => checkId(block.id, [...cellPath, 'blocks', blockIndex, 'id']));
+            cell.blocks.forEach((block, blockIndex) => {
+                if (block.kind === 'artwork') checkImage(block.image);
+                checkId(block.id, [...cellPath, 'blocks', blockIndex, 'id']);
+            });
         }
     }
     if (blockCount > workspaceHomeMaxBlocks) {
@@ -109,6 +120,7 @@ export function workspaceHomeAssetIds(layout: WorkspaceHomeLayout): string[] {
         for (const cell of row.cells) {
             for (const block of cell.blocks) {
                 if (block.kind === 'artwork' && block.image) ids.add(block.image.assetId);
+                if (block.kind === 'generated') ids.add(block.assetId);
             }
         }
     }
@@ -117,4 +129,12 @@ export function workspaceHomeAssetIds(layout: WorkspaceHomeLayout): string[] {
 
 export function workspaceHomeAssetPath(assetId: string): string {
     return `/api/workspaces/home-media/${encodeURIComponent(assetId)}`;
+}
+
+export function generatedAssetIds(layout: WorkspaceHomeLayout | null) {
+    const ids = new Set<string>();
+    for (const row of layout?.rows ?? []) for (const cell of row.cells) for (const block of cell.blocks) {
+        if (block.kind === 'generated') ids.add(block.assetId);
+    }
+    return ids;
 }

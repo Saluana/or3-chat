@@ -15,6 +15,7 @@ import { packWorkspaceHomeRow, workspaceHomeTrackCapacity } from '~~/shared/work
 import { workspaceHomeAssetPath, type WorkspaceHomeBlock, type WorkspaceHomeLayout } from '~~/shared/workspace-chat-home/schema';
 import ChatEmptyStateColorMedia from '../ChatEmptyStateColorMedia.vue';
 import ChatEmptyStateMedia from '../ChatEmptyStateMedia.vue';
+const GeneratedHomeWidget = defineAsyncComponent(() => import('./GeneratedHomeWidget.vue'));
 const PortableChatHomeWidget = defineAsyncComponent(() => import('~/components/plugins/PortableChatHomeWidget.vue'));
 
 const props = defineProps<{
@@ -34,6 +35,7 @@ const props = defineProps<{
     editingAction?: string;
 }>();
 const emit = defineEmits<{
+    prompt: [text: string];
     action: [id: EmptyChatActionId];
     editWidget: [request: { blockId: string; action: 'replace' | 'remove' }, event: MouseEvent];
 }>();
@@ -53,7 +55,7 @@ function widgetAvailable(block: Extract<WorkspaceHomeBlock, { kind: 'widget' }>)
 }
 
 function isVisible(block: WorkspaceHomeBlock) {
-    if (props.editing) return true;
+    if (props.editing || block.kind === 'generated') return true;
     if (block.kind === 'widget') return props.owner || props.preview || !widgetSourcesReady.value || widgetAvailable(block);
     if (block.kind === 'action') return (props.availableActions ?? EMPTY_CHAT_ACTION_IDS).includes(block.actionId);
     if (block.kind === 'artwork') return Boolean(block.image || block.image === undefined && block.themeSlot && props.appearance?.[block.themeSlot]);
@@ -64,7 +66,7 @@ function isVisible(block: WorkspaceHomeBlock) {
 // Rows with that shape dissolve into the same markup (see the styles below), so
 // theme CSS lays them out exactly as it does the built-in screen.
 // Widgets load after the composer is usable; ChatContainer anchors it for them.
-const hasWidgets = computed(() => props.layout.rows.some(row => row.cells.some(cell => cell.blocks.some(block => block.kind === 'widget'))));
+const hasWidgets = computed(() => props.layout.rows.some(row => row.cells.some(cell => cell.blocks.some(block => block.kind === 'widget' || block.kind === 'generated'))));
 const themeColumns = computed(() => props.appearance?.layout === 'stacked' ? 1 : 3);
 const rows = computed(() => props.layout.rows.flatMap((row, index) => {
     const cells = row.cells.flatMap(cell => {
@@ -209,6 +211,8 @@ function tileWidth(span: number, columns: number) {
                                 </span>
                                 <UIcon :name="chevronIcon" class="chat-empty-action-chevron" aria-hidden="true" />
                             </UButton>
+                            <GeneratedHomeWidget v-else-if="block.kind === 'generated'" :block="block"
+                                :preview="editing || preview" :can-edit="canEdit" @prompt="emit('prompt', $event)" />
                             <div v-else-if="block.kind === 'widget'" class="workspace-chat-home-widget">
                                 <NuxtErrorBoundary v-if="widgetAvailable(block)">
                                     <!-- Trusted plugins draw their own Vue widget; portable ones send UI data. -->

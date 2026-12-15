@@ -15,7 +15,7 @@ import TemplateEditableText from '~/components/dashboard/templates/TemplateEdita
 import { readTemplateImage } from '~/components/dashboard/templates/template-image';
 import { CLOUD_MUTATION_INTENT } from '~~/shared/sync/types';
 import {
-    WorkspaceHomeLayoutSchema, workspaceHomeAssetIds, workspaceHomeMaxRows, workspaceHomeMaxBlocks, type WorkspaceHomeBlock, type WorkspaceHomeCell,
+    WorkspaceHomeLayoutSchema, workspaceHomeAssetPath, workspaceHomeAssetIds, workspaceHomeMaxRows, workspaceHomeMaxBlocks, type WorkspaceHomeBlock, type WorkspaceHomeCell,
     type WorkspaceHomeColumns, type WorkspaceHomeLayout, type WorkspaceHomeRow, type WorkspaceHomeRowStyle,
 } from '~~/shared/workspace-chat-home/schema';
 import { workspaceHomeMaxArtworkBytes, workspaceHomeMaxArtworkUploads, type WorkspaceHomeSettings } from '~~/shared/workspace-chat-home/settings';
@@ -24,6 +24,8 @@ import {
     deleteWorkspaceHomeDraft, readWorkspaceHomeDraft, writeWorkspaceHomeDraft,
     type WorkspaceHomeDraft,
 } from './workspace-chat-home-drafts';
+import { validTimerMinutes } from '~/utils/chat/widget-duration';
+import { reconcileHomeWidgets, timerFields } from './home-widget-draft';
 import WorkspaceChatHome from './WorkspaceChatHome.vue';
 import WorkspaceChatHomeBackdrop from './WorkspaceChatHomeBackdrop.vue';
 
@@ -177,6 +179,8 @@ const selectedWidget = computed(() => {
         ? widgets.value.find(widget => widget.pluginId === block.pluginId && widget.id === block.widgetId)
         : undefined;
 });
+const hasWidgetSettings = computed(() => selectedBlock.value?.kind === 'generated'
+    ? selectedBlock.value.fields.length > 0 : Boolean(selectedWidget.value?.settings?.length));
 // The theme boxes every text input; inside the picker the search is the header row.
 const pickerUi = { input: 'border-0 rounded-none! [&_input]:rounded-none! [&_input]:border-0! [&_input]:bg-transparent! [&_input]:shadow-none! [&_input]:ring-0! [&_input]:outline-none!' };
 const pickerGroups = computed(() => {
@@ -498,6 +502,7 @@ function removeRow(row: number) {
 
 function blockLabel(block: WorkspaceHomeBlock) {
     switch (block.kind) {
+        case 'generated': return block.title;
         case 'heading': return block.text ?? 'Theme heading';
         case 'text': return block.text ?? 'Theme text';
         case 'artwork': return 'Artwork';
@@ -1021,7 +1026,10 @@ const missingArtwork = computed(() => {
 
 function removeMissingArtwork() {
     const missing = missingArtwork.value;
-    change('Removed missing artwork.', next => {
+    change('Removed missing assets.', next => {
+        for (const row of next.rows) for (const cell of row.cells) {
+            cell.blocks = cell.blocks.filter(block => block.kind !== 'generated' || !missing.has(block.assetId));
+        }
         for (const mode of ['light', 'dark'] as const) {
             const asset = next.backdrop?.[mode];
             if (next.backdrop && asset && missing.has(asset.assetId)) next.backdrop[mode] = null;
@@ -1038,8 +1046,28 @@ async function resolveConflict(keep: boolean) {
     error.value = '';
     try {
         const current = await readPublished();
-        if (request !== generation) return;
+        if (request !== generation || !conflict.value || scope !== key.value) return;
         if (current.readFailed) throw new Error();
+        if (keep) {
+            const merged = reconcileHomeWidgets(canvas.value, current.layout);
+            if (!merged.layout) {
+                error.value = 'Make room for the published widgets in your draft, then try again.';
+                return;
+            }
+            if (merged.retired.length && !window.confirm(
+                'These widgets were replaced or removed: ' + merged.retired.join(', ') +
+                '. Use their published versions and discard local settings for those widgets? Your other edits will stay.'
+            )) return;
+            if (merged.settings.length && !window.confirm(
+                'Widget settings differ from the published version for ' + merged.settings.join(', ') +
+                '. Keep your draft settings for those widgets?'
+            )) return;
+            if (merged.retired.length || merged.added) {
+                replaceLayout(merged.layout);
+                clearSelection();
+                widgetEditNotice.value = 'Your draft now includes the latest published widgets. Review them before publishing.';
+            }
+        }
         state.value = current;
         baseRevision.value = current.revision;
         conflict.value = false;
@@ -1125,6 +1153,45 @@ function actionField(field: 'label' | 'description' | 'icon', value?: string) {
         if (block.kind === 'action') block[field] = value;
     });
 }
+const numericWidgetAsset = computed(() => {
+    const block = selectedBlock.value;
+    return block?.kind === 'generated' && block.fields.some(field => field.type === 'number') ? block.assetId : undefined;
+});
+const minutes = shallowRef<Set<string>>();
+const timerReadFailed = ref(false);
+watch([numericWidgetAsset, key], async ([asset, scope], _, cleanup) => {
+    minutes.value = undefined;
+    timerReadFailed.value = false;
+    if (!asset || !scope) return;
+    const controller = new AbortController();
+    cleanup(() => controller.abort());
+    try {
+        const html = await $fetch<string, string>(workspaceHomeAssetPath(asset), {
+            responseType: 'text', signal: controller.signal,
+        });
+        if (!controller.signal.aborted) minutes.value = timerFields(html);
+    } catch {
+        if (!controller.signal.aborted) timerReadFailed.value = true;
+    }
+}, { flush: 'sync' });
+
+function generatedSetting(index: number, event: Event) {
+    const input = event.target as HTMLInputElement;
+    const value = input.value;
+    const block = selectedBlock.value;
+    const field = block?.kind === 'generated' && block.fields[index];
+    if (!field) return;
+    if (field.type === 'number' && (!minutes.value || (minutes.value.has(field.key) && !validTimerMinutes(value)))) {
+        input.value = field.value;
+        rejection = error.value = 'Enter a timer duration between 1 and 1440 minutes.';
+        announce(rejection);
+        return;
+    }
+    updateBlock('Updated the widget setting.', block => {
+        if (block.kind === 'generated' && block.fields[index]) block.fields[index].value = value;
+    });
+}
+
 function widgetSetting(id: string, event: Event) {
     const value = (event.target as HTMLSelectElement).value;
     updateBlock('Updated the widget display.', block => {
@@ -1189,6 +1256,7 @@ function closeIcons() {
 }
 function kindName(block: WorkspaceHomeBlock) {
     switch (block.kind) {
+        case 'generated': return block.title;
         case 'heading': return 'Heading';
         case 'text': return 'Text';
         case 'artwork': return 'Artwork';
@@ -1364,6 +1432,16 @@ onMounted(() => { announce('Editing the start screen. Select anything to change 
                     </select>
                 </label>
             </template>
+            <template v-if="selectedBlock?.kind === 'generated'">
+                <label v-for="(field, index) in selectedBlock.fields" :key="field.key" class="home-field">
+                    <span>{{ field.label }}</span>
+                    <input class="home-select" :type="field.type" :value="field.value" maxlength="250"
+                        :disabled="field.type === 'number' && !minutes"
+                        :min="minutes?.has(field.key) ? 1 : undefined" :max="minutes?.has(field.key) ? 1440 : undefined"
+                        :step="field.type === 'number' ? 'any' : undefined" @change="generatedSetting(index, $event)" />
+                    <span v-if="field.type === 'number' && timerReadFailed" role="alert">Could not load number settings. Reselect the widget to retry.</span>
+                </label>
+            </template>
         </DefineWidgetSettings>
         <DefineWidth>
             <div v-if="selectionCell && selectionCell.row.columns > 1" class="home-width" role="group" aria-label="Resize">
@@ -1451,7 +1529,7 @@ onMounted(() => { announce('Editing the start screen. Select anything to change 
                                 <ReuseIconPicker />
                             </details>
                         </section>
-                        <section v-else-if="selectedWidget?.settings?.length" class="home-sheet-section">
+                        <section v-else-if="hasWidgetSettings" class="home-sheet-section">
                             <h4>Display</h4>
                             <ReuseWidgetSettings />
                         </section>
@@ -1531,8 +1609,8 @@ onMounted(() => { announce('Editing the start screen. Select anything to change 
                 <UButton size="sm" color="neutral" variant="ghost" @click="resolveConflict(false)">Reload saved version</UButton>
             </div>
             <div v-if="missingArtwork.size" class="home-callout" data-tone="warning" role="alert">
-                <span>Some artwork was removed from the published screen. Replace or remove it before publishing. Your other edits will stay.</span>
-                <UButton size="sm" color="neutral" variant="soft" @click="removeMissingArtwork">Remove missing artwork</UButton>
+                <span>Some artwork was removed from the published screen or a widget was replaced. Replace or remove it before publishing. Your other edits will stay.</span>
+                <UButton size="sm" color="neutral" variant="soft" @click="removeMissingArtwork">Remove missing artwork and widgets</UButton>
             </div>
             <p v-if="draftWarning" class="home-callout" role="status">
                 <UIcon name="i-lucide-hard-drive" aria-hidden="true" /><span>{{ draftWarning }}</span>
@@ -1780,8 +1858,8 @@ onMounted(() => { announce('Editing the start screen. Select anything to change 
                     <UButton color="neutral" variant="ghost" size="sm" square icon="i-lucide-eye-off" aria-label="Hide image" @click="updateBlock('Hid artwork.', block => { if (block.kind === 'artwork') block.image = null; })" />
                 </UTooltip>
             </template>
-            <template v-else-if="selectedBlock.kind === 'widget'">
-                <UPopover v-if="selectedWidget?.settings?.length" :content="toolMenu">
+            <template v-else-if="selectedBlock.kind === 'widget' || selectedBlock.kind === 'generated'">
+                <UPopover v-if="hasWidgetSettings" :content="toolMenu">
                     <UButton color="neutral" variant="ghost" size="sm" icon="i-lucide-settings-2" trailing-icon="i-lucide-chevron-down">Settings</UButton>
                     <template #content><div class="home-menu"><ReuseWidgetSettings /></div></template>
                 </UPopover>

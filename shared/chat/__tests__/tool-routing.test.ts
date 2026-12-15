@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import { decideToolActions, rankRoutingActions } from '../tool-routing';
+import { decideToolActions, rankRoutingActions, routingLookupResult, summarizeRoutingAction } from '../tool-routing';
 import { decideSystemPrompt } from '../prompt-routing';
 
 afterEach(() => vi.unstubAllGlobals());
@@ -44,4 +44,28 @@ it('checks cancellation after prompt authorization and before dispatch', async (
         { ...options, signal: controller.signal, beforeDispatch: async () => controller.abort() }))
         .rejects.toMatchObject({ name: 'AbortError' });
     expect(fetcher).not.toHaveBeenCalled();
+});
+
+it('preserves late instructions and directs oversized descriptions to describe', () => {
+    const action = { name: 'sample', label: 'Example', category: 'Widgets',
+        parameters: { type: 'object' as const, properties: {} },
+        description: 'Example '.repeat(90) + 'Ask for consent before sharing.' };
+    expect(summarizeRoutingAction(action).description).toBe(action.description);
+    expect(JSON.parse(routingLookupResult({ action: 'find', query: 'sample' }, [action])).actions[0].description).toBe(action.description);
+    action.description = 'Example '.repeat(700) + 'Never share private data.';
+    expect(summarizeRoutingAction(action).description).toMatch(/omitted.*describe/);
+    expect(JSON.parse(routingLookupResult({ action: 'describe', name: 'sample' }, [action])).actions[0].description).toBe(action.description);
+});
+
+it('does not loop back to describe when the schema alone exceeds the model budget', () => {
+    const action = { name: 'oversized', category: 'Tools', label: 'Example',
+        description: 'x'.repeat(5000) + ' Require consent.',
+        parameters: { type: 'object' as const, properties: { data: { type: 'string', description: 'x'.repeat(140000) } } } };
+    const describe = () => routingLookupResult({ action: 'describe', name: action.name }, [action]);
+    const result = JSON.parse(describe());
+    expect(result.actions[0].description).toBe(action.description);
+    expect(result.actions[0].parameters).toBeUndefined();
+    expect(result.notice).toContain('signature');
+    action.description = '🚀'.repeat(40000);
+    expect(JSON.parse(describe())).toMatchObject({ actions: [], notice: expect.stringContaining('Skip') });
 });

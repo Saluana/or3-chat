@@ -51,6 +51,7 @@
         "pathe": "2.0.3",
         "pdfjs-dist": "^6.5.438",
         "reka-ui": "2.11.0",
+        "saxes": "6.0.0",
         "semver": "^7.8.6",
         "spark-md5": "^3.0.2",
         "streamdown-vue": "2.0.0",

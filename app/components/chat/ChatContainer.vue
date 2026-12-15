@@ -178,6 +178,7 @@
                     :owner="authSessionState?.session?.role === 'owner'"
                     :can-edit="workspaceHome?.canEdit"
                     @action="onEmptyChatAction"
+                    @prompt="props.paneId && appendHomePrompt(props.paneId, props.tabId, $event)"
                     @edit-widget="editUnavailableWorkspaceWidget"
                 />
             </div>
@@ -316,7 +317,7 @@ import type { EmptyChatActionId } from '~/theme/_shared/chat-empty-state';
 import { chatMessageViewKey, useChatMessageSharedTheme } from '~/composables/chat/useChatMessageSharedTheme';
 import { useEmptyChatActionHost } from '~/composables/chat/useEmptyChatActions';
 import { useSignInGate } from '~/composables/auth/useSignInGate';
-import { focusPaneInput } from '~/composables/chat/useChatInputBridge';
+import { appendHomePrompt, focusPaneInput } from '~/composables/chat/useChatInputBridge';
 import { useNuxtApp } from '#app';
 import { loadAsyncComponent } from '~/utils/prefetch-when-idle';
 import { CORE_APP_COMPONENT_DEFAULTS } from '~/theme/_shared/theme-components-registry';

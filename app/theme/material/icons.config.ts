@@ -42,7 +42,7 @@ export default {
     'chat.variant.nitro': 'm3-symbols:bolt-outline',
     'chat.variant.floor': 'm3-symbols:savings-outline',
     'chat.scrollToBottom': 'm3-symbols:arrow-downward',
-    'chat.message.continue': 'm3-symbols:forward-media-outline',
+    'chat.message.continue': 'm3-symbols:play-arrow-outline',
 
     // Chat Messages
     'chat.message.copy': 'm3-symbols:content-copy-outline',

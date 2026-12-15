@@ -20,7 +20,8 @@ const shopAdmin = shop && process.argv.includes('--admin');
 // Build once and test the small Node server. Uses far less memory than the development server.
 const compiled = pro || process.argv.includes('--compiled');
 const billing = shop || process.argv.includes('--billing');
-const chatHome = process.argv.includes('--chat-home');
+const generatedWidgets = process.argv.includes('--generated-widgets');
+const chatHome = generatedWidgets || process.argv.includes('--chat-home');
 
 if (billing && chatHome) throw new Error('Select --billing, --shop or --chat-home.');
 const grepIndex = process.argv.indexOf('--grep');
@@ -98,7 +99,7 @@ try {
             if (name === 'nuxt.config.ts') {
                 const allow = "allow: [resolve(__dirname, '..')]";
                 if (!contents.includes(allow)) throw new Error('The disposable profile must preserve the source Vite allow tree.');
-                contents = contents.replace(allow, `allow: [resolve(__dirname, '..'), ${JSON.stringify(resolve(sourceRoot, '..'))}]`);
+                contents = contents.replace(allow, `allow: [resolve(__dirname, '..'), ${JSON.stringify(resolve(sourceRoot, '..'))}, ${JSON.stringify(await realpath(join(sourceRoot, 'node_modules')))}]`);
                 if (compiled) contents = contents.replace('export default defineNuxtConfig({', 'export default defineNuxtConfig({ sourcemap: false,')
                     .replace("minify: 'terser'", 'minify: false, reportCompressedSize: false')
                     .replace('compressPublicAssets: true', 'compressPublicAssets: false, sourceMap: false, minify: false');
@@ -208,7 +209,7 @@ ${adapter}`);
     if (storageProvider === 's3') bucket = await prepareS3TestBucket(`http://127.0.0.1:${port}`);
     await writeFile(join(root, 'profile.json'), JSON.stringify({ root, origin: `http://127.0.0.1:${port}`, syncProvider: convex ? 'convex' : 'sqlite', storageProvider, providers }));
     let calendarCandidate: string | undefined;
-    if (chatHome && !convex && storageProvider === 'fs' && !process.argv.includes('--build')) {
+    if (chatHome && !generatedWidgets && !convex && storageProvider === 'fs' && !process.argv.includes('--build')) {
         const calendarSource = join(sourceRoot, 'examples/plugins/workspace-calendar');
         const calendar = join(root, 'calendar-fixture');
         const sdk = join(sourceRoot, 'packages/plugin-sdk');
@@ -234,6 +235,7 @@ ${adapter}`);
         grep ? 'Shop without hosted billing' : '@shop-catalog|@shop-ui|@shop-display|Shop closed|Shop without hosted billing',
     ] : billing ? ['tests/e2e/hosted-billing.spec.ts']
         // Playwright treats this as a path filter: every tests/e2e/workspace-chat-home*.spec.ts file.
+        : generatedWidgets ? ['tests/e2e/workspace-chat-home-generated.spec.ts']
         : chatHome ? ['tests/e2e/workspace-chat-home']
         : ['tests/e2e/or3-cloud-auth.spec.ts', '--grep', 'workspace cloud profile'];
     const command = process.argv.includes('--build') ? ['bun', 'run', 'build']
@@ -270,6 +272,7 @@ ${adapter}`);
             OR3_PUBLIC_DOMAIN: 'workspace.example.test',
             OR3_BACKGROUND_STREAMING_ENABLED: 'false', OR3_WORKSPACE_CLOUD_E2E: 'true', OR3_WORKSPACE_CLOUD_E2E_DIR: root,
             OR3_WORKSPACE_CHAT_HOME_E2E: chatHome ? 'true' : 'false',
+            ...(generatedWidgets ? { OR3_ADMIN_JWT_SECRET: crypto.randomUUID() + crypto.randomUUID() } : {}),
             ...(calendarCandidate ? {
                 OR3_WORKSPACE_CHAT_HOME_CALENDAR_CANDIDATE: calendarCandidate,
                 OR3_PLUGIN_DEVELOPMENT: '1', OR3_PLUGIN_DEV_PROFILE: root,
