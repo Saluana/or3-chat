@@ -1,5 +1,5 @@
 {
-  "sha256": "fd28ef9acca5ed43e1803bf4a4dd803350403131fdc445019ce31f70c2417a31",
+  "sha256": "1e35ca589fe45da417d925b56ef7bb4ea3c7d7dc984e992d18029f4e09a66d01",
   "remove": [
     "node_modules/@emnapi/runtime",
     "node_modules/@tailwindcss/oxide-wasm32-wasi/node_modules/@emnapi/core",
