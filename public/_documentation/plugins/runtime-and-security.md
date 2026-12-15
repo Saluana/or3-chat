@@ -147,7 +147,7 @@ the host import map. It runs under the managed production CSP without `blob:`
 scripts or `unsafe-eval`.
 
 The managed release browser smoke runs through the candidate package's actual
-Caddy configuration. In Chromium it verifies a portable module's frame/worker
+Caddy configuration. In Chromium and mobile WebKit it verifies a portable module's frame/worker
 message roundtrip and opaque origin; it also checks that the proxy retains the
 containment policy and ordinary-page framing denial. Screenshots, traces and
 the JSON receipt are retained with candidate evidence. This transport check
@@ -158,9 +158,11 @@ checks the exact package digest, not just a version string. An activation check
 never proves a paid feature or workflow succeeded. Portable code starts when its
 surface is needed rather than starting every worker during manifest refresh.
 
-Portable execution is currently qualified for Chromium only. Containment probes
-exist for other engines, but probe measurements do not establish lifecycle
-qualification. Static hosts cannot run mediated package capabilities.
+Portable plugins support Chromium and WebKit, including iPhone Home Screen
+apps. Workspace installation carries across devices. Each browser still checks
+compatibility and starts its own isolated worker. Test containment, startup,
+contributions and teardown on each supported engine before shipping changes.
+Static hosts cannot run mediated package capabilities.
 
 ## Containment and budgets
 

@@ -478,6 +478,7 @@ test.describe('portable containment', () => {
                         session?: { sessionId: string; sourceId: string };
                         message?: string;
                     }>;
+                    detectBrowserEngine: () => string;
                     defaultHostAbi: (overrides?: object) => unknown;
                     PORTABLE_PROFILE_NAME: string;
                     PORTABLE_CLIENT_FEATURE: string;
@@ -510,8 +511,9 @@ test.describe('portable containment', () => {
                 "});",
             ].join('\n');
 
-            const hostAbi = mod.defaultHostAbi();
-            const engine = 'chromium';
+            const engine = mod.detectBrowserEngine();
+            // Firefox remains a candidate. Shipping engines must use the real defaults.
+            const hostAbi = mod.defaultHostAbi(engine === 'firefox' ? { qualifiedBrowsers: [engine] } : {});
             const qualification = mod.assessPortableHost({
                 abi: hostAbi as never,
                 profile: {

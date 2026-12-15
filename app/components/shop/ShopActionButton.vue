@@ -99,7 +99,7 @@ function actionExplanation(plugin: ShopPlugin): string {
 
 const explanation = computed(() => {
     if (message.value) return message.value;
-    if (blockedByBrowser.value) return 'This browser can’t run this plugin. Open this site in Chrome, Edge or another Chromium browser to add it.';
+    if (blockedByBrowser.value) return 'This browser can’t run this plugin. Open this site in Safari, Chrome or Edge to add it.';
     if (adding.value) return props.plugin.canManage
         ? 'Saves to My plugins, then starts setup in this workspace.'
         : 'Saves to My plugins. Only a workspace owner can enable it.';
@@ -180,7 +180,7 @@ async function open(): Promise<void> {
     const { pluginId, name } = props.plugin;
     const workspace = workspaceId.value;
     if (!browserSupported.value) {
-        message.value = `This browser can’t run ${name}. Open this site in Chrome, Edge or another Chromium browser.`;
+        message.value = `This browser can’t run ${name}. Open this site in Safari, Chrome or Edge.`;
         return;
     }
     // A plugin that was just turned on starts a moment after the server's answer.

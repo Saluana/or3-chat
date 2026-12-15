@@ -1244,8 +1244,9 @@ test('Shop without hosted billing accepts Free listings only', async ({ browser 
     expect(items).toContainEqual(expect.objectContaining({ pluginId: QUICK_NOTES, terms: { kind: 'free' } }));
     expect(items.every((item: { terms: { kind: string } }) => item.terms.kind === 'free')).toBe(true);
 
-    const visitor = await register(browser, 'webkit');
+    const visitor = await register(browser, 'unsupported');
     const page = await visitor.context.newPage();
+    await page.addInitScript(() => Object.defineProperty(navigator, 'userAgent', { value: 'UnknownBrowser/1' }));
     await page.setViewportSize({ width: 360, height: 820 });
     await page.goto('/chat?dashboard=shop');
     const pane = page.getByTestId('shop-pane');
@@ -1253,7 +1254,7 @@ test('Shop without hosted billing accepts Free listings only', async ({ browser 
     await pane.getByRole('button', { name: 'Quick Notes', exact: true }).click();
     await expect(pane.getByText('This browser can’t run this plugin.', { exact: false })).toBeVisible();
     await expect(pane.getByRole('button', { name: /^Get:/ })).toHaveCount(0);
-    await page.screenshot({ path: info.outputPath('unsupported-webkit-360.png') });
+    await page.screenshot({ path: info.outputPath('unsupported-browser-360.png') });
     await page.setViewportSize({ width: 1280, height: 800 });
     await addMember(visitor, owner.workspaceId, 'viewer');
     await switchTo(visitor, owner.workspaceId);

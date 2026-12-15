@@ -32,7 +32,7 @@ For a V2 ZIP or URL upload, a system administrator first opens **One workspace**
 
 You need an authenticated OR3 Cloud workspace and a site configured for
 marketplace installation. Static builds cannot install or run these packages.
-Portable plugins currently require a Chromium browser. If installation is
+Portable plugins work in Safari (including the iPhone Home Screen app), Chrome and Edge. If installation is
 unavailable, the page explains the missing configuration or permission;
 [Runtime and security](/documentation/plugins/runtime-and-security#operator-configuration) covers
 administrator setup.
@@ -139,7 +139,7 @@ workspaces; a failed workspace write can leave a partial result for you to retry
 | --- | --- |
 | Continue / interrupted | Resume the same recorded operation |
 | Needs setup | Open Configure for the recorded workspace and version, then Continue |
-| Unsupported browser | Open the link in a qualified Chromium browser |
+| Unsupported browser | Open the link in Safari, Chrome or Edge |
 | Connect Library / coverage required | Link the account that owns the release, then retry |
 | Permissions changed or review stale | Refresh and review the exact release again |
 | Registry unavailable or download interrupted | Retry when connectivity returns; the operation retains its identity |

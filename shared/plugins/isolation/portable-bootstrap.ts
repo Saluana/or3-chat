@@ -55,7 +55,7 @@ export const PORTABLE_CLIENT_FEATURE = 'or3-portable-client-v1';
 export const PORTABLE_PROFILE_NAME = 'or3-portable-client-v1';
 
 /** Browser engines that may run the portable profile once qualified. */
-export const QUALIFIED_BROWSER_ENGINES = ['chromium'] as const;
+export const QUALIFIED_BROWSER_ENGINES = ['chromium', 'webkit'] as const;
 /** Empty until a card-frame receipt qualifies an exact engine/runtime. */
 export const QUALIFIED_TOOL_CARD_ENGINES: readonly BrowserEngine[] = [];
 export const TOOL_CARD_FRAME_FEATURE = 'or3-tool-card-frame-v1';
@@ -76,6 +76,8 @@ export function detectBrowserEngine(userAgent?: string): BrowserEngine {
         userAgent ?? (typeof navigator === 'undefined' ? '' : navigator.userAgent);
     if (/Firefox\//.test(agent)) return 'firefox';
     if (/Edg\/|Chrome\/|Chromium\//.test(agent)) return 'chromium';
+    // Home Screen apps omit Safari/Version. Require the iOS WebKit signature.
+    if (/\b(iPhone|iPad|iPod)\b/.test(agent) && /AppleWebKit\/.* Mobile\//.test(agent)) return 'webkit';
     if (/Safari\//.test(agent)) return 'webkit';
     return 'unknown';
 }
@@ -176,9 +178,9 @@ export function assessPortableHost(input: {
         return {
             status: 'denied',
             codes,
-            message:
-                'This host cannot run the portable client profile: ' +
-                codes.join(', '),
+            message: codes.includes('browser-unsupported')
+                ? 'This browser can’t run this plugin. Try Safari, Chrome or Edge.'
+                : 'This host cannot run the portable client profile: ' + codes.join(', '),
         };
     }
 

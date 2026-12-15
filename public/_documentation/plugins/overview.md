@@ -32,9 +32,8 @@ cannot. Examples intended for source development are not drop-in package entries
 - Installing and running marketplace packages requires an SSR deployment,
   authentication, and operator-enabled package loading. Static builds retain
   their normal local-first behavior; they cannot run the mediated package runtime.
-- Portable execution is currently qualified for Chromium browsers, including
-  Chrome and Edge. Firefox and Safari may browse available documentation and
-  listings, but portable execution is refused.
+- Portable plugins run in Safari, the iPhone Home Screen app, Chrome and Edge.
+  Firefox can browse listings but cannot run portable plugins yet.
 - The host supports `isolated-client` and `trusted-host` packages. The manifest
   type also names `isolated-server`; it is not an installable production mode on
   the current host.

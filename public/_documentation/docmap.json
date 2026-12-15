@@ -926,7 +926,7 @@
                     "category": "Using plugins",
                     "categoryOrder": 1,
                     "order": 0,
-                    "summary": "Start in Shop and My plugins. Site administrators manage releases in Marketplace and configure site-wide Cloudflare invite email in Admin. Open and manage plugins, check permissions, restore a version and connect your personal Library."
+                    "summary": "Start in Shop and My plugins. Check browser support, including Safari and iPhone Home Screen apps. Site administrators manage releases in Marketplace and configure site-wide Cloudflare invite email in Admin. Open and manage plugins, check permissions, restore a version and connect your personal Library."
                 },
                 {
                     "name": "library.md",

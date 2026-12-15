@@ -532,9 +532,6 @@ async function verifyManagedFrames(page, name) {
     assert(ordinary.status === 200 && ordinary.frameOptions === 'DENY'
         && ordinary.csp?.includes("frame-ancestors 'none'"), `${name}: ordinary documents lost anti-framing protection`);
 
-    // Portable lifecycle support is qualified for Chromium. Other engines still
-    // verify the proxy headers, without expanding the advertised support matrix.
-    if (!name.endsWith('chromium')) return { headers, portableWorker: 'chromium-only' };
     const challenge = randomUUID();
     const roundtrip = await page.evaluate(async (nonce) => {
         const frame = document.createElement('iframe');
