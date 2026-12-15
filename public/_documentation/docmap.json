@@ -681,7 +681,7 @@
                     "title": "Workspace start screen",
                     "category": "Workspaces",
                     "order": 2,
-                    "summary": "Save and reuse widget designs, pin chat previews, move and resize individual widgets on desktop and phone grids, reorder rows, preview private drafts, publish to the workspace, format live Markdown, use personal Dashboard connector reads, manage live images, links, styles, API parameters, refresh intervals and background alerts, and recover from draft conflicts."
+                    "summary": "Save and reuse widget designs, pin chat previews, arrange a three-column phone grid independently from desktop, resize square shortcuts, upload custom shortcut images, reorder rows, preview private drafts, publish to the workspace, format live Markdown, use personal Dashboard connector reads, manage live images, links, styles, API parameters, refresh intervals and background alerts, and recover from draft conflicts."
                 },
                 {
                     "name": "provider-sqlite.md",

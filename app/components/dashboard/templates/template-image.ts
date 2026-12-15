@@ -31,6 +31,7 @@ const sizes = {
   cover: { edge: 1200, max: 800_000 },
   screenshot: { edge: 1600, max: maxScreenshotLength },
   icon: { edge: 128, max: maxTemplateIconLength },
+  shortcut: { edge: 192, max: 256_000 },
 };
 
 export async function readTemplateImage(file: File, kind: keyof typeof sizes) {
@@ -42,7 +43,7 @@ export async function readTemplateImage(file: File, kind: keyof typeof sizes) {
   const img = await createImageBitmap(file);
   try {
     const canvas = document.createElement("canvas");
-    const square = kind === "icon";
+    const square = kind === "icon" || kind === "shortcut";
     const w = square ? Math.min(img.width, img.height) : img.width;
     const h = square ? w : img.height;
     const scale = Math.min(1, sizes[kind].edge / Math.max(w, h));
@@ -61,9 +62,10 @@ export async function readTemplateImage(file: File, kind: keyof typeof sizes) {
         canvas.width,
         canvas.height,
       );
-    const data = canvas.toDataURL("image/webp", 0.78);
+    const mime = kind === "shortcut" ? "image/png" : "image/webp";
+    const data = canvas.toDataURL(mime, 0.78);
     if (
-      !data.startsWith("data:image/webp;") ||
+      !data.startsWith("data:" + mime + ";") ||
       data.length > sizes[kind].max
     )
       throw new Error("Choose a smaller image.");

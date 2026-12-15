@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, onBeforeUnmount, ref } from 'vue';
+import { computed, defineAsyncComponent, onBeforeUnmount, ref, watch } from 'vue';
 import { useElementSize, createReusableTemplate } from '@vueuse/core';
 import { useCachedViewActivity } from '~/composables/core/useCachedViewActivity';
 import { useIcon } from '~/composables/useIcon';
@@ -47,13 +47,14 @@ const emit = defineEmits<{
     arrange: [tiles: HomeTile[], compact: boolean, id: string];
     projection: [tiles: HomeTile[], compact: boolean];
     select: [block: WorkspaceHomeBlock, controls: boolean];
+    pick: [id: string];
     add: [x: number, y: number];
     dismiss: [];
     moving: [active: boolean];
     action: [id: EmptyChatActionId];
     editWidget: [request: { blockId: string; action: 'replace' | 'remove' }, event: MouseEvent];
 }>();
-const [DefineBlock, ReuseBlock] = createReusableTemplate<{ block: WorkspaceHomeBlock; compact: boolean }>();
+const [DefineBlock, ReuseBlock] = createReusableTemplate<{ block: WorkspaceHomeBlock; compact: boolean; square?: boolean }>();
 const root = ref<HTMLElement | null>(null);
 let hold: ReturnType<typeof setTimeout> | undefined;
 let origin: { x: number; y: number } | undefined;
@@ -78,9 +79,15 @@ function trackHold(event: PointerEvent) {
 }
 onBeforeUnmount(cancelHold);
 const { width: measuredWidth } = useElementSize(root, { width: 780, height: 0 });
-// Hiding the live view for Customize must not send widgets a spurious compact resize.
-const width = computed((previous: number | undefined): number => measuredWidth.value || previous || 780);
-const board = computed(() => props.editing || props.layout.grid || (width.value < 540 && props.layout.compactGrid));
+// Switching grids changes this same element's height. Wait for resize
+// delivery to finish and ignore hidden panes when Customize opens.
+const width = ref(780);
+watch(measuredWidth, (next, _, cleanup) => {
+    if (!next || next === width.value) return;
+    const frame = requestAnimationFrame(() => { width.value = next; });
+    cleanup(() => cancelAnimationFrame(frame));
+});
+const board = computed(() => props.editing || props.layout.grid || width.value < 540);
 const active = useCachedViewActivity();
 const catalog = useChatHomeWidgets();
 const widgetSourcesReady = useChatHomeWidgetSourcesReady();
@@ -138,6 +145,20 @@ function action(block: Extract<WorkspaceHomeBlock, { kind: 'action' }>) {
         icon: block.icon ?? inherited.icon,
     };
 }
+function shortcutLabel(block: Extract<WorkspaceHomeBlock, { kind: 'action' }>, square?: boolean) {
+    const label = action(block).label;
+    if (!square || block.label != null || label !== EMPTY_CHAT_ACTIONS.find(a => a.id === block.actionId)?.label) return label;
+    switch (block.actionId) {
+        case 'start-chat': return 'New chat';
+        case 'start-project': return 'New project';
+        case 'create-document': return 'New doc';
+        case 'open-image-library': return 'Images';
+        case 'open-theme-settings': return 'Themes';
+        case 'new-system-prompt': return 'New prompt';
+        case 'open-system-prompts': return 'Prompts';
+        default: return label;
+    }
+}
 const iconByAction = Object.fromEntries(EMPTY_CHAT_ACTION_IDS.map(id => [id, useIcon(
     () => (props.appearance?.actions.find(item => item.id === id)?.icon
         ?? EMPTY_CHAT_ACTIONS.find(item => item.id === id)!.icon) as IconToken,
@@ -163,7 +184,7 @@ function tileWidth(span: number, columns: number) {
 </script>
 
 <template>
-    <DefineBlock v-slot="{ block, compact }">
+    <DefineBlock v-slot="{ block, compact, square }">
         <slot v-if="editing && overrideBlock?.(block)" name="block" :block="block" />
         <div v-else class="workspace-chat-home-block-body" :inert="editing && block.id !== editingAction || (preview && block.kind === 'action') || undefined">
             <h1 v-if="block.kind === 'heading'" class="chat-empty-heading workspace-chat-home-heading" :data-home-custom="block.text !== undefined || undefined" :style="{ color: block.color }">
@@ -203,7 +224,10 @@ function tileWidth(span: number, columns: number) {
                 :aria-label="block.id === editingAction ? undefined : action(block).label"
                 @click="editing || emit('action', block.actionId)"
             >
-                <span class="chat-empty-action-icon" aria-hidden="true">
+                <span v-if="block.iconImage" class="chat-empty-action-icon shortcut-image" aria-hidden="true">
+                    <img :src="assetSrc(block.iconImage.assetId)" alt="" draggable="false" />
+                </span>
+                <span v-else class="chat-empty-action-icon" aria-hidden="true">
                     <UIcon :name="block.icon ?? iconByAction[block.actionId]?.value ?? action(block).icon" />
                 </span>
                 <span class="chat-empty-action-copy">
@@ -212,7 +236,7 @@ function tileWidth(span: number, columns: number) {
                         <span class="chat-empty-action-description"><slot name="action-text" :block="block" field="description" :text="action(block).description ?? ''" /></span>
                     </template>
                     <template v-else>
-                        <span class="chat-empty-action-label">{{ action(block).label }}</span>
+                        <span class="chat-empty-action-label">{{ shortcutLabel(block, square) }}</span>
                         <span v-if="action(block).description" class="chat-empty-action-description">{{ action(block).description }}</span>
                     </template>
                 </span>
@@ -268,14 +292,14 @@ function tileWidth(span: number, columns: number) {
         class="chat-empty-state workspace-chat-home" :class="{ 'workspace-chat-home--editing': editing, 'workspace-chat-home--widgets': hasWidgets, 'workspace-chat-home--columns': !!board || rows.some(row => row.flow === 'grid') }"
         :data-layout="appearance?.layout ?? 'cards'" aria-label="Workspace start screen"
     >
-        <HomeGrid v-if="board" :layout="layout" :compact="width < 540" :editing="editing" :selected="selected"
+        <HomeGrid v-if="board" :layout="layout" :pane-width="width" :compact="width < 540" :editing="editing" :selected="selected"
             :visible="isVisible" :typing="typing" :label="blockLabel"
             @arrange="(tiles, compact, id) => emit('arrange', tiles, compact, id)"
             @projection="(tiles, compact) => emit('projection', tiles, compact)"
-            @select="(block, controls) => emit('select', block, controls)"
+            @select="(block, controls) => emit('select', block, controls)" @pick="emit('pick', $event)"
             @moving="emit('moving', $event)" @add="(x,y) => emit('add', x, y)" @dismiss="emit('dismiss')">
             <template #default="{ block, width: span }">
-                <ReuseBlock :block="block" :compact="(width + 12) * span / 12 - 12 < 360" />
+                <ReuseBlock :block="block" :square="width < 540 && span === 4" :compact="(width + 12) * span / 12 - 12 < 360" />
             </template>
         </HomeGrid>
         <template v-else>
@@ -390,6 +414,14 @@ function tileWidth(span: number, columns: number) {
     border-radius: 50%;
     background: var(--md-surface-variant);
 }
+.workspace-chat-home-action .chat-empty-action-icon.shortcut-image {
+    position: relative;
+    aspect-ratio: 1;
+    border-radius: 23%;
+    overflow: hidden;
+    background: transparent !important;
+}
+.shortcut-image img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 .chat-empty-action-icon .iconify {
     width: 24px;
     height: 24px;
