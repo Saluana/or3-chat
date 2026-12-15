@@ -18,7 +18,9 @@ import AppModal from '~/components/ui/AppModal.vue';
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import PortablePaneFrame from './PortablePaneFrame.vue';
 import PortableUiTree from './PortableUiTree.vue';
-import { openPortablePane } from '~/composables/plugins/portable-pane';
+import { closeSidebarIfMobile } from '~/utils/sidebarLayoutApi';
+import { isPaneShortcut } from '~/composables/plugins/portable-navigation';
+import { openPortablePane, portablePaneId } from '~/composables/plugins/portable-pane';
 import { $fetch, navigateTo, useRoute, useToast } from '#imports';
 import {
     bindPortableFileRequests,
@@ -281,6 +283,25 @@ function canonicalize(nodesToRender: readonly PortableUiNode[]): readonly Portab
     });
 }
 const renderNodes = computed(() => canonicalize(nodes.value));
+const showSidebarPrompt = computed(() => {
+    const navigation = activation.value?.view?.navigation;
+    return props.surface === 'pane' && activation.value?.status === 'active'
+        && !!navigation?.length && !isPaneShortcut(navigation)
+        && renderNodes.value.length === 2 && renderNodes.value[0]?.type === 'heading'
+        && renderNodes.value[1]?.type === 'text';
+});
+
+async function showPluginSidebar() {
+    const id = portablePaneId(props.pluginId);
+    try {
+        const { openSidebarPlugin } = await import('~/composables/sidebar/useActiveSidebarPage');
+        if (await openSidebarPlugin(id)) return;
+    } catch {
+        // Keep the existing pane usable if the sidebar is unavailable.
+    }
+    toast.add({ title: 'Couldn’t open the sidebar', description: 'Try opening this plugin from Plugins.', color: 'error' });
+}
+
 
 async function executePrepared(prepared: PreparedHostAction): Promise<void> {
     const result = await hostActions.execute(prepared);
@@ -824,7 +845,7 @@ async function forwardUiEvent(payload: PortableUiEvent, liveField?: true): Promi
             }
         } else applyFieldReplacement(response);
         if (props.surface === 'sidebar' && payload.action.startsWith('navigation.open:')) {
-            await openPortablePane(props.pluginId);
+            if (await openPortablePane(props.pluginId)) closeSidebarIfMobile();
         }
     } catch (error) {
         toast.add({
@@ -979,7 +1000,9 @@ async function forwardUiEvent(payload: PortableUiEvent, liveField?: true): Promi
 
             <div
                 v-if="renderNodes.length > 0"
-                :class="surface === 'pane' ? 'flex min-h-0 flex-1 flex-col overflow-hidden' : 'flex flex-col gap-2'"
+                :class="showSidebarPrompt
+                    ? 'flex min-h-0 flex-1 flex-col items-center gap-2 overflow-y-auto px-6 py-8 text-center'
+                    : surface === 'pane' ? 'flex min-h-0 flex-1 flex-col overflow-hidden' : 'flex flex-col gap-2'"
                 :aria-busy="busy || activation.status !== 'active' || !activation.view"
                 data-testid="portable-plugin-view"
             >
@@ -1012,6 +1035,9 @@ async function forwardUiEvent(payload: PortableUiEvent, liveField?: true): Promi
                     </UButton>
                 </template>
             </AppModal>
+            <div v-if="showSidebarPrompt" class="mt-auto mb-2 grid size-14 shrink-0 place-items-center rounded-2xl bg-elevated">
+                <UIcon name="i-lucide-panel-left" class="size-7 text-muted" aria-hidden="true" />
+            </div>
             <PortablePaneFrame v-if="surface === 'pane' && activation.status === 'active' && renderNodes.length === 1 && renderNodes[0]?.type === 'pane'"
                 :key="[pluginId,activation.workspaceId,activation.generation,activation.descriptorKey,renderNodes[0].id].join(':')"
                 :plugin-id="pluginId" :target="activation" :node="renderNodes[0]" :title="getPortableClientSource(pluginId)?.descriptor.name ?? pluginId" />
@@ -1031,6 +1057,9 @@ async function forwardUiEvent(payload: PortableUiEvent, liveField?: true): Promi
                 :live-updating="liveUpdating && activation.status === 'active' && !!activation.view"
                 @ui-event="forwardUiEvent"
             />
+            <UButton v-if="showSidebarPrompt" class="mt-3 mb-auto min-h-11 shrink-0" color="neutral" @click="showPluginSidebar">
+                Open sidebar
+            </UButton>
             </div>
             <div v-else class="text-sm text-(--ui-text-muted)">
                 <p>The plugin has not rendered anything yet.</p>

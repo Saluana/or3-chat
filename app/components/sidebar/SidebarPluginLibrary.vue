@@ -62,8 +62,8 @@
                         <AppIcon :image="page.image" :icon="page.icon || 'i-lucide-puzzle'" :class="page.image ? 'size-6' : 'size-5'" />
                     </span>
                     <span class="plugin-library-name">{{ page.label }}</span>
-                    <span v-if="sectionCount(page) > 1" class="plugin-library-sections">
-                        <span class="sr-only">, opens {{ sectionCount(page) }} sections in the sidebar</span>
+                    <span v-if="hasSidebarNavigation(page)" class="plugin-library-sections">
+                        <span class="sr-only">, opens in the sidebar</span>
                         <UIcon name="i-lucide-chevron-right" class="size-4" aria-hidden="true" />
                     </span>
                 </button>
@@ -90,6 +90,8 @@ import { computed, onMounted, ref, shallowRef } from 'vue';
 import { useToast } from '#imports';
 import AppIcon from '~/components/ui/AppIcon.vue';
 import PluginLibraryBrowser from '~/components/plugins/PluginLibraryBrowser.vue';
+import { isPaneShortcut } from '~/composables/plugins/portable-navigation';
+import type { PortableUiNode } from '~~/shared/plugins/isolation/ui-primitives';
 import SidebarSearchField from '~/components/sidebar/SidebarSearchField.vue';
 import type { RegisteredSidebarPage } from '~/composables/sidebar/useSidebarPages';
 import { openSidebarPlugin, sidebarPluginPages, useActiveSidebarPage } from '~/composables/sidebar/useActiveSidebarPage';
@@ -152,14 +154,15 @@ function onRowPointerDown(event: PointerEvent, page: RegisteredSidebarPage): voi
     if (art) startLibraryRailDrag(event, railPageKey(page.id), art);
 }
 
-/** Navigation entry counts of running portable plugins, for the multi-section hint. */
-const activations = shallowRef<ReadonlyMap<string, { view?: { navigation?: readonly unknown[] } | null }> | null>(null);
+/** Match the launch behavior for plugins that have rendered their navigation. */
+const activations = shallowRef<ReadonlyMap<string, { view?: { navigation?: readonly PortableUiNode[] } | null }> | null>(null);
 onMounted(async () => {
     const { usePortableActivations } = await import('~/composables/plugins/portable-client-runtime');
     activations.value = usePortableActivations();
 });
-function sectionCount(page: RegisteredSidebarPage): number {
-    return page.pluginId ? activations.value?.get(page.pluginId)?.view?.navigation?.length ?? 0 : 0;
+function hasSidebarNavigation(page: RegisteredSidebarPage): boolean {
+    const navigation = page.pluginId ? activations.value?.get(page.pluginId)?.view?.navigation : undefined;
+    return !!navigation?.length && !isPaneShortcut(navigation);
 }
 </script>
 

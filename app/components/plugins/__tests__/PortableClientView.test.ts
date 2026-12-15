@@ -8,6 +8,15 @@ import type { PortableActivation } from '~/composables/plugins/portable-client-r
  * recording them and rendering nothing made the advertised contribution API
  * produce invisible UI. Withdrawal has to hide them again.
  */
+const openSidebar = vi.fn();
+const openPane = vi.fn();
+const closeMobile = vi.fn();
+vi.mock('~/composables/sidebar/useActiveSidebarPage', () => ({ openSidebarPlugin: openSidebar }));
+vi.mock('~/utils/sidebarLayoutApi', () => ({ closeSidebarIfMobile: () => closeMobile() }));
+vi.mock('~/composables/plugins/portable-pane', () => ({
+    portablePaneId: (id: string) => 'pane-' + id,
+    openPortablePane: (id: string) => openPane(id),
+}));
 const invokeMock = vi.fn();
 const prepareMock = vi.fn();
 const executeMock = vi.fn();
@@ -684,6 +693,39 @@ describe('portable surface recovery', () => {
             wrapper.unmount();
             vi.useRealTimers();
         }
+    });
+
+    it('offers the plugin sidebar from a text-only empty pane', async () => {
+        openSidebar.mockResolvedValue(true);
+        activations.set('sample.plugin', activation({
+            view: {
+                title: null, nodes: [{ type: 'heading', text: 'Tasks' }, { type: 'text', text: 'Create a list' }],
+                navigation: [{ type: 'stack', direction: 'row', children: [{ type: 'heading', text: 'My Lists' }] }],
+            },
+        }));
+        const wrapper = mount(PortableClientView, { props: { pluginId: 'sample.plugin', surface: 'pane' }, global });
+        const button = wrapper.findAll('*').find(el => el.text() === 'Open sidebar');
+        await button!.trigger('click');
+        await flushPromises();
+        expect(openSidebar).toHaveBeenCalledWith('pane-sample.plugin');
+        wrapper.unmount();
+    });
+
+    it.each([true, false])('closes the mobile drawer only after successful list activation (%s)', async (opened) => {
+        openPane.mockResolvedValue(opened);
+        closeMobile.mockClear();
+        invokeMock.mockResolvedValue({ ok: true });
+        activations.set('sample.plugin', activation({
+            view: { title: null, nodes: [], navigation: [
+                { type: 'item', id: 'list', label: 'Inbox', action: 'navigation.open:inbox' },
+            ] },
+        }));
+        const wrapper = mount(PortableClientView, { props: { pluginId: 'sample.plugin', surface: 'sidebar' }, global });
+        await wrapper.get('.portable-item button').trigger('click');
+        await flushPromises();
+        expect(openPane).toHaveBeenCalledWith('sample.plugin');
+        expect(closeMobile).toHaveBeenCalledTimes(opened ? 1 : 0);
+        wrapper.unmount();
     });
 
     it('shows the main view in the sidebar when the plugin has no navigation tree', () => {

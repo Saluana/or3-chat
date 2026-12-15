@@ -23,6 +23,7 @@
  * - No package bytes are fetched before the descriptor is verified.
  */
 
+import { isPaneShortcut } from '~/composables/plugins/portable-navigation';
 import { PORTABLE_FILE_GRANTS } from '@or3/plugin-sdk';
 import { defineAsyncComponent, h, watch } from 'vue';
 import { useRuntimeConfig } from '#imports';
@@ -147,25 +148,21 @@ export default defineNuxtPlugin(async () => {
         import('~/composables/plugins/portable-pane'),
     ]);
 
-    /**
-     * Navigation entry count of the plugin's rendered view; a blocked plugin
-     * counts as 0 so its sidebar can explain the problem. Undefined means the
-     * plugin did not render within a short wait (starting can queue behind
-     * other plugins); the pane then opens and shows its own loading state.
-     */
-    const renderedNavigation = async (pluginId: string): Promise<number | undefined> => {
+    // If startup times out, the pane can show its own loading state.
+    const shouldShowSidebar = async (pluginId: string): Promise<boolean | undefined> => {
         void ensurePortableClientActivation(pluginId).catch(() => {});
         const live = usePortableActivations();
-        const count = () => {
+        const decide = () => {
             const activation = live.get(pluginId);
-            if (activation?.view) return activation.view.navigation?.length ?? 0;
-            return activation?.status === 'blocked' ? 0 : undefined;
+            if (activation?.status === 'blocked') return true;
+            if (activation?.view) return !isPaneShortcut(activation.view.navigation);
+            return undefined;
         };
-        const known = count();
+        const known = decide();
         if (known !== undefined) return known;
         return await new Promise((resolve) => {
             const timer = setTimeout(() => { stop(); resolve(undefined); }, 3000);
-            const stop = watch(count, (value) => {
+            const stop = watch(decide, (value) => {
                 if (value === undefined) return;
                 clearTimeout(timer);
                 stop();
@@ -298,13 +295,10 @@ export default defineNuxtPlugin(async () => {
                 ...(image ? { image } : {}),
                 component: { render: () => h("div", {class:"px-3 py-5"}, [h(PORTABLE_CLIENT_VIEW, {pluginId,surface:"sidebar"})]) },
                 usesDefaultHeader: false,
-                // A sidebar with a single navigation entry only repeats the
-                // pane, so the rail opens or focuses the pane directly. No
-                // navigation (the whole UI) or several entries keep the sidebar.
                 canActivate: async ({ isCurrent }) => {
-                    const navigation = await renderedNavigation(pluginId);
+                    const showSidebar = await shouldShowSidebar(pluginId);
                     if (!isCurrent()) return false;
-                    if (navigation !== undefined && navigation !== 1) return true;
+                    if (showSidebar) return true;
                     try {
                         return await openPortablePane(pluginId) ? 'handled' : false;
                     } catch (error) {
