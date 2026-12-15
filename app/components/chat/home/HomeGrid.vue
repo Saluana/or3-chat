@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, shallowRef, watch, type Directive } from 'vue';
-import { useElementSize, useEventListener } from '@vueuse/core';
+import { useEventListener } from '@vueuse/core';
 import {
     homeGridColumns as columns, homeGridMaxHeight, homeGridMinWidth, phoneTileWidth, type HomeTile,
     type WorkspaceHomeBlock, type WorkspaceHomeLayout,
@@ -13,6 +13,7 @@ import {
 const props = defineProps<{
     layout: WorkspaceHomeLayout;
     compact: boolean;
+    paneWidth: number;
     editing?: boolean;
     selected?: string;
     visible: (block: WorkspaceHomeBlock) => boolean;
@@ -30,10 +31,7 @@ const emit = defineEmits<{
 }>();
 const root = ref<HTMLElement>();
 const blocks = computed(() => new Map(blocksOf(props.layout).filter(props.visible).map(b => [b.id, b])));
-const { width } = useElementSize(root, { width: 360, height: 0 });
-const step = computed((last: number | undefined): number => props.compact
-    ? width.value ? phoneStep(width.value) : last || phoneStep(360)
-    : gridStep);
+const step = computed(() => props.compact ? phoneStep(props.paneWidth) : gridStep);
 const pixels = ref(new Map<string, number>());
 
 const tiles = computed(() => {
@@ -59,19 +57,31 @@ watch([tiles, () => props.compact, () => props.editing], ([items, compact, editi
     if (editing) emit('projection', items, compact);
 }, { immediate: true });
 
+// A tile can resize the pane and its siblings. Batch all height writes
+// outside ResizeObserver delivery, including measurements from nested tiles.
+const pending = new Map<string, number>();
+let measurementFrame = 0;
 const observer = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(entries => {
     for (const entry of entries) {
         const id = (entry.target as HTMLElement).dataset.measure!;
         const height = entry.borderBoxSize?.[0]?.blockSize ?? entry.contentRect.height;
         if (height <= 0) continue;
-        pixels.value.set(id, height);
+        pending.set(id, height);
     }
+    if (!measurementFrame && pending.size) measurementFrame = requestAnimationFrame(() => {
+        measurementFrame = 0;
+        for (const [id, height] of pending) pixels.value.set(id, height);
+        pending.clear();
+    });
 });
 const vMeasure: Directive<HTMLElement> = {
     mounted(el) { observer?.observe(el); },
-    unmounted(el) { observer?.unobserve(el); pixels.value.delete(el.dataset.measure!); },
+    unmounted(el) { observer?.unobserve(el); pending.delete(el.dataset.measure!); pixels.value.delete(el.dataset.measure!); },
 };
-onBeforeUnmount(() => observer?.disconnect());
+onBeforeUnmount(() => {
+    observer?.disconnect();
+    cancelAnimationFrame(measurementFrame);
+});
 
 type Mode = 'move' | 'left' | 'right' | 'top' | 'bottom' | 'row';
 const directions = ['left', 'right', 'top', 'bottom'] as const;

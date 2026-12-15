@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, onBeforeUnmount, ref } from 'vue';
+import { computed, defineAsyncComponent, onBeforeUnmount, ref, watch } from 'vue';
 import { useElementSize, createReusableTemplate } from '@vueuse/core';
 import { useCachedViewActivity } from '~/composables/core/useCachedViewActivity';
 import { useIcon } from '~/composables/useIcon';
@@ -79,8 +79,14 @@ function trackHold(event: PointerEvent) {
 }
 onBeforeUnmount(cancelHold);
 const { width: measuredWidth } = useElementSize(root, { width: 780, height: 0 });
-// Hiding the live view for Customize must not send widgets a spurious compact resize.
-const width = computed((previous: number | undefined): number => measuredWidth.value || previous || 780);
+// Switching grids changes this same element's height. Wait for resize
+// delivery to finish and ignore hidden panes when Customize opens.
+const width = ref(780);
+watch(measuredWidth, (next, _, cleanup) => {
+    if (!next || next === width.value) return;
+    const frame = requestAnimationFrame(() => { width.value = next; });
+    cleanup(() => cancelAnimationFrame(frame));
+});
 const board = computed(() => props.editing || props.layout.grid || width.value < 540);
 const active = useCachedViewActivity();
 const catalog = useChatHomeWidgets();
@@ -286,7 +292,7 @@ function tileWidth(span: number, columns: number) {
         class="chat-empty-state workspace-chat-home" :class="{ 'workspace-chat-home--editing': editing, 'workspace-chat-home--widgets': hasWidgets, 'workspace-chat-home--columns': !!board || rows.some(row => row.flow === 'grid') }"
         :data-layout="appearance?.layout ?? 'cards'" aria-label="Workspace start screen"
     >
-        <HomeGrid v-if="board" :layout="layout" :compact="width < 540" :editing="editing" :selected="selected"
+        <HomeGrid v-if="board" :layout="layout" :pane-width="width" :compact="width < 540" :editing="editing" :selected="selected"
             :visible="isVisible" :typing="typing" :label="blockLabel"
             @arrange="(tiles, compact, id) => emit('arrange', tiles, compact, id)"
             @projection="(tiles, compact) => emit('projection', tiles, compact)"

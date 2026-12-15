@@ -169,7 +169,7 @@ it('adds a saved design to a new draft with fresh personal state and staged mark
 it('ignores the iOS click after a hold or swap but handles a fresh tap', async () => {
     const grid = mount(HomeGrid, {
         props: {
-            editing: true, compact: true, visible: () => true,
+            editing: true, compact: true, paneWidth: 360, visible: () => true,
             layout: { version: 1, rows: [{ id: 'row', columns: 2, cells: ['a', 'b'].map(id => ({
                 id, span: 1 as const, blocks: [{ id: id + '-text', kind: 'text' as const, text: id }],
             })) }] },
