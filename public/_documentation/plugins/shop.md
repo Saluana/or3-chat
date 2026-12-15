@@ -2,7 +2,7 @@
 
 Members never need to buy [OR3 Pro](/documentation/plugins/pro). If site coverage ends or the server disconnects from Marketplace, eligible members can still add locally installed listings. Existing workspace choices and data stay in place. The site’s own access rules and separate provider charges still apply.
 
-The Shop is where people find plugins, connectors and prompts for their workspace. On a supported signed-in site, open **Plugins → Shop** in the main sidebar or select **Shop** in the dashboard. Both open the same workspace pane. Use it to browse the shelves your admin set up, search by name, description or tag, or filter by category below the search field. When the Shop has more than one type of item, you can also show only **Plugins**, **Connectors** or **Prompts**. Select a type again to clear it. Changing types resets the category menu to **All categories**. Swipe or scroll across a shelf to browse its cards. Open a listing to see its terms, requested permissions, and any separate costs disclosed by the developer.
+The Shop is where people find plugins, connectors and prompts for their workspace. On a supported signed-in site, open **Plugins → Shop** in the main sidebar to open the storefront. Use it to browse the shelves your admin set up, search by name, description or tag, or filter by category below the search field. When the Shop has more than one type of item, you can also show only **Plugins**, **Connectors** or **Prompts**. Select a type again to clear it. Changing types resets the category menu to **All categories**. Swipe or scroll across a shelf to browse its cards. Open a listing to see its terms, requested permissions, and any separate costs disclosed by the developer.
 
 Browse cards show the developer’s summary, a one-line price or requirements label, and the workspace status. Open the listing for the developer’s full cost note and Shop terms. For plugins, **Installed** means you can open the plugin in this workspace, and **Added** means it is in My plugins and can be turned on here. Select anywhere on a card to review the listing. **Owner required** means only a workspace owner can turn it on. For public releases, screenshots and the full description load separately while you review local terms and permissions. For private Pro releases, Shop shows the installed package’s summary. You can add and open these tools without contacting Marketplace, subject to your site’s access and safety rules. A plugin’s detail page includes the version and one of two offers:
 
@@ -26,7 +26,11 @@ Prompts and connectors do not appear in **My plugins**. Find them under **System
 
 ## My plugins
 
-Find **My plugins** in the **Plugins** sidebar, including when the storefront is closed. Your entries and eligible retained grants follow you across workspaces. **Hide from list** removes an entry from view and preserves any rights you hold.
+In the **Plugins** sidebar, choose **Shop** to browse or **My plugins** to open something you already have. Both open a separate pane.
+
+If you manage workspace plugins, open the **…** menu beside the plugin and choose **Disable** to stop a plugin for everyone in the current workspace. Your data stays saved. Choose **Enable** to use it again.
+
+**My plugins** stays available when the storefront is closed. Your entries and eligible retained grants follow you across workspaces. **… → Hide from list** removes an entry from view and preserves any rights you hold.
 
 When a plan is about to end, an open plugin can show the end date. If your plan expires while connected, the pane pauses, preserves typed text, and allows one last supported export. Renewing can resume the same open pane. If the site cannot verify access when the plan ends, the pane pauses the same way and checks again by itself. You can also use **Try again**. A voice recording in progress is stopped and saved to Files. If you were already using an offline-capable plugin when you disconnected, access is checked again on reconnection.
 

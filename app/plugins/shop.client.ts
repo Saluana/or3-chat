@@ -1,7 +1,6 @@
 import { defineAsyncComponent, defineComponent, h, watch } from 'vue';
 import { useSessionContext } from '~/composables/auth/useSessionContext';
 import { usePaneApps } from '~/composables/core/usePaneApps';
-import { registerDashboardPlugin } from '~/composables/dashboard/useDashboardPlugins';
 import {
     MY_PLUGINS_PANE_ID, SHOP_PANE_ID, useShopListingIntent, useShopSessionVersion, useShopTabViews, useShopViewIntent,
 } from '~/composables/shop/useShopNavigation';
@@ -49,18 +48,10 @@ export default defineNuxtPlugin(() => {
         const handle = panes.registerPaneApp({
             id: SHOP_PANE_ID, label: 'Shop', icon: 'i-lucide-shopping-bag', component: ShopPane,
         });
-        const dashboard = registerDashboardPlugin({
-            id: 'shop',
-            label: 'Shop',
-            icon: 'i-lucide-shopping-bag',
-            order: 145,
-            access: { authRequired: true },
-            pages: [{ id: 'home', title: 'Shop', component: () => import('~/components/shop/ShopDashboardLauncher.vue') }],
-        });
+        // The Plugins sidebar owns both shortcuts. PageShell handles shared URLs.
         onCleanup(() => {
             sessionVersion.value++;
             listingIntent.value = null;
-            dashboard.dispose();
             handle.dispose();
         });
     }, { immediate: true });

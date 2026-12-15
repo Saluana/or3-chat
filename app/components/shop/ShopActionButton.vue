@@ -21,6 +21,7 @@ const props = withDefaults(defineProps<{
     plugin: ShopPlugin;
     size?: 'sm' | 'md' | 'lg';
     block?: boolean;
+    compact?: boolean;
     checking?: boolean;
 }>(), { size: 'md', checking: undefined });
 const emit = defineEmits<{
@@ -73,7 +74,7 @@ const label = computed(() => {
         'get-free': 'Get',
         'add-to-library': 'Add to My plugins',
         open: 'Open',
-        'turn-on': interrupted.value ? 'Continue setup' : 'Turn on here',
+        'turn-on': interrupted.value ? 'Continue setup' : 'Enable',
         'finish-setup': 'Finish setup',
         'cannot-check': 'Try again',
     };
@@ -81,7 +82,7 @@ const label = computed(() => {
 });
 function actionExplanation(plugin: ShopPlugin): string {
     switch (plugin.action) {
-        case 'ask-owner': return 'Saved to My plugins. Only a workspace owner can turn it on here.';
+        case 'ask-owner': return 'Saved to My plugins. Only a workspace owner can enable it.';
         case 'needs-approval': return 'An administrator needs to approve this plugin before it can run here.';
         case 'cannot-check': return 'We can’t check access right now.';
         case 'unavailable': {
@@ -101,7 +102,7 @@ const explanation = computed(() => {
     if (blockedByBrowser.value) return 'This browser can’t run this plugin. Open this site in Chrome, Edge or another Chromium browser to add it.';
     if (adding.value) return props.plugin.canManage
         ? 'Saves to My plugins, then starts setup in this workspace.'
-        : 'Saves to My plugins. Only a workspace owner can turn it on here.';
+        : 'Saves to My plugins. Only a workspace owner can enable it.';
     return actionExplanation(props.plugin);
 });
 
@@ -111,7 +112,7 @@ const RESULT_MESSAGES: Record<ShopSetupResult['setup'], string> = {
     'needs-approval': 'Saved to My plugins. An administrator needs to approve it before it can be turned on.',
     retry: 'Saved to My plugins, but it isn’t on yet. Continue setup to try again.',
     locked: 'Saved to My plugins. It needs the paid plan to turn on.',
-    'ask-owner': 'Saved to My plugins. Only a workspace owner can turn it on here.',
+    'ask-owner': 'Saved to My plugins. Only a workspace owner can enable it.',
 };
 
 async function change(step: 'get' | 'enable'): Promise<ShopSetupResult['setup'] | null> {
@@ -159,7 +160,7 @@ async function change(step: 'get' | 'enable'): Promise<ShopSetupResult['setup'] 
         interrupted.value = result.setup === 'retry';
         message.value = result.setup === 'enabled' && result.plugin.action !== 'open'
             ? actionExplanation(result.plugin) || 'Saved to My plugins. Check the current access requirements before opening it.'
-            : RESULT_MESSAGES[result.setup];
+            : props.compact && result.setup === 'enabled' ? '' : RESULT_MESSAGES[result.setup];
         return result.setup;
     } catch (error) {
         if (!current()) return null;
@@ -271,7 +272,7 @@ onBeforeUnmount(() => {
         <UButton v-else-if="label" :size="size" :block="block" :loading="busy || (plugin.action === 'cannot-check' && (checking || refreshing))" :color="plugin.action === 'cannot-check' ? 'neutral' : 'primary'" :aria-label="`${label}: ${plugin.name}`" @click="run">
             {{ label }}
         </UButton>
-        <p role="status" class="text-sm text-(--ui-text-muted) empty:hidden" data-testid="shop-action-message">{{ explanation }}</p>
+        <p role="status" class="text-sm text-(--ui-text-muted) empty:hidden wrap-anywhere" data-testid="shop-action-message">{{ explanation }}</p>
 
         <AppModal :open="setupOpen" :title="`Set up ${plugin.name}`" size="md" @update:open="!$event && closeSetup()">
             <Suspense v-if="setupOpen">
@@ -280,11 +281,11 @@ onBeforeUnmount(() => {
                     <p class="text-sm text-(--ui-text-muted)" role="status">Loading setup…</p>
                 </template>
             </Suspense>
-            <p class="text-sm text-(--ui-text-muted)">Save any settings you change above, then choose Turn on here.</p>
+            <p class="text-sm text-(--ui-text-muted)">Save your settings before enabling the plugin.</p>
             <p v-if="message" role="alert" class="text-sm">{{ message }}</p>
             <template #footer>
                 <UButton color="neutral" variant="ghost" @click="closeSetup">Finish later</UButton>
-                <UButton :loading="busy" @click="finishSetup">Turn on here</UButton>
+                <UButton :loading="busy" @click="finishSetup">Enable</UButton>
             </template>
         </AppModal>
     </div>

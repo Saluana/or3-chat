@@ -926,7 +926,7 @@
                     "category": "Using plugins",
                     "categoryOrder": 1,
                     "order": 0,
-                    "summary": "Use Discover, Installed, Updates and Library in Dashboard → Marketplace. Open and manage plugins, check permissions, restore a version and set up site-wide Cloudflare invite email."
+                    "summary": "Start in Shop and My plugins. Site administrators manage releases in Marketplace. Open and manage plugins, check permissions, restore a version and set up site-wide Cloudflare invite email."
                 },
                 {
                     "name": "library.md",
@@ -935,7 +935,7 @@
                     "category": "Using plugins",
                     "categoryOrder": 1,
                     "order": 1,
-                    "summary": "Find Library in Marketplace, connect a personal account, review purchases and update coverage, and request an installation."
+                    "summary": "Connect a Marketplace account for independently acquired releases. Shop plugins appear in My plugins."
                 },
                 {
                     "name": "shop.md",

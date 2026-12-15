@@ -624,7 +624,7 @@ onBeforeUnmount(() => {
 
 <template>
     <section ref="root" class="shop-pane scrollbars" aria-label="Shop" data-testid="shop-pane" @click.capture="rememberTrigger" @scroll.passive="rememberScroll">
-        <div class="shop-content">
+        <div class="shop-content" :class="{ 'shop-library-content': view === 'library' && !selected }">
             <div class="or3-view-stack flex-1">
                 <Transition name="or3-reveal" @before-leave="holdLeavingView">
                     <div :key="selected ? `listing:${selected.pluginId}` : view" ref="current-view" class="flex flex-col gap-5">
@@ -797,4 +797,5 @@ onBeforeUnmount(() => {
         padding: 1.5rem 2rem 4rem;
     }
 }
+.shop-content.shop-library-content { max-width: 58rem; }
 </style>

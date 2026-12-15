@@ -12,7 +12,7 @@ not merge accounts.
 
 ## Connect your account
 
-1. Sign in to Chat and open **Dashboard → Marketplace → Library**. If your site shows Shop instead of Marketplace, use **Marketplace library** in the dashboard.
+1. Sign in to Chat and open **Dashboard → Marketplace → Library**. On Shop sites this section is under **Marketplace (admin)** for site administrators. For plugins added from Shop, use **My plugins**. No Marketplace account is needed.
 2. Choose **Connect marketplace account**. Note the comparison code and open
    the verification link.
 3. Sign in on the marketplace and compare the code before approving the link.

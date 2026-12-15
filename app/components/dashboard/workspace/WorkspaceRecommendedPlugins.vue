@@ -50,7 +50,7 @@ async function dismiss(item: RecommendedPlugin) {
 /** Terms and permissions matter until the person has added the plugin. */
 const adding = (plugin: ShopPlugin) => plugin.action === 'get-free' || plugin.action === 'add-to-library';
 function status({ plugin, optional }: RecommendedPlugin) {
-    const terms = plugin.action === 'open' ? 'On in this workspace'
+    const terms = plugin.action === 'open' ? 'Active'
         : plugin.owned ? 'In My plugins'
         : plugin.terms?.kind === 'free' ? 'Free'
         : plugin.terms?.kind === 'plan' ? 'Included in the paid plan' : '';

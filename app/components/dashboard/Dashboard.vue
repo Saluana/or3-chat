@@ -133,6 +133,11 @@
                         </div>
                     </div>
 
+                    <div v-else-if="redirectStore" :key="redirectStore" class="flex-1" role="status">
+                        <ShopDashboardLauncher v-if="catalog === 'customer'" :library="redirectStore === 'library'" />
+                        <span v-else class="sr-only">Checking access…</span>
+                    </div>
+
                     <!-- Landing list when no page has been chosen -->
                     <div
                         v-else-if="!state.activePageId && landingPages.length"
@@ -200,6 +205,8 @@ import { presentError } from '~~/shared/errors';
 import { computed, nextTick, provide, ref, shallowRef, watch } from 'vue';
 import { useMediaQuery } from '@vueuse/core';
 import PluginIcons from './PluginIcons.vue';
+import { catalogView, customerDestination, showCatalogItem } from '~/utils/shopDashboard';
+import ShopDashboardLauncher from '../shop/ShopDashboardLauncher.vue';
 import MarketplaceNav from '../marketplace/MarketplaceNav.vue';
 import DashboardListRow from './DashboardListRow.vue';
 import AppModal from '~/components/ui/AppModal.vue';
@@ -230,7 +237,12 @@ const open = computed({
     set: (value: boolean) => emit('update:showModal', value),
 });
 
-provide('or3:dashboard:close', () => { open.value = false; });
+provide('or3:dashboard:close', () => {
+    // Pane launchers run on mount. Never restore one when reopening the modal.
+    const launched = redirectStore.value;
+    open.value = false;
+    if (launched) reset();
+});
 
 const pageScrolled = ref(false);
 const subpage = shallowRef<DashboardSubpage | null>(null);
@@ -277,16 +289,25 @@ watch(
         marketplaceAccount.invalidate();
         if (isOpen && shopEnabled && userId) void marketplaceAccount.load();
     },
-    { immediate: true },
+    { immediate: true, flush: 'sync' },
 );
 
-const dashboardItems = computed(() => {
+const catalog = computed(() => {
     const session = sessionContext?.data.value;
-    const showMarketplace = !session?.shopEnabled || session.canManageWorkspacePlugins || marketplaceAccount.canInstall.value;
+    if (ssrAuthEnabled && !session) return 'checking';
+    return catalogView(session?.shopEnabled === true, marketplaceAccount.checked.value, marketplaceAccount.canInstall.value);
+});
+const redirectStore = computed(() => {
+    if (catalog.value === 'standalone' || catalog.value === 'admin') return null;
+    return customerDestination(state.activePluginId, state.activePageId);
+});
+const dashboardItems = computed(() => {
     const items = projectProfileItems('dashboard', rawDashboardItems.value.filter(
-        (item) => item.id !== 'marketplace' || showMarketplace,
-    ));
-    // Shop-only profiles still need their personal Library shortcut.
+        (item) => showCatalogItem(item.id, catalog.value),
+    ).map(item => item.id === 'marketplace' && catalog.value === 'admin'
+        ? { ...item, label: 'Marketplace (admin)', description: 'Manage site plugins and releases' }
+        : item));
+    // Standalone installations combine Library and Marketplace where available.
     return items.some(item => item.id === 'marketplace')
         ? items.filter(item => item.id !== 'library') : items;
 });
@@ -333,6 +354,7 @@ const isTemplatePublisher = computed(() =>
 );
 
 const marketplacePage = computed(() => {
+    if (redirectStore.value) return null;
     // Old Library links share the hub when Marketplace is available.
     if (state.activePluginId === 'library' && dashboardItems.value.some(item => item.id === 'marketplace')) {
         return 'library';
@@ -342,6 +364,7 @@ const marketplacePage = computed(() => {
 });
 const pageTitle = computed(() => {
     if (state.view === 'dashboard') return 'Dashboard';
+    if (redirectStore.value) return redirectStore.value === 'library' ? 'My plugins' : 'Shop';
     if (subpage.value) return subpage.value.title;
     if (marketplacePage.value) return 'Marketplace';
     return activePageTitle.value || headerPluginLabel.value;
@@ -349,7 +372,7 @@ const pageTitle = computed(() => {
 
 // The sidebar already leads home, so a link back to the Dashboard is mobile-only.
 const backTarget = computed(() => {
-    if (state.view === 'dashboard') return null;
+    if (state.view === 'dashboard' || redirectStore.value) return null;
     if (subpage.value) {
         return { label: activePageTitle.value, action: subpage.value.back, home: false };
     }

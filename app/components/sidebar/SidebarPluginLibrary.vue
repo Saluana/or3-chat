@@ -41,6 +41,7 @@
             >
                 My plugins
             </UButton>
+            <hr v-if="session?.session?.authenticated" class="mx-3 my-2 shrink-0 border-0 border-t border-(--ui-border)" />
         </template>
         <template #row="{ item: page, category: pageCategory }">
             <li

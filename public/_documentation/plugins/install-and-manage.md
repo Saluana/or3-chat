@@ -1,6 +1,8 @@
 # Install and manage plugins
 
-Open **Dashboard → Marketplace**. Choose the section that matches what you want to do.
+If you see **Shop**, start there. Select a plugin, review what it can do and choose **Get** or **Add to My plugins**. Open **My plugins** to use it or finish setup. See [Shop](/documentation/plugins/shop) for workspace controls.
+
+Site administrators can open **Marketplace (admin)** to manage releases. On sites without Shop, open **Dashboard → Marketplace**. Choose the section that matches what you want to do.
 
 | Section | What you can do |
 | --- | --- |
