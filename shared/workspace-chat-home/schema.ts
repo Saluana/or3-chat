@@ -51,6 +51,7 @@ const cell = z.strictObject({ id, span: columns, blocks: z.array(block).max(work
 /** Optional row look. Omitted fields follow the theme. */
 const rowStyle = z.strictObject({
     surface: z.enum(['none', 'frosted', 'solid', 'tinted']).optional(),
+    align: z.enum(['center', 'end']).optional(),
     spacing: z.enum(['compact', 'roomy']).optional(),
 });
 const row = z.strictObject({ id, columns, style: rowStyle.optional(), cells: z.array(cell).max(workspaceHomeMaxBlocks + 4) });

@@ -75,7 +75,10 @@ watch([visible, viewActive, failed], ([inView, active, failure]) => {
 }, { immediate: true });
 onBeforeUnmount(() => budget?.release(activeId));
 let reset = () => {};
-watch([frame, scope, () => props.html, () => props.block.assetId, () => JSON.stringify(props.block.fields)], async ([element, key], _, cleanup) => {
+// Moving a keyed row can reload the same iframe DOM node. Its document
+// loses the transferred port, so reconnect and replay the current values.
+const reload = ref(0);
+watch([reload, frame, scope, () => props.html, () => props.block.assetId, () => JSON.stringify(props.block.fields)], async ([generation, element, key], previous, cleanup) => {
     ready.value = false;
     if (!element) return;
     const host = element;
@@ -156,16 +159,18 @@ watch([frame, scope, () => props.html, () => props.block.assetId, () => JSON.str
         }
     };
     try {
-        const loaded = new Promise<void>(resolve => {
+        const reloaded = previous?.[1] === element && previous[0] !== generation;
+        const loaded = reloaded ? Promise.resolve() : new Promise<void>(resolve => {
             element.addEventListener('load', () => resolve(), { once: true, signal: controller.signal });
             controller.signal.addEventListener('abort', () => resolve(), { once: true });
         });
-        element.src = '/or3/home-widget-frame';
+        if (!reloaded) element.src = '/or3/home-widget-frame';
         const html = widgetHtml.parse(props.html ?? await $fetch<string, string>(workspaceHomeAssetPath(props.block.assetId), {
             responseType: 'text', signal: controller.signal,
         }));
         await loaded;
         if (controller.signal.aborted) return;
+        element.addEventListener('load', () => { reload.value++; }, { once: true, signal: controller.signal });
         element.contentWindow?.postMessage('widget', '*', [channel.port2]);
         width = element.clientWidth;
         resize.observe(element);

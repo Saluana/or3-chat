@@ -45,6 +45,14 @@ it('relays approved values into the ready frame and clears them on disconnect', 
         expect(fetch).toHaveBeenCalledWith('/api/workspaces/home-source', expect.objectContaining({
             body: expect.objectContaining({ source: { ...design.source, bindings: [{ path: 'price' }] } }),
         }));
+        // Moving a row can replace the iframe document without changing the DOM node.
+        send.mockClear();
+        await wrapper.get('iframe').trigger('load');
+        await vi.waitFor(() => expect(send).toHaveBeenCalledWith(expect.objectContaining({ html })));
+        port.onmessage({ data: { keys: [] } });
+        port.onmessage({ data: { height: 42 } });
+        await vi.waitFor(() => expect(send).toHaveBeenCalledWith({ values }));
+        expect(fetch).toHaveBeenCalledTimes(1);
         send.mockClear();
         await wrapper.get('button').trigger('click');
         await vi.waitFor(() => expect(send).toHaveBeenCalledWith({ values: {} }));

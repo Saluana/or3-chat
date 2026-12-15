@@ -681,7 +681,7 @@
                     "title": "Workspace start screen",
                     "category": "Workspaces",
                     "order": 2,
-                    "summary": "Pin multiple widgets from a chat reply, design live cards, allow RSS, Atom and JSON sources once, remember exact addresses or disconnect them, choose a city for animated weather, edit shared settings, reset personal progress, draft prompts, arrange the start screen, and recover draft conflicts with published widgets or missing artwork."
+                    "summary": "Pin multiple widgets from a chat reply, design live cards, allow RSS, Atom and JSON sources once, remember exact addresses or disconnect them, choose a city for animated weather, edit shared settings, reset personal progress, draft prompts, reorder rows, resize and align columns, stack widgets, and recover draft conflicts with published widgets or missing artwork."
                 },
                 {
                     "name": "provider-sqlite.md",

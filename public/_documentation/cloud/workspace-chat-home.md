@@ -7,8 +7,8 @@ Workspace owners can publish a shared start screen for empty chats in signed-in 
 1. Select **Customize** on an empty chat. The start screen becomes editable in place, starting from your theme's own layout. A theme that ships its own start-screen component keeps it until you publish.
 2. Choose a row preset and use **+** to add a heading, text, artwork, quick action, or plugin widget. Search the picker by name. If there are no matches, **Clear search** brings back the full list. Developers can supply [chat home widgets](/documentation/plugins/chat-home-widgets).
 3. Type immediately after adding a heading or text. Select existing text to edit it. Press **Escape** to cancel the current edit and focus the move handle. On a phone, tap a shortcut to change its label, description, or icon.
-4. Select a row’s palette button to adjust its spacing and background. Choose a tint and separate light and dark artwork under **Backdrop**. The text color picker shows light and dark samples and flags colors that may be hard to read against a plain surface. Choose **Use automatic color** to follow the theme. Check text over photos in **Preview**, since the samples can’t account for every part of an image.
-5. Open **Preview** to check the layout beside the composer. Narrow the pane to see how it wraps. Shortcuts stack on narrow screens and keep their saved widths on larger ones. **Publish** shares the layout with members the next time they open a new chat. Widgets use each member’s access and data. The editor uses sample content while you arrange widgets.
+4. Select a row’s palette button to adjust spacing, background and vertical alignment. Choose a tint and separate light and dark artwork under **Backdrop**. The text color picker shows light and dark samples and flags colors that may be hard to read against a plain surface. Choose **Use automatic color** to follow the theme. Check text over photos in **Preview**, since the samples can’t account for every part of an image.
+5. Open **Preview** to check the layout beside the composer. Narrow the pane to see how it wraps. Wide and narrow pairs share the space equally when only two columns fit. Shortcuts stack on narrow screens and keep their saved widths on larger ones. **Publish** shares the layout with members the next time they open a new chat. Widgets use each member’s access and data. Plugin widgets can show sample content while you arrange them. Chat widgets can display live data from sources you’ve allowed.
 
 ## Make a widget in chat
 
@@ -26,7 +26,9 @@ In a signed-in workspace with private media storage, owners can enable chat tool
 
 ## Move and resize blocks
 
-- **Mouse** — Drag a block onto another to swap them, or into an empty spot to move it. Drag the right edge of a selected block to preview how its neighbors will move. You can also choose **Resize** in the toolbar for a row with multiple columns.
+- **Rows** — Drag a row by its grip or use its up and down buttons. The whole row moves with its settings and stacked widgets. With the grip focused, the up and down arrow keys do the same.
+- **Mixed sizes** — Open the row palette. For two populated columns, choose **Equal**, **Wide left** or **Wide right**. Use **Fit to row** when offered to remove unused slots and distribute the remaining columns evenly. Align shorter columns to the **Top**, **Center** or **Bottom**. Choosing a different column count makes space for new widgets or narrows existing groups before wrapping.
+- **Mouse** — Drop a block near the top or bottom edge of another to stack them, in the middle to swap them, or in an empty spot to move it. Drag the right edge of a selected block to preview how its neighbors will move. You can also choose **Resize** in the toolbar for a row with multiple columns.
 - **Touch** — Hold a block until it lifts, then drag to a highlighted destination. Release without moving to open quick actions. Use **Move up**, **Move down**, or the width buttons to arrange blocks without dragging.
 - **Keyboard** — Use the arrow keys on the move handle to reposition the block, or on the edge handle to change its width.
 

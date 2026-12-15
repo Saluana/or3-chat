@@ -26,6 +26,7 @@ import {
 } from './workspace-chat-home-drafts';
 import { validTimerMinutes } from '~/utils/chat/widget-duration';
 import { reconcileHomeWidgets, timerFields } from './home-widget-draft';
+import { applyWidth, blockDropTarget, changeColumns, fitRow, moveHomeRow, rowDropIndex, splitColumns, splits } from './home-row-layout';
 import WorkspaceChatHome from './WorkspaceChatHome.vue';
 import WorkspaceChatHomeBackdrop from './WorkspaceChatHomeBackdrop.vue';
 
@@ -126,6 +127,19 @@ const spacings = [
     { value: undefined, label: 'Default' },
     { value: 'roomy', label: 'Roomy' },
 ] as const;
+const alignments = [
+    { value: undefined, label: 'Top' },
+    { value: 'center', label: 'Center' },
+    { value: 'end', label: 'Bottom' },
+] as const;
+const occupiedCells = computed(() => styledRow.value?.row.cells.filter(cell => cell.blocks.length) ?? []);
+const rowDrag = shallowRef<{ from: number; gap: number; pointerId: number }>();
+const canFitRow = computed(() => {
+    const row = styledRow.value?.row;
+    const n = occupiedCells.value.length;
+    return row && n > 0 && n !== 2 && n <= 4 &&
+        (row.cells.length !== n || row.columns !== n || row.cells.some(cell => cell.span !== 1));
+});
 const dragged = ref('');
 /** Where a dragged block would land: an insert position, a new cell (`insert`), or a block to trade places with (`swap`). */
 const draggingTo = ref<{ row: number; cell: number; index: number; insert?: true; swap?: string }>();
@@ -416,7 +430,7 @@ function styleRow(id: string) {
 function setRowStyle<K extends keyof WorkspaceHomeRowStyle>(key: K, value: WorkspaceHomeRowStyle[K], label: string) {
     const current = styledRow.value;
     if (!current || current.row.style?.[key] === value) return;
-    change(`Row ${current.index + 1} ${key === 'surface' ? 'background' : 'spacing'}: ${label}.`, next => {
+    change(`Row ${current.index + 1} ${key === 'surface' ? 'background' : key}: ${label}.`, next => {
         const row = next.rows[current.index]!;
         const style: WorkspaceHomeRowStyle = { ...row.style, [key]: value };
         if (value === undefined) delete style[key];
@@ -425,13 +439,80 @@ function setRowStyle<K extends keyof WorkspaceHomeRowStyle>(key: K, value: Works
     });
 }
 
+function moveRow(from: number, to: number, focus = 'grip') {
+    const rows = canvas.value.rows;
+    if (from === to || !rows[from] || !rows[to]) return;
+    finishCopy();
+    clearSelection();
+    insertRowAt.value = undefined;
+    target.value = undefined;
+    change(`Moved row ${from + 1} to position ${to + 1}.`, next => moveHomeRow(next.rows, from, to));
+    void nextTick(() => {
+        const controls = editor.value?.querySelector<HTMLElement>(`[data-row="${to}"]`);
+        const button = controls?.querySelector<HTMLElement>(`[data-move="${focus}"]:not(:disabled)`)
+            ?? controls?.querySelector<HTMLElement>('[data-move]:not(:disabled):not([data-move="grip"])');
+        button?.focus({ preventScroll: true });
+        controls?.closest('.home-row-head')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    });
+}
+let rowScroll = 0;
+function cancelRowDrag() {
+    cancelAnimationFrame(rowScroll);
+    rowDrag.value = undefined;
+}
+useEventListener(window, 'blur', cancelRowDrag);
+onBeforeUnmount(cancelRowDrag);
+function startRowDrag(event: PointerEvent, from: number) {
+    if (event.button !== 0 || !event.isPrimary || dragged.value) return;
+    (event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
+    clearSelection();
+    rowDrag.value = { from, gap: from, pointerId: event.pointerId };
+}
+function overRow(event: PointerEvent) {
+    const current = rowDrag.value;
+    if (!current || current.pointerId !== event.pointerId || !editor.value) return;
+    cancelAnimationFrame(rowScroll);
+    if (event.type === 'pointermove' && scrollNearEdge(event.clientY))
+        rowScroll = requestAnimationFrame(() => overRow(event));
+    const rows = editor.value.querySelectorAll<HTMLElement>('[data-row-index]');
+    let gap = 0;
+    for (const row of rows) {
+        const box = row.getBoundingClientRect();
+        if (event.clientY < box.top + box.height / 2) break;
+        gap++;
+    }
+    if (gap !== current.gap) rowDrag.value = { ...current, gap };
+}
+function dropRow(event: PointerEvent) {
+    if (rowDrag.value?.pointerId !== event.pointerId) return;
+    overRow(event);
+    const { from, gap } = rowDrag.value;
+    cancelRowDrag();
+    moveRow(from, rowDropIndex(from, gap));
+}
+function fitStyledRow() {
+    const current = styledRow.value;
+    if (!current || !canFitRow.value) return;
+    animateReflow();
+    change(`Fitted the widgets in row ${current.index + 1}.`, next => fitRow(next.rows[current.index]!));
+}
+function setSplit(option: typeof splits[number]) {
+    const current = styledRow.value;
+    if (!current || occupiedCells.value.length !== 2) return;
+    animateReflow();
+    change(`Row ${current.index + 1} widths: ${option.label}.`, next => {
+        splitColumns(next.rows[current.index]!, option.widths);
+    });
+}
 function resizeRow(index: number, count: WorkspaceHomeColumns) {
     const row = canvas.value.rows[index];
-    if (!row || row.columns === count) return;
-    const packed = packWorkspaceHomeRow({ ...row, columns: count });
+    if (!row) return;
+    const resized = copy(row);
+    if (!changeColumns(resized, count)) return;
+    const lines = packWorkspaceHomeRow(resized).length;
     animateReflow();
-    change(`Row ${index + 1} now has ${count} columns and ${packed.length} lines.`, next => {
-        next.rows[index] = { ...row, columns: count, cells: packed.flat() };
+    change(`Row ${index + 1} now has ${count} columns and ${lines} lines.`, next => {
+        next.rows[index] = resized;
     });
 }
 
@@ -454,26 +535,6 @@ function resizeCell(rowIndex: number, cellId: string, width: WorkspaceHomeColumn
     change(`Column group in row ${rowIndex + 1} now spans ${width} columns.`, next => {
         applyWidth(next.rows[rowIndex]!, cellId, width);
     });
-}
-
-// The temporary projection and the committed row consume the same empty tracks.
-function applyWidth(row: WorkspaceHomeRow, cellId: string, width: WorkspaceHomeColumns) {
-    const cells = row.cells;
-    const index = cells.findIndex(cell => cell.id === cellId);
-    const cell = cells[index];
-    if (!cell) return;
-    let remaining = width - cell.span;
-    cell.span = width;
-    while (remaining > 0) {
-        const adjacent = cells[index + 1];
-        if (!adjacent || adjacent.blocks.length) break;
-        if (adjacent.span > remaining) {
-            adjacent.span = (adjacent.span - remaining) as WorkspaceHomeColumns;
-            break;
-        }
-        remaining -= adjacent.span;
-        cells.splice(index + 1, 1);
-    }
 }
 
 function animateReflow() {
@@ -792,17 +853,19 @@ function dragTo(event: DragEvent, row: number, cell: number, index: number, inse
     if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
     draggingTo.value = { row, cell, index, insert };
 }
-/** Over a block: reorder within its own cell (top or bottom half), or trade places with a block elsewhere. */
+/** The center swaps across columns. The two edges insert into the target stack. */
 function overBlock(element: HTMLElement, y: number, id: string) {
     const from = locate(canvas.value, dragged.value);
     const to = locate(canvas.value, id);
     draggingTo.value = undefined;
     if (!from || !to || id === dragged.value) return;
-    if (from.row !== to.row || from.cell !== to.cell) draggingTo.value = { ...to, swap: id };
+    const sameStack = from.row === to.row && from.cell === to.cell;
+    const box = element.getBoundingClientRect();
+    const placement = blockDropTarget(box.top, box.height, y, sameStack);
+    if (placement === 'swap') draggingTo.value = { ...to, swap: id };
     else {
-        const box = element.getBoundingClientRect();
-        const index = to.index + Number(y > box.top + box.height / 2);
-        if (index !== from.index && index !== from.index + 1) draggingTo.value = { ...to, index };
+        const index = to.index + Number(placement === 'after');
+        if (!sameStack || (index !== from.index && index !== from.index + 1)) draggingTo.value = { ...to, index };
     }
 }
 
@@ -826,7 +889,7 @@ function touchStart(event: TouchEvent) {
         if (!touch) return;
         dragged.value = id;
         lift.value = { x: touch.x, y: touch.y };
-        announce('Lifted block. Drag to another block to swap, or to an empty slot to move.');
+        announce('Lifted block. Drop at an edge to stack, in the middle to swap, or in an empty slot to move.');
     }, 380);
 }
 function touchMove(event: TouchEvent) {
@@ -842,20 +905,21 @@ function touchMove(event: TouchEvent) {
     lift.value = { x, y };
     updateTouchTarget();
 }
+function scrollNearEdge(y: number) {
+    const scroller = editor.value?.closest('.chat-input-wrapper');
+    if (!scroller) return false;
+    const bottom = scroller.getBoundingClientRect().bottom;
+    const step = y < menuTop.value + 32 ? -7 : y > bottom - 44 ? 7 : 0;
+    if (!step) return false;
+    const before = scroller.scrollTop;
+    scroller.scrollTop += step;
+    return scroller.scrollTop !== before;
+}
 function updateTouchTarget() {
     cancelAnimationFrame(edgeFrame);
     if (!lift.value) return;
     const { x, y } = lift.value;
-    const scroller = editor.value?.closest('.chat-input-wrapper');
-    if (scroller) {
-        const bottom = scroller.getBoundingClientRect().bottom;
-        const step = y < menuTop.value + 32 ? -7 : y > bottom - 44 ? 7 : 0;
-        if (step) {
-            const before = scroller.scrollTop;
-            scroller.scrollTop += step;
-            if (scroller.scrollTop !== before) edgeFrame = requestAnimationFrame(updateTouchTarget);
-        }
-    }
+    if (scrollNearEdge(y)) edgeFrame = requestAnimationFrame(updateTouchTarget);
     const target = document.elementFromPoint(x, y)?.closest<HTMLElement>('[data-block], [data-cell-add]');
     draggingTo.value = undefined;
     if (!target || !editor.value?.contains(target)) return;
@@ -962,6 +1026,7 @@ function keyboard(event: KeyboardEvent) {
     if (event.key === 'Escape' && !event.defaultPrevented) {
         if (event.target instanceof HTMLElement && event.target.closest('[contenteditable]')) return;
         event.preventDefault();
+        if (rowDrag.value) return cancelRowDrag();
         if (panel.value) {
             const id = selected.value;
             clearSelection();
@@ -1386,6 +1451,27 @@ onMounted(() => { announce('Editing the start screen. Select anything to change 
                         >{{ option.label }}</button>
                     </div>
                 </section>
+                <UButton v-if="canFitRow" color="neutral" variant="soft" icon="i-lucide-columns-2"
+                    class="justify-center" @click="fitStyledRow">Fit to row</UButton>
+                <section v-if="occupiedCells.length === 2" class="home-sheet-section">
+                    <h4>Column widths</h4>
+                    <div class="home-seg home-seg--fill home-splits" role="group" aria-label="Column widths">
+                        <button v-for="option in splits" :key="option.label" type="button"
+                            :aria-pressed="styledRow.row.columns === option.widths[0] + option.widths[1] && occupiedCells.every((cell, i) => cell.span === option.widths[i])"
+                            @click="setSplit(option)">
+                            <span class="home-mini-diagram" aria-hidden="true"><i v-for="(width, i) in option.widths" :key="i" :style="{ flex: width }" /></span>
+                            {{ option.label }}
+                        </button>
+                    </div>
+                </section>
+                <section v-if="styledRow.row.columns > 1" class="home-sheet-section">
+                    <h4>Vertical alignment</h4>
+                    <div class="home-seg home-seg--fill" role="group" aria-label="Vertical alignment">
+                        <button v-for="option in alignments" :key="option.label" type="button"
+                            :aria-pressed="styledRow.row.style?.align === option.value"
+                            @click="setRowStyle('align', option.value, option.label)">{{ option.label }}</button>
+                    </div>
+                </section>
             </template>
         </DefineRowStyle>
         <DefineTextColor>
@@ -1626,7 +1712,7 @@ onMounted(() => { announce('Editing the start screen. Select anything to change 
 
         <WorkspaceChatHome
             v-if="state && !state.readFailed"
-            :layout="shown" :appearance="appearance" :media-variants="mediaVariants"
+            :layout="shown" :preview-workspace-id="workspaceId" :appearance="appearance" :media-variants="mediaVariants"
             :draft-images="images" :editing="!preview" :preview="preview"
             :available-actions="availableActions" owner
             :override-block="inlineText" :editing-action="editingAction"
@@ -1660,9 +1746,31 @@ onMounted(() => { announce('Editing the start screen. Select anything to change 
             <template #before-row="{ row, index }">
                 <ReusePresets v-if="insertRowAt === index" :at="index" />
                 <!-- Row controls and the add-row-above line share one line, so neither runs under the other. -->
-                <div class="home-row-head">
+                <div class="home-row-head" :class="{
+                    'is-moving': rowDrag?.from === index,
+                    'drop-before': rowDrag && rowDrag.gap === index && rowDrag.from > index,
+                    'drop-after': rowDrag && rowDrag.gap === index + 1 && rowDrag.from < index,
+                }">
                     <div class="home-row-chrome" :data-row="index" :class="{ 'is-covered': !!toolsAt && !dragged && !resizing && coveredRows.includes(index) }">
-                        <span class="home-row-name">Row {{ index + 1 }}</span>
+                        <div v-if="canvas.rows.length > 1" class="home-row-move" role="group" :aria-label="'Move row ' + (index + 1)">
+                            <button type="button" data-move="grip"
+                                :aria-label="'Reorder row ' + (index + 1)" title="Drag row or use the up and down arrow keys"
+                                @pointerdown="startRowDrag($event, index)" @pointermove="overRow" @pointerup="dropRow"
+                                @lostpointercapture="cancelRowDrag" @pointercancel="cancelRowDrag"
+                                @keydown.up.prevent="moveRow(index, index - 1)" @keydown.down.prevent="moveRow(index, index + 1)">
+                                <UIcon name="i-lucide-grip-vertical" aria-hidden="true" />
+                                <span class="home-row-name">Row {{ index + 1 }}</span>
+                            </button>
+                            <button type="button" data-move="up" title="Move row up" :disabled="index === 0"
+                                :aria-label="'Move row ' + (index + 1) + ' up'" @click="moveRow(index, index - 1, 'up')">
+                                <UIcon name="i-lucide-chevron-up" aria-hidden="true" />
+                            </button>
+                            <button type="button" data-move="down" title="Move row down" :disabled="index === canvas.rows.length - 1"
+                                :aria-label="'Move row ' + (index + 1) + ' down'" @click="moveRow(index, index + 1, 'down')">
+                                <UIcon name="i-lucide-chevron-down" aria-hidden="true" />
+                            </button>
+                        </div>
+                        <span v-else class="home-row-name">Row 1</span>
                         <div class="home-seg home-seg--small" role="group" :aria-label="'Columns in row ' + (index + 1)">
                             <UTooltip v-for="count in columns" :key="count" :text="count + (count === 1 ? ' column' : ' columns')">
                                 <button
@@ -1754,7 +1862,7 @@ onMounted(() => { announce('Editing the start screen. Select anything to change 
                 <button
                     type="button" class="home-add" :class="{ 'home-add--empty': !cell.blocks.length }"
                     :data-cell-add="index + '-' + cellIndex(index, cell)"
-                    :disabled="blockCount >= maxBlocks"
+                    :disabled="blockCount >= maxBlocks && !dragged"
                     :aria-label="'Add widget to row ' + (index + 1) + ', column group ' + (cellIndex(index, cell) + 1)"
                     @click="showPicker(index, cellIndex(index, cell))"
                     @dragover="dragTo($event, index, cellIndex(index, cell), cell.blocks.length)"
@@ -1770,7 +1878,7 @@ onMounted(() => { announce('Editing the start screen. Select anything to change 
                 <button
                     type="button" class="home-add home-add--empty"
                     :data-cell-add="index + '-' + insertAt + '-empty'"
-                    :disabled="blockCount >= maxBlocks"
+                    :disabled="blockCount >= maxBlocks && !dragged"
                     :aria-label="'Add widget to row ' + (index + 1) + ', column group ' + (insertAt + 1)"
                     @click="showPicker(index, insertAt, true)"
                     @dragover="dragTo($event, index, insertAt, 0, true)" @drop="drop"
@@ -1800,7 +1908,7 @@ onMounted(() => { announce('Editing the start screen. Select anything to change 
             </template>
         </WorkspaceChatHome>
         <p v-if="!preview && !panel && canvas.rows.length" class="home-edit-hint" aria-hidden="true">
-            {{ isMobile ? 'Tap to edit. Hold and drag to move.' : 'Select anything to change it.' }} Use <UIcon name="i-lucide-plus" /> to add widgets.
+            {{ isMobile ? 'Hold and drag to move.' : canvas.rows.length > 1 ? 'Drag a row by its grip.' : '' }} Drop a block at an edge to stack or in the middle to swap.
         </p>
 
         <!-- Desktop: a slim toolbar beside the selected block. Text is typed on the canvas. -->
@@ -2091,6 +2199,7 @@ onMounted(() => { announce('Editing the start screen. Select anything to change 
    selection ring never meet it. The negative margin keeps the blocks at their
    published width. */
 .home-edit :deep(.workspace-chat-home--editing .workspace-chat-home-row) {
+    position: relative;
     width: auto;
     margin-inline: -20px;
     padding: 28px 20px 16px;
@@ -2102,7 +2211,43 @@ onMounted(() => { announce('Editing the start screen. Select anything to change 
 .home-edit :deep(.workspace-chat-home--editing .workspace-chat-home-row:focus-within) {
     outline-color: color-mix(in srgb, var(--md-primary) 50%, var(--md-outline-variant));
 }
+.home-row-move {
+    display: flex;
+    align-items: center;
+    color: var(--md-on-surface-variant);
+}
+.home-row-move button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 26px;
+    height: 30px;
+    border-radius: var(--home-round);
+}
+.home-row-move button[data-move="grip"] { cursor: grab; touch-action: none; user-select: none; gap: 3px; padding-inline: 3px 6px; }
+.home-row-move button[data-move="grip"]:active { cursor: grabbing; }
+.home-row-move button:hover:not(:disabled) { background: var(--md-surface-hover); color: var(--md-primary); }
+.home-row-move button:disabled { opacity: .3; }
+.home-row-move button:focus-visible { outline: 2px solid var(--md-primary); }
+.home-row-head.is-moving,
+.home-row-head.is-moving + :deep(.workspace-chat-home-row) { opacity: .5; }
+.home-row-head.drop-before::before,
+.home-row-head.drop-after + :deep(.workspace-chat-home-row)::after {
+    content: '';
+    position: absolute;
+    inset-inline: 0;
+    height: 3px;
+    border-radius: 3px;
+    background: var(--md-primary);
+    pointer-events: none;
+}
+.home-row-head.drop-before::before { top: 0; }
+.home-row-head.drop-after + :deep(.workspace-chat-home-row)::after { bottom: -4px; }
+.home-seg.home-splits button { padding: 4px; flex-direction: column; height: 52px; gap: 4px; font-size: 12px; }
+.home-splits .home-mini-diagram { width: 38px; height: 15px; }
 .home-row-head {
+    position: relative;
+    scroll-margin-top: 72px;
     display: flex;
     align-items: center;
     gap: 12px;
@@ -2301,6 +2446,13 @@ onMounted(() => { announce('Editing the start screen. Select anything to change 
     opacity: 0.7;
     transition: border-color var(--app-motion-duration-fast, 120ms) var(--app-motion-easing-standard, ease), background var(--app-motion-duration-fast, 120ms) var(--app-motion-easing-standard, ease), color var(--app-motion-duration-fast, 120ms) var(--app-motion-easing-standard, ease), opacity var(--app-motion-duration-fast, 120ms) var(--app-motion-easing-standard, ease);
 }
+.home-edit--dragging :deep(.workspace-chat-home-row:not([data-align]) > .workspace-chat-home-cell) {
+    align-self: stretch;
+    display: flex;
+    flex-direction: column;
+}
+.home-edit--dragging .home-add { flex: 1 0 32px; pointer-events: auto; }
+.home-add:has(> .home-drop-line) { opacity: 1; border-color: var(--md-primary); background: color-mix(in srgb, var(--md-primary) 6%, transparent); }
 .home-add:hover:not(:disabled) { opacity: 1; border-color: var(--md-outline-variant); color: var(--md-primary); }
 .home-add--empty {
     height: auto;
@@ -2639,7 +2791,7 @@ onMounted(() => { announce('Editing the start screen. Select anything to change 
 @media (pointer: coarse) {
     .home-sheet :deep(button), .home-edit-bar :deep(.home-bar-icon) { min-height: 40px; }
     .home-block-handle::before, .home-block-remove::before { content: ''; position: absolute; inset: -10px; }
-    .home-edit--dragging .home-add:disabled { pointer-events: auto; }
+    .home-row-move button { min-width: 32px; height: 38px; }
     .home-add:not(.home-add--empty) { min-height: 44px; }
 }
 @media (prefers-reduced-motion: no-preference) {
@@ -2665,6 +2817,9 @@ onMounted(() => { announce('Editing the start screen. Select anything to change 
 @container chat-pane (width < 560px) {
     .home-edit { padding-inline: 0; }
     .home-row-name { display: none; }
+    .home-row-head, .home-row-chrome { gap: 3px; }
+    .home-row-move button[data-move="grip"] { display: none; }
+    .home-seg.home-seg--small button { min-width: 24px; padding-inline: 3px; }
     /* Phones have no gutter to bleed into: keep the dashed edge on screen. */
     .home-edit :deep(.workspace-chat-home--editing .workspace-chat-home-row) { margin-inline: 0; padding-inline: 16px; }
     .home-row-head { margin-inline: 0; }

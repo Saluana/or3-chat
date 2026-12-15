@@ -29,6 +29,7 @@ const props = defineProps<{
     draftImages?: Readonly<Record<string, string>>;
     /** Owner edit mode: keep empty rows and cells and expose editing slots. */
     editing?: boolean;
+    previewWorkspaceId?: string;
     /** Blocks the parent renders itself through the `block` slot. */
     overrideBlock?: (block: WorkspaceHomeBlock) => boolean;
     /** Shortcut whose label and description the parent edits through the `action-text` slot. */
@@ -79,7 +80,7 @@ const rows = computed(() => props.layout.rows.flatMap((row, index) => {
     const surface = row.style?.surface;
     const flow = props.editing ? 'grid'
         // An emptied cell (a removed card) does not change the card stack.
-        : !surface && actions && row.columns === themeColumns.value
+        : !surface && !row.style?.align && actions && row.columns === themeColumns.value
             && cells.every(cell => !cell.blocks.length || cell.span === 1 && cell.blocks.length === 1) ? 'native'
         : row.columns === 1 && !actions && !row.style ? 'stack' : 'grid';
     // Leave room for the icon, label and chevron even in mixed or styled rows.
@@ -87,9 +88,7 @@ const rows = computed(() => props.layout.rows.flatMap((row, index) => {
     const hasShortcut = cells.some(cell => cell.blocks.some(block => block.kind === 'action'));
     const tracks = hasShortcut && width.value < 480 ? 1 : capacity.value;
     const columns = Math.min(row.columns, tracks) as typeof row.columns;
-    const lines = !cells.length ? [[]] : props.editing
-        ? packWorkspaceHomeRow({ ...row, columns, cells: cells.map(cell => ({ ...cell, span: Math.min(cell.span, columns) as typeof columns })) })
-        : packWorkspaceHomeRow({ ...row, cells }, columns);
+    const lines = !cells.length ? [[]] : packWorkspaceHomeRow({ ...row, cells }, columns, props.editing);
     const placements = lines.flatMap((line, rowIndex) => line.map(cell => ({ cell, gridRow: rowIndex + 1 })));
     const fillers = props.editing ? lines.flatMap((line, rowIndex) => {
         const used = line.reduce((total, cell) => total + cell.span, 0);
@@ -99,7 +98,7 @@ const rows = computed(() => props.layout.rows.flatMap((row, index) => {
             insertAt: last ? row.cells.findIndex(cell => cell.id === last.id) + 1 : 0,
         }] : [];
     }) : [];
-    return [{ id: row.id, index, row, columns, placements, fillers, flow, actions: actions && !surface }];
+    return [{ id: row.id, index, row, columns, placements, fillers, flow, actions: actions && !surface && !row.style?.align }];
 }));
 
 function action(block: Extract<WorkspaceHomeBlock, { kind: 'action' }>) {
@@ -147,7 +146,7 @@ function tileWidth(span: number, columns: number) {
                 class="workspace-chat-home-row"
                 :class="['workspace-chat-home-row--' + row.flow, { 'chat-empty-actions': row.actions }]"
                 :data-row-index="editing ? row.index : undefined"
-                :data-surface="row.row.style?.surface" :data-spacing="row.row.style?.spacing"
+                :data-surface="row.row.style?.surface" :data-spacing="row.row.style?.spacing" :data-align="row.row.style?.align"
                 :style="row.flow === 'grid' || (row.flow === 'native' && row.columns === 1)
                     ? { gridTemplateColumns: 'repeat(' + row.columns + ', minmax(0, 1fr))' } : undefined"
             >
@@ -212,7 +211,7 @@ function tileWidth(span: number, columns: number) {
                                 <UIcon :name="chevronIcon" class="chat-empty-action-chevron" aria-hidden="true" />
                             </UButton>
                             <GeneratedHomeWidget v-else-if="block.kind === 'generated'" :block="block"
-                                :preview="editing || preview" :can-edit="canEdit" @prompt="emit('prompt', $event)" />
+                                :preview="editing || preview" :preview-workspace-id="previewWorkspaceId" :can-edit="canEdit" @prompt="emit('prompt', $event)" />
                             <div v-else-if="block.kind === 'widget'" class="workspace-chat-home-widget">
                                 <NuxtErrorBoundary v-if="widgetAvailable(block)">
                                     <!-- Trusted plugins draw their own Vue widget; portable ones send UI data. -->
@@ -554,11 +553,14 @@ function tileWidth(span: number, columns: number) {
     width: 100%;
     align-items: start;
 }
+.workspace-chat-home-row--grid[data-align="center"] { align-items: center; }
+.workspace-chat-home-row--grid[data-align="end"] { align-items: end; }
 .workspace-chat-home:not(.workspace-chat-home--editing) > .workspace-chat-home-row--grid:not(:first-child) {
     margin-top: 24px;
 }
 .workspace-chat-home-cell {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     gap: 12px;
     min-width: 0;
     align-content: start;
