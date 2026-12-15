@@ -3,7 +3,7 @@ import { flushPromises, mount as mountComponent } from '@vue/test-utils';
 import * as nuxtImports from '#imports';
 import * as nuxtApp from '#app';
 import { kv } from '~/db';
-import { evictWorkspaceDb, getActiveWorkspaceId, getWorkspaceGeneration, setActiveWorkspaceDb } from '~/db/client';
+import { evictWorkspaceDb, getActiveWorkspaceId, getDb, getWorkspaceGeneration, setActiveWorkspaceDb } from '~/db/client';
 import { createHookEngine } from '~/core/hooks/hooks';
 import { createTypedHookEngine } from '~/core/hooks/typed-hooks';
 import { setHookEngine, tryGetHooks } from '~/core/hooks/useHooks';
@@ -59,10 +59,6 @@ vi.mock('~/composables/core/usePanePrompt', () => ({
 vi.mock('~/state/global', () => ({
     state: { value: { openrouterKey: '' } },
     isMobile: { value: false },
-}));
-
-vi.mock('~/utils/chat/uiMessages', () => ({
-    ensureUiMessage: (m: any) => m,
 }));
 
 vi.mock('../ChatMessage.vue', () => ({
@@ -159,7 +155,7 @@ const LazyChatMessage = defineComponent({
         </div>
     `,
 });
-const LazyChatInputDropper = { template: '<div>Input</div>' };
+const LazyChatInputDropper = { props: { historyLoading: Boolean }, template: '<div>Input</div>' };
 const lazyBoundaryUpdates = vi.fn<(id: string) => void>();
 const AsyncThemeMessage = Object.assign(defineAsyncComponent(async () => LazyChatMessage), {
     updated(this: { $attrs: { message: { id: string } } }) {
@@ -211,6 +207,40 @@ describe('ChatContainer', () => {
             spy.mockRestore();
             setActiveWorkspaceDb(previous);
         }
+    });
+
+    it('renders the newest replies without seeding the controller with partial history', async () => {
+        const replace = vi.fn();
+        const send = vi.fn().mockResolvedValue({ status: 'complete' });
+        const instance = makeChatInstance({ replaceCanonicalHistory: replace, send });
+        const recent = [{ id: 'last', role: 'assistant' as const, content: 'Newest reply' }];
+        const wrapper = mountChatInstance(instance, { tabId: 'opening', messageHistory: undefined, recentMessages: recent });
+        await flushPromises();
+        expect(rowFor(wrapper, 'last').find('.test-text').text()).toBe('Newest reply');
+        expect(wrapper.get('main').attributes('inert')).toBeUndefined();
+        const composer = wrapper.getComponent(LazyChatInputDropper);
+        expect(composer.props('historyLoading')).toBe(true);
+        expect(wrapper.emitted('tab-status')).toBeUndefined();
+        const draft = { text: 'Early draft', model: 'model', settings: {}, registerResult: vi.fn() };
+        composer.vm.$emit('send', draft);
+        const message = wrapper.getComponent(LazyChatMessage);
+        expect(message.props('retryDisabled')).toBe(true);
+        message.vm.$emit('retry', 'last');
+        message.vm.$emit('continue', 'last');
+        await flushPromises();
+        expect(send).not.toHaveBeenCalled();
+        expect(instance.retryMessage).not.toHaveBeenCalled();
+        expect(instance.continueMessage).not.toHaveBeenCalled();
+        expect(useChatMock).toHaveBeenCalledWith(undefined, 'thread-1', undefined, expect.any(Object));
+        expect(replace).not.toHaveBeenCalled();
+        const full = [{ id: 'first', role: 'user' as const, content: 'First prompt' }, ...recent];
+        await wrapper.setProps({ recentMessages: undefined, messageHistory: full });
+        expect(replace).toHaveBeenCalledExactlyOnceWith(full);
+        expect(composer.props('historyLoading')).toBe(false);
+        expect(wrapper.emitted('tab-status')).toEqual([['idle', 'opening']]);
+        expect(send).not.toHaveBeenCalled();
+        composer.vm.$emit('send', draft);
+        expect(send).toHaveBeenCalledTimes(1);
     });
 
     it('accepts synced completion for a reloaded pending turn without a local request', async () => {
@@ -952,6 +982,32 @@ describe('ChatContainer', () => {
                 return this.classList.contains('or3-scroll') ? 800 : clientHeight.call(this);
             });
             onTestFinished(() => { viewport.mockRestore(); });
+        });
+
+        it('uses the live pane snapshot for local compaction anchors and reacts to changes', async () => {
+            const instance = makeChatInstance();
+            const history = (['user', 'assistant', 'user', 'assistant'] as const).map((role, i) => ({
+                id: 'm' + i, role, content: 'Message ' + i,
+            }));
+            instance.messages.value = history.map(row => ({ ...row, text: row.content }));
+            const reads = vi.spyOn(Object.getPrototypeOf(getDb().messages.toCollection()), 'primaryKeys');
+            const wrapper = mountChatInstance(instance, { messageHistory: history });
+            try {
+                await flushPromises();
+                const reason = (id: string) => rowFor(wrapper, id).get('.test-compaction').text();
+                expect(reason('m1')).toContain('Exchange at least two');
+                expect(reason('m3')).toBe('');
+                expect(reads).not.toHaveBeenCalled();
+                await wrapper.setProps({ messageHistory: history.slice(0, 3) });
+                expect(reason('m3')).toContain('Open the original conversation');
+                await wrapper.setProps({ messageHistory: history });
+                instance.messages.value[0]!.pending = true;
+                await nextTick();
+                expect(reason('m3')).toContain('Wait for pending generation');
+            } finally {
+                reads.mockRestore();
+                wrapper.unmount();
+            }
         });
 
         it('warms the current history during idle slices and waits for scrolling, dialogs, and loading', async () => {

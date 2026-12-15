@@ -400,6 +400,28 @@ points so opening them does not trigger a Vite dependency reload.
 
 The tab session owns the open-tab manifest and active bindings. The pane adapter owns the mounted panes; chat and document controllers own content. Changing an active tab should not create a second content store.
 
+When switching between chat tabs, a conversation that isn't cached can show
+its newest turns while the full local history loads. The preview reads up to 32 rows
+plus one boundary row. It skips incomplete ordering ties and waits for full
+history if answer selection, pending replies or links cannot be resolved
+locally. You can type as soon as the composer appears. Sending, retrying,
+continuing and compacting wait for full history. Pressing Enter early leaves
+the draft in place without queuing a send. The visible chat owns prompt and
+branch actions. Its tab stays in the loading state so a reload restores the
+incoming chat and Back returns to the previous chat in one step. Context
+estimation waits for full history before reading the canonical projection.
+Only complete snapshots populate the pane
+history, notify selection hooks and enter the history cache. Generation reads
+the canonical conversation, including applicable branch history, independently
+of the visible rows.
+
+For large histories, the pane can issue up to 16 adjacent index ranges in
+one Dexie live query. Their boundaries include every row at a tied index in
+the same range. The pane combines all ranges before selecting answer versions
+or associating tools. During preview, recovery can reuse the complete read's
+pending flag, including hidden rows. A pending reply, a failed read or an
+active message output filter still triggers the usual recovery checks.
+
 Cached core views pause context previews, automatic compaction admission, document
 statistics, and syntax-highlighting leases while hidden. Newly mounted children
 inherit the cached view's visibility. Reactivation resumes presentation work;

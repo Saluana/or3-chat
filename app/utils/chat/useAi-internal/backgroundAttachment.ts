@@ -640,12 +640,14 @@ export function createBackgroundAttachmentCoordinator(ports: {
             messages.value = messages.value.map((message) => message.id === row.id
                 ? { ...message, ...ensureUiMessage(restored) } : message);
         };
+        // Only visible pending replies can need restoration. Avoid searching
+        // the entire reactive history once per completed assistant.
+        let pendingIds: Set<string> | undefined;
         for (const row of persisted ?? []) {
             const rowData = row.data as Record<string, unknown> | null;
             if (row.role === 'assistant' && row.pending !== true) {
-                const visible = messages.value.find((message) => message.id === row.id);
-                if (visible?.pending)
-                    restoreSavedAssistant(row);
+                pendingIds ??= new Set(messages.value.filter(message => message.pending).map(message => message.id));
+                if (pendingIds.delete(row.id)) restoreSavedAssistant(row);
             }
             if (
                 row.role !== 'assistant' ||
@@ -832,7 +834,9 @@ export function createBackgroundAttachmentCoordinator(ports: {
             if (remaining === 0 || isStaleForegroundGeneration(row)) {
                 if (rowData?.generation_mode === 'background' && foregroundReconcileTimers.has(row.id)) continue;
                 await interrupt();
-                if (threadIdRef.value !== reconcileThreadId) return;
+                if (!ownsReconcileView()) return;
+                // Recovery or another tab may have replaced the projection.
+                pendingIds = undefined;
             } else if (!foregroundReconcileTimers.has(row.id)) {
                 scheduleCheck(remaining);
             }

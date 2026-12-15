@@ -455,6 +455,7 @@
                         v-bind="continueButtonProps.attrs"
                         title="Continue"
                         aria-label="Continue generation"
+                        :disabled="props.retryDisabled || continueButtonProps.attrs.disabled"
                         @click="onContinue"
                     >
                         <span v-if="actionIconClasses?.has(continueButtonProps.icon)" :class="[actionIconClasses.get(continueButtonProps.icon), continueButtonProps.iconClass]" aria-hidden="true" />

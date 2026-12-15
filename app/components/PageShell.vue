@@ -478,8 +478,8 @@
                 v-model:showModal="systemPromptsModalOpen"
                 :mode="systemPromptsModalRequest?.mode"
                 :prompt-id="systemPromptsModalRequest?.promptId"
-                :thread-id="systemPromptsModalRequest?.threadId"
-                :pane-id="systemPromptsModalRequest?.paneId"
+                :thread-id="systemPromptTarget?.threadId"
+                :pane-id="systemPromptTarget?.paneId"
                 @selected="notifySystemPromptSelected"
             />
         </ClientOnly>
@@ -816,6 +816,8 @@ const workspaceTabs = useWorkspaceTabs({
             }
             return;
         }
+        // A transient tail has no stable full-history scroll coordinates.
+        if (chatPanePools.value.get(paneId)?.active?.props.recentMessages) return;
         const view = getPaneComponentRef(paneId)?.captureViewState?.();
         if (view) {
             workspaceTabs.updateRuntime(tabId, {
@@ -1331,13 +1333,21 @@ function isCoreChatPane(pane: PaneState): boolean {
     return pane.mode === 'chat' && resolvePaneComponent(pane) === ChatContainer;
 }
 
+const chatPanePools = shallowRef(new Map<string, ChatPanePool>());
+// A cold tab can display its own chat before the pane commits its route.
+// Keep the thread and its draft owner together for all visible chat actions.
+function visibleChatTarget(pane: PaneState) {
+    const active = chatPanePools.value.get(pane.id)?.active;
+    return active?.props ?? { threadId: pane.threadId, tabId: tabIdForPane(pane.id) };
+}
+
 const activity = useWorkspaceActivity(
     workspaceTabs,
     () => workspaceScopeId.value,
     () => deepLinkOfflineWorkspace.value?.userId ?? resolveNotificationUserId(deepLinkSession.value?.session),
     () => {
         const pane = panes.value[activePaneIndex.value];
-        if (!showDashboardModal.value && pane?.mode === 'chat') return pane.threadId || undefined;
+        if (!showDashboardModal.value && pane?.mode === 'chat') return visibleChatTarget(pane).threadId || undefined;
     },
     () => workspaceTabsEnabled.value
 );
@@ -1349,14 +1359,16 @@ interface ChatPaneEntry {
     key: number;
     tabId: string;
     lastUsed: number;
-    props: { paneId: string; tabId: string; threadId: string; messageHistory: PaneState['messages'] };
+    props: { paneId: string; tabId: string; threadId: string } & (
+        | { messageHistory: PaneState['messages']; recentMessages?: never }
+        | { recentMessages: PaneState['messages']; messageHistory?: never; openingPending?: Promise<boolean | undefined> }
+    );
     instance?: MountedPaneView;
 }
 interface ChatPanePool {
     entries: ChatPaneEntry[];
     active?: ChatPaneEntry;
 }
-const chatPanePools = shallowRef(new Map<string, ChatPanePool>());
 let chatViewKey = 0;
 let chatViewUse = 0;
 const settledChatViewTabs = new Map<string, string>();
@@ -1372,6 +1384,18 @@ function chatViewTabId(pane: PaneState): string {
     return settledChatViewTabs.get(pane.id) ?? tabId;
 }
 
+function previewChatProps(pane: PaneState): ChatPaneEntry['props'] | undefined {
+    const preview = pane.historyPreview;
+    if (!preview || preview.threadId !== pane.pendingThreadId) return;
+    const tabId = tabIdForPane(pane.id);
+    const tab = workspaceTabs.state.value.tabs.find(entry => entry.id === tabId);
+    // Avoid a jump to the bottom when the tab has a saved reading position.
+    if (workspaceTabs.state.value.runtime.get(tabId)?.viewState?.chatScroll?.mode === 'anchor') return;
+    // A preview must never adopt the outgoing tab's draft.
+    if (tab?.resource.kind === 'chat' && tab.resource.threadId === preview.threadId)
+        return { paneId: pane.id, tabId, threadId: preview.threadId, recentMessages: preview.messages, openingPending: preview.openingPending };
+}
+
 watch(() => ({
     scope: `${chatPoolWorkspaceGeneration.value}:${resolvedProfile.value.id}`,
     starting: activity.startingThreads.value,
@@ -1379,6 +1403,7 @@ watch(() => ({
     tabs: workspaceTabsEnabled.value ? workspaceTabs.tabs.value : undefined,
     panes: panes.value.map(pane => ({
         id: pane.id,
+        preview: previewChatProps(pane),
         chat: isCoreChatPane(pane) ? {
             paneId: pane.id,
             tabId: chatViewTabId(pane),
@@ -1389,13 +1414,17 @@ watch(() => ({
 }), ({ scope, size, tabs, starting, panes: views }, previous) => {
     const openChats = tabs && new Set(tabs.filter(tab => tab.resource.kind === 'chat').map(tab => tab.id));
     const next = new Map<string, ChatPanePool>();
-    for (const { id, chat } of views) {
+    for (const { id, chat: settled, preview } of views) {
         const old = scope === previous?.scope ? chatPanePools.value.get(id) : undefined;
+        // Keep a cached tab's exact reading position until its refresh arrives.
+        const cached = preview && old?.entries.find(entry => entry.tabId === preview.tabId);
+        const chat = settled && preview && (!cached || cached.props.recentMessages) ? preview : settled;
         const isOpen = (tabId: string) => openChats?.has(tabId) || tabId === id && chat?.tabId === id;
         // A saved turn can still be preparing its provider request. Keep its
         // hidden owner until the stream can safely detach, even on a fast close.
         const entries = old?.entries.filter(entry =>
-            isOpen(entry.tabId) || starting.has(entry.props.threadId)) ?? [];
+            (!entry.props.recentMessages || entry.tabId === chat?.tabId) &&
+            (isOpen(entry.tabId) || starting.has(entry.props.threadId))) ?? [];
         let active: ChatPaneEntry | undefined;
         if (chat && isOpen(chat.tabId)) {
             active = entries.find(entry => entry.tabId === chat.tabId);
@@ -1707,7 +1736,7 @@ const newSplitTooltip = computed(() => {
 // Active thread convenience (first pane for sidebar highlight)
 const activeChatThreadId = computed(() => {
     const activePane = panes.value[activePaneIndex.value];
-    return activePane?.mode === 'chat' ? activePane.threadId || '' : '';
+    return activePane?.mode === 'chat' ? visibleChatTarget(activePane).threadId || '' : '';
 });
 
 // --------------- Initializers ---------------
@@ -2473,14 +2502,19 @@ async function onSidebarSelected(id: string, title?: string) {
 }
 async function onCompactionSourceSelected(target: { threadId: string; messageId: string; originThreadId: string; scrollMessageId?: string; generation: number }, paneIndex: number) {
     const pane = panes.value[paneIndex];
-    if (!pane || pane.mode !== 'chat' || pane.threadId !== target.originThreadId || getWorkspaceGeneration() !== target.generation) return;
+    if (!pane || pane.mode !== 'chat') return;
+    const originTab = tabIdForPane(pane.id);
+    const ownsSource = () => {
+        const visible = visibleChatTarget(pane);
+        return getWorkspaceGeneration() === target.generation && panes.value[paneIndex]?.id === pane.id
+            && pane.mode === 'chat' && visible.threadId === target.originThreadId
+            && visible.tabId === originTab && tabIdForPane(pane.id) === originTab;
+    };
+    if (!ownsSource()) return;
     let destinationTabId: string | undefined;
     if (workspaceTabsEnabled.value) {
-        const originTab = workspaceTabs.state.value.paneBindings.get(pane.id);
-        if (!originTab || !await workspaceTabs.activateTab(originTab, 'pointer')) return;
-        if (getWorkspaceGeneration() !== target.generation || panes.value[paneIndex]?.id !== pane.id
-            || pane.threadId !== target.originThreadId || activePaneIndex.value !== paneIndex
-            || workspaceTabs.state.value.paneBindings.get(pane.id) !== originTab) return;
+        if (!await workspaceTabs.activateTab(originTab, 'pointer')) return;
+        if (!ownsSource() || activePaneIndex.value !== paneIndex) return;
         const opened = await workspaceTabs.openResource({ kind: 'chat', threadId: target.threadId });
         if (opened.status !== 'activated') return;
         destinationTabId = opened.tabId;
@@ -2716,6 +2750,16 @@ const {
     open: openSystemPromptsModal,
     notifySelected: notifySystemPromptSelected,
 } = useSystemPromptsModal();
+// Keep the library open across navigation, but never apply its selection
+// to a different tab or to a chat that has since replaced the preview.
+const systemPromptTarget = computed(() => {
+    const request = systemPromptsModalRequest.value;
+    if (!request?.paneId) return request;
+    const pane = panes.value[activePaneIndex.value];
+    if (pane?.mode !== 'chat' || tabIdForPane(pane.id) !== request.paneId) return;
+    const visible = visibleChatTarget(pane);
+    if (visible.tabId === request.paneId && visible.threadId === (request.threadId ?? '')) return request;
+});
 const systemPromptsModalActivated = ref(systemPromptsModalOpen.value);
 watch(systemPromptsModalOpen, (open) => {
     if (open) systemPromptsModalActivated.value = true;
@@ -2751,16 +2795,16 @@ async function openSystemPromptsFromPalette(options: {
     mode: SystemPromptsModalMode;
     promptId?: string;
 }) {
-    const activePane = panes.value[activePaneIndex.value];
+    const pane = panes.value[activePaneIndex.value];
+    const target = pane?.mode === 'chat' ? visibleChatTarget(pane) : undefined;
+    const generation = getWorkspaceGeneration();
     closeCommandPalette();
     await nextTick();
+    if (generation !== getWorkspaceGeneration() || panes.value[activePaneIndex.value]?.id !== pane?.id) return;
     openSystemPromptsModal({
         ...options,
-        threadId:
-            activePane?.mode === 'chat'
-                ? activePane.threadId || undefined
-                : undefined,
-        paneId: activePane?.mode === 'chat' ? tabIdForPane(activePane.id) : undefined,
+        threadId: target?.threadId || undefined,
+        paneId: target?.tabId,
     });
 }
 

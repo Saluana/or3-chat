@@ -47,6 +47,7 @@ import {
     upsertMessage,
     copyMessage,
     insertMessageAfter,
+    latestRetryUser,
     messagesByThread,
     moveMessage,
     normalizeThreadIndexes,
@@ -100,6 +101,38 @@ function makeMessage(
 }
 
 describe('message transaction and ordering contracts', () => {
+    it('reads a bounded retry tail, respecting canonical ties, tombstones and thread boundaries', async () => {
+        const db = testState.db!;
+        await db.messages.bulkPut([
+            ...Array.from({ length: 100 }, (_, i) => makeMessage('older-' + i, 't', i)),
+            makeMessage('z', 't', 101, { order_key: 'a' }),
+            makeMessage('a', 't', 101, { order_key: 'z' }),
+            makeMessage('answer', 't', 102, { role: 'assistant' }),
+            makeMessage('result', 't', 103, { role: 'tool' }),
+            makeMessage('deleted', 't', 104, { deleted: true }),
+            makeMessage('foreign', 'other', 105),
+        ]);
+        const read = vi.fn((row: Message) => row);
+        db.messages.hook('reading', read);
+        try {
+            expect((await latestRetryUser(db, 't'))?.id).toBe('a');
+            expect(read.mock.calls.length).toBeLessThanOrEqual(8);
+        } finally {
+            db.messages.hook('reading').unsubscribe(read);
+        }
+    });
+
+    it('uses the full selection when a retry tail cuts through a tie or ends on a superseded prompt', async () => {
+        const db = testState.db!;
+        await db.messages.bulkPut([
+            makeMessage('a', 't', 5, { order_key: 'z' }),
+            ...Array.from({ length: 12 }, (_, i) => makeMessage('b' + i, 't', 5, { order_key: 'a' })),
+        ]);
+        expect((await latestRetryUser(db, 't'))?.id).toBe('a');
+        await db.messages.put(makeMessage('archived', 't', 6, { data: { superseded_by: 'a' } }));
+        expect((await latestRetryUser(db, 't'))?.id).toBe('a');
+    });
+
     beforeEach(async () => {
         vi.stubGlobal('fetch', vi.fn(() => { throw new Error('Unexpected network request in synthetic message test'); }));
         vi.useFakeTimers({ toNotFake: ['setImmediate', 'clearImmediate'] });

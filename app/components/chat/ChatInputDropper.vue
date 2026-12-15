@@ -320,6 +320,7 @@
                             "
                             type="button"
                             aria-label="Send message"
+                            :title="historyLoading ? 'Loading conversation history' : undefined"
                             :aria-busy="sendBusy"
                         >
                             <UIcon :name="sendBusy ? iconLoading : iconSend" class="w-4 h-4" :class="{ 'animate-spin': sendBusy }" aria-hidden="true" />
@@ -703,6 +704,7 @@ function contentForEditor(doc: JSONContent, editor: Editor): JSONContent {
 
 const props = defineProps<{
     loading?: boolean;
+    historyLoading?: boolean;
     containerWidth?: number;
     threadId?: string;
     streaming?: boolean; // assistant response streaming
@@ -1326,7 +1328,7 @@ const quotedText = computed(() => quotes.value.map(q =>
 const toolScope = { threadId: () => props.threadId, draftId: () => promptOwnerId.value };
 const composerTools = useChatToolPreferences(toolScope);
 const contextPreview = useContextPreview({ ...toolScope, toolPreferences: composerTools, model: previewModel,
-    enabled: () => inputActive.value && !props.streaming && !props.loading &&
+    enabled: () => inputActive.value && !props.historyLoading && !props.streaming && !props.loading &&
         Boolean(props.threadId || connected.value || apiKey.value || hasInstanceKey.value || isOpenAiModel(selectedModel.value) || chatSettingsOpen.value || showModelCatalog.value),
     text: promptText, extraText: () => [quotedText.value, ...largeTextBlocks.value.map(block => block.text)].filter(Boolean).join('\n\n'),
     attachments: () => attachments.value, promptSelection: stagedPromptId,
@@ -1932,7 +1934,7 @@ const toolPolicyPending = computed(() => needsToolCompatibility.value && !toolPo
     && (!composerTools.ready.value || (needsProjectToolPolicy.value && projectToolSettings.value === undefined)));
 const toolPolicyBlocksSend = computed(() => toolPolicyPending.value || Boolean(toolPolicyError.value));
 // Like `loading`, busy states start after mount so the server and client render the same button.
-const sendBusy = computed(() => composerMounted.value && (loading.value || toolPolicyPending.value || getPendingAttachmentCount(attachments.value) > 0));
+const sendBusy = computed(() => composerMounted.value && (props.historyLoading || loading.value || toolPolicyPending.value || getPendingAttachmentCount(attachments.value) > 0));
 const canRunBackgroundTools = computed(() => {
     const config = runtimeConfig.public;
     if (config.ssrAuthEnabled !== true || config.sync?.enabled !== true
@@ -2058,7 +2060,7 @@ async function handleSend(decision: { inspectLossyRequest?: boolean; lossyConfir
 }
 const performSend = async (decision: { inspectLossyRequest?: boolean; lossyConfirmation?: import('~/utils/chat/lossy-request').LossyRequestPreview }, explicitText?: string): Promise<SendResult> => {
     const independent = explicitText !== undefined;
-    if (props.loading || toolPolicyPending.value) return { status: 'rejected', reason: 'busy' };
+    if (props.historyLoading || props.loading || toolPolicyPending.value) return { status: 'rejected', reason: 'busy' };
     if (unavailableModelMessage.value) return { status: 'rejected', reason: 'unavailable', error: unavailableModelMessage.value };
     if (toolPolicyError.value) return { status: 'rejected', reason: 'unavailable', error: toolPolicyError.value };
     if (viewOnly.value) return { status: 'rejected', reason: 'unavailable' };

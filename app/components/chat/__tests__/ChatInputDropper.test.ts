@@ -756,6 +756,39 @@ describe('ChatInputDropper', () => {
         }
     });
 
+    it('accepts typing during history load and requires a fresh send once ready', async () => {
+        const client = process.client; process.client = true;
+        const wrapper = mount(ChatInputDropper, {
+            props: { historyLoading: true, threadId: 'test-thread' },
+            global: { mocks: { $theme: createThemeMock() } },
+        });
+        try {
+            await vi.waitFor(() => expect(wrapper.findComponent(EditorContent).exists()).toBe(true));
+            const editor = wrapper.getComponent(EditorContent).props('editor')!;
+            const vm = wrapper.vm as unknown as {
+                triggerSend: () => Promise<SendResult>;
+                sendText: (text: string) => Promise<SendResult>;
+            };
+            expect(editor.isEditable).toBe(true);
+            editor.commands.insertContent('Early draft');
+            await flushPromises();
+            const send = wrapper.get<HTMLButtonElement>('[aria-label="Send message"]');
+            expect(send.element.disabled).toBe(true);
+            expect(await vm.triggerSend()).toMatchObject({ status: 'rejected', reason: 'busy' });
+            expect(await vm.sendText('Plugin')).toMatchObject({ status: 'rejected', reason: 'busy' });
+            await wrapper.setProps({ historyLoading: false });
+            await flushPromises();
+            expect(wrapper.emitted('send')).toBeUndefined();
+            expect(editor.getText()).toBe('Early draft');
+            expect(send.element.disabled).toBe(false);
+            await vm.triggerSend();
+            expect(wrapper.emitted('send')?.[0]?.[0]).toMatchObject({ text: 'Early draft' });
+        } finally {
+            wrapper.unmount();
+            process.client = client;
+        }
+    });
+
     it('keeps text typed while a saved draft is still loading instead of replacing it', async () => {
         const client = process.client; process.client = true;
         const blobRead = deferred<undefined>();
