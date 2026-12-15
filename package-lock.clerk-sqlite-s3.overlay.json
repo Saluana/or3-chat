@@ -50,7 +50,7 @@
         "lru-cache": "^11.5.2",
         "mammoth": "^1.13.0",
         "nuxt": "4.6.4",
-        "or3-provider-clerk": "0.0.14",
+        "or3-provider-clerk": "0.0.15",
         "or3-provider-s3": "0.0.18",
         "or3-provider-sqlite": "0.0.36",
         "or3-scroll": "0.1.6",
@@ -757,9 +757,9 @@
     },
     "node_modules/optionator": {
       "node_modules/or3-provider-clerk": {
-        "version": "0.0.14",
-        "resolved": "https://registry.npmjs.org/or3-provider-clerk/-/or3-provider-clerk-0.0.14.tgz",
-        "integrity": "sha512-Xx14Efiu03xoVSPv/x977sU60es1xnk+xZlswrU/Qb+u8GCQOere0NoIfKyLvTR8GG3gevsYvIT+w47nVfioFA==",
+        "version": "0.0.15",
+        "resolved": "https://registry.npmjs.org/or3-provider-clerk/-/or3-provider-clerk-0.0.15.tgz",
+        "integrity": "sha512-FZr7J3554ezUzIU3mtqRAaFKat/9ecI9qEAX5Cl6RS7e9vvvduQdbLy3kZSebbQQLOIDSX6r1MxECl9BtaVEpQ==",
         "license": "MIT",
         "dependencies": {
           "@clerk/nuxt": "3.1.44"
