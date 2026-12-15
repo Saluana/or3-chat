@@ -1,5 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+const historyMock = vi.fn();
+vi.mock('../../../../utils/plugins/acquisition/operation-store', () => ({
+    PluginAcquisitionOperationStore: class { list(id: string) { return historyMock(id); } },
+}));
 const listSelectedMock = vi.fn();
 const latestVersionMock = vi.fn();
 const resolveReleaseMock = vi.fn();
@@ -234,6 +238,20 @@ describe('plugin update check', () => {
             status: 'update-available', updateScope: { workspaceId: 'ws-2', count: 1, free: true },
         });
         enabledMock.mockResolvedValue([]);
+        expect((await callRoute()).plugins[0]).toMatchObject({ updateScope: { workspaceId: null, count: 0 } });
+    });
+
+    it('reuses only the completed site check for the installed bytes in an existing workspace', async () => {
+        const pluginId = 'or3.model-compare';
+        const version = '1.2.0';
+        listSelectedMock.mockResolvedValue([{ ...readyPackage(pluginId, version), packageDigest: 'current' }]);
+        enabledMock.mockResolvedValue([]);
+        const previous = { pluginId, version, installOnly: true, release: { packageTreeSha256: 'current' },
+            status: 'completed', workspaceId: 'ws-2' };
+        const wrong = [{ ...previous, workspaceId: 'deleted' }, { ...previous, status: 'failed' },
+            { ...previous, installOnly: false }, { ...previous, release: { packageTreeSha256: 'other' } }];
+        historyMock.mockResolvedValueOnce([...wrong, previous]).mockResolvedValueOnce(wrong);
+        expect((await callRoute()).plugins[0]).toMatchObject({ updateScope: { workspaceId: 'ws-2', count: 0 } });
         expect((await callRoute()).plugins[0]).toMatchObject({ updateScope: { workspaceId: null, count: 0 } });
     });
 

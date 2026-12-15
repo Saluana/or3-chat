@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, shallowRef } from 'vue';
+import { computed, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue';
+import { onBeforeRouteLeave } from 'vue-router';
 import SitePluginUpdate from '~/components/admin/SitePluginUpdate.vue';
 import { useMarketplaceUpdateCheck } from '~/composables/marketplace/useMarketplace';
 import type { AdminShop } from '~~/server/api/admin/shop/offers/index.get';
@@ -8,6 +9,16 @@ definePageMeta({ layout: 'admin', middleware: ['admin-auth'] });
 const check = useMarketplaceUpdateCheck();
 const shop = shallowRef<AdminShop>();
 const pending = ref(0);
+function warnOnLeave(event: BeforeUnloadEvent) {
+    event.preventDefault();
+    event.returnValue = true;
+}
+watch(pending, count => {
+    if (count) window.addEventListener('beforeunload', warnOnLeave);
+    else window.removeEventListener('beforeunload', warnOnLeave);
+});
+onUnmounted(() => window.removeEventListener('beforeunload', warnOnLeave));
+onBeforeRouteLeave(() => !pending.value || window.confirm('An update is still running. Leaving now may interrupt it. Leave anyway?'));
 const failure = ref('');
 const loading = ref(false);
 const rows = computed(() => (check.result.value?.plugins ?? []).map(entry => ({

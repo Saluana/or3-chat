@@ -43,7 +43,7 @@ onMounted(async () => {
     }
     try {
         const data = await $fetch<Preview, `/api/admin/plugins/site-catalog/${string}`>(
-            `/api/admin/plugins/site-catalog/${encodeURIComponent(pluginId)}`, { query: { version: version.value } });
+            `/api/admin/plugins/site-catalog/${encodeURIComponent(pluginId)}`, { query: { version: version.value, update: '1' } });
         if (data.pluginId !== pluginId || data.version !== version.value || !data.authority || !data.current?.catalogVisible ||
             (status === 'site-review' ? data.current.approvedRelease.version !== installedVersion
                 : !release || !sameRelease(data, release) || !sameRelease(data, data.current.approvedRelease))) {
@@ -82,7 +82,7 @@ async function finishListing(target: Preview) {
     const verified = await readShop(pluginId);
     if (!verified?.offer?.listed || !verified.offer.approved || verified.offer.review || !verified.release ||
         !sameRelease(target, verified.release)) throw Error('Installed ' + version + '. Check the listing in Shop settings.');
-    success.value = 'Installed ' + version + '. The Shop listing is up to date. Disabled workspaces can choose Enable in My plugins.';
+    success.value = 'Installed ' + version + '. The Shop listing is up to date. To turn it back on, choose Enable in My plugins.';
 }
 
 async function update() {
@@ -141,20 +141,21 @@ async function update() {
         <p v-if="success" role="status" class="text-(--ui-success)">{{ success }}</p>
         <p v-else-if="error" role="alert" class="text-(--ui-error)">{{ error }}</p>
         <template v-else-if="preview && entry.updateScope">
-            <p v-if="entry.status === 'update-available'" class="text-sm">Already approved. Finish installing this version to make it available.</p>
+            <p v-if="entry.status === 'update-available'" class="text-sm">Approved and ready to install.</p>
             <p v-if="entry.release?.releaseNotes" class="text-sm whitespace-pre-line wrap-anywhere">{{ entry.release.releaseNotes }}</p>
             <SiteReleaseReview :plugin-id="entry.pluginId" :version="preview.version" :digest="preview.packageTreeSha256"
                 :grants="preview.requestedGrants" :authority="preview.authority" />
             <p class="text-sm">
-                This approves the permissions above for {{ entry.updateScope.count }} active workspaces and the installation test.
-                Disabled workspaces stay off. Shop visibility and pricing stay the same.
-                <template v-if="entry.status === 'site-review'">Access may pause during installation. If this is a default for new workspaces, set it again after updating.</template>
+                Chat tests the update before switching versions. The permissions above apply to the test and workspaces using this plugin.
+                Disabled workspaces stay off. Pricing and visibility stay the same.
+                <template v-if="entry.status === 'site-review'">If this is a default for new workspaces, set it again after updating.</template>
             </p>
             <template v-if="!entry.updateScope.workspaceId">
                 <WorkspaceSelector v-model="choosing" description="Choose where to test the update without enabling it" @select="workspace = $event" />
-                <UButton color="neutral" variant="soft" :disabled="!!step" @click="choosing = true">{{ workspace?.name ?? 'Choose a test workspace' }}</UButton>
+                <UButton color="neutral" variant="soft" :disabled="!!step" @click="choosing = true">{{ workspace?.name ?? 'Choose where to run the first check' }}</UButton>
             </template>
             <div v-if="workspaceId" aria-live="polite">
+                <p v-if="step" class="mb-2 text-sm">Keep this page open until the update finishes.</p>
                 <UButton :loading="!!step" :disabled="!!step" @click="update">{{ step || 'Update to ' + version }}</UButton>
             </div>
         </template>

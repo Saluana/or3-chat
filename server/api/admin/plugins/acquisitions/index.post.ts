@@ -74,7 +74,7 @@ export default defineEventHandler(async (event) => {
     }
     const policy = await (body.access
         ? import('../../../../admin/plugins/site-policy').then(({ SitePluginPolicyStore }) => new SitePluginPolicyStore().read(body.pluginId, true))
-        : approvedSiteRelease(body.pluginId, body.version)).catch(() => {
+        : approvedSiteRelease(body.pluginId, body.version, undefined, Boolean(body.installOnly && body.expectedRelease && body.version))).catch(() => {
         throw createError({ statusCode: 503, statusMessage: 'Site approval could not be verified. Retry after checking the marketplace registry.' });
     });
     if (!policy || (body.access && (!policy.catalogVisible || policy.approvedRelease.version !== body.version))) throw createError({ statusCode: 409, statusMessage: 'Approve this exact release in Admin > Plugins before installing it.', data: { code: 'site-approval-required' } });

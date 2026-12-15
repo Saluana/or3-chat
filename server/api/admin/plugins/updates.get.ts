@@ -20,6 +20,7 @@ import { defineEventHandler } from 'h3';
 import { compare, valid } from 'semver';
 import { libraryLinkServiceFor } from '../../../admin/library/route-support';
 import type { LibraryEntitlementsView } from '../../../admin/library/link-service';
+import { PluginAcquisitionOperationStore } from '../../../utils/plugins/acquisition/operation-store';
 import { readUpdatePin } from '../../../utils/plugins/marketplace/update-pins';
 import { requireAdminApiContext } from '../../../admin/api';
 import { getWorkspaceSettingsStore } from '../../../admin/stores/registry';
@@ -113,7 +114,7 @@ export default defineEventHandler(async (event) => {
     for (const entry of installed) {
         try {
             await ensureSitePolicyMigrated(sitePolicies);
-            const sitePolicy = await sitePolicies.read(entry.pluginId);
+            const sitePolicy = await sitePolicies.read(entry.pluginId, true);
             if (!sitePolicy?.catalogVisible) {
                 plugins.push({ pluginId: entry.pluginId, installedVersion: entry.version, latestVersion: null,
                     status: 'blocked', reason: 'A site administrator must approve a release before it appears in Updates.' });
@@ -139,10 +140,20 @@ export default defineEventHandler(async (event) => {
                         if (enabled[index]?.includes(entry.pluginId)) enabledWorkspaceIds.push(chunk[index]!);
                     }
                 }
+                // Reuse a successful site installation check for these exact installed
+                // bytes. Never choose an unrelated workspace from a list of tenants.
+                let workspaceId = enabledWorkspaceIds[0] ?? (allWorkspaceIds.length === 1 ? allWorkspaceIds[0]! : null);
+                if (!workspaceId && entry.packageDigest) {
+                    const history = await new PluginAcquisitionOperationStore().list(entry.pluginId);
+                    workspaceId = history.find(operation => operation.installOnly && !operation.access && !operation.libraryGrant &&
+                        operation.status === 'completed' && operation.pluginId === entry.pluginId &&
+                        operation.version === entry.version && operation.release.packageTreeSha256 === entry.packageDigest &&
+                        workspaceIds.has(operation.workspaceId))?.workspaceId ?? null;
+                }
                 return {
                     enabledWorkspaceIds,
                     updateScope: {
-                        workspaceId: enabledWorkspaceIds[0] ?? (allWorkspaceIds.length === 1 ? allWorkspaceIds[0]! : null),
+                        workspaceId,
                         count: enabledWorkspaceIds.length,
                         fingerprint: enabledWorkspaceFingerprint(enabledWorkspaceIds),
                         free: catalog?.price?.kind === 'free',

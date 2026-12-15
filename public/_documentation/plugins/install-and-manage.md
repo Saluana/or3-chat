@@ -4,7 +4,7 @@ Open **Plugins → Shop**, select a plugin and review what it can do. Choose **G
 
 ## Site administrators
 
-Open **Admin → Shop → Plugins → Check for updates**. Review the installed version, proposed version and permissions, then choose **Update to …**. The site verifies the package and updates the existing Shop listing. If nobody uses the plugin yet, you may need to choose a workspace for the test. This leaves disabled plugins off.
+Open **Admin → Shop → Plugins → Check for updates**. Review the installed version, proposed version and permissions, then choose **Update to …**. Keep the page open while Chat tests the update and refreshes the Shop listing. The current release stays available during testing. Chat reuses an active workspace or the previous installation workspace when available. If there’s no suitable record, choose a workspace once. Testing leaves disabled plugins off.
 
 After the update, users can open **My plugins** and choose **Enable** for a disabled plugin. **Show hidden** only restores a row to the list. New users get the installed version from **Shop**.
 

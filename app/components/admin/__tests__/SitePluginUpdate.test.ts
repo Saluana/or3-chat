@@ -15,9 +15,9 @@ const release = { version: '0.4.0', packageTreeSha256: 'new', releaseId: 'id', a
 const offer = { revision: 1, listed: true, approved: true, featured: false, terms: { kind: 'free' },
     reviewedLicense: { textSha256: 'license', expression: 'MIT' } };
 const listing = { pluginId, name: 'OR3 Tasks', offer } as unknown as AdminShopPlugin;
-async function render(approved = true, stale = false, changedLicense = false) {
+async function render(approved = true, stale = false, changedLicense = false, count = 1) {
     const entry = { pluginId, installedVersion: '0.3.2',
-        updateScope: { workspaceId: 'w', count: 1, free: true, fingerprint: 'set' },
+        updateScope: { workspaceId: 'w', count, free: true, fingerprint: 'set' },
         ...(approved ? { status: 'update-available', latestVersion: '0.4.0', release }
             : { status: 'site-review', reviewVersion: '0.4.0', latestVersion: null }),
     } as MarketplaceUpdateCheckPlugin;
@@ -69,4 +69,23 @@ it('does not confirm a changed Shop license', async () => {
     await flushPromises();
     expect(wrapper.text()).toContain('confirm the license');
     expect(api.mock.calls.filter(([, options]) => options?.method === 'POST')).toHaveLength(1);
+});
+
+it('uses the previous test workspace without asking or enabling it when no workspaces are active', async () => {
+    const { wrapper, api } = await render(true, false, false, 0);
+    expect(wrapper.findAll('button').map(button => button.text())).toEqual(['Update to 0.4.0']);
+    await wrapper.get('button').trigger('click');
+    await flushPromises();
+    expect(start).toHaveBeenCalledWith(expect.objectContaining({ workspaceId: 'w', installOnly: true }));
+    expect(api.mock.calls.some(([url]) => url.includes('workspace-enable'))).toBe(false);
+    expect(wrapper.text()).toContain('Shop listing is up to date');
+});
+it('leaves the Shop listing untouched if installation fails', async () => {
+    const { wrapper, api } = await render(false);
+    start.mockRejectedValueOnce(new Error('Test failed'));
+    await wrapper.get('button').trigger('click');
+    await flushPromises();
+    expect(wrapper.get('[role="alert"]').text()).toContain('Test failed');
+    expect(api.mock.calls.some(([url]) => url.includes('shop/offers'))).toBe(false);
+    expect(wrapper.emitted('busy')).toEqual([[true], [false]]);
 });

@@ -103,9 +103,9 @@ export async function ensureSitePolicyMigrated(store = new SitePluginPolicyStore
 }
 
 /** Current decision and signed exact release; a newer registry version cannot replace it. */
-export async function approvedSiteRelease(pluginId: string, version?: string, store = new SitePluginPolicyStore()): Promise<SitePluginPolicy | null> {
+export async function approvedSiteRelease(pluginId: string, version?: string, store = new SitePluginPolicyStore(), forAcquisition = false): Promise<SitePluginPolicy | null> {
     await ensureSitePolicyMigrated(store);
-    const policy = await store.read(pluginId);
+    const policy = await store.read(pluginId, forAcquisition);
     if (!policy?.catalogVisible || (version !== undefined && version !== policy.approvedRelease.version)) return null;
     const signed = await signedRelease(pluginId, policy.approvedRelease.version);
     if (signed.releaseId !== policy.approvedRelease.releaseId ||
