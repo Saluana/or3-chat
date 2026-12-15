@@ -69,6 +69,7 @@
                 </button>
                 <button
                     type="button"
+                    v-if="!isMobile"
                     class="plugin-library-pin"
                     :aria-pressed="isPinned(page)"
                     :aria-label="isPinned(page) ? `Unpin ${page.label} from the side rail` : `Pin ${page.label} to the side rail`"

@@ -361,6 +361,22 @@ describe('PortableClientView host actions', () => {
         wrapper.unmount();
     });
 
+    it('offers a retry for expired sign-in without showing the server error', async () => {
+        sourceMock.mockReturnValue({ descriptor: { name: 'Tasks' }, workspaceId: 'ws-1' });
+        activations.set('sample.plugin', activation({
+            status: 'blocked', blockCode: 'activation-session-required', blockMessage: 'Unauthorized',
+        }));
+        const wrapper = mount(PortableClientView, { props: { pluginId: 'sample.plugin', surface: 'sidebar' }, global });
+        const panel = wrapper.get('[data-testid="portable-plugin-blocked"]');
+        expect(panel.text()).toContain('verify your sign-in');
+        expect(panel.text()).not.toContain('Unauthorized');
+        activateMock.mockResolvedValueOnce(activation());
+        await panel.get('button').trigger('click');
+        await flushPromises();
+        expect(activateMock).toHaveBeenCalled();
+        wrapper.unmount();
+    });
+
     it('keeps typed fields and offers restart after a stopped activation', async () => {
         sourceMock.mockReturnValue({ descriptor: {}, workspaceId: 'ws-1', runtimeEntry: undefined });
         activations.set(

@@ -11,7 +11,7 @@
         <div v-if="preview !== null" ref="impact" tabindex="-1" class="or3-new-content space-y-3 outline-none" data-testid="shop-offer-impact">
             <p class="text-lg font-medium">{{ keeps(preview, 'About ') }}</p>
             <p class="text-sm">This covers everyone who can use it now in a workspace, even if they never opened it, and everyone who already added it. Each person is counted once, and it stays theirs.</p>
-            <p class="text-sm"><strong>New users will need the plan.</strong> A current trial counts.</p>
+            <p class="text-sm"><strong>New users need their own Cloud access.</strong> Trials and complimentary access count.</p>
             <p class="text-sm opacity-70">The list is fixed when you confirm, so the final number can differ if people join or leave before then.</p>
         </div>
 
@@ -107,7 +107,7 @@ const termItems = computed(() => [
         label: 'Included in plan', value: 'plan', disabled: !props.planAvailable || mustBeFree.value,
         description: mustBeFree.value ? 'Not available. This license only lets you offer the plugin for free.'
             : !props.planAvailable ? 'Not available. This needs OR3 Cloud billing.'
-            : 'People need their own plan or trial.',
+            : 'Includes paid plans, active trials and complimentary Cloud access.',
     },
 ]);
 /** The server makes the same decision. This only adds the step that explains it. */
@@ -181,7 +181,7 @@ async function submit() {
             await nextTick();
             impact.value?.focus();
         } else {
-            emit('saved', `${props.plugin.name} is ${props.show ? 'listed' : 'saved and stays hidden'}.${restricts.value ? ` ${kept === 0 ? 'Nobody had it before.' : `${kept} ${kept === 1 ? 'person keeps' : 'people keep'} it.`} New users need the plan.` : ''}`);
+            emit('saved', `${props.plugin.name} is ${props.show ? 'listed' : 'saved and stays hidden'}.${restricts.value ? ` ${kept === 0 ? 'Nobody had it before.' : `${kept} ${kept === 1 ? 'person keeps' : 'people keep'} it.`} New users need Cloud access.` : ''}`);
         }
     } catch (error) {
         failure.value = shopOfferError(error);

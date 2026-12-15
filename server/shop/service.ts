@@ -297,7 +297,7 @@ export async function savePluginClaim(
             }
             forgetShopRecords(event);
             const { access } = await resolveShopAccess(event, pluginId, visitor.userId);
-            if (access === 'plan-required') refuse('plan_required', 'This plugin is included in the paid plan.', 402);
+            if (access === 'plan-required') refuse('plan_required', 'This plugin requires Cloud access.', 402);
             if (access === 'unavailable') refuse('cannot_check', 'Access cannot be checked right now. Try again.', 503);
             await claimPlugin(visitor.userId, pluginId, { ...request, lasting: offer.terms.kind === 'free' });
         });

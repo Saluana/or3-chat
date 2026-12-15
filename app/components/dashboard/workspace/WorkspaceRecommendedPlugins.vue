@@ -53,7 +53,7 @@ function status({ plugin, optional }: RecommendedPlugin) {
     const terms = plugin.action === 'open' ? 'Active'
         : plugin.owned ? 'In My plugins'
         : plugin.terms?.kind === 'free' ? 'Free'
-        : plugin.terms?.kind === 'plan' ? 'Included in the paid plan' : '';
+        : plugin.terms?.kind === 'plan' ? 'Included with Cloud' : '';
     return [optional ? 'Optional' : plugin.action === 'open' ? 'Required' : 'Required · Needs attention', terms].filter(Boolean).join(' · ');
 }
 </script>

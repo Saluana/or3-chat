@@ -63,7 +63,7 @@ import { requestWorkspacePluginReconcile } from './workspace-plugin-coordinator'
 import { isPluginPauseReason, type PluginPauseReason } from '~~/shared/plugins/access-policy';
 import { resolvePackageDescriptor } from '~~/shared/plugins/descriptor-resolver';
 import { getKvByName, getKvRecordByName, setKvByName, tombstoneKvByName } from '~/db/kv';
-import { getCachedSessionContext } from '~/composables/auth/useSessionContext';
+import { getCachedSessionContext, refreshCachedSessionContext } from '~/composables/auth/useSessionContext';
 import { getActiveWorkspaceId, getDb, getWorkspaceGeneration } from '~/db/client';
 import { PORTABLE_FILE_GRANTS, PORTABLE_FILE_METHODS } from '@or3/plugin-sdk';
 import type { Kv } from '~/db/schema';
@@ -534,6 +534,24 @@ function readGrants(descriptor: PackageV2PluginDescriptor) {
     };
 }
 
+// A suspended PWA can resume with an expired session cookie. Only retry a
+// rejected startup request, never a plugin action or a permission denial.
+async function requestPluginStartup(
+    request: () => Promise<Response>,
+    workspaceId: string,
+    isCurrent: () => boolean
+): Promise<Response> {
+    const before = getCachedSessionContext();
+    const userId = before?.authenticated && before.workspace?.id === workspaceId ? before.user?.id : null;
+    const response = await request();
+    if (response.status !== 401 || !isCurrent() || !userId) return response;
+    await refreshCachedSessionContext();
+    const after = getCachedSessionContext();
+    if (!isCurrent() || !after?.authenticated || after.user?.id !== userId ||
+        after.workspace?.id !== workspaceId) return response;
+    return request();
+}
+
 /**
  * Ask the server for an activation handle before the sandbox starts. The server
  * re-derives the plugin, workspace, acting user, generation, selected package
@@ -541,13 +559,15 @@ function readGrants(descriptor: PackageV2PluginDescriptor) {
  * letting the sandbox run without a verified identity.
  */
 export async function mintHostActivation(
-    pluginId: string
+    pluginId: string,
+    workspaceId = clientSources.get(pluginId)?.workspaceId ?? '',
+    isCurrent = () => true
 ): Promise<
     | { readonly ok: true; readonly activationId: string; readonly generation: number; readonly packageDigest: string; readonly approvedGrants: readonly string[] }
     | { readonly ok: false; readonly message: string; readonly code: string }
 > {
     try {
-        const response = await fetch('/api/plugins/isolation/activation', {
+        const response = await requestPluginStartup(() => fetch('/api/plugins/isolation/activation', {
             method: 'POST',
             credentials: 'same-origin',
             headers: {
@@ -555,20 +575,24 @@ export async function mintHostActivation(
                 'x-or3-plugin-intent': 'plugin',
             },
             body: JSON.stringify({ pluginId }),
-        });
+        }), workspaceId, isCurrent);
         if (!response.ok) {
-            let message = `The host refused to activate this plugin (${response.status})`;
-            try {
-                const payload = (await response.json()) as {
-                    statusMessage?: unknown;
-                    message?: unknown;
-                };
-                if (typeof payload.statusMessage === 'string') message = payload.statusMessage;
-                else if (typeof payload.message === 'string') message = payload.message;
-            } catch {
-                // A non-JSON refusal keeps the status text.
+            if (response.status === 401) {
+                return { ok: false, code: 'activation-session-required', message: 'Sign in again to open this plugin.' };
             }
-            return { ok: false, message, code: response.status === 408 || response.status === 429 || response.status >= 500 ? 'activation-unavailable' : 'activation-refused' };
+            if (response.status === 403) {
+                const payload = await response.json().catch(() => null);
+                if (payload?.data?.reason === 'plan-required') {
+                    return { ok: false, code: 'plan-required', message: 'This plugin requires an active Cloud plan.' };
+                }
+                if (payload?.data?.reason === 'shop-unavailable') {
+                    return { ok: false, code: 'activation-unavailable', message: 'Could not check plugin access.' };
+                }
+            }
+            if (response.status === 408 || response.status === 429 || response.status >= 500) {
+                return { ok: false, code: 'activation-unavailable', message: 'The plugin could not connect. Try again.' };
+            }
+            return { ok: false, code: 'activation-refused', message: 'This plugin is unavailable in this workspace.' };
         }
         const payload = (await response.json()) as {
             activation?: { activationId?: unknown; generation?: unknown; packageDigest?: unknown; approvedGrants?: unknown };
@@ -813,7 +837,7 @@ async function startPortableClient(input: ActivatePortableInput, epoch: number):
      * approved grants into an opaque handle. The sandbox never sees or names
      * those fields, and the capability route resolves the handle on every call.
      */
-    const minted = await mintHostActivation(pluginId);
+    const minted = await mintHostActivation(pluginId, workspaceId, () => holdsActivationEpoch(pluginId, epoch));
     if (!holdsActivationEpoch(pluginId, epoch)) {
         if (minted.ok) void revokeHostActivationHandle(minted.activationId);
         return superseded();
@@ -1109,7 +1133,11 @@ export async function ensurePortableClientActivation(
 export async function restartPortableClient(pluginId: string): Promise<PortableActivation> {
     const source = clientSources.get(pluginId);
     if (!source) throw new Error('This plugin is unavailable in the current workspace.');
-    const response = await fetch('/api/plugins/runtime-manifest?scope=enabled', { credentials: 'same-origin', cache: 'no-store' });
+    const response = await requestPluginStartup(
+        () => fetch('/api/plugins/runtime-manifest?scope=enabled', { credentials: 'same-origin', cache: 'no-store' }),
+        source.workspaceId,
+        () => clientSources.get(pluginId) === source
+    );
     if (!response.ok) throw new Error('The plugin state could not be refreshed. Try again.');
     const manifest = await response.json() as import('~~/shared/plugins/runtime-manifest').PluginRuntimeManifestResponse;
     if (clientSources.get(pluginId) !== source || manifest.workspaceId !== source.workspaceId) {

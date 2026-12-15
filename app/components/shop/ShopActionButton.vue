@@ -111,7 +111,7 @@ const RESULT_MESSAGES: Record<ShopSetupResult['setup'], string> = {
     'needs-setup': 'Saved to My plugins. Finish setup to turn it on.',
     'needs-approval': 'Saved to My plugins. An administrator needs to approve it before it can be turned on.',
     retry: 'Saved to My plugins, but it isn’t on yet. Continue setup to try again.',
-    locked: 'Saved to My plugins. It needs the paid plan to turn on.',
+    locked: 'Saved to My plugins. You need Cloud access to enable it.',
     'ask-owner': 'Saved to My plugins. Only a workspace owner can enable it.',
 };
 

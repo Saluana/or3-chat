@@ -104,7 +104,8 @@ export default defineEventHandler(async (event) => {
     if (!access.decision.allowed) {
         throw createError({
             statusCode: 403,
-            statusMessage: `Plugin access denied (${access.decision.reasons.join(', ')})`,
+            statusMessage: 'Plugin access denied',
+            data: { reason: access.decision.reasons[0] },
         });
     }
 

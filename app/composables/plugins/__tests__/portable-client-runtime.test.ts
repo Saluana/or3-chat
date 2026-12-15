@@ -21,6 +21,12 @@ vi.mock('~~/shared/plugins/isolation/portable-bootstrap', () => ({
     startPortableWorker: startPortableWorkerMock,
 }));
 
+const session = vi.hoisted(() => ({ read: vi.fn(), refresh: vi.fn() }));
+vi.mock('~/composables/auth/useSessionContext', () => ({
+    getCachedSessionContext: session.read,
+    refreshCachedSessionContext: session.refresh,
+}));
+
 const fetchMock = vi.fn();
 vi.stubGlobal('$fetch', fetchMock);
 const revocationRequests: string[] = [];
@@ -104,6 +110,8 @@ function startedRuntime(label: string) {
 }
 
 beforeEach(async () => {
+    session.read.mockReset();
+    session.refresh.mockReset();
     startPortableWorkerMock.mockReset();
     reconcileMock.mockReset();
     fetchMock.mockReset();
@@ -367,6 +375,41 @@ describe('demand-driven activation', () => {
         expect(restarted?.status).toBe('active');
         expect(restarted?.generation).toBe(2);
         expect(revocationRequests).toEqual(['act_test_1']);
+    });
+
+    it.each(['same', 'signed out', 'other user', 'other workspace', 'still expired'])(
+        'retries a rejected startup only once in the original session scope (%s)',
+        async outcome => {
+            const before = { authenticated: true, user: { id: 'me' }, workspace: { id: 'ws-1' } };
+            session.read.mockReturnValue(before);
+            session.refresh.mockImplementation(async () => {
+                if (outcome === 'signed out') session.read.mockReturnValue(null);
+                if (outcome === 'other user') session.read.mockReturnValue({ ...before, user: { id: 'other' } });
+                if (outcome === 'other workspace') session.read.mockReturnValue({ ...before, workspace: { id: 'ws-2' } });
+            });
+            vi.mocked(fetch).mockResolvedValueOnce(new Response(null, { status: 401 }));
+            if (outcome === 'still expired') vi.mocked(fetch).mockResolvedValueOnce(new Response(null, { status: 401 }));
+            startPortableWorkerMock.mockResolvedValue(startedRuntime('ready'));
+            setPortableClientSource({ descriptor: descriptor(), workspaceId: 'ws-1', runtimeEntry: undefined });
+            const result = await ensurePortableClientActivation('sample.plugin');
+            expect(session.refresh).toHaveBeenCalledTimes(1);
+            const starts = vi.mocked(fetch).mock.calls.filter(([, init]) => init?.method === 'POST');
+            expect(starts).toHaveLength(['same', 'still expired'].includes(outcome) ? 2 : 1);
+            if (outcome === 'same') expect(result?.status).toBe('active');
+            else {
+                expect(result?.blockCode).toBe('activation-session-required');
+                expect(startPortableWorkerMock).not.toHaveBeenCalled();
+            }
+        }
+    );
+
+    it('does not retry a plan denial as a sign-in failure', async () => {
+        session.read.mockReturnValue({ authenticated: true, user: { id: 'me' }, workspace: { id: 'ws-1' } });
+        vi.mocked(fetch).mockResolvedValueOnce(Response.json({ data: { reason: 'plan-required' } }, { status: 403 }));
+        setPortableClientSource({ descriptor: descriptor(), workspaceId: 'ws-1', runtimeEntry: undefined });
+        expect((await ensurePortableClientActivation('sample.plugin'))?.blockCode).toBe('plan-required');
+        expect(session.refresh).not.toHaveBeenCalled();
+        expect(startPortableWorkerMock).not.toHaveBeenCalled();
     });
 
     it('blocks the activation when the host refuses to mint a handle', async () => {
