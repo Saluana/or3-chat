@@ -337,7 +337,10 @@
                           ? 'pt-[46px] h-full'
                           : 'pt-0 h-full',
                     'relative flex flex-row gap-0 items-stretch w-full pane-container',
-                    { 'pane-container--multiple': panes.length > 1 && !isMobile },
+                    {
+                        'pane-container--multiple': panes.length > 1 && !isMobile,
+                        'pane-container--mobile-header': isMobile && workspaceTabsLayoutReserved,
+                    },
                 ]"
             >
                 <div

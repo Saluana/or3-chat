@@ -779,6 +779,8 @@ watch(activeKey, async (key, previous) => {
 .or3-palette-very-short .or3-palette-aside[data-expanded] { max-height: 100%; }
 .or3-palette-very-short .or3-palette-listbox > [role='presentation'] { padding-top: 4px; }
 @media (max-width: 639px) {
+    /* The full-screen dialog covers the shell, including any billing banner. */
+    .or3-palette { padding-top: var(--or3-safe-top); }
     .or3-palette-query { padding: 10px 16px; gap: 8px; }
     .or3-palette-query-field {
         display: flex;
