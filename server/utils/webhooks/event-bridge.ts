@@ -1,3 +1,4 @@
+import { isPrivateWebhookEvent } from './private-event';
 import type { NitroApp } from 'nitropack';
 import { buildWebhookPayload, canReceiveWebhookPayload } from './payload';
 import type { WebhookDispatcher } from './dispatcher';
@@ -223,6 +224,7 @@ export function createWebhookEventBridge(
         hookName: string,
         args: HookArgs
     ): Promise<void> {
+        if (isPrivateWebhookEvent(hookName)) return;
         const primaryPayload = args.length === 1 ? args[0] : args;
         const workspaceId =
             extractWorkspaceId(primaryPayload) ?? extractWorkspaceIdFromArgs(args);
@@ -319,7 +321,7 @@ export function createWebhookEventBridge(
         },
 
         async refreshCustomHookListeners() {
-            const nextHooks = new Set(await store.listActiveCustomHookNames());
+            const nextHooks = new Set((await store.listActiveCustomHookNames()).filter(name => !isPrivateWebhookEvent(name)));
             for (const [hookName, unhook] of customUnhooks.entries()) {
                 if (!nextHooks.has(hookName)) {
                     unhook();

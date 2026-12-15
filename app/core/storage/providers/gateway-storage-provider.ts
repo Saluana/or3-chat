@@ -108,11 +108,13 @@ export function createGatewayStorageProvider(
                 method?: string;
                 storageId?: string;
                 intentId?: string;
+                reused?: true;
             }>('/api/storage/presign-upload', {
                 workspace_id: input.workspaceId,
                 hash: input.hash,
                 mime_type: input.mimeType,
                 size_bytes: input.sizeBytes,
+                expected_storage_id: input.expectedStorageId,
                 expires_in_ms: input.expiresInMs,
                 disposition: input.disposition,
                 file_kind_capability: FILE_KIND_CAPABILITY,
@@ -120,11 +122,12 @@ export function createGatewayStorageProvider(
 
             return {
                 url: result.url,
-                expiresAt: result.expiresAt,
+                expiresAt: result.reused ? 0 : result.expiresAt,
                 headers: result.headers,
                 method: result.method,
                 storageId: result.storageId,
                 intentId: result.intentId,
+                ...(result.reused === true ? { reused: true } : {}),
             };
         },
 

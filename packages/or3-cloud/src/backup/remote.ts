@@ -1,3 +1,4 @@
+import { assertLegacyBackupStorage } from './generation-safety';
 import { randomUUID } from 'node:crypto';
 import { readFile, rm, stat } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -19,6 +20,7 @@ const TRANSFER_ENV = [...SOURCE_ENV, 'OR3_STORAGE_S3_ACCESS_KEY_ID', 'OR3_STORAG
 
 /** The saved identity contains no credentials and cannot collapse endpoint paths. */
 export function remoteSource(env: Record<string, string>): RemoteSource {
+  assertLegacyBackupStorage(env);
   if (env.OR3_SYNC_PROVIDER !== 'sqlite' || env.NUXT_PUBLIC_STORAGE_PROVIDER !== 's3' || env.OR3_SQLITE_DRIVER && env.OR3_SQLITE_DRIVER !== 'better-sqlite3') throw new Error('Unsupported offline S3 backup provider profile.');
   let endpoint: URL;
   try { endpoint = new URL((env.OR3_STORAGE_S3_ENDPOINT ?? '').trim()); } catch { throw new Error('Invalid S3 recovery configuration.'); }
@@ -44,6 +46,7 @@ type ImageIdentity = Pick<ManagedState, 'image' | 'imageDigest'>;
 
 /** The caller must supply a manifest already authenticated for this deployment. */
 export async function preflightRemoteRestore(directory: string, manifest: Extract<BackupManifest, { schemaVersion: 2 }>, target: Record<string, string>, backupDir: string) {
+  assertLegacyBackupStorage(target);
   if (manifest.remote.kind === 's3-copy-v1') {
     try { return await reconcileRemoteTarget(directory, manifest, target, backupDir, manifest.remote); }
     catch (error) {

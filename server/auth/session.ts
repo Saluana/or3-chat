@@ -28,6 +28,7 @@ import { LRUCache } from 'lru-cache';
 import type { SessionContext } from '~/core/hooks/hook-types';
 import type { ProviderSession } from './types';
 import { getAuthProvider } from './registry';
+import { assertAccountOpen } from '../utils/account-deletion/registry';
 import { useRuntimeConfig } from '#imports';
 import { isSsrAuthEnabled } from '../utils/auth/is-ssr-auth-enabled';
 import { recordSessionResolution, recordProviderError } from './metrics';
@@ -44,6 +45,14 @@ import { provisionWorkspaceDefaults } from '../workspaces/provisioning';
 
 const SESSION_CONTEXT_KEY_PREFIX = '__or3_session_context_';
 const REQUEST_ID_KEY = '__or3_request_id';
+
+// Never copy token claims to the public session or the cross-request cache.
+// In particular, only the provider session verified on THIS request may
+// attest factor age or the Basic Auth session ID for a closure confirmation.
+const requestIdentities = new WeakMap<H3Event, ProviderSession>();
+export function verifiedAccountSession(event: H3Event) {
+    return requestIdentities.get(event);
+}
 const DEFAULT_SHARED_SESSION_CACHE_TTL_MS = 60_000;
 const MAX_SHARED_SESSION_CACHE_ENTRIES = 2_000;
 
@@ -240,6 +249,9 @@ async function resolveSessionContextAttempt(
     // Check cache first
     if (event.context[cacheKey]) {
         const cached = event.context[cacheKey] as SessionContext;
+        if (cached.authenticated && cached.provider && cached.providerUserId) {
+            assertAccountOpen(cached.provider, cached.providerUserId, cached.user?.id);
+        }
         admit?.(cached.authenticated && cached.provider && cached.providerUserId ? {
             provider: cached.provider, providerUserId: cached.providerUserId,
         } : null);
@@ -301,6 +313,13 @@ async function resolveSessionContextAttempt(
         return nullSession;
     }
 
+    // Check persisted closure even on another worker and before invite
+    // acceptance or the first lookup capable of recreating a deleted user.
+    const checkIdentity = (userId?: string) =>
+        assertAccountOpen(providerSession.provider, providerSession.user.id, userId);
+    checkIdentity();
+    requestIdentities.set(event, providerSession);
+
     // Only the configured provider can supply an identity. Admit it before
     // workspace/registration work (including invite consumption).
     admit?.({ provider: providerSession.provider, providerUserId: providerSession.user.id });
@@ -326,6 +345,7 @@ async function resolveSessionContextAttempt(
                 : sharedCached.session.deploymentAdmin;
             if (revision === getAuthorizationRevision(providerSession.provider, providerSession.user.id, storeId)
                 && currentAdmin === sharedCached.session.deploymentAdmin) {
+                checkIdentity(sharedCached.session.user?.id);
                 recordSessionResolution(true);
                 event.context[cacheKey] = sharedCached.session;
                 if (getCookie(event, TEMPLATE_INTENT)) deleteCookie(event, TEMPLATE_INTENT, { path: '/' });
@@ -374,6 +394,7 @@ async function resolveSessionContextAttempt(
               })
             : null;
 
+        checkIdentity(existingUser?.userId);
         if (existingUser) {
             userId = existingUser.userId;
         } else {
@@ -420,6 +441,7 @@ async function resolveSessionContextAttempt(
                 });
             }
 
+            checkIdentity();
             if (registrationDecision.invite) {
                 const invite = registrationDecision.invite;
                 const signup = 'purpose' in invite.payload;
@@ -476,6 +498,7 @@ async function resolveSessionContextAttempt(
                     createdUser = result.createdUser;
                     if (result.personalWorkspace) signupWorkspace = { ...result.personalWorkspace, created: true };
                 }
+                checkIdentity(userId);
                 if (createdUser) {
                     try {
                         await emitWebhookSystemHook('auth.user:action:created', {
@@ -497,6 +520,7 @@ async function resolveSessionContextAttempt(
                     displayName: providerSession.user.displayName,
                 });
                 userId = created.userId;
+                checkIdentity(userId);
                 if (created.firstWorkspace) signupWorkspace = { ...created.firstWorkspace, created: true };
                 await emitWebhookSystemHook('auth.user:action:created', {
                     userId,
@@ -506,14 +530,17 @@ async function resolveSessionContextAttempt(
             }
         }
 
+        checkIdentity(userId);
         // Get or create default workspace
         const { workspaceId, workspaceName, created } =
             signupWorkspace ?? await store.getOrCreateDefaultWorkspace(userId);
 
+        checkIdentity(userId);
         // A template supplies its selected plugins during setup in place of site defaults.
         const templateAssigned = getCookie(event, TEMPLATE_INTENT) && await (await import('../workspace-templates/signup'))
             .consumeSignupIntent(event, userId, created && !existingUser && !teamInvite ? workspaceId : undefined);
         if (created && !templateAssigned) {
+            checkIdentity(userId);
             try {
                 const provisioning = await provisionWorkspaceDefaults(event, workspaceId, { ownerUserId: userId, name: workspaceName });
                 if (provisioning.warnings.length) {
@@ -551,6 +578,7 @@ async function resolveSessionContextAttempt(
             return retryResolution();
         }
 
+        checkIdentity(userId);
         const workspaceInfo = {
             id: workspaceId,
             name: workspaceName,
@@ -585,6 +613,9 @@ async function resolveSessionContextAttempt(
         });
         return sessionContext;
     } catch (error) {
+        // An account fence must not be downgraded to a provisioning error
+        // or treated as an anonymous session by the failure policy.
+        checkIdentity();
         if (authorizationChanged()) return retryResolution();
         recordSessionResolution(false);
         // Log structured error for workspace provisioning failures

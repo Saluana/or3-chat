@@ -5,9 +5,9 @@ import type {
     ExternalStorageGenerationRecord,
 } from './generation-lifecycle';
 
-/** Dormant trusted-server upload contract. No registry or runtime capability
- * selects it. The caller must resolve the current session and authorize the
- * workspace before using owner-bound methods; userId is not client authority.
+/** Trusted-server upload contract for explicitly paired providers.
+ * Resolve the current session and authorize the workspace before using
+ * owner-bound methods. The client cannot supply the trusted userId.
  * Generation upload credentials must be rejected by legacy mutable-path routes.
  */
 export interface ExternalStorageGenerationUploadKey extends ExternalStorageGenerationKey {
@@ -31,7 +31,7 @@ export interface ExternalStorageGenerationUploadIntent extends ExternalStorageGe
     expiresAt: number;
     state: 'reserved' | 'ready' | 'published_pending_metadata' | 'materialized'
         | 'abandon_claimed' | 'abandoned';
-    /** Trusted immutable filesystem readiness identity, never a client proof. */
+    /** Trusted immutable storage readiness identity, never a client proof. */
     readyReceiptId?: string;
     readyAt?: number;
     publishedAt?: number;

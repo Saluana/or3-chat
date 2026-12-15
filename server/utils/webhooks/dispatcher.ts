@@ -1,4 +1,5 @@
 import { policyNumber } from '../../../shared/config/operator-policy';
+import { assertUserOpen, isAccountClosed } from '../account-deletion/registry';
 import { webhookHasCurrentAccess } from './membership';
 import { randomUUID } from 'node:crypto';
 import { fetch as undiciFetch } from 'undici';
@@ -206,7 +207,8 @@ export function createWebhookDispatcher(
 
     async function fetchWithValidatedRedirects(
         targetUrl: string,
-        init: RequestInit & { dispatcher?: unknown }
+        init: RequestInit & { dispatcher?: unknown },
+        webhook: WebhookRegistration
     ): Promise<Response> {
         let currentUrl = targetUrl;
         let currentInit = init;
@@ -217,6 +219,9 @@ export function createWebhookDispatcher(
                 blockPrivateIps: config.blockPrivateIps,
                 resolver: config.urlResolver,
             });
+            // DNS and each redirect yield control after membership checks.
+            // Never start a new request for a user fenced in the meantime.
+            if (webhook.scope === 'user' && webhook.user_id) assertUserOpen(webhook.user_id);
             const response = await fetchImpl(parsedUrl.toString(), {
                 ...currentInit,
                 redirect: 'manual',
@@ -274,7 +279,7 @@ export function createWebhookDispatcher(
     let processing = false;
 
     async function deliver(
-        targetUrl: string,
+        webhook: WebhookRegistration,
         body: string,
         signingSecret: string,
         eventType: string,
@@ -291,13 +296,13 @@ export function createWebhookDispatcher(
         );
 
         try {
-            const response = await fetchWithValidatedRedirects(targetUrl, {
+            const response = await fetchWithValidatedRedirects(webhook.url, {
                 method: 'POST',
                 headers,
                 body,
                 signal: controller.signal,
                 dispatcher: agent as never,
-            });
+            }, webhook);
 
             const responseBody = await readResponsePrefix(response);
             return {
@@ -327,8 +332,11 @@ export function createWebhookDispatcher(
         log: Awaited<ReturnType<WebhookStore['claimPendingDeliveries']>>[number]
     ): Promise<void> {
         const webhook = await store.getWebhook(log.webhook_id);
+        // Closure atomically removes both the registration and its logs.
+        // A pre-closure batch may still hold a claim for a now absent row.
+        if (!webhook) return;
         if (
-            !webhook?.enabled ||
+            !webhook.enabled ||
             !canReceiveWebhookPayload(webhook, log.event_type, log.request_payload) ||
             !await webhookHasCurrentAccess(store, webhook)
         ) {
@@ -369,13 +377,14 @@ export function createWebhookDispatcher(
         }
 
         const result = await deliver(
-            webhook.url,
+            webhook,
             log.request_payload,
             signingSecret,
             log.event_type,
             log.event_id
         );
 
+        if (webhook.scope === 'user' && webhook.user_id && isAccountClosed(webhook.user_id)) return;
         if (result.success) {
             await store.updateDeliveryLog(log.id, {
                 status: 'success',
@@ -486,7 +495,7 @@ export function createWebhookDispatcher(
         ) {
 
             return deliver(
-                webhook.url,
+                webhook,
                 JSON.stringify(payload),
                 signingSecret,
                 payload.event,

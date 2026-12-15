@@ -46,6 +46,7 @@ const BodySchema = z.object({
     hash: z.string().trim().min(1).max(256),
     mime_type: z.string().trim().min(1).max(255),
     size_bytes: z.number().int().nonnegative(),
+    expected_storage_id: z.string().min(1).max(2048).optional(),
     expires_in_ms: z.number().int().min(1).max(86_400_000).optional(),
     disposition: z.enum(['inline', 'attachment']).optional(),
     file_kind_capability: z.literal(FILE_KIND_CAPABILITY).optional(),
@@ -169,6 +170,11 @@ export default defineEventHandler(async (event) => {
         throw createError({ statusCode: 500, statusMessage: 'Storage adapter not configured' });
     }
 
+    const expectedStorageId = body.data.expected_storage_id;
+    if (expectedStorageId && !adapter.externalStorageGenerations) {
+        throw createError({ statusCode: 409, statusMessage: 'Generation restore unavailable' });
+    }
+
     // Optional per-workspace storage quota enforcement
     const workspaceQuotaBytes = toPositiveFiniteNumber(
         storageConfig?.workspaceQuotaBytes
@@ -206,15 +212,21 @@ export default defineEventHandler(async (event) => {
         expiresInMs: body.data.expires_in_ms,
         disposition: body.data.disposition,
         workspaceQuotaBytes,
+        ...(expectedStorageId ? { expectedStorageId } : {}),
     });
 
     // Do not deliver an upload authority after the writer was removed/demoted.
     await requireStorageWorkspaceAccess(event, session, body.data.workspace_id, 'workspace.write');
 
-    recordUploadStart();
+    if ((expectedStorageId && (!result.reused || result.storageId !== expectedStorageId)) ||
+        (result.reused && (!adapter.externalStorageGenerations || result.url !== '' || !result.storageId))) {
+        throw createError({ statusCode: 409, statusMessage: 'Generation verification required' });
+    }
+    if (!result.reused) recordUploadStart();
 
     return {
         url: result.url,
+        ...(result.reused ? { reused: true } : {}),
         expiresAt: result.expiresAt,
         disposition: body.data.disposition,
         ...(typeof result.method === 'string' ? { method: result.method } : {}),

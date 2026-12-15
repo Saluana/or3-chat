@@ -54,6 +54,7 @@ import {
 import { parseDocumentFileHashes } from '~/utils/documents/document-content';
 import { DEFAULT_FILE_POLICY, STATIC_FILE_CEILING } from '~~/shared/storage/file-policy';
 import { getVerifiedFilePolicy, isCloudFileStorageConfigured, isCloudFileStorageEnabled, loadFilePolicy } from '~/core/storage/file-policy';
+import { isGenerationStorageId, PendingCloudDeleteError } from '~/core/storage/generation';
 import { usableFileBlob } from '~/core/storage/file-cache';
 import { getOfflineWorkspace } from '~/composables/auth/offline-workspace';
 
@@ -209,6 +210,10 @@ export async function changeFileRefRows(hash: string, delta: number, db = getDb(
     const meta = await db.file_meta.get(hash);
     if (!meta) return undefined;
     const reviving = restore && meta.deleted;
+    if ((isGenerationStorageId(meta.storage_id) && (reviving || uploaded) && uploaded?.storage_id !== meta.storage_id) ||
+        (isGenerationStorageId(uploaded?.storage_id) && meta.storage_id && uploaded?.storage_id !== meta.storage_id)) {
+        throw new Error('The Cloud file changed. Refresh before restoring it.');
+    }
     const tombstone = reviving ? await db.tombstones.get(`file_meta:${hash}`) : undefined;
     const next = {
         ...meta,
@@ -394,8 +399,15 @@ export async function createOrRefFileWithStatus(
         let uploaded: FileMeta | undefined;
         if (direct) {
             owner?.onDirectUpload?.();
+            if (existing.deleted && isGenerationStorageId(existing.storage_id)) {
+                await requireDeleteSynced(existing.hash, db);
+                assertCurrentDb();
+            }
             uploaded = await queue!.uploadDirect(existing, file, { db, workspaceId: workspaceId! }, assertCurrentDb);
             assertCurrentDb();
+        } else if (existing.deleted && isGenerationStorageId(existing.storage_id)) {
+            await reserveFileRestore(existing, db, assertCurrentDb);
+            uploaded = existing;
         }
         // The supplied bytes have already been hashed. Metadata may have arrived
         // through sync before its original; preserve the original atomically with intake.
@@ -642,6 +654,26 @@ export function softDeleteMany(hashes: string[]): Promise<string[]> {
     return deleteFileRows(hashes, 'soft');
 }
 
+// A server that still sees live metadata will authorize a deduplication hit
+// instead of reserving quota for the restore. Do not race a queued delete.
+async function requireDeleteSynced(hash: string, db: ReturnType<typeof getDb>) {
+    const pendingDelete = await db.pending_ops.where('[tableName+pk]').equals(['file_meta', hash])
+        .filter(op => op.operation === 'delete' && op.status !== 'applied' && op.status !== 'discarded').first();
+    if (pendingDelete) throw new PendingCloudDeleteError();
+}
+
+async function reserveFileRestore(meta: FileMeta, db: ReturnType<typeof getDb>, assertCurrent: () => void) {
+    if (!isGenerationStorageId(meta.storage_id)) return;
+    await requireDeleteSynced(meta.hash, db);
+    const queue = (await import('~/core/storage/transfer-queue')).getStorageTransferQueue();
+    assertCurrent();
+    const workspaceId = queue?.getWorkspaceId();
+    if (!isCloudFileStorageEnabled() || !queue || !workspaceId || workspaceId !== getActiveWorkspaceId()) {
+        throw new Error('Connect to your Cloud workspace before restoring this file.');
+    }
+    await queue.reserveRestore(meta, { db, workspaceId }, assertCurrent);
+}
+
 /**
  * Purpose:
  * Restore soft deleted file metadata rows.
@@ -666,6 +698,7 @@ export async function restoreMany(hashes: string[]): Promise<string[]> {
     for (const meta of metas) {
         assertCurrent();
         await hooks.doAction('db.files.restore:action:before', toFileEntity(meta));
+        await reserveFileRestore(meta, db, assertCurrent);
     }
     assertCurrent();
     const updates = await db.transaction('rw', getWriteTxTableNames(db, 'file_meta'), async () => {

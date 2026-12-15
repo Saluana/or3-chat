@@ -20,7 +20,12 @@ async function waitForWorkspaceClient(page: Page, clientUrl: string, workspaceId
         const client = await import(url);
         const { tryGetHooks } = await import(new URL('../core/hooks/useHooks.ts', url).href);
         return client.getActiveWorkspaceId() === target && Boolean(tryGetHooks());
-    }, { url: clientUrl, target: workspaceId }), { timeout: 30_000 }).toBe(true);
+    }, { url: clientUrl, target: workspaceId }).catch((error: unknown) => {
+        // A startup redirect can replace the document during the dynamic
+        // import. Recheck the new document under the same readiness deadline.
+        if (/Execution context was destroyed/.test(String(error))) return false;
+        throw error;
+    }), { timeout: 30_000 }).toBe(true);
 }
 
 async function start(page: Page, beforeBind?: (context: { clientUrl: string; workspaceId: string; headers: Record<string, string>; syncHistory: Record<string, string>; releaseBind(): void }) => Promise<void>) {
@@ -76,6 +81,73 @@ async function start(page: Page, beforeBind?: (context: { clientUrl: string; wor
     expect(admin.ok(), await admin.text()).toBe(true);
     return { origin, headers, workspaceId: source.session.workspace.id as string, clientUrl, syncHistory };
 }
+
+test('versioned storage browser roundtrip preserves SHA-256 bytes and rejects stale generations', async ({ page }) => {
+    test.skip(process.env.OR3_TEST_VERSIONED_STORAGE !== '1', 'Requires an isolated versioned S3 fixture.');
+    expect(storageProvider).toBe('s3');
+    const { clientUrl, workspaceId, headers } = await start(page);
+    const content = 'generation fixture ' + randomUUID();
+    const hash = 'sha256:' + createHash('sha256').update(content).digest('hex');
+    const puts: Array<{ conditional?: string; checksum?: string }> = [];
+    page.on('request', request => {
+        if (request.method() !== 'PUT' || !new URL(request.url()).pathname.includes('/or3-generations-v1/')) return;
+        const signed = request.headers();
+        puts.push({ conditional: signed['if-none-match'], checksum: signed['x-amz-checksum-sha256'] });
+    });
+    const result = await page.evaluate(async ({ url, content }) => {
+        const load = (path: string) => import(new URL(path, url).href);
+        const [client, files, backup, auth] = await Promise.all([
+            import(url), load('./files.ts'), load('../utils/cloud-workspace-backup.ts'), load('../composables/auth/useSessionContext.ts'),
+        ]);
+        const db = client.getDb();
+        const file = new File([content], 'versioned.txt', { type: 'text/plain' });
+        const meta = await files.createOrRefFile(file, file.name);
+        async function settle() {
+            const deadline = Date.now() + 30_000;
+            for (;;) {
+                const pending = await db.pending_ops.filter((op: { status: string }) => !['applied', 'discarded'].includes(op.status)).count();
+                const row = await db.file_meta.get(meta.hash);
+                if (!pending && row?.storage_id) return row.storage_id as string;
+                if (Date.now() > deadline) {
+                    const states = (await db.file_transfers.toArray()).map((transfer: { state: string }) => transfer.state);
+                    throw new Error('Versioned sync did not settle. Pending ' + pending + ', transfers ' + states.join(','));
+                }
+                await new Promise(resolve => setTimeout(resolve, 100));
+            }
+        }
+        const original = await settle();
+        // No browser copy remains. Restore must reserve the verified original without another PUT.
+        await db.file_blobs.delete(meta.hash);
+        await files.softDeleteFile(meta.hash);
+        await settle();
+        const revived = await files.restoreMany([meta.hash]);
+        const afterRestore = await settle();
+        const chunks: BlobPart[] = [];
+        await backup.exportCloudWorkspace(async () => ({
+            write: async (chunk: Uint8Array<ArrayBuffer>) => { chunks.push(chunk); },
+            close: async () => {}, abort: async () => {},
+        }));
+        await backup.restoreCloudWorkspace(new File(chunks, 'test.or3cloud'), auth.useSessionContext(), () => {});
+        return { original, afterRestore, revived, workspaceId: client.getActiveWorkspaceId() };
+    }, { url: clientUrl, content });
+    expect(result.original).toContain('or3-generations-v1/');
+    expect(result.revived).toEqual([hash]);
+    expect(result.afterRestore).toBe(result.original);
+    expect(result.workspaceId).not.toBe(workspaceId);
+    expect(puts).toEqual(Array(2).fill({ conditional: '*', checksum: createHash('sha256').update(content).digest('base64') }));
+    const body = { workspace_id: result.workspaceId, hash, file_kind_capability: 'v1' };
+    const stale = await page.request.post('/api/storage/presign-download', { headers, data: { ...body, storage_id: result.original } });
+    expect(stale.status()).toBe(409);
+    const fresh = await page.request.post('/api/storage/presign-download', { headers, data: body });
+    expect(fresh.status()).toBe(200);
+    const grant = await fresh.json();
+    expect(grant.storageId).toContain('or3-generations-v1/');
+    expect(grant.storageId).not.toBe(result.original);
+    expect(await page.evaluate(async grant => {
+        const response = await fetch(grant.url, { headers: grant.headers, credentials: 'omit' });
+        return response.ok ? await response.text() : null;
+    }, grant)).toBe(content);
+});
 
 test('admin limits, interrupted direct upload, and verified retention preserve originals', async ({ page }, info) => {
     const { workspaceId, clientUrl, origin, headers } = await start(page);

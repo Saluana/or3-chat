@@ -27,6 +27,20 @@ export interface SyncGatewayAdapterRegistryItem {
     create: SyncGatewayAdapterFactory;
 }
 
+type SyncPairing = (adapter: SyncGatewayAdapter) => SyncGatewayAdapter;
+let pairing: SyncPairing | undefined;
+
+/** One canonical storage coordinator shared by named and active sync lookups. */
+export function registerSyncGatewayPairing(wrap: SyncPairing): () => void {
+    if (pairing) throw new Error('Sync gateway pairing already installed');
+    pairing = wrap;
+    return () => { if (pairing === wrap) pairing = undefined; };
+}
+
+function paired(adapter: SyncGatewayAdapter | null) {
+    return pairing && adapter ? pairing(adapter) : adapter;
+}
+
 const registry = createRuntimeConfigRegistry<
     SyncGatewayAdapter,
     SyncGatewayAdapterRegistryItem
@@ -85,7 +99,7 @@ export function registerSyncGatewayAdapter(
 export function getSyncGatewayAdapter(
     id: string
 ): SyncGatewayAdapter | null {
-    return registry.get(id);
+    return paired(registry.get(id));
 }
 
 /**
@@ -111,7 +125,7 @@ export function getSyncGatewayAdapter(
  * ```
  */
 export function getActiveSyncGatewayAdapter(): SyncGatewayAdapter | null {
-    return registry.getActive();
+    return paired(registry.getActive());
 }
 
 /**

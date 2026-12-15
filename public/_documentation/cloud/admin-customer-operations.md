@@ -7,6 +7,103 @@ deployment-admin grants). Reading a page never creates a billing account, trial,
 user, workspace or membership, and never calls Stripe or scans storage. Pages do
 not show conversations, documents, file names, API keys or card details.
 
+## Account deletion
+
+Export each workspace you want to keep before starting. In **Settings → Account**,
+select **Delete account**. Review the personal workspaces to erase and the
+memberships to leave. Select **Continue** and type `DELETE MY ACCOUNT`, then select
+**Permanently delete account**. Basic Auth requires the current password.
+Clerk requires recent verification of the sign-in factors. Each review is
+bound to the signed-in account and expires after five minutes. If ownership
+or membership changed, review again.
+
+Acceptance is irreversible. OR3 blocks access immediately and displays a
+downloadable receipt. Save it for support. It confirms the request was
+accepted. Cloud cleanup continues in the background. Canceling a subscription,
+emptying Trash or signing out alone never starts account deletion.
+
+- Personal workspaces include Trash and previously deleted workspaces.
+  Shared data stays with the workspace. A departing primary owner leaves
+  ownership with an existing co-owner. If other members remain and there is
+  no co-owner, arrange an ownership transfer first. A viewer or editor is
+  never promoted automatically. Finish any pending Connect provisioning first.
+- OR3 removes personal sign-in, sync and credential records and revokes
+  connections. Hosted billing expires matching open Checkout sessions and
+  stops renewals on verified OR3 subscriptions at the period end. It does
+  not issue a refund or close unrelated Stripe products. Investigate a
+  stalled billing step promptly, especially near renewal.
+- In the **existing bucket**, the worker handles both versioned uploads and
+  older files. After a two-hour wait for old signed links to expire, it lists
+  the exact personal workspace prefix. It targets canonical MD5 and SHA-256
+  files, their metadata sidecars, overwritten versions, pre-versioning
+  `null` versions, delete markers and incomplete multipart uploads.
+  It rechecks an empty prefix at least 15 minutes later and performs a final
+  pass. Unexpected keys or incomplete results keep cleanup pending.
+- Global template media needs an exclusive publication record and matching
+  bytes. Historical media with no surviving ownership record needs separate
+  investigation. Never infer ownership from a shared hash or delete an entire
+  bucket. Financial records, deletion receipts, identifiers needed to block
+  replay, independent backups, exports and other devices can retain data.
+
+### Enable account deletion
+
+1. Qualify the [versioned SQLite and S3 configuration](/documentation/cloud/provider-s3#opt-in-versioned-storage).
+   Keep the current endpoint, bucket and key prefix. Stop older writers,
+   exclude external writes and lifecycle expiry, enable bucket versioning and
+   retain the independent recovery journal. Preserve
+   `OR3_STORAGE_S3_GENERATION_NAMESPACE_ID` and
+   `OR3_STORAGE_S3_GENERATION_JOURNAL_PATH` across restarts and restores.
+   Grant the service permissions to inspect versioning, list keys, versions
+   and multipart uploads, read and delete exact versions and abort uploads.
+   Account deletion is independent of ordinary retention. You can leave
+   `OR3_STORAGE_S3_GENERATION_CLEANUP_ENABLED=false`.
+2. For Clerk, verify the instance is dedicated to this deployment before
+   setting `OR3_ACCOUNT_DELETION_DEDICATED_CLERK=true`. The configured
+   `NUXT_CLERK_SECRET_KEY` must allow session and user verification and user
+   deletion. Never enable this for a Clerk instance shared with another app.
+   For Basic Auth, use its persistent local database and retire the bootstrap
+   password before deleting the bootstrap account.
+3. If OR3 Secrets is configured, prepare the
+   [account credential inventory](/documentation/cloud/provider-s3#account-credential-inventory)
+   and set `OR3_ACCOUNT_DELETION_VAULT_CATALOG_PATH` before accepting requests.
+   Verify the configured billing, identity, vault and Connect services using
+   test accounts first.
+4. Set `OR3_ACCOUNT_DELETION_ENABLED=true` on the server and restart.
+   It defaults to off. Set it to `false` and restart to pause new requests.
+   Keep the original services, namespace, journal and inventory in place.
+   Pending jobs continue and closed accounts stay blocked.
+
+The optional live test below incurs storage requests. It creates a temporary
+test bucket, verifies mixed legacy and current files, checks isolation, then
+verifies removal of the test bucket. Review the receipt in
+`output/account-legacy/`. It never uses the configured data bucket.
+
+```sh
+OR3_GENERATION_TEST_ENV=/absolute/path/to/private-test.env \
+  bun --no-env-file run test:live scripts/test/account-legacy.live.test.ts --maxWorkers=1
+```
+
+### Check a deletion receipt
+
+Verify the requester independently before discussing a receipt. Use a
+read-only connection to the canonical sync database and bind the receipt UUID
+as the parameter in this query.
+
+```sql
+SELECT request_id, accepted_at, completed_at, identity_done, billing_done,
+       connect_done, secrets_done, retry_at, attempts, last_error
+FROM account_deletions WHERE request_id = ?;
+```
+
+Times are Unix milliseconds. A null `completed_at` means work remains.
+`last_error` identifies the failed stage. The worker retries after restart
+and backs off to at most one hour between failures. Check provider outages,
+permissions, account bindings and pending writes. Changes to keys or storage
+bindings during cleanup can require operator review. Keep the account blocked
+and resolve the cause. Never clear the receipt or mark it complete by hand.
+If a checkpoint fails verification, isolate it and verify a current checkpoint
+against the original independent journal before resuming service.
+
 ## Customers
 
 **Admin → Customers** (`/admin/customers`) searches canonical users by email,
@@ -233,32 +330,48 @@ only the current cohort. Live activation requires the disposable Stripe gate.
 
 ## Reclamation gate
 
-Mutable legacy files remain excluded from physical reclamation. The explicit workspace dry-run button uses trusted SQLite
-generation inspection (25 identities per HTTP page; at most 100 for trusted internal callers) and reports exact
-blocked reasons without changing objects, claims or accounting. Its estimate is
-logical managed bytes, not freed disk space. Claims repeat the eligibility proof.
-The review dialog shows the current page's estimated scope. A cleanup request can
-include only generation IDs shown in the preview, and the qualified provider must
-recheck eligibility. The dashboard reports each batch's completed, blocked and
-pending counts; an interrupted or pending page can be inspected and retried.
-Confirmation remains disabled and no cleanup or retention job is started until the
-pairing qualifies. No provider advertises cleanup capability until
-the exact installed SQLite/filesystem or SQLite/S3 pairing passes
-its independent crash, admission, backup/restore and restart gate. Expired-account
-purge remains unavailable.
+The workspace dry run inspects up to 25 enrolled versions per page. It shows
+canonical SQLite blockers and estimates logical bytes. Actual space reclaimed
+depends on the storage backend. Inspection leaves files, claims and accounting
+unchanged. Mutable legacy files and expired-account purge remain excluded.
 
-Automatic retained-file cleanup is opt-in through
-`OR3_STORAGE_RETENTION_WORKSPACES=workspace_id,another_workspace_id` (at most 100
-explicit workspace IDs; empty disables it). Restart after changing the value.
-Each hourly tick processes at most 25 managed generations in one selected
-workspace, rotating across the list. The retention cutoff is seven days.
-Every destructive batch uses the same qualification gate, canonical claim and
-audit path as manual cleanup. An unqualified provider refuses the batch.
-The scheduler retries pending work without advancing its cursor; after a restart
-it scans again from the beginning and resumes persisted claims. Activity records
-show each destructive batch's result, and inspecting a workspace shows claims
-that still need retry. Shutdown waits for the active batch. This setting never
-enables legacy-file cleanup or expired-account purge.
+Manual cleanup selects the eligible or interrupted generation IDs from the
+current page. The server checks the selection again, including references and
+retention, before claiming anything. Inspect the page again after an
+interruption to see outstanding claims. Activity history records completed,
+blocked and pending counts. A retry uses the same durable claim.
+
+Automatic cleanup is opt-in through
+`OR3_STORAGE_RETENTION_WORKSPACES=workspace_id,another_workspace_id`. Use up to
+100 explicit workspace IDs. An empty list disables the schedule. Each hourly
+turn visits one workspace in rotation and examines up to 25 generations.
+Shutdown waits for the active batch. Restart starts each scan at the beginning
+and preserves claims. Filesystem retention is seven days and a pending batch
+retries on the same page.
+
+### Versioned S3 cleanup and interrupted uploads
+
+Follow the [S3 provider guide](/documentation/cloud/provider-s3#opt-in-versioned-storage) to configure an enrolled
+SQLite/S3 pair, its stable namespace and its independent recovery journal.
+Both manual and scheduled S3 cleanup require
+`OR3_STORAGE_S3_GENERATION_CLEANUP_ENABLED=true` and the exact workspace in
+`OR3_STORAGE_RETENTION_WORKSPACES`. Restart after changing these settings.
+Without approval the preview stays read-only. Adding a workspace to the list
+also enables scheduled maintenance for that workspace.
+
+A managed S3 version needs at least 30 days since its last relevant activity.
+An expired upload or restore waits at least 30 days after expiry, readiness,
+publication or later relevant activity, whichever came last. Live references
+and unverified evidence prevent removal. Each scheduled S3 turn independently
+checks up to 25 upload records, even when no generation exists yet. A failed
+initial reservation can regain a durable readiness receipt without granting
+another upload URL. Manual cleanup never scans unrelated uploads.
+
+Both S3 scans move past pending objects and revisit them on subsequent passes.
+The server checks the independent journal, verifies removal of the exact
+payload version and retains the upload fence. Charged bytes stay in the
+workspace ledger until removal is acknowledged and no other generation or
+reservation needs the charge. No retention job scans the bucket.
 
 The offer editor is available after disposable Stripe API and browser
 qualification. It requires explicit price validation and impact preview, a reason,

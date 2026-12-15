@@ -1,3 +1,4 @@
+import { assertLegacyBackupStorage } from './generation-safety';
 import { join, resolve } from 'node:path';
 import type { ManagedState } from '../deployment/contracts';
 import { dashboardUpdatesEnabled, managedProviderProfile } from '../deployment/env';
@@ -34,6 +35,7 @@ export function assertBackupContainerDiff(diff: string, mounts: Array<Record<str
 
 /** No managed snapshot can claim completeness for an unsupported profile. */
 export function assertSupportedBackupProfile(env: Record<string, string>) {
+  assertLegacyBackupStorage(env);
   let profile: ReturnType<typeof managedProviderProfile> | undefined;
   try { profile = managedProviderProfile(env); } catch { /* Preserve the established public refusal below. */ }
   const expectedOverrides: Record<string, string> = {

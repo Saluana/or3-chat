@@ -2025,3 +2025,76 @@ if (process.env.OR3_WORKSPACE_CLOUD_E2E === 'true') {
         } finally { await second.close(); }
     });
 }
+
+test('Invite email lifecycle', async ({ page }) => {
+    test.skip(!isolatedAdminHarnessReady || process.env.OR3_E2E_INVITE_EMAIL !== '1');
+    test.setTimeout(120000);
+    const origin = new URL((await page.request.get('/api/admin/auth/session')).url()).origin;
+    const headers = { origin, 'x-or3-admin-intent': 'admin' };
+    const url = '/api/admin/plugins/invite-email';
+    expect((await page.request.get(url)).ok()).toBe(false);
+    expect((await page.request.post('/api/admin/auth/login', { headers, data: adminCredentials })).ok()).toBe(true);
+    for (const bad of [{ origin }, { ...headers, origin: 'https://untrusted.example' }]) {
+        expect((await page.request.post(url, { headers: bad, data: { action: 'disable', expectedRevision: 0 } })).status()).toBe(403);
+    }
+    expect((await page.request.post(url, { headers, data: { action: 'install', zipBase64: 'a'.repeat(17000) } })).status()).toBe(413);
+    await page.goto('/admin/plugins');
+    const card = page.getByRole('region', { name: 'Invite email' });
+    page.on('dialog', dialog => dialog.accept());
+    const { zipSync, strToU8 } = await import('fflate');
+    const manifest = { kind: 'invite_email', schema: 1, id: 'or3.cloudflare-invites',
+        version: '1.0.0', workspace: 'join-workspace', signup: 'create-account', appearance: 'teal' };
+    await card.locator('input[type=file]').setInputFiles({ name: 'invites.zip', mimeType: 'application/zip',
+        buffer: Buffer.from(zipSync({ 'or3.manifest.json': strToU8(JSON.stringify(manifest)) })) });
+    await card.getByLabel('Cloudflare account ID').fill('a'.repeat(32));
+    await card.getByLabel('Sender address').fill('invites@example.test');
+    const token = card.getByLabel('Email Sending Write token');
+    await token.fill('only-for-e2e');
+    const save = card.getByText('Save sender');
+    for (const [status, message] of [[400, 'Check the admin ZIP'], [409, 'Settings changed'],
+        [413, 'too large'], [429, 'Too many requests'], [503, 'storage is unavailable']] as const) {
+        await page.route('**' + url, route => route.fulfill({ status, json: {} }), { times: 1 });
+        await save.focus();
+        await save.press('Enter');
+        await expect(card.getByRole('alert')).toContainText(message);
+        await expect(save).toBeFocused();
+        await expect(token).toHaveValue('only-for-e2e');
+    }
+    await save.click();
+    await expect(token).toHaveValue('');
+    await expect(save).toBeFocused();
+    await page.route('**' + url, route => route.fulfill({ status: 422, json: { statusMessage: 'Configure invite signing first.' } }), { times: 1 });
+    await card.getByText('Enable email').click();
+    await expect(card.getByRole('alert')).toContainText('Configure invite signing first.');
+    await card.getByText('Enable email').click();
+    await expect(card.getByText('Disable email')).toBeVisible();
+    const active = await page.request.get(url);
+    expect(active.headers()['cache-control']).toContain('no-store');
+    expect(await active.text()).not.toContain('only-for-e2e');
+    expect(await page.evaluate(() => JSON.stringify([localStorage, sessionStorage]))).not.toContain('only-for-e2e');
+    expect((await page.request.post(url, { headers, data: { action: 'disable', expectedRevision: 0 } })).status()).toBe(409);
+    const create = async () => {
+        const response = await page.request.post('/api/admin/signup-invites/create', { headers, data: { email: 'recipient@example.test' } });
+        expect(response.ok()).toBe(true);
+    };
+    await create();
+    const receipt = () => readFile(resolve(configuredAdminDataDir, 'mail-test'), 'utf8');
+    expect(await receipt()).toBe('sent\n');
+    await card.getByText('Disable email').click();
+    await expect(card.getByText('Enable email')).toBeVisible();
+    await create();
+    expect(await receipt()).toBe('sent\n');
+    await card.getByText('Uninstall', { exact: true }).click();
+    await expect(card.getByText('Not installed')).toBeVisible();
+    await expect(card.getByRole('heading')).toBeFocused();
+    for (const [data, label] of [
+        [{ storageConfigured: false }, 'Configure the OR3 secrets service'],
+        [{ storageConfigured: true, corrupt: true }, 'Invalid'],
+        [{ storageConfigured: true, enabled: true, version: '1.0.0', blocked: 'Safe mode' }, 'Enabled (blocked)'],
+    ] as const) {
+        await page.route('**' + url, route => route.fulfill({ json: data }), { times: 1 });
+        await page.reload();
+        await expect(card.getByText(label)).toBeVisible();
+        await expect(card.getByRole('alert')).toHaveCount(0);
+    }
+});

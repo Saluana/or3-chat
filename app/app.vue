@@ -12,7 +12,8 @@
             <VitePwaManifest />
             <ErrorRecovery />
             <ClientOnly><LazyDelegatedChatHost v-if="delegationActive" /></ClientOnly>
-            <FatalErrorBoundary>
+            <AccountDeletionReceipt v-if="closureReceipt" />
+            <FatalErrorBoundary v-else>
                 <!-- Use NuxtLayout to avoid warning when layouts/ are present -->
                 <NuxtLayout>
                     <NuxtPage :transition="pageTransition" :keepalive="{ max: 3 }" />
@@ -22,6 +23,7 @@
     </UApp>
 </template>
 <script setup lang="ts">
+import { useAccountReceipt, recoverAccountReceipt } from '~/utils/account-deletion-receipt';
 import { hasDelegatedChatJobs } from '~/utils/chat/delegated-chat-runtime';
 import { defineAsyncComponent, resolveComponent, shallowRef, watch } from 'vue';
 import { useSelectMenuSearchFocus } from '~/composables/ui/useSelectMenuSearchFocus';
@@ -30,6 +32,12 @@ const { suppressAutofocus } = useSelectMenuSearchFocus();
 const componentDefaults = computed(() => suppressAutofocus.value
     ? { selectMenu: { searchInput: { autofocus: false } } }
     : undefined);
+
+const closureReceipt = useAccountReceipt();
+const AccountDeletionReceipt = defineAsyncComponent(() => import('~/components/dashboard/account/AccountDeletionReceipt.vue'));
+onMounted(() => {
+    if (runtimeConfig.public.ssrAuthEnabled && !closureReceipt.value) closureReceipt.value = recoverAccountReceipt();
+});
 
 const LazyDelegatedChatHost = defineAsyncComponent(() => import('~/components/chat/DelegatedChatHost.vue'));
 const delegationActive = computed(hasDelegatedChatJobs);

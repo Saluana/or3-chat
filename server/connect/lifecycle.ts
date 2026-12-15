@@ -1,3 +1,4 @@
+import { assertUserOpen } from '../utils/account-deletion/registry';
 import { randomUUID } from 'node:crypto';
 import {
     createConnectRelayMetadataAuthenticator,
@@ -72,6 +73,7 @@ export async function reconcileClaimedConnectEnvironment(
         }
 
         if (environment.status === 'provisioning') {
+            assertUserOpen(requireValue(environment.user_id, 'environment account'));
             const tunnelCiphertext = requireValue(
                 environment.tunnel_secret_ciphertext,
                 'tunnel secret'
@@ -139,6 +141,7 @@ export async function reconcileClaimedConnectEnvironment(
                     now()
                 );
             }
+            assertUserOpen(requireValue(environment.user_id, 'environment account'));
             const tunnel = await relay.provision(
                 {
                     environmentId: environment.id,
@@ -206,6 +209,7 @@ export async function reconcileClaimedConnectEnvironment(
                     hostname: tunnel.hostname,
                 },
             };
+            assertUserOpen(userId);
             const activated =
                 await store.completeEnvironmentProvisioning(
                     environment.id,

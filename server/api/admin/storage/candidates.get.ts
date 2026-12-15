@@ -4,6 +4,7 @@ import { enforceGenericAdminRateLimit } from '../../../admin/auth/rate-limit';
 import { getWorkspaceAccessStore } from '../../../admin/stores/registry';
 import { getActiveSyncGatewayAdapter } from '../../../sync/gateway/registry';
 import { getActiveStorageGatewayAdapter } from '../../../storage/gateway/registry';
+import { cleanupAllowed, STORAGE_BATCH_LIMIT, storageRetentionSeconds } from '../../../utils/storage/retention-policy';
 import { requireExternalStorageGenerationPair } from '../../../utils/storage/generation-coordination';
 
 /** Explicit, bounded read. No physical target, claim or deletion command is accepted. */
@@ -19,12 +20,12 @@ export default defineEventHandler(async event => {
         return { available: false as const, reason: 'Managed-generation inspection is unavailable for this provider pairing. Legacy objects remain excluded.' };
     }
     try {
-        const page = await store.getStorageGenerationCandidates({ workspaceId, storageProviderId, retentionSeconds: 7 * 86_400, limit: 25, cursor });
+        const page = await store.getStorageGenerationCandidates({ workspaceId, storageProviderId, retentionSeconds: storageRetentionSeconds(storageProviderId), limit: STORAGE_BATCH_LIMIT, cursor });
         let cleanupAvailable = false;
         try {
             const storage = getActiveStorageGatewayAdapter();
             requireExternalStorageGenerationPair(getActiveSyncGatewayAdapter(), storage);
-            cleanupAvailable = typeof storage?.externalStorageGenerations?.reclaimBatch === 'function';
+            cleanupAvailable = storage?.id === storageProviderId && cleanupAllowed(storageProviderId, workspaceId) && typeof storage.externalStorageGenerations?.reclaimBatch === 'function';
         } catch { /* Inspection remains available without qualified deletion. */ }
         return { available: true as const, page, cleanupAvailable };
     } catch {

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { makeMeta } from './test-utils';
 import type { ImageSummary } from '~/db/files-select';
 import {
+    imageRestoreFailure,
     imageSummaryCounts,
     isGeneratedImage,
     isGeneratedImageName,
@@ -36,6 +37,14 @@ describe('image library views', () => {
         created_at: 20,
         size_bytes: 100,
     };
+
+    it('shows actionable recovery guidance without exposing provider details', () => {
+        const stale = imageRestoreFailure({ status: 409, message: 'private-provider-detail' });
+        expect(stale).toContain('check your backup');
+        expect(stale).not.toContain('private-provider-detail');
+        expect(imageRestoreFailure({ code: 'ERR_STORAGE_QUOTA_EXCEEDED', status: 413 })).toContain('increase storage');
+        expect(imageRestoreFailure(new Error('internal'))).toContain('connection');
+    });
 
     it('classifies generated images without a schema migration', () => {
         expect(isGeneratedImage(generated)).toBe(true);

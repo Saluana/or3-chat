@@ -1,12 +1,11 @@
 /**
- * Dormant, trusted-server contract for external immutable blob generations.
+ * Trusted-server contract for external immutable blob generations.
  * This is not a public request payload or permission to delete bytes. Callers
  * must authenticate/authorize the workspace and independently verify uploaded
- * bytes before registration. No provider currently advertises this capability.
+ * bytes before registration.
  *
  * Native Convex deletionCoordination is a separate contract. External cleanup
- * remains disabled until canonical writers, upload publication, immutable
- * filesystem targets and crash/retry behavior are all qualified together.
+ * requires separate activation and a qualified, bound coordinator.
  */
 export interface ExternalStorageGenerationKey {
     workspaceId: string;

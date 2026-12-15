@@ -25,6 +25,16 @@ export interface StorageGatewayAdapterRegistryItem {
     create: StorageGatewayAdapterFactory;
 }
 
+type StoragePairing = (adapter: StorageGatewayAdapter) => StorageGatewayAdapter;
+let pairing: StoragePairing | undefined;
+
+/** Wrap inside admission policies, regardless of plugin registration order. */
+export function registerStorageGatewayPairing(wrap: StoragePairing): () => void {
+    if (pairing) throw new Error('Storage gateway pairing already installed');
+    pairing = wrap;
+    return () => { if (pairing === wrap) pairing = undefined; };
+}
+
 /** Trusted, operator-installed policies wrap storage without replacing provider registrations. */
 const decorators = new Set<{ decorate: (adapter: StorageGatewayAdapter) => StorageGatewayAdapter }>();
 export function registerStorageGatewayDecorator(decorate: (adapter: StorageGatewayAdapter) => StorageGatewayAdapter): () => void {
@@ -34,6 +44,7 @@ export function registerStorageGatewayDecorator(decorate: (adapter: StorageGatew
 }
 function decorateAdapter(adapter: StorageGatewayAdapter | null): StorageGatewayAdapter | null {
     if (!adapter) return null;
+    if (pairing) adapter = pairing(adapter);
     for (const { decorate } of decorators) adapter = decorate(adapter);
     return adapter;
 }

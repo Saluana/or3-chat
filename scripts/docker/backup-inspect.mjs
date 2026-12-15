@@ -80,6 +80,15 @@ function openCanonicalDatabase(Database, databasePath) {
     db.pragma('trusted_schema=OFF');
     db.pragma('query_only=ON');
     if (db.pragma('quick_check', { simple: true }) !== 'ok') throw new Error('Backup inspection SQLite quick_check failed');
+    // Enrollment survives a paused intake flag. Even an empty enrolled checkpoint
+    // can predate a closure in the independent journal. Reject partial schemas too,
+    // before any legacy, sync, filesystem or S3 inspection can certify the archive.
+    if (db.prepare(`SELECT 1 FROM sqlite_master WHERE name COLLATE NOCASE IN (
+      'account_deletions', 'account_deletion_targets', 'account_deletion_challenges',
+      'closed_users', 'closed_workspaces', 'closed_template_media'
+    ) LIMIT 1`).get()) {
+      throw new Error('Managed backup inspection cannot certify account deletion history. Verify the isolated checkpoint against its independent deletion journal.');
+    }
     for (const name of ['s_file_meta', 'kysely_migration']) {
       if (db.prepare('SELECT type FROM sqlite_master WHERE name = ?').get(name)?.type !== 'table') throw new Error('Unsupported offline canonical SQLite schema');
     }
@@ -392,6 +401,14 @@ export function* iterateS3References(Database, databasePath, { keyPrefix }) {
   const keys = new Set();
   let inspected = 0;
   try {
+    // Tombstones and incomplete uploads must survive restore even if there
+    // are zero live file references. A legacy inventory cannot prove this.
+    for (const table of ['storage_object_generations', 'storage_generation_uploads']) {
+      const schema = db.prepare('SELECT type FROM sqlite_master WHERE name=?').get(table);
+      if (schema && (schema.type !== 'table' || db.prepare(`SELECT 1 FROM ${table} WHERE storage_provider_id='s3' LIMIT 1`).get())) {
+        throw new Error('Legacy S3 inventory cannot certify S3 generations. Verify the isolated checkpoint against its independent deletion journal.');
+      }
+    }
     const rows = db.prepare('SELECT workspace_id,id,deleted,length(CAST(data_json AS BLOB)) AS bytes,CASE WHEN length(CAST(data_json AS BLOB)) <= ? THEN data_json ELSE NULL END AS data_json FROM s_file_meta WHERE deleted IS NOT 1 ORDER BY workspace_id,id').iterate(MAX_ROW_BYTES);
     for (const row of rows) {
       if (++inspected > MAX_ENTRIES || Date.now() - started > 60_000 || row.bytes > MAX_ROW_BYTES) throw new Error('Backup canonical reference inspection resource limit exceeded');

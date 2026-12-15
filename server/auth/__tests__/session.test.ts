@@ -158,6 +158,27 @@ describe('resolveSessionContext provisioning and caching', () => {
         };
     });
 
+    it('checks durable closure on request and cross-request caches, including requests already in flight', async () => {
+        const { registerDeletionService } = await import('../../utils/account-deletion/registry');
+        let closed = false;
+        const release = registerDeletionService({
+            accepting: false, isClosed: () => closed, identityClosed: () => closed,
+            preview: vi.fn(), confirm: vi.fn(),
+        });
+        try {
+            const first = makeEvent();
+            expect((await resolveSessionContext(first)).authenticated).toBe(true);
+            closed = true;
+            await expect(resolveSessionContext(first)).rejects.toMatchObject({ statusCode: 401 });
+            await expect(resolveSessionContext(makeEvent())).rejects.toMatchObject({ statusCode: 401 });
+            _resetSharedSessionCache();
+            closed = false;
+            authWorkspaceStoreMock.getUser.mockImplementationOnce(async () => { closed = true; return null; });
+            await expect(resolveSessionContext(makeEvent())).rejects.toMatchObject({ statusCode: 401 });
+            expect(authWorkspaceStoreMock.getOrCreateUser).toHaveBeenCalledTimes(1);
+        } finally { release(); }
+    });
+
     it('returns unauthenticated when sessionProvisioningFailure=unauthenticated', async () => {
         testRuntimeConfig.value = {
             ...testRuntimeConfig.value,

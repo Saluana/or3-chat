@@ -1,5 +1,5 @@
 {
-  "sha256": "7f6c2c96048475d2180c539172e6971ea00249f28d1511d59fb84bd529d6628d",
+  "sha256": "50e742b40acee12eb3d09520145a4f61d7632eecb713e3c9b90a5aa84a260aed",
   "remove": [
     "node_modules/@emnapi/runtime",
     "node_modules/@tailwindcss/oxide-wasm32-wasi/node_modules/@emnapi/core",
@@ -14,6 +14,7 @@
       "hasInstallScript": true,
       "license": "GPL-3.0",
       "dependencies": {
+        "@aws-sdk/client-s3": "^3.1156.0",
         "@cfworker/json-schema": "4.1.6",
         "@noble/hashes": "^2.4.0",
         "@nuxt/ui": "4.13.0",

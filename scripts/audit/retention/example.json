@@ -1,0 +1,70 @@
+{
+    "schemaVersion": 1,
+    "rolloutMs": 1790812800000,
+    "targets": [
+        {
+            "ordinal": 1,
+            "bytes": 8192,
+            "ownership": "personal",
+            "provider": "legacy",
+            "references": "clear",
+            "writes": "clear",
+            "hold": "clear",
+            "trash": { "state": "accepted_seconds", "acceptedSeconds": 1793491200 },
+            "billing": {
+                "status": "canceled",
+                "paidUntilMs": 1793491200000,
+                "graceUntilMs": 0,
+                "trialEndsMs": 0,
+                "grantUntilMs": 0,
+                "extensionUntilMs": 0,
+                "cancelAtPeriodEnd": false,
+                "review": "clear",
+                "previousAccess": "confirmed",
+                "revision": 2,
+                "confirmedFinalEndMs": 1793491200000,
+                "notices": {
+                    "revision": 2,
+                    "initialMs": 1793491200000,
+                    "sevenDaysMs": 1795478400000,
+                    "oneDayMs": 1795996800000
+                }
+            }
+        },
+        {
+            "ordinal": 2,
+            "bytes": 1024,
+            "ownership": "personal",
+            "provider": "qualified",
+            "references": "clear",
+            "writes": "clear",
+            "hold": "clear",
+            "trash": { "state": "accepted", "acceptedMs": 1796860800000 },
+            "billing": {
+                "status": "active",
+                "paidUntilMs": 1801440000000,
+                "graceUntilMs": 0,
+                "trialEndsMs": 0,
+                "grantUntilMs": 0,
+                "extensionUntilMs": 0,
+                "cancelAtPeriodEnd": true,
+                "review": "clear",
+                "previousAccess": "confirmed",
+                "revision": 1,
+                "confirmedFinalEndMs": null,
+                "notices": null
+            }
+        },
+        {
+            "ordinal": 3,
+            "bytes": null,
+            "ownership": "shared",
+            "provider": "unknown",
+            "references": "live",
+            "writes": "in_flight",
+            "hold": "held",
+            "trash": { "state": "offline_pending" },
+            "billing": null
+        }
+    ]
+}

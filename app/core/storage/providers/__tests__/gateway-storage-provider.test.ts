@@ -57,6 +57,17 @@ describe('createGatewayStorageProvider', () => {
         if (phase === 'body') expect(readBody).toHaveBeenCalledOnce();
     });
 
+    it('binds a restore to one verified generation and preserves the no-upload result', async () => {
+        const storageId = 'or3-generations-v1/namespace/workspace/generation/digest';
+        const send = vi.fn().mockResolvedValue(okJson({ storageId, reused: true, url: '' }));
+        vi.stubGlobal('fetch', send);
+        const result = await createGatewayStorageProvider().getPresignedUploadUrl({
+            workspaceId: 'workspace', hash: 'sha256:abc', mimeType: 'image/png', sizeBytes: 5, expectedStorageId: storageId,
+        });
+        expect(JSON.parse(send.mock.calls[0]![1].body)).toMatchObject({ expected_storage_id: storageId });
+        expect(result).toMatchObject({ storageId, reused: true, url: '' });
+    });
+
     it('joins base URL and maps upload/download/commit payloads', async () => {
         const fetchMock = vi
             .fn()
