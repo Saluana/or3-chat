@@ -341,6 +341,7 @@ export const DEFAULT_ICONS = {
     'glyph.cursor': 'pixelarticons:cursor-minimal',
     'glyph.palette': 'pixel:paint-brush',
     'glyph.pause': 'pixelarticons:pause',
+    'glyph.power': 'pixelarticons:power',
     'glyph.pin-off': 'pixelarticons:pin',
     'glyph.pipette': 'pixelarticons:pipette',
     'glyph.puzzle': 'pixelarticons:zap',

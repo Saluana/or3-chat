@@ -348,6 +348,7 @@ export default {
     'glyph.cursor': 'blank-solar:cursor-linear',
     'glyph.palette': 'blank-solar:palette-linear',
     'glyph.pause': 'blank-solar:pause-linear',
+    'glyph.power': 'blank-solar:power-linear',
     'glyph.pin-off': 'blank-solar:pin-linear',
     'glyph.pipette': 'blank-solar:pipette-linear',
     'glyph.puzzle': 'blank-solar:puzzle-linear',
