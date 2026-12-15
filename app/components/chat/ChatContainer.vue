@@ -7,6 +7,7 @@
             containerProps?.class ?? '',
             { 'chat-container--empty': emptyScreen },
             { 'chat-container--home-editing': workspaceHomeEditorOpen },
+            { 'chat-container--mobile-home': mounted && isMobile && emptyScreen },
             { 'chat-container--rebinding': paneRebinding },
         ]"
         :aria-busy="paneRebinding || undefined"
@@ -150,40 +151,43 @@
             ]"
             :style="inputWrapperStyle"
         >
-            <!-- Keep a real parent around the async theme component while history
-                 replaces the empty state. Its pending Suspense placeholder must
-                 not become an anchor in the chat's outer render block. -->
-            <!-- The editor takes the start screen's place, so editing, preview
-                 and the published screen share one position beside the composer. -->
-            <WorkspaceChatHomeEditor
-                v-if="workspaceHomeEditorOpen"
-                v-model:open="workspaceHomeEditorOpen"
-                @published="showPublishedNotice"
-                @create="createHomeWidget"
-                :widget-edit="workspaceHomeWidgetEdit"
-                :available-actions="availableEmptyActionIds"
-            />
-            <!-- Keep live views and their unsent form values while the editor shows samples. -->
-            <div v-if="activeWorkspaceHome || themeEmptyAppearance" v-show="!workspaceHomeEditorOpen"
-                class="contents" :inert="workspaceHomeEditorOpen || undefined">
-                <component
-                    :is="customEmptyState" v-if="themeEmptyAppearance && customEmptyState"
-                    :key="emptyMediaKey" :appearance="themeEmptyAppearance" :actions="emptyActions" @action="onEmptyChatAction"
-                />
-                <WorkspaceChatHome
-                    v-else
-                    :key="JSON.stringify([authSessionState?.session?.user?.id, activeWorkspaceHomeId])"
-                    :layout="activeWorkspaceHome ?? emptyThemeLayout"
-                    :appearance="emptyAppearance"
-                    :media-variants="emptyMediaVariants"
+            <div v-if="emptyScreen" :class="mounted && isMobile ? 'home-mobile-scroll' : 'contents'">
+                <!-- Keep a real parent around the async theme component while history
+                     replaces the empty state. Its pending Suspense placeholder must
+                     not become an anchor in the chat's outer render block. -->
+                <!-- The editor takes the start screen's place, so editing, preview
+                     and the published screen share one position beside the composer. -->
+                <WorkspaceChatHomeEditor
+                    v-if="workspaceHomeEditorOpen"
+                    v-model:open="workspaceHomeEditorOpen"
+                    @published="showPublishedNotice"
+                    @create="createHomeWidget"
+                    :widget-edit="workspaceHomeWidgetEdit"
+                    :backdrop-host="isMobile ? containerRoot : undefined"
                     :available-actions="availableEmptyActionIds"
-                    :owner="authSessionState?.session?.role === 'owner'"
-                    :can-edit="workspaceHome?.canEdit"
-                    @action="onEmptyChatAction"
-                    @prompt="props.paneId && appendHomePrompt(props.paneId, props.tabId, $event)"
-                    @edit-widget="editUnavailableWorkspaceWidget"
-                    @customize="customizeFromHome"
                 />
+                <!-- Keep live views and their unsent form values while the editor shows samples. -->
+                <div v-if="activeWorkspaceHome || themeEmptyAppearance" v-show="!workspaceHomeEditorOpen"
+                    class="contents" :inert="workspaceHomeEditorOpen || undefined">
+                    <component
+                        :is="customEmptyState" v-if="themeEmptyAppearance && customEmptyState"
+                        :key="emptyMediaKey" :appearance="themeEmptyAppearance" :actions="emptyActions" @action="onEmptyChatAction"
+                    />
+                    <WorkspaceChatHome
+                        v-else
+                        :key="JSON.stringify([authSessionState?.session?.user?.id, activeWorkspaceHomeId])"
+                        :layout="activeWorkspaceHome ?? emptyThemeLayout"
+                        :appearance="emptyAppearance"
+                        :media-variants="emptyMediaVariants"
+                        :available-actions="availableEmptyActionIds"
+                        :owner="authSessionState?.session?.role === 'owner'"
+                        :can-edit="workspaceHome?.canEdit"
+                        @action="onEmptyChatAction"
+                        @prompt="props.paneId && appendHomePrompt(props.paneId, props.tabId, $event)"
+                        @edit-widget="editUnavailableWorkspaceWidget"
+                        @customize="customizeFromHome"
+                    />
+                </div>
             </div>
             <div
                 v-bind="innerInputContainerProps"
@@ -2395,10 +2399,10 @@ html[data-or3-tab-restore] .chat-container--empty > * { visibility: hidden; }
 }
 /* Widgets load after the composer is usable, so a home with widgets starts at
    the top and keeps the composer at the bottom instead of re-centering it. */
-.chat-container--empty .chat-input-wrapper:has(> :not([inert]) > .workspace-chat-home--widgets) {
+.chat-container--empty .chat-input-wrapper:has(> .contents > :not([inert]) > .workspace-chat-home--widgets) {
     justify-content: flex-start;
 }
-.chat-container--empty .chat-input-wrapper:has(> :not([inert]) > .workspace-chat-home--widgets) > .chat-inner-input-container {
+.chat-container--empty .chat-input-wrapper:has(> .contents > :not([inert]) > .workspace-chat-home--widgets) > .chat-inner-input-container {
     margin-top: auto;
 }
 /* The editor's toolbar and settings stay pinned to this pane while it scrolls. */
@@ -2422,6 +2426,44 @@ html[data-or3-tab-restore] .chat-container--empty > * { visibility: hidden; }
         gap: 10px;
         padding-block: 8px !important;
     }
+}
+
+/* The same viewport holds both the live grid and the editor. Only its
+   contents scroll. Keep the compose controls and shell outside the scroller. */
+.chat-container--mobile-home.chat-container--empty .chat-input-wrapper {
+    overflow: hidden;
+    padding-top: 0 !important;
+    gap: 0;
+}
+.home-mobile-scroll {
+    flex: 1 1 0;
+    min-height: 0;
+    /* Keep Safari's sideways bounce out of the canvas. The grid handles
+       horizontal movement itself once a tile has been picked up. */
+    overflow-x: hidden;
+    overflow-y: auto;
+    overscroll-behavior: none contain;
+    touch-action: pan-y pinch-zoom;
+    padding-block: 48px 18px;
+    /* Leave room at the sides for the grip and selected tile outline. */
+    margin-inline: -12px;
+    width: calc(100% + 24px);
+    padding-inline: 12px;
+}
+.home-mobile-scroll .chat-empty-state[data-layout] {
+    margin-inline: auto;
+    max-width: none !important;
+    min-height: auto;
+    justify-content: flex-start;
+}
+.chat-container--mobile-home .chat-inner-input-container { position: relative; }
+
+/* Hide only for actual composer typing. Visibility preserves grid positions,
+   widget instances and scroll offset through keyboard open/close. */
+.chat-container--mobile-home:not(.chat-container--home-editing):has(.chat-inner-input-container :is([contenteditable="true"], textarea, input):focus)
+    :is(.home-mobile-scroll, .workspace-chat-home-customize, .home-published) {
+    visibility: hidden;
+    pointer-events: none;
 }
 
 /* When the keyboard leaves almost no room, keep the composer reachable. */

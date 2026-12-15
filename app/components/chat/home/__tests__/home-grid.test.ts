@@ -3,7 +3,7 @@ import { WorkspaceHomeLayoutSchema, type WorkspaceHomeColumns, type WorkspaceHom
 import { packWorkspaceHomeRow } from '~~/shared/workspace-chat-home/packing';
 import {
     appendHomeBlock, bounds, firstOpening, fitTiles, gridBands, homeTiles, measureTiles,
-    resizePhoneTile, moveBand, overlaps, phoneBoxes, phoneDrop, phoneStep, placeTile, pruneGrid, screenTiles, stackPhoneTiles,
+    resizePhoneTile, moveBand, overlaps, phoneBoxes, phoneDrop, phoneStep, placeTile, pruneGrid, screenTiles, insertPhoneTile,
 } from '~~/shared/workspace-chat-home/grid';
 
 function makeRow(columns: WorkspaceHomeColumns, ...spans: WorkspaceHomeColumns[]): WorkspaceHomeRow {
@@ -129,10 +129,10 @@ describe('phone layout', () => {
         }
         const resized = resizePhoneTile(base, { ...base[0]!, w: 8 });
         const tall = resizePhoneTile(resized, { ...resized[0]!, h: 2, fixed: true });
-        expect(tall.map(t => [t.x, t.y])).toEqual([[0, 0], [8, 0], [8, 1], [0, 2], [4, 2], [8, 2]]);
+        expect(tall.map(t => [t.x, t.y])).toEqual([[0, 0], [8, 0], [8, 1], [0, 2], [4, 2], [4, 3]]);
         const right = resizePhoneTile(base, { ...base[2]!, x: 4, w: 8 });
         expect(right.find(t => t.id === base[2]!.id)).toMatchObject({ x: 4, y: 0, w: 8 });
-        expect(resized.map(t => [t.x, t.y])).toEqual([[0, 0], [8, 0], [0, 1], [4, 1], [8, 1], [0, 2]]);
+        expect(resized.map(t => [t.x, t.y])).toEqual([[0, 0], [8, 0], [0, 1], [4, 1], [8, 1], [4, 2]]);
     });
     it('projects older phone grids without mutating saved sizes or reading order', () => {
         const home = layout();
@@ -154,11 +154,29 @@ describe('phone layout', () => {
     });
     it('swaps cards by their real target, leaving drops in place unchanged', () => {
         const base = [tile('a', 0, 0, 4), tile('b', 8, 0, 4, 2), tile('c', 0, 1, 4)];
-        const boxes = phoneBoxes(stackPhoneTiles(base), 110);
-        expect(phoneDrop(base, boxes, base[0]!, 2, 40).tiles).toBe(base);
-        expect(phoneDrop(base, boxes, base[0]!, 10, 40)).toEqual({
-            swapped: 'b', tiles: [tile('b', 0, 0, 4, 2), tile('a', 8, 0, 4), tile('c', 0, 2, 4)],
-        });
-        expect(phoneDrop(base, boxes, base[0]!, 2, 150).swapped).toBe('c');
+        expect(phoneDrop(base, 110, base[0]!, 2, 40).tiles).toBe(base);
+        expect(phoneDrop(base, 110, base[0]!, 10, 40).tiles).toEqual([
+            tile('a', 8, 0, 4), tile('b', 8, 1, 4, 2), tile('c', 0, 1, 4),
+        ]);
+        expect(phoneDrop(base, 110, base[0]!, 2, 150).swapped).toBe('c');
+    });
+    it('preserves empty rows in individual lanes through drop, save and reload', () => {
+        const home: WorkspaceHomeLayout = { version: 1, rows: [makeRow(3, 1, 1, 1, 1, 1, 1)] };
+        const base = screenTiles(home, true);
+        for (const width of [288, 370.5, 430]) {
+            const step = phoneStep(width);
+            for (const x of [0, 4, 8]) {
+                const dropped = phoneDrop(base, step, base[x / 4]!, x + 2, step * 2.5 - 6).tiles;
+                const published = WorkspaceHomeLayoutSchema.parse({ ...home, compactColumns: 3, compactGrid: dropped });
+                expect(measureTiles(screenTiles(published, true), new Map())).toContainEqual({ ...base[x / 4]!, y: 2 });
+                expect(screenTiles(published, false)).toEqual(screenTiles(home, false));
+            }
+        }
+    });
+    it('places new items in the chosen opening and preserves neighboring gaps on resize', () => {
+        const base = [tile('a', 0, 0, 4), tile('b', 8, 2, 4)];
+        const inserted = insertPhoneTile(base, tile('c', 0, 0, 4), 4, 2);
+        expect(inserted).toEqual([...base, tile('c', 4, 2, 4)]);
+        expect(resizePhoneTile(inserted, { ...base[0]!, w: 8 })).toContainEqual(base[1]);
     });
 });

@@ -1,3 +1,4 @@
+import { toolDesign, widgetTools } from './tools';
 import { connectorDesign, widgetConnector } from './connector';
 import { designSource, widgetSource } from './source';
 import { z } from 'zod';
@@ -20,6 +21,7 @@ const field = z.strictObject({
     }
 }, 'Check the widget setting value');
 export const widgetFields = {
+    tools: widgetTools.optional(),
     source: widgetSource.optional(),
     connector: widgetConnector.optional(),
     title: z.string().trim().min(1).max(80),
@@ -29,10 +31,11 @@ export const widgetFields = {
         prompt: z.string().trim().min(1).max(1000),
     }).optional(),
 };
-export const widgetDesign = z.strictObject({ ...widgetFields, connector: connectorDesign.optional(), source: designSource.optional(), html: widgetHtml });
+export const widgetDesign = z.strictObject({ ...widgetFields, tools: toolDesign.optional(), connector: connectorDesign.optional(), source: designSource.optional(), html: widgetHtml });
 export const generatedBlock = z.strictObject({
     kind: z.literal('generated'), id: z.uuid(), assetId: z.uuid(), ...widgetFields,
-}).refine(block => !(block.connector && (block.source || block.action)), 'Keep connector data separate from external sources and chat actions.');
+}).refine(block => !(block.tools && (block.connector || block.source || block.action)), 'Keep tool widgets separate from other sources and chat actions.')
+    .refine(block => !(block.connector && (block.source || block.action)), 'Keep connector data separate from external sources and chat actions.');
 export type GeneratedBlock = z.infer<typeof generatedBlock>;
 export const widgetPreview = z.strictObject({
     workspaceId: z.string().min(1), revision: z.number().int().nonnegative(),

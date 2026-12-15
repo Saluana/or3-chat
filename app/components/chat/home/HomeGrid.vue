@@ -7,7 +7,7 @@ import {
 } from '~~/shared/workspace-chat-home/schema';
 import {
     blocksOf, bounds, gridBands, gridBottom, gridGap, gridStep, measureTiles,
-    resizePhoneTile, moveBand, phoneBoxes, phoneDrop, phoneStep, placeTile, screenTiles, stackPhoneTiles,
+    resizePhoneTile, moveBand, phoneBoxes, phoneDrop, phoneStep, placeTile, screenTiles,
 } from '~~/shared/workspace-chat-home/grid';
 
 const props = defineProps<{
@@ -49,8 +49,7 @@ const tiles = computed(() => {
             sizes.set(t.id, Math.min(homeGridMaxHeight, rows));
         }
     }
-    const measured = measureTiles(visible, sizes);
-    return props.compact ? stackPhoneTiles(measured) : measured;
+    return measureTiles(visible, sizes);
 });
 const boxes = computed(() => phoneBoxes(tiles.value, step.value));
 watch([tiles, () => props.compact, () => props.editing], ([items, compact, editing]) => {
@@ -195,14 +194,8 @@ function propose(base: HomeTile[], tile: HomeTile, mode: Mode, dx: number, dy: n
             next.h = tile.h + tile.y - next.y;
         }
     }
-    if (props.compact && mode === 'move') {
-        const box = boxes.value.find(t => t.id === tile.id)!;
-        const x = Math.max(0, Math.min(columns - tile.w, tile.x + dx)) + tile.w / 2;
-        const y = dy ? box.y + (dy > 0 ? box.h + gridGap : -gridGap) : box.y + box.h / 2;
-        return phoneDrop(base, boxes.value, tile, x, y).tiles;
-    }
     const target = bounds(next);
-    if (props.compact) {
+    if (props.compact && mode !== 'move') {
         hint.value = target.w / phoneTileWidth + ' × ' + target.h;
         return resizePhoneTile(base, target);
     }
@@ -232,9 +225,9 @@ function track(event: PointerEvent) {
         const trackWidth = (box.width / zoom + gridGap) / columns;
         lift.value = {
             left: Math.max(0, Math.min(columns - origin.w, x - origin.w / 2)) * trackWidth,
-            top: Math.max(0, Math.min(gridBottom(g.boxes) - origin.h, y - origin.h / 2)),
+            top: Math.max(0, Math.min(gridBottom(g.base) * step.value, y - origin.h / 2)),
         };
-        const result = phoneDrop(g.base, g.boxes, g.from, x, y);
+        const result = phoneDrop(g.base, step.value, g.from, x, y);
         preview.value = result.tiles;
         hint.value = result.swapped ? 'Swap' : 'Move';
     } else if (g.mode === 'row') {
@@ -246,10 +239,10 @@ function track(event: PointerEvent) {
         hint.value = 'Row ' + (to + 1);
     } else preview.value = propose(g.base, g.from, g.mode, dx, dy);
     cancelAnimationFrame(scrollFrame);
-    const pane = root.value.closest('.chat-input-wrapper');
+    const pane = root.value.closest('.home-mobile-scroll, .chat-input-wrapper');
     if (!pane || event.type !== 'pointermove') return;
     const area = pane.getBoundingClientRect();
-    const scrollDelta = event.clientY < area.top + 85 ? -8 : event.clientY > area.bottom - 44 ? 8 : 0;
+    const scrollDelta = event.clientY < area.top + (props.compact ? 44 : 85) ? -8 : event.clientY > area.bottom - 44 ? 8 : 0;
     const before = pane.scrollTop;
     pane.scrollTop += scrollDelta;
     if (before !== pane.scrollTop) scrollFrame = requestAnimationFrame(() => track(event));
@@ -283,9 +276,14 @@ function moveRow(index: number, step: number) {
 function vacant(event: MouseEvent) {
     if (!props.editing || !root.value) return;
     if (props.selected) return emit('dismiss');
-    if (props.compact) return;
     const box = root.value.getBoundingClientRect();
     const zoom = box.width / root.value.offsetWidth || 1;
+    if (props.compact) {
+        const x = Math.min(2, Math.max(0, Math.floor((event.clientX - box.left) / (zoom * step.value)))) * phoneTileWidth;
+        const y = Math.max(0, Math.floor((event.clientY - box.top) / (zoom * step.value)));
+        if (!tiles.value.some(t => x >= t.x && x < t.x + t.w && y >= t.y && y < t.y + t.h)) emit('add', x, y);
+        return;
+    }
     emit('add', Math.max(0, Math.min(columns - minWidth.value, Math.floor((event.clientX - box.left) / ((box.width + gridGap * zoom) / columns)))),
         Math.max(0, Math.floor((event.clientY - box.top) / (gridStep * zoom))));
 }
@@ -358,7 +356,8 @@ function vacant(event: MouseEvent) {
 .home-grid.phone { display: block; }
 .home-grid.phone > :is(.home-grid-tile, .grid-add) { position: absolute; }
 .home-grid.phone > .grid-add { inset-inline: 0; height: calc(var(--step) - var(--gap)); }
-.home-grid.phone.arranging { cursor: default; }
+.home-grid.phone.arranging { cursor: copy; }
+.home-grid.phone.moving .grid-add { visibility: hidden; }
 .home-grid.arranging:not(.phone) {
     cursor: copy;
     background: radial-gradient(circle at 1px 1px, color-mix(in srgb, var(--md-on-surface) 18%, transparent) 1px, transparent 1.5px)
@@ -481,6 +480,12 @@ function vacant(event: MouseEvent) {
 .tile-edge:is([data-edge="top"], [data-edge="bottom"])::after { rotate: 90deg; }
 .tile-edge[data-edge="left"] { left: -18px; }
 .tile-edge[data-edge="right"] { right: -18px; }
+/* Keep the entire hit area inside the phone's 12px gutter, including
+   when Safari scrolls a focused handle into view. */
+.phone .tile-edge[data-edge="left"] { left: -12px; }
+.phone .tile-edge[data-edge="right"] { right: -12px; }
+.phone .tile-edge[data-edge="left"]::after { translate: -6px 0; }
+.phone .tile-edge[data-edge="right"]::after { translate: 6px 0; }
 .tile-edge[data-edge="top"] { top: -18px; }
 .tile-edge[data-edge="bottom"] { bottom: -18px; }
 .home-grid button:focus-visible { outline: 2px solid var(--md-primary); outline-offset: 2px; }

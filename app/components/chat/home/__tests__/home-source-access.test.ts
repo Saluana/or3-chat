@@ -142,3 +142,62 @@ it('keeps preview parameters and published alert preferences separate', async ()
     for (const suffix of ['option', 'sample', 'desktop', 'alerts']) expect(localStorage.getItem(key + ':' + suffix)).toBe('0');
     preview.unmount();
 });
+
+it('pauses alerts for an unapproved option, then keeps that selection and alert after reordering', async () => {
+    const parameter = { key: 'q', label: 'ID', options: ['14', '25'] };
+    const source = { ...props.source, url: 'https://example.org/choices', format: 'json' as const, parameter,
+        bindings: [{ path: 'price' }], alert: { path: 'price', when: 'change' as const } };
+    const widget = render({ source });
+    const allow = async () => {
+        await vi.waitFor(() => expect(widget.findAll('button')[1]?.element.disabled).toBe(false));
+        await widget.findAll('button')[1]!.trigger('click');
+        await vi.waitFor(() => expect(widget.find('input').exists()).toBe(true));
+    };
+    try {
+        await allow();
+        await widget.get('input').setValue(true);
+        const key = widgetStorage(props.userId, props.workspaceId, props.id);
+        localStorage.setItem(key + ':sample', '44');
+        await widget.get('select').setValue('1');
+        await vi.waitFor(() => expect(widget.text()).toContain('Alerts paused'));
+        expect(localStorage.getItem(key + ':sample')).toBeNull();
+        expect(fetchRows).toHaveBeenCalledTimes(1);
+        await allow();
+        expect(widget.get('input').element.checked).toBe(true);
+        await widget.setProps({ source: { ...source, parameter: { ...parameter, options: ['25', '14'] } } });
+        expect(widget.get('select').element.value).toBe('0');
+        expect(widget.get('input').element.checked).toBe(true);
+    } finally { widget.unmount(); }
+});
+
+it('revoking a remembered address stops matching one-time grants too', async () => {
+    const a = render({ id: 'once' });
+    const b = render({ id: 'always' });
+    try {
+        await vi.waitFor(() => expect(a.findAll('button')[1]?.element.disabled).toBe(false));
+        await a.get('button').trigger('click');
+        await vi.waitFor(() => expect(a.text()).toContain('Front page'));
+        await b.findAll('button')[1]!.trigger('click');
+        await vi.waitFor(() => expect(b.text()).toContain('Disconnect all'));
+        await b.get('button').trigger('click');
+        expect(a.text()).toContain('Always allow');
+        expect(a.text()).not.toContain('Front page');
+    } finally { a.unmount(); b.unmount(); }
+});
+
+it('shows a safe error for each source failure and clears it after a successful retry', async () => {
+    fetchRows.mockRejectedValueOnce({ status: 502, data: { data: { reason: 'timeout' }, message: 'secret' } })
+        .mockRejectedValueOnce({ status: 429 })
+        .mockResolvedValueOnce({ rows: [], values: { ':title': [null] } });
+    const widget = render({ id: 'failed' });
+    try {
+        await widget.get('button').trigger('click');
+        for (const message of ['too long', 'Too many refreshes', 'no matching fields']) {
+            await vi.waitFor(() => expect(widget.text()).toContain(message));
+            expect(widget.text()).not.toContain('secret');
+            await widget.findAll('button').at(-1)!.trigger('click');
+        }
+        await vi.waitFor(() => expect(widget.text()).toContain('Front page'));
+        expect(widget.text()).not.toContain('Retry');
+    } finally { widget.unmount(); }
+});

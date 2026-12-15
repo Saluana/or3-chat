@@ -3,7 +3,7 @@ import { computed, ref, shallowRef, watch } from 'vue';
 import { useDocumentVisibility, useEventListener } from '@vueuse/core';
 import { discardSourceGrant, subscribeSource } from './widget-source-runtime';
 import { CLOUD_MUTATION_INTENT } from '~~/shared/sync/types';
-import { alertsEnabled, evaluateAlert, selectedOption, widgetStorage } from './widget-alerts';
+import { alertSignature, hasPreference, alertsEnabled, evaluateAlert, selectedOption, widgetStorage } from './widget-alerts';
 import { sourceAddress, type WidgetSource, type WidgetPayload, type BindingValues } from '~~/shared/workspace-chat-home/source';
 
 const props = defineProps<{
@@ -21,7 +21,7 @@ const desktopSupported = typeof Notification !== 'undefined' && typeof Notificat
 const desktop = ref(false);
 async function toggleDesktop() {
     const key = storageKey.value;
-    const signature = JSON.stringify([props.source, option.value]);
+    const signature = alertSignature(props.source, option.value);
     try {
         if (desktop.value) localStorage.removeItem(key + ':desktop');
         else {
@@ -30,7 +30,7 @@ async function toggleDesktop() {
                 return;
             }
             if (storageKey.value !== key || !alerts.value || !remembered.value ||
-                localStorage.getItem(key + ':alerts') !== signature) return;
+                alertSignature(props.source, option.value) !== signature || !alertsEnabled(key, props.source, option.value)) return;
             localStorage.setItem(key + ':desktop', signature);
         }
         window.dispatchEvent(new Event('or3-widget-options'));
@@ -43,19 +43,23 @@ function preferences() {
     alerts.value = alertsEnabled(storageKey.value, props.source, option.value);
     try {
         desktop.value = desktopSupported && alerts.value && Notification.permission === 'granted' &&
-            localStorage.getItem(storageKey.value + ':desktop') === JSON.stringify([props.source, option.value]);
+            hasPreference(storageKey.value + ':desktop', props.source, option.value);
     } catch { desktop.value = false; }
 }
-function changeOptions(index: number, enable = false) {
+// Moving an existing alert to a new option still requires an exact
+// address grant. Discard the baseline so changing cities can't fire it.
+function changeOptions(index: number, enable = alerts.value) {
     if (props.preview) { option.value = index; return; }
     const key = storageKey.value;
     try {
-        localStorage.setItem(key + ':option', String(index));
-        localStorage.removeItem(key + ':desktop');
+        const selected = props.source.parameter?.options[index];
+        const signature = alertSignature(props.source, index);
         localStorage.removeItem(key + ':sample');
-        if (enable && remembered.value && !props.preview)
-            localStorage.setItem(key + ':alerts', JSON.stringify([props.source, index]));
+        if (enable && desktop.value) localStorage.setItem(key + ':desktop', signature);
+        else localStorage.removeItem(key + ':desktop');
+        if (enable) localStorage.setItem(key + ':alerts', signature);
         else localStorage.removeItem(key + ':alerts');
+        if (selected) localStorage.setItem(key + ':option', JSON.stringify(selected));
         window.dispatchEvent(new Event('or3-widget-options'));
     } catch { accessError.value = 'Could not save widget settings.'; }
 }
@@ -90,7 +94,6 @@ function restore() {
     } catch { remembered.value = false; }
     if (digest.value && !remembered.value) {
         discardSourceGrant(grantKey.value);
-        if (alerts.value) changeOptions(option.value);
     }
 }
 const permission = computed(() => props.source.imageHost || minutes.value !== 15
@@ -111,8 +114,19 @@ watch([storageKey, permission], async ([, url], _, cleanup) => {
         if (!stale) accessError.value = 'Use a secure connection to remember this source.';
     } finally { if (!stale) checking.value = false; }
 }, { immediate: true });
-useEventListener('storage', restore);
-useEventListener(window, 'or3-widget-access', restore);
+function revoke() {
+    once.value = false;
+    if (alerts.value) changeOptions(option.value, false);
+}
+useEventListener('storage', event => {
+    if (event.key !== null && event.key !== grantKey.value && event.key !== storageKey.value) return;
+    if (event.key === null || (event.key === grantKey.value && event.newValue !== 'allow')) revoke();
+    restore();
+});
+useEventListener(window, 'or3-widget-access', (event: Event) => {
+    if ((event as CustomEvent).detail === grantKey.value) revoke();
+    restore();
+});
 function permit(choice: 'once' | 'always' | 'disconnect') {
     accessError.value = '';
     once.value = choice === 'once';
@@ -121,7 +135,9 @@ function permit(choice: 'once' | 'always' | 'disconnect') {
     try {
         // A revocation also overrides old widget-specific approvals for this URL.
         localStorage.setItem(grantKey.value, choice === 'always' ? 'allow' : 'revoked');
-        window.dispatchEvent(new Event('or3-widget-access'));
+        window.dispatchEvent(new CustomEvent('or3-widget-access', {
+            detail: choice === 'disconnect' ? grantKey.value : undefined,
+        }));
     } catch { accessError.value = 'Could not change access in this browser.'; }
 }
 watch(() => subscription.value?.state.values, values => {
@@ -172,6 +188,7 @@ watch([allowed, storageKey, () => JSON.stringify(props.source), () => props.prev
                 <option v-for="(name, i) in source.parameter.options" :key="i" :value="i">{{ name }}</option>
             </select>
         </label>
+        <p v-if="alerts && !remembered && !checking" role="status" class="text-xs">Alerts paused. Choose Always allow for this address to resume.</p>
         <div v-if="!allowed" v-show="!checking" class="space-y-2">
             <p>Allow OR3 to read <strong>{{ domain }}</strong> every {{ minutes === 1 ? 'minute' : minutes + ' minutes' }} while visible?</p>
             <p class="break-all text-xs opacity-75" dir="ltr">{{ address }}</p>
@@ -193,6 +210,7 @@ watch([allowed, storageKey, () => JSON.stringify(props.source), () => props.prev
                     <small v-if="row.detail" class="block text-muted">{{ row.detail }}</small>
                 </li>
             </ul>
+            <UButton v-if="alerts && once && !remembered" size="xs" variant="soft" :disabled="!digest" @click="permit('always')">Always allow</UButton>
             <label v-if="rule && !preview && remembered" class="flex items-center gap-2 text-xs">
                 <input type="checkbox" :checked="alerts" @change="changeOptions(option, !alerts)">
                 Notify when {{ rule.path }} {{ rule.when === 'change' ? 'changes' : 'goes ' + rule.when + ' ' + rule.value }}
@@ -204,7 +222,7 @@ watch([allowed, storageKey, () => JSON.stringify(props.source), () => props.prev
             </UButton>
             <div class="flex flex-wrap items-center justify-between gap-1 text-xs text-muted">
                 <span class="break-all">{{ domain }}</span>
-                <UButton size="xs" variant="ghost" color="neutral" @click="permit('disconnect')">Disconnect</UButton>
+                <UButton size="xs" variant="ghost" color="neutral" @click="permit('disconnect')">{{ remembered ? 'Disconnect all using this address' : 'Disconnect' }}</UButton>
             </div>
         </template>
         <p v-if="error" role="status" class="text-xs">{{ error }}

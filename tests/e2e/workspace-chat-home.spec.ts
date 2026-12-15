@@ -604,10 +604,23 @@ test.describe('Workspace chat home', () => {
 
         test('an owner customizes and publishes the start screen on a phone', async ({ page }, info) => {
             await openFreshWorkspace(page, info);
+            const canvas = page.locator('.home-mobile-scroll:visible').first();
+            const input = page.locator('.chat-inner-input-container:visible').first();
+            const mobileRow = page.locator('.workspace-chrome-mobile-row').first();
+            const toolbar = page.getByRole('toolbar', { name: 'Start screen editing' });
+            await expect(canvas).toBeVisible();
+            const composerTop = (await restingBox(input)).y;
+            await composer(page).focus();
+            await expect(page.locator('.home-mobile-scroll').first()).toBeHidden();
+            await composer(page).blur();
+            await expect(canvas).toBeVisible();
             await screenshot(page, info, 'm01-phone-theme-home');
             await page.getByRole('button', { name: configureButton, exact: true }).click();
             const editor = page.getByRole('region', { name: configureButton, exact: true });
-            await editor.getByRole('button', { name: 'More layout options', exact: true }).click();
+            await expect(mobileRow).toBeHidden();
+            await expect(toolbar).toBeInViewport({ ratio: 1 });
+            await expect.poll(async () => Math.abs((await input.boundingBox())!.y - composerTop)).toBeLessThan(2);
+            await toolbar.getByRole('button', { name: 'More layout options', exact: true }).click();
             await page.getByRole('menuitem', { name: 'Clear layout', exact: true }).click();
             const recovery = editor.locator('.home-recovery');
             await expect(recovery).toContainText('Layout cleared');
@@ -619,7 +632,7 @@ test.describe('Workspace chat home', () => {
             await screenshot(page, info, 'm02-phone-empty-editor');
             await recovery.getByRole('button', { name: 'Undo' }).click();
             await expect(editor.locator('.workspace-chat-home-action')).toHaveCount(3);
-            await editor.getByRole('button', { name: 'More layout options', exact: true }).click();
+            await toolbar.getByRole('button', { name: 'More layout options', exact: true }).click();
             await page.getByRole('menuitem', { name: 'Clear layout', exact: true }).click();
 
             await editor.getByRole('button', { name: 'Add widget', exact: true }).click();
@@ -651,16 +664,17 @@ test.describe('Workspace chat home', () => {
             await expect(page.getByRole('dialog', { name: 'Selected block settings' })).toHaveCount(0);
             await heading.fill('Hello team');
             await heading.press('Enter');
-            await editor.getByRole('button', { name: 'Reorder row 2' }).press('ArrowUp');
-            await editor.getByRole('button', { name: 'Undo layout change' }).click();
+            await editor.locator('.tile-grip').last().press('ArrowRight');
+            await toolbar.getByRole('button', { name: 'Undo layout change' }).click();
 
-            await editor.getByRole('button', { name: 'Preview', exact: true }).click();
+            await toolbar.getByRole('button', { name: 'Preview', exact: true }).click();
             await expect(page.getByRole('dialog', { name: 'Selected block settings' })).toHaveCount(0);
-            await expect(editor.getByRole('button', { name: 'Publish', exact: true })).toBeInViewport({ ratio: 1 });
+            await expect(toolbar.getByRole('button', { name: 'Publish', exact: true })).toBeInViewport({ ratio: 1 });
             await screenshot(page, info, 'm07-phone-preview');
-            await editor.getByRole('button', { name: 'Publish', exact: true }).click();
+            await toolbar.getByRole('button', { name: 'Publish', exact: true }).click();
             await page.getByRole('dialog', { name: 'Publish start screen?' }).getByRole('button', { name: 'Publish' }).click();
             await expect(page.getByText('Your start screen is live. Members see it on their next new chat.', { exact: true })).toBeVisible();
+            await expect(mobileRow).toBeVisible();
             await page.goto('/chat');
             await expect(page.getByRole('region', { name: 'Workspace start screen' }).getByRole('heading', { name: 'Hello team' })).toBeVisible();
             await screenshot(page, info, 'm08-phone-published');
@@ -676,7 +690,7 @@ test.describe('Workspace chat home', () => {
             await editor.locator('.workspace-chat-home-block').filter({ has: page.locator('[data-empty-chat-action="create-document"]') }).locator('.tile-hit').click();
             const settings = page.getByRole('dialog', { name: 'Selected block settings' });
             await settings.getByRole('button', { name: 'Remove', exact: true }).click();
-            await editor.getByRole('button', { name: 'Publish', exact: true }).click();
+            await page.getByRole('toolbar', { name: 'Start screen editing' }).getByRole('button', { name: 'Publish', exact: true }).click();
             await page.getByRole('dialog', { name: 'Publish start screen?' }).getByRole('button', { name: 'Publish' }).click();
             await expect(editor).toBeHidden();
             await expect(cards).toHaveCount(2);
@@ -699,7 +713,7 @@ test.describe('Workspace chat home', () => {
             const first = card('Start a chat');
             const second = card('Start a project');
             await page.setViewportSize({ width: 320, height: 720 });
-            const bar = editor.getByRole('toolbar', { name: 'Start screen editing' });
+            const bar = page.getByRole('toolbar', { name: 'Start screen editing' });
             await expect.poll(() => bar.evaluate(node => [...node.querySelectorAll('button')].every(button => {
                 const box = button.getBoundingClientRect();
                 return box.left >= 0 && box.right <= innerWidth;
@@ -715,6 +729,23 @@ test.describe('Workspace chat home', () => {
             await screenshot(page, info, 'phone-quick-actions');
             await quick.getByRole('button', { name: 'Close element controls' }).click();
             await expect(quick).toBeHidden();
+            // A swipe on the canvas must not pan the whole layout. The held
+            // drag below should still be able to swap tiles across columns.
+            const canvas = page.locator('.home-mobile-scroll:visible').first();
+            const add = editor.locator('.grid-add');
+            await add.scrollIntoViewIfNeeded();
+            const area = await restingBox(add);
+            const startX = (await first.boundingBox())!.x;
+            await touch('touchStart', { ...area, x: area.x + area.width / 4 });
+            await touch('touchMove', { ...area, x: area.x - area.width / 4 });
+            await touch('touchEnd');
+            expect(await canvas.evaluate(node => ({
+                x: node.scrollLeft,
+                overflow: getComputedStyle(node).overflowX,
+                bounce: getComputedStyle(node).overscrollBehaviorX,
+            }))).toEqual({ x: 0, overflow: 'hidden', bounce: 'none' });
+            expect((await first.boundingBox())!.x).toBeCloseTo(startX, 0);
+            await first.scrollIntoViewIfNeeded();
             await restingBox(first);
             await touch('touchStart', (await first.boundingBox())!);
             await expect(first.locator('.tile-hint')).toHaveCount(1);
@@ -754,10 +785,10 @@ test.describe('Workspace chat home', () => {
 
             };
             await squares();
-            await editor.getByRole('button', { name: 'Preview', exact: true }).click();
+            await bar.getByRole('button', { name: 'Preview', exact: true }).click();
             await squares();
             await screenshot(page, info, 'phone-resized-preview');
-            await editor.getByRole('button', { name: 'Publish', exact: true }).click();
+            await bar.getByRole('button', { name: 'Publish', exact: true }).click();
             await page.getByRole('dialog', { name: 'Publish start screen?' }).getByRole('button', { name: 'Publish', exact: true }).click();
             await expect(editor).toBeHidden();
             for (const width of [320, 390, 430]) {

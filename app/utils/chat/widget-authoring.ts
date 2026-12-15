@@ -1,4 +1,5 @@
-import type { WidgetSource } from '~~/shared/workspace-chat-home/source';
+import type { WidgetTools } from '~~/shared/workspace-chat-home/tools';
+import { projections, type WidgetSource } from '~~/shared/workspace-chat-home/source';
 import { bindingPlan } from './widget-bindings';
 import { z } from 'zod';
 import { widgetAttributes, widgetTags } from '~~/shared/workspace-chat-home/frame';
@@ -9,7 +10,7 @@ import guide from './widget-guide.md?raw';
 export const imageHint = 'Images ARE supported. Use <img data-src="photo" alt="Photo"> where photo is a JSON path. Set source.imageHost to the image hostname, which can differ from the API host. OR3 fetches the image for the sandbox. See get_widget_guide topic images.';
 
 export const guideQuery = z.strictObject({
-    topic: z.enum(['design', 'layout', 'images', 'theming', 'data', 'memory', 'animation', 'examples', 'editing']).optional(),
+    topic: z.enum(['design', 'layout', 'images', 'theming', 'data', 'tools', 'memory', 'animation', 'examples', 'editing']).optional(),
 });
 export function widgetGuide(args: unknown) {
     const { topic } = guideQuery.parse(args);
@@ -83,7 +84,16 @@ export function widgetIssues(design: z.infer<typeof widgetDesign>) {
         for (const child of node.childNodes) visit(child, depth + 1);
     }
     for (const node of template.content.childNodes) visit(node, 0);
-    const plan = bindingPlan(template.content, design.source ?? design.connector);
+    const plan = bindingPlan(template.content, design.source ?? design.connector ?? design.tools?.read);
+    if (design.tools) {
+        if (design.source || design.connector || design.action || template.content.querySelector('[data-weather],[data-href],[data-src]'))
+            issues.add('Keep tool widgets separate from connectors, public sources, weather, links and chat prompts.');
+        if (design.tools.read && !plan.bindings) issues.add('Bind at least one field from tools.read.');
+        for (const { row } of design.tools.actions ?? []) {
+            if (row && !plan.bindings?.some(b => b.repeat === row.repeat && b.path === row.label))
+                issues.add('Display the row label in the matching data-repeat.');
+        }
+    }
     if (design.connector) {
         if (design.source || design.action || template.content.querySelector('[data-weather],[data-href],[data-src]'))
             issues.add('Use a connector by itself without external requests, links or chat actions.');
@@ -113,4 +123,16 @@ export function projectedConnector({ connector, html }: z.infer<typeof widgetDes
     template.innerHTML = html;
     const { bindings } = bindingPlan(template.content, connector);
     return bindings && { ...connector, bindings };
+}
+
+export function projectedTools({ tools, html }: z.infer<typeof widgetDesign>): WidgetTools | undefined {
+    if (!tools?.read) return tools?.actions ? { actions: tools.actions } : undefined;
+    const template = document.createElement('template');
+    template.innerHTML = html;
+    const { bindings = [] } = bindingPlan(template.content, tools.read);
+    for (const { row } of tools.actions ?? []) {
+        if (row && !bindings.some(b => b.repeat === row.repeat && b.path === row.path))
+            bindings.push({ repeat: row.repeat, path: row.path });
+    }
+    return { ...tools, read: { ...tools.read, bindings: projections.parse(bindings) } };
 }

@@ -7,14 +7,30 @@ export function widgetStorage(user: string, workspace: string, id: string) {
 export function selectedOption(key: string, source: WidgetSource) {
     if (!source.parameter) return 0;
     try {
-        const index = Number(localStorage.getItem(key + ':option'));
-        return Number.isInteger(index) && source.parameter.options[index] ? index : 0;
+        const raw = localStorage.getItem(key + ':option');
+        if (!raw) return 0;
+        const value: unknown = JSON.parse(raw);
+        // Earlier versions stored an index. New choices include quotes, even
+        // for numeric strings like "25", and survive option reordering.
+        if (typeof value === 'string') return Math.max(0, source.parameter.options.indexOf(value));
+        return typeof value === 'number' && Number.isInteger(value) && source.parameter.options[value] ? value : 0;
     } catch { return 0; }
+}
+
+export function alertSignature(source: WidgetSource, option: number) {
+    const p = source.parameter;
+    if (!p) return JSON.stringify([source, option]);
+    return JSON.stringify([{ ...source, parameter: { ...p, options: [...p.options].sort() } }, p.options[option]]);
+}
+
+export function hasPreference(key: string, source: WidgetSource, option: number) {
+    const saved = localStorage.getItem(key);
+    return saved === alertSignature(source, option) || saved === JSON.stringify([source, option]);
 }
 
 export function alertsEnabled(key: string, source: WidgetSource, option: number) {
     try {
-        return !!source.alert && localStorage.getItem(key + ':alerts') === JSON.stringify([source, option]);
+        return !!source.alert && hasPreference(key + ':alerts', source, option);
     } catch { return false; }
 }
 

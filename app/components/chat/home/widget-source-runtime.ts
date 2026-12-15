@@ -13,7 +13,24 @@ export function discardSourceGrant(grant: string) {
     for (const [key, entry] of recent) if (entry.grant === grant) recent.delete(key);
 }
 
-function createSource(key: string, grant: string | undefined, minutes: number, connector: boolean) {
+function publicSourceError(error: unknown) {
+    const failure = error as { status?: number; data?: { data?: { reason?: string } } } | null;
+    switch (failure?.status) {
+        case 401: return 'Sign in again to refresh this widget.';
+        case 403: case 409: return 'Access or the widget has changed. Reload Home.';
+        case 429: return 'Too many refreshes. Try again in a minute.';
+    }
+    switch (failure?.data?.data?.reason) {
+        case 'busy': return 'The source is rate limiting requests. Try again later.';
+        case 'private': return 'The source denied access. Choose a public address.';
+        case 'format': return 'The response doesn’t match the expected feed or JSON format.';
+        case 'size': return 'This response exceeds 512 KiB. Request fewer items.';
+        case 'timeout': return 'The source took too long to respond.';
+        default: return 'Couldn’t load this source. Check the feed address or try again.';
+    }
+}
+
+function createSource(key: string, grant: string | undefined, minutes: number, connector: boolean, tool: boolean) {
     const refreshMs = minutes * 60_000;
     const state = reactive({ rows: [] as WidgetRow[], values: undefined as BindingValues | undefined, error: '', busy: false });
     const readers = new Set<Reader>();
@@ -42,18 +59,20 @@ function createSource(key: string, grant: string | undefined, minutes: number, c
             if (controller.signal.aborted) return;
             state.rows = rows;
             state.values = values;
-            if (!rows.length && !Object.values(values ?? {}).some(items => items.some(item => item !== null))) {
-                state.error = 'No matching items. Check the feed or field names.';
+            if (!tool && !rows.length && !Object.values(values ?? {}).some(items => items.some(item => item !== null))) {
+                state.error = Object.values(values ?? {}).some(items => items.length)
+                    ? 'The source returned data, but no matching fields. Check the widget’s field names.'
+                    : 'No matching items. Check the feed or field names.';
             } else if (grant) {
                 recent.delete(key);
                 if (recent.size >= 48) recent.delete(recent.keys().next().value!);
                 recent.set(key, { grant, payload: { rows, values }, expires: Date.now() + refreshMs });
             }
-        } catch {
-            if (!controller.signal.aborted && connector) state.values = undefined;
-            if (!controller.signal.aborted) state.error = connector
+        } catch (error) {
+            if (!controller.signal.aborted && (connector || tool)) state.values = undefined;
+            if (!controller.signal.aborted) state.error = tool ? 'Couldn’t refresh this tool.' : connector
                 ? 'Couldn’t read this connector. Check Dashboard → Connectors.'
-                : 'Couldn’t load this source. Check the feed address or try again.';
+                : publicSourceError(error);
         } finally {
             if (!controller.signal.aborted) {
                 state.busy = false;
@@ -65,7 +84,14 @@ function createSource(key: string, grant: string | undefined, minutes: number, c
     }
     return {
         state, users: 0,
-        retry() { deadline = 0; void refresh(); },
+        retry() {
+            // A completed action invalidates any read that began before it.
+            request?.abort();
+            request = undefined;
+            deadline = 0;
+            if (tool) state.values = undefined;
+            void refresh();
+        },
         visible(read: Reader, show: boolean) {
             if (show) readers.add(read);
             else readers.delete(read);
@@ -83,7 +109,7 @@ function createSource(key: string, grant: string | undefined, minutes: number, c
 // One-time grants cannot populate or restore the remembered cache.
 export function subscribeSource(id: string, read: Reader, grant?: string, minutes = 15) {
     const key = JSON.stringify([id, grant, minutes]);
-    const source = sources.get(key) ?? createSource(key, grant, minutes, id.startsWith('connector:'));
+    const source = sources.get(key) ?? createSource(key, grant, minutes, id.startsWith('connector:'), id.startsWith('tool:'));
     sources.set(key, source);
     source.users++;
     return {
