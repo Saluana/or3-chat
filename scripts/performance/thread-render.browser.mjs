@@ -1,9 +1,11 @@
-// Start bun run dev, then node scripts/performance/thread-render.browser.mjs [port].
+// Start bun run dev, then node scripts/performance/thread-render.browser.mjs [port] [--type].
+// With --type, click into each long chat immediately and try Enter during loading.
 // Measure a real sidebar click through the first paint of the newest reply.
 // Use a fresh local profile, distinct threads per sample and a warm renderer.
 import { chromium } from 'playwright';
 
 const port = Number(process.argv[2] ?? 3000);
+const testTyping = process.argv.includes('--type');
 const browser = await chromium.launch();
 try {
     const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
@@ -16,6 +18,7 @@ try {
     await page.waitForFunction(() => window.__OR3_APP_INIT_FIRED__);
     await page.getByRole('button', { name: 'Dismiss welcome' }).click();
     const sizes = [10, 100, 10000, 10000, 10000, 10000, 10000];
+    if (testTyping) sizes.push(30000);
     await page.evaluate(async sizes => {
         const db = (await import('/_nuxt/db/client.ts')).getDb();
         const now = Math.floor(Date.now() / 1000);
@@ -38,12 +41,30 @@ try {
     for (const [n, size] of sizes.entries()) {
         const item = page.getByRole('complementary', { name: 'Navigation' }).getByText('Benchmark chat ' + n, { exact: true });
         await item.waitFor();
-        await page.evaluate(({ n, size }) => {
+        const type = testTyping && size >= 10000;
+        await page.evaluate(({ n, size, type }) => {
             const id = 'render-' + n;
             const target = id + '-' + (size - 1);
             let start;
             const timing = window.renderTiming = {};
             document.addEventListener('click', () => { start = performance.now(); }, { once: true, capture: true });
+            if (type) {
+                const editor = '[contenteditable=true]';
+                const pane = () => window.__or3MultiPaneApi.panes.value[0];
+                const onInput = event => {
+                    if (!event.target.matches(editor)) return;
+                    timing.firstInput = performance.now() - start;
+                    document.removeEventListener('input', onInput, true);
+                };
+                const onEnter = event => {
+                    if (event.key !== 'Enter' || !event.target.matches(editor)) return;
+                    const button = event.target.closest('main').querySelector('.chat-input-send-btn');
+                    timing.enterBlocked = pane().historyPreview?.threadId === id && button?.disabled;
+                    document.removeEventListener('keydown', onEnter, true);
+                };
+                document.addEventListener('input', onInput, true);
+                document.addEventListener('keydown', onEnter, true);
+            }
             const observer = new PerformanceObserver(list => {
                 for (const entry of list.getEntries()) {
                     if (entry.identifier === target && entry.renderTime >= start && entry.intersectionRect.height > 0) {
@@ -76,8 +97,18 @@ try {
                 } else requestAnimationFrame(frame);
             }
             requestAnimationFrame(frame);
-        }, { n, size });
+        }, { n, size, type });
         await item.click();
+        const editor = page.locator('.workspace-pane-cached-view:not(.workspace-pane-cached-hidden) main.chat-container-root [contenteditable=true]').first();
+        if (type) {
+            await page.waitForFunction(() => window.renderTiming.dom);
+            const box = await editor.boundingBox();
+            if (!box) throw Error('Composer missing during preview');
+            // Avoid locator.click() waiting until the preview has already finished.
+            await page.mouse.click(box.x + 20, box.y + box.height / 2);
+            await page.keyboard.type('quick');
+            await page.keyboard.press('Enter');
+        }
         try {
             await page.waitForFunction(() => window.renderTiming.paint && window.renderTiming.full, null, { timeout: 12000 });
         } catch (error) {
@@ -88,6 +119,14 @@ try {
         samples.push({ size, ...result });
         console.log(samples.at(-1));
         await page.waitForTimeout(750);
+        if (type) {
+            if (!(result.firstInput < result.full) || !result.enterBlocked)
+                throw Error('Did not exercise typing and blocked Enter during history load');
+            if (await editor.textContent() !== 'quick' || !await editor.evaluate(el => el === document.activeElement))
+                throw Error('Lost the draft or editor focus during history load');
+            const send = page.locator('.workspace-pane-cached-view:not(.workspace-pane-cached-hidden) .chat-input-send-btn');
+            if (!await send.isEnabled()) throw Error('Send stayed disabled after history loaded');
+        }
         const newest = page.locator(`[data-msg-id="render-${n}-${size - 1}"]`);
         const visible = await newest.evaluate(row => {
             const list = row.closest('.or3-scroll');
@@ -105,7 +144,7 @@ try {
     if (errors.length) throw new AggregateError(errors, 'Page errors during the benchmark');
     const long = samples.filter(sample => sample.size === 10000);
     const median = key => long.map(sample => sample[key]).sort((a, b) => a - b)[Math.floor(long.length / 2)];
-    console.log('10k median ms', { firstPaint: median('paint'), fullHistory: median('full') });
+    console.log('10k median ms', { firstPaint: median('paint'), ...(testTyping ? { firstInput: median('firstInput') } : {}), fullHistory: median('full') });
 } finally {
     await browser.close();
 }

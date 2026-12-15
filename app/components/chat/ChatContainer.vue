@@ -9,8 +9,7 @@
             { 'chat-container--home-editing': workspaceHomeEditorOpen },
             { 'chat-container--rebinding': paneRebinding },
         ]"
-        :aria-busy="paneRebinding || !!recentMessages || undefined"
-        :inert="recentMessages ? true : undefined"
+        :aria-busy="paneRebinding || undefined"
     >
         <div v-if="paneRebinding" class="chat-rebinding-status or3-loading-delay" role="status">Loading…</div>
         <!-- Virtualized messages (Req 3.1) -->
@@ -44,6 +43,7 @@
             :padding-bottom="bottomPad"
             :padding-top="28"
             class="chat-message-list"
+            :aria-busy="historyLoading || undefined"
             :style="scrollParentStyle"
             @wheel.passive="historyNavigation = true"
             @touchmove.passive="historyNavigation = true"
@@ -82,7 +82,7 @@
                         :message="item"
                         :thread-id="props.threadId"
                         :can-retry="item.id === retryTargetId"
-                        :retry-disabled="retryPending || loading || revisionPending"
+                        :retry-disabled="historyLoading || retryPending || loading || revisionPending"
                         :revision-disabled="revisionPending || retryPending || streamingActive || compaction.active.value"
                         :compaction-action="compactionActionFor(item)"
                         :history-retrieval-available="
@@ -234,6 +234,7 @@
                         )
                     "
                     ref="cardComposer"
+                    :history-loading="historyLoading"
                     :loading="inputLoading || compaction.active.value"
                     :streaming="streamingActive"
                     :container-width="containerWidth"
@@ -788,6 +789,8 @@ watch(
     },
     { immediate: true }
 );
+// The preview can accept a draft before the controller has its canonical history.
+const historyLoading = computed(() => !!props.recentMessages);
 const inputLoading = computed(
     () => revisionPending.value || retryPending.value || loading.value || backgroundStreaming.value
 );
@@ -1007,7 +1010,7 @@ const historyRetrievalAvailable = computed(() => {
     }, chatTools.preferences.value).some((tool) => tool.function.name === 'get_message');
 });
 const compaction = useThreadCompaction({ threadId: currentThreadId, model,
-    isBusy: () => inputLoading.value || workflowRunning.value,
+    isBusy: () => historyLoading.value || inputLoading.value || workflowRunning.value,
     apiKey: () => apiKey.value, isCurrent: () => props.threadId === currentThreadId.value,
     getPreferences: async () => { await compactionPreferences.ensureLoaded(); return { ...compactionPreferences.settings.value }; },
     resolveModelMetadata: async (selected) => {
@@ -1428,7 +1431,7 @@ const cardComposer = ref<{ captureDraft?: () => void; getSendOptions?: () => {
 const cardBridge = createToolCardChatBridge({
     threadId: computed(() => currentThreadId.value ?? null),
     busy: computed(
-        () => loading.value || retryPending.value || compaction.active.value
+        () => historyLoading.value || loading.value || retryPending.value || compaction.active.value
     ),
     async send(text, origin) {
         const activeChat = chat.value;
@@ -1471,7 +1474,7 @@ onBeforeUnmount(() => {
 const tabSendTokens = new Map<string, object>();
 
 function onSend(payload: ChatInputSendPayload) {
-    if (props.recentMessages || loading.value || retryPending.value || revisionPending.value || compaction.active.value ||
+    if (historyLoading.value || loading.value || retryPending.value || revisionPending.value || compaction.active.value ||
         visibleSubmission.value && !visibleSubmission.value.finished) return;
     model.value = appendModelVariant(stripLegacyThinkingSuffix(payload.model || model.value), payload.modelVariant ?? 'off');
     const attachments = payload.attachments ?? payload.images ?? [];
@@ -1641,7 +1644,7 @@ async function onSelectAnswerVersion(currentId: string, targetId: string) {
 
 async function onRetry(messageId: string) {
     const activeChat = chat.value;
-    if (!activeChat || activeChat.loading.value || retryPending.value || revisionPending.value || compaction.active.value) return;
+    if (historyLoading.value || !activeChat || activeChat.loading.value || retryPending.value || revisionPending.value || compaction.active.value) return;
     const threadId = activeChat.threadId.value;
     const rebind = paneRebindRevision;
     const database = getDb();
@@ -1684,7 +1687,7 @@ async function onRetry(messageId: string) {
 }
 
 function onContinue(messageId: string) {
-    if (!chat.value || chat.value?.loading?.value || revisionPending.value) return;
+    if (historyLoading.value || !chat.value || chat.value?.loading?.value || revisionPending.value) return;
     chat.value.continueMessage?.(messageId, model.value);
     nextTick(() => scroller.value?.refreshMeasurements?.());
 }

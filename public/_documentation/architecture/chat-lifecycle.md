@@ -404,7 +404,9 @@ When switching between chat tabs, a conversation that isn't cached can show
 its newest turns while the full local history loads. The preview reads up to 32 rows
 plus one boundary row. It skips incomplete ordering ties and waits for full
 history if answer selection, pending replies or links cannot be resolved
-locally. The preview is read-only. Only complete snapshots populate the pane
+locally. You can type as soon as the composer appears. Sending, retrying,
+continuing and compacting wait for full history. Pressing Enter early leaves
+the draft in place without queuing a send. Only complete snapshots populate the pane
 history, notify selection hooks and enter the history cache. Generation reads
 the canonical conversation, including applicable branch history, independently
 of the visible rows.

@@ -155,7 +155,7 @@ const LazyChatMessage = defineComponent({
         </div>
     `,
 });
-const LazyChatInputDropper = { template: '<div>Input</div>' };
+const LazyChatInputDropper = { props: { historyLoading: Boolean }, template: '<div>Input</div>' };
 const lazyBoundaryUpdates = vi.fn<(id: string) => void>();
 const AsyncThemeMessage = Object.assign(defineAsyncComponent(async () => LazyChatMessage), {
     updated(this: { $attrs: { message: { id: string } } }) {
@@ -211,18 +211,34 @@ describe('ChatContainer', () => {
 
     it('renders the newest replies without seeding the controller with partial history', async () => {
         const replace = vi.fn();
-        const instance = makeChatInstance({ replaceCanonicalHistory: replace });
+        const send = vi.fn().mockResolvedValue({ status: 'complete' });
+        const instance = makeChatInstance({ replaceCanonicalHistory: replace, send });
         const recent = [{ id: 'last', role: 'assistant' as const, content: 'Newest reply' }];
         const wrapper = mountChatInstance(instance, { messageHistory: undefined, recentMessages: recent });
         await flushPromises();
         expect(rowFor(wrapper, 'last').find('.test-text').text()).toBe('Newest reply');
-        expect(wrapper.get('main').attributes('inert')).toBeDefined();
+        expect(wrapper.get('main').attributes('inert')).toBeUndefined();
+        const composer = wrapper.getComponent(LazyChatInputDropper);
+        expect(composer.props('historyLoading')).toBe(true);
+        const draft = { text: 'Early draft', model: 'model', settings: {}, registerResult: vi.fn() };
+        composer.vm.$emit('send', draft);
+        const message = wrapper.getComponent(LazyChatMessage);
+        expect(message.props('retryDisabled')).toBe(true);
+        message.vm.$emit('retry', 'last');
+        message.vm.$emit('continue', 'last');
+        await flushPromises();
+        expect(send).not.toHaveBeenCalled();
+        expect(instance.retryMessage).not.toHaveBeenCalled();
+        expect(instance.continueMessage).not.toHaveBeenCalled();
         expect(useChatMock).toHaveBeenCalledWith(undefined, 'thread-1', undefined, expect.any(Object));
         expect(replace).not.toHaveBeenCalled();
         const full = [{ id: 'first', role: 'user' as const, content: 'First prompt' }, ...recent];
         await wrapper.setProps({ recentMessages: undefined, messageHistory: full });
         expect(replace).toHaveBeenCalledExactlyOnceWith(full);
-        expect(wrapper.get('main').attributes('inert')).toBeUndefined();
+        expect(composer.props('historyLoading')).toBe(false);
+        expect(send).not.toHaveBeenCalled();
+        composer.vm.$emit('send', draft);
+        expect(send).toHaveBeenCalledTimes(1);
     });
 
     it('accepts synced completion for a reloaded pending turn without a local request', async () => {
