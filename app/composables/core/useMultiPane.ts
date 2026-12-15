@@ -60,7 +60,7 @@ export interface PaneState {
     /** Target thread while an async workspace-tab activation is in flight. */
     pendingThreadId?: string;
     /** Display only. Never supplied as the controller's history or a cached snapshot. */
-    historyPreview?: { threadId: string; messages: MultiPaneMessage[] };
+    historyPreview?: { threadId: string; messages: MultiPaneMessage[]; openingPending?: Promise<boolean | undefined> };
     documentId?: string;
     messages: MultiPaneMessage[];
     validating: boolean;
@@ -161,7 +161,8 @@ async function defaultLoadMessagesFor(id: string): Promise<MultiPaneMessage[]> {
 }
 
 const PREVIEW_ROWS = 32;
-type PublishPreview = (messages: MultiPaneMessage[]) => void;
+type PublishPreview = (messages: MultiPaneMessage[], openingPending?: Promise<boolean | undefined>) => void;
+type HistoryReadPlan = { cuts?: number[]; pending?: boolean };
 
 // The index cursor breaks ties by primary key rather than canonical order.
 // Discard the incomplete bucket and start on a complete prompt. A revision
@@ -181,7 +182,16 @@ function recentTurnRows(tail: Message[]): Message[] {
     return turns;
 }
 
-async function loadMessagesInDb(id: string, db: Or3DB, preview?: PublishPreview): Promise<MultiPaneMessage[]> {
+// Appends normally advance the index by 1,000. Use that spacing only to
+// estimate the size of a read. Keep the same cuts on subsequent live queries
+// so Dexie can reuse unaffected ranges when a message changes.
+function historyCuts(lastIndex: number): number[] {
+    if (!Number.isFinite(lastIndex) || lastIndex <= 0) return [];
+    const parts = Math.min(16, Math.ceil(lastIndex / 2_000_000));
+    return Array.from({ length: parts - 1 }, (_, i) => (lastIndex / parts) * (i + 1));
+}
+
+async function loadMessagesInDb(id: string, db: Or3DB, preview?: PublishPreview, plan?: HistoryReadPlan): Promise<MultiPaneMessage[]> {
     if (!id) return [];
     const range = () => db.messages.where('[thread_id+index]')
         .between([id, Dexie.minKey], [id, Dexie.maxKey]);
@@ -190,8 +200,26 @@ async function loadMessagesInDb(id: string, db: Or3DB, preview?: PublishPreview)
         if (tail.length <= PREVIEW_ROWS) return projectPaneMessages(id, tail.reverse());
         const recent = recentTurnRows(tail);
         if (recent.length) preview(projectPaneMessages(id, recent));
+        if (plan) plan.cuts = historyCuts(tail[0]!.index);
     }
-    return projectPaneMessages(id, await range().toArray());
+    // Recovery checks every stored row, including rows hidden by answer
+    // selection. Never infer that a thread is settled from the preview.
+    const project = (rows: Message[]) => {
+        if (plan) plan.pending = rows.some(row => row.pending === true);
+        return projectPaneMessages(id, rows);
+    };
+    const cuts = plan?.cuts;
+    if (!cuts?.length) return project(await range().toArray());
+
+    // Issue every range synchronously inside the same liveQuery. IndexedDB
+    // can fetch the next range while Dexie tracks edits to the previous one.
+    // Half-open intervals keep ties together, including sparse/renumbered
+    // histories and writes beyond the last index seen by the preview.
+    const bounds = [Dexie.minKey, ...cuts, Dexie.maxKey];
+    const pages = await Promise.all(bounds.slice(1).map((upper, i) =>
+        db.messages.where('[thread_id+index]').between([id, bounds[i]], [id, upper], true, false).toArray()
+    ));
+    return project(pages.flat());
 }
 
 function projectPaneMessages(id: string, msgs: Message[]): MultiPaneMessage[] {
@@ -456,6 +484,7 @@ export function useMultiPane(
 
             const db = getDb();
             const observer: HistoryObserver = { failures: 0, generation: 0 };
+            const plan: HistoryReadPlan = {};
             histories.set(id, observer);
             const isCurrent = () => histories.get(id) === observer && getDb() === db;
             const subscribe = () => {
@@ -490,8 +519,14 @@ export function useMultiPane(
                     const publish = preview;
                     preview = undefined;
                     const active = loadMessagesInDb(id, db, publish && (rows => {
-                        if (isCurrent() && generation === observer.generation) publish(rows);
-                    }));
+                        if (!isCurrent() || generation !== observer.generation) return;
+                        // Only the snapshot accepted by liveQuery may settle the
+                        // opening check. Failed reads fall back to normal recovery.
+                        publish(rows, observer.initial?.then(
+                            snapshot => isCurrent() && snapshot === observer.messages ? plan.pending : undefined,
+                            () => undefined
+                        ));
+                    }), plan);
                     observer.active = active;
                     try { return await active; }
                     finally { if (observer.active === active) observer.active = undefined; }
@@ -884,11 +919,11 @@ export function useMultiPane(
         if (readObservedHistory) {
             const db = getDb();
             const target = requested;
-            const preview: PublishPreview = messages => {
+            const preview: PublishPreview = (messages, openingPending) => {
                 if (!messages.length || disposed || workspaceGeneration !== workspaceReadGeneration ||
                     paneLoadGenerations.get(pane.id) !== loadGeneration || !panes.value.includes(pane) ||
                     pane.threadId !== oldId || pane.pendingThreadId !== target || options.isCurrent?.() === false) return;
-                pane.historyPreview = markRaw({ threadId: target, messages });
+                pane.historyPreview = markRaw({ threadId: target, messages, openingPending });
             };
             const history = readObservedHistory(target, pane.pendingThreadId === target && oldId !== target ? preview : undefined);
             try {

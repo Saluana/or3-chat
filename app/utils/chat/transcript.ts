@@ -433,6 +433,9 @@ export function projectTranscriptForUi(
 
 /** UI-only navigation hints; callers retain their established presentation projection. */
 export function associateUiToolResultMessages(messages: UiChatMessage[], input: readonly (CanonicalTranscriptRecord | ChatMessage)[]): UiChatMessage[] {
+    // Plain chat rows have neither canonical source IDs nor separate tool
+    // results to attach. Avoid normalizing and cloning every message again.
+    if (!input.some(row => 'kind' in row || row.role === 'tool')) return messages;
     // Durable navigation identities only: never fabricate storage records for
     // a provider projection or normalize its historical text a second time.
     const identities = input.flatMap<{

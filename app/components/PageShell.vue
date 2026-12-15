@@ -1353,7 +1353,7 @@ interface ChatPaneEntry {
     lastUsed: number;
     props: { paneId: string; tabId: string; threadId: string } & (
         | { messageHistory: PaneState['messages']; recentMessages?: never }
-        | { recentMessages: PaneState['messages']; messageHistory?: never }
+        | { recentMessages: PaneState['messages']; messageHistory?: never; openingPending?: Promise<boolean | undefined> }
     );
     instance?: MountedPaneView;
 }
@@ -1386,7 +1386,7 @@ function previewChatProps(pane: PaneState): ChatPaneEntry['props'] | undefined {
     if (workspaceTabs.state.value.runtime.get(tabId)?.viewState?.chatScroll?.mode === 'anchor') return;
     // A preview must never adopt the outgoing tab's draft.
     if (tab?.resource.kind === 'chat' && tab.resource.threadId === preview.threadId)
-        return { paneId: pane.id, tabId, threadId: preview.threadId, recentMessages: preview.messages };
+        return { paneId: pane.id, tabId, threadId: preview.threadId, recentMessages: preview.messages, openingPending: preview.openingPending };
 }
 
 watch(() => ({

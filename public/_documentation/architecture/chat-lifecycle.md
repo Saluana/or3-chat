@@ -411,6 +411,13 @@ history, notify selection hooks and enter the history cache. Generation reads
 the canonical conversation, including applicable branch history, independently
 of the visible rows.
 
+For large histories, the pane can issue up to 16 adjacent index ranges in
+one Dexie live query. Their boundaries include every row at a tied index in
+the same range. The pane combines all ranges before selecting answer versions
+or associating tools. During preview, recovery can reuse the complete read's
+pending flag, including hidden rows. A pending reply, a failed read or an
+active message output filter still triggers the usual recovery checks.
+
 Cached core views pause context previews, automatic compaction admission, document
 statistics, and syntax-highlighting leases while hidden. Newly mounted children
 inherit the cached view's visibility. Reactivation resumes presentation work;

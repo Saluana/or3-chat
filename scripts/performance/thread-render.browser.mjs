@@ -1,4 +1,6 @@
-// Start bun run dev, then node scripts/performance/thread-render.browser.mjs [port] [--type].
+// Start bun run dev, then node scripts/performance/thread-render.browser.mjs [port] [--type] [--profile].
+// --profile reports the interval from first to last full-history IDB read.
+// It includes overlapping Dexie/JS work and excludes the limited tail query.
 // With --type, click into each long chat immediately and try Enter during loading.
 // Measure a real sidebar click through the first paint of the newest reply.
 // Use a fresh local profile, distinct threads per sample and a warm renderer.
@@ -18,7 +20,7 @@ try {
     await page.waitForFunction(() => window.__OR3_APP_INIT_FIRED__);
     await page.getByRole('button', { name: 'Dismiss welcome' }).click();
     const sizes = [10, 100, 10000, 10000, 10000, 10000, 10000];
-    if (testTyping) sizes.push(30000);
+    if (testTyping) sizes.push(30000, 30000, 30000, 30000, 30000);
     await page.evaluate(async sizes => {
         const db = (await import('/_nuxt/db/client.ts')).getDb();
         const now = Math.floor(Date.now() / 1000);
@@ -37,6 +39,27 @@ try {
         }
         await db.threads.bulkPut(threads);
     }, sizes);
+    const profile = process.argv.includes('--profile');
+    if (profile) await page.evaluate(() => {
+        // Instrument this isolated benchmark page only. Do not touch the
+        // result here: reading it would force IndexedDB deserialization.
+        const getAll = IDBIndex.prototype.getAll;
+        IDBIndex.prototype.getAll = function (...args) {
+            const request = getAll.apply(this, args);
+            const span = window.historyRead;
+            const range = args[0]?.query ?? args[0];
+            if (span && this.name === '[thread_id+index]' && range?.lower?.[0] === span.id
+                && !args[1] && !args[0]?.count) {
+                span.first ??= performance.now() - span.start;
+                span.reads++;
+                if (range.lower[1] === -Infinity) span.starts++;
+                request.addEventListener('success', () => {
+                    span.last = performance.now() - span.start;
+                }, { once: true });
+            }
+            return request;
+        };
+    });
     const samples = [];
     for (const [n, size] of sizes.entries()) {
         const item = page.getByRole('complementary', { name: 'Navigation' }).getByText('Benchmark chat ' + n, { exact: true });
@@ -47,7 +70,10 @@ try {
             const target = id + '-' + (size - 1);
             let start;
             const timing = window.renderTiming = {};
-            document.addEventListener('click', () => { start = performance.now(); }, { once: true, capture: true });
+            document.addEventListener('click', () => {
+                start = performance.now();
+                window.historyRead = { id, start, reads: 0, starts: 0 };
+            }, { once: true, capture: true });
             if (type) {
                 const editor = '[contenteditable=true]';
                 const pane = () => window.__or3MultiPaneApi.panes.value[0];
@@ -92,6 +118,15 @@ try {
                 const pane = window.__or3MultiPaneApi.panes.value[0];
                 if (pane.threadId === id && pane.messages.length === size) {
                     timing.full = performance.now() - start;
+                    const span = window.historyRead;
+                    if (span?.last) {
+                        timing.reads = span.reads;
+                        timing.historyPasses = span.starts;
+                        timing.beforeRead = span.first;
+                        timing.readSpan = span.last - span.first;
+                        timing.afterRead = timing.full - span.last;
+                    }
+                    window.historyRead = undefined;
                     if (pane.messages.some((row, i) => row.id !== id + '-' + i))
                         throw Error('Incomplete or reordered pane history');
                 } else requestAnimationFrame(frame);
@@ -142,9 +177,19 @@ try {
         }
     }
     if (errors.length) throw new AggregateError(errors, 'Page errors during the benchmark');
-    const long = samples.filter(sample => sample.size === 10000);
-    const median = key => long.map(sample => sample[key]).sort((a, b) => a - b)[Math.floor(long.length / 2)];
-    console.log('10k median ms', { firstPaint: median('paint'), ...(testTyping ? { firstInput: median('firstInput') } : {}), fullHistory: median('full') });
+    for (const size of new Set(sizes.filter(size => size >= 10000))) {
+        const long = samples.filter(sample => sample.size === size);
+        const median = key => long.map(sample => sample[key]).sort((a, b) => a - b)[Math.floor(long.length / 2)];
+        if (profile && long.some(sample => !sample.reads)) throw Error('Missing IndexedDB read timing');
+        if (profile && long.some(sample => sample.historyPasses !== 1))
+            throw Error('Expected one complete history pass for each settled thread');
+        console.log(size + ' rows, median ms (' + long.length + ' runs)', {
+            firstPaint: median('paint'),
+            ...(testTyping ? { firstInput: median('firstInput') } : {}),
+            ...(profile ? { beforeRead: median('beforeRead'), readSpan: median('readSpan'), afterRead: median('afterRead') } : {}),
+            fullHistory: median('full'),
+        });
+    }
 } finally {
     await browser.close();
 }

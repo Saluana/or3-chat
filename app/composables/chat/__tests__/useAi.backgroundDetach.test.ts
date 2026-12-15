@@ -2132,6 +2132,38 @@ describe('useChat background detach race', () => {
         }
     });
 
+    it.each(['settled', 'pending', 'failed', 'filtered', 'disposed'])(
+        'shares the opening pending check only for the first pane sync (%s)', async scenario => {
+            runtimeConfigRef.value.public.backgroundStreaming.enabled = false;
+            hookHasFilterMock.mockImplementation(name => scenario === 'filtered' && name === 'db.messages.byThread:filter:output');
+            const { useChat } = await import('~/composables/chat/useAi');
+            const check = Promise.withResolvers<boolean | undefined>();
+            const scope = effectScope();
+            const chat = scope.run(() => useChat([], 'thread-1', undefined, {
+                historyAlreadyLoaded: true, openingPending: check.promise,
+            }))!;
+            try {
+                const opening = chat.ensureHistorySynced();
+                expect(messagesByThreadMock).not.toHaveBeenCalled();
+                if (scenario === 'disposed') chat.dispose();
+                if (scenario === 'failed') check.reject(new Error('read failed'));
+                else check.resolve(scenario === 'pending' || scenario === 'disposed');
+                await opening;
+                if (scenario === 'disposed' || scenario === 'settled') {
+                    expect(messagesByThreadMock).not.toHaveBeenCalled();
+                } else {
+                    expect(messagesByThreadMock).toHaveBeenCalledWith('thread-1');
+                }
+                if (scenario === 'settled') {
+                    await chat.ensureHistorySynced();
+                    expect(messagesByThreadMock).toHaveBeenCalledWith('thread-1');
+                }
+            } finally {
+                chat.dispose();
+                scope.stop();
+            }
+        });
+
     it('restores a matching foreground suffix and reasoning before interrupting the expired lease', async () => {
         vi.resetModules();
         const { streamRecovery } = await import('~/utils/chat/useAi-internal/streamWriteCoalescer');

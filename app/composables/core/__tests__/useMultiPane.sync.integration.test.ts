@@ -56,12 +56,14 @@ describe('open workspace views receiving synced rows', () => {
             if (values.length === rows.length) await gate.promise;
             return values;
         });
+        let openingPending: Promise<boolean | undefined> | undefined;
         const opening = action === 'switch workspaces'
             ? expect(open('long')).rejects.toThrow('Thread selection was rejected')
             : open('long');
         try {
             await vi.waitFor(() => expect(pane.historyPreview?.threadId).toBe('long'));
             expect(seen[0]).toBeLessThanOrEqual(33);
+            openingPending = pane.historyPreview!.openingPending;
             const preview = pane.historyPreview!.messages;
             expect(preview[0]?.role).toBe('user');
             expect(preview.map(row => row.id)).toEqual(rows.slice(-32).filter(row => !row.deleted).map(row => row.id));
@@ -80,6 +82,7 @@ describe('open workspace views receiving synced rows', () => {
         }
         expect(pane.historyPreview).toBeUndefined();
         if (action === 'finish') {
+            await expect(openingPending).resolves.toBe(false);
             expect(pane.messages.map(row => row.id)).toEqual(rows.filter(row => !row.deleted).map(row => row.id));
             expect(changed).toHaveBeenCalledWith(expect.objectContaining({ messageCount: 99 }));
             await db.messages.update('m0', { data: { content: 'Synced edit' } });
@@ -89,6 +92,50 @@ describe('open workspace views receiving synced rows', () => {
             expect(pane.messages).toEqual([]);
         }
     });
+
+    it('keeps range boundaries, moves, edits and new tail rows live in sparse histories', async () => {
+        const workspace = 'split-history-' + crypto.randomUUID();
+        workspaces.push(workspace);
+        const db = setActiveWorkspaceDb(workspace);
+        const row = (id: string, index: number, order_key = '') => ({
+            id, thread_id: 'long', index, order_key, deleted: false, clock: 1,
+            role: 'user', created_at: 1, updated_at: 1, data: { content: id },
+        });
+        // A 6M upper index creates cuts at 2M and 4M. Force an empty
+        // middle interval and a tie whose key order differs from ID order.
+        const rows = [
+            row('low', -1), { ...row('early', 1), pending: true }, row('edge', 1_999_999),
+            row('z', 4_000_000, 'a'), row('a', 4_000_000, 'b'),
+            ...Array.from({ length: 40 }, (_, i) => row('late-' + i, 6_000_000 - 39 + i)),
+        ];
+        await db.messages.bulkPut(rows);
+        scope = effectScope();
+        const multi = scope.run(() => useMultiPane())!;
+        const pane = multi.panes.value[0]!;
+        const host = useWorkspaceTabHost(multi);
+        const coordinator = createPaneActivationCoordinator();
+        let openingPending: Promise<boolean | undefined> | undefined;
+        const stop = watch(() => pane.historyPreview, preview => {
+            if (preview) openingPending = preview.openingPending;
+        }, { flush: 'sync' });
+        const reads = vi.spyOn(Object.getPrototypeOf(db.messages.toCollection()), 'toArray');
+        await host.bindResourceToPane(pane.id, { kind: 'chat', threadId: 'long' }, coordinator.begin(pane.id));
+        stop();
+        await expect(openingPending).resolves.toBe(true);
+        expect(reads.mock.calls.length).toBeGreaterThanOrEqual(4);
+        expect(pane.messages.map(m => m.id)).toEqual(rows.map(m => m.id));
+        await db.transaction('rw', db.messages, async () => {
+            await db.messages.update('low', { data: { content: 'Edited' } });
+            await db.messages.update('edge', { index: 2_000_000 });
+            await db.messages.update('z', { deleted: true });
+            await db.messages.put(row('new', 7_000_000));
+        });
+        await vi.waitFor(() => expect(pane.messages.at(-1)?.id).toBe('new'));
+        expect(pane.messages[0]?.content).toBe('Edited');
+        expect(pane.messages.map(m => m.id)).toEqual([...rows.filter(m => m.id !== 'z').map(m => m.id), 'new']);
+        await db.messages.update('edge', { data: { content: 'Moved and edited' } });
+        await vi.waitFor(() => expect(pane.messages[2]?.content).toBe('Moved and edited'), { timeout: 3500 });
+    }, 6000);
 
     it('never previews an answer whose selection may live before the tail', async () => {
         const id = 'revision-tail-' + crypto.randomUUID();

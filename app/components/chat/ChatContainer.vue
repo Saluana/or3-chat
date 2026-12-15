@@ -441,6 +441,7 @@ const props = defineProps<{
     threadId?: string;
     messageHistory?: ChatMessageType[];
     recentMessages?: ChatMessageType[];
+    openingPending?: Promise<boolean | undefined>;
     paneId?: string; // forwarded so ChatInputDropper can register with bridge
     tabId?: string; // owns draft and scroll mementos, distinct from paneId
 }>();
@@ -584,7 +585,8 @@ const chat = shallowRef<ChatInstance & { prewarmSendPipeline?: () => void }>(
         props.messageHistory,
         props.threadId,
         pendingPromptId.value || undefined,
-        { historyAlreadyLoaded: true, toolDraftId: () => promptOwnerId.value, paneBindingOwnedByView: true }
+        { historyAlreadyLoaded: true, openingPending: props.openingPending,
+            toolDraftId: () => promptOwnerId.value, paneBindingOwnedByView: true }
     ) as ChatInstance
 );
 // The child runner owns its foreground stream independently of any pane.
@@ -696,9 +698,11 @@ function syncMessageHistory(mh: ChatMessageType[] | undefined) {
     // A reload may see admission before the job ID arrives. That view has
     // no tracker to settle its placeholder; accept the synced terminal row.
     // A stale snapshot missing an unfinished reply must never erase it.
-    const saved = new Map((mh || []).map((message) => [message.id, message]));
-    if (chat.value.messages.value.some((message) => message.role === 'assistant' && message.pending
-        && saved.get(message.id)?.pending !== false)) return;
+    const pending = chat.value.messages.value.filter(message => message.role === 'assistant' && message.pending);
+    if (pending.length) {
+        const saved = new Map((mh || []).map(message => [message.id, message]));
+        if (pending.some(message => saved.get(message.id)?.pending !== false)) return;
+    }
     chat.value.replaceCanonicalHistory?.(mh || []);
 }
 
@@ -878,9 +882,9 @@ watch(
     () => messages.value,
     (list) => {
         if (!Array.isArray(list)) return;
-        const visibleIds = new Set<string>();
-        for (const msg of list) {
-            if (msg.id) visibleIds.add(msg.id);
+        const visibleIds = workflowStates.size ? new Set<string>() : undefined;
+        for (const msg of toRaw(list)) {
+            if (msg.id) visibleIds?.add(msg.id);
             const wf = msg.workflowState;
             if (!isUiWorkflowState(wf)) continue;
             const existing = workflowStates.get(msg.id);
@@ -890,6 +894,7 @@ watch(
                 workflowStates.set(msg.id, wf);
             }
         }
+        if (!visibleIds) return;
         for (const id of Array.from(workflowStates.keys())) {
             if (!visibleIds.has(id)) {
                 workflowStates.delete(id);
@@ -933,10 +938,14 @@ function mergeWorkflowState(msg: UiChatMessage) {
 // Stable history and workflow projection only recompute when history or workflow
 // state changes. Streaming token updates patch the single tail slot in place.
 const stableMessagesWithWorkflow = computed(() =>
-    stableMessages.value.map(mergeWorkflowState)
+    workflowStates.size ? stableMessages.value.map(mergeWorkflowState) : [...stableMessages.value]
 );
+// Token updates can change the tail every frame. Only build an index
+// when a tail or optimistic send needs to be reconciled with saved rows.
+const needsIdentities = computed(() => Boolean(streamingMessage.value || visibleSubmission.value));
 const stableMessageIdentities = computed(() => {
     const identities = new Map<string, number>();
+    if (!needsIdentities.value) return identities;
     for (const [index, message] of stableMessages.value.entries()) {
         if (message.id) identities.set(`id:${message.id}`, index);
         if (message.stream_id) identities.set(`stream:${message.stream_id}`, index);
@@ -1030,33 +1039,58 @@ async function compactThread(anchorMessageId?: string) {
     if (!result.ok && result.code !== 'cancelled') toast.add({ title: 'Unable to compact', description: result.message, color: 'warning' });
 }
 const localCompactionIds = shallowRef<Set<string>>();
+// A workspace notification can arrive before the shell replaces the props.
+const paneSnapshot = computed(() => ({
+    history: props.messageHistory, threadId: props.threadId, generation: getWorkspaceGeneration(),
+}));
 let compactionOwnerSubscription: Subscription | undefined;
 let compactionOwnerRevision = 0;
 function bindCompactionOwners() {
     compactionOwnerSubscription?.unsubscribe(); localCompactionIds.value = undefined;
     const token = ++compactionOwnerRevision; const db = getDb(); const generation = getWorkspaceGeneration(); const source = currentThreadId.value;
-    if (!source) return;
+    if (!source || historyLoading.value) return;
+    // A pane's live history already contains the saved rows for exactly
+    // this thread. Standalone controllers still need the ownership query.
+    const snapshot = paneSnapshot.value;
+    if (source === snapshot.threadId && snapshot.history && snapshot.generation === generation) {
+        const ids = new Set<string>();
+        for (const row of snapshot.history) if (row.id) ids.add(row.id);
+        localCompactionIds.value = ids;
+        return;
+    }
     compactionOwnerSubscription = liveQuery(() => db.messages.where('thread_id').equals(source).primaryKeys()).subscribe({
         next: (ids) => { if (token === compactionOwnerRevision && db === getDb() && generation === getWorkspaceGeneration()) localCompactionIds.value = new Set(ids); },
         error: () => { if (token === compactionOwnerRevision) localCompactionIds.value = undefined; },
     });
 }
-watch(currentThreadId, bindCompactionOwners, { immediate: true });
+watch([currentThreadId, paneSnapshot, historyLoading], bindCompactionOwners, { immediate: true });
 const stopCompactionOwners = subscribeActiveWorkspaceDb(bindCompactionOwners);
 onBeforeUnmount(() => { compactionOwnerRevision++; compactionOwnerSubscription?.unsubscribe(); stopCompactionOwners(); });
-const anchorCompactionReasons = computed(() => {
-    const reasons = new Map<string, string | undefined>(); let turns = 0; let pendingUser = false;
-    const busy = allMessages.value.some((row) => row.pending || row.toolCalls?.some((call) => !['complete', 'error'].includes(call.status)));
+const pendingCompactionWork = computed(() => allMessages.value.some(row =>
+    row.pending || row.toolCalls?.some(call => !['complete', 'error'].includes(call.status))));
+// Only the prefix before the second completed exchange is ineligible by
+// position. Resolve ownership and busy state for displayed actions on demand.
+const earlyCompactionIds = computed(() => {
+    const ids = new Set<string>();
+    let turns = 0;
+    let pendingUser = false;
     for (const row of allMessages.value) {
         if (row.role === 'user') pendingUser = true;
-        if (row.role === 'assistant' && row.text.trim() && pendingUser) { turns++; pendingUser = false; }
-        reasons.set(row.id, compaction.blockedReason.value || (busy ? 'Wait for pending generation and tools to settle.'
-            : !localCompactionIds.value ? 'Checking saved messages.' : !localCompactionIds.value.has(row.id)
-                ? 'Open the original conversation to summarize this message.'
-                : turns < 2 ? 'Exchange at least two messages and replies before summarizing.' : undefined));
+        if (pendingUser && row.role === 'assistant' && row.text.trim()) {
+            if (++turns === 2) break;
+            pendingUser = false;
+        }
+        ids.add(row.id);
     }
-    return reasons;
+    return ids;
 });
+function anchorCompactionReason(id: string) {
+    if (compaction.blockedReason.value) return compaction.blockedReason.value;
+    if (pendingCompactionWork.value) return 'Wait for pending generation and tools to settle.';
+    if (!localCompactionIds.value) return 'Checking saved messages.';
+    if (!localCompactionIds.value.has(id)) return 'Open the original conversation to summarize this message.';
+    if (earlyCompactionIds.value.has(id)) return 'Exchange at least two messages and replies before summarizing.';
+}
 // These finite host-authored reasons share the same controller callback. Keep
 // their action objects stable for this pane's lifetime: a fresh object would
 // make every mounted message render again on each streaming/scroll revision.
@@ -1065,7 +1099,7 @@ const compactionActions = new Map<string | undefined, {
     blockedReason: string | undefined;
 }>();
 function compactionActionFor(message: UiChatMessage) {
-    const blockedReason = anchorCompactionReasons.value.get(message.id) ?? compaction.blockedReason.value;
+    const blockedReason = anchorCompactionReason(message.id);
     let action = compactionActions.get(blockedReason);
     if (!action) {
         action = { start: compactThread, blockedReason };
@@ -1074,8 +1108,9 @@ function compactionActionFor(message: UiChatMessage) {
     return action;
 }
 const threadCompactionBlockedReason = computed(() => {
-    const anchor = [...allMessages.value].reverse().find((row) => localCompactionIds.value?.has(row.id));
-    return compaction.blockedReason.value ?? (anchor ? anchorCompactionReasons.value.get(anchor.id) : 'Choose a saved conversation with completed replies.');
+    if (compaction.blockedReason.value) return compaction.blockedReason.value;
+    const anchor = allMessages.value.findLast(row => localCompactionIds.value?.has(row.id));
+    return anchor ? anchorCompactionReason(anchor.id) : 'Choose a saved conversation with completed replies.';
 });
 watch(
     [stableMessagesWithWorkflow, stableMessageIdentities, streamingMessage, visibleSubmission],
@@ -1097,7 +1132,7 @@ watch(
             return;
         }
 
-        const rows = [...stable];
+        const rows = mergedTail || submission ? [...stable] : stable;
         if (mergedTail) rows[index ?? stable.length] = mergedTail;
         if (submission) rows.push(submission);
         // Share one owned array, with slot-level notifications only for the
