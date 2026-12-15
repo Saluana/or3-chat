@@ -1,3 +1,38 @@
+import { z } from 'zod';
+
+const locations = z.object({
+    results: z.array(z.object({
+        name: z.string(),
+        country: z.string().optional(),
+        latitude: z.number().finite(),
+        longitude: z.number().finite()
+    }))
+});
+
+const series = z.array(z.number().finite());
+const forecastResponse = z.object({
+    current: z.object({
+        time: z.string(),
+        is_day: z.number(),
+        temperature_2m: z.number(),
+        apparent_temperature: z.number(),
+        weather_code: z.number()
+    }),
+    hourly: z.object({ time: z.array(z.string()), temperature_2m: series }),
+    daily: z.object({
+        time: z.array(z.string()),
+        temperature_2m_min: series,
+        temperature_2m_max: series,
+        weather_code: series
+    })
+});
+
+function reading(values: number[], index: number): number {
+    const value = values[index];
+    if (value === undefined) throw new Error('Forecast is unavailable');
+    return value;
+}
+
 export interface Forecast {
     place: string;
     isDay: boolean;
@@ -35,13 +70,12 @@ export async function geocode(location: string, signal?: AbortSignal) {
         { signal }
     );
     if (!response.ok) throw new Error('Location search is unavailable');
-    const body = await response.json();
-    const place = body.results?.[0];
-    if (!place || !Number.isFinite(place.latitude) || !Number.isFinite(place.longitude))
+    const place = locations.safeParse(await response.json()).data?.results[0];
+    if (!place)
         throw new Error('Ask for a more specific city');
     return {
-        latitude: place.latitude as number,
-        longitude: place.longitude as number,
+        latitude: place.latitude,
+        longitude: place.longitude,
         place: [place.name, place.country].filter(Boolean).join(', ')
     };
 }
@@ -83,10 +117,11 @@ export async function getForecast(
         signal
     });
     if (!response.ok) throw new Error('Forecast is unavailable');
-    const body = await response.json();
+    const body = forecastResponse.safeParse(await response.json()).data;
+    if (!body) throw new Error('Forecast is unavailable');
     const start = Math.max(
         0,
-        (body.hourly?.time ?? []).findIndex((time: string) => time >= body.current.time)
+        body.hourly.time.findIndex((time: string) => time >= body.current.time)
     );
     return {
         place: point.place,
@@ -98,17 +133,17 @@ export async function getForecast(
             temperature: body.current.temperature_2m,
             summary: weatherSummary(body.current.weather_code)
         },
-        hourly: (body.hourly.time as string[])
+        hourly: body.hourly.time
             .slice(start, start + 12)
             .map((time, index) => ({
                 time,
-                temperature: body.hourly.temperature_2m[start + index]
+                temperature: reading(body.hourly.temperature_2m, start + index)
             })),
-        daily: (body.daily.time as string[]).slice(0, 7).map((date, index) => ({
+        daily: body.daily.time.slice(0, 7).map((date, index) => ({
             date,
-            low: body.daily.temperature_2m_min[index],
-            high: body.daily.temperature_2m_max[index],
-            summary: weatherSummary(body.daily.weather_code[index])
+            low: reading(body.daily.temperature_2m_min, index),
+            high: reading(body.daily.temperature_2m_max, index),
+            summary: weatherSummary(reading(body.daily.weather_code, index))
         }))
     };
 }
