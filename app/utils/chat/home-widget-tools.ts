@@ -1,3 +1,5 @@
+import { CONNECTOR_GRANT_PREFIX } from '~~/shared/chat/connector-tool-names';
+import { readChatToolPreferences } from './tool-preferences';
 import { z } from 'zod';
 import { getCachedSessionPayload } from '~/composables/auth/useSessionContext';
 import HomeWidgetToolCard from '~/components/chat/tool-cards/HomeWidgetToolCard.vue';
@@ -29,6 +31,15 @@ async function authorize(context: ToolExecutionContext) {
     return scope;
 }
 
+async function chatReads(context: ToolExecutionContext, scope: ReturnType<typeof captureWorkspaceOperation>) {
+    if (!context.threadId) return [];
+    const { widgetReads } = await import('~/composables/connectors/useConnectors');
+    const prefs = await readChatToolPreferences(scope.db, context.threadId);
+    scope.assertCurrent();
+    if (prefs.connectorsEnabled === false) return [];
+    return widgetReads().filter(row => prefs.tools[CONNECTOR_GRANT_PREFIX + row.grant] === true);
+}
+
 async function load(context: ToolExecutionContext) {
     const scope = await authorize(context);
     const home = await $fetch<WorkspaceHomeSettings, '/api/workspaces/home'>('/api/workspaces/home', {
@@ -48,10 +59,9 @@ async function checkDesign(design: z.infer<typeof validationDesign>, { widgets, 
     const issues = widgetIssues(design);
     if (issues.length) return issues;
     if (design.connector) {
-        const { widgetReads } = await import('~/composables/connectors/useConnectors');
         const { validateToolArguments } = await import('~~/shared/chat/tool-schema');
         const spec = design.connector;
-        const found = widgetReads().find(row => row.id === spec.id && row.action.name === spec.tool);
+        const found = (await chatReads(context, scope)).find(row => row.id === spec.id && row.action.name === spec.tool);
         if (!found) return ['Choose an available read from list_widget_connectors. Manage connections in Dashboard → Connectors.'];
         if (!validateToolArguments(JSON.stringify(spec.args), found.action.parameters).valid)
             return ['Check args against the selected connector action schema.'];
@@ -92,9 +102,7 @@ export function registerHomeWidgetTools() {
             'Find Dashboard MCP actions available for automatic read-only Home widgets. Pass id and tool to inspect the input schema. No execution.',
             z.strictObject({ id: z.uuid().optional(), tool: z.string().max(128).optional() }), async (args, context) => {
                 const scope = await authorize(context);
-                const { widgetReads } = await import('~/composables/connectors/useConnectors');
-                scope.assertCurrent();
-                return JSON.stringify(widgetReads().filter(row => (!args.id || args.id === row.id) &&
+                return JSON.stringify((await chatReads(context, scope)).filter(row => (!args.id || args.id === row.id) &&
                     (!args.tool || args.tool === row.action.name)).map(({ id, name, action }) => ({
                     id, name, tool: action.name, label: action.label,
                     ...(!!args.tool && { parameters: action.parameters }),
@@ -123,6 +131,9 @@ export function registerHomeWidgetTools() {
             if (!widget) throw new Error('Widget no longer exists.');
             const html = await $fetch<string, string>(workspaceHomeAssetPath(widget.assetId), { responseType: 'text', signal: context.abortSignal });
             scope.assertCurrent();
+            const spec = widget.connector;
+            if (spec && !(await chatReads(context, scope)).some(row => row.id === spec.id && row.action.name === spec.tool))
+                throw new Error('Enable this widget’s connector in the current chat before inspecting it.');
             return JSON.stringify({ ...widget, connector: widget.connector && { ...widget.connector, bindings: undefined }, source: widget.source && { ...widget.source, bindings: undefined }, revision: home.revision, html, ...(html.includes('data-weather') && { weatherHint }) });
         });
         for (const replace of [false, true]) {

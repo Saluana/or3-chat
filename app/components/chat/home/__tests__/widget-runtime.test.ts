@@ -288,3 +288,12 @@ it('falls back to literal text for dense Markdown in repeats', async () => {
     expect(root.firstElementChild?.textContent).toBe(dense);
     expect(root.querySelector('strong')?.textContent).toBe('ok');
 });
+
+it('charges discarded formatting work against the shared frame budget', async () => {
+    const { port, root } = await sandbox();
+    const html = '<div data-repeat="items" data-bind="value" data-format="markdown"></div>';
+    port.onmessage!({ data: { html, fields: [], state: {} } });
+    port.onmessage!({ data: { values: { 'items:value': [...Array(4).fill('- a\n'.repeat(128)), '**literal**'] } } });
+    expect(root.lastElementChild?.textContent).toBe('**literal**');
+    expect(root.querySelector('strong')).toBeNull();
+});

@@ -1,3 +1,4 @@
+import { widgetStorage } from '../widget-alerts';
 import type { WidgetPayload, WidgetSource } from '~~/shared/workspace-chat-home/source';
 import { mount } from '@vue/test-utils';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -128,4 +129,16 @@ it('continues opted-in alerts after Home closes, fires once per crossing and sto
         background.unmount();
         vi.useRealTimers();
     }
+});
+
+it('keeps preview parameters and published alert preferences separate', async () => {
+    const key = widgetStorage(props.userId, props.workspaceId, props.id);
+    const source = { ...props.source, parameter: { key: 'q', label: 'City', options: ['Toronto', 'Dublin'] } };
+    for (const suffix of ['option', 'sample', 'desktop', 'alerts']) localStorage.setItem(key + ':' + suffix, '0');
+    const preview = render({ preview: true, source });
+    await preview.get('select').setValue('1');
+    window.dispatchEvent(new Event('or3-widget-options'));
+    expect(preview.get('select').element.value).toBe('1');
+    for (const suffix of ['option', 'sample', 'desktop', 'alerts']) expect(localStorage.getItem(key + ':' + suffix)).toBe('0');
+    preview.unmount();
 });

@@ -62,10 +62,12 @@ it('relays approved values into the ready frame and clears them on disconnect', 
         expect(frame.style.height).toBe('42px');
         expect(port.close).not.toHaveBeenCalled();
         expect(fetch).toHaveBeenCalledTimes(1);
-        // Moving a row can replace the iframe document without changing the DOM node.
+        // A markup-only replacement keeps the approved source subscription.
+        const replacement = '<article>' + html + '</article>';
+        await wrapper.setProps({ html: replacement, block: { ...block, assetId: crypto.randomUUID() } });
         send.mockClear();
         await wrapper.get('iframe').trigger('load');
-        await vi.waitFor(() => expect(send).toHaveBeenCalledWith(expect.objectContaining({ html })));
+        await vi.waitFor(() => expect(send).toHaveBeenCalledWith(expect.objectContaining({ html: replacement })));
         port.onmessage({ data: { keys: [] } });
         // Replay cached values before the first height report.
         await vi.waitFor(() => expect(send).toHaveBeenCalledWith({ state: {}, values }));

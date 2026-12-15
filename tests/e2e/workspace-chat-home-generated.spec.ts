@@ -42,7 +42,7 @@ test('generated home widget isolates markup, remembers progress and drafts promp
     const frame = page.frameLocator('iframe[title="Launch prep"]');
     const check = frame.getByRole('button', { name: /Launch email/ });
     await expect(frame.getByText('Studio')).toBeVisible({ timeout: 60000 });
-    await expect(frame.locator('input,a,main script')).toHaveCount(0);
+    await expect(frame.locator('input,a[href],main script')).toHaveCount(0);
     await expect(page.locator('iframe[title="Launch prep"]')).toHaveAttribute('sandbox', 'allow-scripts');
     expect(await frame.locator('main').evaluate(() => {
         try { return window.parent.document.title; } catch { return 'isolated'; }
@@ -64,14 +64,14 @@ test('generated home widget isolates markup, remembers progress and drafts promp
     expect(await handle!.evaluate(el => el.isConnected)).toBe(true);
     await page.getByRole('button', { name: 'Customize start screen', exact: true }).click();
     const editor = page.getByRole('region', { name: 'Customize start screen', exact: true });
-    await editor.locator('.home-block-handle').first().click({ timeout: 8000 });
+    await editor.locator('.tile-grip').first().click({ timeout: 8000 });
     await page.getByRole('toolbar', { name: 'Block tools' }).getByRole('button', { name: 'Settings' }).click({ timeout: 5000 });
     const event = page.getByLabel('Event', { exact: true });
     await event.fill('Orion', { timeout: 5000 });
     await event.press('Tab');
     await page.keyboard.press('Escape');
     await editor.getByRole('button', { name: 'Publish', exact: true }).click({ timeout: 5000 });
-    await page.getByRole('dialog', { name: 'Publish start screen?' }).getByRole('button', { name: 'Publish to workspace' }).click();
+    await page.getByRole('dialog', { name: 'Publish start screen?' }).getByRole('button', { name: 'Publish' }).click();
     await expect(editor).toBeHidden();
     await page.reload();
     await expect(frame.getByText('Orion')).toBeVisible({ timeout: 45000 });

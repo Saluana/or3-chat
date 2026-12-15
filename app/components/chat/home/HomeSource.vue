@@ -38,6 +38,7 @@ async function toggleDesktop() {
 }
 const rule = computed(() => props.source.alert);
 function preferences() {
+    if (props.preview) return;
     option.value = selectedOption(storageKey.value, props.source);
     alerts.value = alertsEnabled(storageKey.value, props.source, option.value);
     try {
@@ -46,6 +47,7 @@ function preferences() {
     } catch { desktop.value = false; }
 }
 function changeOptions(index: number, enable = false) {
+    if (props.preview) { option.value = index; return; }
     const key = storageKey.value;
     try {
         localStorage.setItem(key + ':option', String(index));
@@ -57,7 +59,12 @@ function changeOptions(index: number, enable = false) {
         window.dispatchEvent(new Event('or3-widget-options'));
     } catch { accessError.value = 'Could not save widget settings.'; }
 }
-watch([storageKey, () => JSON.stringify(props.source)], preferences, { immediate: true });
+watch([storageKey, () => JSON.stringify(props.source), () => props.preview], () => {
+    if (props.preview) {
+        option.value = selectedOption(storageKey.value, props.source);
+        alerts.value = desktop.value = false;
+    } else preferences();
+}, { immediate: true });
 useEventListener('storage', preferences);
 useEventListener(window, 'or3-widget-options', preferences);
 const visibility = useDocumentVisibility();

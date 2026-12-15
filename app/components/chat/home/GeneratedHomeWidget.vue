@@ -43,11 +43,12 @@ const ready = ref(false);
 const rendered = ref(false);
 const destination = ref('');
 const liveValues = ref<BindingValues>();
-watch([() => identity.value?.userId, () => identity.value?.workspaceId, () => JSON.stringify(props.block.connector)],
+watch([() => identity.value?.userId, () => identity.value?.workspaceId, () => props.block.id,
+    () => JSON.stringify(props.block.source), () => JSON.stringify(props.block.connector),
+    () => props.block.connector && props.block.assetId, () => props.preview],
     () => { liveValues.value = undefined; }, { flush: 'sync' });
 watch([viewActive, liveValues], () => { destination.value = ''; });
 watch([scope, () => props.html, () => props.block.assetId], () => {
-    liveValues.value = undefined;
     rendered.value = false;
     weather.value = undefined;
     failed.value = '';

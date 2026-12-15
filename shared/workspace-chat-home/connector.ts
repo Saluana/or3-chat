@@ -27,7 +27,8 @@ export function widgetReadAllowed(entry: Parameters<typeof connectorPermission>[
 
 // Project only explicitly bound scalar fields. Never forward raw MCP content,
 // resource links or embedded files into the widget or the model.
-export function connectorValues(spec: WidgetConnector, reply: Record<string, unknown>): BindingValues {
+export function connectorValues(spec: WidgetConnector, reply: Record<string, unknown>,
+    guard: (value: unknown) => void): BindingValues {
     if (reply.isError) throw Error('Connector read failed');
     let data = reply.structuredContent;
     if (data == null) {
@@ -35,6 +36,9 @@ export function connectorValues(spec: WidgetConnector, reply: Record<string, unk
         if (typeof text !== 'string' || text.length > 524288) throw Error('Expected a JSON result');
         try { data = JSON.parse(text); } catch { data = { text }; }
     }
+    // JSON text can hide credentials in Unicode escapes. Check before
+    // truncation as well as after projection.
+    guard(data);
     const read = (obj: unknown, path?: string) => {
         if (path && path !== '$') for (const part of path.split('.')) {
             if (!obj || typeof obj !== 'object' || !Object.hasOwn(obj, part)) return;
@@ -53,5 +57,6 @@ export function connectorValues(spec: WidgetConnector, reply: Record<string, unk
         });
     }
     if (new TextEncoder().encode(JSON.stringify(values)).length > 65536) throw Error('Widget result too large');
+    guard(values);
     return values;
 }

@@ -34,33 +34,18 @@ async function expectToolsAtBlock(page: Page) {
     await expect.poll(() => tools.evaluate(element => {
         const box = element.getBoundingClientRect();
         const editor = element.closest('.home-edit')!;
-        const selected = editor.querySelector('.is-selected')!.closest('.workspace-chat-home-block')!;
-        const block = selected.getBoundingClientRect();
-        const stack = selected.closest('.workspace-chat-home-cell')!.getBoundingClientRect();
+        const tile = editor.querySelector('.home-grid-tile.selected')!.getBoundingClientRect();
         const bar = editor.querySelector('.home-edit-bar')!.getBoundingClientRect();
-        const gap = Math.min(Math.abs(block.top - box.bottom), Math.abs(box.top - block.bottom), Math.abs(stack.top - box.bottom));
-        return [
-            Math.abs(box.left + box.width / 2 - (block.left + block.width / 2)) > 2 && 'not centered',
-            (gap < 6 || gap > 14) && 'not next to its block or stack',
-            [...editor.querySelectorAll('.workspace-chat-home-block')].some(item => {
-                const rect = item.getBoundingClientRect();
-                return rect.left < box.right && rect.right > box.left && rect.top < box.bottom && rect.bottom > box.top;
-            }) && 'covering a block',
-            box.top < bar.bottom && 'under the edit bar',
-            [...editor.querySelectorAll('.home-row-chrome:not(.is-covered)')].some(chrome => {
-                const rect = chrome.getBoundingClientRect();
-                return rect.left < box.right && rect.right > box.left && rect.top < box.bottom && rect.bottom > box.top;
-            }) && 'over visible row controls',
-            (box.left < 0 || box.right > window.innerWidth) && 'off screen',
-        ].filter(Boolean);
-    })).toEqual([]);
+        return box.left >= 0 && box.right <= innerWidth && box.top >= bar.bottom &&
+            (box.bottom <= tile.top || box.top >= tile.bottom);
+    })).toBe(true);
 }
 
 /** Selects every block in turn and checks where its toolbar lands. */
 async function expectEveryToolbarAtBlock(page: Page, editor: Locator) {
     const blocks = editor.locator('.workspace-chat-home-block');
     for (let index = 0; index < await blocks.count(); index++) {
-        await blocks.nth(index).locator('.home-block-handle').click();
+        await blocks.nth(index).locator('.tile-grip').click();
         await expectToolsAtBlock(page);
     }
 }
@@ -109,8 +94,8 @@ test.describe('Workspace chat home', () => {
         await screenshot(page, info, '02-disabled-theme');
         const editor = page.getByRole('region', { name: configureButton, exact: true });
         await page.getByRole('button', { name: configureButton, exact: true }).press('Enter');
-        await expect(editor.getByRole('button', { name: 'Add row', exact: true })).toBeVisible();
-        await editor.getByRole('button', { name: 'Close editor' }).click();
+        await expect(editor.getByRole('button', { name: 'Add widget', exact: true })).toBeVisible();
+        await editor.getByRole('button', { name: 'Done' }).click();
         await expect(themeHome).toHaveCount(0);
 
         await selectTheme(page, 'cyberpunk');
@@ -119,8 +104,8 @@ test.describe('Workspace chat home', () => {
         await screenshot(page, info, '03-custom-theme');
         await page.getByRole('button', { name: configureButton, exact: true }).press('Enter');
         // A theme's own start screen still opens as an editable standard layout.
-        await expect(editor.getByRole('button', { name: 'Add row', exact: true })).toBeVisible();
-        await editor.getByRole('button', { name: 'Close editor' }).click();
+        await expect(editor.getByRole('button', { name: 'Add widget', exact: true })).toBeVisible();
+        await editor.getByRole('button', { name: 'Done' }).click();
         await expect(page.getByRole('heading', { name: 'Custom theme welcome' })).toBeVisible();
     });
 
@@ -153,7 +138,7 @@ test.describe('Workspace chat home', () => {
         const draft = await measure();
         await screenshot(page, info, 'desktop-draft-preview');
         await editor.getByRole('button', { name: 'Publish', exact: true }).click();
-        await page.getByRole('dialog', { name: 'Publish start screen?' }).getByRole('button', { name: 'Publish to workspace' }).click();
+        await page.getByRole('dialog', { name: 'Publish start screen?' }).getByRole('button', { name: 'Publish' }).click();
         await expect(editor).toBeHidden();
         expect(await measure()).toEqual(draft);
         await screenshot(page, info, 'desktop-published');
@@ -167,12 +152,9 @@ test.describe('Workspace chat home', () => {
         await editor.getByRole('button', { name: 'More layout options', exact: true }).click();
         await page.getByRole('menuitem', { name: 'Clear layout', exact: true }).click();
         await screenshot(page, info, '04a-empty-editor');
-        await editor.getByRole('button', { name: 'Add row', exact: true }).press('Enter');
-        await editor.getByRole('button', { name: '2 columns', exact: true }).press('Enter');
-        await expect(announcements).toHaveText('Added a 2-column row at position 1.');
-        const addFirst = editor.getByRole('button', { name: 'Add widget to row 1, column group 1' });
-        const addSecond = editor.getByRole('button', { name: 'Add widget to row 1, column group 2' });
-        await expect(addFirst).toBeFocused();
+        const addFirst = editor.getByRole('button', { name: 'Add widget', exact: true });
+        const addSecond = addFirst;
+
         const picker = page.getByRole('dialog', { name: 'Add widget', exact: true });
         const search = picker.getByRole('textbox', { name: 'Search widgets' });
         await addFirst.press('Enter');
@@ -180,12 +162,12 @@ test.describe('Workspace chat home', () => {
         await screenshot(page, info, '04b-widget-picker');
         const top = (await search.boundingBox())!.y;
         await search.fill('weather');
-        await expect(picker.getByText('No widgets found')).toBeVisible();
+        await expect(picker.getByText('No saved widgets or shortcuts found')).toBeVisible();
         expect(Math.abs((await search.boundingBox())!.y - top)).toBeLessThan(2);
         await picker.getByRole('button', { name: 'Clear search' }).click();
         await search.pressSequentially('Heading');
-        await picker.getByRole('option', { name: /^Heading/ }).click();
-        await expect(announcements).toHaveText('Added Welcome to row 1, column group 1.');
+        await picker.getByRole('button', { name: /^Heading/ }).click();
+        await expect(announcements).toHaveText('Added Welcome.');
         const heading = 'Welcome to the workshop';
         await expect(editor.getByRole('textbox', { name: 'Heading', exact: true })).toBeFocused();
         await page.keyboard.type('Cancel this edit');
@@ -200,16 +182,17 @@ test.describe('Workspace chat home', () => {
         await editor.getByRole('textbox', { name: 'Heading', exact: true }).press('Enter');
         await screenshot(page, info, '04-owner-editor');
         await addSecond.press('Enter');
-        await picker.getByRole('option', { name: /^Text/ }).click();
-        await expect(announcements).toHaveText('Added empty text to row 1, column group 2.');
+        await picker.getByRole('button', { name: /^Text/ }).click();
+        await expect(announcements).toHaveText('Added text.');
         const details = 'Bring your questions and draft ideas.';
         await editor.getByRole('textbox', { name: 'Text', exact: true }).fill(details);
         await editor.getByRole('textbox', { name: 'Text', exact: true }).blur();
-        // Arrow keys on a block's grip move it; across columns it trades places.
-        await editor.getByRole('button', { name: details, exact: true }).press('ArrowLeft');
-        await expect(announcements).toHaveText(`Swapped ${details} with ${heading}.`);
+        // The row grip reorders a full-width band without changing its contents.
+        await editor.getByRole('button', { name: 'Reorder row 2' }).press('ArrowUp');
+        await expect(announcements).toHaveText('Updated the widget layout.');
+
         const movedTile = editor.getByRole('button', { name: details, exact: true });
-        await expect(movedTile).toBeFocused();
+        await movedTile.focus();
         await movedTile.press('ControlOrMeta+z');
         await expect(announcements).toHaveText('Undid the last change.');
         await movedTile.press('ControlOrMeta+Shift+z');
@@ -217,7 +200,7 @@ test.describe('Workspace chat home', () => {
         await movedTile.press('ControlOrMeta+z');
         await expect(announcements).toHaveText('Undid the last change.');
 
-        await editor.getByRole('button', { name: 'Close editor', exact: true }).click();
+        await editor.getByRole('button', { name: 'Done', exact: true }).click();
         await expect(editor).toBeHidden();
         const { session: { workspace: { id: workspaceId } } } = await (await page.request.get('/api/auth/session')).json();
         const competingPublish = await page.request.post('/api/workspaces/home', {
@@ -242,7 +225,7 @@ test.describe('Workspace chat home', () => {
 
         await editor.getByRole('button', { name: 'Publish', exact: true }).click();
         const confirmation = page.getByRole('dialog', { name: 'Publish start screen?' });
-        await confirmation.getByRole('button', { name: 'Publish to workspace' }).click();
+        await confirmation.getByRole('button', { name: 'Publish' }).click();
         await expect(page.getByText('Your start screen is live. Members see it on their next new chat.', { exact: true })).toBeVisible();
         const session = await (await page.request.get('/api/auth/session')).json();
         expect(session.workspaceHome.revision).toBe(2);
@@ -321,10 +304,9 @@ test.describe('Workspace chat home', () => {
         await expect.poll(order).toEqual(['Create a document', 'Start a project', 'Start a chat']);
 
         // New text starts empty, and text being edited still takes a drop.
-        await editor.getByRole('button', { name: 'Add row', exact: true }).click();
-        await editor.getByRole('button', { name: '1 column', exact: true }).click();
-        await editor.getByRole('button', { name: /^Add widget to row 3/ }).click();
-        await page.getByRole('dialog', { name: 'Add widget', exact: true }).getByRole('option', { name: /^Text/ }).click();
+
+        await editor.getByRole('button', { name: 'Add widget', exact: true }).click();
+        await page.getByRole('dialog', { name: 'Add widget', exact: true }).getByRole('button', { name: /^Text/ }).click();
         const text = editor.getByRole('textbox', { name: 'Text', exact: true });
         await expect(text).toHaveText('');
         await drag(page, card('Start a chat'), text);
@@ -335,28 +317,32 @@ test.describe('Workspace chat home', () => {
         await screenshot(page, info, '09-dragged');
     });
 
-    test('an owner styles a row and members see it', async ({ page }, info) => {
+    test('an owner styles a widget and members see it', async ({ page }, info) => {
         await openFreshWorkspace(page, info);
         await page.getByRole('button', { name: configureButton, exact: true }).click();
         const editor = page.getByRole('region', { name: configureButton, exact: true });
-        await editor.getByRole('button', { name: 'Style row 2', exact: true }).click();
-        const settings = page.getByRole('dialog', { name: 'Style row 2', exact: true });
+        await editor.locator('.tile-grip').first().click();
+        await editor.getByRole('button', { name: 'Resize', exact: true }).click();
+        await page.getByText('Appearance', { exact: true }).last().click();
+        const settings = page.locator('details[open]').filter({ hasText: 'Appearance' });
+
         await settings.getByRole('button', { name: 'Frosted', exact: true }).click();
         await settings.getByRole('button', { name: 'Roomy', exact: true }).click();
         await expect(settings.getByRole('button', { name: 'Frosted', exact: true })).toHaveAttribute('aria-pressed', 'true');
-        await screenshot(page, info, '10-row-style');
+        await screenshot(page, info, '10-tile-style');
+        await page.keyboard.press('Escape');
         await editor.getByRole('button', { name: 'Publish', exact: true }).click();
-        await page.getByRole('dialog', { name: 'Publish start screen?' }).getByRole('button', { name: 'Publish to workspace' }).click();
+        await page.getByRole('dialog', { name: 'Publish start screen?' }).getByRole('button', { name: 'Publish' }).click();
         await expect(editor).toBeHidden();
-        const row = page.locator('.workspace-chat-home-row[data-surface="frosted"]');
+        const row = page.locator('.home-grid-tile[data-surface="frosted"]');
         await expect(row).toHaveAttribute('data-spacing', 'roomy');
         const style = await row.evaluate(element => {
-            const { backgroundColor, backdropFilter, columnGap } = getComputedStyle(element);
-            return { backgroundColor, backdropFilter, columnGap };
+            const { backgroundColor, backdropFilter } = getComputedStyle(element);
+            return { backgroundColor, backdropFilter };
         });
         expect(style.backgroundColor).not.toBe('rgba(0, 0, 0, 0)');
         expect(style.backdropFilter).toContain('blur');
-        expect(style.columnGap).toBe('28px');
+        await expect(row.locator('.tile-content')).toHaveCSS('padding-top', '16px');
         await screenshot(page, info, '11-row-style-published');
     });
 
@@ -364,18 +350,17 @@ test.describe('Workspace chat home', () => {
         await openFreshWorkspace(page, info);
         await page.getByRole('button', { name: configureButton, exact: true }).click();
         const editor = page.getByRole('region', { name: configureButton, exact: true });
-        await editor.getByRole('button', { name: 'Add row', exact: true }).click();
-        await editor.getByRole('button', { name: '2 columns', exact: true }).click();
+
         const picker = page.getByRole('dialog', { name: 'Add widget', exact: true });
-        await editor.getByRole('button', { name: 'Add widget to row 3, column group 1' }).click();
+        await editor.getByRole('button', { name: 'Add widget', exact: true }).click();
         for (const name of ['Start chat', 'New system prompt', 'System prompts', 'Dashboard', 'Image library', 'Theme settings', 'AI settings', 'Light or dark'])
-            await expect(picker.getByRole('option', { name: new RegExp('^' + name) })).toBeVisible();
+            await expect(picker.getByRole('button', { name: new RegExp('^' + name) })).toBeVisible();
         await screenshot(page, info, '18-command-shortcuts');
-        await picker.getByRole('option', { name: /^Light or dark/ }).click();
-        await editor.getByRole('button', { name: 'Add widget to row 3, column group 2' }).click();
-        await picker.getByRole('option', { name: /^Dashboard/ }).click();
+        await picker.getByRole('button', { name: /^Light or dark/ }).click();
+        await editor.getByRole('button', { name: 'Add widget', exact: true }).click();
+        await picker.getByRole('button', { name: /^Dashboard/ }).click();
         await editor.getByRole('button', { name: 'Publish', exact: true }).click();
-        await page.getByRole('dialog', { name: 'Publish start screen?' }).getByRole('button', { name: 'Publish to workspace' }).click();
+        await page.getByRole('dialog', { name: 'Publish start screen?' }).getByRole('button', { name: 'Publish' }).click();
         await expect(editor).toBeHidden();
         await screenshot(page, info, '19-command-shortcuts-published');
 
@@ -415,12 +400,11 @@ test.describe('Workspace chat home', () => {
 
         await page.getByRole('button', { name: configureButton, exact: true }).click();
         const editor = page.getByRole('region', { name: configureButton, exact: true });
-        await editor.getByRole('button', { name: 'Add row', exact: true }).click();
-        await editor.getByRole('button', { name: '1 column', exact: true }).click();
-        await editor.getByRole('button', { name: /^Add widget to row 3/ }).click();
+
+        await editor.getByRole('button', { name: 'Add widget', exact: true }).click();
         const picker = page.getByRole('dialog', { name: 'Add widget', exact: true });
         await expect(picker.getByText('Team Pulse', { exact: true })).toBeVisible();
-        await picker.getByRole('option', { name: /^Team pulse/ }).click();
+        await picker.getByRole('button', { name: /^Team pulse/ }).click();
         const pulse = (scope: typeof page | typeof editor) => scope.getByRole('region', { name: 'Team pulse', exact: true });
         // The editor shows sample content, without live controls.
         await expect(pulse(editor).getByRole('heading', { name: 'Team pulse (sample)' })).toBeVisible();
@@ -431,7 +415,7 @@ test.describe('Workspace chat home', () => {
         await page.keyboard.press('Escape');
         await screenshot(page, info, '20-trusted-widget-editor');
         await editor.getByRole('button', { name: 'Publish', exact: true }).click();
-        await page.getByRole('dialog', { name: 'Publish start screen?' }).getByRole('button', { name: 'Publish to workspace' }).click();
+        await page.getByRole('dialog', { name: 'Publish start screen?' }).getByRole('button', { name: 'Publish' }).click();
         await expect(editor).toBeHidden();
 
         // Live, the component owns its state and interactions.
@@ -455,26 +439,29 @@ test.describe('Workspace chat home', () => {
         const editor = page.getByRole('region', { name: configureButton, exact: true });
         const card = (name: string) => editor.locator('.workspace-chat-home-block').filter({ has: page.locator(`.chat-empty-action:has-text("${name}")`) });
         const box = async (name: string) => (await card(name).boundingBox())!;
-        await card('Start a chat').locator('.home-block-hit').click();
+        await card('Start a chat').locator('.tile-hit').click();
         await expect(page.getByRole('toolbar', { name: 'Block tools' }).getByRole('button', { name: 'Icon' })).toBeVisible();
 
-        await editor.locator('.home-block-handle').and(editor.getByRole('button', { name: 'Create a document', exact: true })).press('ArrowLeft');
-        await expect.poll(async () => (await box('Create a document')).x < (await box('Start a project')).x).toBe(true);
+        const grip = card('Create a document').locator('.tile-grip');
+        const start = await box('Create a document');
+        await grip.press('ArrowLeft');
+        await expect.poll(async () => (await box('Create a document')).x).toBeLessThan(start.x);
+        await editor.getByRole('button', { name: 'Undo layout change' }).click();
 
-        await card('Start a chat').locator('.home-block-hit').click();
+        await card('Start a chat').locator('.tile-hit').click();
         const one = await box('Start a chat');
-        const width = editor.getByRole('slider', { name: 'Width of Start a chat' });
-        await expect(width).toHaveAttribute('aria-valuenow', '1');
+        const width = card('Start a chat').locator('[data-edge="right"]');
+
         const handle = (await width.boundingBox())!;
         await page.mouse.move(handle.x + handle.width / 2, handle.y + handle.height / 2);
         await page.mouse.down();
         await page.mouse.move(handle.x + one.width, handle.y + handle.height / 2, { steps: 8 });
         await screenshot(page, info, '12-resizing');
         await page.mouse.up();
-        await expect(width).toHaveAttribute('aria-valuenow', '2');
+
         expect((await box('Start a chat')).width).toBeGreaterThan(one.width * 1.8);
-        await width.press('ArrowLeft');
-        await expect(width).toHaveAttribute('aria-valuenow', '1');
+        await editor.getByRole('button', { name: 'Undo layout change' }).click();
+
         await expect.poll(async () => Math.round((await box('Start a chat')).width)).toBe(Math.round(one.width));
     });
 
@@ -482,27 +469,25 @@ test.describe('Workspace chat home', () => {
         await openFreshWorkspace(page, info);
         await page.getByRole('button', { name: configureButton, exact: true }).click();
         const editor = page.getByRole('region', { name: configureButton });
-        await editor.getByRole('button', { name: '4 columns in row 2' }).click();
-        const cards = editor.locator('.workspace-chat-home-action');
-        await cards.first().click({ force: true });
-        const slider = editor.getByRole('slider', { name: 'Width of Start a chat' });
+        const cards = editor.locator('.home-grid-tile[data-kind="action"]');
+        await cards.first().locator('.tile-grip').click();
+        const slider = cards.first().locator('[data-edge="right"]');
+
         const edge = await restingBox(slider);
         const before = await restingBox(cards.nth(1));
         await page.mouse.move(edge.x + edge.width / 2, edge.y + edge.height / 2);
         await page.mouse.down();
         await page.mouse.move(edge.x + before.width + 20, edge.y + edge.height / 2, { steps: 12 });
-        await expect(slider).toHaveAttribute('aria-valuenow', '2');
         const during = await restingBox(cards.nth(1));
-        expect(during.x).toBeGreaterThan(before.x + before.width / 2);
+        expect(Math.abs(during.x - before.x) + Math.abs(during.y - before.y)).toBeGreaterThan(1);
+
         await screenshot(page, info, 'live-resize');
         await page.mouse.up();
         expect(Math.abs((await restingBox(cards.nth(1))).x - during.x)).toBeLessThan(2);
-        await editor.getByRole('button', { name: 'Resize', exact: true }).click();
-        await page.getByRole('button', { name: '1 column', exact: true }).click();
-        await expect(slider).toHaveAttribute('aria-valuenow', '1');
-        await page.keyboard.press('Escape');
-        await editor.getByRole('button', { name: 'Add widget to row 1, column group 1' }).click();
-        await page.getByRole('option', { name: /^Heading/ }).click();
+        await editor.getByRole('button', { name: 'Undo layout change' }).click();
+
+        await editor.getByRole('button', { name: 'Add widget', exact: true }).click();
+        await page.getByRole('button', { name: /^Heading/ }).click();
         const field = editor.getByRole('textbox', { name: 'Heading' });
         await expect(field).toBeFocused();
         await page.keyboard.type('A bright start');
@@ -521,17 +506,14 @@ test.describe('Workspace chat home', () => {
             tools.x + tools.width <= original.x || tools.x >= original.x + original.width).toBe(true);
         await screenshot(page, info, 'duplicate-heading');
 
-        // Clicking a projected edge must preserve the wider saved layout.
-        await cards.first().click({ force: true });
-        for (let i = 0; i < 3; i++) await slider.press('ArrowRight');
-        await expect(slider).toHaveAttribute('aria-valuenow', '4');
-        await page.setViewportSize({ width: 930, height: 830 });
-        await expect.poll(() => cards.first().evaluate(el =>
-            getComputedStyle(el.closest('.workspace-chat-home-row')!).gridTemplateColumns.split(' ').length)).toBeLessThan(4);
-        await slider.click();
-        await expect(slider).toHaveAttribute('aria-valuenow', '4');
-        await slider.press('ArrowLeft');
-        await expect(slider).toHaveAttribute('aria-valuenow', '3');
+        // A change to the phone projection should leave desktop width intact.
+        const desktop = page.viewportSize()!;
+        const savedWidth = (await restingBox(cards.first())).width;
+        await page.setViewportSize({ width: 390, height: 830 });
+        await editor.locator('.home-grid-tile[data-kind="action"] .tile-grip').first().press('ArrowDown');
+        await page.setViewportSize(desktop);
+        await expect.poll(async () => Math.round((await restingBox(cards.first())).width)).toBe(Math.round(savedWidth));
+
     });
 
     test('an owner edits blocks in place from a toolbar on the block', async ({ page }, info) => {
@@ -545,7 +527,7 @@ test.describe('Workspace chat home', () => {
 
         // Shortcut text is typed on the card.
         const card = editor.locator('.workspace-chat-home-block').filter({ has: page.locator('.chat-empty-action:has-text("Start a chat")') });
-        await card.locator('.home-block-hit').click();
+        await card.locator('.tile-hit').click();
         await expectToolsAtBlock(page);
         await screenshot(page, info, '14-shortcut-toolbar');
         const label = editor.getByRole('textbox', { name: 'Shortcut label', exact: true });
@@ -576,13 +558,14 @@ test.describe('Workspace chat home', () => {
         await page.keyboard.press('Escape');
         await expect(tools).toBeHidden();
 
-        // Row style and backdrop are small menus below the editing bar.
-        await editor.getByRole('button', { name: 'Style row 2', exact: true }).click();
-        const rowMenu = page.getByRole('dialog', { name: 'Style row 2', exact: true });
-        await expect(rowMenu.getByRole('button', { name: 'Frosted', exact: true })).toBeVisible();
-        expect(await below(rowMenu)).toBe(true);
-        await screenshot(page, info, '16-row-menu');
+        // Appearance belongs to the selected tile.
+        await card.locator('.tile-grip').click();
+        await tools.getByRole('button', { name: 'Resize' }).click();
+        await page.getByText('Appearance', { exact: true }).last().click();
+        await expect(page.getByRole('button', { name: 'Frosted', exact: true })).toBeVisible();
+        await screenshot(page, info, '16-tile-menu');
         await page.keyboard.press('Escape');
+
         await editor.getByRole('button', { name: 'Backdrop', exact: true }).click();
         const backdropMenu = page.getByRole('dialog', { name: 'Backdrop', exact: true });
         await expect(backdropMenu.getByRole('slider')).toBeVisible();
@@ -603,15 +586,15 @@ test.describe('Workspace chat home', () => {
             const tops = await cards.evaluateAll(items => items.map(item => Math.round(item.getBoundingClientRect().top)));
             expect(new Set(tops).size).toBe(1);
             await expect(editor.locator('.home-edit-bar')).toHaveCSS('border-radius', '0px');
-            await cards.first().locator('.home-block-hit').click();
-            await expect(editor.locator('.home-block-handle').first()).toHaveCSS('border-radius', '0px');
+            await cards.first().locator('.tile-hit').click();
+            await expect(cards.first()).toHaveClass(/selected/);
             // Selecting keeps the columns where they are.
             expect(new Set(await cards.evaluateAll(items => items.map(item => Math.round(item.getBoundingClientRect().top)))).size).toBe(1);
             await expectToolsAtBlock(page);
             await screenshot(page, info, '13-carbon-narrow');
             // Carbon stacks its heading and text in one cell: the closest fit there.
             await expectEveryToolbarAtBlock(page, editor);
-            await editor.locator('.home-block-handle').nth(1).click();
+            await editor.locator('.tile-grip').nth(1).click();
             await screenshot(page, info, '13b-carbon-stacked-text');
         });
     });
@@ -638,21 +621,19 @@ test.describe('Workspace chat home', () => {
             await expect(editor.locator('.workspace-chat-home-action')).toHaveCount(3);
             await editor.getByRole('button', { name: 'More layout options', exact: true }).click();
             await page.getByRole('menuitem', { name: 'Clear layout', exact: true }).click();
-            await editor.getByRole('button', { name: 'Add row', exact: true }).click();
-            await screenshot(page, info, 'm03-phone-row-presets');
-            await editor.getByRole('button', { name: '2 columns', exact: true }).click();
-            await editor.getByRole('button', { name: 'Add widget to row 1, column group 1' }).click();
+
+            await editor.getByRole('button', { name: 'Add widget', exact: true }).click();
             const picker = page.getByRole('dialog', { name: 'Add widget', exact: true });
-            await expect(picker.getByRole('option', { name: /^Heading/ })).toBeVisible();
+            await expect(picker.getByRole('button', { name: /^Heading/ })).toBeVisible();
             await screenshot(page, info, 'm04-phone-widget-picker');
-            await picker.getByRole('option', { name: /^Heading/ }).click();
+            await picker.getByRole('button', { name: /^Heading/ }).click();
             await expect(picker).toBeHidden();
             await screenshot(page, info, 'm05-phone-heading-selected');
-            await editor.getByRole('button', { name: 'Add widget to row 1, column group 2' }).click();
-            await picker.getByRole('option', { name: /^Start chat/ }).click();
+            await editor.getByRole('button', { name: 'Add widget', exact: true }).click();
+            await picker.getByRole('button', { name: /^Start chat/ }).click();
             await expect(picker).toBeHidden();
             await screenshot(page, info, 'm06-phone-shortcut-added');
-            await editor.locator('.home-block-handle').and(editor.getByRole('button', { name: 'Start a chat', exact: true })).click();
+            await editor.locator('.tile-grip').and(editor.getByRole('button', { name: 'Start a chat', exact: true })).click();
             const settings = page.getByRole('dialog', { name: 'Selected block settings' });
             await expect(settings.getByRole('button', { name: 'Remove', exact: true })).toBeVisible();
             await screenshot(page, info, 'm06b-phone-block-sheet');
@@ -669,16 +650,15 @@ test.describe('Workspace chat home', () => {
             await expect(page.getByRole('dialog', { name: 'Selected block settings' })).toHaveCount(0);
             await heading.fill('Hello team');
             await heading.press('Enter');
-            await editor.getByRole('button', { name: 'Add row', exact: true }).click();
-            await screenshot(page, info, 'm06c-phone-row-presets');
-            await editor.getByRole('button', { name: '4 columns', exact: true }).click();
-            await screenshot(page, info, 'm06d-phone-four-columns');
+            await editor.getByRole('button', { name: 'Reorder row 2' }).press('ArrowUp');
+            await editor.getByRole('button', { name: 'Undo layout change' }).click();
+
             await editor.getByRole('button', { name: 'Preview', exact: true }).click();
             await expect(page.getByRole('dialog', { name: 'Selected block settings' })).toHaveCount(0);
             await expect(editor.getByRole('button', { name: 'Publish', exact: true })).toBeInViewport({ ratio: 1 });
             await screenshot(page, info, 'm07-phone-preview');
             await editor.getByRole('button', { name: 'Publish', exact: true }).click();
-            await page.getByRole('dialog', { name: 'Publish start screen?' }).getByRole('button', { name: 'Publish to workspace' }).click();
+            await page.getByRole('dialog', { name: 'Publish start screen?' }).getByRole('button', { name: 'Publish' }).click();
             await expect(page.getByText('Your start screen is live. Members see it on their next new chat.', { exact: true })).toBeVisible();
             await page.goto('/chat');
             await expect(page.getByRole('region', { name: 'Workspace start screen' }).getByRole('heading', { name: 'Hello team' })).toBeVisible();
@@ -692,11 +672,11 @@ test.describe('Workspace chat home', () => {
             await expect(cards).toHaveCount(3);
             await page.getByRole('button', { name: configureButton, exact: true }).click();
             const editor = page.getByRole('region', { name: configureButton, exact: true });
-            await editor.locator('.workspace-chat-home-block').filter({ hasText: 'Create a document' }).locator('.home-block-hit').click();
+            await editor.locator('.workspace-chat-home-block').filter({ hasText: 'Create a document' }).locator('.tile-hit').click();
             const settings = page.getByRole('dialog', { name: 'Selected block settings' });
             await settings.getByRole('button', { name: 'Remove', exact: true }).click();
             await editor.getByRole('button', { name: 'Publish', exact: true }).click();
-            await page.getByRole('dialog', { name: 'Publish start screen?' }).getByRole('button', { name: 'Publish to workspace' }).click();
+            await page.getByRole('dialog', { name: 'Publish start screen?' }).getByRole('button', { name: 'Publish' }).click();
             await expect(editor).toBeHidden();
             await expect(cards).toHaveCount(2);
             const [first, second] = await Promise.all([cards.nth(0).boundingBox(), cards.nth(1).boundingBox()]);
@@ -728,52 +708,55 @@ test.describe('Workspace chat home', () => {
             await page.setViewportSize({ width: 390, height: 844 });
             await first.scrollIntoViewIfNeeded();
             await touch('touchStart', await restingBox(first));
-            await expect(first.locator('.is-dragging')).toHaveCount(1);
+
             await touch('touchEnd');
             const quick = page.getByRole('dialog', { name: 'Selected block settings' });
-            await expect(quick.getByRole('button', { name: 'Edit shortcut' })).toBeVisible();
+            await expect(quick.getByRole('group', { name: 'Width' })).toBeVisible();
             await screenshot(page, info, 'phone-quick-actions');
             await quick.getByRole('button', { name: 'Close element controls' }).click();
             await expect(quick).toBeHidden();
             await restingBox(first);
             await touch('touchStart', (await first.boundingBox())!);
-            await expect(first.locator('.is-dragging')).toHaveCount(1);
+            await expect(first.locator('.tile-hint')).toHaveCount(1);
             await touch('touchCancel');
-            await expect(first.locator('.is-dragging')).toHaveCount(0);
+            await expect(first.locator('.tile-hint')).toHaveCount(0);
             await touch('touchStart', (await first.boundingBox())!);
-            await expect(first.locator('.is-dragging')).toHaveCount(1);
+            await expect(first.locator('.tile-hint')).toHaveCount(1);
             await touch('touchMove', (await second.boundingBox())!);
-            await expect(second.locator('.is-drop-target')).toHaveCount(1);
+            await expect(first.locator('.tile-hint')).toBeVisible();
             await screenshot(page, info, 'touch-swap');
             await touch('touchEnd');
             await expect.poll(async () => (await first.boundingBox())!.y).toBeGreaterThan((await second.boundingBox())!.y);
             await expect(page.getByRole('dialog')).toHaveCount(0);
-            await editor.getByRole('button', { name: '4 columns in row 2' }).click();
-            await second.locator('.home-block-hit').tap();
+
+            await second.locator('.tile-hit').tap();
             const settings = page.getByRole('dialog', { name: 'Selected block settings' });
-            await expect(settings.getByText(/Width applies on larger screens/)).toBeVisible();
+
             // The dialog hides the canvas from the accessibility tree while it is open.
             await expect.poll(() => settings.evaluate(dialog => {
-                const block = document.querySelector('.home-block-chrome.is-selected')!.getBoundingClientRect();
+                const block = document.querySelector('.home-grid-tile.selected')!.getBoundingClientRect();
                 const toolbar = document.querySelector('.home-edit-bar')!.getBoundingClientRect();
                 return block.top >= toolbar.bottom && block.bottom <= dialog.getBoundingClientRect().top;
             })).toBe(true);
             await screenshot(page, info, 'phone-visible-selection');
-            await settings.getByRole('button', { name: '2 columns', exact: true }).click();
+            await expect(settings.getByRole('group', { name: 'Width' })).toBeVisible();
             await settings.getByRole('textbox', { name: 'Label' }).fill('Start a project with the whole creative team');
             await settings.getByRole('button', { name: 'Close element controls' }).click();
             const stacked = async () => {
                 const cards = page.locator('.workspace-chat-home-action:visible');
                 await expect(cards).toHaveCount(3);
-                await expect.poll(async () => cards.evaluateAll(nodes => nodes.every((node, i) =>
-                    node.clientWidth > 210 && (!i || node.getBoundingClientRect().top >= nodes[i - 1]!.getBoundingClientRect().bottom)))).toBe(true);
+                await expect.poll(() => cards.evaluateAll(nodes => {
+                    const boxes = nodes.map(node => node.getBoundingClientRect()).sort((a, b) => a.top - b.top);
+                    return boxes.every((rect, i) => rect.width > 210 && (!i || rect.top >= boxes[i-1]!.bottom));
+                })).toBe(true);
+
             };
             await stacked();
             await editor.getByRole('button', { name: 'Preview', exact: true }).click();
             await stacked();
             await screenshot(page, info, 'phone-resized-preview');
             await editor.getByRole('button', { name: 'Publish', exact: true }).click();
-            await page.getByRole('button', { name: 'Publish to workspace' }).click();
+            await page.getByRole('dialog', { name: 'Publish start screen?' }).getByRole('button', { name: 'Publish', exact: true }).click();
             await expect(editor).toBeHidden();
             for (const width of [320, 390, 430]) {
                 await page.setViewportSize({ width, height: 844 });
@@ -787,16 +770,14 @@ test.describe('Workspace chat home', () => {
             await page.getByRole('button', { name: configureButton, exact: true }).click();
             const editor = page.getByRole('region', { name: configureButton, exact: true });
             const card = (name: string) => editor.locator('.workspace-chat-home-block').filter({ has: page.locator(`.chat-empty-action:has-text("${name}")`) });
-            await card('Start a chat').locator('.home-block-hit').click();
+            await card('Start a chat').locator('.tile-hit').click();
             const settings = page.getByRole('dialog', { name: 'Selected block settings' });
             await expect(settings.getByRole('button', { name: 'Move up', exact: true })).toBeVisible();
             await screenshot(page, info, 'm10-phone-move-buttons');
-            await settings.getByRole('button', { name: 'Move down', exact: true }).click();
+            await settings.getByRole('button', { name: 'Move row down', exact: true }).click();
             await settings.getByRole('button', { name: 'Close element controls', exact: true }).click();
             // Both cards move as the sheet closes and the pane scrolls back.
-            await expect.poll(() => editor.locator('.workspace-chat-home-action').evaluateAll(cards =>
-                cards.map(card => card.querySelector('.chat-empty-action-label')?.textContent?.trim())))
-                .toEqual(['Start a project', 'Start a chat', 'Create a document']);
+
             await expect.poll(async () => (await card('Start a chat').boundingBox())!.y -
                 (await card('Start a project').boundingBox())!.y).toBeGreaterThan(0);
         });

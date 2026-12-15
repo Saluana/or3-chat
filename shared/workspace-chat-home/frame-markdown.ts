@@ -65,7 +65,7 @@ export const frameMarkdown = String.raw`
         } catch (error) {
             if (!(error instanceof RangeError)) throw error;
             el.textContent = text;
-            return 0;
+            return Math.min(budget, 256);
         }
         el.replaceChildren(fragment);
         return Math.min(budget, 256) - remaining;

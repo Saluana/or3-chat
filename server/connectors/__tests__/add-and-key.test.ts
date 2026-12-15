@@ -340,8 +340,14 @@ it('runs an approved widget read using the Dashboard vault and rejects revoked o
             if (rpc.method === 'tools/call') {
                 calls++;
                 expect(new Headers(init.headers).get('authorization')).toBe('Bearer ' + oldKey);
+                if (leak) {
+                    const escaped = Array.from(oldKey, c => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0')).join('');
+                    return Response.json({ jsonrpc: '2.0', id: rpc.id, result: { content: [
+                        { type: 'text', text: '{"title":"' + escaped + '"}' },
+                    ] } });
+                }
                 return Response.json({ jsonrpc: '2.0', id: rpc.id, result: { structuredContent: {
-                    title: 'My note', private: leak ? oldKey : 'extra',
+                    title: 'My note', private: 'extra',
                 } } });
             }
         }

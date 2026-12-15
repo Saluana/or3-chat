@@ -750,8 +750,11 @@ export async function useService(event: H3Event, access: ConnectorAccess, id: st
             if (secrets.some(secret => containsConnectorKey(reply, secret))) throw denied();
             if (widget) {
                 if (reply.isError) throw connectorFailure('temporary-failure');
+                const values = connectorValues(widget, reply, value => {
+                    if (secrets.some(secret => containsConnectorKey(value, secret))) throw denied();
+                });
                 successfulAction = true;
-                return { result: JSON.stringify(connectorValues(widget, reply)) };
+                return { result: JSON.stringify(values) };
             }
             const images = await connectorImages({ content: [...Array.isArray(reply.content) ? reply.content as unknown[] : [],
                 ...await linkedPreviewImages(reply, signal)] });

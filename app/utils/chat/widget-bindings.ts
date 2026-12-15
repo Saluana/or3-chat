@@ -24,6 +24,8 @@ export function bindingPlan(root: DocumentFragment, source?: Pick<WidgetSource, 
             while (walk.nextNode()) size++;
             extra += size * ((source?.limit ?? 4) - 1);
         }
+        // Reserve room for plain text even when rich formatting falls back.
+        if (d.bind !== undefined) extra += group ? (source?.limit ?? 4) : 1;
         if (d.bind !== undefined && (el.childElementCount || el.matches('progress')))
             issues.add('Use data-bind on a text-only element.');
         if (d.format !== undefined && (d.bind === undefined ||

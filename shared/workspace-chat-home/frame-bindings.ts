@@ -98,10 +98,14 @@ ${frameMarkdown}
     }
     function renderValues(values) {
         markdownBudget = 1000 - nodes;
+        // Reserve a text node for each binding, including fallback text.
+        markdownBudget -= singles.filter(el => el.hasAttribute('data-bind')).length;
         for (const template of templates) {
             const prefix = template.el.dataset.repeat + ':';
             const first = Object.keys(values).find(key => key.startsWith(prefix));
             template.length = first ? Math.min(8, values[first].length) : 0;
+            markdownBudget -= template.length * (Number(template.el.hasAttribute('data-bind')) +
+                template.el.querySelectorAll('[data-bind]').length);
             markdownBudget -= Math.max(0, template.length - 1) * template.size;
         }
         if (markdownBudget < 0) throw Error();

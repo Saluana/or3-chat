@@ -50,6 +50,7 @@ function createSource(key: string, grant: string | undefined, minutes: number, c
                 recent.set(key, { grant, payload: { rows, values }, expires: Date.now() + refreshMs });
             }
         } catch {
+            if (!controller.signal.aborted && connector) state.values = undefined;
             if (!controller.signal.aborted) state.error = connector
                 ? 'Couldn’t read this connector. Check Dashboard → Connectors.'
                 : 'Couldn’t load this source. Check the feed address or try again.';

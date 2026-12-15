@@ -40,7 +40,7 @@ test.describe('Workspace chat home drafts', () => {
 
     async function publish(page: Page) {
         await page.getByRole('button', { name: 'Publish', exact: true }).click();
-        await page.getByRole('button', { name: 'Publish to workspace' }).click();
+        await page.getByRole('dialog', { name: 'Publish start screen?' }).getByRole('button', { name: 'Publish', exact: true }).click();
         await expect(page.getByRole('region', { name: configureButton })).toHaveCount(0);
     }
 
@@ -56,16 +56,16 @@ test.describe('Workspace chat home drafts', () => {
         await expect(publishButton).toBeEnabled();
         await undo.click();
         await expect(publishButton).toBeDisabled();
-        await expect(editor.getByText('Unpublished changes')).toHaveCount(0);
+        await expect(editor.getByText('Draft saved on this device')).toHaveCount(0);
         await editor.getByRole('button', { name: 'Redo layout change' }).click();
         await expect(publishButton).toBeEnabled();
-        await expect(editor.getByText('Unpublished changes')).toBeVisible();
+        await expect(editor.getByText('Draft saved on this device')).toBeVisible();
         await undo.click();
-        await editor.getByRole('button', { name: 'Close editor' }).click();
+        await editor.getByRole('button', { name: 'Done' }).click();
         await customize.click();
-        await expect(editor.getByRole('button', { name: 'Add row', exact: true })).toBeVisible();
+        await expect(editor.getByRole('button', { name: 'Add widget', exact: true })).toBeVisible();
         await expect(publishButton).toBeDisabled();
-        await expect(editor.getByText('Unpublished changes')).toHaveCount(0);
+        await expect(editor.getByText('Draft saved on this device')).toHaveCount(0);
     });
 
     test('publishing leaves a newer draft from another tab available for recovery', async ({ page }, info) => {
@@ -113,15 +113,13 @@ test.describe('Workspace chat home drafts', () => {
         const editor = page.getByRole('region', { name: configureButton, exact: true });
         await editor.getByRole('button', { name: 'More layout options', exact: true }).click();
         await page.getByRole('menuitem', { name: 'Clear layout', exact: true }).click();
-        await editor.getByRole('button', { name: 'Add row', exact: true }).click();
-        await editor.getByRole('button', { name: '1 column', exact: true }).click();
-        await editor.getByRole('button', { name: 'Add widget to row 1, column group 1' }).click();
-        await page.getByRole('dialog', { name: 'Add widget', exact: true }).getByRole('option', { name: /^Heading/ }).click();
+        await editor.getByRole('button', { name: 'Add widget' }).click();
+        await page.getByRole('dialog', { name: 'Add widget', exact: true }).getByRole('button', { name: /^Heading/ }).click();
         const heading = editor.getByRole('textbox', { name: 'Heading', exact: true });
         await heading.fill('Data: Q3 numbers');
         await heading.press('Enter');
         await editor.getByRole('button', { name: 'Publish', exact: true }).click();
-        await page.getByRole('dialog', { name: 'Publish start screen?' }).getByRole('button', { name: 'Publish to workspace' }).click();
+        await page.getByRole('dialog', { name: 'Publish start screen?' }).getByRole('button', { name: 'Publish' }).click();
         await expect(page.getByText('Your start screen is live. Members see it on their next new chat.', { exact: true })).toBeVisible();
         await page.goto('/chat');
         const home = page.getByRole('region', { name: 'Workspace start screen' });
@@ -154,7 +152,7 @@ test.describe('Workspace chat home drafts', () => {
         await heading.press('Enter');
         await expect(editor.getByRole('alert')).toHaveText('That value can’t be used here.');
         await expect(heading).toHaveText(lastValid);
-        await editor.getByRole('button', { name: 'Close editor', exact: true }).click();
+        await editor.getByRole('button', { name: 'Done', exact: true }).click();
         await customize.click();
         await selectHeading();
         await expect(heading).toHaveText(lastValid);

@@ -828,7 +828,9 @@ export async function readWidgetConnector(
         const reply = await session.call(action.name, parsed.value, async () => assertCurrent());
         assertCurrent();
         if (containsConnectorKey(reply, key)) throw Error('Private information withheld');
-        return connectorValues(connector, reply);
+        return connectorValues(connector, reply, value => {
+            if (containsConnectorKey(value, key)) throw Error('Private information withheld');
+        });
     }, signal, async () => assertCurrent());
 }
 

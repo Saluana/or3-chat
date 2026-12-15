@@ -1,9 +1,11 @@
+import { subscribeSource } from '../widget-source-runtime';
 import { mount } from '@vue/test-utils';
 import { ref } from 'vue';
 import { expect, it, vi } from 'vitest';
 import HomeConnector from '../HomeConnector.vue';
-import { connectorValues } from '~~/shared/workspace-chat-home/connector';
+import { connectorValues as project } from '~~/shared/workspace-chat-home/connector';
 
+const connectorValues = (spec: Parameters<typeof project>[0], result: Record<string, unknown>) => project(spec, result, vi.fn());
 const read = vi.fn();
 const row = { cloud: true, id: crypto.randomUUID(), name: 'Notes', grant: 'member', revision: 'one',
     action: { name: 'search', toolName: 'notes_search' } };
@@ -58,4 +60,19 @@ it('projects only requested scalars from structured, JSON and plain responses', 
         .toEqual({ ':text': ['hello'] });
     expect(connectorValues({ ...connector, bindings: [{ repeat: 'list', path: 'title' }], limit: 1 },
         { structuredContent: { list: [{ title: 'A' }, { title: 'B' }] } })).toEqual({ 'list:title': ['A'] });
+});
+
+it('does not replay private values while retrying a failed connector refresh', async () => {
+    const fetch = vi.fn().mockResolvedValueOnce({ rows: [], values: { ':title': ['sensitive'] } })
+        .mockRejectedValueOnce(Error('Denied')).mockImplementation(() => new Promise(() => {}));
+    const reader = subscribeSource('connector:failure', fetch);
+    try {
+        reader.visible(true);
+        await vi.waitFor(() => expect(reader.state.values).toBeDefined());
+        reader.retry();
+        await vi.waitFor(() => expect(reader.state.error).toBeTruthy());
+        reader.retry();
+        expect(reader.state.busy).toBe(true);
+        expect(reader.state.values).toBeUndefined();
+    } finally { reader.dispose(); }
 });

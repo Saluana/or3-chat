@@ -34,7 +34,7 @@ Use separate data fields for a custom layout or leave `data-bind` unformatted fo
 
 ## Use a connected account
 
-Ask chat for a widget that uses a service you already connected in **Dashboard → Connectors**. For example, ask for a list of open issues if your connector offers that read. Only enabled, explicitly read-only actions permitted to run automatically are eligible. The widget shows the action, arguments and refresh interval before you choose **Allow automatic reads**.
+Enable a service from **Dashboard → Connectors** in the current chat before asking for a widget that uses it. For example, ask for a list of open issues if your connector offers that read. Only enabled, explicitly read-only actions permitted to run automatically are eligible. The widget shows the action, arguments and refresh interval before you choose **Allow automatic reads**.
 
 The layout and fixed arguments are shared with your workspace. Keep private searches and credentials out of them. Each viewer uses their own connection. OR3 remembers approval on this device for the specific widget, account, connection and settings. Use **Stop automatic reads** to revoke it. If the action is unavailable, check Dashboard → Connectors.
 

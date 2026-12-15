@@ -19,6 +19,10 @@ vi.mock('../workspace-access', () => ({
     workspaceToolsAvailable: () => true,
     captureWorkspaceOperation: () => ({ workspaceId, assertCurrent: vi.fn() }),
 }));
+const prefs = vi.hoisted(() => ({ connectorsEnabled: true, tools: { 'or3_connector_grant_private-grant': true } }));
+vi.mock('../tool-preferences', async original => ({
+    ...await original<typeof import('../tool-preferences')>(), readChatToolPreferences: async () => prefs,
+}));
 const serviceId = crypto.randomUUID();
 vi.mock('~/composables/connectors/useConnectors', () => ({
     widgetReads: () => [{ id: serviceId, name: 'Notes', grant: 'private-grant',
@@ -78,6 +82,13 @@ it('registers owner-only previews, preserves the placement on edits and never wr
         expect(String(await catalog.handler(pick, context))).toContain('count');
         const notes = { title: 'Notes', fields: [], html: '<div data-bind="title" data-format="markdown"></div>',
             connector: { ...pick, args: { count: 1 } } };
+        for (const disabled of [true, false]) {
+            prefs.connectorsEnabled = !disabled;
+            prefs.tools['or3_connector_grant_private-grant'] = disabled;
+            expect(await catalog.handler(pick, context)).toBe('[]');
+            await expect(create.handler(notes, context)).rejects.toThrow('list_widget_connectors');
+        }
+        prefs.connectorsEnabled = prefs.tools['or3_connector_grant_private-grant'] = true;
         const draft = JSON.parse(String(await create.handler(notes, context)));
         expect(draft.block.connector).toEqual({ ...notes.connector, bindings: [{ path: 'title' }] });
         for (const invalid of [{ ...notes, connector: { ...pick, args: {} } }, { ...notes, action: design.action },
