@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /** The Shop and My plugins. My plugins also works while the Shop is closed. Prompts and connectors live in their own places. */
-import { computed, nextTick, onActivated, onBeforeUnmount, onDeactivated, onMounted, reactive, ref, shallowReactive, shallowRef, useTemplateRef, watch } from 'vue';
+import { computed, defineAsyncComponent, nextTick, onActivated, onBeforeUnmount, onDeactivated, onMounted, reactive, ref, shallowReactive, shallowRef, useTemplateRef, watch } from 'vue';
 import type { PanePluginApi } from '~/plugins/pane-plugin-api.client';
 import type { ShopFront } from '~~/shared/shop/storefront';
 import { SHOP_KIND_LABELS, type ShopItemKind } from '~~/shared/shop/listings';
@@ -50,7 +50,13 @@ const tabView = reactive({ view: view.value });
 const shopOpen = ref(session.data.value?.shopEnabled === true);
 const catalog = shallowRef<ShopCatalogPage | null>(null);
 const rows = shallowRef<ShopCatalogPage['categoryPreviews']>([]);
-const library = shallowRef<{ items: ShopPlugin[]; complete: boolean } | null>(null);
+type PluginLibrary = { items: ShopPlugin[]; hiddenItems: ShopPlugin[]; complete: boolean };
+const library = shallowRef<PluginLibrary | null>(null);
+const LibraryHome = defineAsyncComponent(() => import('../library/LibraryHome.vue'));
+const libraryOpen = ref(false);
+const showHidden = ref(false);
+const hiddenCount = computed(() => library.value?.hiddenItems?.length ?? 0);
+watch(hiddenCount, count => { if (!count) showHidden.value = false; });
 const search = ref('');
 const category = ref('');
 const kind = ref<ShopItemKind | ''>('');
@@ -145,7 +151,7 @@ async function load(): Promise<void> {
 
     try {
         if (loadingLibrary) {
-            const answer = await $fetch<{ items: ShopPlugin[]; complete: boolean }, '/api/shop/library'>('/api/shop/library', { signal });
+            const answer = await $fetch<PluginLibrary, '/api/shop/library'>('/api/shop/library', { signal });
             if (!signal.aborted && revision === libraryRevision) {
                 library.value = answer;
                 libraryDirty.value = false;
@@ -558,6 +564,7 @@ function clearDetailsCache(): void {
     detailsCache.clear();
 }
 function resetPaneData(): void {
+    libraryOpen.value = false;
     clearTimeout(searchTimer);
     listRequest?.abort();
     listRequest = undefined;
@@ -598,6 +605,7 @@ onMounted(() => {
     if (!consumeIntents()) void load();
 });
 onDeactivated(() => {
+    libraryOpen.value = false;
     isActive.value = false;
     // KeepAlive can detach the scroll container before this hook runs.
     rememberScroll();
@@ -624,7 +632,7 @@ onBeforeUnmount(() => {
 
 <template>
     <section ref="root" class="shop-pane scrollbars" aria-label="Shop" data-testid="shop-pane" @click.capture="rememberTrigger" @scroll.passive="rememberScroll">
-        <div class="shop-content">
+        <div class="shop-content" :class="{ 'shop-library-content': view === 'library' && !selected }">
             <div class="or3-view-stack flex-1">
                 <Transition name="or3-reveal" @before-leave="holdLeavingView">
                     <div :key="selected ? `listing:${selected.pluginId}` : view" ref="current-view" class="flex flex-col gap-5">
@@ -659,7 +667,12 @@ onBeforeUnmount(() => {
                         <header class="flex flex-wrap items-center justify-between gap-3">
                             <h2 class="text-2xl font-semibold outline-none" tabindex="-1" data-shop-heading>{{ view === 'library' ? 'My plugins' : 'Shop' }}</h2>
                             <UButton v-if="view === 'home'" color="neutral" variant="soft" icon="i-lucide-library" data-testid="shop-open-library" @click="navigateView('library')">My plugins</UButton>
-                            <UButton v-else-if="shopOpen" color="neutral" variant="soft" icon="i-lucide-store" data-testid="shop-open-home" @click="navigateView('home')">Shop</UButton>
+                            <div v-else class="flex flex-wrap items-center gap-2">
+                                <UButton v-if="hiddenCount" color="neutral" variant="ghost" icon="i-lucide-eye-off" :aria-expanded="showHidden" @click="showHidden = !showHidden">
+                                    {{ showHidden ? 'Collapse' : 'Show hidden' }} ({{ hiddenCount }})
+                                </UButton>
+                                <UButton v-if="shopOpen" color="neutral" variant="soft" icon="i-lucide-store" data-testid="shop-open-home" @click="navigateView('home')">Shop</UButton>
+                            </div>
                         </header>
 
                         <UButton v-if="view === 'home' && shelfReturn" class="self-start" color="neutral" variant="ghost" icon="i-lucide-arrow-left" @click="backToShop">Back to Shop</UButton>
@@ -688,6 +701,8 @@ onBeforeUnmount(() => {
                         <ShopLibrary
                             v-if="view === 'library' && library"
                             :items="library.items"
+                            :hidden-items="library.hiddenItems ?? []"
+                            :show-hidden="showHidden"
                             :complete="library.complete"
                             :shop-open="shopOpen"
                             data-shop-section="library"
@@ -744,6 +759,10 @@ onBeforeUnmount(() => {
                             </template>
                             <USkeleton v-for="index in 3" v-else :key="index" aria-hidden="true" class="h-20 w-full" />
                         </div>
+                        <UModal v-if="view === 'library' && workspaceId" v-model:open="libraryOpen" title="Marketplace library">
+                            <UButton class="self-start" variant="link" color="neutral" icon="i-lucide-library">Marketplace library</UButton>
+                            <template #body><LibraryHome v-if="libraryOpen" /></template>
+                        </UModal>
                         </template>
                     </div>
                 </Transition>
@@ -797,4 +816,5 @@ onBeforeUnmount(() => {
         padding: 1.5rem 2rem 4rem;
     }
 }
+.shop-content.shop-library-content { max-width: 58rem; }
 </style>

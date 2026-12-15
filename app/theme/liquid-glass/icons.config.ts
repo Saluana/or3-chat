@@ -346,6 +346,7 @@ export default {
     'glyph.cursor': 'glass:cursor-02',
     'glyph.palette': 'glass:paint-board',
     'glyph.pause': 'glass:pause',
+    'glyph.power': 'glass:power',
     'glyph.pin-off': 'glass:pin',
     'glyph.pipette': 'glass:colors',
     'glyph.puzzle': 'glass:puzzle',

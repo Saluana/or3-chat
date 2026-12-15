@@ -80,7 +80,7 @@ export function useChat(
     msgs: ChatMessage[] = [],
     initialThreadId?: string,
     pendingPromptId?: string,
-    options: { historyAlreadyLoaded?: boolean; forceForeground?: boolean; excludedTools?: readonly string[]; toolDraftId?: () => string | undefined; paneBindingOwnedByView?: boolean } = {}
+    options: { historyAlreadyLoaded?: boolean; openingPending?: Promise<boolean | undefined>; forceForeground?: boolean; excludedTools?: readonly string[]; toolDraftId?: () => string | undefined; paneBindingOwnedByView?: boolean } = {}
 ) {
     // Messages and basic state
     const { messages, rawMessages, tailAssistant, flushTailAssistant, resolveUiMessage,
@@ -1522,11 +1522,25 @@ export function useChat(
     // controller during SSR, where IndexedDB is unavailable.
     let attachRecoveryPromise: Promise<void> | null = null;
     if (typeof window !== 'undefined') {
-        void reattachBackgroundJobs();
-        // Seeded histories skip ensureHistorySynced, so recover abandoned
-        // foreground generations on attach (e.g. refresh mid-stream).
+        // A preview mounts before the pane finishes its full database read.
+        // Share only its pending flag, never the display rows. Keep the normal
+        // filtered recovery reads for pending, failed and plugin-filtered loads.
+        const recoverOnAttach = async () => {
+            if (options.openingPending) {
+                const revision = navigationRevision;
+                const generation = getWorkspaceGeneration();
+                const pending = await options.openingPending.catch(() => undefined);
+                if (disposed || navigationRevision !== revision || getWorkspaceGeneration() !== generation ||
+                    threadIdRef.value !== initialThreadId) return;
+                if (pending === false && !hooks.hasFilter('db.messages.byThread:filter:output')) return;
+            }
+            void reattachBackgroundJobs();
+            // Seeded histories skip ensureHistorySynced; recover foreground
+            // generations on attach (e.g. refresh mid-stream).
+            if (threadIdRef.value) await reconcileForegroundGenerations();
+        };
         if (threadIdRef.value) {
-            attachRecoveryPromise = reconcileForegroundGenerations()
+            attachRecoveryPromise = recoverOnAttach()
                 .catch((error) => {
                     if (import.meta.dev) {
                         console.warn('[useChat] attach-time recovery failed', errorDiagnostics(error));
@@ -1535,6 +1549,8 @@ export function useChat(
                 .finally(() => {
                     attachRecoveryPromise = null;
                 });
+        } else {
+            void reattachBackgroundJobs();
         }
     }
 
@@ -1832,6 +1848,12 @@ export function useChat(
         applyLocalEdit,
         replaceCanonicalHistory,
         ensureHistorySynced: async () => {
+            // Mount also requests a sync. A seeded preview is already doing
+            // this reconciliation; only this initial owner can join it.
+            if (options.openingPending && attachRecoveryPromise && navigationRevision === 0 &&
+                threadIdRef.value === initialThreadId && historyLoadedFor.value === initialThreadId) {
+                return attachRecoveryPromise;
+            }
             await ensureHistorySynced();
             if (attachRecoveryPromise) await attachRecoveryPromise;
         },

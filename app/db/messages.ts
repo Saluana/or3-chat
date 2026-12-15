@@ -41,6 +41,7 @@ import {
 import type { MessageEntity } from '../core/hooks/hook-types';
 import { changeMessageFileRefs, notifyFileRefChanges, type FileRefNotification } from './files';
 import { serializeFileHashes } from './files-util';
+import { isSupersededMessage } from '~/utils/chat/transcript';
 import { answerRevisionData, answerRevisionOf, nextAnswerSelection, selectedAnswerVersionRows } from '~/utils/chat/answer-revisions';
 
 export function compareMessageOrder(
@@ -55,6 +56,19 @@ export function compareMessageOrder(
 
 // Read durable chat order directly, including writes the current pane has not observed.
 export async function latestRetryUser(db: Or3DB, threadId: string): Promise<Message | undefined> {
+    // An ordinary latest prompt cannot be displaced by an earlier revision.
+    // Dexie breaks index ties by primary key, so only trust complete buckets.
+    const limit = 8;
+    const tail = await db.messages.where('[thread_id+index]')
+        .between([threadId, Dexie.minKey], [threadId, Dexie.maxKey])
+        .reverse().limit(limit).toArray();
+    const boundary = tail.length === limit ? tail.at(-1)!.index : -Infinity;
+    const latest = tail.sort(compareMessageOrder).findLast(row => !row.deleted && row.role === 'user');
+    // Legacy rows missing an index sort at zero. A revision selection may
+    // live anywhere in the thread, including outside the tail.
+    if (latest && latest.index > Math.max(0, boundary) && !answerRevisionOf(latest) && !isSupersededMessage(latest))
+        return latest;
+
     const rows = await db.messages.where('thread_id').equals(threadId).toArray();
     return selectedAnswerVersionRows(rows.sort(compareMessageOrder)).findLast(row => row.role === 'user');
 }

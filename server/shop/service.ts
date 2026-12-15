@@ -234,7 +234,7 @@ export async function catalogCards(event: H3Event, visitor: ShopVisitor, items: 
 }
 
 /** Claims and kept plugins, including unlisted ones, whether or not the Shop is open. */
-export async function myPlugins(event: H3Event, visitor: ShopVisitor): Promise<{ items: ShopPlugin[]; complete: boolean }> {
+export async function myPlugins(event: H3Event, visitor: ShopVisitor): Promise<{ items: ShopPlugin[]; hiddenItems: ShopPlugin[]; complete: boolean }> {
     const library = await libraryFor(event, visitor.userId);
     const items: ShopLibraryItem[] = library === 'invalid' ? [] : library?.items ?? [];
     const ids = new Set(items.filter((item) => !item.hidden).map((item) => item.pluginId));
@@ -251,8 +251,13 @@ export async function myPlugins(event: H3Event, visitor: ShopVisitor): Promise<{
         if (grants.length) ids.add(offer.pluginId);
         else if (!read) complete = false;
     });
-    const plugins = await mapShopFiles([...ids], (id) => shopPlugin(event, visitor, id, 'library'));
-    return { items: plugins.sort((a, b) => a.name.localeCompare(b.name)), complete };
+    const plugins = await mapShopFiles([...ids, ...hidden], (id) => shopPlugin(event, visitor, id, 'library'));
+    plugins.sort((a, b) => a.name.localeCompare(b.name));
+    return {
+        items: plugins.filter(plugin => !hidden.has(plugin.pluginId)),
+        hiddenItems: plugins.filter(plugin => hidden.has(plugin.pluginId) && plugin.inLibrary),
+        complete,
+    };
 }
 
 /** Turn on a plugin this person already has a right to. Works while unlisted or with the Shop closed. */

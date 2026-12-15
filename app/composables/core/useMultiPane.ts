@@ -24,9 +24,9 @@ import {
     setGlobalMultiPaneApi,
 } from '~/utils/multiPaneApi';
 import { deriveMessageContent } from '~/utils/chat/messages';
-import { projectAnswerVersionRows } from '~/utils/chat/answer-revisions';
+import { answerRevisionOf, answerRevisionParentId, projectAnswerVersionRows } from '~/utils/chat/answer-revisions';
 import {
-    projectTranscriptForOpenRouter,
+    projectToolCall,
     storedMessagesToCanonicalTranscript,
 } from '~/utils/chat/transcript';
 import { usePaneApps } from './usePaneApps';
@@ -59,6 +59,8 @@ export interface PaneState {
     threadId: string; // '' indicates unsaved/new chat
     /** Target thread while an async workspace-tab activation is in flight. */
     pendingThreadId?: string;
+    /** Display only. Never supplied as the controller's history or a cached snapshot. */
+    historyPreview?: { threadId: string; messages: MultiPaneMessage[]; openingPending?: Promise<boolean | undefined> };
     documentId?: string;
     messages: MultiPaneMessage[];
     validating: boolean;
@@ -158,13 +160,69 @@ async function defaultLoadMessagesFor(id: string): Promise<MultiPaneMessage[]> {
     }
 }
 
-async function loadMessagesInDb(id: string, db: Or3DB): Promise<MultiPaneMessage[]> {
-    if (!id) return [];
-    const msgs = await db.messages
-        .where('[thread_id+index]')
-        .between([id, Dexie.minKey], [id, Dexie.maxKey])
-        .toArray();
+const PREVIEW_ROWS = 32;
+type PublishPreview = (messages: MultiPaneMessage[], openingPending?: Promise<boolean | undefined>) => void;
+type HistoryReadPlan = { cuts?: number[]; pending?: boolean };
 
+// The index cursor breaks ties by primary key rather than canonical order.
+// Discard the incomplete bucket and start on a complete prompt. A revision
+// decision or a link outside the window requires the full projection.
+function recentTurnRows(tail: Message[]): Message[] {
+    const boundary = tail.at(-1)!.index;
+    const rows = tail.filter(row => isValidMessageRow(row) && row.index > boundary && !row.deleted)
+        .sort(compareMessageOrder);
+    const start = rows.findIndex(row => row.role === 'user');
+    if (start < 0) return [];
+    const turns = rows.slice(start);
+    const ids = new Set(turns.map(row => row.id));
+    for (const row of turns) {
+        const parent = answerRevisionParentId(row);
+        if (row.pending || answerRevisionOf(row) || (parent !== undefined && !ids.has(parent))) return [];
+    }
+    return turns;
+}
+
+// Appends normally advance the index by 1,000. Use that spacing only to
+// estimate the size of a read. Keep the same cuts on subsequent live queries
+// so Dexie can reuse unaffected ranges when a message changes.
+function historyCuts(lastIndex: number): number[] {
+    if (!Number.isFinite(lastIndex) || lastIndex <= 0) return [];
+    const parts = Math.min(16, Math.ceil(lastIndex / 2_000_000));
+    return Array.from({ length: parts - 1 }, (_, i) => (lastIndex / parts) * (i + 1));
+}
+
+async function loadMessagesInDb(id: string, db: Or3DB, preview?: PublishPreview, plan?: HistoryReadPlan): Promise<MultiPaneMessage[]> {
+    if (!id) return [];
+    const range = () => db.messages.where('[thread_id+index]')
+        .between([id, Dexie.minKey], [id, Dexie.maxKey]);
+    if (preview) {
+        const tail = await range().reverse().limit(PREVIEW_ROWS + 1).toArray();
+        if (tail.length <= PREVIEW_ROWS) return projectPaneMessages(id, tail.reverse());
+        const recent = recentTurnRows(tail);
+        if (recent.length) preview(projectPaneMessages(id, recent));
+        if (plan) plan.cuts = historyCuts(tail[0]!.index);
+    }
+    // Recovery checks every stored row, including rows hidden by answer
+    // selection. Never infer that a thread is settled from the preview.
+    const project = (rows: Message[]) => {
+        if (plan) plan.pending = rows.some(row => row.pending === true);
+        return projectPaneMessages(id, rows);
+    };
+    const cuts = plan?.cuts;
+    if (!cuts?.length) return project(await range().toArray());
+
+    // Issue every range synchronously inside the same liveQuery. IndexedDB
+    // can fetch the next range while Dexie tracks edits to the previous one.
+    // Half-open intervals keep ties together, including sparse/renumbered
+    // histories and writes beyond the last index seen by the preview.
+    const bounds = [Dexie.minKey, ...cuts, Dexie.maxKey];
+    const pages = await Promise.all(bounds.slice(1).map((upper, i) =>
+        db.messages.where('[thread_id+index]').between([id, bounds[i]], [id, upper], true, false).toArray()
+    ));
+    return project(pages.flat());
+}
+
+function projectPaneMessages(id: string, msgs: Message[]): MultiPaneMessage[] {
     const validRows: DbMessageRow[] = [];
     let skippedCount = 0;
 
@@ -194,16 +252,14 @@ async function loadMessagesInDb(id: string, db: Or3DB): Promise<MultiPaneMessage
     // Pane seeds skip the controller's history reload. Reconcile their
     // separate tool rows through the same canonical projection first.
     const hasToolCalls = visibleRows.some(row => Array.isArray(row.data?.tool_calls) && row.data.tool_calls.length > 0);
-    const canonicalById = hasToolCalls ? new Map(
-        projectTranscriptForOpenRouter(
-            storedMessagesToCanonicalTranscript(visibleRows)
-        ).map((message) => [message.id, message])
-    ) : undefined;
+    // Canonical reconciliation preserves row positions. A pane needs only
+    // the call state, not provider messages or synthetic tool-result rows.
+    const canonical = hasToolCalls ? storedMessagesToCanonicalTranscript(visibleRows) : undefined;
     const result: MultiPaneMessage[] = [];
-    for (const row of visibleRows) {
-        const canonicalCalls = canonicalById?.get(row.id)?.data?.tool_calls;
+    for (const [index, row] of visibleRows.entries()) {
+        const canonicalCalls = canonical?.[index]?.toolCalls;
         let data = row.data;
-        if (Array.isArray(canonicalCalls) && canonicalCalls.length) {
+        if (canonicalCalls?.length) {
             const storedCalls = new Map<string, Record<string, unknown>>();
             const rawCalls: unknown = data?.tool_calls;
             if (Array.isArray(rawCalls)) {
@@ -216,8 +272,8 @@ async function loadMessagesInDb(id: string, db: Or3DB): Promise<MultiPaneMessage
             // Keep presentation/plugin metadata by stable ID. Canonical result,
             // error and status must override stale embedded execution fields.
             data = { ...data, tool_calls: canonicalCalls.map((call) => ({
-                ...(call.id ? storedCalls.get(call.id) : undefined),
-                ...call,
+                ...(call.callId ? storedCalls.get(call.callId) : undefined),
+                ...projectToolCall(call),
             })) };
         }
         const content = deriveMessageContent({
@@ -359,7 +415,7 @@ export function useMultiPane(
     });
 
     const loadMessagesFor = options.loadMessagesFor || defaultLoadMessagesFor;
-    let readObservedHistory: ((id: string) => MultiPaneMessage[] | Promise<MultiPaneMessage[]>) | undefined;
+    let readObservedHistory: ((id: string, preview?: PublishPreview) => MultiPaneMessage[] | Promise<MultiPaneMessage[]>) | undefined;
 
     if (getCurrentScope() && typeof (globalThis as { window?: unknown }).window !== 'undefined' && !options.loadMessagesFor) {
         // Use the first observed read to seed a cold pane. A recently viewed
@@ -416,15 +472,19 @@ export function useMultiPane(
         const stopWorkspace = subscribeActiveWorkspaceDb(() => {
             workspaceReadGeneration++;
             releaseHistories();
-            for (const pane of panes.value) pane.messages = [];
+            for (const pane of panes.value) {
+                pane.historyPreview = undefined;
+                pane.messages = [];
+            }
             workspaceRevision.value++;
         });
-        function observeHistory(id: string): HistoryObserver {
+        function observeHistory(id: string, preview?: PublishPreview): HistoryObserver {
             const existing = histories.get(id);
             if (existing) return existing;
 
             const db = getDb();
             const observer: HistoryObserver = { failures: 0, generation: 0 };
+            const plan: HistoryReadPlan = {};
             histories.set(id, observer);
             const isCurrent = () => histories.get(id) === observer && getDb() === db;
             const subscribe = () => {
@@ -456,7 +516,17 @@ export function useMultiPane(
                     }
                     if (generation !== observer.generation || !isCurrent()) return [];
                     if (observer.lastStart !== undefined) observer.lastStart = performance.now();
-                    const active = loadMessagesInDb(id, db);
+                    const publish = preview;
+                    preview = undefined;
+                    const active = loadMessagesInDb(id, db, publish && (rows => {
+                        if (!isCurrent() || generation !== observer.generation) return;
+                        // Only the snapshot accepted by liveQuery may settle the
+                        // opening check. Failed reads fall back to normal recovery.
+                        publish(rows, observer.initial?.then(
+                            snapshot => isCurrent() && snapshot === observer.messages ? plan.pending : undefined,
+                            () => undefined
+                        ));
+                    }), plan);
                     observer.active = active;
                     try { return await active; }
                     finally { if (observer.active === active) observer.active = undefined; }
@@ -495,8 +565,8 @@ export function useMultiPane(
             subscribe();
             return observer;
         }
-        readObservedHistory = id => {
-            const observer = observeHistory(id);
+        readObservedHistory = (id, preview) => {
+            const observer = observeHistory(id, preview);
             histories.delete(id);
             histories.set(id, observer);
             return observer.messages ?? (observer.initial ??= new Promise((resolve, reject) => {
@@ -792,6 +862,7 @@ export function useMultiPane(
         const loadGeneration =
             (paneLoadGenerations.get(pane.id) ?? 0) + 1;
         paneLoadGenerations.set(pane.id, loadGeneration);
+        pane.historyPreview = undefined;
         const oldId = pane.threadId;
         let requested: string | false = threadId;
         if (import.meta.dev) {
@@ -847,10 +918,21 @@ export function useMultiPane(
         let loadedMessages: MultiPaneMessage[];
         if (readObservedHistory) {
             const db = getDb();
-            const history = readObservedHistory(requested);
-            loadedMessages = Array.isArray(history)
-                ? history
-                : await history.catch(() => loadMessagesInDb(requested, db));
+            const target = requested;
+            const preview: PublishPreview = (messages, openingPending) => {
+                if (!messages.length || disposed || workspaceGeneration !== workspaceReadGeneration ||
+                    paneLoadGenerations.get(pane.id) !== loadGeneration || !panes.value.includes(pane) ||
+                    pane.threadId !== oldId || pane.pendingThreadId !== target || options.isCurrent?.() === false) return;
+                pane.historyPreview = markRaw({ threadId: target, messages, openingPending });
+            };
+            const history = readObservedHistory(target, pane.pendingThreadId === target && oldId !== target ? preview : undefined);
+            try {
+                loadedMessages = Array.isArray(history)
+                    ? history
+                    : await history.catch(() => loadMessagesInDb(target, db));
+            } finally {
+                if (paneLoadGenerations.get(pane.id) === loadGeneration) pane.historyPreview = undefined;
+            }
         } else {
             loadedMessages = await loadMessagesFor(requested);
         }
@@ -1323,7 +1405,9 @@ export function useMultiPane(
         const pane = panes.value[index];
         if (disposed || !pane) return;
 
-        if ('mode' in updates || 'threadId' in updates || 'documentId' in updates) {
+        const changesResource = 'mode' in updates || 'threadId' in updates || 'documentId' in updates;
+        if (changesResource || 'pendingThreadId' in updates) pane.historyPreview = undefined;
+        if (changesResource) {
             paneLoadGenerations.set(pane.id, (paneLoadGenerations.get(pane.id) ?? 0) + 1);
         }
 

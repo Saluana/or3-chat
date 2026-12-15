@@ -19,7 +19,7 @@ export function shopCardLabel(plugin: ShopCardItem): string {
     if (plugin.kind !== 'plugin') return 'Free';
     if (plugin.action === 'upgrade') return 'Needs the paid plan';
     if (plugin.action === 'cannot-check') return 'Can’t check access';
-    if (plugin.action === 'open') return 'On in this workspace';
+    if (plugin.action === 'open') return 'Active';
     if (plugin.inLibrary) return 'In My plugins';
     return plugin.terms?.kind === 'free' ? 'Free' : 'Included in plan';
 }
@@ -27,7 +27,7 @@ export function shopCardLabel(plugin: ShopCardItem): string {
 export function shopTerms(plugin: ShopItem, connectorPlanRequired = false): string {
     if (plugin.kind === 'connector' && plugin.listed && connectorPlanRequired) return 'Cloud access required';
     if (plugin.kind !== 'plugin') return plugin.listed ? 'Free' : 'No longer in the Shop';
-    if (plugin.owned) return 'Yours to keep';
+    if (plugin.owned) return 'Owned';
     if (plugin.planEndsAt) return `Included in your plan until ${formatDate(plugin.planEndsAt)}`;
     if (plugin.terms?.kind === 'free') return 'Free';
     return plugin.terms ? 'Included in the paid plan' : 'No longer in the Shop';

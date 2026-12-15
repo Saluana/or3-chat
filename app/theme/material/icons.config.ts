@@ -349,6 +349,7 @@ export default {
     'glyph.cursor': 'm3-symbols:arrow-selector-tool-outline',
     'glyph.palette': 'm3-symbols:palette-outline',
     'glyph.pause': 'm3-symbols:pause',
+    'glyph.power': 'm3-symbols:power-settings-new',
     'glyph.pin-off': 'm3-symbols:keep-off-outline',
     'glyph.pipette': 'm3-symbols:colorize-outline',
     'glyph.puzzle': 'm3-symbols:extension-outline',

@@ -74,10 +74,10 @@ export default defineEventHandler(async (event) => {
               // the exact slot. The UI renders this DTO instead of guessing a
               // version field the pointer does not have.
               const routeCatalog = new PluginPackageRouteCatalog(packages, pointers);
-              const versionFor = async (pluginId: string, digest: Sha256 | null) => {
+              const manifestFor = async (pluginId: string, digest: Sha256 | null) => {
                   if (!digest) return null;
                   const read = await routeCatalog.readManifest(pluginId, digest).catch(() => null);
-                  return read?.status === 'ready' ? read.manifest.version : null;
+                  return read?.status === 'ready' ? read.manifest : null;
               };
               const pluginIds = await pointers.listPluginIds();
               return await Promise.all(pluginIds.map(async (pluginId) => {
@@ -87,9 +87,9 @@ export default defineEventHandler(async (event) => {
                   ]);
                   const selectedDigest = startup?.selected?.packageDigest ?? null;
                   const candidateDigest = pointer?.candidate?.packageDigest ?? null;
-                  const [version, candidateVersion, candidateAdmission, candidateUpload, selectedAdmission, sitePolicy] = await Promise.all([
-                      versionFor(pluginId, selectedDigest),
-                      versionFor(pluginId, candidateDigest),
+                  const [selected, candidate, candidateAdmission, candidateUpload, selectedAdmission, sitePolicy] = await Promise.all([
+                      manifestFor(pluginId, selectedDigest),
+                      manifestFor(pluginId, candidateDigest),
                       // Provenance follows the selected bytes: a promoted
                       // development candidate keeps its local identity.
                       (async () => {
@@ -152,11 +152,13 @@ export default defineEventHandler(async (event) => {
                           ],
                       },
                       display: {
-                          version,
+                          name: selected?.name,
+                          iconName: selected?.iconName,
+                          version: selected?.version ?? null,
                           selectedDigest,
-                          candidateVersion,
+                          candidateVersion: candidate?.version ?? null,
                           candidateDigest,
-                          canOpen: version !== null,
+                          canOpen: selected !== null,
                       },
                       localAdmission: candidateAdmission
                           ? {

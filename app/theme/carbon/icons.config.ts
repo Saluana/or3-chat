@@ -353,6 +353,7 @@ export default {
     'glyph.cursor': 'carbon:cursor-1',
     'glyph.palette': 'carbon:color-palette',
     'glyph.pause': 'carbon:pause',
+    'glyph.power': 'carbon:power',
     'glyph.pin-off': 'carbon:pin-filled',
     'glyph.pipette': 'carbon:eyedropper',
     'glyph.puzzle': 'carbon:app-connectivity',

@@ -206,10 +206,9 @@ async function openMarketplace(
         .locator('#dashboard-sidebar, #dashboard-plugin-grid').getByRole('button', { name: 'Marketplace', exact: true })
         .first()
         .click({ timeout: 30_000 });
-    await page
-        .locator('#dashboard-landing-grid')
-        .getByRole('button', { name: pageTitle })
-        .click({ timeout: 30_000 });
+    const sections = page.getByRole('navigation', { name: 'Marketplace', exact: true });
+    await expect(sections).toBeVisible({ timeout: 30_000 });
+    if (pageTitle !== 'Discover') await sections.getByRole('button', { name: pageTitle }).click();
 }
 
 test.describe('marketplace journeys', () => {
@@ -247,7 +246,7 @@ test.describe('marketplace journeys', () => {
         await expect(page.getByTestId('marketplace-configure')).toBeVisible({ timeout: 5_000 });
     });
 
-    test('Discover displays release runtime and only badges an explicit offline claim', async ({ page }) => {
+    test('Discover keeps runtime in technical details and badges only explicit offline support', async ({ page }) => {
         await stubMarketplace(page, { role: 'owner' });
         const [sample] = PUBLISHED.catalog.items;
         await page.route('**/api/plugins/marketplace/catalog*', (route) => route.fulfill({
@@ -262,14 +261,16 @@ test.describe('marketplace journeys', () => {
 
         const cards = page.getByTestId('marketplace-card');
         const card = cards.filter({ hasText: 'Sample Utility' });
-        await expect(card.getByText('Client only', { exact: true })).toBeVisible();
+        await expect(card.getByText('Client only', { exact: true })).toHaveCount(0);
         await expect(card.getByText('Works offline', { exact: true })).toBeVisible();
-        await expect(cards.filter({ hasText: 'Server Utility' }).getByText('Server only', { exact: true })).toBeVisible();
-        await expect(cards.filter({ hasText: 'Combined Utility' }).getByText('Client + server', { exact: true })).toBeVisible();
+        await expect(cards.filter({ hasText: 'Server Utility' }).getByText('Server only', { exact: true })).toHaveCount(0);
+        await expect(cards.filter({ hasText: 'Combined Utility' }).getByText('Client + server', { exact: true })).toHaveCount(0);
         await expect(cards.getByText('Works offline', { exact: true })).toHaveCount(1);
 
         await card.click();
         const detail = page.getByTestId('marketplace-detail');
+        await expect(detail.getByText('Client only', { exact: true })).not.toBeVisible();
+        await detail.getByText('Technical details', { exact: true }).click();
         await expect(detail.getByText('Client only', { exact: true })).toBeVisible();
         await expect(detail.getByText('Works offline', { exact: true })).toBeVisible();
     });
@@ -397,7 +398,7 @@ test.describe('marketplace journeys', () => {
 
     test('a blocked update keeps the current version separate from the candidate', async ({ page }) => {
         await stubMarketplace(page, { role: 'owner' });
-        await page.route('**/api/admin/plugins-page', (route) => route.fulfill({
+        await page.route('**/api/admin/plugins-page*', (route) => route.fulfill({
             status: 200, contentType: 'application/json', body: JSON.stringify({
                 workspaceId: 'ws_e2e', role: 'owner', canManageSitePlugins: true,
                 enabledPlugins: ['or3.sample-utility'], plugins: [], packagePlugins: [{
@@ -427,7 +428,7 @@ test.describe('marketplace journeys', () => {
 
     test('Installed Configure leaves an old acquisition and opens the current version', async ({ page }) => {
         await stubMarketplace(page, { role: 'owner' });
-        await page.route('**/api/admin/plugins-page', (route) => route.fulfill({
+        await page.route('**/api/admin/plugins-page*', (route) => route.fulfill({
             status: 200, contentType: 'application/json', body: JSON.stringify({
                 workspaceId: 'ws_e2e', role: 'owner', canManageSitePlugins: true,
                 enabledPlugins: ['or3.sample-utility'], plugins: [], packagePlugins: [{
@@ -445,7 +446,9 @@ test.describe('marketplace journeys', () => {
         });
         await page.goto('/chat?dashboard=marketplace&page=installed&plugin=or3.sample-utility&workspace=ws_e2e&acquisition=acq_old&installRequest=req_old&rollout=old');
         await expect(page.getByTestId('marketplace-installed')).toBeVisible({ timeout: 30_000 });
-        await page.getByTestId('marketplace-installed').getByRole('button', { name: 'Configure' }).click();
+        const row = page.getByTestId('marketplace-installed');
+        await row.locator('summary[aria-label="Manage Sample Utility"]').click();
+        await row.getByRole('button', { name: 'Configure' }).click();
         await expect(page).toHaveURL(/page=configure/);
         await expect.poll(() => setupRequests.length).toBeGreaterThan(0);
         const request = new URL(setupRequests.at(-1)!);
@@ -466,7 +469,7 @@ test.describe('marketplace journeys', () => {
             status: 200, contentType: 'application/json', body: JSON.stringify({ ...PREFLIGHT_INSTALLABLE,
                 requestedVersion: '2.0.0', release: { ...PREFLIGHT_INSTALLABLE.release, version: '2.0.0' } }),
         }));
-        await page.route('**/api/admin/plugins-page', (route) => route.fulfill({
+        await page.route('**/api/admin/plugins-page*', (route) => route.fulfill({
             status: 200, contentType: 'application/json', body: JSON.stringify({
                 workspaceId: 'ws_e2e', role: 'owner', canManageSitePlugins: true,
                 enabledPlugins: ['or3.sample-utility'], plugins: [], packagePlugins: [{
@@ -494,7 +497,7 @@ test.describe('marketplace journeys', () => {
         let promoted = false;
         const currentDigest = `sha256-${'a'.repeat(64)}`;
         const candidateDigest = `sha256-${'b'.repeat(64)}`;
-        await page.route('**/api/admin/plugins-page', (route) => route.fulfill({
+        await page.route('**/api/admin/plugins-page*', (route) => route.fulfill({
             status: 200, contentType: 'application/json', body: JSON.stringify({
                 workspaceId: 'ws_e2e', role: 'owner', canManageSitePlugins: true,
                 enabledPlugins: ['or3.sample-utility'], plugins: [], packagePlugins: [{
@@ -532,7 +535,7 @@ test.describe('marketplace journeys', () => {
         await stubMarketplace(page, { role: 'owner' });
         const currentDigest = `sha256-${'a'.repeat(64)}`;
         const candidateDigest = `sha256-${'b'.repeat(64)}`;
-        await page.route('**/api/admin/plugins-page', (route) => route.fulfill({
+        await page.route('**/api/admin/plugins-page*', (route) => route.fulfill({
             status: 200, contentType: 'application/json', body: JSON.stringify({
                 workspaceId: 'ws_e2e', role: 'owner', canManageSitePlugins: true,
                 enabledPlugins: ['or3.sample-utility'], plugins: [], packagePlugins: [{
@@ -569,7 +572,7 @@ test.describe('marketplace journeys', () => {
         await stubMarketplace(page, { role: 'owner' });
         const currentDigest = `sha256-${'a'.repeat(64)}`;
         const previousDigest = `sha256-${'b'.repeat(64)}`;
-        await page.route('**/api/admin/plugins-page', (route) => route.fulfill({
+        await page.route('**/api/admin/plugins-page*', (route) => route.fulfill({
             status: 200, contentType: 'application/json', body: JSON.stringify({
                 workspaceId: 'ws_e2e', role: 'owner', canManageSitePlugins: true,
                 enabledPlugins: ['or3.sample-utility'], plugins: [], packagePlugins: [{
@@ -590,7 +593,11 @@ test.describe('marketplace journeys', () => {
         await page.goto('/chat?dashboard=marketplace&page=installed');
         await expect(page.getByTestId('marketplace-installed')).toBeVisible();
         await expect(page.getByTestId('marketplace-installed').getByRole('button', { name: 'Restore previous version' })).toHaveCount(0);
-        await page.getByTestId('marketplace-installed').getByRole('link', { name: 'View details' }).click();
+        const installed = page.getByTestId('marketplace-installed');
+        await expect(installed.getByText('Uninstall', { exact: true })).not.toBeVisible();
+        await installed.locator('summary[aria-label="Manage Sample Utility"]').click();
+        await installed.getByRole('link', { name: 'View details' }).click();
+        await page.getByTestId('marketplace-more-actions').locator('summary').click();
         await page.getByTestId('marketplace-installed-rollback').click();
         await expect(page.getByRole('paragraph').filter({ hasText: '2.0.0 → 1.0.0' })).toBeVisible();
         await page.getByText('Workspaces affected (2)').click();
@@ -608,7 +615,7 @@ test.describe('marketplace journeys', () => {
             authority: { trust: 'isolated-client', grants: ['settings.read'], features: [], engines: [],
                 destinations: [], connectionScopes: [], dataScopes: [], writes: [], setupHooks: [], dependencies: [] },
         };
-        await page.route('**/api/admin/plugins-page', (route) => route.fulfill({
+        await page.route('**/api/admin/plugins-page*', (route) => route.fulfill({
             status: 200, contentType: 'application/json', body: JSON.stringify({
                 workspaceId: 'ws_e2e', role: 'owner', canManageSitePlugins: true,
                 enabledPlugins: ['or3.sample-utility'], plugins: [], packagePlugins: [{
@@ -722,7 +729,7 @@ test.describe('marketplace journeys', () => {
         };
         const installRoutes = async (target: Page) => {
             await stubMarketplace(target, { role: 'owner' });
-            await target.route('**/api/admin/plugins-page', (route) => route.fulfill({
+            await target.route('**/api/admin/plugins-page*', (route) => route.fulfill({
                 status: 200, contentType: 'application/json', body: JSON.stringify({
                     workspaceId: 'ws_e2e', role: 'owner', canManageSitePlugins: true,
                     enabledPlugins: ['or3.sample-utility'], plugins: [], packagePlugins: [{
@@ -778,6 +785,14 @@ test.describe('marketplace journeys', () => {
         await expect(page.getByTestId('marketplace-unconfigured')).toBeVisible({
             timeout: 30_000,
         });
+        await expect(page.getByTestId('marketplace-search')).toHaveCount(0);
+        await expect(page.getByTestId('marketplace-installed-error')).toHaveCount(0);
+        await expect(page.locator('#dashboard-sidebar').getByText('Marketplace library')).toHaveCount(0);
+        const nav = page.getByRole('navigation', { name: 'Marketplace', exact: true });
+        for (const section of ['Installed', 'Updates', 'Library', 'Discover']) {
+            await nav.getByRole('button', { name: section }).click();
+            await expect(nav.getByRole('button', { name: section })).toHaveAttribute('aria-current', 'page');
+        }
     });
 
     test('mobile layout keeps one primary action and no nested dialogs', async ({ page }) => {
