@@ -110,6 +110,21 @@ test('trial, editable admin allowances, and expiry preserve billing and data acc
         visualViewport!.dispatchEvent(new Event('resize'));
     }, { height, offsetTop });
     const fullHeight = await page.evaluate(() => innerHeight);
+    const chrome = page.locator('.workspace-chrome--mobile').first();
+    const toolbarTop = async () => (await chrome.locator('.workspace-chrome-mobile-row').boundingBox())?.y;
+    // Simulate an installed iPhone app, including a change in status-bar height.
+    for (const inset of [47, 59]) {
+        await page.evaluate(px => document.documentElement.style.setProperty('--or3-device-safe-top', px + 'px'), inset);
+        await expect.poll(async () => Math.round((await notice.locator('.billing-notice__row').boundingBox())!.y)).toBe(inset);
+        await expect.poll(async () => {
+            const rect = (await notice.boundingBox())!;
+            return Math.abs((await toolbarTop())! - rect.y - rect.height);
+        }).toBeLessThan(2);
+        await expect.poll(() => alignedWithViewport(true)).toBe(true);
+        const close = await notice.getByRole('button', { name: 'Dismiss plan notice' }).boundingBox();
+        expect(close!.y).toBeGreaterThanOrEqual(inset - 1);
+        expect(close!.height).toBeGreaterThanOrEqual(43);
+    }
     await expect.poll(() => alignedWithViewport(true)).toBe(true);
     await moveViewport(320, 120);
     await expect.poll(() => alignedWithViewport(true)).toBe(true);
@@ -122,6 +137,7 @@ test('trial, editable admin allowances, and expiry preserve billing and data acc
     await page.getByRole('button', { name: 'Dismiss plan notice' }).click();
     await expect(notice).toBeHidden();
     await expect.poll(() => alignedWithViewport(false)).toBe(true);
+    await expect.poll(async () => Math.round((await toolbarTop())!)).toBe(59);
     await page.setViewportSize({ width: 1280, height: 720 });
     await page.reload();
     await expect(page.getByRole('button', { name: 'Dashboard', exact: true })).toBeVisible();

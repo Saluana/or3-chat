@@ -52,7 +52,7 @@
         >
             <div
                 id="sidebar-container-outer"
-                class="resizable-sidebar-container h-full flex flex-col max-md:pt-[env(safe-area-inset-top)]"
+                class="resizable-sidebar-container h-full flex flex-col max-md:pt-[var(--or3-shell-safe-top)]"
                 :class="{ 'sidebar-pending-preferences': !hydrated && storageKey === 'sidebar:width' }"
             >
                 <SidebarHeader

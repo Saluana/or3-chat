@@ -3153,7 +3153,7 @@ const paneChromeClearanceStyle = computed(() => {
     return {
         '--or3-workspace-chrome-height': workspaceTabsLayoutReserved.value
             ? isMobile.value
-                ? 'calc(var(--or3-workspace-chrome-mobile-size, 52px) + env(safe-area-inset-top))'
+                ? 'calc(var(--or3-workspace-chrome-mobile-size, 52px) + var(--or3-shell-safe-top, env(safe-area-inset-top, 0px)))'
                 : 'var(--or3-workspace-chrome-size, 48px)'
             : '46px',
         '--or3-pane-chrome-top-clearance': hasOverlayChrome ? '46px' : '0px',
