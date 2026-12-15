@@ -232,7 +232,13 @@ describe('continue/retry regressions', () => {
         parseFileHashesSpy.mockReset();
         dbState.messagesGet.mockReset();
         dbState.messagesDelete.mockReset();
-        dbState.where.mockReset();
+        dbState.where.mockReset().mockReturnValue({
+            between: vi.fn().mockReturnThis(),
+            reverse: vi.fn().mockReturnThis(),
+            limit: (n: number) => ({
+                toArray: async () => (await messagesByThreadSpy()).slice(-n).reverse(),
+            }),
+        });
         dbState.transaction.mockReset();
         dbState.transaction.mockImplementation(
             async (_mode, _tables, run) => await run()
@@ -806,12 +812,6 @@ describe('continue/retry regressions', () => {
         };
 
         dbState.messagesGet.mockResolvedValue(userMsg);
-        const assistantChain = {
-            between: vi.fn().mockReturnThis(),
-            filter: vi.fn().mockReturnThis(),
-            first: vi.fn().mockResolvedValue(assistantMsg),
-        };
-        dbState.where.mockReturnValue(assistantChain);
         dbState.transaction.mockImplementation(
             async (_mode: string, _tables: string[], cb: () => Promise<void>) => {
                 return await cb();
@@ -868,12 +868,6 @@ describe('continue/retry regressions', () => {
         };
 
         dbState.messagesGet.mockResolvedValue(userMsg);
-        const assistantChain = {
-            between: vi.fn().mockReturnThis(),
-            filter: vi.fn().mockReturnThis(),
-            first: vi.fn().mockResolvedValue(undefined),
-        };
-        dbState.where.mockReturnValue(assistantChain);
         dbState.transaction.mockImplementation(
             async (_mode: string, _tables: string[], cb: () => Promise<void>) => {
                 return await cb();
@@ -919,12 +913,6 @@ describe('continue/retry regressions', () => {
         };
 
         dbState.messagesGet.mockResolvedValue(userMsg);
-        const assistantChain = {
-            between: vi.fn().mockReturnThis(),
-            filter: vi.fn().mockReturnThis(),
-            first: vi.fn().mockResolvedValue(undefined),
-        };
-        dbState.where.mockReturnValue(assistantChain);
         dbState.transaction.mockImplementation(
             async (_mode: string, _tables: string[], cb: () => Promise<void>) => {
                 return await cb();

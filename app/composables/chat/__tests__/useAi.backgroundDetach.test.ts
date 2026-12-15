@@ -154,8 +154,14 @@ const dbMock = {
         }),
     },
     messages: {
-        where: () => ({ equals: (threadId: string) => ({ toArray: async () =>
-            [...messageStore.values()].filter((row) => row.thread_id === threadId) }) }),
+        where: () => ({
+            equals: (threadId: string) => ({ toArray: async () =>
+                [...messageStore.values()].filter((row) => row.thread_id === threadId) }),
+            between: ([threadId]: [string]) => ({ reverse: () => ({ limit: (n: number) => ({
+                toArray: async () => [...messageStore.values()].filter(row => row.thread_id === threadId)
+                    .sort((a, b) => b.index - a.index).slice(0, n),
+            }) }) }),
+        }),
         get: async (id: string) => messageStore.get(id),
         delete: vi.fn(async (id: string) => {
             messageStore.delete(id);
@@ -2268,6 +2274,30 @@ describe('useChat background detach race', () => {
             pending: false,
             error: 'stream_interrupted',
         });
+    });
+
+    it('reconciles a long seeded history without searching the view for every saved reply', async () => {
+        vi.resetModules();
+        const { useChat } = await import('~/composables/chat/useAi');
+        const rows = Array.from({ length: 500 }, (_, index) => ({
+            id: 'm-' + index, thread_id: 'thread-1', index,
+            role: index % 2 ? 'assistant' as const : 'user' as const,
+            data: { content: 'saved-' + index }, pending: false,
+        }));
+        messagesByThreadMock.mockResolvedValue(rows);
+        const chat = useChat(rows.map(row => ({ ...row, content: 'seed', pending: row.index === 499 })),
+            'thread-1', undefined, { historyAlreadyLoaded: true });
+        try {
+            let reads = 0;
+            const first = chat.messages.value[0]!;
+            const id = first.id;
+            Object.defineProperty(first, 'id', { configurable: true, get() { reads++; return id; } });
+            await chat.ensureHistorySynced();
+            expect(chat.messages.value.at(-1)).toMatchObject({ text: 'saved-499', pending: false });
+            expect(chat.rawMessages.value.at(-1)).toMatchObject({ content: 'saved-499', pending: false });
+            expect(chat.messages.value[1]?.text).toBe('seed');
+            expect(reads).toBeLessThan(10);
+        } finally { chat.dispose(); }
     });
 
     it('reconciles a stale foreground row even when history was already loaded', async () => {

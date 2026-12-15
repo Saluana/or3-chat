@@ -26,7 +26,7 @@ import {
 import { deriveMessageContent } from '~/utils/chat/messages';
 import { projectAnswerVersionRows } from '~/utils/chat/answer-revisions';
 import {
-    projectTranscriptForOpenRouter,
+    projectToolCall,
     storedMessagesToCanonicalTranscript,
 } from '~/utils/chat/transcript';
 import { usePaneApps } from './usePaneApps';
@@ -194,16 +194,14 @@ async function loadMessagesInDb(id: string, db: Or3DB): Promise<MultiPaneMessage
     // Pane seeds skip the controller's history reload. Reconcile their
     // separate tool rows through the same canonical projection first.
     const hasToolCalls = visibleRows.some(row => Array.isArray(row.data?.tool_calls) && row.data.tool_calls.length > 0);
-    const canonicalById = hasToolCalls ? new Map(
-        projectTranscriptForOpenRouter(
-            storedMessagesToCanonicalTranscript(visibleRows)
-        ).map((message) => [message.id, message])
-    ) : undefined;
+    // Canonical reconciliation preserves row positions. A pane needs only
+    // the call state, not provider messages or synthetic tool-result rows.
+    const canonical = hasToolCalls ? storedMessagesToCanonicalTranscript(visibleRows) : undefined;
     const result: MultiPaneMessage[] = [];
-    for (const row of visibleRows) {
-        const canonicalCalls = canonicalById?.get(row.id)?.data?.tool_calls;
+    for (const [index, row] of visibleRows.entries()) {
+        const canonicalCalls = canonical?.[index]?.toolCalls;
         let data = row.data;
-        if (Array.isArray(canonicalCalls) && canonicalCalls.length) {
+        if (canonicalCalls?.length) {
             const storedCalls = new Map<string, Record<string, unknown>>();
             const rawCalls: unknown = data?.tool_calls;
             if (Array.isArray(rawCalls)) {
@@ -216,8 +214,8 @@ async function loadMessagesInDb(id: string, db: Or3DB): Promise<MultiPaneMessage
             // Keep presentation/plugin metadata by stable ID. Canonical result,
             // error and status must override stale embedded execution fields.
             data = { ...data, tool_calls: canonicalCalls.map((call) => ({
-                ...(call.id ? storedCalls.get(call.id) : undefined),
-                ...call,
+                ...(call.callId ? storedCalls.get(call.callId) : undefined),
+                ...projectToolCall(call),
             })) };
         }
         const content = deriveMessageContent({

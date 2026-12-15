@@ -232,7 +232,9 @@ function splitReplayedToolTurns(source: readonly ChatMessage[], messages: ModelI
             const byOffset = new Map<number, ToolCall[]>();
             for (const call of calls) {
                 const offset = order.get(call.id)?.offset ?? text.length;
-                byOffset.set(offset, [...byOffset.get(offset) ?? [], call]);
+                const group = byOffset.get(offset);
+                if (group) group.push(call);
+                else byOffset.set(offset, [call]);
             }
             groups = [...byOffset].sort(([a], [b]) => a - b).map(([offset, calls]) => ({ offset, calls }));
         }
@@ -253,7 +255,9 @@ function splitReplayedToolTurns(source: readonly ChatMessage[], messages: ModelI
         const later = text.slice(start);
         if (later.trim()) out.push({ ...message, content: later, tool_calls: undefined });
         else {
-            const last = [...out].reverse().find((row) => row.role === 'assistant' && row.id === message.id);
+            // The current assistant precedes its results. Never copy and
+            // reverse the entire conversation for each replayed tool turn.
+            const last = out.findLast((row) => row.role === 'assistant' && row.id === message.id);
             if (last) last.file_hashes = message.file_hashes;
         }
         i = end - 1;
@@ -278,7 +282,7 @@ export async function buildOpenRouterMessagesForSend(
     // User rows already send their own images; a carried copy would send the
     // same image twice per turn. Assistant-row images still need carrying.
     const historyHashes = new Set(params.effectiveMessages.flatMap((m) => m.role === 'user' ? parseHashes(m.file_hashes) : []));
-    const modelInputMessages: (ModelInputMessage & { toolRoutingHint?: string })[] = params.effectiveMessages.map(
+    const captured: (ModelInputMessage & { toolRoutingHint?: string })[] = params.effectiveMessages.map(
         (m) => {
             const calls = m.tool_calls ??
                 (Array.isArray(m.data?.tool_calls)
@@ -322,8 +326,7 @@ export async function buildOpenRouterMessagesForSend(
         }
     );
 
-    const replayed = splitReplayedToolTurns(params.effectiveMessages, modelInputMessages);
-    modelInputMessages.splice(0, modelInputMessages.length, ...replayed);
+    const modelInputMessages = splitReplayedToolTurns(params.effectiveMessages, captured);
 
     let lastUserIdx = -1;
     for (let i = modelInputMessages.length - 1; i >= 0; i -= 1) {

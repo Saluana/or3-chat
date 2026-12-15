@@ -327,6 +327,24 @@ export function reconcileTranscriptToolState(
     });
 }
 
+/** Shared by the pane seed and the provider transcript. */
+export function projectToolCall(call: CanonicalToolCall) {
+    return {
+        id: call.callId,
+        name: call.name,
+        outcome: call.outcome,
+        executionReceipt: call.executionReceipt,
+        args: call.arguments,
+        status: call.status,
+        result: call.result,
+        error: call.error,
+        fingerprint: call.fingerprint,
+        ...(call.textOffset === undefined ? {} : { text_offset: call.textOffset }),
+        ...(call.toolRound === undefined ? {} : { tool_round: call.toolRound }),
+        ...(call.toolRoundPosition === undefined ? {} : { tool_round_position: call.toolRoundPosition }),
+    };
+}
+
 export function projectTranscriptForOpenRouter(
     input: CanonicalTranscriptRecord[]
 ): ChatMessage[] {
@@ -382,20 +400,7 @@ export function projectTranscriptForOpenRouter(
                 turn_id: record.turnId,
                 parent_turn_id: record.parentTurnId,
                 parent_assistant_id: record.parentAssistantId,
-                tool_calls: record.toolCalls.map((call) => ({
-                    id: call.callId,
-                    name: call.name,
-                    outcome: call.outcome,
-                    executionReceipt: call.executionReceipt,
-                    args: call.arguments,
-                    status: call.status,
-                    result: call.result,
-                    error: call.error,
-                    fingerprint: call.fingerprint,
-                    ...(call.textOffset === undefined ? {} : { text_offset: call.textOffset }),
-                    ...(call.toolRound === undefined ? {} : { tool_round: call.toolRound }),
-                    ...(call.toolRoundPosition === undefined ? {} : { tool_round_position: call.toolRoundPosition }),
-                })),
+                tool_calls: record.toolCalls.map(projectToolCall),
             },
         };
         // Older/background projections keep completed results on the assistant
