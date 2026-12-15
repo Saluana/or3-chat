@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useRoute } from '#imports';
 import { inject, onBeforeUnmount, onMounted, ref } from 'vue';
 import { findOpenShopTab, openShopPane, MY_PLUGINS_PANE_ID, SHOP_PANE_ID, useShopListingIntent, useShopSessionVersion } from '~/composables/shop/useShopNavigation';
 
