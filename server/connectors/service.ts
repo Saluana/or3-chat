@@ -1,3 +1,4 @@
+import { connectorValues, widgetReadAllowed, type WidgetConnector } from '~~/shared/workspace-chat-home/connector';
 import { policyNumber } from '../../shared/config/operator-policy';
 import { createHash, randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -541,7 +542,7 @@ export async function useService(event: H3Event, access: ConnectorAccess, id: st
         approval?: CalendarApproval; resumeRead?: CloudReadBinding; prepare?: ConnectorRequestCard;
         review?: ActionReview & { decision: 'once' | 'always' };
         /** A chat file's bytes for the upload action, or its SHA-256 when only preparing approval. */
-        upload?: Uint8Array<ArrayBuffer>; fileHash?: string }) {
+        upload?: Uint8Array<ArrayBuffer>; fileHash?: string }, widget?: WidgetConnector) {
     const approval = invocation?.approval;
     const checkingInvitation = approval?.operation === 'find';
     const review = invocation?.review;
@@ -566,6 +567,13 @@ export async function useService(event: H3Event, access: ConnectorAccess, id: st
         const uploadHost = action?.upload ? connectorUploadHost(review?.args ?? invocation?.args) : undefined;
         const mode = action && connectorPermission({ ...service, personalAutoActions: personalAutoActions(service, current.value),
             personalUploadHosts: current.value.autoUploadHosts }, action, uploadHost);
+        // Only the Home endpoint supplies this separate argument. A chat
+        // invocation cannot select widget authority through its request body.
+        if (widget && (!invocation || !action || widget.id !== service.id || widget.tool !== action.name ||
+            widget.args !== invocation.args || !grant || current.value.status !== 'connected' ||
+            !widgetReadAllowed({ ...service, personalAutoActions: personalAutoActions(service, current.value) }, action) ||
+            mode !== 'auto' || approval || review || invocation.prepare))
+            throw denied();
         const genericAsk = mode === 'ask' && action?.calendar !== 'calendar-invitation';
         if (invocation && ((!review && genericAsk !== Boolean(invocation.prepare)) ||
             (review && action?.calendar === 'calendar-invitation'))) throw denied();
@@ -586,7 +594,7 @@ export async function useService(event: H3Event, access: ConnectorAccess, id: st
         const resume = invocation?.resumeRead;
         if (resume && (service.anonymous || (!service.clientId && !service.autoRegister) || resume.grant !== grant || resume.revision !== service.revision ||
             resume.accountId !== current.value.accountId || !action || !isConnectorRead(action) || mode !== 'auto')) throw denied();
-        const authorizeOrigin = () => invocation
+        const authorizeOrigin = () => invocation && !widget
             ? requireConnectorThread(access, invocation.threadId, signal) : access.authorize();
         const authorize = async () => {
             signal.throwIfAborted();
@@ -594,7 +602,7 @@ export async function useService(event: H3Event, access: ConnectorAccess, id: st
             if ((await member()).raw !== current.raw) throw denied();
             if ((await openCatalog(settings)).value.find(item => item.id === id)?.revision !== service.revision)
                 throw invocation ? staleInvocation() : changed();
-            if (invocation) {
+            if (invocation && !widget) {
                 const { value: grants } = await settings.read<Record<string, string>>(grantsKey(invocation.threadId, access.userId), {});
                 if (!action || !grant || grants[id] !== grant) throw denied();
             }
@@ -740,6 +748,11 @@ export async function useService(event: H3Event, access: ConnectorAccess, id: st
             }
             const reply = await call(action.name, args, beforeAction);
             if (secrets.some(secret => containsConnectorKey(reply, secret))) throw denied();
+            if (widget) {
+                if (reply.isError) throw connectorFailure('temporary-failure');
+                successfulAction = true;
+                return { result: JSON.stringify(connectorValues(widget, reply)) };
+            }
             const images = await connectorImages({ content: [...Array.isArray(reply.content) ? reply.content as unknown[] : [],
                 ...await linkedPreviewImages(reply, signal)] });
             const result = serializeConnectorResult(reply, secrets, false, images);

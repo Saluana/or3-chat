@@ -6,15 +6,20 @@ import { widgetDesign, widgetKey } from '~~/shared/workspace-chat-home/generated
 import { validTimerMinutes } from './widget-duration';
 import guide from './widget-guide.md?raw';
 
+export const imageHint = 'Images ARE supported. Use <img data-src="photo" alt="Photo"> where photo is a JSON path. Set source.imageHost to the image hostname, which can differ from the API host. OR3 fetches the image for the sandbox. See get_widget_guide topic images.';
+
 export const guideQuery = z.strictObject({
-    topic: z.enum(['design', 'layout', 'theming', 'data', 'memory', 'animation', 'examples', 'editing']).optional(),
+    topic: z.enum(['design', 'layout', 'images', 'theming', 'data', 'memory', 'animation', 'examples', 'editing']).optional(),
 });
 export function widgetGuide(args: unknown) {
     const { topic } = guideQuery.parse(args);
-    if (!topic) return guide.trim();
+    // Topic-specific reads must still explain brokered images, even when
+    // a previous turn described the older, text-only renderer.
+    const withCapabilities = (text: string) => text.replace(/^[^\n]+/, heading => heading + '\n' + imageHint);
+    if (!topic) return withCapabilities(guide.trim());
     const section = guide.split(/^## /m).find(part => part.split(/\r?\n/, 1)[0] === topic);
     if (!section) throw new Error('Unknown guide topic.');
-    return '## ' + section.trim();
+    return withCapabilities('## ' + section.trim());
 }
 
 const tags = new Set(widgetTags.split(' '));
@@ -44,11 +49,15 @@ export function widgetIssues(design: z.infer<typeof widgetDesign>) {
             return;
         }
         for (const attr of node.attributes) {
-            if (!attributes.has(attr.name)) issues.add('Unsupported attribute ' + attr.name + ' on ' + tag + '.');
+            if (tag === 'img' && attr.name === 'src') issues.add(imageHint);
+            else if (!attributes.has(attr.name)) issues.add('Unsupported attribute ' + attr.name + ' on ' + tag + '.');
         }
         const css = tag === 'style' ? node.textContent : node.getAttribute('style');
         if (css && /@import|url\s*\(/i.test(css)) issues.add('External CSS resources are unavailable.');
         if (tag === 'style') return;
+        if (tag === 'img' && (!node.hasAttribute('data-src') || !node.hasAttribute('alt')))
+            issues.add('Images require data-src and alt.');
+        if (tag === 'a' && !node.hasAttribute('data-href')) issues.add('Links require data-href.');
         fragment.hasContent = true;
         const data = (node as HTMLElement).dataset;
         for (const key of ['field', 'countdown', 'minutes'] as const) {
@@ -74,7 +83,12 @@ export function widgetIssues(design: z.infer<typeof widgetDesign>) {
         for (const child of node.childNodes) visit(child, depth + 1);
     }
     for (const node of template.content.childNodes) visit(node, 0);
-    const plan = bindingPlan(template.content, design.source);
+    const plan = bindingPlan(template.content, design.source ?? design.connector);
+    if (design.connector) {
+        if (design.source || design.action || template.content.querySelector('[data-weather],[data-href],[data-src]'))
+            issues.add('Use a connector by itself without external requests, links or chat actions.');
+        if (!plan.bindings) issues.add('Use data-bind or data-repeat to display connector fields.');
+    }
     for (const issue of plan.issues) issues.add(issue);
     if (count + plan.extra > 1000) issues.add('Keep the expanded widget within 1000 nodes.');
     if (controls.size > 50) issues.add('Use at most 50 distinct check and timer keys combined.');
@@ -91,4 +105,12 @@ export function projectedSource({ source, html }: z.infer<typeof widgetDesign>):
     template.innerHTML = html;
     const { bindings } = bindingPlan(template.content, source);
     return bindings ? { ...source, bindings } : source;
+}
+
+export function projectedConnector({ connector, html }: z.infer<typeof widgetDesign>) {
+    if (!connector) return;
+    const template = document.createElement('template');
+    template.innerHTML = html;
+    const { bindings } = bindingPlan(template.content, connector);
+    return bindings && { ...connector, bindings };
 }

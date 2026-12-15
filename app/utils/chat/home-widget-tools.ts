@@ -8,10 +8,10 @@ import type { JsonSchemaObject } from '~~/shared/chat/tool-schema';
 import { registerToolCardBinding } from '~/composables/chat/tool-cards';
 import { defineTool, useToolRegistry, type ToolExecutionContext } from './tools-public';
 import { captureWorkspaceOperation, workspaceToolsAvailable } from './workspace-access';
-import { guideQuery, widgetGuide, widgetIssues, projectedSource } from './widget-authoring';
+import { guideQuery, imageHint, widgetGuide, widgetIssues, projectedSource, projectedConnector } from './widget-authoring';
 
 const weatherHint = 'For animated live conditions use <div data-weather="animated"></div>. For static weather use <div data-weather></div>. OR3 renders weather outside the HTML, so CSS cannot style it.';
-const brief = `Read get_widget_guide for authoring rules and examples. For live news, RSS, Atom and public JSON APIs use source. Place live data anywhere with data-bind, data-repeat, data-format, data-if, data-class-if and data-progress. Read get_widget_guide topic data. Ask for the city or region if unknown. No connector needed. Never simulate live sources or invent placeholders. Use validate_widget to check a draft. Preview only what was requested on one responsive surface. No scripts, direct requests, HTML links, inputs or extra actions. Use fields [] if none. Never delegate for missing data. ${weatherHint} Only the owner can publish with the pin. Keep the reply brief.`;
+const brief = `${imageHint} Read get_widget_guide for authoring rules. For connected services use list_widget_connectors and connector {id,tool,args} with data-bind. For Markdown text use data-format="markdown". No login or API keys in chat. For live news, RSS, Atom and public JSON APIs use source. Place live data anywhere with data-bind, data-repeat, data-format, data-if, data-class-if, data-classes and data-progress. Use a data-href for links. Supports source.parameter, refreshMinutes and alert. Read get_widget_guide topic data. Ask for the city or region if unknown. No connector needed. Never simulate live sources or invent placeholders. Use validate_widget to check a draft. Preview only what was requested on one responsive surface. No scripts, direct requests, raw href or src, inputs or extra actions. Use fields [] if none. Never delegate for missing data. ${weatherHint} Only the owner can publish with the pin. Keep the reply brief.`;
 const updateDesign = widgetDesign.extend({ id: z.uuid(), revision: widgetPreview.shape.revision });
 const validationDesign = updateDesign.partial({ id: true, revision: true });
 const inspect = z.strictObject({ id: z.uuid().optional() });
@@ -46,7 +46,17 @@ async function checkDesign(design: z.infer<typeof validationDesign>, { widgets, 
     if (design.id && design.revision !== home.revision)
         return ['Read get_chat_home again and use the inspected revision and design for this edit.'];
     const issues = widgetIssues(design);
-    if (issues.length || !design.id) return issues;
+    if (issues.length) return issues;
+    if (design.connector) {
+        const { widgetReads } = await import('~/composables/connectors/useConnectors');
+        const { validateToolArguments } = await import('~~/shared/chat/tool-schema');
+        const spec = design.connector;
+        const found = widgetReads().find(row => row.id === spec.id && row.action.name === spec.tool);
+        if (!found) return ['Choose an available read from list_widget_connectors. Manage connections in Dashboard → Connectors.'];
+        if (!validateToolArguments(JSON.stringify(spec.args), found.action.parameters).valid)
+            return ['Check args against the selected connector action schema.'];
+    }
+    if (!design.id) return issues;
     const current = widgets.find(item => item.id === design.id);
     if (!current) return ['Read get_chat_home for the current widget id.'];
     const source = await $fetch<string, string>(workspaceHomeAssetPath(current.assetId), {
@@ -54,6 +64,7 @@ async function checkDesign(design: z.infer<typeof validationDesign>, { widgets, 
     });
     scope.assertCurrent();
     if (source.trim() === design.html && current.title === design.title &&
+        JSON.stringify(current.connector) === JSON.stringify(projectedConnector(design)) &&
         JSON.stringify(current.source) === JSON.stringify(projectedSource(design)) &&
         JSON.stringify(current.fields) === JSON.stringify(design.fields) &&
         JSON.stringify(current.action) === JSON.stringify(design.action)) {
@@ -72,13 +83,25 @@ export function registerHomeWidgetTools() {
         delete parameters.$schema;
         const tool = defineTool<Record<string, unknown>>({
             type: 'function', function: { name, description, parameters },
-            ui: { label, category: 'Appearance', descriptionHint: 'Design widgets for the workspace start screen.' },
+            ui: { label, category: 'Appearance', descriptionHint: 'Design Home widgets with live data and images using img data-src and source.imageHost.' },
         });
         handles.push(registry.registerTool(tool, run, { runtime: 'client', available }));
     }
     try {
+        register('list_widget_connectors', 'List widget connector reads',
+            'Find Dashboard MCP actions available for automatic read-only Home widgets. Pass id and tool to inspect the input schema. No execution.',
+            z.strictObject({ id: z.uuid().optional(), tool: z.string().max(128).optional() }), async (args, context) => {
+                const scope = await authorize(context);
+                const { widgetReads } = await import('~/composables/connectors/useConnectors');
+                scope.assertCurrent();
+                return JSON.stringify(widgetReads().filter(row => (!args.id || args.id === row.id) &&
+                    (!args.tool || args.tool === row.action.name)).map(({ id, name, action }) => ({
+                    id, name, tool: action.name, label: action.label,
+                    ...(!!args.tool && { parameters: action.parameters }),
+                })));
+            });
         register('get_widget_guide', 'Widget authoring guide',
-            'Read home widget best practices. Omit topic for all sections or choose design, layout, theming, data, memory, animation, examples or editing.',
+            imageHint + ' Read widget best practices. Omit topic for all sections.',
             guideQuery, async (args, context) => {
                 await authorize(context);
                 return widgetGuide(args);
@@ -100,7 +123,7 @@ export function registerHomeWidgetTools() {
             if (!widget) throw new Error('Widget no longer exists.');
             const html = await $fetch<string, string>(workspaceHomeAssetPath(widget.assetId), { responseType: 'text', signal: context.abortSignal });
             scope.assertCurrent();
-            return JSON.stringify({ ...widget, source: widget.source && { ...widget.source, bindings: undefined }, revision: home.revision, html, ...(html.includes('data-weather') && { weatherHint }) });
+            return JSON.stringify({ ...widget, connector: widget.connector && { ...widget.connector, bindings: undefined }, source: widget.source && { ...widget.source, bindings: undefined }, revision: home.revision, html, ...(html.includes('data-weather') && { weatherHint }) });
         });
         for (const replace of [false, true]) {
             const name = replace ? 'update_home_widget' : 'create_home_widget';
@@ -116,7 +139,7 @@ export function registerHomeWidgetTools() {
                         workspaceId: loaded.scope.workspaceId, revision: revision ?? loaded.home.revision, replace,
                         status: replace ? 'Draft only. Tell the user briefly to use the pin and select Update home to publish.'
                             : 'Draft only. Tell the user briefly to use the pin and select Add to home to publish.',
-                        block: { kind: 'generated', id: crypto.randomUUID(), ...settings, source: projectedSource(design), assetId: crypto.randomUUID() },
+                        block: { kind: 'generated', id: crypto.randomUUID(), ...settings, connector: projectedConnector(design), source: projectedSource(design), assetId: crypto.randomUUID() },
                     }));
                 });
             handles.push(registerToolCardBinding({

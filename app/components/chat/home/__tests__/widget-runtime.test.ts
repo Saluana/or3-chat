@@ -153,6 +153,23 @@ async function sandbox() {
     return { port, root };
 }
 
+it('does not replace a measured height with zero while the pane is hidden', async () => {
+    const { port, root } = await sandbox();
+    const bounds = vi.spyOn(root, 'getBoundingClientRect');
+    const send = (data: unknown) => port.onmessage!({ data });
+    send({ html: '<span data-bind="title"></span>', fields: [], state: {} });
+    bounds.mockReturnValue({ width: 400, height: 174 } as DOMRect);
+    send({ state: {}, values: { ':title': ['Headline'] } });
+    expect(root.textContent).toBe('Headline');
+    expect(port.postMessage).toHaveBeenLastCalledWith({ height: 174, weather: false });
+    bounds.mockReturnValue({ width: 0, height: 0 } as DOMRect);
+    send({ state: {} });
+    expect(port.postMessage).toHaveBeenCalledTimes(2);
+    bounds.mockReturnValue({ width: 280, height: 214 } as DOMRect);
+    send({ state: {} });
+    expect(port.postMessage).toHaveBeenLastCalledWith({ height: 214, weather: false });
+});
+
 it('updates frame colors and width without rebuilding controls or losing progress', async () => {
     const { port, root } = await sandbox();
     port.onmessage!({ data: {
@@ -205,4 +222,69 @@ it('binds live card data as inert text and replaces repeats, conditions and gaug
     expect(root.querySelector('strong')?.textContent).toBe('—');
     expect(root.querySelector('button')).toBe(button);
     expect(button?.getAttribute('aria-pressed')).toBe('true');
+});
+
+it('renders brokered images, destination controls and changing classes without external DOM URLs', async () => {
+    const { port, root } = await sandbox();
+    const send = (data: unknown) => port.onmessage!({ data });
+    send({ html: '<img alt="Photo" data-src="photo" src="https://example.org/raw"><a data-href="url" data-classes="price gt 0 up;price lt 0 down">Visit</a>',
+        fields: [], state: {} });
+    const image = root.querySelector('img')!;
+    const link = root.querySelector('a')!;
+    send({ state: {}, values: { '@image:photo': ['data:image/png;base64,AAAA'], ':url': ['https://example.org/'], ':price': [2] } });
+    expect(image.getAttribute('src')).toBe('data:image/png;base64,AAAA');
+    expect(link.className).toBe('up');
+    expect(link.getAttribute('role')).toBe('link');
+    expect(link.getAttribute('href')).toBeNull();
+    send({ values: { '@image:photo': ['https://example.org/raw'], ':price': [-3] } });
+    expect(image.hasAttribute('src')).toBe(false);
+    expect(link.className).toBe('down');
+    expect(link.hasAttribute('role')).toBe(false);
+});
+
+it('honors an explicit one-minute refresh interval and pauses when hidden', async () => {
+    vi.useFakeTimers();
+    const read = vi.fn(async () => ({ rows: [{ title: 'Headline' }] }));
+    const sub = subscribeSource('fast', read, undefined, 1);
+    sub.visible(true);
+    await vi.advanceTimersByTimeAsync(59999);
+    expect(read).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(read).toHaveBeenCalledTimes(2);
+    sub.dispose();
+    await vi.advanceTimersByTimeAsync(60000);
+    expect(read).toHaveBeenCalledTimes(2);
+});
+
+it('formats opt-in Markdown with inert nodes and clears them on refresh', async () => {
+    const { port, root } = await sandbox();
+    const send = (data: unknown) => port.onmessage!({ data });
+    send({ html: '<div data-bind="text" data-format="markdown"></div><div data-bind="text"></div>', fields: [], state: {} });
+    const text = ['## Overview', '- **Author:** _OR3_', '- *Items* `count`', '1. First',
+        '| Name | Count |', '| --- | --- |', '| Stars | 4 |', '```html', '<img src=x>', '```',
+        '<script>alert(1)</script> ![x](https://example.org) [go](https://example.org)'].join('\n');
+    send({ state: {}, values: { ':text': [text] } });
+    expect(root.querySelector('h2')?.textContent).toBe('Overview');
+    expect(root.querySelector('ul strong')?.textContent).toBe('Author:');
+    expect(root.querySelector('li em')?.textContent).toBe('OR3');
+    expect(root.querySelector('ol li')?.textContent).toBe('First');
+    expect(root.querySelector('td:last-child')?.textContent).toBe('4');
+    expect(root.querySelector('pre code')?.textContent).toBe('<img src=x>');
+    expect(root.querySelector('img,script,a,iframe')).toBeNull();
+    expect(root.lastElementChild?.textContent).toBe(text);
+    send({ values: { ':text': ['**Fresh**'] } });
+    expect(root.querySelector('strong')?.textContent).toBe('Fresh');
+    expect(root.querySelector('table')).toBeNull();
+    send({ values: {} });
+    expect(root.querySelector('strong')).toBeNull();
+});
+
+it('falls back to literal text for dense Markdown in repeats', async () => {
+    const { port, root } = await sandbox();
+    const html = '<div data-repeat="items" data-bind="value" data-format="markdown"></div>';
+    port.onmessage!({ data: { html, fields: [], state: {} } });
+    const dense = '- a\n'.repeat(128);
+    port.onmessage!({ data: { state: {}, values: { 'items:value': [dense, '**ok**'] } } });
+    expect(root.firstElementChild?.textContent).toBe(dense);
+    expect(root.querySelector('strong')?.textContent).toBe('ok');
 });

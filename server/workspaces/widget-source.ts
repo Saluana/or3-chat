@@ -78,11 +78,12 @@ export function widgetPayload(source: WidgetSource, text: string): WidgetPayload
     const root = source.format === 'feed' ? widgetRows(source, text) : select(JSON.parse(text), source.itemsPath);
     const values: BindingValues = {};
     const lookup = (item: unknown, path: string) => path === '$' ? item : select(item, path);
-    for (const { repeat, path } of source.bindings) {
+    for (const { repeat, path, image, link } of source.bindings) {
         const list = repeat ? lookup(root, repeat) : [root];
         const items = Array.isArray(list) ? list.slice(0, source.limit ?? 4) : [];
         values[(repeat ?? '') + ':' + path] = items.map(item => {
             const value = lookup(item, path);
+            if (image || link) return typeof value === 'string' ? publicWidgetUrl(value) ?? null : null;
             if (typeof value === 'boolean' || (typeof value === 'number' && Number.isFinite(value))) return value;
             return typeof value === 'string' ? scalar(value) || null : null;
         });
@@ -103,5 +104,59 @@ export async function fetchWidgetRows(input: WidgetSource) {
     }
     const body = await readBoundedBody(response as unknown as Response, { maxBytes: 524288 });
     if (!body.ok) throw Error('Unreadable source');
-    return widgetPayload(source, body.text);
+    const payload = widgetPayload(source, body.text);
+    if (source.imageHost && payload.values) await attachImages(source, payload.values);
+    return payload;
+}
+
+// Only the broker may turn an API field into an image. The frame receives
+// bounded raster bytes, never a network URL to assign to an image element.
+export function rasterType(data: Buffer) {
+    const fits = (w: number, h: number) => w > 0 && h > 0 && w <= 2048 && h <= 2048 && w * h <= 2_000_000;
+    if (data.length >= 33 && data.subarray(0, 16).toString('hex') === '89504e470d0a1a0a0000000d49484452'
+        && fits(data.readUInt32BE(16), data.readUInt32BE(20)) && !data.includes('acTL')) return 'png';
+    if (data.length < 12 || data.readUInt16BE(0) !== 0xffd8) return;
+    for (let i = 2; i + 9 < data.length && data[i] === 255;) {
+        const tag = data[i + 1];
+        if (tag === 0xc0 || tag === 0xc2)
+            return fits(data.readUInt16BE(i + 7), data.readUInt16BE(i + 5)) ? 'jpeg' : undefined;
+        if (tag === 0xda || tag === 0xd9) return;
+        const size = data.readUInt16BE(i + 2);
+        if (size < 2) return;
+        i += size + 2;
+    }
+}
+
+async function readImage(url: string) {
+    const response = await fetch(url, { dispatcher, redirect: 'error', credentials: 'omit',
+        signal: AbortSignal.timeout(5000), headers: { accept: 'image/png,image/jpeg' } });
+    const mime = response.headers.get('content-type')?.split(';')[0]?.trim().toLowerCase();
+    if (!response.ok || !response.body || (mime !== 'image/jpeg' && mime !== 'image/png')) {
+        await response.body?.cancel();
+        return null;
+    }
+    const chunks: Uint8Array[] = [];
+    let bytes = 0;
+    for await (const chunk of response.body) {
+        bytes += chunk.length;
+        if (bytes > 262144 || chunks.length >= 4096) return null;
+        chunks.push(chunk);
+    }
+    const data = Buffer.concat(chunks);
+    if (data.length < 10 || 'image/' + rasterType(data) !== mime) return null;
+    return 'data:' + mime + ';base64,' + data.toString('base64');
+}
+
+async function attachImages(source: WidgetSource, values: BindingValues) {
+    let remaining = 4;
+    const reads = new Map<string, Promise<string | null>>();
+    await Promise.all((source.bindings ?? []).filter(b => b.image).map(async b => {
+        const key = (b.repeat ?? '') + ':' + b.path;
+        values['@image' + key] = await Promise.all((values[key] ?? []).map(value => {
+            if (typeof value !== 'string' || new URL(value).hostname !== source.imageHost) return null;
+            if (remaining-- <= 0) return null;
+            if (!reads.has(value)) reads.set(value, readImage(value).catch(() => null));
+            return reads.get(value) ?? null;
+        }));
+    }));
 }

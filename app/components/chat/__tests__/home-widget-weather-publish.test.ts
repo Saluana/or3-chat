@@ -41,7 +41,7 @@ it.each([undefined, '', 'Paris'])('publishes a replacement with weather selectio
         widget.vm.$emit('ready', true);
         if (city !== undefined) widget.vm.$emit('city', city);
         await flushPromises();
-        await wrapper.get('button').trigger('click');
+        await wrapper.get('button.self-end').trigger('click');
         await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
         await flushPromises();
         expect(await readMemory(scope + ':weather')).toEqual(city === '' ? {} : { city: city ?? 'London' });

@@ -1,6 +1,6 @@
 import { frameBindings } from './frame-bindings';
-export const widgetAttributes = 'class style title aria-label max value data-field data-countdown data-ended data-date data-weather data-clock data-check data-daily data-timer data-minutes data-bind data-repeat data-format data-if data-class-if data-progress';
-export const widgetTags = 'div span p small strong em b i h1 h2 h3 h4 ul ol li section article header footer br hr time button progress style';
+export const widgetAttributes = 'alt data-src data-href data-classes class style title aria-label max value data-field data-countdown data-ended data-date data-weather data-clock data-check data-daily data-timer data-minutes data-bind data-repeat data-format data-if data-class-if data-progress';
+export const widgetTags = 'img a div span p small strong em b i h1 h2 h3 h4 ul ol li section article header footer br hr time button progress style';
 /** Only this fixed program runs in the opaque-origin frame. User markup is
  * parsed in an inert template, then rebuilt from allowed HTML primitives. */
 export const homeWidgetScript = String.raw`
@@ -28,6 +28,14 @@ window.addEventListener('message', function connect(event) {
         return out;
     }
 ${frameBindings}
+    function follow(event) {
+        const link = event.target.closest('a[data-href]');
+        if (!event.isTrusted || !link || !destinations.has(link)) return;
+        event.preventDefault();
+        port.postMessage({ link: destinations.get(link) });
+    }
+    root.addEventListener('click', follow);
+    root.addEventListener('keydown', e => { if (e.key === 'Enter') follow(e); });
     const pad = n => String(n).padStart(2, '0');
     const today = () => new Date().toDateString();
     function refresh() {
@@ -60,7 +68,10 @@ ${frameBindings}
     let weather = false;
     let lastHeight = -1;
     function reportSize() {
-        const height = Math.ceil(root.getBoundingClientRect().height);
+        const rect = root.getBoundingClientRect();
+        // A collapsed pane cannot supply meaningful layout measurements.
+        if (lastHeight >= 0 && !rect.width) return;
+        const height = Math.ceil(rect.height);
         if (height === lastHeight) return;
         lastHeight = height;
         port.postMessage({ height, weather });
@@ -74,8 +85,10 @@ ${frameBindings}
                 root.style.setProperty('--primary', data.primary);
             if (data.values && fields) {
                 renderValues(data.values);
-                refresh();
-                reportSize();
+                if (!data.state) {
+                    refresh();
+                    reportSize();
+                }
             }
             if (!data.state) return;
             state = data.state;
@@ -127,10 +140,16 @@ ${frameBindings}
 `;
 export const homeWidgetDocument = `<!doctype html><html><head><meta charset="utf-8"><style>
 [hidden]{display:none!important}*{box-sizing:border-box}body{margin:0;font:15px/1.45 system-ui,sans-serif;overflow-wrap:anywhere}/* Fractional grid tracks can round the iframe viewport down by a device pixel. */
-main{display:flow-root;padding-inline:1px}
+img{max-width:100%;height:auto}a[role=link]{text-decoration:underline;cursor:pointer}main{display:flow-root;padding-inline:1px}
 @media (min-resolution:2dppx){main{padding-inline:.5px}}
 main>:where(:nth-child(1 of :not(style)):nth-last-child(1 of :not(style))){margin-inline:auto}
 button{font:inherit;color:inherit;background:transparent;border:1px solid;border-radius:8px;padding:6px 12px;cursor:pointer}
 button[data-check]::before{content:'○  '}button[aria-pressed=true]::before{content:'✓  '}button[aria-pressed=true]{text-decoration:line-through;opacity:.7}
+[data-format=markdown]{overflow-wrap:anywhere;overflow-x:auto}
+[data-format=markdown] :where(p,ul,ol,pre,table,h1,h2,h3,h4,h5,h6){margin:.4em 0}
+[data-format=markdown] :where(ol,ul){padding-inline-start:1.4em}
+[data-format=markdown] pre{white-space:pre-wrap}
+[data-format=markdown] table{border-collapse:collapse;width:100%}
+[data-format=markdown] :where(th,td){padding:.25em .45em;text-align:start;border-bottom:1px solid color-mix(in srgb,currentColor 18%,transparent)}
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 </style></head><body><main></main><script>${homeWidgetScript}</script></body></html>`;

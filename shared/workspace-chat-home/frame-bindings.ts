@@ -1,7 +1,12 @@
+import { frameMarkdown } from './frame-markdown';
+
 // This fixed fragment runs inside the CSP-hashed sandbox program. Only the
 // author's template supplies markup, class names and formatting instructions.
 export const frameBindings = String.raw`
-    const liveSelector = '[data-bind],[data-if],[data-class-if],[data-progress]';
+${frameMarkdown}
+    let markdownBudget;
+    const destinations = new WeakMap();
+    const liveSelector = '[data-src],[data-href],[data-classes],[data-bind],[data-if],[data-class-if],[data-progress]';
     const templates = [];
     let singles = [];
     function prepareBindings() {
@@ -12,7 +17,10 @@ export const frameBindings = String.raw`
             if (el.parentElement?.closest('[data-repeat]') || el.matches('button') || el.querySelector('button,style')) throw Error();
             const anchor = document.createComment('repeat');
             el.replaceWith(anchor);
-            templates.push({ anchor, el, copies: [] });
+            const walk = document.createTreeWalker(el, NodeFilter.SHOW_ALL);
+            let size = 1;
+            while (walk.nextNode()) size++;
+            templates.push({ anchor, el, size, copies: [] });
         }
         singles = Array.from(root.querySelectorAll(liveSelector));
         renderValues({});
@@ -46,7 +54,34 @@ export const frameBindings = String.raw`
     }
     function applyValues(el, read) {
         const d = el.dataset;
-        if (d.bind !== undefined) el.textContent = formatValue(read(d.bind), d.format);
+        if (el.localName === 'img' && d.src) {
+            const image = read(d.src, '@image');
+            if (typeof image === 'string' && /^data:image\/(png|jpeg);base64,/.test(image)) el.src = image;
+            else el.removeAttribute('src');
+        }
+        if (el.localName === 'a' && d.href) {
+            const url = read(d.href);
+            if (typeof url === 'string' && url.startsWith('https://')) {
+                destinations.set(el, url);
+                el.setAttribute('role', 'link');
+                el.tabIndex = 0;
+            } else {
+                destinations.delete(el);
+                el.removeAttribute('role');
+                el.removeAttribute('tabindex');
+            }
+        }
+        for (const rule of d.classes?.split(';').slice(0, 8) ?? []) {
+            const parts = rule.trim().split(/\s+/);
+            const name = parts.pop();
+            if (/^[a-zA-Z_][\w-]{0,63}$/.test(name)) el.classList.toggle(name, matchesValue(read(parts[0]), parts[1], parts[2]));
+        }
+        if (d.bind !== undefined) {
+            const value = read(d.bind);
+            if (d.format === 'markdown' && typeof value === 'string' && markdownBudget > 0)
+                markdownBudget -= renderMarkdown(el, value, markdownBudget);
+            else el.textContent = formatValue(value, d.format === 'markdown' ? undefined : d.format);
+        }
         if (d.progress !== undefined && el.localName === 'progress') {
             const n = numeric(read(d.progress));
             if (Number.isFinite(n)) el.value = Math.min(el.max, Math.max(0, n));
@@ -62,21 +97,21 @@ export const frameBindings = String.raw`
         }
     }
     function renderValues(values) {
-        for (const el of singles) applyValues(el, path => values[':' + path]?.[0]);
-        let total = nodes;
-        for (const {anchor, el, copies} of templates) {
+        markdownBudget = 1000 - nodes;
+        for (const template of templates) {
+            const prefix = template.el.dataset.repeat + ':';
+            const first = Object.keys(values).find(key => key.startsWith(prefix));
+            template.length = first ? Math.min(8, values[first].length) : 0;
+            markdownBudget -= Math.max(0, template.length - 1) * template.size;
+        }
+        if (markdownBudget < 0) throw Error();
+        for (const el of singles) applyValues(el, (path, prefix = '') => values[prefix + ':' + path]?.[0]);
+        for (const {anchor, el, copies, length} of templates) {
             for (const copy of copies.splice(0)) copy.remove();
             const prefix = el.dataset.repeat + ':';
-            const first = Object.keys(values).find(key => key.startsWith(prefix));
-            const length = first ? Math.min(8, values[first].length) : 0;
-            const walk = document.createTreeWalker(el, NodeFilter.SHOW_ALL);
-            let size = 1;
-            while (walk.nextNode()) size++;
-            total += Math.max(0, length - 1) * size;
-            if (total > 1000) throw Error();
             for (let i = 0; i < length; i++) {
                 const copy = el.cloneNode(true);
-                const read = path => values[prefix + path]?.[i];
+                const read = (path, kind = '') => values[kind + prefix + path]?.[i];
                 applyValues(copy, read);
                 for (const child of copy.querySelectorAll(liveSelector)) applyValues(child, read);
                 anchor.before(copy);

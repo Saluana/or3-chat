@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it, vi } from 'vitest';
-import { widgetSource } from '../../../shared/workspace-chat-home/source';
+import { sourceAddress, widgetSource } from '../../../shared/workspace-chat-home/source';
 import { fetchWidgetRows, widgetRows } from '../widget-source';
 import { fetch } from 'undici';
 
@@ -63,4 +63,44 @@ it('projects only requested live values, preserving missing entries, zero and fa
     expect(widgetPayload({ ...feed, bindings: [{ repeat: '$', path: 'title' }] },
         '<rss><item><title>Today</title></item></rss>')).toEqual({ rows: [], values: { '$:title': ['Today'] } });
     expect(widgetSource.safeParse({ ...source, bindings: [{ path: '__proto__.x' }] }).success).toBe(false);
+});
+
+it('resolves only declared parameter choices and rejects unsafe refresh and host settings', () => {
+    const parameter = { key: 'city', label: 'City', options: ['Paris', 'New York'] };
+    const source = widgetSource.parse({ ...feed, parameter, refreshMinutes: 1 });
+    expect(sourceAddress(source, 1)).toBe('https://example.org/rss?city=New+York');
+    expect(sourceAddress(source, 2)).toBeUndefined();
+    expect(sourceAddress({ url: 'https://example.org/id/1/', parameter: { ...parameter, key: '$last' } }, 1))
+        .toBe('https://example.org/id/New%20York/');
+    for (const changes of [{ refreshMinutes: 0 }, { refreshMinutes: 1441 }, { imageHost: 'localhost' },
+        { imageHost: '127.0.0.1' }, { parameter: { ...parameter, key: 'token' } },
+        { parameter: { ...parameter, options: ['a', '../private'] } }]) {
+        expect(widgetSource.safeParse({ ...feed, ...changes }).success).toBe(false);
+    }
+});
+
+it('brokers only declared image hosts and bounded raster images', async () => {
+    const source = widgetSource.parse({ format: 'json', url: 'https://example.org/api', imageHost: 'cdn.example.org',
+        bindings: [{ path: 'photo', image: true }, { path: 'link', link: true }] });
+    const mock = vi.mocked(fetch);
+    const queue = (r: Response) => mock.mockResolvedValueOnce(r as unknown as Awaited<ReturnType<typeof fetch>>);
+    const api = (photo = 'https://cdn.example.org/photo.png') => queue(Response.json({ photo, link: 'javascript:bad()' }));
+    mock.mockReset();
+    api('https://other.example.org/photo.png');
+    const result = await fetchWidgetRows(source);
+    expect(result.values?.['@image:photo']).toEqual([null]);
+    expect(result.values?.[':link']).toEqual([null]);
+    expect(mock).toHaveBeenCalledTimes(1);
+    const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=', 'base64');
+    const large = Buffer.from(png);
+    large.writeUInt32BE(10000, 16);
+    for (const data of [png, Buffer.from('<svg/>'), large, Buffer.alloc(262145)]) {
+        api();
+        queue(new Response(new Uint8Array(data), { headers: { 'content-type': 'image/png' } }));
+        const values = (await fetchWidgetRows(source)).values;
+        expect(values?.['@image:photo']).toEqual([data === png ? 'data:image/png;base64,' + png.toString('base64') : null]);
+        expect(mock).toHaveBeenLastCalledWith('https://cdn.example.org/photo.png', expect.objectContaining({
+            redirect: 'error', credentials: 'omit', dispatcher: expect.anything(),
+        }));
+    }
 });

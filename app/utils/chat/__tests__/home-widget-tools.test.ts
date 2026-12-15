@@ -19,6 +19,13 @@ vi.mock('../workspace-access', () => ({
     workspaceToolsAvailable: () => true,
     captureWorkspaceOperation: () => ({ workspaceId, assertCurrent: vi.fn() }),
 }));
+const serviceId = crypto.randomUUID();
+vi.mock('~/composables/connectors/useConnectors', () => ({
+    widgetReads: () => [{ id: serviceId, name: 'Notes', grant: 'private-grant',
+        action: { name: 'list_notes', label: 'Notes', parameters: {
+            type: 'object', properties: { count: { type: 'integer' } }, required: ['count'], additionalProperties: false,
+        } } }],
+}));
 const design = {
     title: 'Studio', html: '<span data-field="event"></span>',
     fields: [{ key: 'event', label: 'Event', type: 'text' as const, value: 'Launch' }],
@@ -41,9 +48,11 @@ it('registers owner-only previews, preserves the placement on edits and never wr
         expect(create.available?.(context)).toBe(true);
         const guide = registry.getTool('get_widget_guide')!;
         const validate = registry.getTool('validate_widget')!;
-        const sections = ['design', 'layout', 'theming', 'data', 'memory', 'animation', 'examples', 'editing'];
+        const sections = ['design', 'layout', 'images', 'theming', 'data', 'memory', 'animation', 'examples', 'editing'];
         for (const topic of sections) {
             const section = String(await guide.handler({ topic }, context));
+            expect(section).toContain('<img data-src=');
+            expect(section).toContain('source.imageHost');
             expect(section.startsWith('## ' + topic)).toBe(true);
             expect(section.match(/^## /gm)).toHaveLength(1);
         }
@@ -61,6 +70,26 @@ it('registers owner-only previews, preserves the placement on edits and never wr
             expect(result.valid).toBe(false);
             await expect(create.handler(invalid, context)).rejects.toThrow(result.issues[0]);
         }
+        const catalog = registry.getTool('list_widget_connectors')!;
+        const tools = String(await catalog.handler({}, context));
+        expect(tools).toContain(serviceId);
+        expect(tools).not.toContain('private-grant');
+        const pick = { id: serviceId, tool: 'list_notes' };
+        expect(String(await catalog.handler(pick, context))).toContain('count');
+        const notes = { title: 'Notes', fields: [], html: '<div data-bind="title" data-format="markdown"></div>',
+            connector: { ...pick, args: { count: 1 } } };
+        const draft = JSON.parse(String(await create.handler(notes, context)));
+        expect(draft.block.connector).toEqual({ ...notes.connector, bindings: [{ path: 'title' }] });
+        for (const invalid of [{ ...notes, connector: { ...pick, args: {} } }, { ...notes, action: design.action },
+            { ...notes, source: { format: 'json', url: 'https://example.org/data' } }]) {
+            await expect(create.handler(invalid, context)).rejects.toThrow();
+        }
+        const images = String(await guide.handler({ topic: 'images' }, context));
+        const sprite = JSON.parse(images.split('\n').find(line => line.startsWith('{'))!);
+        expect(JSON.parse(String(await validate.handler(sprite, context)))).toEqual({ valid: true, issues: [] });
+        const card = JSON.parse(String(await create.handler(sprite, context)));
+        expect(card.block.source).toMatchObject({ imageHost: 'raw.githubusercontent.com',
+            bindings: expect.arrayContaining([{ path: 'sprites.front_default', image: true }]) });
         const live = JSON.parse(String(await create.handler({
             ...design, html: '<strong data-bind="btc.usd"></strong>',
             source: { format: 'json', url: 'https://example.org/data' },
@@ -182,5 +211,20 @@ it('derives bounded paths from the template and rejects unsupported bindings', a
         '<span data-format="bogus" data-bind="x"></span>', '<span data-progress="x"></span>',
         '<span data-if="eval(x)"></span>', '<div data-repeat="$"><b data-repeat="inner" data-bind="x"></b></div>']) {
         expect(widgetIssues({ ...design, source, html: invalid }).length).toBeGreaterThan(0);
+    }
+});
+
+it('derives image, link and style paths and rejects unapproved destinations and unbound alerts', async () => {
+    const { projectedSource } = await import('../widget-authoring');
+    const source = { format: 'json' as const, url: 'https://example.org/data', imageHost: 'cdn.example.org',
+        alert: { path: 'price', when: 'change' as const } };
+    const html = '<img data-src="photo" alt="Cover"><a data-href="page" data-classes="price gt 10 high;price lt 5 low" data-bind="name"></a>';
+    expect(widgetIssues({ ...design, html, source })).toEqual([]);
+    expect(projectedSource({ ...design, html, source })?.bindings).toEqual(expect.arrayContaining([
+        { path: 'photo', image: true }, { path: 'price' }, { path: 'page', link: true },
+    ]));
+    for (const invalid of [html.replace('data-href', 'href'), html.replace('data-src', 'src'),
+        html.replaceAll('price', 'cost'), html.replace('gt 10', 'bad syntax')]) {
+        expect(widgetIssues({ ...design, html: invalid, source }).length).toBeGreaterThan(0);
     }
 });

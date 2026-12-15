@@ -1,12 +1,12 @@
 import { projections, type WidgetSource } from '~~/shared/workspace-chat-home/source';
 
-const live = '[data-bind],[data-progress],[data-if],[data-class-if]';
+const live = '[data-bind],[data-progress],[data-if],[data-class-if],[data-src],[data-href],[data-classes]';
 const condition = /^(\S+)(?: (?:eq|ne|gt|lt|gte|lte) [^\s]{1,64})?$/;
 const dynamic = '[data-field],[data-countdown],[data-date],[data-clock],[data-timer],[data-weather]';
 
-export function bindingPlan(root: DocumentFragment, source?: WidgetSource) {
+export function bindingPlan(root: DocumentFragment, source?: Pick<WidgetSource, 'limit' | 'imageHost' | 'alert'>) {
     const issues = new Set<string>();
-    const paths = new Map<string, { path: string; repeat?: string }>();
+    const paths = new Map<string, { path: string; repeat?: string; image?: true; link?: true }>();
     let extra = 0;
     for (const el of root.querySelectorAll<HTMLElement>(live + ',[data-repeat],[data-format]')) {
         const d = el.dataset;
@@ -27,11 +27,33 @@ export function bindingPlan(root: DocumentFragment, source?: WidgetSource) {
         if (d.bind !== undefined && (el.childElementCount || el.matches('progress')))
             issues.add('Use data-bind on a text-only element.');
         if (d.format !== undefined && (d.bind === undefined ||
-            !/^(?:number|percent|date|time|datetime|currency:[A-Z]{3})$/.test(d.format)))
-            issues.add('Pair data-bind with number, percent, date, time, datetime or currency:USD.');
+            !/^(?:markdown|number|percent|date|time|datetime|currency:[A-Z]{3})$/.test(d.format)))
+            issues.add('Pair data-bind with markdown, number, percent, date, time, datetime or currency:USD.');
         if (d.progress !== undefined && (!el.matches('progress') || !(Number(el.getAttribute('max')) > 0)))
             issues.add('Use data-progress on progress with a positive max.');
-        const add = (path: string) => paths.set(JSON.stringify([repeat, path]), { path, ...(repeat !== undefined && { repeat }) });
+        function add(path: string, kind?: 'image' | 'link') {
+            const key = JSON.stringify([repeat, path]);
+            paths.set(key, { ...paths.get(key), path, ...(repeat !== undefined && { repeat }), ...(kind && { [kind]: true }) });
+        }
+        if (d.src !== undefined) {
+            if (!el.matches('img') || !source?.imageHost) issues.add('Use img data-src with source.imageHost.');
+            add(d.src, 'image');
+        }
+        if (d.href !== undefined) {
+            if (!el.matches('a')) issues.add('Use a data-href for a clickable destination.');
+            add(d.href, 'link');
+        }
+        if (d.classes !== undefined) {
+            const rules = d.classes.split(';');
+            if (rules.length > 8) issues.add('Use at most eight data-classes rules.');
+            for (const rule of rules) {
+                const parts = rule.trim().split(/\s+/);
+                const name = parts.pop() ?? '';
+                const match = condition.exec(parts.join(' '));
+                if (!match || !/^[a-zA-Z_][\w-]{0,63}$/.test(name)) issues.add('Use data-classes="price gt 10 high;price lt 5 low".');
+                else add(match[1]!);
+            }
+        }
         if (d.bind !== undefined) add(d.bind);
         if (d.progress !== undefined) add(d.progress);
         for (const rule of ['if', 'classIf'] as const) {
@@ -45,6 +67,9 @@ export function bindingPlan(root: DocumentFragment, source?: WidgetSource) {
             else add(match[1]!);
         }
     }
+    if (source?.alert && !paths.has(JSON.stringify([undefined, source.alert.path])))
+        issues.add('Bind the alert path outside a repeat.');
+    if (source?.imageHost && ![...paths.values()].some(p => p.image)) issues.add('Use an image binding with imageHost.');
     const parsed = paths.size ? projections.safeParse([...paths.values()]) : undefined;
     if (parsed && !parsed.success) issues.add('Use up to 32 short dot paths or $ for the root. Avoid reserved keys.');
     return { issues, bindings: parsed?.data, extra };

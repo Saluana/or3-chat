@@ -1,8 +1,10 @@
+import { draftWidgetHtml } from './widget-library';
+import { appendHomeBlock, pruneGrid } from '~~/shared/workspace-chat-home/grid';
 import { WorkspaceHomeLayoutSchema, type WorkspaceHomeBlock, type WorkspaceHomeLayout } from '~~/shared/workspace-chat-home/schema';
 
 // Work on a copy so declining a replacement or hitting a layout limit leaves
 // the local draft, its revision and its undo history intact.
-export function reconcileHomeWidgets(draft: WorkspaceHomeLayout, published: WorkspaceHomeLayout | null) {
+export function reconcileHomeWidgets(draft: WorkspaceHomeLayout, published: WorkspaceHomeLayout | null, uploads: Record<string, string> = {}) {
     const next = WorkspaceHomeLayoutSchema.parse(draft);
     const remaining = new Map(published?.rows.flatMap(row => row.cells.flatMap(cell =>
         cell.blocks.filter(block => block.kind === 'generated').map(block => [block.id, block] as const))));
@@ -22,7 +24,7 @@ export function reconcileHomeWidgets(draft: WorkspaceHomeLayout, published: Work
             if (current?.assetId === block.assetId) {
                 if (JSON.stringify(current.fields) !== JSON.stringify(block.fields)) settings.push(block.title);
                 blocks.push(block);
-            } else if (!current && liveAssets.has(block.assetId)) {
+            } else if (!current && (liveAssets.has(block.assetId) || draftWidgetHtml(uploads[block.assetId]))) {
                 blocks.push(block);
             } else {
                 retired.push(block.title);
@@ -31,10 +33,8 @@ export function reconcileHomeWidgets(draft: WorkspaceHomeLayout, published: Work
         }
         cell.blocks = blocks;
     }
-    for (const block of remaining.values()) {
-        next.rows.push({ id: crypto.randomUUID(), columns: 3,
-            cells: [{ id: crypto.randomUUID(), span: 3, blocks: [block] }] });
-    }
+    for (const block of remaining.values()) appendHomeBlock(next, block);
+    pruneGrid(next);
     return { layout: WorkspaceHomeLayoutSchema.safeParse(next).data, retired, settings, added: remaining.size };
 }
 

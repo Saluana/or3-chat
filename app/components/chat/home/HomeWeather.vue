@@ -1,3 +1,9 @@
+<script lang="ts">
+// Private to this page. A mount can reuse a forecast only after reading the
+// same stored city for the same account, workspace and widget.
+const forecasts = new Map<string, { name: string; deadline: number; data: Forecast }>();
+</script>
+
 <script setup lang="ts">
 import WeatherMotion from './WeatherMotion.vue';
 import { computed, ref, shallowRef, watch } from 'vue';
@@ -17,6 +23,7 @@ const visibility = useDocumentVisibility();
 const active = computed(() => props.visible && visibility.value === 'visible');
 const target = shallowRef<{ name: string; save: boolean; deadline: number }>();
 const savedCity = ref('');
+const restoring = ref(false);
 let changed = false;
 
 async function remember(value: string) {
@@ -34,7 +41,8 @@ function clear() {
 }
 function forget() {
     changed = true;
-    if (!props.scope) savedCity.value = '';
+    if (props.scope) forecasts.delete(props.scope);
+    else savedCity.value = '';
     clear();
     void remember('');
 }
@@ -51,10 +59,13 @@ function submit() {
 
 watch([() => props.scope, () => props.readScope], ([scope, readScope], _, cleanup) => {
     const key = scope ?? readScope;
+    restoring.value = !!key;
     if (!key) return;
     const subscription = liveQuery(() => readMemory(key + ':weather')).subscribe({
         next(saved) {
+            restoring.value = false;
             const name = typeof saved.city === 'string' ? saved.city : '';
+            if (forecasts.get(key)?.name !== name) forecasts.delete(key);
             if (name === savedCity.value) return;
             savedCity.value = name;
             // A preview can have its own draft. Never replace typed input
@@ -63,9 +74,17 @@ watch([() => props.scope, () => props.readScope], ([scope, readScope], _, cleanu
             clear();
             changed = false;
             city.value = name;
-            if (name) target.value = { name, save: false, deadline: 0 };
+            if (name) {
+                const saved = forecasts.get(key);
+                const current = saved && saved.deadline > Date.now() ? saved : undefined;
+                if (current) {
+                    forecast.value = current.data;
+                    editing.value = false;
+                }
+                target.value = { name, save: false, deadline: current?.deadline ?? 0 };
+            }
         },
-        error() { error.value = 'Couldn’t load the saved city on this device.'; },
+        error() { restoring.value = false; error.value = 'Couldn’t load the saved city on this device.'; },
     });
     cleanup(() => subscription.unsubscribe());
 }, { immediate: true });
@@ -95,7 +114,13 @@ watch([active, target], ([shown, selection], _, cleanup) => {
             forecast.value = result;
             editing.value = false;
             city.value = name;
-            target.value = { name, save: false, deadline: Date.now() + 15 * 60_000 };
+            const deadline = Date.now() + 15 * 60_000;
+            target.value = { name, save: false, deadline };
+            if (props.scope) {
+                forecasts.delete(props.scope);
+                if (forecasts.size >= 32) forecasts.delete(forecasts.keys().next().value!);
+                forecasts.set(props.scope, { name, deadline, data: result });
+            }
             if (save) void remember(name);
         } catch (cause) {
             if (cancelled || !active.value || selection !== target.value) return;
@@ -111,7 +136,7 @@ watch([active, target], ([shown, selection], _, cleanup) => {
 </script>
 
 <template>
-    <div class="weather mx-auto flex flex-col gap-3 rounded-2xl border px-4 py-3 text-left text-sm">
+    <div :data-widget-pending="restoring || (!forecast && !!target) || undefined" class="weather mx-auto flex flex-col gap-3 rounded-2xl border px-4 py-3 text-left text-sm">
         <form v-if="editing" class="flex flex-col gap-1" @submit.prevent="submit">
             <div class="flex items-center gap-2">
                 <UIcon name="i-lucide-cloud-sun" class="size-6 shrink-0 text-(--md-primary)" />

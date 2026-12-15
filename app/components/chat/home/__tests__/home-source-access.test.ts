@@ -2,6 +2,9 @@ import type { WidgetPayload, WidgetSource } from '~~/shared/workspace-chat-home/
 import { mount } from '@vue/test-utils';
 import { afterEach, expect, it, vi } from 'vitest';
 import HomeSource from '../HomeSource.vue';
+import WidgetAlerts from '../WidgetAlerts.vue';
+const push = vi.fn();
+vi.mock('~/composables/notifications/useNotifications', () => ({ useNotifications: () => ({ push }) }));
 
 const url = 'https://example.org/feed?q=local';
 const props = { userId: 'alice', workspaceId: 'one', id: 'first', source: { url, format: 'feed' } as WidgetSource,
@@ -62,4 +65,67 @@ it('delivers only approved live data and clears the snapshot on disconnect', asy
     await widget.get('button').trigger('click');
     expect(widget.emitted('values')?.at(-1)).toEqual([undefined]);
     widget.unmount();
+});
+
+it('requires a fresh grant before reading a different parameter or adding an image host', async () => {
+    const source = { ...props.source, parameter: { key: 'q', label: 'City', options: ['Toronto', 'Dublin'] } };
+    const widget = render({ source });
+    await vi.waitFor(() => expect(widget.findAll('button')[1]?.element.disabled).toBe(false));
+    await widget.findAll('button')[1]!.trigger('click');
+    await vi.waitFor(() => expect(fetchRows).toHaveBeenCalledTimes(1));
+    await widget.get('select').setValue('1');
+    await vi.waitFor(() => expect(widget.text()).toContain('q=Dublin'));
+    expect(fetchRows).toHaveBeenCalledTimes(1);
+    await widget.get('button').trigger('click');
+    await vi.waitFor(() => expect(fetchRows).toHaveBeenCalledTimes(2));
+    await widget.setProps({ source: { ...source, imageHost: 'cdn.example.org' } });
+    await vi.waitFor(() => expect(widget.text()).toContain('Includes images'));
+    expect(fetchRows).toHaveBeenCalledTimes(2);
+    widget.unmount();
+});
+
+it('continues opted-in alerts after Home closes, fires once per crossing and stops on disconnect', async () => {
+    const source = { ...props.source, format: 'json' as const, refreshMinutes: 1, bindings: [{ path: 'price' }],
+        alert: { path: 'price', when: 'below' as const, value: 10 } };
+    const desktop = vi.fn();
+    const requestPermission = vi.fn().mockResolvedValue('granted');
+    vi.stubGlobal('Notification', class {
+        static requestPermission = requestPermission;
+        static permission = 'granted';
+        constructor() { desktop(); }
+    });
+    for (const price of [11, 9, 8, 10, 7]) fetchRows.mockResolvedValueOnce({ rows: [], values: { ':price': [price] } });
+    const widget = render({ source });
+    await vi.waitFor(() => expect(widget.findAll('button')[1]?.element.disabled).toBe(false));
+    await widget.findAll('button')[1]!.trigger('click');
+    await vi.waitFor(() => expect(fetchRows).toHaveBeenCalledTimes(1));
+    await widget.get('input').setValue(true);
+    expect(requestPermission).not.toHaveBeenCalled();
+    await widget.get('button').trigger('click');
+    await vi.waitFor(() => expect(widget.text()).toContain('Disable desktop'));
+    const background = mount(WidgetAlerts, { props: {
+        user: 'alice', workspace: 'one', layout: { version: 1, rows: [{ id: 'r', columns: 1, cells: [
+            { id: 'c', span: 1, blocks: [{ kind: 'generated', id: props.id, assetId: crypto.randomUUID(),
+                title: 'Price', fields: [], source }] },
+        ] }] },
+    }, global: { stubs: { UButton: true } } });
+    await vi.waitFor(() => expect(localStorage.getItem('or3:widget-source:["alice","one","first"]:sample')).toBe('false'));
+    vi.useFakeTimers();
+    try {
+        widget.unmount();
+        await vi.advanceTimersByTimeAsync(240001);
+        expect(push).toHaveBeenCalledTimes(2);
+        expect(push).toHaveBeenCalledWith({ type: 'widget', title: 'Price', body: 'price went below 10.' });
+        expect(desktop).toHaveBeenCalledTimes(2);
+        const visible = render({ source });
+        await vi.waitFor(() => expect(visible.text()).toContain('Disconnect'));
+        await visible.findAll('button').at(-1)!.trigger('click');
+        visible.unmount();
+        const count = fetchRows.mock.calls.length;
+        await vi.advanceTimersByTimeAsync(120000);
+        expect(fetchRows).toHaveBeenCalledTimes(count);
+    } finally {
+        background.unmount();
+        vi.useRealTimers();
+    }
 });

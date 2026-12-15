@@ -60,3 +60,19 @@ it('shares concurrent published reads, rechecks access, expires results and neve
         expect(load).toHaveBeenCalledTimes(3);
     } finally { vi.useRealTimers(); }
 });
+
+it('authorizes the published parameter before resolving a member selection', async () => {
+    const event = {} as H3Event;
+    const source = { url: 'https://example.org/item/1', format: 'json', refreshMinutes: 1,
+        parameter: { label: 'Item', key: '$last', options: ['1', '2'] } };
+    const id = crypto.randomUUID();
+    const input = { workspaceId: 'w', userId: 'u', id, source, preview: false };
+    read.mockResolvedValue({ layout: { rows: [{ cells: [{ blocks: [{ id, kind: 'generated', source }] }] }] } });
+    load.mockReset().mockResolvedValue({ rows: [] });
+    body.mockResolvedValue({ ...input, option: 9 });
+    await expect(handler(event)).rejects.toThrow();
+    expect(load).not.toHaveBeenCalled();
+    body.mockResolvedValue({ ...input, option: 1 });
+    await handler(event);
+    expect(load).toHaveBeenCalledWith({ ...source, url: 'https://example.org/item/2' });
+});

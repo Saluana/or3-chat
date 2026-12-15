@@ -2,12 +2,28 @@ import { reactive } from 'vue';
 import type { WidgetRow, WidgetPayload, BindingValues } from '~~/shared/workspace-chat-home/source';
 
 type Reader = (signal: AbortSignal) => Promise<WidgetPayload>;
+
 const sources = new Map<string, ReturnType<typeof createSource>>();
 
-function createSource() {
+// Reuse a fresh snapshot across virtualized remounts only when access was
+// remembered. Never retain readers, timers or failed responses here.
+const recent = new Map<string, { grant: string; payload: WidgetPayload; expires: number }>();
+
+export function discardSourceGrant(grant: string) {
+    for (const [key, entry] of recent) if (entry.grant === grant) recent.delete(key);
+}
+
+function createSource(key: string, grant: string | undefined, minutes: number, connector: boolean) {
+    const refreshMs = minutes * 60_000;
     const state = reactive({ rows: [] as WidgetRow[], values: undefined as BindingValues | undefined, error: '', busy: false });
     const readers = new Set<Reader>();
     let deadline = 0;
+    const saved = recent.get(key);
+    if (grant && saved?.grant === grant && saved.expires > Date.now()) {
+        state.rows = saved.payload.rows;
+        state.values = saved.payload.values;
+        deadline = saved.expires;
+    }
     let timer: ReturnType<typeof setTimeout> | undefined;
     let request: AbortController | undefined;
     async function refresh() {
@@ -26,15 +42,23 @@ function createSource() {
             if (controller.signal.aborted) return;
             state.rows = rows;
             state.values = values;
-            if (!rows.length && !Object.values(values ?? {}).some(items => items.some(item => item !== null))) state.error = 'No matching items. Check the feed or field names.';
+            if (!rows.length && !Object.values(values ?? {}).some(items => items.some(item => item !== null))) {
+                state.error = 'No matching items. Check the feed or field names.';
+            } else if (grant) {
+                recent.delete(key);
+                if (recent.size >= 48) recent.delete(recent.keys().next().value!);
+                recent.set(key, { grant, payload: { rows, values }, expires: Date.now() + refreshMs });
+            }
         } catch {
-            if (!controller.signal.aborted) state.error = 'Couldn’t load this source. Check the feed address or try again.';
+            if (!controller.signal.aborted) state.error = connector
+                ? 'Couldn’t read this connector. Check Dashboard → Connectors.'
+                : 'Couldn’t load this source. Check the feed address or try again.';
         } finally {
             if (!controller.signal.aborted) {
                 state.busy = false;
                 request = undefined;
-                deadline = Date.now() + 15 * 60_000;
-                timer = setTimeout(refresh, 15 * 60_000);
+                deadline = Date.now() + refreshMs;
+                timer = setTimeout(refresh, refreshMs);
             }
         }
     }
@@ -55,10 +79,10 @@ function createSource() {
     };
 }
 
-// Keep the snapshot while authorized panes are mounted, even when all
-// are hidden. Dropping the final permission also discards the snapshot.
-export function subscribeSource(key: string, read: Reader) {
-    const source = sources.get(key) ?? createSource();
+// One-time grants cannot populate or restore the remembered cache.
+export function subscribeSource(id: string, read: Reader, grant?: string, minutes = 15) {
+    const key = JSON.stringify([id, grant, minutes]);
+    const source = sources.get(key) ?? createSource(key, grant, minutes, id.startsWith('connector:'));
     sources.set(key, source);
     source.users++;
     return {

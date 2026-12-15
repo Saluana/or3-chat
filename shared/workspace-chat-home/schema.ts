@@ -62,9 +62,26 @@ const backdrop = z.strictObject({
     opacity: z.number().min(0).max(1).optional(),
 });
 
+// Placement is separate from block content. Old homes stay readable, and
+// pinning a new design can append a block without rewriting the grid.
+export const homeGridColumns = 12;
+export const homeGridMinWidth = 3;
+export const homeGridMaxHeight = 24;
+const tile = z.strictObject({
+    id, x: z.number().int().min(0).max(homeGridColumns - 1),
+    y: z.number().int().min(0).max(1024),
+    w: z.number().int().min(homeGridMinWidth).max(homeGridColumns),
+    h: z.number().int().min(1).max(homeGridMaxHeight),
+    fixed: z.literal(true).optional(),
+    style: rowStyle.optional(),
+});
+export type HomeTile = z.infer<typeof tile>;
+
 export const WorkspaceHomeLayoutSchema = z.strictObject({
     version: z.literal(1),
     backdrop: backdrop.nullable().optional(),
+    grid: z.array(tile).max(workspaceHomeMaxBlocks).optional(),
+    compactGrid: z.array(tile).max(workspaceHomeMaxBlocks).optional(),
     rows: z.array(row).max(workspaceHomeMaxRows),
 }).superRefine((layout, context) => {
     const generated = generatedAssetIds(layout);
@@ -80,6 +97,7 @@ export const WorkspaceHomeLayoutSchema = z.strictObject({
         }
         ids.add(value);
     };
+    const blockIds = new Set<string>();
     let blockCount = 0;
     for (const [rowIndex, row] of layout.rows.entries()) {
         const rowPath = ['rows', rowIndex];
@@ -93,8 +111,17 @@ export const WorkspaceHomeLayoutSchema = z.strictObject({
             blockCount += cell.blocks.length;
             cell.blocks.forEach((block, blockIndex) => {
                 if (block.kind === 'artwork') checkImage(block.image);
+                blockIds.add(block.id);
                 checkId(block.id, [...cellPath, 'blocks', blockIndex, 'id']);
             });
+        }
+    }
+    for (const key of ['grid', 'compactGrid'] as const) {
+        const available = new Set(blockIds);
+        for (const [index, item] of (layout[key] ?? []).entries()) {
+            if (!available.delete(item.id) || item.x + item.w > homeGridColumns || (key === 'compactGrid' && item.w < 6)) {
+                context.addIssue({ code: 'custom', path: [key, index], message: 'Invalid widget position' });
+            }
         }
     }
     if (blockCount > workspaceHomeMaxBlocks) {
