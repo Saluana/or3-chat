@@ -26,6 +26,7 @@ import { matchesToolResultStorage, parseToolResultArtifact, readToolResultStorag
 import type { ToolCallInfo } from "~/utils/chat/uiMessages";
 import { useHooks } from "~/core/hooks/useHooks";
 import ToolCallIndicator from "../ToolCallIndicator.vue";
+import { rememberHeight, previousHeight } from "./widget-size";
 import ToolCardPageHost from "./ToolCardPageHost.vue";
 const ToolCardFrameHost = defineAsyncComponent(
   () => import("./ToolCardFrameHost.vue"),
@@ -40,9 +41,17 @@ const bridge = useToolCardChatBridge();
 const scope = captureCardChatScope(bridge?.threadId.value ?? null, props.message.sourceThreadId ?? bridge?.threadId.value ?? null);
 const root = ref<HTMLElement>();
 const CARD_PRELOAD_PX = 600;
-const near = ref(false);
+// Internal widget cards have their own visibility and frame budget. Start
+// resolving their saved result without another IntersectionObserver round.
+const widget = props.binding.ownerPluginId === null && props.binding.source.kind === "page" &&
+  ["create_home_widget", "update_home_widget"].includes(props.call.name);
+const near = ref(widget);
 const mountMs = ref<number>();
-let mountStarted = 0;
+let mountStarted = widget ? performance.now() : 0;
+const heightKey = widget && props.call.id
+  ? JSON.stringify([getWorkspaceGeneration(), scope.sourceThreadId, props.message.id, props.call.id])
+  : undefined;
+const reservedHeight = ref<number>();
 const visible = ref(false);
 const failure = ref("");
 const theme = ref<ToolCardTheme>({ mode: "light", tokens: {} });
@@ -317,7 +326,7 @@ onMounted(() => {
   }
   theme.value = readToolCardTheme(root.value);
   const scrollRoot = root.value.closest(".chat-message-list");
-  lazyObserver = new IntersectionObserver(
+  if (!widget) lazyObserver = new IntersectionObserver(
     (entries) => {
       if (live.card.signal.aborted) return;
       if (entries.some((entry) => entry.isIntersecting)) {
@@ -346,7 +355,7 @@ onMounted(() => {
     },
     { root: scrollRoot, rootMargin: `${CARD_PRELOAD_PX}px` },
   );
-  lazyObserver.observe(root.value);
+  lazyObserver?.observe(root.value);
   visibilityObserver = new IntersectionObserver(
     (entries) => {
       visible.value = (entries[0]?.intersectionRatio ?? 0) >= 0.25;
@@ -354,7 +363,19 @@ onMounted(() => {
     { root: scrollRoot, threshold: [0.25] },
   );
   visibilityObserver.observe(root.value);
-  resizeObserver = new ResizeObserver(() => emit("resize"));
+  if (heightKey) reservedHeight.value = previousHeight(heightKey, root.value.clientWidth);
+  resizeObserver = new ResizeObserver(([entry]) => {
+    if (heightKey && entry && root.value?.clientWidth) {
+      const slot = root.value;
+      if (slot.querySelector('[data-widget-ready]') && !slot.querySelector('[data-widget-pending]')) {
+        rememberHeight(heightKey, slot.clientWidth, slot.offsetHeight);
+      }
+      // Hidden panes can mount at zero width. Check again on reveal and
+      // release stale measurements when the pane is resized.
+      reservedHeight.value = previousHeight(heightKey, slot.clientWidth);
+    }
+    emit("resize");
+  });
   resizeObserver.observe(root.value);
   themeObserver = new MutationObserver(() => {
     if (root.value) theme.value = readToolCardTheme(root.value);
@@ -378,10 +399,12 @@ onBeforeUnmount(() => {
     class="tool-card-slot min-w-0 max-w-full"
     role="group"
     :aria-label="label"
+    :data-widget-reserved="!failure && !!reservedHeight || undefined"
     :data-tool-card="call.name"
     :data-card-mount-ms="mountMs"
     :style="{
       minHeight: failure ? undefined : (binding.minHeight ?? 64) + 'px',
+      '--widget-reserve': !failure && reservedHeight ? reservedHeight + 'px' : undefined,
     }"
     :data-card-chrome="binding.chrome ?? 'card'"
   >
@@ -418,6 +441,12 @@ onBeforeUnmount(() => {
 .tool-card-slot {
   overflow: hidden;
   overflow-wrap: anywhere;
+}
+/* Reserve the entire preview (including source rows) during virtualization.
+   Release the floor immediately when the new content is measurable. */
+.tool-card-slot[data-widget-reserved]:has([data-widget-pending]),
+.tool-card-slot[data-widget-reserved]:not(:has([data-widget-ready])) {
+  min-height: var(--widget-reserve) !important;
 }
 .tool-card-slot[data-card-chrome="card"] {
   background: var(--md-surface-container-low);

@@ -59,7 +59,7 @@ class UnconfirmedCloudWrite extends Error {}
 type CloudConnectorReply = { result: string; lastUsedAt?: number; images?: (ConnectorImage & { data: string })[]; catalogChanged?: true };
 
 async function request<T>(body: object, options: { oauth?: boolean; signal?: AbortSignal;
-    approval?: 'calendar' | 'action'; write?: boolean; confirm?: (value: unknown) => boolean;
+    approval?: 'calendar' | 'action' | 'widget'; write?: boolean; confirm?: (value: unknown) => boolean;
     onDispatch?: () => void; upload?: boolean } = {}): Promise<T> {
     const current = owner;
     if (!current) throw new CloudConnectorError('Sign in to use connectors.');
@@ -72,7 +72,7 @@ async function request<T>(body: object, options: { oauth?: boolean; signal?: Abo
         throw error;
     };
     options.onDispatch?.();
-    const response = await fetch(options.oauth ? '/api/connectors/oauth' : '/api/connectors', {
+    const response = await fetch(options.approval === 'widget' ? '/api/workspaces/home-connector' : options.oauth ? '/api/connectors/oauth' : '/api/connectors', {
         method: 'POST', credentials: 'same-origin', redirect: 'error', cache: 'no-store',
         headers: { 'content-type': 'application/json', 'x-or3-cloud-intent': CLOUD_MUTATION_INTENT,
             ...(options.approval ? { 'x-or3-connector-approval': options.approval } : {}),
@@ -503,6 +503,13 @@ export function finishPendingConnectorSignIn(complete: string, signal: AbortSign
 }
 
 export const cloudConnectors = {
+    widgetRows: computed(() => [...rows.values()]),
+    async readWidget(body: object, userId: string, workspaceId: string, signal: AbortSignal) {
+        if (!owner || owner.userId !== userId || owner.workspaceId !== workspaceId) throw new Error('Session changed');
+        const result = await request<{ values: import('~~/shared/workspace-chat-home/source').BindingValues }>(
+            body, { signal, approval: 'widget' });
+        return result.values;
+    },
     ready, supported, error, cloudPlanRequired, canManage, list, reload, test,
     selected(id: string, preferences: ChatToolPreferences) {
         const grant = rows.get(id)?.grant;

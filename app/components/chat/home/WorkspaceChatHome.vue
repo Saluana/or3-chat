@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, ref } from 'vue';
-import { useElementSize } from '@vueuse/core';
+import { computed, defineAsyncComponent, onBeforeUnmount, ref } from 'vue';
+import { useElementSize, createReusableTemplate } from '@vueuse/core';
+import { useCachedViewActivity } from '~/composables/core/useCachedViewActivity';
 import { useIcon } from '~/composables/useIcon';
 import { useThemeOverrides } from '~/composables/useThemeResolver';
 import type { IconToken } from '~/config/icon-tokens';
@@ -12,9 +13,12 @@ import {
 } from '~/theme/_shared/chat-empty-state';
 import { chatHomeWidgetSettings, useChatHomeWidgets, useChatHomeWidgetSourcesReady } from '~/composables/plugins/useChatHomeWidgets';
 import { packWorkspaceHomeRow, workspaceHomeTrackCapacity } from '~~/shared/workspace-chat-home/packing';
-import { workspaceHomeAssetPath, type WorkspaceHomeBlock, type WorkspaceHomeLayout } from '~~/shared/workspace-chat-home/schema';
+import HomeGrid from './HomeGrid.vue';
+import { workspaceHomeAssetPath, type HomeTile, type WorkspaceHomeBlock, type WorkspaceHomeLayout } from '~~/shared/workspace-chat-home/schema';
+import { draftWidgetHtml } from './widget-library';
 import ChatEmptyStateColorMedia from '../ChatEmptyStateColorMedia.vue';
 import ChatEmptyStateMedia from '../ChatEmptyStateMedia.vue';
+import GeneratedHomeWidget from './GeneratedHomeWidget.vue';
 const PortableChatHomeWidget = defineAsyncComponent(() => import('~/components/plugins/PortableChatHomeWidget.vue'));
 
 const props = defineProps<{
@@ -28,19 +32,56 @@ const props = defineProps<{
     draftImages?: Readonly<Record<string, string>>;
     /** Owner edit mode: keep empty rows and cells and expose editing slots. */
     editing?: boolean;
+    selected?: string;
+    typing?: (block: WorkspaceHomeBlock) => boolean;
+    blockLabel?: (block: WorkspaceHomeBlock) => string;
+    previewWorkspaceId?: string;
     /** Blocks the parent renders itself through the `block` slot. */
     overrideBlock?: (block: WorkspaceHomeBlock) => boolean;
     /** Shortcut whose label and description the parent edits through the `action-text` slot. */
     editingAction?: string;
 }>();
 const emit = defineEmits<{
+    prompt: [text: string];
+    customize: [id?: string];
+    arrange: [tiles: HomeTile[], compact: boolean, id: string];
+    projection: [tiles: HomeTile[], compact: boolean];
+    select: [block: WorkspaceHomeBlock, controls: boolean];
+    add: [x: number, y: number];
+    dismiss: [];
+    moving: [active: boolean];
     action: [id: EmptyChatActionId];
     editWidget: [request: { blockId: string; action: 'replace' | 'remove' }, event: MouseEvent];
 }>();
+const [DefineBlock, ReuseBlock] = createReusableTemplate<{ block: WorkspaceHomeBlock; compact: boolean }>();
 const root = ref<HTMLElement | null>(null);
+let hold: ReturnType<typeof setTimeout> | undefined;
+let origin: { x: number; y: number } | undefined;
+function cancelHold() {
+    clearTimeout(hold);
+    origin = undefined;
+}
+function startHold(event: PointerEvent) {
+    cancelHold();
+    const target = event.target as HTMLElement;
+    if (!props.canEdit || props.preview || props.editing || !event.isPrimary || event.button !== 0 ||
+        target.closest('a,input,textarea,select,[contenteditable],button:not(.workspace-chat-home-action),.home-design')) return;
+    const id = target.closest<HTMLElement>('[data-block]')?.dataset.block;
+    origin = { x: event.clientX, y: event.clientY };
+    hold = setTimeout(() => {
+        if (origin && props.canEdit && root.value?.getClientRects().length) emit('customize', id);
+        cancelHold();
+    }, 500);
+}
+function trackHold(event: PointerEvent) {
+    if (origin && Math.hypot(event.clientX - origin.x, event.clientY - origin.y) > 8) cancelHold();
+}
+onBeforeUnmount(cancelHold);
 const { width: measuredWidth } = useElementSize(root, { width: 780, height: 0 });
 // Hiding the live view for Customize must not send widgets a spurious compact resize.
 const width = computed((previous: number | undefined): number => measuredWidth.value || previous || 780);
+const board = computed(() => props.editing || props.layout.grid || (width.value < 540 && props.layout.compactGrid));
+const active = useCachedViewActivity();
 const catalog = useChatHomeWidgets();
 const widgetSourcesReady = useChatHomeWidgetSourcesReady();
 const capacity = computed(() => workspaceHomeTrackCapacity(width.value));
@@ -53,8 +94,8 @@ function widgetAvailable(block: Extract<WorkspaceHomeBlock, { kind: 'widget' }>)
 }
 
 function isVisible(block: WorkspaceHomeBlock) {
-    if (props.editing) return true;
-    if (block.kind === 'widget') return props.owner || props.preview || !widgetSourcesReady.value || widgetAvailable(block);
+    if (props.editing || block.kind === 'generated') return true;
+    if (block.kind === 'widget') return active.value && (props.owner || props.preview || !widgetSourcesReady.value || widgetAvailable(block));
     if (block.kind === 'action') return (props.availableActions ?? EMPTY_CHAT_ACTION_IDS).includes(block.actionId);
     if (block.kind === 'artwork') return Boolean(block.image || block.image === undefined && block.themeSlot && props.appearance?.[block.themeSlot]);
     return Boolean(block.text ?? (block.kind === 'heading' ? props.appearance?.heading : props.appearance?.description));
@@ -64,20 +105,18 @@ function isVisible(block: WorkspaceHomeBlock) {
 // Rows with that shape dissolve into the same markup (see the styles below), so
 // theme CSS lays them out exactly as it does the built-in screen.
 // Widgets load after the composer is usable; ChatContainer anchors it for them.
-const hasWidgets = computed(() => props.layout.rows.some(row => row.cells.some(cell => cell.blocks.some(block => block.kind === 'widget'))));
+const hasWidgets = computed(() => props.layout.rows.some(row => row.cells.some(cell => cell.blocks.some(block => block.kind === 'widget' || block.kind === 'generated'))));
 const themeColumns = computed(() => props.appearance?.layout === 'stacked' ? 1 : 3);
-const rows = computed(() => props.layout.rows.flatMap((row, index) => {
+const rows = computed(() => props.layout.rows.flatMap(row => {
     const cells = row.cells.flatMap(cell => {
         const blocks = cell.blocks.filter(isVisible);
         return blocks.length || !cell.blocks.length ? [{ ...cell, blocks }] : [];
     });
-    if (!props.editing && !cells.some(cell => cell.blocks.length)) return [];
-    const actions = !props.editing && cells.every(cell => cell.blocks.every(block => block.kind === 'action'));
+    if (!cells.some(cell => cell.blocks.length)) return [];
+    const actions = cells.every(cell => cell.blocks.every(block => block.kind === 'action'));
     // A row the owner styled keeps its own box: it never dissolves into the theme's column.
     const surface = row.style?.surface;
-    const flow = props.editing ? 'grid'
-        // An emptied cell (a removed card) does not change the card stack.
-        : !surface && actions && row.columns === themeColumns.value
+    const flow = !surface && !row.style?.align && actions && row.columns === themeColumns.value
             && cells.every(cell => !cell.blocks.length || cell.span === 1 && cell.blocks.length === 1) ? 'native'
         : row.columns === 1 && !actions && !row.style ? 'stack' : 'grid';
     // Leave room for the icon, label and chevron even in mixed or styled rows.
@@ -85,19 +124,9 @@ const rows = computed(() => props.layout.rows.flatMap((row, index) => {
     const hasShortcut = cells.some(cell => cell.blocks.some(block => block.kind === 'action'));
     const tracks = hasShortcut && width.value < 480 ? 1 : capacity.value;
     const columns = Math.min(row.columns, tracks) as typeof row.columns;
-    const lines = !cells.length ? [[]] : props.editing
-        ? packWorkspaceHomeRow({ ...row, columns, cells: cells.map(cell => ({ ...cell, span: Math.min(cell.span, columns) as typeof columns })) })
-        : packWorkspaceHomeRow({ ...row, cells }, columns);
+    const lines = !cells.length ? [[]] : packWorkspaceHomeRow({ ...row, cells }, columns);
     const placements = lines.flatMap((line, rowIndex) => line.map(cell => ({ cell, gridRow: rowIndex + 1 })));
-    const fillers = props.editing ? lines.flatMap((line, rowIndex) => {
-        const used = line.reduce((total, cell) => total + cell.span, 0);
-        const last = line.at(-1);
-        return used < columns ? [{
-            gridRow: rowIndex + 1, span: columns - used,
-            insertAt: last ? row.cells.findIndex(cell => cell.id === last.id) + 1 : 0,
-        }] : [];
-    }) : [];
-    return [{ id: row.id, index, row, columns, placements, fillers, flow, actions: actions && !surface }];
+    return [{ id: row.id, row, columns, placements, flow, actions: actions && !surface && !row.style?.align }];
 }));
 
 function action(block: Extract<WorkspaceHomeBlock, { kind: 'action' }>) {
@@ -134,136 +163,142 @@ function tileWidth(span: number, columns: number) {
 </script>
 
 <template>
-    <section
-        ref="root" v-bind="rootProps"
-        class="chat-empty-state workspace-chat-home" :class="{ 'workspace-chat-home--editing': editing, 'workspace-chat-home--widgets': hasWidgets, 'workspace-chat-home--columns': rows.some(row => row.flow === 'grid') }"
-        :data-layout="appearance?.layout ?? 'cards'" aria-label="Workspace start screen"
-    >
-        <template v-for="row in rows" :key="row.id">
-            <slot v-if="editing" name="before-row" :row="row.row" :index="row.index" />
-            <div
-                class="workspace-chat-home-row"
-                :class="['workspace-chat-home-row--' + row.flow, { 'chat-empty-actions': row.actions }]"
-                :data-row-index="editing ? row.index : undefined"
-                :data-surface="row.row.style?.surface" :data-spacing="row.row.style?.spacing"
-                :style="row.flow === 'grid' || (row.flow === 'native' && row.columns === 1)
-                    ? { gridTemplateColumns: 'repeat(' + row.columns + ', minmax(0, 1fr))' } : undefined"
-            >
-                <div
-                    v-for="{ cell, gridRow } in row.placements" :key="cell.id"
-                    class="workspace-chat-home-cell"
-                    :style="row.flow === 'grid' ? { gridColumn: 'span ' + cell.span, gridRow } : undefined"
-                >
-                    <div v-for="block in cell.blocks" :key="block.id" class="workspace-chat-home-block">
-                        <slot v-if="editing && overrideBlock?.(block)" name="block" :block="block" />
-                        <div v-else class="workspace-chat-home-block-body" :inert="editing && block.id !== editingAction || (preview && block.kind === 'action') || undefined">
-                            <h1 v-if="block.kind === 'heading'" class="chat-empty-heading workspace-chat-home-heading" :data-home-custom="block.text !== undefined || undefined" :style="{ color: block.color }">
-                                {{ block.text ?? appearance?.heading }}
-                            </h1>
-                            <p v-else-if="block.kind === 'text'" class="chat-empty-description workspace-chat-home-copy" :data-home-custom="block.text !== undefined || undefined" :style="{ color: block.color }">
-                                {{ block.text ?? appearance?.description }}
-                            </p>
-                            <template v-else-if="block.kind === 'artwork'">
-                                <div v-if="block.image || block.image === undefined && variantArt(block, appearance)" class="chat-empty-artwork">
-                                    <ChatEmptyStateMedia
-                                        v-if="block.image"
-                                        class="workspace-chat-home-artwork"
-                                        :src="assetSrc(block.image.assetId)"
-                                        :alt="block.alt"
-                                    />
-                                    <ChatEmptyStateColorMedia
-                                        v-else
-                                        :class="block.themeSlot === 'accent' ? 'chat-empty-accent' : 'chat-empty-hero'"
-                                        :fallback="variantArt(block, appearance)!"
-                                        :light="variantArt(block, mediaVariants?.light)"
-                                        :dark="variantArt(block, mediaVariants?.dark)"
-                                    />
-                                </div>
-                                <div v-else-if="editing" class="workspace-chat-home-placeholder">
-                                    <UIcon name="i-lucide-image" class="size-6" aria-hidden="true" />
-                                    <span>Image hidden</span>
-                                </div>
-                            </template>
-                            <UButton
-                                v-else-if="block.kind === 'action'"
-                                color="neutral" variant="outline"
-                                v-bind="actionProps[block.actionId]?.value"
-                                class="chat-empty-action workspace-chat-home-action"
-                                :as="block.id === editingAction ? 'div' : undefined"
-                                :data-empty-chat-action="block.actionId"
-                                :aria-label="block.id === editingAction ? undefined : action(block).label"
-                                @click="editing || emit('action', block.actionId)"
-                            >
-                                <span class="chat-empty-action-icon" aria-hidden="true">
-                                    <UIcon :name="block.icon ?? iconByAction[block.actionId]?.value ?? action(block).icon" />
-                                </span>
-                                <span class="chat-empty-action-copy">
-                                    <template v-if="block.id === editingAction">
-                                        <span class="chat-empty-action-label"><slot name="action-text" :block="block" field="label" :text="action(block).label" /></span>
-                                        <span class="chat-empty-action-description"><slot name="action-text" :block="block" field="description" :text="action(block).description ?? ''" /></span>
-                                    </template>
-                                    <template v-else>
-                                        <span class="chat-empty-action-label">{{ action(block).label }}</span>
-                                        <span v-if="action(block).description" class="chat-empty-action-description">{{ action(block).description }}</span>
-                                    </template>
-                                </span>
-                                <UIcon :name="chevronIcon" class="chat-empty-action-chevron" aria-hidden="true" />
-                            </UButton>
-                            <div v-else-if="block.kind === 'widget'" class="workspace-chat-home-widget">
-                                <NuxtErrorBoundary v-if="widgetAvailable(block)">
-                                    <!-- Trusted plugins draw their own Vue widget; portable ones send UI data. -->
-                                    <component
-                                        :is="widgetEntry(block)!.component" v-if="widgetEntry(block)?.component"
-                                        :placement-id="block.id" :settings="chatHomeWidgetSettings(widgetEntry(block)!.settings, block.settings)"
-                                        :width="tileWidth(cell.span, row.columns) < 360 ? 'compact' : 'regular'"
-                                        :preview="preview || editing"
-                                    />
-                                    <PortableChatHomeWidget
-                                        v-else
-                                        :plugin-id="block.pluginId" :widget-id="block.widgetId"
-                                        :placement-id="block.id" :settings="block.settings"
-                                        :width="tileWidth(cell.span, row.columns) < 360 ? 'compact' : 'regular'"
-                                        :preview="preview || editing"
-                                    />
-                                    <template #error="{ clearError }">
-                                        <div class="workspace-chat-home-placeholder" role="status">
-                                            <UIcon name="i-lucide-circle-alert" class="size-6" aria-hidden="true" />
-                                            <span>This widget could not load.</span>
-                                            <UButton v-if="!preview" color="neutral" variant="soft" size="sm" @click="clearError()">
-                                                Try again
-                                            </UButton>
-                                        </div>
-                                    </template>
-                                </NuxtErrorBoundary>
-                                <div v-else-if="!widgetSourcesReady" class="workspace-chat-home-placeholder" role="status">
-                                    Loading widget…
-                                </div>
-                                <div v-else class="workspace-chat-home-placeholder">
-                                    <UIcon name="i-lucide-puzzle" class="size-6" aria-hidden="true" />
-                                    <span>This app is no longer available.</span>
-                                    <div v-if="canEdit && !preview && !editing" class="flex flex-wrap justify-center gap-2">
-                                        <UButton color="neutral" variant="soft" size="sm" aria-label="Replace unavailable widget"
-                                            @click="emit('editWidget', { blockId: block.id, action: 'replace' }, $event)">Replace</UButton>
-                                        <UButton color="neutral" variant="ghost" size="sm" aria-label="Remove unavailable widget"
-                                            @click="emit('editWidget', { blockId: block.id, action: 'remove' }, $event)">Remove</UButton>
-                                    </div>
-                                </div>
-                            </div>
-                        </div>
-                        <slot v-if="editing" name="block-chrome" :block="block" :row="row.row" :cell="cell" />
-                    </div>
-                    <slot v-if="editing" name="cell-end" :row="row.row" :index="row.index" :cell="cell" />
+    <DefineBlock v-slot="{ block, compact }">
+        <slot v-if="editing && overrideBlock?.(block)" name="block" :block="block" />
+        <div v-else class="workspace-chat-home-block-body" :inert="editing && block.id !== editingAction || (preview && block.kind === 'action') || undefined">
+            <h1 v-if="block.kind === 'heading'" class="chat-empty-heading workspace-chat-home-heading" :data-home-custom="block.text !== undefined || undefined" :style="{ color: block.color }">
+                {{ block.text ?? appearance?.heading }}
+            </h1>
+            <p v-else-if="block.kind === 'text'" class="chat-empty-description workspace-chat-home-copy" :data-home-custom="block.text !== undefined || undefined" :style="{ color: block.color }">
+                {{ block.text ?? appearance?.description }}
+            </p>
+            <template v-else-if="block.kind === 'artwork'">
+                <div v-if="block.image || block.image === undefined && variantArt(block, appearance)" class="chat-empty-artwork">
+                    <ChatEmptyStateMedia
+                        v-if="block.image"
+                        class="workspace-chat-home-artwork"
+                        :src="assetSrc(block.image.assetId)"
+                        :alt="block.alt"
+                    />
+                    <ChatEmptyStateColorMedia
+                        v-else
+                        :class="block.themeSlot === 'accent' ? 'chat-empty-accent' : 'chat-empty-hero'"
+                        :fallback="variantArt(block, appearance)!"
+                        :light="variantArt(block, mediaVariants?.light)"
+                        :dark="variantArt(block, mediaVariants?.dark)"
+                    />
                 </div>
-                <div
-                    v-for="filler in row.fillers" :key="'filler-' + filler.gridRow"
-                    class="workspace-chat-home-cell"
-                    :style="{ gridColumn: 'span ' + filler.span, gridRow: filler.gridRow }"
-                >
-                    <slot name="filler" :row="row.row" :index="row.index" :insert-at="filler.insertAt" />
+                <div v-else-if="editing" class="workspace-chat-home-placeholder">
+                    <UIcon name="i-lucide-image" class="size-6" aria-hidden="true" />
+                    <span>Image hidden</span>
+                </div>
+            </template>
+            <UButton
+                v-else-if="block.kind === 'action'"
+                color="neutral" variant="outline"
+                v-bind="actionProps[block.actionId]?.value"
+                class="chat-empty-action workspace-chat-home-action"
+                :as="block.id === editingAction ? 'div' : undefined"
+                :data-empty-chat-action="block.actionId"
+                :aria-label="block.id === editingAction ? undefined : action(block).label"
+                @click="editing || emit('action', block.actionId)"
+            >
+                <span class="chat-empty-action-icon" aria-hidden="true">
+                    <UIcon :name="block.icon ?? iconByAction[block.actionId]?.value ?? action(block).icon" />
+                </span>
+                <span class="chat-empty-action-copy">
+                    <template v-if="block.id === editingAction">
+                        <span class="chat-empty-action-label"><slot name="action-text" :block="block" field="label" :text="action(block).label" /></span>
+                        <span class="chat-empty-action-description"><slot name="action-text" :block="block" field="description" :text="action(block).description ?? ''" /></span>
+                    </template>
+                    <template v-else>
+                        <span class="chat-empty-action-label">{{ action(block).label }}</span>
+                        <span v-if="action(block).description" class="chat-empty-action-description">{{ action(block).description }}</span>
+                    </template>
+                </span>
+                <UIcon :name="chevronIcon" class="chat-empty-action-chevron" aria-hidden="true" />
+            </UButton>
+            <GeneratedHomeWidget v-else-if="block.kind === 'generated'" :block="block" :html="draftWidgetHtml(draftImages?.[block.assetId])"
+                :preview="editing || preview" :preview-workspace-id="previewWorkspaceId" :can-edit="canEdit" @prompt="emit('prompt', $event)" />
+            <div v-else-if="block.kind === 'widget'" class="workspace-chat-home-widget">
+                <NuxtErrorBoundary v-if="widgetAvailable(block)">
+                    <!-- Trusted plugins draw their own Vue widget; portable ones send UI data. -->
+                    <component
+                        :is="widgetEntry(block)!.component" v-if="widgetEntry(block)?.component"
+                        :placement-id="block.id" :settings="chatHomeWidgetSettings(widgetEntry(block)!.settings, block.settings)"
+                        :width="compact ? 'compact' : 'regular'"
+                        :preview="preview || editing"
+                    />
+                    <PortableChatHomeWidget
+                        v-else
+                        :plugin-id="block.pluginId" :widget-id="block.widgetId"
+                        :placement-id="block.id" :settings="block.settings"
+                        :width="compact ? 'compact' : 'regular'"
+                        :preview="preview || editing"
+                    />
+                    <template #error="{ clearError }">
+                        <div class="workspace-chat-home-placeholder" role="status">
+                            <UIcon name="i-lucide-circle-alert" class="size-6" aria-hidden="true" />
+                            <span>This widget could not load.</span>
+                            <UButton v-if="!preview" color="neutral" variant="soft" size="sm" @click="clearError()">
+                                Try again
+                            </UButton>
+                        </div>
+                    </template>
+                </NuxtErrorBoundary>
+                <div v-else-if="!widgetSourcesReady" class="workspace-chat-home-placeholder" role="status">
+                    Loading widget…
+                </div>
+                <div v-else class="workspace-chat-home-placeholder">
+                    <UIcon name="i-lucide-puzzle" class="size-6" aria-hidden="true" />
+                    <span>This app is no longer available.</span>
+                    <div v-if="canEdit && !preview && !editing" class="flex flex-wrap justify-center gap-2">
+                        <UButton color="neutral" variant="soft" size="sm" aria-label="Replace unavailable widget"
+                            @click="emit('editWidget', { blockId: block.id, action: 'replace' }, $event)">Replace</UButton>
+                        <UButton color="neutral" variant="ghost" size="sm" aria-label="Remove unavailable widget"
+                            @click="emit('editWidget', { blockId: block.id, action: 'remove' }, $event)">Remove</UButton>
+                    </div>
                 </div>
             </div>
+        </div>
+    </DefineBlock>
+    <section
+        ref="root" v-bind="rootProps" @pointerdown="startHold" @pointermove="trackHold"
+        @pointerup="cancelHold" @pointercancel="cancelHold" @pointerleave="cancelHold"
+        class="chat-empty-state workspace-chat-home" :class="{ 'workspace-chat-home--editing': editing, 'workspace-chat-home--widgets': hasWidgets, 'workspace-chat-home--columns': !!board || rows.some(row => row.flow === 'grid') }"
+        :data-layout="appearance?.layout ?? 'cards'" aria-label="Workspace start screen"
+    >
+        <HomeGrid v-if="board" :layout="layout" :compact="width < 540" :editing="editing" :selected="selected"
+            :visible="isVisible" :typing="typing" :label="blockLabel"
+            @arrange="(tiles, compact, id) => emit('arrange', tiles, compact, id)"
+            @projection="(tiles, compact) => emit('projection', tiles, compact)"
+            @select="(block, controls) => emit('select', block, controls)"
+            @moving="emit('moving', $event)" @add="(x,y) => emit('add', x, y)" @dismiss="emit('dismiss')">
+            <template #default="{ block, width: span }">
+                <ReuseBlock :block="block" :compact="(width + 12) * span / 12 - 12 < 360" />
+            </template>
+        </HomeGrid>
+        <template v-else>
+            <template v-for="row in rows" :key="row.id">
+                <div
+                    class="workspace-chat-home-row"
+                    :class="['workspace-chat-home-row--' + row.flow, { 'chat-empty-actions': row.actions }]"
+                    :data-surface="row.row.style?.surface" :data-spacing="row.row.style?.spacing" :data-align="row.row.style?.align"
+                    :style="row.flow === 'grid' || (row.flow === 'native' && row.columns === 1)
+                        ? { gridTemplateColumns: 'repeat(' + row.columns + ', minmax(0, 1fr))' } : undefined"
+                >
+                    <div
+                        v-for="{ cell, gridRow } in row.placements" :key="cell.id"
+                        class="workspace-chat-home-cell"
+                        :style="row.flow === 'grid' ? { gridColumn: 'span ' + cell.span, gridRow } : undefined"
+                    >
+                        <div v-for="block in cell.blocks" :key="block.id" :data-block="block.id" class="workspace-chat-home-block">
+                            <ReuseBlock :block="block" :compact="tileWidth(cell.span, row.columns) < 360" />
+                        </div>
+                    </div>
+                </div>
+            </template>
         </template>
-        <slot name="after-rows" />
     </section>
 </template>
 
@@ -550,11 +585,14 @@ function tileWidth(span: number, columns: number) {
     width: 100%;
     align-items: start;
 }
+.workspace-chat-home-row--grid[data-align="center"] { align-items: center; }
+.workspace-chat-home-row--grid[data-align="end"] { align-items: end; }
 .workspace-chat-home:not(.workspace-chat-home--editing) > .workspace-chat-home-row--grid:not(:first-child) {
     margin-top: 24px;
 }
 .workspace-chat-home-cell {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     gap: 12px;
     min-width: 0;
     align-content: start;

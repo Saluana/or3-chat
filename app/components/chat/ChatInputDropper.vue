@@ -1545,7 +1545,13 @@ function restoreDraftItems<T>(saved: T[], before: T[], current: T[]) {
     return [...kept, ...added];
 }
 
-async function restoreDraft(tabId = props.tabId, retry = false): Promise<void> {
+let draftRestoration: Promise<void> | undefined;
+function restoreDraft(tabId = props.tabId, retry = false): Promise<void> {
+    draftRestoration = restoreComposerDraft(tabId, retry);
+    return draftRestoration;
+}
+
+async function restoreComposerDraft(tabId: string | undefined, retry: boolean): Promise<void> {
     clearSelection();
     const revision = ++draftRestoreRevision;
     draftContentLoading = false;
@@ -2349,6 +2355,29 @@ async function attachMentionImage(id: string): Promise<void> {
         }
     }
 }
+async function appendWidgetPrompt(text: string) {
+    const owner = registeredInput;
+    const generation = getWorkspaceGeneration();
+    const revision = draftRestoreRevision;
+    const scope = tabDrafts.scope();
+    function current() {
+        const active = tabDrafts.scope();
+        return !componentDisposed && inputActive.value && owner && owner === registeredInput &&
+            owner.paneId === props.paneId && owner.tabId === props.tabId && getPaneInputTabId(owner.paneId) === owner.tabId &&
+            generation === getWorkspaceGeneration() && revision === draftRestoreRevision &&
+            draftHydrated && !draftRestoreFailed && !restoringDraft.value &&
+            scope.key === draftScope.key && scope.db === draftScope.db &&
+            scope.key === active.key && scope.db === active.db;
+    }
+    // An insert counts as typing and would otherwise supersede the unread draft.
+    await draftRestoration;
+    if (!current()) return;
+    await ensureEditorInitialized();
+    if (!current() || !editor.value || editor.value.isDestroyed) return;
+    const chain = editor.value.chain().focus('end');
+    if (!editor.value.isEmpty) chain.insertContent({ type: 'paragraph' });
+    if (chain.insertContent({ type: 'text', text }).run()) captureDraft();
+}
 defineExpose({ setText, focus, triggerSend, sendText, insertReference, attachFile, attachStoredFile, captureDraft,
     getSendOptions: () => ({
         model: selectedModel.value,
@@ -2362,7 +2391,7 @@ let registeredInput: { paneId: string; tabId?: string } | undefined;
 function registerOwnedInput() {
     if (!props.paneId) return;
     registeredInput = { paneId: props.paneId, tabId: props.tabId };
-    registerPaneInput(props.paneId, { tabId: props.tabId, setText, focus, triggerSend, sendText, insertReference, attachFile, attachStoredFile });
+    registerPaneInput(props.paneId, { tabId: props.tabId, appendWidgetPrompt, setText, focus, triggerSend, sendText, insertReference, attachFile, attachStoredFile });
 }
 function unregisterOwnedInput() {
     const owner = registeredInput;

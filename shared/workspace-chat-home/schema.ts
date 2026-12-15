@@ -1,3 +1,4 @@
+import { generatedBlock } from './generated';
 import { z } from 'zod';
 import { EMPTY_CHAT_ACTION_IDS } from '../../app/theme/_shared/chat-empty-state';
 
@@ -18,6 +19,7 @@ const settingKey = widgetId.refine(
 );
 
 const block = z.discriminatedUnion('kind', [
+    generatedBlock,
     z.strictObject({ kind: z.literal('heading'), ...copyFields }),
     z.strictObject({ kind: z.literal('text'), ...copyFields }),
     z.strictObject({
@@ -49,6 +51,7 @@ const cell = z.strictObject({ id, span: columns, blocks: z.array(block).max(work
 /** Optional row look. Omitted fields follow the theme. */
 const rowStyle = z.strictObject({
     surface: z.enum(['none', 'frosted', 'solid', 'tinted']).optional(),
+    align: z.enum(['center', 'end']).optional(),
     spacing: z.enum(['compact', 'roomy']).optional(),
 });
 const row = z.strictObject({ id, columns, style: rowStyle.optional(), cells: z.array(cell).max(workspaceHomeMaxBlocks + 4) });
@@ -59,11 +62,34 @@ const backdrop = z.strictObject({
     opacity: z.number().min(0).max(1).optional(),
 });
 
+// Placement is separate from block content. Old homes stay readable, and
+// pinning a new design can append a block without rewriting the grid.
+export const homeGridColumns = 12;
+export const homeGridMinWidth = 3;
+export const homeGridMaxHeight = 24;
+const tile = z.strictObject({
+    id, x: z.number().int().min(0).max(homeGridColumns - 1),
+    y: z.number().int().min(0).max(1024),
+    w: z.number().int().min(homeGridMinWidth).max(homeGridColumns),
+    h: z.number().int().min(1).max(homeGridMaxHeight),
+    fixed: z.literal(true).optional(),
+    style: rowStyle.optional(),
+});
+export type HomeTile = z.infer<typeof tile>;
+
 export const WorkspaceHomeLayoutSchema = z.strictObject({
     version: z.literal(1),
     backdrop: backdrop.nullable().optional(),
+    grid: z.array(tile).max(workspaceHomeMaxBlocks).optional(),
+    compactGrid: z.array(tile).max(workspaceHomeMaxBlocks).optional(),
     rows: z.array(row).max(workspaceHomeMaxRows),
 }).superRefine((layout, context) => {
+    const generated = generatedAssetIds(layout);
+    const checkImage = (image?: { assetId: string } | null) => {
+        if (image && generated.has(image.assetId)) context.addIssue({ code: 'custom', message: 'Widget assets cannot be artwork' });
+    };
+    checkImage(layout.backdrop?.light);
+    checkImage(layout.backdrop?.dark);
     const ids = new Set<string>();
     const checkId = (value: string, path: (string | number)[]) => {
         if (ids.has(value)) {
@@ -71,6 +97,7 @@ export const WorkspaceHomeLayoutSchema = z.strictObject({
         }
         ids.add(value);
     };
+    const blockIds = new Set<string>();
     let blockCount = 0;
     for (const [rowIndex, row] of layout.rows.entries()) {
         const rowPath = ['rows', rowIndex];
@@ -82,7 +109,19 @@ export const WorkspaceHomeLayoutSchema = z.strictObject({
                 context.addIssue({ code: 'custom', path: [...cellPath, 'span'], message: 'Cell span exceeds row columns' });
             }
             blockCount += cell.blocks.length;
-            cell.blocks.forEach((block, blockIndex) => checkId(block.id, [...cellPath, 'blocks', blockIndex, 'id']));
+            cell.blocks.forEach((block, blockIndex) => {
+                if (block.kind === 'artwork') checkImage(block.image);
+                blockIds.add(block.id);
+                checkId(block.id, [...cellPath, 'blocks', blockIndex, 'id']);
+            });
+        }
+    }
+    for (const key of ['grid', 'compactGrid'] as const) {
+        const available = new Set(blockIds);
+        for (const [index, item] of (layout[key] ?? []).entries()) {
+            if (!available.delete(item.id) || item.x + item.w > homeGridColumns || (key === 'compactGrid' && item.w < 6)) {
+                context.addIssue({ code: 'custom', path: [key, index], message: 'Invalid widget position' });
+            }
         }
     }
     if (blockCount > workspaceHomeMaxBlocks) {
@@ -109,6 +148,7 @@ export function workspaceHomeAssetIds(layout: WorkspaceHomeLayout): string[] {
         for (const cell of row.cells) {
             for (const block of cell.blocks) {
                 if (block.kind === 'artwork' && block.image) ids.add(block.image.assetId);
+                if (block.kind === 'generated') ids.add(block.assetId);
             }
         }
     }
@@ -117,4 +157,12 @@ export function workspaceHomeAssetIds(layout: WorkspaceHomeLayout): string[] {
 
 export function workspaceHomeAssetPath(assetId: string): string {
     return `/api/workspaces/home-media/${encodeURIComponent(assetId)}`;
+}
+
+export function generatedAssetIds(layout: WorkspaceHomeLayout | null) {
+    const ids = new Set<string>();
+    for (const row of layout?.rows ?? []) for (const cell of row.cells) for (const block of cell.blocks) {
+        if (block.kind === 'generated') ids.add(block.assetId);
+    }
+    return ids;
 }

@@ -159,6 +159,7 @@
                 v-if="workspaceHomeEditorOpen"
                 v-model:open="workspaceHomeEditorOpen"
                 @published="showPublishedNotice"
+                @create="createHomeWidget"
                 :widget-edit="workspaceHomeWidgetEdit"
                 :available-actions="availableEmptyActionIds"
             />
@@ -179,7 +180,9 @@
                     :owner="authSessionState?.session?.role === 'owner'"
                     :can-edit="workspaceHome?.canEdit"
                     @action="onEmptyChatAction"
+                    @prompt="props.paneId && appendHomePrompt(props.paneId, props.tabId, $event)"
                     @edit-widget="editUnavailableWorkspaceWidget"
+                    @customize="customizeFromHome"
                 />
             </div>
             <div
@@ -312,13 +315,14 @@ import type { ChatInputSendPayload } from './chat-input/send-payload';
 import { useCachedViewActivity } from '~/composables/core/useCachedViewActivity';
 import ChatMessageHost from '~/components/chat/ChatMessageHost.vue';
 import WorkspaceChatHome from './home/WorkspaceChatHome.vue';
+import { homeForPane } from './home/widget-assets';
 import WorkspaceChatHomeBackdrop from './home/WorkspaceChatHomeBackdrop.vue';
 import { useWorkspaceChatHomeTheme } from '~/composables/chat/useWorkspaceChatHomeTheme';
 import type { EmptyChatActionId } from '~/theme/_shared/chat-empty-state';
 import { chatMessageViewKey, useChatMessageSharedTheme } from '~/composables/chat/useChatMessageSharedTheme';
 import { useEmptyChatActionHost } from '~/composables/chat/useEmptyChatActions';
 import { useSignInGate } from '~/composables/auth/useSignInGate';
-import { focusPaneInput } from '~/composables/chat/useChatInputBridge';
+import { appendHomePrompt, focusPaneInput } from '~/composables/chat/useChatInputBridge';
 import { useNuxtApp } from '#app';
 import { loadAsyncComponent } from '~/utils/prefetch-when-idle';
 import { CORE_APP_COMPONENT_DEFAULTS } from '~/theme/_shared/theme-components-registry';
@@ -2053,7 +2057,7 @@ const workspaceHomeSessionReady = computed(() => {
 });
 const workspaceHome = computed(() => workspaceHomeSessionReady.value ? authSessionState.value?.workspaceHome : undefined);
 const activeWorkspaceHome = computed(() =>
-    emptyChatEligible.value && viewActive.value ? workspaceHome.value?.layout : null,
+    emptyChatEligible.value ? homeForPane(workspaceHome.value?.layout, viewActive.value) : null,
 );
 const activeWorkspaceHomeId = computed(() => authSessionState.value?.session?.workspace?.id);
 const canCustomizeWorkspaceHome = computed(() => workspaceHome.value?.canEdit === true
@@ -2072,8 +2076,20 @@ const themeEmptyAppearance = computed(() =>
 );
 const emptyScreen = computed(() =>
     workspaceHomeEditorOpen.value || Boolean(activeWorkspaceHome.value || themeEmptyAppearance.value));
-const workspaceHomeWidgetEdit = shallowRef<{ blockId: string; action: 'replace' | 'remove' }>();
+const workspaceHomeWidgetEdit = shallowRef<{ blockId: string; action: 'replace' | 'remove' | 'select' }>();
 let workspaceHomeOpener: HTMLElement | null = null;
+function customizeFromHome(id?: string) {
+    if (!canCustomizeWorkspaceHome.value || !emptyChatEligible.value || !viewActive.value) return;
+    workspaceHomeWidgetEdit.value = id ? { blockId: id, action: 'select' } : undefined;
+    homePublished.value = false;
+    workspaceHomeEditorOpen.value = true;
+}
+async function createHomeWidget(prompt: string) {
+    const pane = props.paneId, tab = props.tabId, workspace = activeWorkspaceHomeId.value;
+    await nextTick();
+    if (pane && pane === props.paneId && tab === props.tabId && workspace === activeWorkspaceHomeId.value && viewActive.value)
+        appendHomePrompt(pane, tab, prompt);
+}
 function openWorkspaceHomeEditor(event: MouseEvent) {
     workspaceHomeWidgetEdit.value = undefined;
     showWorkspaceHomeEditor(event);
@@ -2370,7 +2386,7 @@ html[data-or3-tab-restore] .chat-container--empty > * { visibility: hidden; }
     z-index: 1;
 }
 /* While editing, the inert composer must not cover the canvas. */
-.chat-container--empty .chat-input-wrapper:has(.workspace-chat-home--editing) > .chat-inner-input-container {
+.chat-container--home-editing .chat-input-wrapper > .chat-inner-input-container {
     position: relative;
 }
 /* Widgets load after the composer is usable, so a home with widgets starts at

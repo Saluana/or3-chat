@@ -15,19 +15,25 @@ import TemplateEditableText from '~/components/dashboard/templates/TemplateEdita
 import { readTemplateImage } from '~/components/dashboard/templates/template-image';
 import { CLOUD_MUTATION_INTENT } from '~~/shared/sync/types';
 import {
-    WorkspaceHomeLayoutSchema, workspaceHomeAssetIds, workspaceHomeMaxRows, workspaceHomeMaxBlocks, type WorkspaceHomeBlock, type WorkspaceHomeCell,
-    type WorkspaceHomeColumns, type WorkspaceHomeLayout, type WorkspaceHomeRow, type WorkspaceHomeRowStyle,
+    WorkspaceHomeLayoutSchema, workspaceHomeAssetPath, workspaceHomeAssetIds, workspaceHomeMaxBlocks, type WorkspaceHomeBlock, type HomeTile,
+    type WorkspaceHomeColumns, type WorkspaceHomeLayout, type WorkspaceHomeRowStyle,
 } from '~~/shared/workspace-chat-home/schema';
 import { workspaceHomeMaxArtworkBytes, workspaceHomeMaxArtworkUploads, type WorkspaceHomeSettings } from '~~/shared/workspace-chat-home/settings';
-import { packWorkspaceHomeRow } from '~~/shared/workspace-chat-home/packing';
+import { appendHomeBlock, blocksOf, bounds, firstOpening, fitTiles, gridBands, moveBand, newTile, placeTile, pruneGrid } from '~~/shared/workspace-chat-home/grid';
+import { EMPTY_CHAT_ACTIONS } from '~/theme/_shared/chat-empty-state';
 import {
     deleteWorkspaceHomeDraft, readWorkspaceHomeDraft, writeWorkspaceHomeDraft,
     type WorkspaceHomeDraft,
 } from './workspace-chat-home-drafts';
+import { validTimerMinutes } from '~/utils/chat/widget-duration';
+import { liveQuery } from 'dexie';
+import { draftWidgetHtml, listWidgets, removeWidget, widgetUpload, type SavedWidget } from './widget-library';
+import SaveHomeWidget from './SaveHomeWidget.vue';
+import { reconcileHomeWidgets, timerFields } from './home-widget-draft';
 import WorkspaceChatHome from './WorkspaceChatHome.vue';
 import WorkspaceChatHomeBackdrop from './WorkspaceChatHomeBackdrop.vue';
 
-type CellTarget = { row: number; cell: number; insert?: true; replace?: string };
+type Target = { x?: number; y?: number; replace?: string };
 type MediaTarget = { blockId: string } | { mode: 'light' | 'dark' };
 type Widget = ReturnType<typeof useChatHomeWidgets>['value'][number];
 type CopyField = 'text' | 'label' | 'description';
@@ -45,7 +51,7 @@ const shortcutIcons = [
 
 const props = defineProps<{
     availableActions: readonly EmptyChatActionId[];
-    widgetEdit?: { blockId: string; action: 'replace' | 'remove' };
+    widgetEdit?: { blockId: string; action: 'replace' | 'remove' | 'select' };
 }>();
 const open = defineModel<boolean>('open', { required: true });
 const session = useSessionContext({ autoLoad: false });
@@ -55,7 +61,7 @@ const key = computed(() => {
     return user && workspaceId.value && session.data.value?.session?.role === 'owner'
         ? JSON.stringify([user, workspaceId.value]) : undefined;
 });
-const emit = defineEmits<{ published: [] }>();
+const emit = defineEmits<{ published: []; create: [prompt: string] }>();
 const { appearance, mediaVariants, themeLayout } = useWorkspaceChatHomeTheme();
 const widgets = useChatHomeWidgets();
 const state = shallowRef<WorkspaceHomeSettings>();
@@ -81,37 +87,31 @@ const dirty = computed(() => !!state.value &&
     JSON.stringify(layout.value) !== JSON.stringify(state.value.layout));
 const preview = ref(false);
 const selected = ref('');
-const panel = ref<'backdrop' | 'block' | 'row'>();
+const panel = ref<'backdrop' | 'block'>();
 const quickActions = ref(false);
-/** The row whose style the sheet shows, by ID so removing or moving rows cannot retarget it. */
-const styledRowId = ref('');
-const styledRow = computed(() => {
-    const index = canvas.value.rows.findIndex(row => row.id === styledRowId.value);
-    return index < 0 ? undefined : { index, row: canvas.value.rows[index]! };
-});
-const insertRowAt = ref<number>();
-const target = ref<CellTarget>();
+const target = ref<Target>();
+const moving = ref(false);
+const compact = ref(false);
+const projection = shallowRef<HomeTile[]>([]);
+const selectedTile = computed(() => projection.value.find(tile => tile.id === selected.value));
+const selectedBand = computed(() => gridBands(projection.value).findIndex(b => b.ids.includes(selected.value)));
 const query = ref('');
-const pickerAnchor = shallowRef<HTMLElement>();
 const [DefineTextColor, ReuseTextColor] = createReusableTemplate();
 const [DefineWidth, ReuseWidth] = createReusableTemplate();
 const [DefineSheet, ReuseSheet] = createReusableTemplate();
-const [DefineRowStyle, ReuseRowStyle] = createReusableTemplate();
+const [DefineTileStyle, ReuseTileStyle] = createReusableTemplate();
 const [DefineBackdrop, ReuseBackdrop] = createReusableTemplate();
 const [DefineIconPicker, ReuseIconPicker] = createReusableTemplate();
 const [DefineWidgetSettings, ReuseWidgetSettings] = createReusableTemplate();
 /** Desktop block toolbar, placed in editor coordinates where it covers nothing. */
 const tools = ref<HTMLElement>();
-/** Rows whose controls sit under the block toolbar. */
-const coveredRows = shallowRef<number[]>([]);
 const toolsAt = shallowRef<{ left: number; top: number; above: boolean }>();
 /** Viewport offset that keeps small menus below the editing bar. */
 const menuTop = ref(16);
 const iconQuery = ref('');
 /** Icon shown on the selected shortcut while the pointer rests on a choice. */
 const previewIcon = ref('');
-const [DefinePresets, ReusePresets] = createReusableTemplate<{ at: number }>();
-const sheetLabel = computed(() => panel.value === 'backdrop' ? 'Backdrop settings' : panel.value === 'row' ? 'Row settings' : 'Selected block settings');
+const sheetLabel = computed(() => panel.value === 'backdrop' ? 'Backdrop settings' : 'Selected block settings');
 const surfaces = [
     { value: undefined, label: 'Theme' },
     { value: 'none', label: 'None' },
@@ -124,17 +124,17 @@ const spacings = [
     { value: undefined, label: 'Default' },
     { value: 'roomy', label: 'Roomy' },
 ] as const;
-const dragged = ref('');
-/** Where a dragged block would land: an insert position, a new cell (`insert`), or a block to trade places with (`swap`). */
-const draggingTo = ref<{ row: number; cell: number; index: number; insert?: true; swap?: string }>();
+const alignments = [
+    { value: undefined, label: 'Top' },
+    { value: 'center', label: 'Center' },
+    { value: 'end', label: 'Bottom' },
+] as const;
 const confirm = ref(false);
-const resizing = shallowRef<{ row: number; cellId: string; span: WorkspaceHomeColumns }>();
 const fileInput = ref<HTMLInputElement>();
 const mediaTarget = ref<MediaTarget>();
 const uploading = ref(false);
 let generation = 0;
 
-const columns = [1, 2, 3, 4] as const;
 const builtins = [
     { label: 'Heading', kind: 'heading', icon: 'i-lucide-heading' },
     { label: 'Text', kind: 'text', icon: 'i-lucide-align-left' },
@@ -150,7 +150,6 @@ const builtins = [
     { label: 'AI settings', kind: 'action', actionId: 'open-ai-settings', icon: 'i-lucide-bot' },
     { label: 'Light or dark', kind: 'action', actionId: 'toggle-theme', icon: 'i-lucide-sun-moon' },
 ] as const;
-const maxRows = workspaceHomeMaxRows;
 const maxBlocks = workspaceHomeMaxBlocks;
 
 function copy<T>(value: T): T {
@@ -177,29 +176,100 @@ const selectedWidget = computed(() => {
         ? widgets.value.find(widget => widget.pluginId === block.pluginId && widget.id === block.widgetId)
         : undefined;
 });
-// The theme boxes every text input; inside the picker the search is the header row.
-const pickerUi = { input: 'border-0 rounded-none! [&_input]:rounded-none! [&_input]:border-0! [&_input]:bg-transparent! [&_input]:shadow-none! [&_input]:ring-0! [&_input]:outline-none!' };
+const hasWidgetSettings = computed(() => selectedBlock.value?.kind === 'generated'
+    ? selectedBlock.value.fields.length > 0 : Boolean(selectedWidget.value?.settings?.length));
+function searchTerms(value: string) {
+    return value.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(term => term && !['a', 'an', 'the'].includes(term));
+}
+const library = shallowRef<SavedWidget[]>([]);
+const libraryError = ref('');
+watch([key, target], ([scope, picker], _, cleanup) => {
+    library.value = [];
+    libraryError.value = '';
+    if (!scope || !picker) return;
+    const subscription = liveQuery(() => listWidgets(scope)).subscribe({
+        next: items => { if (key.value === scope) library.value = items; },
+        error: () => { libraryError.value = 'Could not load widgets saved on this device.'; },
+    });
+    cleanup(() => subscription.unsubscribe());
+}, { flush: 'sync' });
+
+async function forgetDesign(entry: SavedWidget) {
+    const scope = key.value;
+    if (!scope || !window.confirm('Remove “' + entry.block.title + '” from saved widgets on this device? Copies on Home will stay.')) return;
+    try { await removeWidget(scope, entry.block.assetId); }
+    catch { if (scope === key.value) libraryError.value = 'Could not remove the saved design.'; }
+}
+
+function insertSaved(entry: SavedWidget) {
+    if (!key.value || !library.value.includes(entry)) return;
+    const asset = entry.block.assetId;
+    const published = state.value?.layout && workspaceHomeAssetIds(state.value.layout).includes(asset);
+    if (!published && !state.value?.canUploadArtwork) {
+        libraryError.value = 'This workspace needs media storage to restore this widget.';
+        return;
+    }
+    if (!published) images.value = { ...images.value, [asset]: widgetUpload(entry.html) };
+    appendBlock({ ...copy(entry.block), id: crypto.randomUUID() });
+}
+
 const pickerGroups = computed(() => {
-    const builtin = (item: typeof builtins[number]) => ({ label: item.label, icon: item.icon, onSelect: () => addBuiltin(item) });
-    const apps = new Map<string, Widget[]>();
-    for (const widget of widgets.value) apps.set(widget.pluginName, [...apps.get(widget.pluginName) ?? [], widget]);
+    const terms = searchTerms(query.value.trim().slice(0, 120));
+    type Entry = { label: string; icon: string; aliases?: string; remove?: () => void; onSelect: () => void };
+    const group = (label: string, items: Entry[]) => ({
+        label, items: items.filter(item => {
+            const name = searchTerms(item.label + ' ' + (item.aliases ?? '')).join(' ');
+            return terms.every(t => name.includes(t));
+        }),
+    });
+    const builtin = (item: typeof builtins[number]): Entry => {
+        const action = item.kind === 'action' && EMPTY_CHAT_ACTIONS.find(a => a.id === item.actionId);
+        const label = item.kind === 'action' ? appearance.value?.actions.find(a => a.id === item.actionId)?.label ||
+            (action && action.label) || item.label : item.label;
+        const aliases = item.kind === 'action' ? [item.label, action && action.label, item.actionId,
+            ...blocksOf(canvas.value).flatMap(b => b.kind === 'action' && b.actionId === item.actionId ? [b.label] : []),
+        ].join(' ') : item.label;
+        return { label, aliases, icon: item.icon, onSelect: () => addBuiltin(item) };
+    };
+    const saved = new Map<string, Entry>();
+    for (const entry of library.value) {
+        saved.set(entry.block.assetId, { label: entry.block.title, icon: 'i-lucide-bookmark',
+            onSelect: () => insertSaved(entry), remove: () => void forgetDesign(entry) });
+    }
+    const existing = new Map<string, Entry>();
+    for (const home of [state.value?.layout, canvas.value]) {
+        for (const block of home ? blocksOf(home) : []) {
+            if (block.kind !== 'generated' || missingArtwork.value.has(block.assetId) || saved.has(block.assetId)) continue;
+            existing.set(block.assetId, { label: block.title, icon: 'i-lucide-panels-top-left',
+                onSelect: () => appendBlock({ ...copy(block), id: crypto.randomUUID() }) });
+        }
+    }
     return [
-        { id: 'content', label: 'Content', items: builtins.filter(item => item.kind !== 'action').map(builtin) },
-        {
-            id: 'shortcuts', label: 'Shortcuts',
-            items: builtins.filter(item => item.kind === 'action' && props.availableActions.includes(item.actionId)).map(builtin),
-        },
-        ...[...apps].map(([name, group]) => ({
-            id: 'app-' + name,
-            label: name,
-            items: group.map(widget => ({
-                label: widget.label,
-                icon: widget.icon?.replace('lucide:', 'i-lucide-') ?? 'i-lucide-puzzle',
-                onSelect: () => addWidget(widget),
-            })),
-        })),
-    ];
+        group('Saved widgets', [...saved.values()]),
+        group('On Home or in this draft', [...existing.values()]),
+        group('Content', builtins.filter(item => item.kind !== 'action').map(builtin)),
+        group('Shortcuts', builtins.filter(item => item.kind === 'action' && props.availableActions.includes(item.actionId)).map(builtin)),
+        group('From apps', widgets.value.map(widget => ({
+            label: widget.label, aliases: widget.pluginName,
+            icon: widget.icon?.replace('lucide:', 'i-lucide-') ?? 'i-lucide-puzzle',
+            onSelect: () => addWidget(widget),
+        }))),
+    ].filter(group => group.items.length);
 });
+async function done(create = false) {
+    finishCopy();
+    const scope = key.value;
+    await pendingDraft;
+    if (scope !== key.value || !scope || !open.value) return;
+    if (draftWarning.value && dirty.value) {
+        await persistDraft();
+        if (draftWarning.value || scope !== key.value) return;
+    }
+    const request = query.value.trim();
+    target.value = undefined;
+    open.value = false;
+    if (create) emit('create', request ? 'Create a home widget for ' + request : 'Create a home widget that ');
+}
 
 function currentImages(value: WorkspaceHomeLayout | null) {
     const refs = new Set(value ? workspaceHomeAssetIds(value) : []);
@@ -208,9 +278,20 @@ function currentImages(value: WorkspaceHomeLayout | null) {
 
 let localDraft: WorkspaceHomeDraft | undefined;
 
-async function persistDraft() {
+const writing = ref(false);
+let pendingDraft: Promise<void> | undefined;
+function persistDraft() {
+    writing.value = true;
+    const pending = saveDraft().finally(() => {
+        if (pendingDraft === pending) writing.value = false;
+    });
+    pendingDraft = pending;
+    return pending;
+}
+async function saveDraft() {
     const scope = key.value;
     if (!scope) return;
+    draftWarning.value = '';
     if (!dirty.value && !conflict.value) {
         const discarded = localDraft;
         localDraft = undefined;
@@ -279,13 +360,13 @@ async function load() {
         if (published.canEdit && props.widgetEdit) {
             preview.value = false;
             const { blockId, action } = props.widgetEdit;
-            const location = layout.value && locate(layout.value, blockId);
+            const location = locate(canvas.value, blockId);
             if (!location) {
                 widgetEditNotice.value = 'This widget is already missing from your draft.';
             } else {
                 selectBlock(blockId);
                 if (action === 'replace') replaceWidget();
-                else {
+                else if (action === 'remove') {
                     removeBlock();
                     widgetEditNotice.value = 'Widget removed from your draft. Publish to share the change.';
                 }
@@ -313,17 +394,7 @@ watch([open, key], ([visible, scope], previous) => {
         ++generation;
     }
 }, { immediate: true });
-watch(target, value => {
-    if (!value) {
-        pickerAnchor.value = undefined;
-        return;
-    }
-    query.value = '';
-    pickerAnchor.value = editor.value?.querySelector<HTMLElement>(value.replace
-        ? `[data-block-id="${value.replace}"]`
-        : `[data-cell-add="${value.row}-${value.cell}${value.insert ? '-empty' : ''}"]`) ?? undefined;
-}, { flush: 'post' });
-
+watch(target, () => { query.value = ''; });
 function announce(message: string) {
     notice.value = '';
     void nextTick(() => { notice.value = message; });
@@ -343,6 +414,7 @@ let rejection = '';
 function change(message: string, apply: (next: WorkspaceHomeLayout) => void) {
     const next = copy(canvas.value);
     apply(next);
+    pruneGrid(next);
     const issue = WorkspaceHomeLayoutSchema.safeParse(next).error?.issues[0];
     if (issue) {
         rejection = issue.path.at(-1) === 'icon' ? 'Use an icon name like lucide:message-square.' : 'That value can’t be used here.';
@@ -362,26 +434,12 @@ function clearSelection() {
     panel.value = undefined;
 }
 
-function addRow(index: number, count: WorkspaceHomeColumns) {
-    if (canvas.value.rows.length >= maxRows) return;
-    change(`Added a ${count}-column row at position ${index + 1}.`, next => {
-        next.rows.splice(index, 0, {
-            id: crypto.randomUUID(), columns: count,
-            cells: Array.from({ length: count }, () => ({ id: crypto.randomUUID(), span: 1, blocks: [] })),
-        });
-    });
-    insertRowAt.value = undefined;
-    focusControl(`[data-cell-add="${index}-0"]`);
-}
-
 const sheet = ref<HTMLElement>();
 const sheetSpace = ref(0);
 function revealSelection() {
     const root = editor.value;
     const scroller = root?.closest<HTMLElement>('.chat-input-wrapper');
-    const target = panel.value === 'row'
-        ? root?.querySelector(`[data-row-index="${styledRow.value?.index}"]`)
-        : blockElement(selected.value);
+    const target = blockElement(selected.value);
     if (!scroller || !target || !sheet.value || !panel.value) return;
     const pane = scroller.getBoundingClientRect();
     const top = (root?.querySelector('.home-edit-bar')?.getBoundingClientRect().bottom ?? menuTop.value) + 8;
@@ -404,100 +462,46 @@ watch([panel, selected, canvas], () => {
     else void nextTick(revealSelection);
 }, { flush: 'post' });
 
-function styleRow(id: string) {
-    selected.value = '';
-    styledRowId.value = id;
-    panel.value = 'row';
+function project(tiles: HomeTile[], narrow: boolean) {
+    projection.value = tiles;
+    compact.value = narrow;
 }
-function setRowStyle<K extends keyof WorkspaceHomeRowStyle>(key: K, value: WorkspaceHomeRowStyle[K], label: string) {
-    const current = styledRow.value;
-    if (!current || current.row.style?.[key] === value) return;
-    change(`Row ${current.index + 1} ${key === 'surface' ? 'background' : 'spacing'}: ${label}.`, next => {
-        const row = next.rows[current.index]!;
-        const style: WorkspaceHomeRowStyle = { ...row.style, [key]: value };
-        if (value === undefined) delete style[key];
-        if (Object.keys(style).length) row.style = style;
-        else delete row.style;
+
+function arrange(tiles: HomeTile[], narrow: boolean, id: string) {
+    if (narrow !== compact.value) return;
+    change('Updated the widget layout.', next => {
+        next[narrow ? 'compactGrid' : 'grid'] = copy(tiles);
     });
+    if (id) {
+        selectBlock(id, !isMobile.value || panel.value === 'block');
+        void nextTick(placeTools);
+    } else clearSelection();
 }
-
-function resizeRow(index: number, count: WorkspaceHomeColumns) {
-    const row = canvas.value.rows[index];
-    if (!row || row.columns === count) return;
-    const packed = packWorkspaceHomeRow({ ...row, columns: count });
-    animateReflow();
-    change(`Row ${index + 1} now has ${count} columns and ${packed.length} lines.`, next => {
-        next.rows[index] = { ...row, columns: count, cells: packed.flat() };
-    });
+function setTile(tile: HomeTile) {
+    arrange(placeTile(projection.value, bounds(tile), false).tiles, compact.value, tile.id);
 }
-
-const selectionCell = computed(() => {
-    const location = locate(canvas.value, selected.value);
-    if (!location) return;
-    const row = canvas.value.rows[location.row]!;
-    return { row, cell: row.cells[location.cell]!, index: location.row };
-});
-function setWidth(width: WorkspaceHomeColumns) {
-    const current = selectionCell.value;
-    if (!current || current.cell.span === width) return;
-    animateReflow();
-    resizeCell(current.index, current.cell.id, width);
+function setTileStyle<K extends keyof WorkspaceHomeRowStyle>(key: K, value: WorkspaceHomeRowStyle[K]) {
+    const tile = selectedTile.value;
+    if (!tile) return;
+    const style = { ...tile.style, [key]: value };
+    if (!value) delete style[key];
+    setTile({ ...tile, style });
 }
-
-function resizeCell(rowIndex: number, cellId: string, width: WorkspaceHomeColumns) {
-    const row = canvas.value.rows[rowIndex];
-    if (!row || row.cells.find(cell => cell.id === cellId)?.span === width) return;
-    change(`Column group in row ${rowIndex + 1} now spans ${width} columns.`, next => {
-        applyWidth(next.rows[rowIndex]!, cellId, width);
-    });
+function shift(dx: number, dy: number) {
+    const tile = selectedTile.value;
+    if (!tile) return;
+    arrange(placeTile(projection.value, { ...tile, x: tile.x + dx, y: tile.y + dy }).tiles, compact.value, tile.id);
 }
-
-// The temporary projection and the committed row consume the same empty tracks.
-function applyWidth(row: WorkspaceHomeRow, cellId: string, width: WorkspaceHomeColumns) {
-    const cells = row.cells;
-    const index = cells.findIndex(cell => cell.id === cellId);
-    const cell = cells[index];
-    if (!cell) return;
-    let remaining = width - cell.span;
-    cell.span = width;
-    while (remaining > 0) {
-        const adjacent = cells[index + 1];
-        if (!adjacent || adjacent.blocks.length) break;
-        if (adjacent.span > remaining) {
-            adjacent.span = (adjacent.span - remaining) as WorkspaceHomeColumns;
-            break;
-        }
-        remaining -= adjacent.span;
-        cells.splice(index + 1, 1);
-    }
+function shiftRow(direction: number) {
+    const index = selectedBand.value;
+    arrange(moveBand(projection.value, index, index + direction), compact.value, selected.value);
 }
-
-function animateReflow() {
-    if (matchMedia('(prefers-reduced-motion: reduce)').matches || !editor.value) return;
-    const boxes = [...editor.value.querySelectorAll<HTMLElement>('[data-block]')].map(node =>
-        [node.dataset.block!, node.parentElement!.getBoundingClientRect()] as const);
-    void nextTick(() => {
-        for (const [id, before] of boxes) {
-            const block = blockElement(id);
-            if (!block || id === dragged.value || block.querySelector('.is-resizing')) continue;
-            const after = block.getBoundingClientRect();
-            const dx = before.left - after.left;
-            const dy = before.top - after.top;
-            if (Math.abs(dx) + Math.abs(dy) > 1) block.animate([
-                { transform: `translate(${dx}px, ${dy}px)` }, { transform: 'none' },
-            ], { duration: 175, easing: 'ease-out' });
-        }
-    });
+function tidy() {
+    arrange(fitTiles(projection.value), compact.value, '');
 }
-
-function removeRow(row: number) {
-    if (canvas.value.rows[row]?.cells.some(cell => cell.blocks.length)) return;
-    change(`Removed empty row ${row + 1}.`, next => { next.rows.splice(row, 1); });
-    focusControl(`[data-row-insert="${row}"]`);
-}
-
 function blockLabel(block: WorkspaceHomeBlock) {
     switch (block.kind) {
+        case 'generated': return block.title;
         case 'heading': return block.text ?? 'Theme heading';
         case 'text': return block.text ?? 'Theme text';
         case 'artwork': return 'Artwork';
@@ -508,33 +512,31 @@ function blockLabel(block: WorkspaceHomeBlock) {
     }
 }
 
-function appendBlock(block: WorkspaceHomeBlock, preferred: WorkspaceHomeColumns = 1) {
+function appendBlock(block: WorkspaceHomeBlock, preferred?: WorkspaceHomeColumns) {
     const place = target.value;
-    if (!place || !place.replace && blockCount.value >= maxBlocks) return;
-    if (place.replace) {
-        const location = locate(canvas.value, place.replace);
-        if (!location) return;
-        change(`Replaced the widget with ${blockLabel(block)}.`, next => {
-            next.rows[location.row]!.cells[location.cell]!.blocks[location.index] = block;
-        });
-        target.value = undefined;
-        focusInserted(block);
-        return;
-    }
-    change(`Added ${blockLabel(block) || 'empty text'} to row ${place.row + 1}, column group ${place.cell + 1}.`, next => {
-        const row = next.rows[place.row]!;
-        const existing = place.insert ? undefined : row.cells[place.cell];
-        const cell = existing ?? { id: crypto.randomUUID(), span: 1, blocks: [] };
-        if (!existing) row.cells.splice(place.cell, 0, cell);
-        if (!cell.blocks.length && preferred === 2 && row.columns >= 2 && row.cells[place.cell + 1]?.span === 1 &&
-            !row.cells[place.cell + 1]?.blocks.length) {
-            cell.span = 2;
-            row.cells.splice(place.cell + 1, 1);
+    if (!place || (!place.replace && blockCount.value >= maxBlocks)) return;
+    const existing = place.replace ? locate(canvas.value, place.replace) : undefined;
+    if (place.replace && !existing) return;
+    change('Added ' + (blockLabel(block) || 'text') + '.', next => {
+        if (existing) {
+            next.rows[existing.row]!.cells[existing.cell]!.blocks[existing.index] = block;
+            for (const list of [next.grid, next.compactGrid]) {
+                const tile = list?.find(t => t.id === place.replace);
+                if (tile) tile.id = block.id;
+            }
+            return;
         }
-        cell.blocks.push(block);
+        const width = preferred ? Math.min(12, preferred * 4) : block.kind === 'action' ? 4 : 12;
+        const base = projection.value;
+        const draft = newTile(block, place.y ?? 0, Math.max(compact.value ? 6 : 3, width));
+        const tile = place.y == null ? firstOpening(base, draft) : { ...draft, x: place.x ?? 0 };
+        next[compact.value ? 'compactGrid' : 'grid'] = placeTile([...base, tile], tile, false).tiles;
+        appendHomeBlock(next, block);
     });
+    if (!locate(canvas.value, block.id)) return;
     target.value = undefined;
     focusInserted(block);
+    void nextTick(() => blockElement(block.id)?.scrollIntoView({ block: 'nearest' }));
 }
 
 function addBuiltin(item: typeof builtins[number]) {
@@ -606,7 +608,6 @@ function placeTools() {
     const block = blockElement(selected.value);
     if (!root || !element || !block) {
         toolsAt.value = undefined;
-        coveredRows.value = [];
         return;
     }
     const frame = root.getBoundingClientRect();
@@ -620,24 +621,17 @@ function placeTools() {
     const aboveY = target.top - gap - height;
     const belowY = target.bottom + gap;
     const sideY = Math.max(menuTop.value, target.top + (target.height - height) / 2);
-    const occupied = [...root.querySelectorAll('.workspace-chat-home-block, .home-add')]
+    const occupied = [...root.querySelectorAll('.workspace-chat-home-block, .grid-add')]
         .filter(node => node !== block).map(node => node.getBoundingClientRect());
-    const stackTop = block.closest('.workspace-chat-home-cell')?.getBoundingClientRect().top ?? target.top;
     const candidates = [
         { left: center, top: aboveY }, { left: center, top: belowY },
         { left: target.right + 16, top: sideY }, { left: target.left - width - 16, top: sideY },
-        { left: center, top: stackTop - gap - height },
     ];
     const spot = candidates.find(({ left, top }) =>
         left >= pane.left + 6 && left + width < pane.right - 6 && top >= menuTop.value && top + height < pane.bottom &&
         !occupied.some(rect => rect.left < left + width && rect.right > left && rect.top < top + height && rect.bottom > top))
         ?? { left: center, top: roomAbove ? aboveY : belowY };
     const above = spot.top < target.top;
-    // Row controls under the toolbar fade out rather than peek around it.
-    coveredRows.value = [...root.querySelectorAll<HTMLElement>('.home-row-chrome')].filter(chrome => {
-        const rect = chrome.getBoundingClientRect();
-        return rect.left < spot.left + width && rect.right > spot.left && rect.top < spot.top + height && rect.bottom > spot.top;
-    }).map(chrome => Number(chrome.dataset.row));
     // Screen measurements include the app's UI zoom; CSS offsets do not.
     const zoom = frame.width / root.offsetWidth || 1;
     toolsAt.value = {
@@ -671,7 +665,7 @@ function removeBlock() {
     });
     clearSelection();
     offerUndo('Block removed');
-    focusControl(`[data-cell-add="${place.row}-${place.cell}"]`);
+    focusControl('.grid-add');
 }
 
 function duplicateBlock() {
@@ -679,237 +673,18 @@ function duplicateBlock() {
     const block = selectedBlock.value;
     if (!place || !block || blockCount.value >= maxBlocks) return;
     const duplicate = { ...copy(block), id: crypto.randomUUID() };
-    change(`Duplicated ${blockLabel(block)}.`, next => {
-        next.rows[place.row]!.cells[place.cell]!.blocks.splice(place.index + 1, 0, duplicate);
+    const tile = selectedTile.value;
+    if (!tile) return;
+    change('Duplicated ' + blockLabel(block) + '.', next => {
+        const added = { ...tile, id: duplicate.id, y: tile.y + tile.h };
+        next[compact.value ? 'compactGrid' : 'grid'] = placeTile([...projection.value, added], added, false).tiles;
+        appendHomeBlock(next, duplicate);
     });
     selectBlock(duplicate.id);
     focusBlock(duplicate.id);
 }
-
-function relocate(id: string, destination: { row: number; cell: number; index: number; insert?: true }) {
-    const from = locate(canvas.value, id);
-    const block = from && canvas.value.rows[from.row]?.cells[from.cell]?.blocks[from.index];
-    const { row, cell, index, insert } = destination;
-    if (!from || !block || (from.row === row && from.cell === cell && from.index === index)) return;
-    animateReflow();
-    change(`Moved ${blockLabel(block)} to row ${row + 1}, column group ${cell + 1}, position ${index + 1}.`, next => {
-        next.rows[from.row]!.cells[from.cell]!.blocks.splice(from.index, 1);
-        const destinationRow = next.rows[row]!;
-        if (insert || !destinationRow.cells[cell]) destinationRow.cells.splice(cell, 0, { id: crypto.randomUUID(), span: 1, blocks: [] });
-        destinationRow.cells[cell]!.blocks.splice(index, 0, block);
-    });
-    settle(id);
-}
-/** After a move the block stays selected; an open settings sheet stays open and keeps focus. */
-function settle(id: string) {
-    selectBlock(id, panel.value === 'block');
-    if (!isMobile.value || !panel.value) focusBlock(id);
-}
-/** Moves a block one step in reading order. Into a neighbouring column it trades places, like dragging. */
-function stepBlock(id: string, step: -1 | 1) {
-    const place = locate(canvas.value, id);
-    if (!place) return;
-    const { row, cell, index } = place;
-    const cells = canvas.value.rows[row]!.cells;
-    const within = cells[cell]!.blocks[index + step];
-    if (within) return swapBlocks(id, within.id);
-    const neighbour = cells[cell + step];
-    if (neighbour) {
-        const other = neighbour.blocks.at(step > 0 ? 0 : -1);
-        return other ? swapBlocks(id, other.id) : relocate(id, { row, cell: cell + step, index: 0 });
-    }
-    const next = canvas.value.rows[row + step];
-    if (!next) return announce(step > 0 ? 'Already the last block.' : 'Already the first block.');
-    const last = Math.max(0, next.cells.length - 1);
-    relocate(id, step > 0 ? { row: row + step, cell: 0, index: 0 } : { row: row + step, cell: last, index: next.cells[last]?.blocks.length ?? 0 });
-}
-function startResize(event: PointerEvent, row: WorkspaceHomeRow, cell: WorkspaceHomeCell) {
-    const handle = event.currentTarget as HTMLElement;
-    const rowElement = handle.closest<HTMLElement>('.workspace-chat-home-row');
-    const cellElement = handle.closest<HTMLElement>('.workspace-chat-home-cell');
-    if (!rowElement || !cellElement) return;
-    event.preventDefault();
-    handle.setPointerCapture(event.pointerId);
-    const style = getComputedStyle(rowElement);
-    const tracks = style.gridTemplateColumns.split(' ').length;
-    const gap = parseFloat(style.columnGap) || 0;
-    const unit = (rowElement.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight) - gap * (tracks - 1)) / tracks;
-    const left = cellElement.getBoundingClientRect().left;
-    const zoom = rowElement.getBoundingClientRect().width / rowElement.offsetWidth || 1;
-    const index = canvas.value.rows.findIndex(item => item.id === row.id);
-    if (index < 0) return;
-    // The projected cell may be narrower than the saved span. A click must not shrink it.
-    const original = row.cells.find(item => item.id === cell.id)!.span;
-    resizing.value = { row: index, cellId: cell.id, span: original };
-    const move = (moved: PointerEvent) => {
-        const snapped = Math.round(((moved.clientX - left) / zoom + gap) / (unit + gap));
-        const span = snapped >= tracks && original > tracks
-            ? original : Math.min(tracks, Math.max(1, snapped)) as WorkspaceHomeColumns;
-        if (resizing.value?.span === span) return;
-        animateReflow();
-        resizing.value = { row: index, cellId: cell.id, span };
-    };
-    const finish = (event: PointerEvent) => {
-        handle.removeEventListener('pointermove', move);
-        handle.removeEventListener('pointerup', finish);
-        handle.removeEventListener('lostpointercapture', finish);
-        const span = resizing.value?.span;
-        resizing.value = undefined;
-        if (event.type === 'pointerup' && span) resizeCell(index, cell.id, span);
-        void nextTick(placeTools);
-    };
-    handle.addEventListener('pointermove', move);
-    handle.addEventListener('pointerup', finish);
-    handle.addEventListener('lostpointercapture', finish);
-}
-function nudgeWidth(row: WorkspaceHomeRow, step: -1 | 1) {
-    if (!selectionCell.value) return;
-    const span = selectionCell.value.cell.span + step;
-    if (span >= 1 && span <= row.columns) setWidth(span as WorkspaceHomeColumns);
-}
-function startDrag(event: DragEvent, id: string) {
-    if (touch) { event.preventDefault(); return; }
-    if (!event.dataTransfer) return;
-    dragged.value = id;
-    event.dataTransfer.effectAllowed = 'move';
-    event.dataTransfer.setData('text/plain', id);
-    // Show the whole block under the pointer, not the grip or the invisible hit area.
-    const block = (event.target as HTMLElement).closest<HTMLElement>('.workspace-chat-home-block');
-    if (block) {
-        const box = block.getBoundingClientRect();
-        event.dataTransfer.setDragImage(block, event.clientX - box.left, event.clientY - box.top);
-    }
-}
-function dragTo(event: DragEvent, row: number, cell: number, index: number, insert?: true) {
-    if (!dragged.value) return;
-    event.preventDefault();
-    event.stopPropagation();
-    if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
-    draggingTo.value = { row, cell, index, insert };
-}
-/** Over a block: reorder within its own cell (top or bottom half), or trade places with a block elsewhere. */
-function overBlock(element: HTMLElement, y: number, id: string) {
-    const from = locate(canvas.value, dragged.value);
-    const to = locate(canvas.value, id);
-    draggingTo.value = undefined;
-    if (!from || !to || id === dragged.value) return;
-    if (from.row !== to.row || from.cell !== to.cell) draggingTo.value = { ...to, swap: id };
-    else {
-        const box = element.getBoundingClientRect();
-        const index = to.index + Number(y > box.top + box.height / 2);
-        if (index !== from.index && index !== from.index + 1) draggingTo.value = { ...to, index };
-    }
-}
-
-// Do not claim a scrolling gesture. Only a stationary press lifts the block.
-let hold: ReturnType<typeof setTimeout> | undefined;
-let edgeFrame = 0;
-let touch: { x: number; y: number } | undefined;
-const liftedBlock = computed(() => {
-    const at = locate(canvas.value, dragged.value);
-    return at ? canvas.value.rows[at.row]!.cells[at.cell]!.blocks[at.index] : undefined;
-});
-const lift = shallowRef<{ x: number; y: number }>();
-function touchStart(event: TouchEvent) {
-    if (event.touches.length !== 1) return cancelTouch();
-    const hit = (event.target as HTMLElement).closest('.home-block-hit, .home-block-handle');
-    const id = hit?.closest<HTMLElement>('[data-block]')?.dataset.block;
-    if (!id || preview.value || (isMobile.value && panel.value)) return;
-    const point = event.touches[0]!;
-    touch = { x: point.clientX, y: point.clientY };
-    hold = setTimeout(() => {
-        if (!touch) return;
-        dragged.value = id;
-        lift.value = { x: touch.x, y: touch.y };
-        announce('Lifted block. Drag to another block to swap, or to an empty slot to move.');
-    }, 380);
-}
-function touchMove(event: TouchEvent) {
-    if (!touch) return;
-    const point = event.touches[0]!;
-    const x = point.clientX;
-    const y = point.clientY;
-    if (!lift.value) {
-        if (Math.hypot(x - touch.x, y - touch.y) > 8) cancelTouch();
-        return;
-    }
-    event.preventDefault();
-    lift.value = { x, y };
-    updateTouchTarget();
-}
-function updateTouchTarget() {
-    cancelAnimationFrame(edgeFrame);
-    if (!lift.value) return;
-    const { x, y } = lift.value;
-    const scroller = editor.value?.closest('.chat-input-wrapper');
-    if (scroller) {
-        const bottom = scroller.getBoundingClientRect().bottom;
-        const step = y < menuTop.value + 32 ? -7 : y > bottom - 44 ? 7 : 0;
-        if (step) {
-            const before = scroller.scrollTop;
-            scroller.scrollTop += step;
-            if (scroller.scrollTop !== before) edgeFrame = requestAnimationFrame(updateTouchTarget);
-        }
-    }
-    const target = document.elementFromPoint(x, y)?.closest<HTMLElement>('[data-block], [data-cell-add]');
-    draggingTo.value = undefined;
-    if (!target || !editor.value?.contains(target)) return;
-    if (target.dataset.block) overBlock(target, y, target.dataset.block);
-    else if (target.dataset.cellAdd) {
-        const [r, c, empty] = target.dataset.cellAdd.split('-');
-        const row = Number(r), cell = Number(c);
-        const index = empty ? 0 : canvas.value.rows[row]?.cells[cell]?.blocks.length ?? 0;
-        draggingTo.value = { row, cell, index, insert: empty ? true : undefined };
-    }
-}
-function cancelTouch() {
-    clearTimeout(hold);
-    cancelAnimationFrame(edgeFrame);
-    touch = undefined;
-    if (lift.value) endDrag();
-    lift.value = undefined;
-}
-function touchEnd(event: TouchEvent) {
-    if (touch && lift.value && Math.hypot(lift.value.x - touch.x, lift.value.y - touch.y) < 8 && !draggingTo.value) {
-        event.preventDefault();
-        selectBlock(dragged.value, true);
-        quickActions.value = isMobile.value;
-    } else if (lift.value) drop(event);
-    cancelTouch();
-}
-useEventListener(window, 'blur', cancelTouch);
-onBeforeUnmount(cancelTouch);
-function endDrag() {
-    dragged.value = '';
-    draggingTo.value = undefined;
-}
-function drop(event: DragEvent | TouchEvent) {
-    event.preventDefault();
-    const position = draggingTo.value;
-    const id = dragged.value;
-    endDrag();
-    if (!position || !id) return;
-    if (position.swap) return swapBlocks(id, position.swap);
-    const from = locate(canvas.value, id);
-    const earlier = !position.insert && from?.row === position.row && from.cell === position.cell && from.index < position.index;
-    relocate(id, { ...position, index: position.index - Number(earlier) });
-}
-function swapBlocks(id: string, other: string) {
-    const a = locate(canvas.value, id);
-    const b = locate(canvas.value, other);
-    if (!a || !b) return;
-    const first = canvas.value.rows[a.row]!.cells[a.cell]!.blocks[a.index]!;
-    const second = canvas.value.rows[b.row]!.cells[b.cell]!.blocks[b.index]!;
-    animateReflow();
-    change(`Swapped ${blockLabel(first) || 'empty text'} with ${blockLabel(second) || 'empty text'}.`, next => {
-        next.rows[a.row]!.cells[a.cell]!.blocks[a.index] = second;
-        next.rows[b.row]!.cells[b.cell]!.blocks[b.index] = first;
-    });
-    settle(id);
-}
 function replaceWidget() {
-    const location = locate(canvas.value, selected.value);
-    if (location) target.value = { row: location.row, cell: location.cell, replace: selected.value };
+    if (selected.value) target.value = { replace: selected.value };
 }
 
 function updateCopy(id: string, text: string, field: CopyField = 'text') {
@@ -961,8 +736,7 @@ function keyboard(event: KeyboardEvent) {
             const id = selected.value;
             clearSelection();
             if (id) focusBlock(id);
-        } else if (insertRowAt.value !== undefined) insertRowAt.value = undefined;
-        else if (!saving.value) open.value = false;
+        } else if (!saving.value) void done();
         return;
     }
     if (event.key.toLowerCase() !== 'z' || !(event.ctrlKey || event.metaKey)) return;
@@ -1021,7 +795,10 @@ const missingArtwork = computed(() => {
 
 function removeMissingArtwork() {
     const missing = missingArtwork.value;
-    change('Removed missing artwork.', next => {
+    change('Removed missing assets.', next => {
+        for (const row of next.rows) for (const cell of row.cells) {
+            cell.blocks = cell.blocks.filter(block => block.kind !== 'generated' || !missing.has(block.assetId));
+        }
         for (const mode of ['light', 'dark'] as const) {
             const asset = next.backdrop?.[mode];
             if (next.backdrop && asset && missing.has(asset.assetId)) next.backdrop[mode] = null;
@@ -1038,8 +815,28 @@ async function resolveConflict(keep: boolean) {
     error.value = '';
     try {
         const current = await readPublished();
-        if (request !== generation) return;
+        if (request !== generation || !conflict.value || scope !== key.value) return;
         if (current.readFailed) throw new Error();
+        if (keep) {
+            const merged = reconcileHomeWidgets(canvas.value, current.layout, images.value);
+            if (!merged.layout) {
+                error.value = 'Make room for the published widgets in your draft, then try again.';
+                return;
+            }
+            if (merged.retired.length && !window.confirm(
+                'These widgets were replaced or removed: ' + merged.retired.join(', ') +
+                '. Use their published versions and discard local settings for those widgets? Your other edits will stay.'
+            )) return;
+            if (merged.settings.length && !window.confirm(
+                'Widget settings differ from the published version for ' + merged.settings.join(', ') +
+                '. Keep your draft settings for those widgets?'
+            )) return;
+            if (merged.retired.length || merged.added) {
+                replaceLayout(merged.layout);
+                clearSelection();
+                widgetEditNotice.value = 'Your draft now includes the latest published widgets. Review them before publishing.';
+            }
+        }
         state.value = current;
         baseRevision.value = current.revision;
         conflict.value = false;
@@ -1070,7 +867,7 @@ async function publish() {
     }
     const media = Object.entries(currentImages(layout.value));
     if (media.length > workspaceHomeMaxArtworkUploads || media.some(([, data]) => data.length > workspaceHomeMaxArtworkBytes * 4 / 3 + 32)) {
-        error.value = 'Use up to six new images under 1 MB per publish.';
+        error.value = 'Publish up to six new images or saved designs at a time.';
         return;
     }
     const publishing = localDraft;
@@ -1125,6 +922,45 @@ function actionField(field: 'label' | 'description' | 'icon', value?: string) {
         if (block.kind === 'action') block[field] = value;
     });
 }
+const numericWidgetAsset = computed(() => {
+    const block = selectedBlock.value;
+    return block?.kind === 'generated' && block.fields.some(field => field.type === 'number') ? block.assetId : undefined;
+});
+const minutes = shallowRef<Set<string>>();
+const timerReadFailed = ref(false);
+watch([numericWidgetAsset, key], async ([asset, scope], _, cleanup) => {
+    minutes.value = undefined;
+    timerReadFailed.value = false;
+    if (!asset || !scope) return;
+    const controller = new AbortController();
+    cleanup(() => controller.abort());
+    try {
+        const html = draftWidgetHtml(images.value[asset]) ?? await $fetch<string, string>(workspaceHomeAssetPath(asset), {
+            responseType: 'text', signal: controller.signal,
+        });
+        if (!controller.signal.aborted) minutes.value = timerFields(html);
+    } catch {
+        if (!controller.signal.aborted) timerReadFailed.value = true;
+    }
+}, { flush: 'sync' });
+
+function generatedSetting(index: number, event: Event) {
+    const input = event.target as HTMLInputElement;
+    const value = input.value;
+    const block = selectedBlock.value;
+    const field = block?.kind === 'generated' && block.fields[index];
+    if (!field) return;
+    if (field.type === 'number' && (!minutes.value || (minutes.value.has(field.key) && !validTimerMinutes(value)))) {
+        input.value = field.value;
+        rejection = error.value = 'Enter a timer duration between 1 and 1440 minutes.';
+        announce(rejection);
+        return;
+    }
+    updateBlock('Updated the widget setting.', block => {
+        if (block.kind === 'generated' && block.fields[index]) block.fields[index].value = value;
+    });
+}
+
 function widgetSetting(id: string, event: Event) {
     const value = (event.target as HTMLSelectElement).value;
     updateBlock('Updated the widget display.', block => {
@@ -1140,24 +976,21 @@ function textValue(block: WorkspaceHomeBlock) {
     if (block.kind === 'text') return (block.text ?? appearance.value?.description) || '';
     return '';
 }
-function showPicker(row: number, cell: number, insert?: true) {
-    target.value = { row, cell, insert };
+function showPicker(x?: number, y?: number) {
+    if (blockCount.value >= maxBlocks) {
+        error.value = 'Remove a widget before adding another. Home holds up to 32 widgets.';
+        return;
+    }
+    clearSelection();
+    target.value = { x, y };
 }
 function closePicker() {
-    const place = target.value;
+    const id = target.value?.replace;
     target.value = undefined;
-    if (place?.replace) focusBlock(place.replace);
-    else if (place) focusControl(`[data-cell-add="${place.row}-${place.cell}${place.insert ? '-empty' : ''}"]`);
-}
-function startRow(index: number) {
-    insertRowAt.value = insertRowAt.value === index ? undefined : index;
-    if (insertRowAt.value !== undefined) focusControl('[data-row-preset]');
+    if (id) focusBlock(id);
+    else focusControl('.grid-add');
 }
 const fieldValue = (event: Event) => (event.target as HTMLInputElement).value;
-function cellIndex(row: number, cell: WorkspaceHomeCell) {
-    return canvas.value.rows[row]!.cells.findIndex(item => item.id === cell.id);
-}
-
 const isText = (block: WorkspaceHomeBlock) => block.kind === 'heading' || block.kind === 'text';
 const editingText = (block: WorkspaceHomeBlock) => selected.value === block.id && isText(block);
 // Empty text shows its placeholder in place, so it never turns into an invisible block.
@@ -1172,12 +1005,6 @@ const shownIcons = computed(() => {
 /** Transient resize and icon previews never enter the draft or undo history. */
 const shown = computed(() => {
     const icon = previewIcon.value;
-    const width = resizing.value;
-    if (width) {
-        const draft = copy(canvas.value);
-        applyWidth(draft.rows[width.row]!, width.cellId, width.span);
-        return draft;
-    }
     if (!icon) return canvas.value;
     return { ...canvas.value, rows: canvas.value.rows.map(row => ({ ...row, cells: row.cells.map(cell => ({
         ...cell, blocks: cell.blocks.map(block => block.id === selected.value && block.kind === 'action' ? { ...block, icon } : block),
@@ -1189,6 +1016,7 @@ function closeIcons() {
 }
 function kindName(block: WorkspaceHomeBlock) {
     switch (block.kind) {
+        case 'generated': return block.title;
         case 'heading': return 'Heading';
         case 'text': return 'Text';
         case 'artwork': return 'Artwork';
@@ -1208,12 +1036,15 @@ function kindIcon(block: WorkspaceHomeBlock): string {
 }
 const status = computed(() => {
     if (conflict.value) return { tone: 'warning', label: 'Draft out of date' };
-    if (dirty.value) return { tone: 'draft', label: 'Unpublished changes' };
+    if (draftWarning.value) return { tone: 'warning', label: 'Check draft storage' };
+    if (writing.value) return { tone: 'draft', label: 'Saving draft…' };
+    if (dirty.value) return { tone: 'draft', label: 'Draft saved on this device' };
     if (!state.value?.layout) return null;
     return { tone: 'idle', label: 'Matches published version' };
 });
 const moreItems = computed(() => [[
     ...isMobile.value ? [{ label: 'Backdrop', icon: 'i-lucide-wallpaper', onSelect: () => { clearSelection(); panel.value = 'backdrop'; } }] : [],
+    { label: 'Close gaps', icon: 'i-lucide-layout-grid', disabled: !blockCount.value, onSelect: tidy },
     { label: 'Reset to theme', icon: 'i-lucide-rotate-ccw', disabled: layout.value === null, onSelect: resetToTheme },
     {
         label: 'Clear layout', icon: 'i-lucide-eraser', color: 'error' as const,
@@ -1225,10 +1056,9 @@ onMounted(() => { announce('Editing the start screen. Select anything to change 
 
 <template>
     <div
-        ref="editor" class="home-edit chat-empty-state" :class="{ 'home-edit--preview': preview, 'home-edit--dragging': !!dragged }"
+        ref="editor" class="home-edit chat-empty-state" :class="{ 'home-edit--preview': preview }"
         :style="sheetSpace ? { paddingBottom: sheetSpace + 'px' } : undefined"
-        :data-layout="appearance?.layout ?? 'cards'" @dragover="draggingTo = undefined"
-        @touchstart.passive="touchStart" @touchmove="touchMove" @touchend="touchEnd" @touchcancel="cancelTouch"
+        :data-layout="appearance?.layout ?? 'cards'"
         role="region" aria-label="Customize start screen" @keydown="keyboard"
     >
         <div role="status" aria-live="polite" class="sr-only">{{ notice }}</div>
@@ -1236,30 +1066,6 @@ onMounted(() => { announce('Editing the start screen. Select anything to change 
             {{ recovery }}
             <UButton variant="link" color="primary" @click="undo()">Undo</UButton>
         </div>
-        <Teleport to="body">
-            <div v-if="lift && liftedBlock" class="home-lift" aria-hidden="true"
-                :style="{ left: lift.x + 'px', top: lift.y + 'px' }">
-                <UIcon :name="kindIcon(liftedBlock)" />
-                <span>{{ blockLabel(liftedBlock) || kindName(liftedBlock) }}</span>
-            </div>
-        </Teleport>
-        <DefinePresets v-slot="{ at }">
-            <div class="home-presets" :class="{ 'home-presets--end': at === canvas.rows.length }" role="group" aria-label="Choose a row layout">
-                <div class="home-presets-header">
-                    <span>New row</span>
-                    <UButton size="xs" color="neutral" variant="ghost" icon="i-lucide-x" aria-label="Cancel adding a row" @click="insertRowAt = undefined" />
-                </div>
-                <div class="home-presets-grid">
-                    <button
-                        v-for="count in columns" :key="count" type="button" class="home-preset"
-                        :data-row-preset="count === 1 ? '' : undefined" @click="addRow(at, count)"
-                    >
-                        <span aria-hidden="true" class="home-preset-diagram"><i v-for="track in count" :key="track" /></span>
-                        {{ count }} {{ count === 1 ? 'column' : 'columns' }}
-                    </button>
-                </div>
-            </div>
-        </DefinePresets>
         <DefineBackdrop>
             <section class="home-sheet-section">
                 <h4>Image</h4>
@@ -1293,15 +1099,15 @@ onMounted(() => { announce('Editing the start screen. Select anything to change 
                 <UButton color="neutral" variant="ghost" icon="i-lucide-eye-off" @click="change('Hid the backdrop.', next => { next.backdrop = null; })">Hide backdrop</UButton>
             </div>
         </DefineBackdrop>
-        <DefineRowStyle>
-            <template v-if="styledRow">
+        <DefineTileStyle>
+            <template v-if="selectedTile">
                 <section class="home-sheet-section">
                     <h4>Background</h4>
-                    <div class="home-surfaces" role="group" aria-label="Row background">
+                    <div class="home-surfaces" role="group" aria-label="Widget background">
                         <button
                             v-for="option in surfaces" :key="option.label" type="button" class="home-surface"
-                            :aria-pressed="styledRow.row.style?.surface === option.value"
-                            @click="setRowStyle('surface', option.value, option.label)"
+                            :aria-pressed="selectedTile.style?.surface === option.value"
+                            @click="setTileStyle('surface', option.value)"
                         >
                             <span class="home-surface-swatch" :data-swatch="option.value ?? 'theme'" aria-hidden="true" />
                             {{ option.label }}
@@ -1309,17 +1115,25 @@ onMounted(() => { announce('Editing the start screen. Select anything to change 
                     </div>
                 </section>
                 <section class="home-sheet-section">
-                    <h4>Spacing</h4>
-                    <div class="home-seg home-seg--fill" role="group" aria-label="Row spacing">
+                    <h4>Padding</h4>
+                    <div class="home-seg home-seg--fill" role="group" aria-label="Widget padding">
                         <button
                             v-for="option in spacings" :key="option.label" type="button" class="flex-1"
-                            :aria-pressed="styledRow.row.style?.spacing === option.value"
-                            @click="setRowStyle('spacing', option.value, option.label)"
+                            :aria-pressed="selectedTile.style?.spacing === option.value"
+                            @click="setTileStyle('spacing', option.value)"
                         >{{ option.label }}</button>
                     </div>
                 </section>
+                <section class="home-sheet-section">
+                    <h4>Vertical alignment</h4>
+                    <div class="home-seg home-seg--fill" role="group" aria-label="Vertical alignment">
+                        <button v-for="option in alignments" :key="option.label" type="button"
+                            :aria-pressed="selectedTile.style?.align === option.value"
+                            @click="setTileStyle('align', option.value)">{{ option.label }}</button>
+                    </div>
+                </section>
             </template>
-        </DefineRowStyle>
+        </DefineTileStyle>
         <DefineTextColor>
             <template v-if="selectedBlock && (selectedBlock.kind === 'heading' || selectedBlock.kind === 'text')">
                 <TemplateColorField
@@ -1364,31 +1178,48 @@ onMounted(() => { announce('Editing the start screen. Select anything to change 
                     </select>
                 </label>
             </template>
+            <template v-if="selectedBlock?.kind === 'generated'">
+                <label v-for="(field, index) in selectedBlock.fields" :key="field.key" class="home-field">
+                    <span>{{ field.label }}</span>
+                    <input class="home-select" :type="field.type" :value="field.value" maxlength="250"
+                        :disabled="field.type === 'number' && !minutes"
+                        :min="minutes?.has(field.key) ? 1 : undefined" :max="minutes?.has(field.key) ? 1440 : undefined"
+                        :step="field.type === 'number' ? 'any' : undefined" @change="generatedSetting(index, $event)" />
+                    <span v-if="field.type === 'number' && timerReadFailed" role="alert">Could not load number settings. Reselect the widget to retry.</span>
+                </label>
+            </template>
         </DefineWidgetSettings>
         <DefineWidth>
-            <div v-if="selectionCell && selectionCell.row.columns > 1" class="home-width" role="group" aria-label="Resize">
-                <span>Width</span>
-                <button v-for="n in selectionCell.row.columns" :key="n" type="button"
-                    :aria-label="n + (n === 1 ? ' column' : ' columns')" :aria-pressed="selectionCell.cell.span === n"
-                    @click="setWidth(n as WorkspaceHomeColumns)">{{ n }}</button>
-            </div>
-            <p
-                v-if="isMobile && selectionCell && selectionCell.row.columns > 1 && selectionCell.row.cells.some(cell => cell.blocks.some(block => block.kind === 'action'))"
-                class="home-sheet-subtitle min-[480px]:hidden"
-            >
-                Shortcuts stack here. Width applies on larger screens.
-            </p>
+            <template v-if="selectedTile">
+                <div class="home-width" role="group" aria-label="Width">
+                    <span>Width</span>
+                    <button type="button" aria-label="Narrower" :disabled="selectedTile.w <= (compact ? 6 : 3)" @click="setTile({ ...selectedTile, w: selectedTile.w - 1 })">−</button>
+                    <output>{{ selectedTile.w }} / 12</output>
+                    <button type="button" aria-label="Wider" :disabled="selectedTile.w === 12" @click="setTile({ ...selectedTile, w: selectedTile.w + 1 })">+</button>
+                </div>
+                <div class="home-width" role="group" aria-label="Height">
+                    <span>Height</span>
+                    <button type="button" aria-label="Shorter" :disabled="selectedTile.h <= 1" @click="setTile({ ...selectedTile, h: selectedTile.h - 1, fixed: true })">−</button>
+                    <output>{{ selectedTile.fixed ? selectedTile.h : 'Auto' }}</output>
+                    <button type="button" aria-label="Taller" :disabled="selectedTile.h >= 24" @click="setTile({ ...selectedTile, h: selectedTile.h + 1, fixed: true })">+</button>
+                </div>
+                <UButton v-if="selectedTile.fixed" color="neutral" variant="ghost" size="sm" @click="setTile({ ...selectedTile, fixed: undefined })">Fit height to content</UButton>
+                <div class="home-sheet-grid" v-if="gridBands(projection).length > 1">
+                    <UButton color="neutral" variant="soft" size="sm" :disabled="selectedBand <= 0" @click="shiftRow(-1)">Move row up</UButton>
+                    <UButton color="neutral" variant="soft" size="sm" :disabled="selectedBand >= gridBands(projection).length - 1" @click="shiftRow(1)">Move row down</UButton>
+                </div>
+                <details class="home-icon-details"><summary>Appearance</summary><ReuseTileStyle /></details>
+            </template>
         </DefineWidth>
         <DefineSheet>
                 <header class="home-sheet-header">
                     <span class="home-sheet-icon" aria-hidden="true">
-                        <UIcon :name="panel === 'backdrop' ? 'i-lucide-wallpaper' : panel === 'row' ? 'i-lucide-palette' : selectedBlock ? kindIcon(selectedBlock) : 'i-lucide-square'" />
+                        <UIcon :name="panel === 'backdrop' ? 'i-lucide-wallpaper' : selectedBlock ? kindIcon(selectedBlock) : 'i-lucide-square'" />
                     </span>
                     <div class="min-w-0 flex-1">
-                        <h3 class="home-sheet-title">{{ panel === 'backdrop' ? 'Backdrop' : panel === 'row' ? 'Row ' + ((styledRow?.index ?? 0) + 1) : selectedBlock ? kindName(selectedBlock) : '' }}</h3>
+                        <h3 class="home-sheet-title">{{ panel === 'backdrop' ? 'Backdrop' : selectedBlock ? kindName(selectedBlock) : '' }}</h3>
                         <p v-if="!quickActions && selectedBlock && isText(selectedBlock)" class="home-sheet-subtitle">Type directly on the screen.</p>
                         <p v-else-if="panel === 'backdrop'" class="home-sheet-subtitle">Behind everything on the start screen.</p>
-                        <p v-else-if="panel === 'row'" class="home-sheet-subtitle">The box around this row and the space inside it.</p>
                     </div>
                     <UButton icon="i-lucide-x" color="neutral" variant="ghost" aria-label="Close element controls" @click="clearSelection" />
                 </header>
@@ -1398,18 +1229,15 @@ onMounted(() => { announce('Editing the start screen. Select anything to change 
                         <ReuseBackdrop />
                     </template>
 
-                    <template v-else-if="panel === 'row' && styledRow">
-                        <ReuseRowStyle />
-                    </template>
-
                     <template v-else-if="selectedBlock">
                         <section class="home-sheet-section">
                             <h4>Arrange</h4>
                             <div class="home-sheet-grid">
-                                <UButton color="neutral" variant="soft" icon="i-lucide-arrow-up" @click="stepBlock(selected, -1)">Move up</UButton>
-                                <UButton color="neutral" variant="soft" icon="i-lucide-arrow-down" @click="stepBlock(selected, 1)">Move down</UButton>
+                                <UButton color="neutral" variant="soft" icon="i-lucide-arrow-up" @click="shift(0, -1)">Move up</UButton>
+                                <UButton color="neutral" variant="soft" icon="i-lucide-arrow-down" @click="shift(0, 1)">Move down</UButton>
                                 <UButton color="neutral" variant="soft" icon="i-lucide-copy" :disabled="blockCount >= maxBlocks" @click="duplicateBlock">Duplicate</UButton>
-                                <UButton v-if="selectedBlock.kind === 'widget'" color="neutral" variant="soft" icon="i-lucide-repeat-2" @click="replaceWidget">Replace</UButton>
+                                <SaveHomeWidget v-if="selectedBlock.kind === 'generated'" :block="selectedBlock" :html="draftWidgetHtml(images[selectedBlock.assetId])" />
+                                <UButton v-if="selectedBlock.kind === 'widget' || selectedBlock.kind === 'generated'" color="neutral" variant="soft" icon="i-lucide-repeat-2" @click="replaceWidget">Replace</UButton>
                             </div>
                             <ReuseWidth />
                         </section>
@@ -1451,7 +1279,7 @@ onMounted(() => { announce('Editing the start screen. Select anything to change 
                                 <ReuseIconPicker />
                             </details>
                         </section>
-                        <section v-else-if="selectedWidget?.settings?.length" class="home-sheet-section">
+                        <section v-else-if="hasWidgetSettings" class="home-sheet-section">
                             <h4>Display</h4>
                             <ReuseWidgetSettings />
                         </section>
@@ -1469,22 +1297,22 @@ onMounted(() => { announce('Editing the start screen. Select anything to change 
             :draft-images="images"
         />
 
-        <!-- Floating edit bar: everything that affects the whole screen. -->
+        <!-- Editor toolbar -->
         <div class="home-edit-bar" role="toolbar" aria-label="Start screen editing">
-            <span v-if="loading || status" class="home-edit-status" :data-tone="status?.tone">
-                <span class="home-edit-status-dot" aria-hidden="true" />
-                <span class="home-edit-status-label home-label">{{ loading ? 'Loading…' : status?.label }}</span>
-            </span>
+            <UButton color="neutral" variant="ghost" icon="i-lucide-plus" aria-label="Open widget gallery" title="Widgets"
+                :disabled="preview || !state?.canEdit || state.readFailed || blockCount >= maxBlocks" @click="showPicker()">
+                <span class="home-label">Widgets</span>
+            </UButton>
             <div class="home-seg" role="group" aria-label="Editor view">
-                <button type="button" :aria-pressed="!preview" @click="preview = false">
+                <button type="button" title="Edit" :aria-pressed="!preview" @click="preview = false">
                     <UIcon name="i-lucide-pencil" aria-hidden="true" /><span class="home-label">Edit</span>
                 </button>
-                <button type="button" :aria-pressed="preview" @click="preview = true; clearSelection()">
+                <button type="button" title="Preview" :aria-pressed="preview" @click="preview = true; clearSelection()">
                     <UIcon name="i-lucide-eye" aria-hidden="true" /><span class="home-label">Preview</span>
                 </button>
             </div>
-            <!-- Edit tools stay in place (dimmed) during preview so the bar keeps its width. -->
-            <div class="home-edit-tools" :inert="preview || !state?.canEdit || state.readFailed">
+            <!-- Keep Undo and Redo available in Preview. -->
+            <div class="home-edit-tools" :inert="!state?.canEdit || state.readFailed">
                 <span class="home-edit-divider" aria-hidden="true" />
                 <UTooltip text="Undo" :kbds="['meta', 'z']">
                     <UButton icon="i-lucide-undo-2" color="neutral" variant="ghost" aria-label="Undo layout change" class="home-bar-icon" :disabled="!history.canUndo.value" @click="undo()" />
@@ -1493,23 +1321,21 @@ onMounted(() => { announce('Editing the start screen. Select anything to change 
                     <UButton icon="i-lucide-redo-2" color="neutral" variant="ghost" aria-label="Redo layout change" class="home-bar-icon" :disabled="!history.canRedo.value" @click="undo(true)" />
                 </UTooltip>
                 <UPopover
-                    v-if="!isMobile" :open="panel === 'backdrop'" :content="{ ...menu(), align: 'start' }"
+                    v-if="!isMobile" :open="panel === 'backdrop'" :disabled="preview" :content="{ ...menu(), align: 'start' }"
                     @update:open="(value: boolean) => { if (value) { clearSelection(); panel = 'backdrop'; } else if (panel === 'backdrop') panel = undefined; }"
                 >
                     <UButton
                         icon="i-lucide-wallpaper" color="neutral" :variant="panel === 'backdrop' ? 'soft' : 'ghost'"
-                        class="home-edit-label-button" :aria-pressed="panel === 'backdrop'"
+                        class="home-edit-label-button" title="Backdrop" :aria-pressed="panel === 'backdrop'"
                     ><span class="home-label">Backdrop</span></UButton>
                     <template #content><div class="home-menu"><ReuseBackdrop /></div></template>
                 </UPopover>
-                <UDropdownMenu :items="moreItems" :content="{ align: 'end' }">
+                <UDropdownMenu :disabled="preview" :items="moreItems" :content="{ align: 'end' }">
                     <UButton icon="i-lucide-ellipsis" color="neutral" variant="ghost" aria-label="More layout options" class="home-bar-icon" />
                 </UDropdownMenu>
             </div>
             <span class="home-edit-divider" aria-hidden="true" />
-            <UTooltip text="Close. Your draft stays on this device.">
-                <UButton color="neutral" variant="ghost" aria-label="Close editor" :icon="isMobile ? 'i-lucide-x' : undefined" :square="isMobile" class="home-bar-icon" :disabled="saving" @click="open = false">{{ isMobile ? '' : 'Close' }}</UButton>
-            </UTooltip>
+            <UButton color="neutral" variant="ghost" class="home-done" :disabled="saving" @click="done()">Done</UButton>
             <UButton
                 class="home-publish" aria-label="Publish" icon="i-lucide-send"
                 :disabled="!state?.canEdit || state.readFailed || !dirty || conflict || missingArtwork.size > 0 || loading || uploading || saving"
@@ -1517,6 +1343,10 @@ onMounted(() => { announce('Editing the start screen. Select anything to change 
             ><span class="home-publish-label">Publish</span></UButton>
         </div>
 
+        <div class="home-edit-status" :data-tone="status?.tone" aria-live="polite">
+            <span v-if="compact">Phone layout</span>
+            <span v-if="loading || status">{{ loading ? 'Loading…' : status?.label }}</span>
+        </div>
         <!-- Only things that need the owner's attention appear here. -->
         <div class="home-edit-notices">
             <div v-if="error" class="home-callout" data-tone="error" role="alert">
@@ -1531,8 +1361,8 @@ onMounted(() => { announce('Editing the start screen. Select anything to change 
                 <UButton size="sm" color="neutral" variant="ghost" @click="resolveConflict(false)">Reload saved version</UButton>
             </div>
             <div v-if="missingArtwork.size" class="home-callout" data-tone="warning" role="alert">
-                <span>Some artwork was removed from the published screen. Replace or remove it before publishing. Your other edits will stay.</span>
-                <UButton size="sm" color="neutral" variant="soft" @click="removeMissingArtwork">Remove missing artwork</UButton>
+                <span>Some artwork was removed from the published screen or a widget was replaced. Replace or remove it before publishing. Your other edits will stay.</span>
+                <UButton size="sm" color="neutral" variant="soft" @click="removeMissingArtwork">Remove missing artwork and widgets</UButton>
             </div>
             <p v-if="draftWarning" class="home-callout" role="status">
                 <UIcon name="i-lucide-hard-drive" aria-hidden="true" /><span>{{ draftWarning }}</span>
@@ -1548,10 +1378,14 @@ onMounted(() => { announce('Editing the start screen. Select anything to change 
 
         <WorkspaceChatHome
             v-if="state && !state.readFailed"
-            :layout="shown" :appearance="appearance" :media-variants="mediaVariants"
+            :layout="shown" :preview-workspace-id="workspaceId" :appearance="appearance" :media-variants="mediaVariants"
             :draft-images="images" :editing="!preview" :preview="preview"
             :available-actions="availableActions" owner
             :override-block="inlineText" :editing-action="editingAction"
+            :selected="selected" :typing="typingOnCanvas" :block-label="blockLabel"
+            @arrange="arrange" @projection="project" @moving="moving = $event"
+            @select="(block, controls) => controls ? selectBlock(block.id, true) : tapBlock(block)"
+            @add="showPicker" @dismiss="clearSelection"
         >
             <template #action-text="{ block, field, text }">
                 <TemplateEditableText
@@ -1579,155 +1413,14 @@ onMounted(() => { announce('Editing the start screen. Select anything to change 
                 />
             </template>
 
-            <template #before-row="{ row, index }">
-                <ReusePresets v-if="insertRowAt === index" :at="index" />
-                <!-- Row controls and the add-row-above line share one line, so neither runs under the other. -->
-                <div class="home-row-head">
-                    <div class="home-row-chrome" :data-row="index" :class="{ 'is-covered': !!toolsAt && !dragged && !resizing && coveredRows.includes(index) }">
-                        <span class="home-row-name">Row {{ index + 1 }}</span>
-                        <div class="home-seg home-seg--small" role="group" :aria-label="'Columns in row ' + (index + 1)">
-                            <UTooltip v-for="count in columns" :key="count" :text="count + (count === 1 ? ' column' : ' columns')">
-                                <button
-                                    type="button" :aria-pressed="row.columns === count"
-                                    :aria-label="count + (count === 1 ? ' column' : ' columns') + ' in row ' + (index + 1)"
-                                    @click="resizeRow(index, count)"
-                                ><span aria-hidden="true" class="home-mini-diagram"><i v-for="track in count" :key="track" /></span></button>
-                            </UTooltip>
-                        </div>
-                        <!-- A small menu on desktop; the settings sheet on phones. -->
-                        <UPopover
-                            :open="!isMobile && panel === 'row' && styledRowId === row.id" :content="{ ...menu(), align: 'start' }"
-                            @update:open="(value: boolean) => { if (value) styleRow(row.id); else if (panel === 'row') clearSelection(); }"
-                        >
-                            <UTooltip text="Row style">
-                                <button
-                                    type="button" class="home-row-remove" :class="{ 'is-active': panel === 'row' && styledRowId === row.id }"
-                                    :aria-label="'Style row ' + (index + 1)" :aria-pressed="panel === 'row' && styledRowId === row.id"
-                                ><UIcon name="i-lucide-palette" aria-hidden="true" /></button>
-                            </UTooltip>
-                            <template #content><div class="home-menu"><ReuseRowStyle /></div></template>
-                        </UPopover>
-                        <UTooltip v-if="!row.cells.some(cell => cell.blocks.length)" text="Remove empty row">
-                            <button type="button" class="home-row-remove" :aria-label="'Remove row ' + (index + 1)" @click="removeRow(index)">
-                                <UIcon name="i-lucide-trash-2" aria-hidden="true" />
-                            </button>
-                        </UTooltip>
-                    </div>
-                    <div class="home-row-gap">
-                        <button
-                            v-if="insertRowAt !== index" type="button" class="home-row-insert"
-                            :data-row-insert="index" :disabled="canvas.rows.length >= maxRows"
-                            :aria-label="'Add row above row ' + (index + 1)" :aria-expanded="false"
-                            @click="startRow(index)"
-                        ><UIcon name="i-lucide-plus" aria-hidden="true" /></button>
-                    </div>
-                </div>
-            </template>
-
-            <template #block-chrome="{ block, row, cell }">
-                <div
-                    class="home-block-chrome" :data-block="block.id" :data-low-contrast="hardToRead(block).includes(theme.current.value === 'dark' ? 'dark' : 'light') || undefined"
-                    :class="{ 'is-selected': selected === block.id, 'is-text': typingOnCanvas(block), 'is-dragging': dragged === block.id, 'is-drop-target': draggingTo?.swap === block.id }"
-                >
-                    <div
-                        v-if="!typingOnCanvas(block) || dragged" class="home-block-hit" aria-hidden="true" :draggable="!isMobile"
-                        @contextmenu.prevent="!touch && selectBlock(block.id, true)"
-                        @click="tapBlock(block)" @dragstart="startDrag($event, block.id)" @dragend="endDrag"
-                        @dragover.prevent.stop="overBlock($event.currentTarget as HTMLElement, $event.clientY, block.id)"
-                        @drop="drop"
-                    />
-                    <span
-                        v-if="draggingTo && !draggingTo.swap && !draggingTo.insert && draggingTo.row === shown.rows.indexOf(row) && draggingTo.cell === cellIndex(shown.rows.indexOf(row), cell) && draggingTo.index === cell.blocks.indexOf(block)"
-                        class="home-drop-line" aria-hidden="true"
-                    />
-                    <button
-                        type="button" class="home-block-handle" :data-block-id="block.id" :draggable="!isMobile"
-                        :aria-label="blockLabel(block) || 'Empty text'" :aria-pressed="selected === block.id" :title="kindName(block)"
-                        @contextmenu.prevent @click="selectBlock(block.id, true)" @dragstart="startDrag($event, block.id)" @dragend="endDrag"
-                        @keydown.left.prevent="stepBlock(block.id, -1)" @keydown.up.prevent="stepBlock(block.id, -1)"
-                        @keydown.right.prevent="stepBlock(block.id, 1)" @keydown.down.prevent="stepBlock(block.id, 1)"
-                    >
-                        <UIcon name="i-lucide-grip-vertical" aria-hidden="true" />
-                    </button>
-                    <!-- Desktop removes from the block toolbar. -->
-                    <button
-                        v-if="isMobile" type="button" class="home-block-remove" :aria-label="'Remove ' + (blockLabel(block) || 'block')"
-                        @click="selectBlock(block.id); removeBlock()"
-                    ><UIcon name="i-lucide-minus" aria-hidden="true" /></button>
-                    <template v-if="selected === block.id && !isMobile && row.columns > 1">
-                        <span
-                            v-if="resizing?.cellId === cell.id" class="home-resize-preview" aria-hidden="true"
-                        ><b>{{ resizing.span }} / {{ row.columns }}</b></span>
-                        <span
-                            class="home-block-resize" role="slider" tabindex="0"
-                            :class="{ 'is-resizing': resizing?.cellId === cell.id }"
-                            :aria-label="'Width of ' + (blockLabel(block) || 'empty text')"
-                            aria-valuemin="1" :aria-valuemax="row.columns" :aria-valuenow="resizing?.span ?? selectionCell?.cell.span"
-                            :aria-valuetext="(resizing?.span ?? selectionCell?.cell.span) + ' of ' + row.columns + ' columns'"
-                            @pointerdown="startResize($event, row, cell)"
-                            @keydown.left.prevent="nudgeWidth(row, -1)" @keydown.down.prevent="nudgeWidth(row, -1)"
-                            @keydown.right.prevent="nudgeWidth(row, 1)" @keydown.up.prevent="nudgeWidth(row, 1)"
-                        />
-                    </template>
-                </div>
-            </template>
-
-            <template #cell-end="{ index, cell }">
-                <button
-                    type="button" class="home-add" :class="{ 'home-add--empty': !cell.blocks.length }"
-                    :data-cell-add="index + '-' + cellIndex(index, cell)"
-                    :disabled="blockCount >= maxBlocks"
-                    :aria-label="'Add widget to row ' + (index + 1) + ', column group ' + (cellIndex(index, cell) + 1)"
-                    @click="showPicker(index, cellIndex(index, cell))"
-                    @dragover="dragTo($event, index, cellIndex(index, cell), cell.blocks.length)"
-                    @drop="drop"
-                >
-                    <span v-if="draggingTo && !draggingTo.swap && !draggingTo.insert && draggingTo.row === index && draggingTo.cell === cellIndex(index, cell) && draggingTo.index === cell.blocks.length" class="home-drop-line" aria-hidden="true" />
-                    <UIcon name="i-lucide-plus" aria-hidden="true" />
-                    <span v-if="!cell.blocks.length">Add widget</span>
-                </button>
-            </template>
-
-            <template #filler="{ index, insertAt }">
-                <button
-                    type="button" class="home-add home-add--empty"
-                    :data-cell-add="index + '-' + insertAt + '-empty'"
-                    :disabled="blockCount >= maxBlocks"
-                    :aria-label="'Add widget to row ' + (index + 1) + ', column group ' + (insertAt + 1)"
-                    @click="showPicker(index, insertAt, true)"
-                    @dragover="dragTo($event, index, insertAt, 0, true)" @drop="drop"
-                >
-                    <span v-if="draggingTo?.insert && draggingTo.row === index && draggingTo.cell === insertAt" class="home-drop-line" aria-hidden="true" />
-                    <UIcon name="i-lucide-plus" aria-hidden="true" /><span>Add widget</span>
-                </button>
-            </template>
-
-            <template #after-rows>
-                <template v-if="!preview">
-                    <div v-if="!canvas.rows.length && insertRowAt !== 0" class="home-empty">
-                        <span class="home-empty-icon" aria-hidden="true"><UIcon name="i-lucide-layout-dashboard" /></span>
-                        <h2>Your start screen is empty</h2>
-                        <p>Add a row for text, shortcuts or app widgets. Publish when you’re ready to share it with members.</p>
-                        <UButton icon="i-lucide-plus" data-row-insert="0" :aria-expanded="false" @click="startRow(0)">Add row</UButton>
-                    </div>
-                    <ReusePresets v-else-if="insertRowAt === canvas.rows.length" :at="canvas.rows.length" />
-                    <button
-                        v-else type="button" class="home-add-row" :data-row-insert="canvas.rows.length"
-                        :disabled="canvas.rows.length >= maxRows" :aria-expanded="false" @click="startRow(canvas.rows.length)"
-                    >
-                        <UIcon name="i-lucide-plus" aria-hidden="true" />
-                        <span>Add row</span>
-                    </button>
-                </template>
-            </template>
         </WorkspaceChatHome>
-        <p v-if="!preview && !panel && canvas.rows.length" class="home-edit-hint" aria-hidden="true">
-            {{ isMobile ? 'Tap to edit. Hold and drag to move.' : 'Select anything to change it.' }} Use <UIcon name="i-lucide-plus" /> to add widgets.
+        <p v-if="!preview && !selected && blockCount" class="home-edit-hint">
+            {{ isMobile ? 'Hold to move. Tap for options.' : 'Drag to move. Select a widget to resize it.' }}
         </p>
 
         <!-- Desktop: a slim toolbar beside the selected block. Text is typed on the canvas. -->
         <div
-            v-if="!isMobile && !preview && selectedBlock && panel === 'block'" v-show="!dragged && !resizing"
+            v-if="!isMobile && !preview && selectedBlock && panel === 'block'" v-show="!moving"
             ref="tools" class="home-tools" role="toolbar" aria-label="Block tools"
             :style="toolsAt ? { left: toolsAt.left + 'px', top: toolsAt.top + 'px' } : { visibility: 'hidden' }"
         >
@@ -1780,14 +1473,15 @@ onMounted(() => { announce('Editing the start screen. Select anything to change 
                     <UButton color="neutral" variant="ghost" size="sm" square icon="i-lucide-eye-off" aria-label="Hide image" @click="updateBlock('Hid artwork.', block => { if (block.kind === 'artwork') block.image = null; })" />
                 </UTooltip>
             </template>
-            <template v-else-if="selectedBlock.kind === 'widget'">
-                <UPopover v-if="selectedWidget?.settings?.length" :content="toolMenu">
+            <template v-else-if="selectedBlock.kind === 'widget' || selectedBlock.kind === 'generated'">
+                <SaveHomeWidget v-if="selectedBlock.kind === 'generated'" compact :block="selectedBlock" :html="draftWidgetHtml(images[selectedBlock.assetId])" />
+                <UPopover v-if="hasWidgetSettings" :content="toolMenu">
                     <UButton color="neutral" variant="ghost" size="sm" icon="i-lucide-settings-2" trailing-icon="i-lucide-chevron-down">Settings</UButton>
                     <template #content><div class="home-menu"><ReuseWidgetSettings /></div></template>
                 </UPopover>
                 <UButton color="neutral" variant="ghost" size="sm" icon="i-lucide-repeat-2" @click="replaceWidget">Replace</UButton>
             </template>
-            <UPopover v-if="selectionCell && selectionCell.row.columns > 1" :content="toolMenu">
+            <UPopover v-if="selectedTile" :content="toolMenu">
                 <UTooltip text="Resize">
                     <UButton color="neutral" variant="ghost" size="sm" square icon="i-lucide-move-horizontal" aria-label="Resize" />
                 </UTooltip>
@@ -1802,7 +1496,7 @@ onMounted(() => { announce('Editing the start screen. Select anything to change 
             </UTooltip>
         </div>
 
-        <!-- Phones: the settings sheet for the selected block, row or backdrop. -->
+        <!-- Phones: the settings sheet for the selected block or backdrop. -->
         <ResponsiveSettingsSurface
             v-if="isMobile" :open="!!panel && !preview" mobile fit-content :title="sheetLabel" description="Change the selected part of the start screen."
             @update:open="value => { if (!value) clearSelection(); }"
@@ -1812,23 +1506,37 @@ onMounted(() => { announce('Editing the start screen. Select anything to change 
             </template>
         </ResponsiveSettingsSurface>
 
-        <ResponsiveSettingsSurface
-            :open="!!target && (isMobile || !!pickerAnchor)" :mobile="isMobile" :reference="pickerAnchor" manual-focus-return title="Add widget" description="Choose what to place in this spot."
-            @update:open="value => { if (!value) closePicker(); }"
-        >
-            <template #content>
-                <UCommandPalette
-                    v-model:search-term="query" :groups="pickerGroups" placeholder="Search widgets"
-                    :ui="pickerUi"
-                    :class="isMobile ? 'min-h-0 flex-1' : 'w-[320px] h-[min(420px,55vh,var(--reka-popover-content-available-height,55vh))]'"
-                >
-                    <template #empty>
-                        <p>No widgets found</p>
-                        <UButton v-if="query" color="neutral" variant="link" @click="query = ''">Clear search</UButton>
-                    </template>
-                </UCommandPalette>
+        <UModal :open="!!target" :title="target?.replace ? 'Replace widget' : 'Add widget'"
+            description="Choose a saved widget, a shortcut or an app." @update:open="(value: boolean) => { if (!value) closePicker(); }">
+            <template #body>
+                <div class="home-gallery">
+                    <UInput v-model="query" icon="i-lucide-search" placeholder="Search widgets" aria-label="Search widgets"
+                        :autofocus="!isMobile" maxlength="120" class="w-full" @keydown.enter.prevent="pickerGroups[0]?.items[0]?.onSelect()" />
+                    <p v-if="libraryError" class="text-sm text-error" role="alert">{{ libraryError }}</p>
+                    <div v-if="!pickerGroups.length" role="status" class="text-sm text-muted">
+                        No saved widgets or shortcuts found. <UButton variant="link" @click="query = ''">Clear search</UButton>
+                    </div>
+                    <section v-for="group in pickerGroups" :key="group.label">
+                        <h4>{{ group.label }}</h4>
+                        <div class="home-gallery-grid">
+                            <div v-for="(item, i) in group.items" :key="i" class="relative">
+                                <button type="button" class="gallery-item" @click="item.onSelect()">
+                                    <UIcon :name="item.icon" aria-hidden="true" />{{ item.label }}
+                                </button>
+                                <button v-if="item.remove" type="button" class="gallery-remove" title="Remove from saved widgets"
+                                    :aria-label="'Remove ' + item.label + ' from saved widgets'" @click="item.remove">
+                                    <UIcon name="i-lucide-x" aria-hidden="true" />
+                                </button>
+                            </div>
+                        </div>
+                    </section>
+                </div>
             </template>
-        </ResponsiveSettingsSurface>
+            <template #footer>
+                <UButton color="primary" variant="soft" icon="i-lucide-sparkles" @click="done(true)">Create widget in chat</UButton>
+                <span class="text-xs text-muted">Opens a draft for you to send.</span>
+            </template>
+        </UModal>
         <UModal v-model:open="confirm" title="Publish start screen?" description="Everyone in this workspace sees it the next time they start a new chat." :dismissible="!saving">
             <template #body>
                 <p class="text-sm text-(--md-on-surface-variant)">Everyone in this workspace sees it the next time they start a new chat.</p>
@@ -1839,7 +1547,7 @@ onMounted(() => { announce('Editing the start screen. Select anything to change 
             <template #footer>
                 <div class="flex w-full flex-col-reverse gap-2 sm:flex-row sm:justify-end">
                     <UButton color="neutral" variant="ghost" class="justify-center" :disabled="saving" @click="confirm = false">Keep editing</UButton>
-                    <UButton icon="i-lucide-send" class="justify-center" :loading="saving" :disabled="conflict" @click="publish">Publish to workspace</UButton>
+                    <UButton icon="i-lucide-send" class="justify-center" :loading="saving" :disabled="conflict" @click="publish">Publish</UButton>
                 </div>
             </template>
         </UModal>
@@ -1855,14 +1563,12 @@ onMounted(() => { announce('Editing the start screen. Select anything to change 
     --home-round: calc(var(--md-border-radius, 10px) * 3);
     position: relative;
     width: 100%;
-    /* Room for the rows' dashed edges, which bleed 20px past the blocks. */
-    padding: 52px 20px 0;
+    padding: 0;
+    min-width: 0;
+    max-width: 780px;
+    container: home-editor / inline-size;
 }
-.home-edit--preview { display: contents; }
-/* Narrow panes can place the first block at the very top, under the fixed bar. */
-@container chat-pane (width < 900px) or (height <= 420px) {
-    .home-edit--preview > .workspace-chat-home { margin-top: 56px; }
-}
+.home-edit--preview { min-height: auto; }
 /* While editing, the canvas is a plain grid inside that placement. */
 .home-edit :deep(.chat-empty-state.workspace-chat-home--editing[data-layout]) {
     flex: none;
@@ -1878,16 +1584,19 @@ onMounted(() => { announce('Editing the start screen. Select anything to change 
 
 /* Floating bar */
 .home-edit-bar {
-    position: fixed;
+    position: sticky;
     z-index: 4;
-    top: 10px;
-    left: 50%;
-    translate: -50% 0;
+    top: 0;
+    flex: none;
+    margin: 0 auto 12px;
     display: flex;
     align-items: center;
     gap: 4px;
-    max-width: calc(100% - 20px);
-    padding: 5px 5px 5px 14px;
+    box-sizing: border-box;
+    width: fit-content;
+    max-width: 100%;
+    justify-content: center;
+    padding: 5px;
     border: var(--md-border-width, 1px) solid var(--md-border-color, var(--md-outline-variant));
     border-radius: var(--home-round);
     background: color-mix(in srgb, var(--md-surface) 88%, transparent);
@@ -1897,22 +1606,28 @@ onMounted(() => { announce('Editing the start screen. Select anything to change 
 }
 .home-edit-bar :deep(button) { border-radius: var(--home-round); }
 .home-edit-status {
-    display: inline-flex;
-    align-items: center;
-    gap: 7px;
-    margin-inline-end: 6px;
-    font-size: 13px;
-    font-weight: 500;
+    display: flex;
+    justify-content: center;
+    flex-wrap: wrap;
+    gap: 12px;
+    font-size: 12px;
     color: var(--md-on-surface-variant);
+    margin-bottom: 16px;
 }
-.home-edit-status-dot {
-    width: 8px;
-    height: 8px;
-    border-radius: 50%;
-    background: var(--md-outline-variant);
+.home-gallery { display: grid; gap: 18px; }
+.home-gallery h4 { font-weight: 600; font-size: 13px; margin-bottom: 8px; }
+.home-gallery-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 10px; }
+.gallery-remove { position: absolute; inset: 2px 2px auto auto; width: 30px; height: 30px; display: grid; place-items: center; }
+.gallery-remove:hover { color: var(--md-error); }
+.gallery-item {
+    width: 100%; height: 100%;
+    min-height: 92px; display: flex; flex-direction: column; align-items: center; justify-content: center;
+    gap: 9px; padding: 10px; color: var(--md-on-surface); background: var(--md-surface-container);
+    border: 1px solid var(--md-outline-variant); border-radius: var(--md-border-radius-large, 14px);
+    font-size: 13px; line-height: 1.3; overflow-wrap: anywhere;
 }
-.home-edit-status[data-tone='draft'] .home-edit-status-dot { background: var(--md-primary); box-shadow: 0 0 0 3px color-mix(in srgb, var(--md-primary) 22%, transparent); }
-.home-edit-status[data-tone='warning'] .home-edit-status-dot { background: var(--md-warning, var(--md-error)); }
+.gallery-item:hover, .gallery-item:focus-visible { border-color: var(--md-primary); background: var(--md-surface-hover); }
+.gallery-item > :first-child { color: var(--md-primary); font-size: 24px; }
 .home-edit-tools { display: flex; align-items: center; gap: inherit; transition: opacity var(--app-motion-duration-fast, 120ms) var(--app-motion-easing-standard, ease); }
 .home-edit-tools[inert] { opacity: 0.35; }
 .home-edit-divider {
@@ -1954,7 +1669,7 @@ onMounted(() => { announce('Editing the start screen. Select anything to change 
 .home-seg--small button { height: 24px; min-width: 28px; padding-inline: 6px; }
 .home-seg--fill { display: flex; }
 .home-seg--fill button { flex: 1; }
-:is(.home-seg button, .home-row-insert, .home-add, .home-add-row, .home-block-handle, .home-block-remove, .home-row-remove, .home-preset):focus-visible {
+:is(.home-seg button, .gallery-item, .gallery-remove):focus-visible {
     outline: var(--app-focus-ring-width, 2px) solid var(--md-focus-ring, var(--md-primary));
     outline-offset: var(--app-focus-ring-offset, 2px);
 }
@@ -2007,60 +1722,6 @@ onMounted(() => { announce('Editing the start screen. Select anything to change 
 }
 .home-edit-hint :deep(svg) { display: inline; vertical-align: -2px; width: 14px; height: 14px; }
 
-/* Rows */
-.home-edit :deep(.workspace-chat-home--editing) { gap: 0; }
-/* Rows pad their blocks away from the dashed edge so the corner badges and the
-   selection ring never meet it. The negative margin keeps the blocks at their
-   published width. */
-.home-edit :deep(.workspace-chat-home--editing .workspace-chat-home-row) {
-    width: auto;
-    margin-inline: -20px;
-    padding: 28px 20px 16px;
-    outline: 1px dashed var(--md-outline-variant);
-    border-radius: calc(var(--md-border-radius-large, 14px) + min(8px, var(--md-border-radius-large, 14px)));
-    transition: outline-color var(--app-motion-duration-fast, 120ms) var(--app-motion-easing-standard, ease);
-}
-.home-edit :deep(.workspace-chat-home--editing .workspace-chat-home-row:hover),
-.home-edit :deep(.workspace-chat-home--editing .workspace-chat-home-row:focus-within) {
-    outline-color: color-mix(in srgb, var(--md-primary) 50%, var(--md-outline-variant));
-}
-.home-row-head {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    height: 44px;
-    margin-inline: -20px;
-}
-.home-row-chrome {
-    flex: none;
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    transition: opacity 0.15s ease, visibility 0.15s;
-}
-.home-row-chrome.is-covered {
-    opacity: 0;
-    visibility: hidden;
-}
-.home-row-name {
-    font-size: 12px;
-    font-weight: 600;
-    color: var(--md-on-surface-variant);
-}
-.home-mini-diagram { display: flex; gap: 2px; width: 18px; height: 12px; }
-.home-mini-diagram i { flex: 1; border-radius: 2px; background: currentColor; opacity: 0.55; }
-[aria-pressed='true'] > .home-mini-diagram i { opacity: 1; }
-.home-row-remove {
-    display: grid;
-    place-items: center;
-    width: 26px;
-    height: 26px;
-    border-radius: var(--home-round);
-    color: var(--md-on-surface-variant);
-}
-.home-row-remove:hover { background: var(--md-surface-hover); color: var(--md-error); }
-.home-row-remove[aria-label^='Style']:hover { color: var(--md-on-surface); }
-.home-row-remove.is-active { background: var(--md-primary); color: var(--md-on-primary) !important; }
 .home-surfaces { display: grid; grid-template-columns: repeat(auto-fill, minmax(76px, 1fr)); gap: 6px; }
 .home-surface {
     display: grid;
@@ -2112,253 +1773,6 @@ onMounted(() => { announce('Editing the start screen. Select anything to change 
     --swatch-background: color-mix(in srgb, var(--md-primary) 14%, var(--md-surface));
 }
 
-.home-row-gap {
-    position: relative;
-    flex: 1;
-    align-self: stretch;
-    display: grid;
-    place-items: center;
-}
-.home-row-insert {
-    display: grid;
-    place-items: center;
-    width: 24px;
-    height: 24px;
-    border-radius: var(--home-round);
-    background: var(--md-primary);
-    color: var(--md-on-primary);
-    opacity: 0;
-    scale: 0.8;
-    transition: opacity var(--app-motion-duration-fast, 120ms) var(--app-motion-easing-standard, ease),
-        scale var(--app-motion-duration-fast, 120ms) var(--app-motion-easing-standard, ease);
-}
-.home-row-gap:hover .home-row-insert,
-.home-row-insert:focus-visible { opacity: 1; scale: 1; }
-.home-row-gap:hover::before {
-    content: '';
-    position: absolute;
-    inset: 50% 0 auto;
-    height: 1px;
-    background: color-mix(in srgb, var(--md-primary) 24%, transparent);
-    z-index: -1;
-}
-@media (hover: none) {
-    .home-row-insert {
-        opacity: 1;
-        scale: 1;
-        border: var(--md-border-width, 1px) solid var(--md-outline-variant);
-        background: var(--md-surface);
-        color: var(--md-on-surface-variant);
-    }
-}
-
-.home-presets {
-    width: min(100%, 460px);
-    margin-inline: auto;
-    padding: 10px 12px 12px;
-    border: var(--md-border-width, 1px) solid var(--md-border-color, var(--md-outline-variant));
-    border-radius: var(--md-border-radius-large, 14px);
-    background: var(--md-surface);
-    box-shadow: var(--app-elevation-low, none);
-}
-.home-presets--end { margin-top: 16px; }
-.home-presets-header {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    margin-bottom: 8px;
-    font-size: 13px;
-    font-weight: 600;
-}
-.home-presets-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
-.home-preset {
-    display: grid;
-    justify-items: center;
-    gap: 8px;
-    padding: 10px 4px 8px;
-    border-radius: var(--md-border-radius, 10px);
-    font-size: 12px;
-    font-weight: 500;
-    color: var(--md-on-surface-variant);
-    transition: background var(--app-motion-duration-fast, 120ms) var(--app-motion-easing-standard, ease),
-        color var(--app-motion-duration-fast, 120ms) var(--app-motion-easing-standard, ease);
-}
-.home-preset:hover { background: var(--md-surface-hover, var(--md-surface-container-low)); color: var(--md-on-surface); }
-.home-preset:focus-visible { outline: var(--app-focus-ring-width, 2px) solid var(--md-focus-ring, var(--md-primary)); outline-offset: -2px; }
-.home-preset-diagram { display: flex; gap: 3px; width: min(56px, 100%); height: 28px; }
-.home-preset-diagram i { flex: 1; border-radius: 4px; background: var(--md-outline-variant); }
-.home-preset:hover .home-preset-diagram i { background: color-mix(in srgb, var(--md-on-surface) 40%, transparent); }
-
-.home-add-row {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    gap: 8px;
-    width: 100%;
-    margin-top: 16px;
-    padding: 14px;
-    border: 1.5px dashed var(--md-outline-variant);
-    border-radius: var(--md-border-radius-large, 14px);
-    font-size: 14px;
-    font-weight: 500;
-    color: var(--md-on-surface-variant);
-    transition: border-color var(--app-motion-duration-fast, 120ms) var(--app-motion-easing-standard, ease), background var(--app-motion-duration-fast, 120ms) var(--app-motion-easing-standard, ease), color var(--app-motion-duration-fast, 120ms) var(--app-motion-easing-standard, ease);
-}
-.home-add-row:hover:not(:disabled) { border-color: var(--md-primary); color: var(--md-primary); background: color-mix(in srgb, var(--md-primary) 5%, transparent); }
-
-/* Add slots */
-.home-add {
-    position: relative;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    gap: 8px;
-    width: 100%;
-    height: 32px;
-    border: 1.5px dashed transparent;
-    border-radius: var(--md-border-radius, 10px);
-    font-size: 14px;
-    font-weight: 500;
-    color: var(--md-on-surface-variant);
-    opacity: 0.7;
-    transition: border-color var(--app-motion-duration-fast, 120ms) var(--app-motion-easing-standard, ease), background var(--app-motion-duration-fast, 120ms) var(--app-motion-easing-standard, ease), color var(--app-motion-duration-fast, 120ms) var(--app-motion-easing-standard, ease), opacity var(--app-motion-duration-fast, 120ms) var(--app-motion-easing-standard, ease);
-}
-.home-add:hover:not(:disabled) { opacity: 1; border-color: var(--md-outline-variant); color: var(--md-primary); }
-.home-add--empty {
-    height: auto;
-    min-height: 112px;
-    border-color: var(--md-outline-variant);
-    background: color-mix(in srgb, var(--md-on-surface) 3%, transparent);
-    opacity: 1;
-}
-.home-add--empty:hover:not(:disabled) { border-color: var(--md-primary); background: color-mix(in srgb, var(--md-primary) 6%, transparent); }
-.home-add:disabled { cursor: not-allowed; opacity: 0.4; }
-
-/* Block chrome */
-.home-edit :deep(.workspace-chat-home--editing .workspace-chat-home-block) { cursor: pointer; }
-.home-block-chrome {
-    position: absolute;
-    inset: -6px;
-    pointer-events: none;
-    border-radius: calc(var(--md-border-radius-large, 14px) + min(4px, var(--md-border-radius-large, 14px)));
-    outline: 2px solid transparent;
-    transition: outline-color var(--app-motion-duration-fast, 120ms) var(--app-motion-easing-standard, ease);
-}
-.home-edit :deep(.workspace-chat-home-block:hover) > .home-block-chrome { outline-color: color-mix(in srgb, var(--md-primary) 35%, transparent); }
-.home-block-chrome.is-selected { outline-color: var(--md-primary) !important; }
-.home-block-chrome.is-dragging { opacity: 0.4; }
-.home-block-chrome.is-drop-target { outline: 2px solid var(--md-primary) !important; background: color-mix(in srgb, var(--md-primary) 8%, transparent); }
-/* While dragging, only drop zones take the pointer. */
-.home-edit--dragging .home-block-chrome > :not(.home-block-hit),
-.home-drop-line { pointer-events: none !important; }
-.home-block-chrome > * { pointer-events: auto; }
-.home-block-hit { position: absolute; inset: 0; border-radius: inherit; }
-/* Corner badges, like home-screen editing: grip top-left, remove top-right.
-   The settings sheet names the block, so neither needs a text label. */
-.home-block-handle,
-.home-block-remove {
-    position: absolute;
-    top: -6px;
-    display: grid;
-    place-items: center;
-    width: 24px;
-    height: 24px;
-    border-radius: var(--home-round);
-    box-shadow: var(--app-elevation-low, none);
-    opacity: 0;
-    scale: 0.8;
-    transition: opacity var(--app-motion-duration-fast, 120ms) var(--app-motion-easing-standard, ease),
-        scale var(--app-motion-duration-fast, 120ms) var(--app-motion-easing-standard, ease);
-}
-.home-block-handle {
-    left: -6px;
-    background: var(--md-surface);
-    border: var(--md-border-width, 1px) solid var(--md-border-color, var(--md-outline-variant));
-    color: var(--md-on-surface-variant);
-    cursor: grab;
-}
-.home-block-handle :deep(svg) { width: 14px; height: 14px; }
-.home-block-remove {
-    right: -6px;
-    background: var(--md-error);
-    color: var(--md-on-error, #fff);
-}
-.home-block-remove :deep(svg) { width: 16px; height: 16px; }
-.home-edit :deep(.workspace-chat-home-block:hover) > .home-block-chrome :is(.home-block-handle, .home-block-remove),
-.home-block-chrome.is-selected :is(.home-block-handle, .home-block-remove),
-.home-block-chrome :is(.home-block-handle, .home-block-remove):focus-visible { opacity: 1; scale: 1; }
-.home-block-chrome.is-selected .home-block-handle { background: var(--md-primary); border-color: var(--md-primary); color: var(--md-on-primary); }
-@media (hover: none) {
-    /* Touch has no hover: controls appear on the block you tap, nowhere else. */
-    .home-edit :deep(.workspace-chat-home-cell:not(:has(.is-selected))) > .home-add:not(.home-add--empty) { display: none; }
-    /* Invisible controls must not take taps: a stray touch could remove a block. */
-    .home-block-chrome:not(.is-selected) :is(.home-block-handle, .home-block-remove) { visibility: hidden; }
-}
-/* Drag the right edge of the selected block to change how many columns it spans.
-   Styled like the sidebar and pane resize handles. */
-.home-block-resize {
-    position: absolute;
-    z-index: 2;
-    top: 50%;
-    right: -14px;
-    width: 28px;
-    height: clamp(28px, 60%, 72px);
-    translate: 0 -50%;
-    cursor: ew-resize;
-    touch-action: none;
-    outline: none;
-    transition: left var(--app-motion-duration-fast, 120ms) var(--app-motion-easing-standard, ease);
-}
-.home-block-resize::after {
-    content: '';
-    position: absolute;
-    inset: 0 11px;
-    border-radius: var(--home-round);
-    background: color-mix(in srgb, var(--md-outline-variant) 70%, transparent);
-    transition: background-color var(--app-motion-duration-fast, 120ms) var(--app-motion-easing-standard, ease),
-        box-shadow var(--app-motion-duration-fast, 120ms) var(--app-motion-easing-standard, ease);
-}
-.home-block-resize:is(:hover, :focus-visible, .is-resizing)::after {
-    background: var(--md-primary);
-    box-shadow: 0 0 6px rgb(0 0 0 / 0.15);
-}
-.home-block-resize:focus-visible::after { outline: var(--app-focus-ring-width, 2px) solid var(--md-focus-ring, var(--md-primary)); outline-offset: 2px; }
-.home-resize-preview {
-    position: absolute;
-    z-index: 1;
-    inset: 6px;
-    display: grid;
-    place-items: center;
-    border: 2px dashed var(--md-primary);
-    border-radius: var(--md-border-radius-large, 14px);
-    background: color-mix(in srgb, var(--md-primary) 8%, transparent);
-    font-size: 12px;
-    font-weight: 600;
-    pointer-events: none !important;
-    transition: width var(--app-motion-duration-fast, 120ms) var(--app-motion-easing-standard, ease),
-        opacity var(--app-motion-duration-fast, 120ms) var(--app-motion-easing-standard, ease);
-}
-@starting-style { .home-resize-preview { opacity: 0; } }
-.home-resize-preview > b {
-    position: absolute;
-    right: 0;
-    top: -30px;
-    white-space: nowrap;
-    padding: 2px 8px;
-    border-radius: var(--home-round);
-    background: var(--md-primary);
-    color: var(--md-on-primary);
-}
-@media (prefers-reduced-motion: reduce) {
-    .home-block-resize, .home-resize-preview { transition: none; }
-}
-.home-drop-line {
-    position: absolute;
-    inset: -4px 6px auto;
-    height: 3px;
-    border-radius: 2px;
-    background: var(--md-primary);
-}
 .home-inline-text {
     display: block;
     border-radius: var(--md-border-radius-small, 6px);
@@ -2366,29 +1780,6 @@ onMounted(() => { announce('Editing the start screen. Select anything to change 
     cursor: text;
 }
 .home-inline-text:focus-visible { box-shadow: 0 0 0 4px color-mix(in srgb, var(--md-primary) 14%, transparent); }
-
-.home-empty {
-    display: grid;
-    justify-items: center;
-    gap: 10px;
-    padding: 48px 24px;
-    border: 1.5px dashed var(--md-outline-variant);
-    border-radius: var(--md-border-radius-large, 14px);
-    text-align: center;
-}
-.home-empty-icon {
-    display: grid;
-    place-items: center;
-    width: 52px;
-    height: 52px;
-    margin-bottom: 4px;
-    border-radius: var(--md-border-radius-large, 16px);
-    background: color-mix(in srgb, var(--md-primary) 12%, transparent);
-    color: var(--md-primary);
-}
-.home-empty-icon :deep(svg) { width: 26px; height: 26px; }
-.home-empty h2 { font-size: 18px; font-weight: 600; }
-.home-empty p { max-width: 26rem; font-size: 14px; color: var(--md-on-surface-variant); margin-bottom: 6px; }
 
 /* Phone settings sheet */
 .home-sheet {
@@ -2515,7 +1906,7 @@ onMounted(() => { announce('Editing the start screen. Select anything to change 
 }
 .home-select:focus-visible { outline: var(--app-focus-ring-width, 2px) solid var(--md-focus-ring, var(--md-primary)); outline-offset: 1px; }
 
-.home-recovery, .home-lift {
+.home-recovery {
     position: fixed;
     display: flex;
     align-items: center;
@@ -2537,17 +1928,6 @@ onMounted(() => { announce('Editing the start screen. Select anything to change 
     padding-block: 3px;
     border-radius: var(--home-round);
 }
-.home-lift {
-    z-index: 10000;
-    pointer-events: none;
-    translate: -50% calc(-100% - 24px);
-    max-width: min(72vw, 290px);
-    white-space: nowrap;
-    border: 2px solid var(--md-primary);
-}
-.home-lift span { overflow: hidden; text-overflow: ellipsis; }
-.home-block-hit, .home-block-handle { user-select: none; -webkit-touch-callout: none; }
-.home-block-chrome[data-low-contrast] { outline: 1px dashed var(--md-outline); }
 .home-contrast { display: grid; grid-template-columns: 1fr 1fr; margin-top: 10px; gap: 6px; font-size: 13px; }
 .home-contrast span { display: flex; align-items: center; justify-content: center; gap: 8px; text-align: center; border-radius: 8px; border: 1px solid var(--md-outline-variant); padding: 8px; }
 .home-contrast p { grid-column: 1 / -1; color: var(--md-on-surface); }
@@ -2560,19 +1940,17 @@ onMounted(() => { announce('Editing the start screen. Select anything to change 
 .home-sheet .home-icon-option { height: 40px; }
 @media (pointer: coarse) {
     .home-sheet :deep(button), .home-edit-bar :deep(.home-bar-icon) { min-height: 40px; }
-    .home-block-handle::before, .home-block-remove::before { content: ''; position: absolute; inset: -10px; }
-    .home-edit--dragging .home-add:disabled { pointer-events: auto; }
-    .home-add:not(.home-add--empty) { min-height: 44px; }
 }
-@media (prefers-reduced-motion: no-preference) {
-    .home-lift { animation: home-lift-in 150ms ease-out; }
-    @keyframes home-lift-in { from { scale: .93; opacity: .65; } to { scale: 1; opacity: 1; } }
-    .home-block-chrome.is-dragging { scale: .97; }
-    .home-block-chrome.is-drop-target { scale: 1.015; box-shadow: var(--app-elevation-medium); }
+/* The editor is capped even in a wide pane. Size controls against its
+   actual content box, allowing for theme padding and longer font metrics. */
+.home-edit-bar > *, .home-edit-tools > * { flex-shrink: 0; }
+@container home-editor (width < 765px) {
+    .home-edit-bar { gap: 2px; }
+    .home-edit-bar :deep(button) { padding-inline: 8px; }
+    .home-edit-bar .home-seg button { padding-inline: 8px; }
+    .home-edit-divider { display: none; }
 }
-
-/* Narrow panes: compact bar. */
-@container chat-pane (width < 760px) {
+@container home-editor (width < 675px) {
     /* Visually hidden; the label still names the control. */
     .home-label {
         position: absolute;
@@ -2584,28 +1962,21 @@ onMounted(() => { announce('Editing the start screen. Select anything to change 
     }
     .home-seg button { padding-inline: 9px; }
 }
-@container chat-pane (width < 560px) {
-    .home-edit { padding-inline: 0; }
-    .home-row-name { display: none; }
-    /* Phones have no gutter to bleed into: keep the dashed edge on screen. */
-    .home-edit :deep(.workspace-chat-home--editing .workspace-chat-home-row) { margin-inline: 0; padding-inline: 16px; }
-    .home-row-head { margin-inline: 0; }
-}
-@container chat-pane (width < 440px) {
-    .home-edit-status { display: none; }
-    .home-edit-bar { gap: 2px; padding-left: 5px; }
-    .home-edit-divider { margin-inline: 2px; }
-    .home-edit-bar :deep(.home-bar-icon) { width: 36px; min-width: 36px; padding-inline: 0 !important; justify-content: center; }
-}
-@container chat-pane (width < 380px) {
+@container home-editor (width < 500px) {
     .home-edit-bar { gap: 1px; }
-    .home-edit-divider, .home-publish-label { display: none; }
-    .home-edit-bar :deep(.home-publish), .home-edit-bar :deep(.home-edit-label-button) {
-        width: 36px;
-        min-width: 36px;
+    .home-edit-bar :deep(button) { padding-inline: 6px; }
+    .home-edit-bar .home-seg button { padding-inline: 4px; }
+    .home-edit-bar :deep(:is(.home-bar-icon, .home-edit-label-button)) {
+        width: 32px;
+        min-width: 32px;
         padding-inline: 0 !important;
         justify-content: center;
     }
-    .home-edit-bar .home-seg button { padding-inline: 7px; }
+}
+@container home-editor (width < 405px) {
+    .home-edit-bar :deep(.home-publish [data-slot="leadingIcon"]) { display: none; }
+}
+@container home-editor (width < 350px) {
+    .home-edit-bar { flex-wrap: wrap; border-radius: 16px; }
 }
 </style>

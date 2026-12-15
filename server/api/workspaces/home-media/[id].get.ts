@@ -11,7 +11,9 @@ export default defineEventHandler(async (event) => {
     enforceRateLimit(event, checkSyncRateLimit(session.user.id, 'workspace:home:media'));
     recordSyncRequest(session.user.id, 'workspace:home:media');
     const { bytes, mime } = await readWorkspaceHomeArtwork(event, session.workspace.id, getRouterParam(event, 'id'));
-    setResponseHeader(event, 'Cache-Control', 'private, max-age=3600, immutable');
+    if (mime === 'text/plain') {
+        setResponseHeader(event, 'Content-Security-Policy', "default-src 'none'; sandbox");
+    } else setResponseHeader(event, 'Cache-Control', 'private, max-age=3600, immutable');
     appendResponseHeader(event, 'Vary', 'Cookie, Authorization');
     setResponseHeader(event, 'Content-Type', mime);
     setResponseHeader(event, 'X-Content-Type-Options', 'nosniff');

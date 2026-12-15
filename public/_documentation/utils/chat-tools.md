@@ -47,6 +47,42 @@ change in a specific mode, switch to that mode before applying it.
 The model gets the same one-sentence help shown in Appearance for every setting
 it can change, including advanced color tokens.
 
+## Finding tools
+
+OR3 selects candidates using short ranking hints. The answering model receives complete descriptions up to 4,096 characters in search results and turn suggestions. Longer descriptions have an explicit notice directing the model to use `describe` for the definition. Input signatures are summaries. If the full definition exceeds the tool result budget, OR3 returns the description and a compact signature when they fit. If those also exceed the budget, it tells the model to skip the action. Authorization still runs when a tool is called.
+
+## Home widget tools
+
+Workspace owners with private media storage can design [start screen widgets](/documentation/cloud/workspace-chat-home) in chat. These tools run on the client in signed-in server builds. Only the owner’s explicit **Add to home** or **Update home** action publishes a preview.
+
+| Tool | What it does |
+| --- | --- |
+| `get_widget_guide` | Returns the full authoring guide or one topic from design, layout, theming, data, memory, animation, examples and editing. |
+| `validate_widget` | Checks a design without previewing or publishing. For edits, include the published `id` and original `revision` from `get_chat_home`. Returns `valid` and `issues`. |
+| `get_chat_home` | Lists published generated widgets. Supply an ID to read the design, shared settings and layout revision. |
+| `create_home_widget` | Previews a design with optional editable settings and a suggested chat prompt. Use it again to revise an unpublished design. |
+| `update_home_widget` | Previews a replacement for a published widget in its existing position. Supply the inspected `id` and `revision`. If the layout changed, read it again and reapply your edits. Keep control keys stable to reuse saved progress. |
+
+Create and update also check the markup, field bindings, timers, prompt references and supported data sources. Use up to 50 distinct control keys across timers and checks. Timer durations must be 1–1,440 minutes. Validation cannot confirm visual fit or live service availability. Review the preview before publishing.
+
+For a live list, supply a short heading in HTML and a top-level `source` with `url`, `format` (`feed` for RSS/Atom or `json`) and optional `limit` (1–8, default 4). For JSON, use dot-separated `itemsPath` to select an array or object and `titlePath`, `detailPath` and `linkPath` relative to each item. Only the title is required and defaults to `title` for objects. See `get_widget_guide` topic `data` for examples.
+
+### Live data in custom layouts
+
+For custom live cards use data-bind="bitcoin.usd" on text-only elements. OR3 derives up to 32 paths automatically. Never supply bindings in source. Paths use dot-separated keys or indices relative to itemsPath (default response root). $ means the current value. Missing values show —. Use data-format="currency:USD", number, percent (2.5 means 2.5%), date, time or datetime (ISO strings or epoch milliseconds).
+
+Use data-repeat="features" on the element to clone for each array item. Inside it all bindings use paths relative to the item. Use data-repeat="$" for a root array or RSS/Atom entries (title and optional link as plain text). No nested repeats, styles or controls inside repeats. Keep within 1,000 expanded nodes.
+
+Use data-if="available" for truthiness or data-if="price gt 0" for comparisons. Use data-class-if="change lt 0 loss" to toggle a CSS class you define. Operators are gt, gte, lt, lte, eq and ne. Use one word or number as the comparison value. Use `<progress max="10" data-progress="score"></progress>`. Values never become HTML, CSS or executable expressions. For bound JSON use actual API keys. Without bindings OR3 displays a standard list below the HTML. Use that layout for clickable links.
+
+The server returns only the selected scalar values, up to 240 characters each and 64 KiB total.
+
+The server reads one approved public HTTPS URL using GET with no cookies, custom authorization or redirects. The request has an eight-second timeout and 512 KiB response limit. A workspace owner can preview a new address. Members can refresh only a published source. Tools receive neither the fetched rows nor personal approvals.
+
+Use `data-date` and `data-clock` for local values. For live weather use `<div data-weather></div>` with an empty fields array. Use `<div data-weather="animated"></div>` to animate current conditions. Identical edits are rejected before a preview is created. OR3 displays its own city picker and forecast using Open-Meteo outside the sandbox. No location is requested automatically. Leave out `action` unless a chat shortcut is requested.
+
+Chat tools cannot read personal widget progress. A widget action adds plain text to the current composer and leaves sending to the user.
+
 ## Conversation tools
 
 | Tool | Behavior |
@@ -59,6 +95,8 @@ it can change, including advanced color tokens.
 
 The write rechecks the originating database immediately before saving and
 refuses a missing or deleted target thread.
+
+OR3 instructs models to reserve side chats for delegation requests or substantial independent work. Simple lookups and home widgets can be handled in the current chat.
 
 Ask for a model by its catalog name or ID and, optionally, a supported reasoning
 effort. Without a model, the originating request's model and reasoning are

@@ -489,10 +489,16 @@
             :modal-props="emptyCreateModalProps" :form-field-props="{}" :icon-folder="emptyProjectIcon" :loading-icon="emptyLoadingIcon"
             @update:open="!$event && emptyCreate.close()" @close="emptyCreate.close" @submit="emptyCreate.submit"
             @update:name="emptyCreate.form.title = $event" @update:description="emptyCreate.form.brief = $event" />
+        <ClientOnly>
+            <WidgetAlerts v-if="deepLinkSession?.workspaceHome?.layout && deepLinkSession.session?.user?.id && deepLinkSession.session.workspace?.id"
+                :layout="deepLinkSession.workspaceHome.layout" :user="deepLinkSession.session.user.id"
+                :workspace="deepLinkSession.session.workspace.id" />
+        </ClientOnly>
         <LazySearchCommandPalette v-if="shellActive && commandPaletteActivated" />
     </resizable-sidebar-layout>
 </template>
 <script setup lang="ts">
+import WidgetAlerts from './chat/home/WidgetAlerts.vue';
 const hoistedUiMenuIcon = useIcon('ui.menu');
 const hoistedShellPaneAddIcon = useIcon('shell.pane.add');
 const hoistedShellPaneCloseIcon = useIcon('shell.pane.close');

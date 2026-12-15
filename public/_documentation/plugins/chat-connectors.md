@@ -6,6 +6,8 @@ deployment can also opt in to device-only Free Local connectors. The declaration
 dispatch contracts for portable plugins live in the
 [Connections reference](/documentation/plugins/connections).
 
+[Home widgets](/documentation/cloud/workspace-chat-home) can reuse your Dashboard connection for enabled read-only actions that allow automatic execution. Each viewer approves a widget separately on their device. This approval grants no chat access. Disconnecting the service stops future reads.
+
 Ready connectors with permitted actions are selected when a new chat starts. You can change that default in
 **Dashboard → Connectors** or **Dashboard → Settings → AI Settings**. In chat settings, the switch beside
 **Plugins & Connectors** controls both groups. Open the row to toggle connectors independently or choose a specific

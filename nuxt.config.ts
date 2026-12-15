@@ -929,6 +929,7 @@ export default defineNuxtConfig({
         'tests/**',
         ...(isStaticGenerateBuild ? [
             'server/routes/or3/tool-card-frame/**',
+            'server/routes/or3/home-widget-frame.get.ts',
             'server/routes/or3/tool-card-probe.get.ts',
         ] : []),
         // Example plugins and test pages (dev only); keep them out of production build

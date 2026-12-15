@@ -24,7 +24,8 @@ import { captureWorkspaceOperation } from '~/utils/chat/workspace-access';
 import { containsConnectorKey } from '~/utils/connectors/credential-echo';
 import { CONNECTOR_GRANT_PREFIX, DEVICE_CONNECTOR_TOOL_PREFIX, isDeviceConnectorToolName } from '~~/shared/chat/connector-tool-names';
 import { toolDefinitionEquals } from '~~/shared/chat/tool-policy';
-import { validateToolDefinition, type JsonSchemaObject } from '~~/shared/chat/tool-schema';
+import { connectorValues, widgetReadAllowed, type WidgetConnector } from '~~/shared/workspace-chat-home/connector';
+import { validateToolArguments, validateToolDefinition, type JsonSchemaObject } from '~~/shared/chat/tool-schema';
 import { createRuntimeUuid } from '~~/shared/runtime-id';
 
 export type ConnectorTestStatus = 'ready' | ConnectorRequestError['status'] | CloudConnectorFailure;
@@ -773,6 +774,64 @@ async function removeConnector(id: string, revision?: string) {
         catch { throw new Error('Could not remove this connector from this device.'); }
         applyEntry(id);
     });
+}
+
+// Dashboard owns credential lifetime. The model only sees catalog metadata
+// from list_widget_connectors, never these per-member grant identifiers.
+export function widgetReads() {
+    if (cloudMode.value) return cloudConnectors.widgetRows.value.flatMap(entry =>
+        entry.grant && entry.status === 'ready' && !entry.retired && !entry.disconnectPending
+            ? entry.actions.filter(action => widgetReadAllowed(entry, action)).map(action => ({
+                cloud: true, id: entry.id, name: entry.name, grant: entry.grant!, revision: entry.revision, action,
+            })) : []);
+    if (!deviceScope || !supported.value) return [];
+    return [...saved.values()].flatMap(entry =>
+        connectorStatus(entry) === 'ready' && eligible(entry) && !needsKey(entry)
+            ? entry.actions.filter(action => widgetReadAllowed(entry, action)).map(action => ({
+                cloud: false, id: entry.id, name: entry.name, grant: entry.grant, revision: entryRevision(entry), action,
+            })) : []);
+}
+
+export async function readWidgetConnector(
+    target: ReturnType<typeof widgetReads>[number], connector: WidgetConnector,
+    context: { userId: string; workspaceId: string; blockId: string; assetId: string; preview: boolean },
+    signal: AbortSignal,
+) {
+    const { id, action, grant, revision } = target;
+    const { userId, workspaceId, ...widget } = context;
+    const parsed = validateToolArguments(JSON.stringify(connector.args), action.parameters);
+    if (!parsed.valid || id !== connector.id || action.name !== connector.tool) throw Error('Invalid widget read');
+    if (target.cloud) return cloudConnectors.readWidget({
+        ...widget, connector, grant, revision, toolName: action.toolName,
+    }, userId, workspaceId, signal);
+    const scope = deviceScope;
+    const key = keys.get(id);
+    const initial = readStored(id);
+    const assertCurrent = () => {
+        signal.throwIfAborted();
+        const stored = readStored(id);
+        const live = stored?.actions.find(item => item.toolName === action.toolName);
+        if (!scope || scope !== deviceScope || JSON.parse(scope.ownerKey)[1] !== userId || !workspaceAllowed(workspaceId)
+            || !stored || !initial || !live || !sameAction(action, live) || !widgetReadAllowed(stored, live)
+            || !eligible(stored) || stored.grant !== grant || entryRevision(stored) !== revision
+            || stored.url !== initial.url || stored.credentialFingerprint !== initial.credentialFingerprint
+            || keys.get(id) !== key || needsKey(stored)) throw Error('Connector changed');
+    };
+    assertCurrent();
+    await requireCurrentDeviceScope();
+    assertCurrent();
+    if (!initial || containsConnectorKey(parsed.value, key)) throw Error('Connector unavailable');
+    return withMcpSession(initial.url, key, async session => {
+        const matches = (await session.list()).filter(item => asConnectorRecord(item)?.name === action.name);
+        const [fresh] = matches.length === 1 ? discoverActions(initial, matches, key) : [];
+        if (!fresh || !sameAction(action, fresh) || !widgetReadAllowed(initial, fresh)) throw Error('Action changed');
+        const reply = await session.call(action.name, parsed.value, async () => assertCurrent());
+        assertCurrent();
+        if (containsConnectorKey(reply, key)) throw Error('Private information withheld');
+        return connectorValues(connector, reply, value => {
+            if (containsConnectorKey(value, key)) throw Error('Private information withheld');
+        });
+    }, signal, async () => assertCurrent());
 }
 
 export function useConnectors() {

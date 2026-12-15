@@ -12,8 +12,8 @@
   },
   "coverage": {
     "moduleCount": 39,
-    "exportCount": 617,
-    "callableExportCount": 290,
+    "exportCount": 618,
+    "callableExportCount": 291,
     "nuxtAutoImportCount": 310
   },
   "behaviorProfiles": [
@@ -2836,7 +2836,7 @@
     },
     {
       "source": "app/composables/index.ts",
-      "apiSha256": "437bc186e5e07e75f6559b5371134eee5d3f211863f861854fd072e3e2319660",
+      "apiSha256": "5290311ba75911e6198a2801050ab69529bac0694f5470a574ecad1b71482bb5",
       "runtime": "client",
       "publicPaths": [
         "~/composables"
@@ -2978,6 +2978,32 @@
               "line": 71,
               "syntaxKind": "InterfaceDeclaration",
               "text": "export interface AiSettingsV1 {\n    version: 1;\n    /** The fast model for titles, editor autocomplete and project memory; named for its original use. */\n    titleGenerationModel: string;\n    decisionModel: string;\n    masterSystemPrompt: string;\n    defaultModelMode: 'lastSelected' | 'fixed';\n    fixedModelId: string | null;\n    defaultModelVariant: OpenRouterModelVariant;\n    /** Null means the full advertised model capacity; values remain independent of model selection. */\n    maxContextTokens: number | null;\n    maxToolRounds: number | null;\n    defaultToolsEnabled: boolean;\n    defaultConnectorsEnabled: boolean;\n    experimentalToolRouting: boolean;\n    experimentalPromptSelection: boolean;\n    autoCompactContext: boolean;\n    /** Estimated context usage that triggers automatic compaction, in 10% steps. */\n    autoCompactThresholdPercent: number;\n}"
+            }
+          ]
+        },
+        {
+          "name": "appendHomePrompt",
+          "kind": "value",
+          "nuxtAutoImport": false,
+          "signatures": [
+            {
+              "signature": "export function appendHomePrompt(paneId: string, tabId: string | undefined, text: string);",
+              "declaredReturnType": null,
+              "resolvedReturnType": null,
+              "declaration": {
+                "source": "app/composables/chat/useChatInputBridge.ts",
+                "line": 177,
+                "syntaxKind": "FunctionDeclaration",
+                "text": "export function appendHomePrompt(paneId: string, tabId: string | undefined, text: string);"
+              }
+            }
+          ],
+          "declarations": [
+            {
+              "source": "app/composables/chat/useChatInputBridge.ts",
+              "line": 177,
+              "syntaxKind": "FunctionDeclaration",
+              "text": "export function appendHomePrompt(paneId: string, tabId: string | undefined, text: string);"
             }
           ]
         },
@@ -3776,7 +3802,7 @@
               "resolvedReturnType": "boolean",
               "declaration": {
                 "source": "app/composables/chat/useChatInputBridge.ts",
-                "line": 176,
+                "line": 183,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function focusPaneInput(paneId: string): boolean;"
               }
@@ -3785,7 +3811,7 @@
           "declarations": [
             {
               "source": "app/composables/chat/useChatInputBridge.ts",
-              "line": 176,
+              "line": 183,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function focusPaneInput(paneId: string): boolean;"
             }
@@ -3906,7 +3932,7 @@
               "resolvedReturnType": "string | undefined",
               "declaration": {
                 "source": "app/composables/chat/useChatInputBridge.ts",
-                "line": 246,
+                "line": 253,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function getPaneInputTabId(paneId: string): string | undefined;"
               }
@@ -3915,7 +3941,7 @@
           "declarations": [
             {
               "source": "app/composables/chat/useChatInputBridge.ts",
-              "line": 246,
+              "line": 253,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function getPaneInputTabId(paneId: string): string | undefined;"
             }
@@ -4088,7 +4114,7 @@
               "resolvedReturnType": null,
               "declaration": {
                 "source": "app/composables/chat/useChatInputBridge.ts",
-                "line": 240,
+                "line": 247,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function hasPane(paneId: string, tabId?: string);"
               }
@@ -4097,7 +4123,7 @@
           "declarations": [
             {
               "source": "app/composables/chat/useChatInputBridge.ts",
-              "line": 240,
+              "line": 247,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function hasPane(paneId: string, tabId?: string);"
             }
@@ -4924,7 +4950,7 @@
               "resolvedReturnType": "Promise<{ status: \"ready\"; } | { status: \"unavailable\"; }>",
               "declaration": {
                 "source": "app/composables/chat/useChatInputBridge.ts",
-                "line": 213,
+                "line": 220,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export async function programmaticAttachFile(paneId: string, file: File): Promise<{ status: 'ready' } | { status: 'unavailable' }>;"
               }
@@ -4933,7 +4959,7 @@
           "declarations": [
             {
               "source": "app/composables/chat/useChatInputBridge.ts",
-              "line": 213,
+              "line": 220,
               "syntaxKind": "FunctionDeclaration",
               "text": "export async function programmaticAttachFile(paneId: string, file: File): Promise<{ status: 'ready' } | { status: 'unavailable' }>;"
             }
@@ -4950,7 +4976,7 @@
               "resolvedReturnType": "Promise<{ status: \"ready\"; } | { status: \"unavailable\"; }>",
               "declaration": {
                 "source": "app/composables/chat/useChatInputBridge.ts",
-                "line": 222,
+                "line": 229,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export async function programmaticAttachStoredFile(paneId: string, reference: StoredAttachmentSource): Promise<{ status: 'ready' } | { status: 'unavailable' }>;"
               }
@@ -4959,7 +4985,7 @@
           "declarations": [
             {
               "source": "app/composables/chat/useChatInputBridge.ts",
-              "line": 222,
+              "line": 229,
               "syntaxKind": "FunctionDeclaration",
               "text": "export async function programmaticAttachStoredFile(paneId: string, reference: StoredAttachmentSource): Promise<{ status: 'ready' } | { status: 'unavailable' }>;"
             }
@@ -4976,7 +5002,7 @@
               "resolvedReturnType": "Promise<{ status: \"ready\"; } | { status: \"unavailable\"; }>",
               "declaration": {
                 "source": "app/composables/chat/useChatInputBridge.ts",
-                "line": 201,
+                "line": 208,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export async function programmaticInsertReference(paneId: string,\n    reference: { id: string; source: 'document' | 'chat' | 'file'; label: string }, afterText?: string):\n    Promise<{ status: 'ready' } | { status: 'unavailable' }>;"
               }
@@ -4985,7 +5011,7 @@
           "declarations": [
             {
               "source": "app/composables/chat/useChatInputBridge.ts",
-              "line": 201,
+              "line": 208,
               "syntaxKind": "FunctionDeclaration",
               "text": "export async function programmaticInsertReference(paneId: string,\n    reference: { id: string; source: 'document' | 'chat' | 'file'; label: string }, afterText?: string):\n    Promise<{ status: 'ready' } | { status: 'unavailable' }>;"
             }
@@ -5002,7 +5028,7 @@
               "resolvedReturnType": "{ status: \"ready\"; } | { status: \"unavailable\"; }",
               "declaration": {
                 "source": "app/composables/chat/useChatInputBridge.ts",
-                "line": 189,
+                "line": 196,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function programmaticPrefill(\n    paneId: string,\n    text: string\n): { status: 'ready' } | { status: 'unavailable' };"
               }
@@ -5011,7 +5037,7 @@
           "declarations": [
             {
               "source": "app/composables/chat/useChatInputBridge.ts",
-              "line": 189,
+              "line": 196,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function programmaticPrefill(\n    paneId: string,\n    text: string\n): { status: 'ready' } | { status: 'unavailable' };"
             }
@@ -5028,7 +5054,7 @@
               "resolvedReturnType": "Promise<SendResult>",
               "declaration": {
                 "source": "app/composables/chat/useChatInputBridge.ts",
-                "line": 155,
+                "line": 156,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export async function programmaticSend(\n    paneId: string,\n    text: string\n): Promise<SendResult>;"
               }
@@ -5037,7 +5063,7 @@
           "declarations": [
             {
               "source": "app/composables/chat/useChatInputBridge.ts",
-              "line": 155,
+              "line": 156,
               "syntaxKind": "FunctionDeclaration",
               "text": "export async function programmaticSend(\n    paneId: string,\n    text: string\n): Promise<SendResult>;"
             }
@@ -5565,7 +5591,7 @@
               "resolvedReturnType": null,
               "declaration": {
                 "source": "app/composables/chat/useChatInputBridge.ts",
-                "line": 117,
+                "line": 118,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function registerPaneInput(paneId: string, api: ChatInputImperativeApi);"
               }
@@ -5574,7 +5600,7 @@
           "declarations": [
             {
               "source": "app/composables/chat/useChatInputBridge.ts",
-              "line": 117,
+              "line": 118,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function registerPaneInput(paneId: string, api: ChatInputImperativeApi);"
             }
@@ -6657,7 +6683,7 @@
               "resolvedReturnType": null,
               "declaration": {
                 "source": "app/composables/chat/useChatInputBridge.ts",
-                "line": 134,
+                "line": 135,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function unregisterPaneInput(paneId: string);"
               }
@@ -6666,7 +6692,7 @@
           "declarations": [
             {
               "source": "app/composables/chat/useChatInputBridge.ts",
-              "line": 134,
+              "line": 135,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function unregisterPaneInput(paneId: string);"
             }
@@ -7963,7 +7989,7 @@
               "resolvedReturnType": "Promise<boolean>",
               "declaration": {
                 "source": "app/composables/chat/useChatInputBridge.ts",
-                "line": 251,
+                "line": 258,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function waitForPaneInput(paneId: string, signal: AbortSignal, tabId?: string): Promise<boolean>;"
               }
@@ -7972,7 +7998,7 @@
           "declarations": [
             {
               "source": "app/composables/chat/useChatInputBridge.ts",
-              "line": 251,
+              "line": 258,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function waitForPaneInput(paneId: string, signal: AbortSignal, tabId?: string): Promise<boolean>;"
             }
