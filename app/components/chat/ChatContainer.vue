@@ -117,7 +117,7 @@
 
         <UButton
             v-if="canCustomizeWorkspaceHome && emptyChatEligible && viewActive && !workspaceHomeEditorOpen"
-            class="workspace-chat-home-customize"
+            ref="customizeButton" class="workspace-chat-home-customize"
             color="neutral" variant="outline" size="sm" icon="i-lucide-paintbrush"
             aria-label="Customize start screen"
             @click="openWorkspaceHomeEditor"
@@ -2077,6 +2077,7 @@ const themeEmptyAppearance = computed(() =>
 const emptyScreen = computed(() =>
     workspaceHomeEditorOpen.value || Boolean(activeWorkspaceHome.value || themeEmptyAppearance.value));
 const workspaceHomeWidgetEdit = shallowRef<{ blockId: string; action: 'replace' | 'remove' | 'select' }>();
+const customizeButton = ref<{ $el: HTMLElement }>();
 let workspaceHomeOpener: HTMLElement | null = null;
 function customizeFromHome(id?: string) {
     if (!canCustomizeWorkspaceHome.value || !emptyChatEligible.value || !viewActive.value) return;
@@ -2113,6 +2114,9 @@ watch(workspaceHomeEditorOpen, async (open) => {
     if (open) return;
     await nextTick();
     if (workspaceHomeOpener?.isConnected) workspaceHomeOpener.focus();
+    // Customize is remounted on close. Focusing the composer here opens
+    // the iOS keyboard over the very layout the owner is checking.
+    else if (workspaceHomeOpener && isMobile.value) customizeButton.value?.$el.focus({ preventScroll: true });
     else if (workspaceHomeOpener && props.paneId && viewActive.value) focusPaneInput(props.paneId);
     workspaceHomeOpener = null;
 });

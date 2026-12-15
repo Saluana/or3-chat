@@ -1,5 +1,7 @@
 import { flushPromises, mount } from '@vue/test-utils';
 import { ref } from 'vue';
+import type { WorkspaceHomeBlock } from '~~/shared/workspace-chat-home/schema';
+import HomeGrid from '../HomeGrid.vue';
 import { afterEach, expect, it, vi } from 'vitest';
 import { saveWidget, removeWidget, draftWidgetHtml } from '../widget-library';
 import WorkspaceChatHomeEditor from '../WorkspaceChatHomeEditor.vue';
@@ -34,12 +36,13 @@ afterEach(() => {
     vi.clearAllMocks();
 });
 
-async function editor() {
-    const cell = (id: string) => ({ id, span: 1, blocks: [{ id: id + '-text', kind: 'text', text: id }] });
+async function editor(shortcut?: WorkspaceHomeBlock) {
+    const cell = (id: string) => ({ id, span: 1 as const, blocks: [{ id: id + '-text', kind: 'text' as const, text: id }] });
     const rows = [
         { id: 'first', columns: 2, cells: [cell('a'), cell('b')] },
         { id: 'second', columns: 1, cells: [cell('c')] },
     ];
+    if (shortcut) (rows[0]!.cells[0]!.blocks as WorkspaceHomeBlock[])[0] = shortcut;
     vi.stubGlobal('$fetch', vi.fn(async () => ({ revision: 2, canEdit: true, canUploadArtwork: true, layout: { version: 1, rows } })));
     vi.stubGlobal('matchMedia', () => ({ matches: true }));
     const wrapper = mount(WorkspaceChatHomeEditor, {
@@ -49,8 +52,8 @@ async function editor() {
             NuxtErrorBoundary: true, UTooltip: { inheritAttrs: false, template: '<slot />' }, UDropdownMenu: true, UModal: { props: ['open'], template: '<div v-if="open"><slot name="body"/><slot name="footer"/></div>' },
             UInput: { props: ['modelValue'], emits: ['update:modelValue'], template: `<input :value="modelValue" @input="$emit('update:modelValue', $event.target.value)" />` },
             UPopover: {
-                props: ['open'], emits: ['update:open'],
-                template: `<div @click.once="$emit('update:open', true)"><slot /><slot v-if="open" name="content" /></div>`,
+                props: ['open'], emits: ['update:open'], data: () => ({ expanded: false }),
+                template: `<div @click.once="expanded = true; $emit('update:open', true)"><slot /><slot v-if="open ?? expanded" name="content" /></div>`,
             },
         } },
     });
@@ -160,5 +163,72 @@ it('adds a saved design to a new draft with fresh personal state and staged mark
         wrapper.unmount();
         HTMLElement.prototype.scrollIntoView = scroll;
         await removeWidget(key, block.assetId);
+    }
+});
+
+it('ignores the iOS click after a hold or swap but handles a fresh tap', async () => {
+    const grid = mount(HomeGrid, {
+        props: {
+            editing: true, compact: true, paneWidth: 360, visible: () => true,
+            layout: { version: 1, rows: [{ id: 'row', columns: 2, cells: ['a', 'b'].map(id => ({
+                id, span: 1 as const, blocks: [{ id: id + '-text', kind: 'text' as const, text: id }],
+            })) }] },
+        },
+        global: { stubs: { UIcon: true } },
+    });
+    vi.useFakeTimers();
+    try {
+        Object.defineProperty(grid.element, 'offsetWidth', { value: 360 });
+        grid.element.getBoundingClientRect = () => new DOMRect(0, 0, 360, 120);
+        const hit = grid.get<HTMLElement>('[data-block="a-text"] .tile-hit');
+        const neighbor = grid.get<HTMLElement>('[data-block="b-text"] .tile-hit');
+        hit.element.setPointerCapture = neighbor.element.setPointerCapture = vi.fn();
+        const touch = { ...pointer, pointerType: 'touch', clientX: 60, clientY: 45 };
+        for (const x of [60, 185]) {
+            await hit.trigger('pointerdown', touch);
+            await vi.advanceTimersByTimeAsync(400);
+            await hit.trigger('pointerup', { ...touch, clientX: x });
+            await neighbor.trigger('click', { detail: 0 });
+            expect(grid.emitted('select')).toBeUndefined();
+        }
+        expect(grid.emitted('pick')).toEqual([['a-text']]);
+        expect(grid.emitted('arrange')).toHaveLength(1);
+        await neighbor.trigger('pointerdown', touch);
+        await neighbor.trigger('pointerup', touch);
+        await neighbor.trigger('click');
+        expect(grid.emitted('select')).toHaveLength(1);
+    } finally {
+        grid.unmount();
+        vi.useRealTimers();
+    }
+});
+
+it('crops a shortcut image, persists the preview and restores the previous icon', async () => {
+    const wrapper = await editor({ id: 'a-text', kind: 'action', actionId: 'start-chat', icon: 'lucide:star' });
+    const bitmap = { width: 500, height: 300, close: vi.fn() };
+    const drawImage = vi.fn();
+    vi.stubGlobal('createImageBitmap', vi.fn(async () => bitmap));
+    const data = 'data:image/png;base64,AAAA';
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({ drawImage } as unknown as CanvasRenderingContext2D);
+    vi.spyOn(HTMLCanvasElement.prototype, 'toDataURL').mockReturnValue(data);
+    try {
+        await wrapper.get(originalRow + ' .tile-grip').trigger('click');
+        await wrapper.findAll('button').find(btn => btn.text() === 'Icon')!.trigger('click');
+        const button = (label: string) => wrapper.findAll('button').find(btn => btn.text() === label)!;
+        await button('Upload square image').trigger('click');
+        const input = wrapper.get('input[type=file]');
+        Object.defineProperty(input.element, 'files', { value: [new File(['test'], 'logo.png', { type: 'image/png' })] });
+        await input.trigger('change');
+        await flushPromises();
+        expect(drawImage).toHaveBeenCalledWith(bitmap, 100, 0, 300, 300, 0, 0, 192, 192);
+        expect(wrapper.get('.shortcut-image img').attributes('src')).toBe(data);
+        expect(Object.values(vi.mocked(writeWorkspaceHomeDraft).mock.calls.at(-1)![1].images)).toEqual([data]);
+        await button('Use icon').trigger('click');
+        await flushPromises();
+        expect(wrapper.find('.shortcut-image').exists()).toBe(false);
+        expect(deleteWorkspaceHomeDraft).toHaveBeenCalledWith(JSON.stringify(['user', 'ws']), vi.mocked(writeWorkspaceHomeDraft).mock.calls.at(-1)![1]);
+    } finally {
+        vi.restoreAllMocks();
+        wrapper.unmount();
     }
 });

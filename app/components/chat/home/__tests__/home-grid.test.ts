@@ -3,7 +3,7 @@ import { WorkspaceHomeLayoutSchema, type WorkspaceHomeColumns, type WorkspaceHom
 import { packWorkspaceHomeRow } from '~~/shared/workspace-chat-home/packing';
 import {
     appendHomeBlock, bounds, firstOpening, fitTiles, gridBands, homeTiles, measureTiles,
-    moveBand, overlaps, placeTile, pruneGrid, screenTiles,
+    resizePhoneTile, moveBand, overlaps, phoneBoxes, phoneDrop, phoneStep, placeTile, pruneGrid, screenTiles, stackPhoneTiles,
 } from '~~/shared/workspace-chat-home/grid';
 
 function makeRow(columns: WorkspaceHomeColumns, ...spans: WorkspaceHomeColumns[]): WorkspaceHomeRow {
@@ -54,10 +54,12 @@ describe('home grid', () => {
         const home = layout();
         const desktop = homeTiles(home);
         home.compactGrid = screenTiles(home, true);
-        home.compactGrid[0]!.x = 6;
+        home.compactColumns = 3;
+        home.compactGrid[0]!.x = 8;
+        home.compactGrid[1]!.x = 0;
         appendHomeBlock(home, { id: 'new', kind: 'heading' });
         expect(homeTiles(home)).toEqual([...desktop, tile('new', 0, 1, 12)]);
-        expect(screenTiles(home, true)).toEqual([tile('block0', 6, 0), tile('block1', 0, 1, 12), tile('new', 0, 2, 12)]);
+        expect(screenTiles(home, true)).toEqual([tile('block0', 8, 0, 4), tile('block1', 0, 0, 8), tile('new', 0, 1, 12)]);
         expect(WorkspaceHomeLayoutSchema.safeParse(home).success).toBe(true);
     });
     it('allows a pin after twelve legacy rows, and prunes removed block references', () => {
@@ -65,6 +67,7 @@ describe('home grid', () => {
         while (home.rows.length < 12) home.rows.push({ id: 'row' + home.rows.length, columns: 1, cells: [] });
         appendHomeBlock(home, { id: 'new', kind: 'heading' });
         home.compactGrid = screenTiles(home, true);
+        home.compactColumns = 3;
         home.rows[0]!.cells.shift();
         pruneGrid(home);
         expect(home.grid?.map(t => t.id)).toEqual(['block1']);
@@ -107,5 +110,55 @@ describe('home grid', () => {
             }
             tiles = next;
         }
+    });
+});
+
+describe('phone layout', () => {
+    it('fits three squares across a phone with equal gutters and no cumulative rounding', () => {
+        const home: WorkspaceHomeLayout = { version: 1, rows: [makeRow(3, 1, 1, 1, 1, 1, 1)] };
+        const base = screenTiles(home, true);
+        expect(base.map(t => [t.x, t.y])).toEqual([[0, 0], [4, 0], [8, 0], [0, 1], [4, 1], [8, 1]]);
+        for (const width of [288, 360, 372.5, 430]) {
+            const boxes = phoneBoxes(base, phoneStep(width));
+            expect(boxes[0]!.h * 3 + 24).toBeCloseTo(width);
+            expect(boxes[3]!.y - boxes[0]!.h).toBeCloseTo(12);
+        }
+        expect(WorkspaceHomeLayoutSchema.safeParse({ ...home, compactColumns: 3, compactGrid: base }).success).toBe(true);
+        for (const invalid of [{ ...base[0]!, x: 2 }, { ...base[0]!, w: 5 }]) {
+            expect(WorkspaceHomeLayoutSchema.safeParse({ ...home, compactColumns: 3, compactGrid: [invalid] }).success).toBe(false);
+        }
+        const resized = resizePhoneTile(base, { ...base[0]!, w: 8 });
+        const tall = resizePhoneTile(resized, { ...resized[0]!, h: 2, fixed: true });
+        expect(tall.map(t => [t.x, t.y])).toEqual([[0, 0], [8, 0], [8, 1], [0, 2], [4, 2], [8, 2]]);
+        const right = resizePhoneTile(base, { ...base[2]!, x: 4, w: 8 });
+        expect(right.find(t => t.id === base[2]!.id)).toMatchObject({ x: 4, y: 0, w: 8 });
+        expect(resized.map(t => [t.x, t.y])).toEqual([[0, 0], [8, 0], [0, 1], [4, 1], [8, 1], [0, 2]]);
+    });
+    it('projects older phone grids without mutating saved sizes or reading order', () => {
+        const home = layout();
+        home.compactGrid = [tile('block0', 6, 0), { ...tile('block1', 0, 0, 6, 4), fixed: true }];
+        const original = structuredClone(home);
+        expect(WorkspaceHomeLayoutSchema.safeParse(home).success).toBe(true);
+        expect(screenTiles(home, true)).toEqual([{ ...tile('block1', 0, 0, 4, 2), fixed: true }, tile('block0', 4, 0, 4)]);
+        expect(home).toEqual(original);
+    });
+    it('inherits order but never desktop height locks, and retains phone size overrides', () => {
+        const home = layout();
+        home.grid = [{ ...tile('block0', 0, 0, 6, 12), fixed: true }, tile('block1', 6, 0)];
+        const phone = screenTiles(home, true);
+        expect(phone).toEqual([tile('block0', 0, 0, 4), tile('block1', 4, 0, 4)]);
+        home.compactColumns = 3;
+        home.compactGrid = [{ ...phone[0]!, fixed: true, h: 3 }, phone[1]!];
+        expect(screenTiles(home, true)[0]).toMatchObject({ fixed: true, h: 3 });
+        expect(screenTiles(home, false)[0]).toMatchObject({ fixed: true, h: 12 });
+    });
+    it('swaps cards by their real target, leaving drops in place unchanged', () => {
+        const base = [tile('a', 0, 0, 4), tile('b', 8, 0, 4, 2), tile('c', 0, 1, 4)];
+        const boxes = phoneBoxes(stackPhoneTiles(base), 110);
+        expect(phoneDrop(base, boxes, base[0]!, 2, 40).tiles).toBe(base);
+        expect(phoneDrop(base, boxes, base[0]!, 10, 40)).toEqual({
+            swapped: 'b', tiles: [tile('b', 0, 0, 4, 2), tile('a', 8, 0, 4), tile('c', 0, 2, 4)],
+        });
+        expect(phoneDrop(base, boxes, base[0]!, 2, 150).swapped).toBe('c');
     });
 });

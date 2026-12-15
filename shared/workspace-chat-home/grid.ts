@@ -1,5 +1,5 @@
 import {
-    homeGridColumns as columns, homeGridMaxHeight, homeGridMinWidth, workspaceHomeMaxRows,
+    homeGridColumns as columns, homeGridMaxHeight, homeGridMinWidth, phoneTileWidth, workspaceHomeMaxRows,
     type HomeTile, type WorkspaceHomeBlock, type WorkspaceHomeLayout,
 } from './schema';
 import { packWorkspaceHomeRow } from './packing';
@@ -81,9 +81,10 @@ export function placeTile(tiles: HomeTile[], target: HomeTile, swap = true) {
 }
 
 // Only bottom edges can introduce new free space, even on a sparse grid.
-export function firstOpening(placed: HomeTile[], tile: HomeTile) {
-    const edges = [...new Set([0, ...placed.map(t => t.y + t.h)])].sort((a, b) => a - b);
+export function firstOpening(placed: HomeTile[], tile: HomeTile, minY = 0) {
+    const edges = [...new Set([minY, ...placed.map(t => t.y + t.h)])].sort((a, b) => a - b);
     for (const y of edges) {
+        if (y < minY) continue;
         for (let x = 0; x + tile.w <= columns; x++) {
             const candidate = { ...tile, x, y };
             if (!placed.some(t => overlaps(t, candidate))) return candidate;
@@ -150,19 +151,101 @@ export function moveBand(tiles: HomeTile[], from: number, to: number) {
     });
 }
 
-// Narrow panes start with a two-column arrangement. Moving a widget on
-// a phone can then be saved without disturbing the desktop arrangement.
-export function screenTiles(layout: WorkspaceHomeLayout, compact: boolean) {
-    if (!compact) return homeTiles(layout);
-    if (layout.compactGrid) return homeTiles({ ...layout, grid: layout.compactGrid });
+// A phone unit is one third of the pane, including its trailing gutter.
+export function phoneStep(width: number) {
+    return (width + gridGap) / 3;
+}
+
+export function phoneBoxes(tiles: HomeTile[], step: number) {
+    return tiles.map(t => ({ ...t, y: t.y * step, h: t.h * step - gridGap }));
+}
+
+export function phoneTile(block: WorkspaceHomeBlock, width = columns): HomeTile {
+    const w = block.kind === 'action' ? phoneTileWidth : width <= 6 ? phoneTileWidth : width <= 8 ? 2 * phoneTileWidth : columns;
+    const h = block.kind === 'artwork' || block.kind === 'generated' || block.kind === 'widget' ? 2 : 1;
+    return { id: block.id, x: 0, y: 0, w, h };
+}
+
+// Keep the resized tile under the finger. Its neighbors fill the free
+// cells from this row onwards, without disturbing the rows above.
+export function resizePhoneTile(base: HomeTile[], target: HomeTile) {
+    const original = base.find(t => t.id === target.id)!;
+    if (original.w === target.w && original.h === target.h) return stackPhoneTiles(base.map(t => t.id === target.id ? target : t));
+    const placed = base.filter(t => t.y < original.y);
+    placed.push({ ...target, y: original.y });
+    for (const tile of base) {
+        if (tile.id !== original.id && tile.y >= original.y) {
+            placed.push(firstOpening(placed, tile, original.y));
+        }
+    }
+    return stackPhoneTiles(placed.sort(gridOrder));
+}
+
+// Start new layouts in reading order, with wide items wrapping intact.
+export function flowPhoneTiles(ordered: HomeTile[]) {
     const placed: HomeTile[] = [];
-    for (const tile of homeTiles(layout).sort(gridOrder)) {
-        const w = tile.w > 6 ? columns : 6;
+    for (const tile of ordered) {
         const last = placed.at(-1);
-        const pair = w === 6 && last?.w === 6 && last.x === 0;
-        placed.push({ ...tile, w, x: pair ? 6 : 0, y: pair ? last.y : gridBottom(placed) });
+        // Search only forward, including the free space alongside a tall widget.
+        const next = firstOpening(placed, tile, last?.y);
+        if (last && next.y === last.y && next.x < last.x) {
+            placed.push(firstOpening(placed, tile, last.y + 1));
+        } else placed.push(next);
     }
     return placed;
+}
+
+export function screenTiles(layout: WorkspaceHomeLayout, compact: boolean) {
+    if (!compact) return homeTiles(layout);
+    const blocks = new Map(blocksOf(layout).map(block => [block.id, block]));
+    const saved = layout.compactGrid;
+    if (saved && layout.compactColumns === 3) {
+        const placed = saved.filter(t => blocks.delete(t.id));
+        for (const block of blocks.values()) placed.push(firstOpening(placed, phoneTile(block)));
+        return placed;
+    }
+    // Project older two-column homes lazily. Keep phone order and styles,
+    // approximate locked heights in square units, and never rewrite desktop.
+    const original = saved ? homeTiles({ ...layout, grid: saved }) : homeTiles(layout);
+    return flowPhoneTiles(original.sort(gridOrder).map(tile => {
+        const initial = phoneTile(blocks.get(tile.id)!, tile.w);
+        if (saved && tile.w > 6) initial.w = tile.w <= 8 ? 8 : columns;
+        if (saved && tile.fixed) {
+            initial.fixed = true;
+            initial.h = Math.ceil(tile.h / 2);
+        }
+        if (tile.style) initial.style = tile.style;
+        return initial;
+    }));
+}
+
+// Collapse gaps above a tile while retaining the user's chosen column.
+export function stackPhoneTiles(ordered: HomeTile[]) {
+    const bottoms = Array<number>(columns).fill(0);
+    return ordered.map(tile => {
+        const y = Math.max(...bottoms.slice(tile.x, tile.x + tile.w));
+        bottoms.fill(y + tile.h, tile.x, tile.x + tile.w);
+        return { ...tile, y };
+    });
+}
+
+// Hit-test against the original boxes throughout a drag. A neighbor moving
+// out of the way must not change the target under a stationary finger.
+export function phoneDrop(base: HomeTile[], boxes: HomeTile[], from: HomeTile, x: number, y: number) {
+    const left = bounds({ ...from, x: Math.round((x - from.w / 2) / phoneTileWidth) * phoneTileWidth }).x;
+    const moved = { ...from, x: left };
+    const lane = boxes.filter(t => t.x < left + from.w && left < t.x + t.w);
+    const hit = lane.find(t => y >= t.y - gridGap / 2 && y < t.y + t.h + gridGap / 2);
+    if (hit?.id === from.id && left === from.x) return { tiles: base };
+    if (hit && hit.id !== from.id && hit.x === left && hit.w === from.w) {
+        const peer = base.find(t => t.id === hit.id)!;
+        const order = base.map(t => t.id === from.id ? { ...peer, x: from.x } : t.id === peer.id ? moved : t);
+        return { tiles: stackPhoneTiles(order), swapped: peer.id };
+    }
+    const before = lane.find(t => t.id !== from.id && y < t.y + t.h / 2);
+    const order = base.filter(t => t.id !== from.id);
+    order.splice(before ? order.findIndex(t => t.id === before.id) : order.length, 0, moved);
+    return { tiles: stackPhoneTiles(order) };
 }
 
 export function pruneGrid(layout: WorkspaceHomeLayout) {
