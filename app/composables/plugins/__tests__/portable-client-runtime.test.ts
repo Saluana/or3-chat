@@ -45,6 +45,7 @@ import {
     createPortableSettingsServices,
     deactivatePortableClient,
     ensurePortableClientActivation,
+    invokePortableToolRequest,
     getPortableActivation,
     getPortableClientDraft,
     pausePortableClient,
@@ -261,6 +262,47 @@ describe('portable settings services', () => {
 });
 
 describe('demand-driven activation', () => {
+    it('shares startup across pane, sidebar and tool discovery before and after minting', async () => {
+        mintedGrants = ['tools.register.client'];
+        const plugin = { ...descriptor(), effectiveGrants: ['tools.register.client'] as never[] };
+        setPortableClientSource({ descriptor: plugin, workspaceId: 'ws-1', runtimeEntry: undefined });
+        const worker = deferred<ReturnType<typeof startedRuntime>>();
+        startPortableWorkerMock.mockReturnValue(worker.promise);
+        const pane = ensurePortableClientActivation(plugin.id);
+        const sidebar = ensurePortableClientActivation(plugin.id);
+        await vi.waitFor(() => expect(startPortableWorkerMock).toHaveBeenCalledTimes(1));
+        const tools = invokePortableToolRequest(plugin.id, 'runtime.tools');
+        const started = startedRuntime('tools');
+        const callPlugin = vi.fn().mockResolvedValue({ ok: true, result: ['tasks'] });
+        Object.assign(started.runtime, { callPlugin });
+        worker.resolve(started);
+        await expect(tools).resolves.toEqual(['tasks']);
+        expect((await pane)?.status).toBe('active');
+        expect((await sidebar)?.status).toBe('active');
+        expect(callPlugin).toHaveBeenCalledTimes(1);
+        expect(revocationRequests).toEqual([]);
+    });
+
+    it('rejects tool discovery if a different workspace takes over during startup', async () => {
+        mintedGrants = ['tools.register.client'];
+        const plugin = { ...descriptor(), effectiveGrants: ['tools.register.client'] as never[] };
+        setPortableClientSource({ descriptor: plugin, workspaceId: 'ws-1', runtimeEntry: undefined });
+        const worker = deferred<ReturnType<typeof startedRuntime>>();
+        startPortableWorkerMock.mockReturnValueOnce(worker.promise);
+        const discovery = invokePortableToolRequest(plugin.id, 'runtime.tools');
+        await vi.waitFor(() => expect(startPortableWorkerMock).toHaveBeenCalledTimes(1));
+        await deactivatePortableClient(plugin.id);
+        setPortableClientSource({ descriptor: { ...plugin, workspaceId: 'ws-2' }, workspaceId: 'ws-2', runtimeEntry: undefined });
+        const next = startedRuntime('next');
+        const callPlugin = vi.fn();
+        Object.assign(next.runtime, { callPlugin });
+        startPortableWorkerMock.mockResolvedValueOnce(next);
+        expect((await ensurePortableClientActivation(plugin.id))?.status).toBe('active');
+        worker.resolve(startedRuntime('old'));
+        await expect(discovery).rejects.toThrow('workspace or plugin selection changed');
+        expect(callPlugin).not.toHaveBeenCalled();
+    });
+
     it.each([
         ['package', `sha256-${'f'.repeat(64)}`, []],
         ['grants', `sha256-${'a'.repeat(64)}`, ['network.http']],
