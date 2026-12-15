@@ -214,6 +214,8 @@ onMounted(() => {
     if (!viewport) return;
     const touchScreen = window.matchMedia('(any-pointer: coarse)');
     const primaryTouch = window.matchMedia('(pointer: coarse)');
+    const standalone = window.matchMedia('(display-mode: standalone)').matches ||
+        (navigator as Navigator & { standalone?: boolean }).standalone === true;
     let restingHeight = 0;
     let layoutWidth = 0;
     let settledTop = 0;
@@ -252,7 +254,11 @@ onMounted(() => {
             if (!obscured) {
                 restingHeight = editing && !wasOpen ? Math.max(restingHeight, viewport.height) : viewport.height;
             }
-            visualViewportStyle.value = {};
+            // Installed WebKit can size dvh to the area below the status bar even
+            // when viewport-fit=cover puts the window origin behind it.
+            visualViewportStyle.value = standalone
+                ? { '--or3-viewport-height': `${Math.max(window.innerHeight, viewport.height)}px` }
+                : {};
             // Safari can leave the layout viewport scrolled after Done or after
             // focusing with a hardware keyboard. Inner scrollers own navigation.
             if (touchScreen.matches && (wasOpen || editing) && (window.scrollX || window.scrollY)) {

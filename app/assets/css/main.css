@@ -1116,7 +1116,7 @@ html[data-or3-shell] body {
 #page-container {
 	/* The in-flow plan notice already covers the status bar when visible. */
 	--or3-shell-safe-top: max(0px, var(--or3-safe-top) - var(--or3-billing-banner-height, 0px));
-	height: calc(100dvh / var(--app-ui-zoom));
+	height: calc(var(--or3-viewport-height, 100dvh) / var(--app-ui-zoom));
 }
 
 html[data-or3-shell] :is(.or3-prose, .cm-text-user) {

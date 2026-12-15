@@ -41,6 +41,38 @@ test('OR3 paired billing choices and checkout payload', async ({ page, baseURL }
     await expect(page.getByText(/renews annually/)).toBeVisible();
 });
 
+test('iPhone standalone fills the window with and without the subscription notice', async ({ page, baseURL }, info) => {
+    const root = process.env.OR3_WORKSPACE_CLOUD_E2E_DIR;
+    if (!root || dirname(resolve(root)) !== resolve(tmpdir()) ||
+        !/^or3-workspace-cloud-e2e-[a-zA-Z0-9]+$/.test(basename(root)) ||
+        process.env.OR3_BILLING_SQLITE_PATH !== join(root, 'billing.sqlite')) {
+        throw new Error('Use bun run test:e2e:hosted-billing with its disposable databases.');
+    }
+    test.setTimeout(120_000);
+    const headers = { origin: baseURL!, 'x-or3-cloud-intent': 'mutation' };
+    const login = await page.request.post('/api/basic-auth/sign-in', { headers, data: { email: 'workspace-e2e@example.test', password: 'DisposableWorkspaceE2e!123' } });
+    expect(login.ok(), await login.text()).toBe(true);
+    await page.setViewportSize({ width: 393, height: 852 });
+    await page.addInitScript(() => Object.defineProperty(navigator, 'standalone', { value: true }));
+    await page.goto('/chat');
+    const notice = page.getByRole('complementary', { name: 'Subscription' });
+    await expect(notice).toBeVisible({ timeout: 30_000 });
+    await page.addStyleTag({ content: 'html { --or3-device-safe-top: 47px; --or3-viewport-height: calc(100dvh - 47px); }' });
+    const shell = page.locator('#page-container');
+    const bottomGap = () => shell.evaluate(el => Math.abs(innerHeight - el.getBoundingClientRect().bottom));
+    await expect.poll(bottomGap).toBeLessThan(2);
+    const close = notice.getByRole('button', { name: 'Dismiss plan notice' });
+    await expect.poll(async () => (await close.boundingBox())!.y).toBeGreaterThanOrEqual(46);
+    const welcome = page.getByRole('button', { name: 'Dismiss welcome', exact: true });
+    await page.addLocatorHandler(welcome, () => welcome.click(), { times: 1 });
+    await page.screenshot({ path: info.outputPath('iphone-notice.png') });
+    await close.click();
+    await expect(notice).toBeHidden();
+    await expect.poll(bottomGap).toBeLessThan(2);
+    await page.setViewportSize({ width: 852, height: 393 });
+    await expect.poll(bottomGap).toBeLessThan(2);
+});
+
 test('trial, editable admin allowances, and expiry preserve billing and data access', async ({ page, baseURL }, info) => {
     const root = process.env.OR3_WORKSPACE_CLOUD_E2E_DIR;
     if (!root || dirname(resolve(root)) !== resolve(tmpdir()) ||

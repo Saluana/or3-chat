@@ -68,8 +68,8 @@ const messageParts = computed(() => {
 <style>
 /* This stylesheet exists only in billing-enabled builds. Preserve the chat viewport. */
 html #page-container {
-    height: calc(100dvh / var(--app-ui-zoom, 1) - var(--or3-billing-banner-height, 0px));
-    max-height: calc(100dvh / var(--app-ui-zoom, 1) - var(--or3-billing-banner-height, 0px));
+    height: calc(var(--or3-viewport-height, 100dvh) / var(--app-ui-zoom, 1) - var(--or3-billing-banner-height, 0px));
+    max-height: calc(var(--or3-viewport-height, 100dvh) / var(--app-ui-zoom, 1) - var(--or3-billing-banner-height, 0px));
 }
 </style>
 
