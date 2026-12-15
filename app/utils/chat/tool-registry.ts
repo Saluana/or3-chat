@@ -1,3 +1,4 @@
+import { widgetToolPolicy } from '~~/shared/workspace-chat-home/tools';
 import { emitWorkspaceAction } from '~/core/hooks/workspace-actions';
 /**
  * @module app/utils/chat/tool-registry
@@ -68,6 +69,9 @@ import { tryGetHooks } from '~/core/hooks/useHooks';
 import { getDb, getActiveWorkspaceId, getWorkspaceGeneration } from '~/db/client';
 
 export interface RegisterOptions {
+    widgetRevision?: string;
+    /** Portable tools require a separate user gesture for every invocation. */
+    manualWidget?: boolean;
     ownerPluginId?: string;
     override?: boolean; // allow replacing an existing tool
     enabled?: boolean; // explicit initial enabled state
@@ -147,6 +151,7 @@ function persistEnabledStates() {
     const states = { ...loadEnabledStates(), ...registryState.pendingEnabledStates };
     for (const [name, tool] of registryState.tools) {
         if (!tool.chatOptInKey) states[name] = tool.enabled.value;
+        if (tool.manualWidget) states['home:' + name] = tool.manualWidget.value;
     }
     registryState.pendingEnabledStates = states;
     registryState.persistDebounceTimer = setTimeout(() => {
@@ -215,6 +220,7 @@ export function useToolRegistry() {
                     const enabledState = states[name];
                     if (typeof enabledState === 'boolean') {
                         tool.enabled.value = enabledState;
+                        if (tool.manualWidget) tool.manualWidget.value = states['home:' + name] ?? tool.manualWidget.value;
                     }
                 }
             }
@@ -239,6 +245,9 @@ export function useToolRegistry() {
         }
 
         const { name } = definition.function;
+        // Registration-only metadata must never ride along on model definitions.
+        const { widget, ...publicDefinition } = definition;
+        const policy = widget === undefined ? undefined : widgetToolPolicy.parse(widget);
 
         if (registryState.tools.has(name) && !opts.override) {
             throw new Error(
@@ -266,8 +275,14 @@ export function useToolRegistry() {
         const readOnly = opts.workflowPolicy?.sideEffect === 'none' ? true : undefined;
         const ui = definition.ui || readOnly ? { ...definition.ui, readOnly } : undefined;
         const tool: RegisteredTool = {
+            widget: policy,
+            widgetRevision: opts.widgetRevision,
+            // Portable tools default off in chat. Their manual Home permission is
+            // independent, but an explicit registry disable still blocks both.
+            manualWidget: opts.manualWidget && policy && opts.ownerPluginId
+                ? ref(opts.enabled ?? persistedStates['home:' + name] ?? true) : undefined,
             definition: {
-                ...definition,
+                ...publicDefinition,
                 runtime,
                 ui,
             },
@@ -348,6 +363,7 @@ export function useToolRegistry() {
         const tool = registryState.tools.get(name);
         if (!tool || tool.chatOptInKey) return;
         tool.enabled.value = enabled;
+        if (tool.manualWidget) tool.manualWidget.value = enabled;
         persistEnabledStates();
     }
 
@@ -360,6 +376,7 @@ export function useToolRegistry() {
             const tool = registryState.tools.get(name);
             if (tool && !tool.chatOptInKey) {
                 tool.enabled.value = enabled;
+                if (tool.manualWidget) tool.manualWidget.value = enabled;
             }
         }
     }
@@ -414,6 +431,11 @@ export function useToolRegistry() {
             };
         }
 
+        if (context?.origin === 'widget' && (!tool.widget || context.threadId !== null ||
+            connectorError || tool.chatOptInKey || tool.requiresChatOptIn || !admission || admission.ignoreGlobalEnabled)) {
+            return { result: null, toolName, error: 'Tool unavailable on Home.', timedOut: false };
+        }
+
         if (!isToolAvailable(tool, context ?? { workspaceId: null, threadId: null })) {
             return { result: null, toolName, error: connectorError ?? `Tool "${toolName}" is unavailable for this conversation context.`, timedOut: false };
         }
@@ -429,6 +451,8 @@ export function useToolRegistry() {
                 return preferences.connectorsEnabled !== false && preferences.tools[tool.chatOptInKey] === true;
             }
             if (admission?.ignoreGlobalEnabled && !tool.requiresChatOptIn) return true;
+            if (context?.origin === 'widget' && tool.manualWidget)
+                return tool.manualWidget.value && admission?.widgetConfirmation?.isTrusted === true;
             if (!context?.threadId) return !tool.requiresChatOptIn && tool.enabled.value;
             const preferences = await readChatToolPreferences(chatDb, context.threadId);
             return preferences.enabled && isChatToolSelected(tool, preferences);

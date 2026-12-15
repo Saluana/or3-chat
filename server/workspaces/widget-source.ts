@@ -92,19 +92,37 @@ export function widgetPayload(source: WidgetSource, text: string): WidgetPayload
     return { rows: [], values };
 }
 
+export class WidgetReadFailure extends Error {
+    constructor(readonly reason: 'busy' | 'format' | 'size' | 'timeout' | 'private') {
+        super('Unreadable source');
+    }
+}
+
 export async function fetchWidgetRows(input: WidgetSource) {
     const source = widgetSource.parse(input);
+    const signal = AbortSignal.timeout(8000);
     const response = await fetch(source.url, {
-        dispatcher, redirect: 'error', credentials: 'omit', signal: AbortSignal.timeout(8000),
+        dispatcher, redirect: 'error', credentials: 'omit', signal,
         headers: { accept: source.format === 'json' ? 'application/json' : 'application/rss+xml, application/atom+xml, application/xml, text/xml' },
+    }).catch(error => {
+        if (signal.aborted) throw new WidgetReadFailure('timeout');
+        throw error;
     });
     if (!response.ok) {
         await response.body?.cancel();
+        if (response.status === 429) throw new WidgetReadFailure('busy');
+        if (response.status === 401 || response.status === 403) throw new WidgetReadFailure('private');
         throw Error('Source unavailable');
     }
     const body = await readBoundedBody(response as unknown as Response, { maxBytes: 524288 });
-    if (!body.ok) throw Error('Unreadable source');
-    const payload = widgetPayload(source, body.text);
+    if (signal.aborted) throw new WidgetReadFailure('timeout');
+    if (!body.ok) {
+        if (body.code === 'response-too-large') throw new WidgetReadFailure('size');
+        throw Error('Unreadable source');
+    }
+    let payload: WidgetPayload;
+    try { payload = widgetPayload(source, body.text); }
+    catch { throw new WidgetReadFailure('format'); }
     if (source.imageHost && payload.values) await attachImages(source, payload.values);
     return payload;
 }

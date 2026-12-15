@@ -232,3 +232,25 @@ it('crops a shortcut image, persists the preview and restores the previous icon'
         wrapper.unmount();
     }
 });
+
+it('offers an explicit way out when local draft persistence keeps failing', async () => {
+    const wrapper = await editor();
+    const ask = vi.fn().mockReturnValueOnce(false).mockReturnValueOnce(true);
+    vi.stubGlobal('confirm', ask);
+    vi.mocked(writeWorkspaceHomeDraft).mockRejectedValue(Error('Quota exceeded'));
+    try {
+        await wrapper.get(originalRow + ' .tile-grip').trigger('click');
+        await wrapper.get('[data-edge="bottom"]').trigger('keydown', { key: 'ArrowDown' });
+        await flushPromises();
+        await wrapper.get('.home-done').trigger('click');
+        await flushPromises();
+        expect(ask).toHaveBeenCalledWith(expect.stringContaining('Leave without saving'));
+        expect(wrapper.emitted('update:open')).toBeUndefined();
+        await wrapper.get('.home-done').trigger('click');
+        await flushPromises();
+        expect(wrapper.emitted('update:open')).toEqual([[false]]);
+    } finally {
+        vi.mocked(writeWorkspaceHomeDraft).mockReset();
+        wrapper.unmount();
+    }
+});

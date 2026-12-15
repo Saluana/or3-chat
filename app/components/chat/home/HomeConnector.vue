@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { computed, ref, shallowRef, watch } from 'vue';
-import { useDocumentVisibility, useEventListener } from '@vueuse/core';
+import { computed, shallowRef, watch } from 'vue';
+import { useWidgetReadAccess } from './widget-read-access';
+import { useDocumentVisibility } from '@vueuse/core';
 import { readWidgetConnector, widgetReads, useConnectors } from '~/composables/connectors/useConnectors';
 import type { WidgetConnector } from '~~/shared/workspace-chat-home/connector';
 import type { BindingValues } from '~~/shared/workspace-chat-home/source';
@@ -24,37 +25,7 @@ const signature = computed(() => {
     const row = target.value;
     return row && JSON.stringify([storage.value, row.cloud, row.grant, row.revision, row.action.toolName, props.connector]);
 });
-const digest = ref('');
-const allowed = ref(false);
-const issue = ref('');
-function restore() {
-    try { allowed.value = !!digest.value && localStorage.getItem(storage.value) === digest.value; }
-    catch { allowed.value = false; }
-}
-watch(signature, async (key, _, cleanup) => {
-    digest.value = issue.value = '';
-    allowed.value = false;
-    let stale = false;
-    cleanup(() => { stale = true; });
-    if (!key) return;
-    try {
-        const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(key));
-        if (stale) return;
-        digest.value = Array.from(new Uint8Array(bytes)).join('-');
-        restore();
-    } catch { if (!stale) issue.value = 'Use a secure connection to allow this read.'; }
-}, { immediate: true, flush: 'sync' });
-useEventListener('storage', restore);
-useEventListener(window, 'or3-widget-connector', restore);
-function permit(enable: boolean) {
-    if (enable && !digest.value) return;
-    try {
-        if (enable) localStorage.setItem(storage.value, digest.value);
-        else localStorage.removeItem(storage.value);
-        issue.value = '';
-        window.dispatchEvent(new Event('or3-widget-connector'));
-    } catch { issue.value = 'Could not save widget access on this device.'; }
-}
+const { digest, allowed, issue, restore, permit } = useWidgetReadAccess(storage, signature);
 const visibility = useDocumentVisibility();
 const subscription = shallowRef<ReturnType<typeof subscribeSource>>();
 watch([allowed, signature, () => props.preview], ([enabled, key, preview], _, cleanup) => {

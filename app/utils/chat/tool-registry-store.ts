@@ -1,3 +1,4 @@
+import type { WidgetToolPolicy } from '~~/shared/workspace-chat-home/tools';
 import { computed, shallowReactive, type Ref } from 'vue';
 import { toolExecutionErrorMessage } from '~~/shared/errors';
 import type { ToolDefinition, ToolExecutionContext, ToolRuntime } from './types';
@@ -14,6 +15,7 @@ export type ContextualToolHandler<TArgs = Record<string, unknown>> = (
 export type ToolHandler<TArgs = Record<string, unknown>> = ContextualToolHandler<TArgs>;
 
 export interface ExtendedToolDefinition extends ToolDefinition {
+    widget?: WidgetToolPolicy;
     description?: string;
     icon?: string;
     category?: string;
@@ -24,11 +26,15 @@ export type TypedToolDefinition<TArgs extends Record<string, unknown>> =
     ExtendedToolDefinition & { readonly __toolArgs?: TArgs };
 
 export interface ToolAvailabilityContext {
+    origin?: 'widget';
     workspaceId: string | null;
     threadId: string | null;
 }
 
 export interface RegisteredTool {
+    widget?: WidgetToolPolicy;
+    widgetRevision?: string;
+    manualWidget?: Ref<boolean>;
     definition: ExtendedToolDefinition;
     handler: ContextualToolHandler;
     enabled: Ref<boolean>;

@@ -104,3 +104,10 @@ it('brokers only declared image hosts and bounded raster images', async () => {
         }));
     }
 });
+
+it('classifies public source failures without exposing response text', async () => {
+    for (const [status, reason] of [[403, 'private'], [429, 'busy'], [200, 'format']] as const) {
+        vi.mocked(fetch).mockResolvedValueOnce(new Response('private provider text', { status }) as unknown as Awaited<ReturnType<typeof fetch>>);
+        await expect(fetchWidgetRows({ ...feed, format: 'json' })).rejects.toMatchObject({ reason, message: 'Unreadable source' });
+    }
+});

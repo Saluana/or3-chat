@@ -24,7 +24,7 @@ import { COLOR_TOKEN_ALIASES, COLOR_TOKEN_DESCRIPTIONS, COLOR_TOKEN_REGISTRY, ty
 import type { JsonSchemaObject } from '~~/shared/chat/tool-schema';
 import { defineTool, useToolRegistry } from './tools-public';
 import type { ToolExecutionContext } from './types';
-import { workspaceToolsAvailable } from './workspace-access';
+import { homeOrChatToolsAvailable, workspaceToolsAvailable } from './workspace-access';
 
 const colors = Object.entries(COLOR_TOKEN_REGISTRY) as [RegisteredColorToken, string][];
 const modeSchema = { type: 'string', enum: ['light', 'dark'], description: descriptions.mode };
@@ -159,7 +159,7 @@ async function withAppearanceAuthority(
     const generation = getWorkspaceGeneration();
     const assertCurrent = () => {
         context.abortSignal.throwIfAborted();
-        if (getWorkspaceGeneration() !== generation || !workspaceToolsAvailable(context)) {
+        if (getWorkspaceGeneration() !== generation || !homeOrChatToolsAvailable(context)) {
             throw new Error('The originating workspace is no longer active.');
         }
     };
@@ -200,7 +200,12 @@ export function registerAppearanceTools(theme: ReturnType<typeof useUserThemeOve
     const dispose = () => registrations.forEach((registration) => registration.dispose());
 
     try {
-        registrations.push(registry.registerTool(inspect, (_, context) => withAppearanceAuthority(context, async (assertCurrent) => {
+        registrations.push(registry.registerTool({
+            ...inspect, widget: { mode: 'read', outputSchema: { theme: 'string', mode: 'string' } },
+        }, (_, context) => withAppearanceAuthority(context, async (assertCurrent) => {
+            if (context.origin === 'widget') return JSON.stringify({
+                theme: document.documentElement.dataset.theme, mode: theme.activeMode.value,
+            });
             const images = await offeredImages(context.threadId);
             assertCurrent();
             const root = document.documentElement;
@@ -229,7 +234,7 @@ export function registerAppearanceTools(theme: ReturnType<typeof useUserThemeOve
                 },
                 images,
             });
-        }), options));
+        }), { ...options, available: homeOrChatToolsAvailable }));
         registrations.push(registry.registerTool(update, ({ mode, colors, typography, shape, chat }, context) => withAppearanceAuthority(context, () => {
             if (theme.activeMode.value !== mode) {
                 throw new Error('The active color mode changed. Read get_appearance before trying again.');
@@ -289,10 +294,10 @@ export function registerAppearanceTools(theme: ReturnType<typeof useUserThemeOve
             card: { mount() {}, component: BackgroundImageToolCard },
             label: 'Background image',
         }));
-        registrations.push(registry.registerTool(setMode, ({ mode }, context) => withAppearanceAuthority(context, () => {
+        registrations.push(registry.registerTool<{ mode: Mode }>({ ...setMode, widget: { mode: 'interactive' } }, ({ mode }, context) => withAppearanceAuthority(context, () => {
             theme.switchMode(mode);
             return JSON.stringify({ mode: theme.activeMode.value });
-        }), options));
+        }), { ...options, available: homeOrChatToolsAvailable }));
     } catch (error) {
         dispose();
         throw error;

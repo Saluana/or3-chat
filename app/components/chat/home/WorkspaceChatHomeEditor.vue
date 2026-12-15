@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
+import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
 import { createReusableTemplate, useEventListener, useManualRefHistory, useResizeObserver, useTimeoutFn } from '@vueuse/core';
 import { useNuxtApp } from '#imports';
 import { NEUTRAL_SURFACES } from '~/theme/_shared/neutral-theme';
@@ -19,7 +19,7 @@ import {
     type WorkspaceHomeColumns, type WorkspaceHomeLayout, type WorkspaceHomeRowStyle,
 } from '~~/shared/workspace-chat-home/schema';
 import { workspaceHomeMaxArtworkBytes, workspaceHomeMaxArtworkUploads, type WorkspaceHomeSettings } from '~~/shared/workspace-chat-home/settings';
-import { appendHomeBlock, blocksOf, bounds, firstOpening, fitTiles, flowPhoneTiles, resizePhoneTile, gridBands, gridOrder, moveBand, newTile, phoneTile, placeTile, pruneGrid, stackPhoneTiles } from '~~/shared/workspace-chat-home/grid';
+import { appendHomeBlock, blocksOf, bounds, firstOpening, fitTiles, flowPhoneTiles, resizePhoneTile, gridBands, gridOrder, moveBand, newTile, phoneTile, placeTile, pruneGrid, insertPhoneTile } from '~~/shared/workspace-chat-home/grid';
 import { EMPTY_CHAT_ACTIONS } from '~/theme/_shared/chat-empty-state';
 import {
     deleteWorkspaceHomeDraft, readWorkspaceHomeDraft, writeWorkspaceHomeDraft,
@@ -51,6 +51,7 @@ const shortcutIcons = [
 
 const props = defineProps<{
     availableActions: readonly EmptyChatActionId[];
+    backdropHost?: HTMLElement | null;
     widgetEdit?: { blockId: string; action: 'replace' | 'remove' | 'select' };
 }>();
 const open = defineModel<boolean>('open', { required: true });
@@ -92,6 +93,9 @@ const sheetPage = ref<'main' | 'layout' | 'content'>('main');
 const target = ref<Target>();
 const moving = ref(false);
 const compact = ref(false);
+const toolbarHost = inject('or3:mobile-toolbar-host', shallowRef<HTMLElement | null>(null));
+const docked = computed(() => isMobile.value && !!toolbarHost.value);
+const toolbar = ref<HTMLElement>();
 const phoneCanvas = ref(false);
 const projection = shallowRef<HomeTile[]>([]);
 const selectedTile = computed(() => projection.value.find(tile => tile.id === selected.value));
@@ -157,7 +161,7 @@ const maxBlocks = workspaceHomeMaxBlocks;
 function copy<T>(value: T): T {
     return JSON.parse(JSON.stringify(value)) as T;
 }
-const history = useManualRefHistory(layout, { capacity: 50, clone: copy });
+const history = useManualRefHistory<WorkspaceHomeLayout | null>(layout, { capacity: 50, clone: copy });
 const canvas = computed(() => layout.value ?? themeLayout.value);
 const blockCount = computed(() => canvas.value.rows.reduce((total, row) =>
     total + row.cells.reduce((count, cell) => count + cell.blocks.length, 0), 0));
@@ -199,7 +203,7 @@ watch([key, target], ([scope, picker], _, cleanup) => {
 async function forgetDesign(entry: SavedWidget) {
     const scope = key.value;
     if (!scope || !window.confirm('Remove “' + entry.block.title + '” from saved widgets on this device? Copies on Home will stay.')) return;
-    try { await removeWidget(scope, entry.block.assetId); }
+    try { await removeWidget(scope, entry.entryId ?? entry.block.assetId); }
     catch { if (scope === key.value) libraryError.value = 'Could not remove the saved design.'; }
 }
 
@@ -234,15 +238,21 @@ const pickerGroups = computed(() => {
         return { label, aliases, icon: item.icon, onSelect: () => addBuiltin(item) };
     };
     const saved = new Map<string, Entry>();
+    const titles = new Map<string, number>();
+    for (const { block } of library.value) titles.set(block.title, (titles.get(block.title) ?? 0) + 1);
+    const instanceKey = (block: { id: string; assetId: string }) => block.id + ':' + block.assetId;
     for (const entry of library.value) {
-        saved.set(entry.block.assetId, { label: entry.block.title, icon: 'i-lucide-bookmark',
+        const variant = titles.get(entry.block.title)! > 1;
+        const label = variant ? entry.block.title + ' · ' + (entry.block.fields.map(f => f.value).filter(Boolean).join(', ').slice(0, 48) ||
+            new Date(entry.savedAt).toLocaleString()) : entry.block.title;
+        saved.set(instanceKey(entry.block), { label, icon: 'i-lucide-bookmark',
             onSelect: () => insertSaved(entry), remove: () => void forgetDesign(entry) });
     }
     const existing = new Map<string, Entry>();
     for (const home of [state.value?.layout, canvas.value]) {
         for (const block of home ? blocksOf(home) : []) {
-            if (block.kind !== 'generated' || missingArtwork.value.has(block.assetId) || saved.has(block.assetId)) continue;
-            existing.set(block.assetId, { label: block.title, icon: 'i-lucide-panels-top-left',
+            if (block.kind !== 'generated' || missingArtwork.value.has(block.assetId) || saved.has(instanceKey(block))) continue;
+            existing.set(instanceKey(block), { label: block.title, icon: 'i-lucide-panels-top-left',
                 onSelect: () => appendBlock({ ...copy(block), id: crypto.randomUUID() }) });
         }
     }
@@ -263,9 +273,10 @@ async function done(create = false) {
     const scope = key.value;
     await pendingDraft;
     if (scope !== key.value || !scope || !open.value) return;
-    if (draftWarning.value && dirty.value) {
+    if (draftWarning.value) {
         await persistDraft();
-        if (draftWarning.value || scope !== key.value) return;
+        if (scope !== key.value || !open.value) return;
+        if (draftWarning.value && !window.confirm(draftWarning.value + ' Leave without saving these changes?')) return;
     }
     const request = query.value.trim();
     target.value = undefined;
@@ -279,40 +290,54 @@ function currentImages(value: WorkspaceHomeLayout | null) {
 }
 
 let localDraft: WorkspaceHomeDraft | undefined;
-
+let draftBase: WorkspaceHomeLayout | null | undefined;
+const anotherEditor = ref(false);
 const writing = ref(false);
 let pendingDraft: Promise<void> | undefined;
 function persistDraft() {
+    const scope = key.value;
+    if (!scope) return;
+    const request = generation;
+    const draft = dirty.value || conflict.value ? {
+        revision: baseRevision.value, layout: copy(layout.value), images: currentImages(layout.value),
+        base: draftBase,
+    } : undefined;
     writing.value = true;
-    const pending = saveDraft().finally(() => {
-        if (pendingDraft === pending) writing.value = false;
+    // Serialize per editor and coalesce intermediate edits while IndexedDB is busy.
+    const save = async () => {
+        const expected = localDraft;
+        try {
+            const saved = draft ? await writeWorkspaceHomeDraft(scope, draft, expected)
+                : await deleteWorkspaceHomeDraft(scope, expected);
+            // load() waits for the whole queue before installing another draft.
+            if (saved !== false) localDraft = draft;
+            if (request !== generation) return;
+            anotherEditor.value = saved === false;
+            if (anotherEditor.value) {
+                draftWarning.value = 'Another tab changed this draft. Your edits here are unsaved.';
+                return;
+            }
+            draftWarning.value = '';
+        } catch {
+            if (request === generation) draftWarning.value = draft
+                ? 'This draft could not be kept in this browser.'
+                : 'The saved draft could not be cleared from this browser.';
+        }
+    };
+    const pending: Promise<void> = (pendingDraft ? pendingDraft.then(() => {
+        if (pendingDraft === pending) return save();
+    }) : save()).finally(() => {
+        if (pendingDraft === pending) {
+            pendingDraft = undefined;
+            writing.value = false;
+        }
     });
     pendingDraft = pending;
     return pending;
 }
-async function saveDraft() {
-    const scope = key.value;
-    if (!scope) return;
-    draftWarning.value = '';
-    if (!dirty.value && !conflict.value) {
-        const discarded = localDraft;
-        localDraft = undefined;
-        try {
-            await deleteWorkspaceHomeDraft(scope, discarded);
-        } catch {
-            if (scope === key.value) draftWarning.value = 'The saved draft could not be cleared from this browser.';
-        }
-        return;
-    }
-    const draft: WorkspaceHomeDraft = {
-        revision: baseRevision.value, layout: copy(layout.value), images: currentImages(layout.value),
-    };
-    try {
-        localDraft = draft;
-        await writeWorkspaceHomeDraft(scope, draft);
-    } catch {
-        if (scope === key.value) draftWarning.value = 'This draft could not be kept in this browser.';
-    }
+
+function reloadDraft() {
+    if (window.confirm('Discard your unsaved changes here and load the draft from the other tab?')) void load();
 }
 
 async function readPublished() {
@@ -330,6 +355,7 @@ async function load() {
     const scope = key.value;
     if (!scope || !open.value) return;
     loading.value = true;
+    anotherEditor.value = false;
     phoneCanvas.value = false;
     state.value = undefined;
     saving.value = false;
@@ -341,6 +367,8 @@ async function load() {
     selected.value = '';
     panel.value = undefined;
     try {
+        await pendingDraft;
+        if (request !== generation) return;
         const [published, draft] = await Promise.all([
             readPublished(),
             readWorkspaceHomeDraft(scope).catch(() => {
@@ -354,10 +382,12 @@ async function load() {
             ? draft : undefined;
         if (draft && !restored) draftWarning.value = 'This draft could not be loaded.';
         localDraft = restored;
-        baseRevision.value = restored?.revision ?? published.revision;
+        const matchesPublished = !published.readFailed && JSON.stringify(restored?.layout) === JSON.stringify(published.layout);
+        baseRevision.value = restored && !matchesPublished ? restored.revision : published.revision;
+        draftBase = baseRevision.value === published.revision ? published.layout : restored?.base;
         replaceLayout(restored ? restored.layout : published.layout);
         images.value = restored?.images ?? {};
-        conflict.value = !!restored && restored.revision !== published.revision;
+        conflict.value = baseRevision.value !== published.revision;
         if (restored && !published.readFailed && !conflict.value && !dirty.value) void persistDraft();
         if (published.readFailed) error.value = 'Could not read the published start screen.';
         if (published.canEdit && props.widgetEdit) {
@@ -403,9 +433,19 @@ function announce(message: string) {
     void nextTick(() => { notice.value = message; });
 }
 
+function releaseUnusedImages() {
+    const current = Object.keys(images.value);
+    if (!current.length) return;
+    const retained = new Set([...history.redoStack.value, ...history.history.value].flatMap(({ snapshot }) => snapshot ? workspaceHomeAssetIds(snapshot) : []));
+    if (current.some(id => !retained.has(id))) {
+        images.value = Object.fromEntries(Object.entries(images.value).filter(([id]) => retained.has(id)));
+    }
+}
+
 function record(message: string) {
     recovery.value = '';
     history.commit();
+    releaseUnusedImages();
     widgetEditNotice.value = '';
     void persistDraft();
     announce(message);
@@ -419,8 +459,13 @@ function change(message: string, apply: (next: WorkspaceHomeLayout) => void) {
     apply(next);
     pruneGrid(next);
     const issue = WorkspaceHomeLayoutSchema.safeParse(next).error?.issues[0];
-    if (issue) {
-        rejection = issue.path.at(-1) === 'icon' ? 'Use an icon name like lucide:message-square.' : 'That value can’t be used here.';
+    const uploads = Object.keys(currentImages(next)).length;
+    const tooMany = uploads > workspaceHomeMaxArtworkUploads && uploads >= Object.keys(currentImages(layout.value)).length;
+    if (issue || tooMany) {
+        rejection = tooMany ? 'Publish your six new images or saved designs before adding another.'
+            : issue?.path.at(-1) === 'icon' ? 'Use an icon name like lucide:message-square.' : 'That value can’t be used here.';
+        releaseUnusedImages();
+        if (target.value) libraryError.value = rejection;
         error.value = rejection;
         rejectedEdits.value++;
         announce(rejection);
@@ -442,7 +487,7 @@ const sheet = ref<HTMLElement>();
 const sheetSpace = ref(0);
 let beforeSheet: number | undefined;
 watch(panel, (next, previous) => {
-    const pane = editor.value?.closest<HTMLElement>('.chat-input-wrapper');
+    const pane = editor.value?.closest<HTMLElement>('.home-mobile-scroll, .chat-input-wrapper');
     if (!pane) return;
     if (isMobile.value && next === 'block' && !previous) beforeSheet = pane.scrollTop;
     if (!next && beforeSheet !== undefined) {
@@ -453,11 +498,11 @@ watch(panel, (next, previous) => {
 });
 function revealSelection() {
     const root = editor.value;
-    const scroller = root?.closest<HTMLElement>('.chat-input-wrapper');
+    const scroller = root?.closest<HTMLElement>('.home-mobile-scroll, .chat-input-wrapper');
     const target = blockElement(selected.value);
     if (!scroller || !target || !sheet.value || !panel.value) return;
     const pane = scroller.getBoundingClientRect();
-    const top = (root?.querySelector('.home-edit-bar')?.getBoundingClientRect().bottom ?? menuTop.value) + 8;
+    const top = (toolbar.value?.getBoundingClientRect().bottom ?? menuTop.value) + 8;
     // The sheet is teleported. Measure its rendered height and scroll in the pane's CSS pixels.
     const zoom = pane.width / scroller.offsetWidth || 1;
     const height = sheet.value.parentElement?.getBoundingClientRect().height ?? 0;
@@ -484,7 +529,7 @@ function project(tiles: HomeTile[], narrow: boolean) {
 
 function setPhoneGrid(layout: WorkspaceHomeLayout, tiles: HomeTile[]) {
     layout.compactColumns = 3;
-    layout.compactGrid = stackPhoneTiles([...tiles].sort(gridOrder));
+    layout.compactGrid = [...tiles].sort(gridOrder);
 }
 
 function arrange(tiles: HomeTile[], narrow: boolean, id: string) {
@@ -526,6 +571,11 @@ function shift(dx: number, dy: number) {
     if (compact.value) {
         const peer = phoneNeighbor(dy);
         if (!peer) return;
+        if (tile.w === peer.w && tile.h === peer.h) {
+            // Match a drag to the adjacent slot without filling other empty cells.
+            arrange(placeTile(projection.value, { ...tile, x: peer.x, y: peer.y }).tiles, true, tile.id);
+            return;
+        }
         const order = projection.value.filter(t => t.id !== tile.id);
         order.splice(order.indexOf(peer) + Number(dy > 0), 0, tile);
         arrange(flowPhoneTiles(order), true, tile.id);
@@ -570,7 +620,7 @@ function appendBlock(block: WorkspaceHomeBlock, preferred?: WorkspaceHomeColumns
         const width = preferred ? Math.min(12, preferred * 4) : block.kind === 'action' ? 4 : 12;
         const base = projection.value;
         if (compact.value) {
-            setPhoneGrid(next, [...base, firstOpening(base, phoneTile(block, width))]);
+            setPhoneGrid(next, insertPhoneTile(base, phoneTile(block, width), place.x, place.y));
         } else {
             const draft = newTile(block, place.y ?? 0, width);
             const tile = place.y == null ? firstOpening(base, draft) : { ...draft, x: place.x ?? 0 };
@@ -647,7 +697,7 @@ function focusControl(selector: string) {
 /** Prefer the space above the selection, then look for a clear gap beside the stack. */
 function placeTools() {
     const root = editor.value;
-    const bar = root?.querySelector('.home-edit-bar')?.getBoundingClientRect().bottom ?? 0;
+    const bar = toolbar.value?.getBoundingClientRect().bottom ?? 0;
     menuTop.value = Math.round(bar) + 8;
     const element = tools.value;
     const block = blockElement(selected.value);
@@ -867,11 +917,15 @@ async function resolveConflict(keep: boolean) {
         if (request !== generation || !conflict.value || scope !== key.value) return;
         if (current.readFailed) throw new Error();
         if (keep) {
-            const merged = reconcileHomeWidgets(canvas.value, current.layout, images.value);
+            const merged = reconcileHomeWidgets(canvas.value, current.layout, images.value, draftBase);
             if (!merged.layout) {
                 error.value = 'Make room for the published widgets in your draft, then try again.';
                 return;
             }
+            if (merged.deleted.length && !window.confirm(
+                'These widgets you removed were edited elsewhere: ' + merged.deleted.join(', ') +
+                '. Keep them removed from your draft?'
+            )) return;
             if (merged.retired.length && !window.confirm(
                 'These widgets were replaced or removed: ' + merged.retired.join(', ') +
                 '. Use their published versions and discard local settings for those widgets? Your other edits will stay.'
@@ -880,7 +934,7 @@ async function resolveConflict(keep: boolean) {
                 'Widget settings differ from the published version for ' + merged.settings.join(', ') +
                 '. Keep your draft settings for those widgets?'
             )) return;
-            if (merged.retired.length || merged.added) {
+            if (merged.retired.length || merged.added || merged.updated) {
                 replaceLayout(merged.layout);
                 clearSelection();
                 widgetEditNotice.value = 'Your draft now includes the latest published widgets. Review them before publishing.';
@@ -888,16 +942,14 @@ async function resolveConflict(keep: boolean) {
         }
         state.value = current;
         baseRevision.value = current.revision;
+        draftBase = current.layout;
         conflict.value = false;
-        if (keep) await persistDraft();
-        else {
+        if (!keep) {
             replaceLayout(current.layout);
             images.value = {};
             clearSelection();
-            const discarded = localDraft;
-            localDraft = undefined;
-            if (scope) await deleteWorkspaceHomeDraft(scope, discarded);
         }
+        await persistDraft();
     } catch {
         if (request === generation) error.value = 'Could not reload the saved start screen. Try again.';
     }
@@ -919,10 +971,16 @@ async function publish() {
         error.value = 'Publish up to six new images or saved designs at a time.';
         return;
     }
-    const publishing = localDraft;
     saving.value = true;
     error.value = '';
     try {
+        await pendingDraft;
+        if (scope !== key.value || request !== generation) return;
+        if (anotherEditor.value && !window.confirm('Publish your layout instead? The other tab’s draft will stay saved.')) {
+            confirm.value = false;
+            return;
+        }
+        const publishing = localDraft;
         const settings = await $fetch<WorkspaceHomeSettings, '/api/workspaces/home'>('/api/workspaces/home', {
             method: 'POST',
             headers: { 'x-or3-cloud-intent': CLOUD_MUTATION_INTENT },
@@ -932,12 +990,21 @@ async function publish() {
             },
         });
         if (scope !== key.value || request !== generation) return;
-        await deleteWorkspaceHomeDraft(scope, publishing).catch(() => {});
+        let cleanupFailed = false;
+        try { await deleteWorkspaceHomeDraft(scope, publishing); }
+        catch { cleanupFailed = true; }
         if (scope !== key.value || request !== generation) return;
         session.applyWorkspaceHome({ userId, workspaceId: id }, settings);
         emit('published');
         confirm.value = false;
-        open.value = false;
+        if (cleanupFailed) {
+            draftWarning.value = 'Published. Could not clear the local draft.';
+            state.value = settings;
+            baseRevision.value = settings.revision;
+            draftBase = settings.layout;
+            replaceLayout(settings.layout);
+            images.value = {};
+        } else open.value = false;
     } catch (failure) {
         if (request !== generation) return;
         confirm.value = false;
@@ -1369,59 +1436,64 @@ onMounted(() => { announce('Editing the start screen. Select anything to change 
                 </div>
         </DefineSheet>
         <input ref="fileInput" type="file" accept="image/jpeg,image/png,image/webp" hidden @change="upload" />
-        <WorkspaceChatHomeBackdrop
-            class="home-edit-backdrop"
-            :backdrop="canvas.backdrop" :appearance="appearance" :media-variants="mediaVariants"
-            :draft-images="images"
-        />
+        <!-- Keep the draft backdrop outside the phone scroller so it covers
+             the same pane as the published backdrop, including the composer. -->
+        <Teleport :to="backdropHost ?? 'body'" :disabled="!backdropHost">
+            <WorkspaceChatHomeBackdrop
+                class="home-edit-backdrop"
+                :backdrop="canvas.backdrop" :appearance="appearance" :media-variants="mediaVariants"
+                :draft-images="images"
+            />
+        </Teleport>
 
         <!-- Editor toolbar -->
-        <div class="home-edit-bar" :class="{ 'phone-bar': isMobile }" role="toolbar" aria-label="Start screen editing">
-            <UButton color="neutral" variant="ghost" icon="i-lucide-plus" aria-label="Open widget gallery" title="Widgets"
-                :disabled="preview || !state?.canEdit || state.readFailed || blockCount >= maxBlocks" @click="showPicker()">
-                <span class="home-label">Widgets</span>
-            </UButton>
-            <div class="home-seg" role="group" aria-label="Editor view">
-                <button v-if="!isMobile || preview" type="button" title="Edit" :aria-pressed="!preview" @click="preview = false">
-                    <UIcon name="i-lucide-pencil" aria-hidden="true" /><span class="home-label">Edit</span>
-                </button>
-                <button v-if="!isMobile || !preview" type="button" title="Preview" :aria-pressed="preview" @click="preview = true; clearSelection()">
-                    <UIcon name="i-lucide-eye" aria-hidden="true" /><span class="home-label">Preview</span>
-                </button>
-            </div>
-            <!-- Keep Undo and Redo available in Preview. -->
-            <div class="home-edit-tools" :inert="!state?.canEdit || state.readFailed">
+        <Teleport :to="toolbarHost ?? 'body'" :disabled="!docked">
+            <div ref="toolbar" class="home-edit-bar" :class="{ 'phone-bar': isMobile, docked }" @keydown="docked && keyboard($event)" role="toolbar" aria-label="Start screen editing">
+                <UButton color="neutral" variant="ghost" icon="i-lucide-plus" aria-label="Open widget gallery" title="Widgets"
+                    :disabled="preview || !state?.canEdit || state.readFailed || blockCount >= maxBlocks" @click="showPicker()">
+                    <span class="home-label">Widgets</span>
+                </UButton>
+                <div class="home-seg" role="group" aria-label="Editor view">
+                    <button v-if="!isMobile || preview" type="button" title="Edit" :aria-pressed="!preview" @click="preview = false">
+                        <UIcon name="i-lucide-pencil" aria-hidden="true" /><span class="home-label">Edit</span>
+                    </button>
+                    <button v-if="!isMobile || !preview" type="button" title="Preview" :aria-pressed="preview" @click="preview = true; clearSelection()">
+                        <UIcon name="i-lucide-eye" aria-hidden="true" /><span class="home-label">Preview</span>
+                    </button>
+                </div>
+                <!-- Keep Undo and Redo available in Preview. -->
+                <div class="home-edit-tools" :inert="!state?.canEdit || state.readFailed">
+                    <span class="home-edit-divider" aria-hidden="true" />
+                    <UTooltip text="Undo" :kbds="['meta', 'z']">
+                        <UButton icon="i-lucide-undo-2" color="neutral" variant="ghost" aria-label="Undo layout change" class="home-bar-icon" :disabled="!history.canUndo.value" @click="undo()" />
+                    </UTooltip>
+                    <UTooltip text="Redo" :kbds="['meta', 'shift', 'z']">
+                        <UButton icon="i-lucide-redo-2" color="neutral" variant="ghost" aria-label="Redo layout change" class="home-bar-icon" :disabled="!history.canRedo.value" @click="undo(true)" />
+                    </UTooltip>
+                    <UPopover
+                        v-if="!isMobile" :open="panel === 'backdrop'" :disabled="preview" :content="{ ...menu(), align: 'start' }"
+                        @update:open="(value: boolean) => { if (value) { clearSelection(); panel = 'backdrop'; } else if (panel === 'backdrop') panel = undefined; }"
+                    >
+                        <UButton
+                            icon="i-lucide-wallpaper" color="neutral" :variant="panel === 'backdrop' ? 'soft' : 'ghost'"
+                            class="home-edit-label-button" title="Backdrop" :aria-pressed="panel === 'backdrop'"
+                        ><span class="home-label">Backdrop</span></UButton>
+                        <template #content><div class="home-menu"><ReuseBackdrop /></div></template>
+                    </UPopover>
+                    <UDropdownMenu :disabled="preview" :items="moreItems" :content="{ align: 'end' }">
+                        <UButton icon="i-lucide-ellipsis" color="neutral" variant="ghost" aria-label="More layout options" class="home-bar-icon" />
+                    </UDropdownMenu>
+                </div>
                 <span class="home-edit-divider" aria-hidden="true" />
-                <UTooltip text="Undo" :kbds="['meta', 'z']">
-                    <UButton icon="i-lucide-undo-2" color="neutral" variant="ghost" aria-label="Undo layout change" class="home-bar-icon" :disabled="!history.canUndo.value" @click="undo()" />
-                </UTooltip>
-                <UTooltip text="Redo" :kbds="['meta', 'shift', 'z']">
-                    <UButton icon="i-lucide-redo-2" color="neutral" variant="ghost" aria-label="Redo layout change" class="home-bar-icon" :disabled="!history.canRedo.value" @click="undo(true)" />
-                </UTooltip>
-                <UPopover
-                    v-if="!isMobile" :open="panel === 'backdrop'" :disabled="preview" :content="{ ...menu(), align: 'start' }"
-                    @update:open="(value: boolean) => { if (value) { clearSelection(); panel = 'backdrop'; } else if (panel === 'backdrop') panel = undefined; }"
-                >
-                    <UButton
-                        icon="i-lucide-wallpaper" color="neutral" :variant="panel === 'backdrop' ? 'soft' : 'ghost'"
-                        class="home-edit-label-button" title="Backdrop" :aria-pressed="panel === 'backdrop'"
-                    ><span class="home-label">Backdrop</span></UButton>
-                    <template #content><div class="home-menu"><ReuseBackdrop /></div></template>
-                </UPopover>
-                <UDropdownMenu :disabled="preview" :items="moreItems" :content="{ align: 'end' }">
-                    <UButton icon="i-lucide-ellipsis" color="neutral" variant="ghost" aria-label="More layout options" class="home-bar-icon" />
-                </UDropdownMenu>
+                <UButton color="neutral" variant="ghost" class="home-done" :disabled="saving" @click="done()">Done</UButton>
+                <UButton
+                    class="home-publish" aria-label="Publish" icon="i-lucide-send"
+                    :disabled="!state?.canEdit || state.readFailed || !dirty || conflict || missingArtwork.size > 0 || loading || uploading || saving"
+                    @click="finishCopy(); confirm = true"
+                ><span class="home-publish-label">Publish</span></UButton>
             </div>
-            <span class="home-edit-divider" aria-hidden="true" />
-            <UButton color="neutral" variant="ghost" class="home-done" :disabled="saving" @click="done()">Done</UButton>
-            <UButton
-                class="home-publish" aria-label="Publish" icon="i-lucide-send"
-                :disabled="!state?.canEdit || state.readFailed || !dirty || conflict || missingArtwork.size > 0 || loading || uploading || saving"
-                @click="finishCopy(); confirm = true"
-            ><span class="home-publish-label">Publish</span></UButton>
-        </div>
-
-        <div class="home-edit-status" :data-tone="status?.tone" aria-live="polite">
+        </Teleport>
+        <div v-if="!docked" class="home-edit-status" :data-tone="status?.tone" aria-live="polite">
             <span v-if="compact">Phone layout</span>
             <span v-if="loading || status">{{ loading ? 'Loading…' : status?.label }}</span>
         </div>
@@ -1444,6 +1516,7 @@ onMounted(() => { announce('Editing the start screen. Select anything to change 
             </div>
             <p v-if="draftWarning" class="home-callout" role="status">
                 <UIcon name="i-lucide-hard-drive" aria-hidden="true" /><span>{{ draftWarning }}</span>
+                <UButton v-if="anotherEditor" size="sm" color="neutral" variant="soft" @click="reloadDraft">Load other draft</UButton>
             </p>
             <p v-if="widgetEditNotice" class="home-callout" role="status">
                 <UIcon name="i-lucide-info" aria-hidden="true" /><span>{{ widgetEditNotice }}</span>
@@ -1493,7 +1566,10 @@ onMounted(() => { announce('Editing the start screen. Select anything to change 
             </template>
 
         </WorkspaceChatHome>
-        <p v-if="!preview && !selected && blockCount" class="home-edit-hint">
+        <div v-if="docked && !preview" class="home-edit-status mt-3" :data-tone="status?.tone" aria-live="polite">
+            <span>{{ loading ? 'Loading…' : status?.label }}</span>
+        </div>
+        <p v-if="!preview && blockCount && (isMobile || !selected)" class="home-edit-hint" :class="{ invisible: selected }">
             {{ isMobile ? 'Hold to move. Tap for options.' : 'Drag to move. Select a widget to resize it.' }}
         </p>
 
@@ -1662,10 +1738,8 @@ onMounted(() => { announce('Editing the start screen. Select anything to change 
     align-items: normal;
 }
 /* The pane is the containing block (see ChatContainer), so these stay pinned. */
-.home-edit > .home-edit-backdrop {
-    position: fixed;
-    z-index: -1;
-}
+.home-edit-backdrop { z-index: -1; }
+.home-edit > .home-edit-backdrop { position: fixed; }
 
 /* Floating bar */
 .home-edit-bar {
@@ -2096,6 +2170,20 @@ onMounted(() => { announce('Editing the start screen. Select anything to change 
     gap: 0;
     padding: 4px;
     margin-bottom: 9px;
+}
+.home-edit-bar.docked {
+    --home-round: calc(var(--md-border-radius, 10px) * 3);
+    min-height: var(--or3-workspace-chrome-mobile-size, 52px);
+    padding-inline: 6px;
+    position: static;
+    margin: 0;
+    border: none;
+    box-shadow: none;
+    background: transparent;
+    backdrop-filter: none;
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-touch-callout: none;
 }
 .phone-bar .home-seg { padding: 0; background: none; }
 .phone-bar .home-seg button { color: var(--md-on-surface); }
