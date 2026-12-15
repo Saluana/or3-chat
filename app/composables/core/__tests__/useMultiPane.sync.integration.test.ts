@@ -27,6 +27,92 @@ afterEach(async () => {
 });
 
 describe('open workspace views receiving synced rows', () => {
+    it.each(['finish', 'switch tabs', 'switch workspaces'])('isolates the newest turns while a cold tab loads: %s', async action => {
+        const id = 'progressive-' + crypto.randomUUID();
+        workspaces.push(id);
+        const db = setActiveWorkspaceDb(id);
+        const rows = Array.from({ length: 100 }, (_, index) => ({
+            id: 'm' + index, thread_id: 'long', index, deleted: index === 97, clock: 1,
+            role: index % 2 ? 'assistant' : 'user', created_at: 1, updated_at: 1,
+            data: { content: 'Row ' + index },
+        }));
+        await db.messages.bulkPut(rows);
+        scope = effectScope();
+        const multi = scope.run(() => useMultiPane())!;
+        const pane = multi.panes.value[0]!;
+        const host = useWorkspaceTabHost(multi);
+        const coordinator = createPaneActivationCoordinator();
+        const open = (threadId: string) => host.bindResourceToPane(pane.id, { kind: 'chat', threadId }, coordinator.begin(pane.id));
+        const changed = vi.fn();
+        useHooks().addAction('ui.pane.thread:action:changed', changed);
+        const collection = db.messages.toCollection();
+        const prototype = Object.getPrototypeOf(collection);
+        const read = prototype.toArray;
+        const gate = Promise.withResolvers<void>();
+        const seen: number[] = [];
+        vi.spyOn(prototype, 'toArray').mockImplementation(async function (this: unknown) {
+            const values = await read.call(this);
+            seen.push(values.length);
+            if (values.length === rows.length) await gate.promise;
+            return values;
+        });
+        const opening = action === 'switch workspaces'
+            ? expect(open('long')).rejects.toThrow('Thread selection was rejected')
+            : open('long');
+        try {
+            await vi.waitFor(() => expect(pane.historyPreview?.threadId).toBe('long'));
+            expect(seen[0]).toBeLessThanOrEqual(33);
+            const preview = pane.historyPreview!.messages;
+            expect(preview[0]?.role).toBe('user');
+            expect(preview.map(row => row.id)).toEqual(rows.slice(-32).filter(row => !row.deleted).map(row => row.id));
+            expect(pane.messages).toEqual([]);
+            expect(changed).not.toHaveBeenCalled();
+            if (action === 'switch tabs') await open('another');
+            if (action === 'switch workspaces') {
+                const other = id + '-other';
+                workspaces.push(other);
+                setActiveWorkspaceDb(other);
+            }
+            if (action !== 'finish') expect(pane.historyPreview).toBeUndefined();
+        } finally {
+            gate.resolve();
+            await opening;
+        }
+        expect(pane.historyPreview).toBeUndefined();
+        if (action === 'finish') {
+            expect(pane.messages.map(row => row.id)).toEqual(rows.filter(row => !row.deleted).map(row => row.id));
+            expect(changed).toHaveBeenCalledWith(expect.objectContaining({ messageCount: 99 }));
+            await db.messages.update('m0', { data: { content: 'Synced edit' } });
+            await vi.waitFor(() => expect(pane.messages[0]?.content).toBe('Synced edit'));
+        } else {
+            expect(pane.threadId).not.toBe('long');
+            expect(pane.messages).toEqual([]);
+        }
+    });
+
+    it('never previews an answer whose selection may live before the tail', async () => {
+        const id = 'revision-tail-' + crypto.randomUUID();
+        workspaces.push(id);
+        const db = setActiveWorkspaceDb(id);
+        const rows = Array.from({ length: 60 }, (_, index) => ({
+            id: 'm' + index, thread_id: 'long', index, role: 'user', deleted: false, clock: 1,
+            created_at: 1, updated_at: 1, data: { content: 'Row ' + index },
+        }));
+        await db.messages.bulkPut(rows);
+        await db.messages.update('m0', { data: { answer_revision_group: 'g', answer_revision_id: 'm0',
+            answer_revision_selection: { clock: 3, hlc: '1:0:test', version_id: 'm0' } } });
+        await db.messages.update('m59', { data: { answer_revision_group: 'g', answer_revision_id: 'm59' } });
+        scope = effectScope();
+        const multi = scope.run(() => useMultiPane())!;
+        const pane = multi.panes.value[0]!;
+        const preview = vi.fn();
+        scope.run(() => watch(() => pane.historyPreview, preview, { flush: 'sync' }));
+        await useWorkspaceTabHost(multi).bindResourceToPane(pane.id, { kind: 'chat', threadId: 'long' },
+            createPaneActivationCoordinator().begin(pane.id));
+        expect(preview).not.toHaveBeenCalled();
+        expect(pane.messages.at(-1)?.id).toBe('m58');
+    });
+
     it.each(['new', 'existing'] as const)('does not publish a %s app pane after switching workspaces', async (target) => {
         const workspaceId = `pane-app-${crypto.randomUUID()}`;
         workspaces.push(workspaceId);

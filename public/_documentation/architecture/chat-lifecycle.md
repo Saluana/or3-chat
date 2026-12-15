@@ -400,6 +400,15 @@ points so opening them does not trigger a Vite dependency reload.
 
 The tab session owns the open-tab manifest and active bindings. The pane adapter owns the mounted panes; chat and document controllers own content. Changing an active tab should not create a second content store.
 
+When switching between chat tabs, a conversation that isn't cached can show
+its newest turns while the full local history loads. The preview reads up to 32 rows
+plus one boundary row. It skips incomplete ordering ties and waits for full
+history if answer selection, pending replies or links cannot be resolved
+locally. The preview is read-only. Only complete snapshots populate the pane
+history, notify selection hooks and enter the history cache. Generation reads
+the canonical conversation, including applicable branch history, independently
+of the visible rows.
+
 Cached core views pause context previews, automatic compaction admission, document
 statistics, and syntax-highlighting leases while hidden. Newly mounted children
 inherit the cached view's visibility. Reactivation resumes presentation work;

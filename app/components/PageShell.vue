@@ -816,6 +816,8 @@ const workspaceTabs = useWorkspaceTabs({
             }
             return;
         }
+        // A transient tail has no stable full-history scroll coordinates.
+        if (chatPanePools.value.get(paneId)?.active?.props.recentMessages) return;
         const view = getPaneComponentRef(paneId)?.captureViewState?.();
         if (view) {
             workspaceTabs.updateRuntime(tabId, {
@@ -1349,7 +1351,10 @@ interface ChatPaneEntry {
     key: number;
     tabId: string;
     lastUsed: number;
-    props: { paneId: string; tabId: string; threadId: string; messageHistory: PaneState['messages'] };
+    props: { paneId: string; tabId: string; threadId: string } & (
+        | { messageHistory: PaneState['messages']; recentMessages?: never }
+        | { recentMessages: PaneState['messages']; messageHistory?: never }
+    );
     instance?: MountedPaneView;
 }
 interface ChatPanePool {
@@ -1372,6 +1377,18 @@ function chatViewTabId(pane: PaneState): string {
     return settledChatViewTabs.get(pane.id) ?? tabId;
 }
 
+function previewChatProps(pane: PaneState): ChatPaneEntry['props'] | undefined {
+    const preview = pane.historyPreview;
+    if (!preview || preview.threadId !== pane.pendingThreadId) return;
+    const tabId = tabIdForPane(pane.id);
+    const tab = workspaceTabs.state.value.tabs.find(entry => entry.id === tabId);
+    // Avoid a jump to the bottom when the tab has a saved reading position.
+    if (workspaceTabs.state.value.runtime.get(tabId)?.viewState?.chatScroll?.mode === 'anchor') return;
+    // A preview must never adopt the outgoing tab's draft.
+    if (tab?.resource.kind === 'chat' && tab.resource.threadId === preview.threadId)
+        return { paneId: pane.id, tabId, threadId: preview.threadId, recentMessages: preview.messages };
+}
+
 watch(() => ({
     scope: `${chatPoolWorkspaceGeneration.value}:${resolvedProfile.value.id}`,
     starting: activity.startingThreads.value,
@@ -1379,6 +1396,7 @@ watch(() => ({
     tabs: workspaceTabsEnabled.value ? workspaceTabs.tabs.value : undefined,
     panes: panes.value.map(pane => ({
         id: pane.id,
+        preview: previewChatProps(pane),
         chat: isCoreChatPane(pane) ? {
             paneId: pane.id,
             tabId: chatViewTabId(pane),
@@ -1389,13 +1407,17 @@ watch(() => ({
 }), ({ scope, size, tabs, starting, panes: views }, previous) => {
     const openChats = tabs && new Set(tabs.filter(tab => tab.resource.kind === 'chat').map(tab => tab.id));
     const next = new Map<string, ChatPanePool>();
-    for (const { id, chat } of views) {
+    for (const { id, chat: settled, preview } of views) {
         const old = scope === previous?.scope ? chatPanePools.value.get(id) : undefined;
+        // Keep a cached tab's exact reading position until its refresh arrives.
+        const cached = preview && old?.entries.find(entry => entry.tabId === preview.tabId);
+        const chat = settled && preview && (!cached || cached.props.recentMessages) ? preview : settled;
         const isOpen = (tabId: string) => openChats?.has(tabId) || tabId === id && chat?.tabId === id;
         // A saved turn can still be preparing its provider request. Keep its
         // hidden owner until the stream can safely detach, even on a fast close.
         const entries = old?.entries.filter(entry =>
-            isOpen(entry.tabId) || starting.has(entry.props.threadId)) ?? [];
+            (!entry.props.recentMessages || entry.tabId === chat?.tabId) &&
+            (isOpen(entry.tabId) || starting.has(entry.props.threadId))) ?? [];
         let active: ChatPaneEntry | undefined;
         if (chat && isOpen(chat.tabId)) {
             active = entries.find(entry => entry.tabId === chat.tabId);

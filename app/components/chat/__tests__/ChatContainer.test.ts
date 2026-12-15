@@ -61,10 +61,6 @@ vi.mock('~/state/global', () => ({
     isMobile: { value: false },
 }));
 
-vi.mock('~/utils/chat/uiMessages', () => ({
-    ensureUiMessage: (m: any) => m,
-}));
-
 vi.mock('../ChatMessage.vue', () => ({
     default: { name: 'ChatMessage', template: '<div />' },
     prefetchChatMessageMarkdown: vi.fn().mockResolvedValue(undefined),
@@ -211,6 +207,22 @@ describe('ChatContainer', () => {
             spy.mockRestore();
             setActiveWorkspaceDb(previous);
         }
+    });
+
+    it('renders the newest replies without seeding the controller with partial history', async () => {
+        const replace = vi.fn();
+        const instance = makeChatInstance({ replaceCanonicalHistory: replace });
+        const recent = [{ id: 'last', role: 'assistant' as const, content: 'Newest reply' }];
+        const wrapper = mountChatInstance(instance, { messageHistory: undefined, recentMessages: recent });
+        await flushPromises();
+        expect(rowFor(wrapper, 'last').find('.test-text').text()).toBe('Newest reply');
+        expect(wrapper.get('main').attributes('inert')).toBeDefined();
+        expect(useChatMock).toHaveBeenCalledWith(undefined, 'thread-1', undefined, expect.any(Object));
+        expect(replace).not.toHaveBeenCalled();
+        const full = [{ id: 'first', role: 'user' as const, content: 'First prompt' }, ...recent];
+        await wrapper.setProps({ recentMessages: undefined, messageHistory: full });
+        expect(replace).toHaveBeenCalledExactlyOnceWith(full);
+        expect(wrapper.get('main').attributes('inert')).toBeUndefined();
     });
 
     it('accepts synced completion for a reloaded pending turn without a local request', async () => {

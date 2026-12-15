@@ -24,7 +24,7 @@ import {
     setGlobalMultiPaneApi,
 } from '~/utils/multiPaneApi';
 import { deriveMessageContent } from '~/utils/chat/messages';
-import { projectAnswerVersionRows } from '~/utils/chat/answer-revisions';
+import { answerRevisionOf, answerRevisionParentId, projectAnswerVersionRows } from '~/utils/chat/answer-revisions';
 import {
     projectToolCall,
     storedMessagesToCanonicalTranscript,
@@ -59,6 +59,8 @@ export interface PaneState {
     threadId: string; // '' indicates unsaved/new chat
     /** Target thread while an async workspace-tab activation is in flight. */
     pendingThreadId?: string;
+    /** Display only. Never supplied as the controller's history or a cached snapshot. */
+    historyPreview?: { threadId: string; messages: MultiPaneMessage[] };
     documentId?: string;
     messages: MultiPaneMessage[];
     validating: boolean;
@@ -158,13 +160,41 @@ async function defaultLoadMessagesFor(id: string): Promise<MultiPaneMessage[]> {
     }
 }
 
-async function loadMessagesInDb(id: string, db: Or3DB): Promise<MultiPaneMessage[]> {
-    if (!id) return [];
-    const msgs = await db.messages
-        .where('[thread_id+index]')
-        .between([id, Dexie.minKey], [id, Dexie.maxKey])
-        .toArray();
+const PREVIEW_ROWS = 32;
+type PublishPreview = (messages: MultiPaneMessage[]) => void;
 
+// The index cursor breaks ties by primary key rather than canonical order.
+// Discard the incomplete bucket and start on a complete prompt. A revision
+// decision or a link outside the window requires the full projection.
+function recentTurnRows(tail: Message[]): Message[] {
+    const boundary = tail.at(-1)!.index;
+    const rows = tail.filter(row => isValidMessageRow(row) && row.index > boundary && !row.deleted)
+        .sort(compareMessageOrder);
+    const start = rows.findIndex(row => row.role === 'user');
+    if (start < 0) return [];
+    const turns = rows.slice(start);
+    const ids = new Set(turns.map(row => row.id));
+    for (const row of turns) {
+        const parent = answerRevisionParentId(row);
+        if (row.pending || answerRevisionOf(row) || (parent !== undefined && !ids.has(parent))) return [];
+    }
+    return turns;
+}
+
+async function loadMessagesInDb(id: string, db: Or3DB, preview?: PublishPreview): Promise<MultiPaneMessage[]> {
+    if (!id) return [];
+    const range = () => db.messages.where('[thread_id+index]')
+        .between([id, Dexie.minKey], [id, Dexie.maxKey]);
+    if (preview) {
+        const tail = await range().reverse().limit(PREVIEW_ROWS + 1).toArray();
+        if (tail.length <= PREVIEW_ROWS) return projectPaneMessages(id, tail.reverse());
+        const recent = recentTurnRows(tail);
+        if (recent.length) preview(projectPaneMessages(id, recent));
+    }
+    return projectPaneMessages(id, await range().toArray());
+}
+
+function projectPaneMessages(id: string, msgs: Message[]): MultiPaneMessage[] {
     const validRows: DbMessageRow[] = [];
     let skippedCount = 0;
 
@@ -357,7 +387,7 @@ export function useMultiPane(
     });
 
     const loadMessagesFor = options.loadMessagesFor || defaultLoadMessagesFor;
-    let readObservedHistory: ((id: string) => MultiPaneMessage[] | Promise<MultiPaneMessage[]>) | undefined;
+    let readObservedHistory: ((id: string, preview?: PublishPreview) => MultiPaneMessage[] | Promise<MultiPaneMessage[]>) | undefined;
 
     if (getCurrentScope() && typeof (globalThis as { window?: unknown }).window !== 'undefined' && !options.loadMessagesFor) {
         // Use the first observed read to seed a cold pane. A recently viewed
@@ -414,10 +444,13 @@ export function useMultiPane(
         const stopWorkspace = subscribeActiveWorkspaceDb(() => {
             workspaceReadGeneration++;
             releaseHistories();
-            for (const pane of panes.value) pane.messages = [];
+            for (const pane of panes.value) {
+                pane.historyPreview = undefined;
+                pane.messages = [];
+            }
             workspaceRevision.value++;
         });
-        function observeHistory(id: string): HistoryObserver {
+        function observeHistory(id: string, preview?: PublishPreview): HistoryObserver {
             const existing = histories.get(id);
             if (existing) return existing;
 
@@ -454,7 +487,11 @@ export function useMultiPane(
                     }
                     if (generation !== observer.generation || !isCurrent()) return [];
                     if (observer.lastStart !== undefined) observer.lastStart = performance.now();
-                    const active = loadMessagesInDb(id, db);
+                    const publish = preview;
+                    preview = undefined;
+                    const active = loadMessagesInDb(id, db, publish && (rows => {
+                        if (isCurrent() && generation === observer.generation) publish(rows);
+                    }));
                     observer.active = active;
                     try { return await active; }
                     finally { if (observer.active === active) observer.active = undefined; }
@@ -493,8 +530,8 @@ export function useMultiPane(
             subscribe();
             return observer;
         }
-        readObservedHistory = id => {
-            const observer = observeHistory(id);
+        readObservedHistory = (id, preview) => {
+            const observer = observeHistory(id, preview);
             histories.delete(id);
             histories.set(id, observer);
             return observer.messages ?? (observer.initial ??= new Promise((resolve, reject) => {
@@ -790,6 +827,7 @@ export function useMultiPane(
         const loadGeneration =
             (paneLoadGenerations.get(pane.id) ?? 0) + 1;
         paneLoadGenerations.set(pane.id, loadGeneration);
+        pane.historyPreview = undefined;
         const oldId = pane.threadId;
         let requested: string | false = threadId;
         if (import.meta.dev) {
@@ -845,10 +883,21 @@ export function useMultiPane(
         let loadedMessages: MultiPaneMessage[];
         if (readObservedHistory) {
             const db = getDb();
-            const history = readObservedHistory(requested);
-            loadedMessages = Array.isArray(history)
-                ? history
-                : await history.catch(() => loadMessagesInDb(requested, db));
+            const target = requested;
+            const preview: PublishPreview = messages => {
+                if (!messages.length || disposed || workspaceGeneration !== workspaceReadGeneration ||
+                    paneLoadGenerations.get(pane.id) !== loadGeneration || !panes.value.includes(pane) ||
+                    pane.threadId !== oldId || pane.pendingThreadId !== target || options.isCurrent?.() === false) return;
+                pane.historyPreview = markRaw({ threadId: target, messages });
+            };
+            const history = readObservedHistory(target, pane.pendingThreadId === target && oldId !== target ? preview : undefined);
+            try {
+                loadedMessages = Array.isArray(history)
+                    ? history
+                    : await history.catch(() => loadMessagesInDb(target, db));
+            } finally {
+                if (paneLoadGenerations.get(pane.id) === loadGeneration) pane.historyPreview = undefined;
+            }
         } else {
             loadedMessages = await loadMessagesFor(requested);
         }
@@ -1321,7 +1370,9 @@ export function useMultiPane(
         const pane = panes.value[index];
         if (disposed || !pane) return;
 
-        if ('mode' in updates || 'threadId' in updates || 'documentId' in updates) {
+        const changesResource = 'mode' in updates || 'threadId' in updates || 'documentId' in updates;
+        if (changesResource || 'pendingThreadId' in updates) pane.historyPreview = undefined;
+        if (changesResource) {
             paneLoadGenerations.set(pane.id, (paneLoadGenerations.get(pane.id) ?? 0) + 1);
         }
 

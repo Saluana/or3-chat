@@ -9,7 +9,8 @@
             { 'chat-container--home-editing': workspaceHomeEditorOpen },
             { 'chat-container--rebinding': paneRebinding },
         ]"
-        :aria-busy="paneRebinding || undefined"
+        :aria-busy="paneRebinding || !!recentMessages || undefined"
+        :inert="recentMessages ? true : undefined"
     >
         <div v-if="paneRebinding" class="chat-rebinding-status or3-loading-delay" role="status">Loading…</div>
         <!-- Virtualized messages (Req 3.1) -->
@@ -438,6 +439,7 @@ function onModelChange(newModel: string) {
 const props = defineProps<{
     threadId?: string;
     messageHistory?: ChatMessageType[];
+    recentMessages?: ChatMessageType[];
     paneId?: string; // forwarded so ChatInputDropper can register with bridge
     tabId?: string; // owns draft and scroll mementos, distinct from paneId
 }>();
@@ -734,9 +736,13 @@ watch(
 // Render messages with content narrowed to string for ChatMessage.vue
 // messages already normalized to UiChatMessage with .text in useChat composable
 // Filter out tool messages (internal implementation details shown inline in assistant messages)
-const messages = computed<UiChatMessage[]>(
-    () => visibleChat.value?.messages?.value || []
-);
+// Render a cold tab's newest complete turns without making a partial
+// transcript authoritative for generation, recovery or attachment selection.
+const messages = computed<UiChatMessage[]>(() => {
+    if (props.recentMessages && visibleChat.value === chat.value)
+        return props.recentMessages.filter(row => row.role !== 'tool').map(ensureUiMessage);
+    return visibleChat.value?.messages?.value || [];
+});
 const submission = shallowRef<{
     token: object;
     message: UiChatMessage;
@@ -1465,7 +1471,7 @@ onBeforeUnmount(() => {
 const tabSendTokens = new Map<string, object>();
 
 function onSend(payload: ChatInputSendPayload) {
-    if (loading.value || retryPending.value || revisionPending.value || compaction.active.value ||
+    if (props.recentMessages || loading.value || retryPending.value || revisionPending.value || compaction.active.value ||
         visibleSubmission.value && !visibleSubmission.value.finished) return;
     model.value = appendModelVariant(stripLegacyThinkingSuffix(payload.model || model.value), payload.modelVariant ?? 'off');
     const attachments = payload.attachments ?? payload.images ?? [];

@@ -2070,6 +2070,25 @@ describe('native context admission at the actual durable boundary', () => {
         expect(await getDb().threads.count()).toBe(0); expect(await getDb().messages.count()).toBe(0);
         expect(external.bodies).toEqual([]); expect(handler).not.toHaveBeenCalled();
     });
+    it('prepares every stored turn even before the pane has supplied full history', async () => {
+        const db = getDb();
+        const thread = await createThreadInDb(db, { title: 'Opening long chat' });
+        const rows = Array.from({ length: 100 }, (_, index) => ({
+            id: crypto.randomUUID(), thread_id: thread.id, index, role: index % 2 ? 'assistant' : 'user',
+            created_at: 1, updated_at: 1, clock: 1, deleted: false, pending: false,
+            data: { content: 'Stored turn ' + index },
+        }));
+        await db.messages.bulkPut(rows);
+        scope = effectScope();
+        const owner = scope.run(() => useChat([], thread.id, undefined, { historyAlreadyLoaded: true }))!;
+        expect(owner.rawMessages.value).toEqual([]);
+        expect(await owner.sendMessage('Keep all turns', { model: 'fixture/model' })).toMatchObject({ status: 'complete' });
+        const sent = external.bodies[0]?.messages as Array<{ content: Array<{ text?: string }> | string }>;
+        const texts = sent.flatMap(message => typeof message.content === 'string' ? [message.content]
+            : message.content.map(part => part.text));
+        expect(texts.filter(text => text?.startsWith('Stored turn '))).toEqual(rows.map(row => row.data.content));
+    });
+
     it.each([600_000, 3_800_000])('sends every byte of a %i-byte canonical history without a 128k ceiling', async (bytes) => {
         const db = getDb(); const thread = await createThreadInDb(db, { title: 'Large canonical fixture' });
         const chunk = 'x'.repeat(100_000); const total = Math.ceil(bytes / chunk.length);

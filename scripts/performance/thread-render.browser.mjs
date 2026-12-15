@@ -1,0 +1,111 @@
+// Start bun run dev, then node scripts/performance/thread-render.browser.mjs [port].
+// Measure a real sidebar click through the first paint of the newest reply.
+// Use a fresh local profile, distinct threads per sample and a warm renderer.
+import { chromium } from 'playwright';
+
+const port = Number(process.argv[2] ?? 3000);
+const browser = await chromium.launch();
+try {
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    const origin = `http://127.0.0.1:${port}`;
+    await page.route('**/*', route => new URL(route.request().url()).origin === origin
+        ? route.continue() : route.abort());
+    const errors = [];
+    page.on('pageerror', error => errors.push(error));
+    await page.goto(origin + '/chat?welcome=1');
+    await page.waitForFunction(() => window.__OR3_APP_INIT_FIRED__);
+    await page.getByRole('button', { name: 'Dismiss welcome' }).click();
+    const sizes = [10, 100, 10000, 10000, 10000, 10000, 10000];
+    await page.evaluate(async sizes => {
+        const db = (await import('/_nuxt/db/client.ts')).getDb();
+        const now = Math.floor(Date.now() / 1000);
+        const threads = [];
+        for (const [n, size] of sizes.entries()) {
+            const id = 'render-' + n;
+            const common = { created_at: now, updated_at: now, deleted: false, clock: 1 };
+            threads.push({ ...common, id, title: 'Benchmark chat ' + n, last_message_at: now + n,
+                updated_at: now + n, forked: false, pinned: false, status: 'ready', project_id: null });
+            const rows = Array.from({length: size}, (_, i) => ({
+                ...common, id: id + '-' + i, thread_id: id, index: 1000 * (i + 1),
+                role: i % 2 ? 'assistant' : 'user',
+                data: { content: 'Message ' + i + ' in ' + id + '. ' + 'This is sample chat text for a rendering benchmark. '.repeat(i % 2 ? 10 : 1) },
+            }));
+            for (let i = 0; i < size; i += 1000) await db.messages.bulkPut(rows.slice(i, i + 1000));
+        }
+        await db.threads.bulkPut(threads);
+    }, sizes);
+    const samples = [];
+    for (const [n, size] of sizes.entries()) {
+        const item = page.getByRole('complementary', { name: 'Navigation' }).getByText('Benchmark chat ' + n, { exact: true });
+        await item.waitFor();
+        await page.evaluate(({ n, size }) => {
+            const id = 'render-' + n;
+            const target = id + '-' + (size - 1);
+            let start;
+            const timing = window.renderTiming = {};
+            document.addEventListener('click', () => { start = performance.now(); }, { once: true, capture: true });
+            const observer = new PerformanceObserver(list => {
+                for (const entry of list.getEntries()) {
+                    if (entry.identifier === target && entry.renderTime >= start && entry.intersectionRect.height > 0) {
+                        timing.paint = entry.renderTime - start;
+                        observer.disconnect();
+                        break;
+                    }
+                }
+            });
+            observer.observe({ type: 'element' });
+            const mutations = new MutationObserver(() => {
+                const row = document.querySelector('[data-msg-id="' + target + '"]');
+                if (!row || !row.textContent.includes('Message ' + (size - 1))) return;
+                const text = document.createTreeWalker(row, NodeFilter.SHOW_TEXT);
+                while (text.nextNode()) {
+                    if (!text.currentNode.textContent.includes('Message ' + (size - 1))) continue;
+                    text.currentNode.parentElement.setAttribute('elementtiming', target);
+                    timing.dom = performance.now() - start;
+                    mutations.disconnect();
+                    break;
+                }
+            });
+            mutations.observe(document.body, { childList: true, subtree: true, characterData: true });
+            function frame() {
+                const pane = window.__or3MultiPaneApi.panes.value[0];
+                if (pane.threadId === id && pane.messages.length === size) {
+                    timing.full = performance.now() - start;
+                    if (pane.messages.some((row, i) => row.id !== id + '-' + i))
+                        throw Error('Incomplete or reordered pane history');
+                } else requestAnimationFrame(frame);
+            }
+            requestAnimationFrame(frame);
+        }, { n, size });
+        await item.click();
+        try {
+            await page.waitForFunction(() => window.renderTiming.paint && window.renderTiming.full, null, { timeout: 12000 });
+        } catch (error) {
+            console.error(await page.evaluate(() => [window.renderTiming, document.body.innerText.slice(-650)]));
+            throw error;
+        }
+        const result = await page.evaluate(() => window.renderTiming);
+        samples.push({ size, ...result });
+        console.log(samples.at(-1));
+        await page.waitForTimeout(750);
+        const newest = page.locator(`[data-msg-id="render-${n}-${size - 1}"]`);
+        const visible = await newest.evaluate(row => {
+            const list = row.closest('.or3-scroll');
+            if (!list || row.closest('[inert]')) return false;
+            const bounds = row.getBoundingClientRect();
+            const viewport = list.getBoundingClientRect();
+            return bounds.bottom > viewport.top && bounds.top < viewport.bottom;
+        });
+        if (!visible) throw Error('Latest reply disappeared after loading history');
+        if (n === sizes.length - 1) {
+            await newest.evaluate(row => { row.closest('.or3-scroll').scrollTop = 0; });
+            await page.locator(`[data-msg-id="render-${n}-0"]`).waitFor({ state: 'visible', timeout: 5000 });
+        }
+    }
+    if (errors.length) throw new AggregateError(errors, 'Page errors during the benchmark');
+    const long = samples.filter(sample => sample.size === 10000);
+    const median = key => long.map(sample => sample[key]).sort((a, b) => a - b)[Math.floor(long.length / 2)];
+    console.log('10k median ms', { firstPaint: median('paint'), fullHistory: median('full') });
+} finally {
+    await browser.close();
+}
