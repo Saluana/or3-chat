@@ -1,8 +1,12 @@
 # Install and manage plugins
 
-If you see **Shop**, start there. Select a plugin, review what it can do and choose **Get** or **Add to My plugins**. Open **My plugins** to use it or finish setup. See [Shop](/documentation/plugins/shop) for workspace controls.
+Open **Plugins → Shop**, select a plugin and review what it can do. Choose **Get** or **Add to My plugins**. Use **My plugins** to open it or finish setup. Your Chat account is enough. Refresh the list to see versions installed by your site administrator.
 
-Site administrators can open **Marketplace (admin)** to manage releases. On sites without Shop, open **Dashboard → Marketplace**. Choose the section that matches what you want to do.
+## Site administrators
+
+In **Admin → Shop → Plugins**, choose **Check for updates**. If a version needs site approval, choose **Review version** and check its permissions. Approve only the version you want, then choose **Review update** and complete the installation checks. Verify the plugin opens and check the Shop listing for any permission or license changes.
+
+You can also open **Dashboard → Marketplace (admin)** to manage site releases.
 
 | Section | What you can do |
 | --- | --- |
@@ -159,10 +163,7 @@ identifiers before sharing.
 
 ## If you cannot install
 
-A member can view a plugin and share its administrator deep link. A member
-with an acquired Library version can also use **Request installation**. The
-administrator reviews that exact version and workspace; the buyer's credential
-stays on the server. See [Your Library](/documentation/plugins/library).
+If a plugin is missing from Shop, ask your site administrator to review it.
 
 ### Trusted-host browser checks
 

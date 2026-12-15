@@ -1,10 +1,12 @@
 <script setup lang="ts">
 /** The Shop and My plugins. My plugins also works while the Shop is closed. Prompts and connectors live in their own places. */
-import { computed, defineAsyncComponent, nextTick, onActivated, onBeforeUnmount, onDeactivated, onMounted, reactive, ref, shallowReactive, shallowRef, useTemplateRef, watch } from 'vue';
+import { computed, nextTick, onActivated, onBeforeUnmount, onDeactivated, onMounted, reactive, ref, shallowReactive, shallowRef, useTemplateRef, watch } from 'vue';
 import type { PanePluginApi } from '~/plugins/pane-plugin-api.client';
 import type { ShopFront } from '~~/shared/shop/storefront';
 import { SHOP_KIND_LABELS, type ShopItemKind } from '~~/shared/shop/listings';
 import type { ShopCardItem, ShopCatalogPage, ShopCatalogResponse, ShopShelfPage, ShopItem, ShopPlugin, ShopPluginDetails } from '~~/shared/shop/view';
+import { useMarketplaceAccount } from '~/composables/marketplace/useMarketplace';
+import { requestWorkspacePluginReconcile } from '~/composables/plugins/workspace-plugin-coordinator';
 import { useSessionContext } from '~/composables/auth/useSessionContext';
 import {
     findOpenShopTab, MY_PLUGINS_PANE_ID, openShopPane, SHOP_PANE_ID, useShopListingIntent,
@@ -52,8 +54,13 @@ const catalog = shallowRef<ShopCatalogPage | null>(null);
 const rows = shallowRef<ShopCatalogPage['categoryPreviews']>([]);
 type PluginLibrary = { items: ShopPlugin[]; hiddenItems: ShopPlugin[]; complete: boolean };
 const library = shallowRef<PluginLibrary | null>(null);
-const LibraryHome = defineAsyncComponent(() => import('../library/LibraryHome.vue'));
-const libraryOpen = ref(false);
+// A site owner may open the release review. Shop itself never needs a linked account.
+const site = useMarketplaceAccount();
+watch([view, workspaceId, sessionVersion, () => session.data.value?.session?.user?.id],
+    ([current, workspace, , user]) => {
+        site.invalidate();
+        if (current === 'library' && workspace && user) void site.load();
+    }, { immediate: true, flush: 'sync' });
 const showHidden = ref(false);
 const hiddenCount = computed(() => library.value?.hiddenItems?.length ?? 0);
 watch(hiddenCount, count => { if (!count) showHidden.value = false; });
@@ -361,6 +368,11 @@ if (import.meta.client) changes.on((plugin) => {
     replace(plugin);
 });
 
+function refreshSitePlugins(): void {
+    requestWorkspacePluginReconcile('local-admin-change');
+    refreshLibrary();
+}
+
 function refreshLibrary(): void {
     markLibraryDirty();
     clearDetailsCache();
@@ -564,7 +576,6 @@ function clearDetailsCache(): void {
     detailsCache.clear();
 }
 function resetPaneData(): void {
-    libraryOpen.value = false;
     clearTimeout(searchTimer);
     listRequest?.abort();
     listRequest = undefined;
@@ -605,7 +616,6 @@ onMounted(() => {
     if (!consumeIntents()) void load();
 });
 onDeactivated(() => {
-    libraryOpen.value = false;
     isActive.value = false;
     // KeepAlive can detach the scroll container before this hook runs.
     rememberScroll();
@@ -668,6 +678,13 @@ onBeforeUnmount(() => {
                             <h2 class="text-2xl font-semibold outline-none" tabindex="-1" data-shop-heading>{{ view === 'library' ? 'My plugins' : 'Shop' }}</h2>
                             <UButton v-if="view === 'home'" color="neutral" variant="soft" icon="i-lucide-library" data-testid="shop-open-library" @click="navigateView('library')">My plugins</UButton>
                             <div v-else class="flex flex-wrap items-center gap-2">
+                                <UButton v-if="site.canInstall.value" color="neutral" variant="outline"
+                                    icon="i-lucide-download" to="/chat?dashboard=marketplace&page=updates">
+                                    Check for updates
+                                </UButton>
+                                <UButton v-else color="neutral" variant="ghost" icon="i-lucide-refresh-cw"
+                                    aria-label="Refresh my plugins" title="Refresh my plugins" :loading="loading"
+                                    @click="refreshSitePlugins" />
                                 <UButton v-if="hiddenCount" color="neutral" variant="ghost" icon="i-lucide-eye-off" :aria-expanded="showHidden" @click="showHidden = !showHidden">
                                     {{ showHidden ? 'Collapse' : 'Show hidden' }} ({{ hiddenCount }})
                                 </UButton>
@@ -759,10 +776,6 @@ onBeforeUnmount(() => {
                             </template>
                             <USkeleton v-for="index in 3" v-else :key="index" aria-hidden="true" class="h-20 w-full" />
                         </div>
-                        <UModal v-if="view === 'library' && workspaceId" v-model:open="libraryOpen" title="Marketplace library">
-                            <UButton class="self-start" variant="link" color="neutral" icon="i-lucide-library">Marketplace library</UButton>
-                            <template #body><LibraryHome v-if="libraryOpen" /></template>
-                        </UModal>
                         </template>
                     </div>
                 </Transition>

@@ -43,7 +43,8 @@ interface UpdateCheckPlugin {
     readonly pluginId: string;
     readonly installedVersion: string;
     readonly latestVersion: string | null;
-    readonly status: 'up-to-date' | 'update-available' | 'blocked' | 'unknown';
+    readonly status: 'up-to-date' | 'update-available' | 'site-review' | 'blocked' | 'unknown';
+    readonly reviewVersion?: string;
     readonly reason?: string;
     readonly release?: {
         readonly releaseId: string;
@@ -121,6 +122,21 @@ export default defineEventHandler(async (event) => {
             if (pinnedVersion && pinnedVersion !== approvedVersion && valid(pinnedVersion) && compare(pinnedVersion, entry.version) <= 0) {
                 plugins.push({ pluginId: entry.pluginId, installedVersion: entry.version, latestVersion: pinnedVersion, status: 'up-to-date' });
                 continue;
+            }
+            // A catalog hint is never an install target. Review first verifies
+            // the signed release and requires a separate site policy decision.
+            if (!pinnedVersion && !sitePolicy.approvedRelease.distribution &&
+                approvedVersion === entry.version && Array.isArray(catalog?.releases)) {
+                const newest = catalog.releases.reduce<string>((version: string, release: { version: string } | null) => {
+                    const next = release?.version;
+                    return typeof next === 'string' && next.length <= 64 && valid(next) &&
+                        compare(next, version) > 0 ? next : version;
+                }, entry.version);
+                if (newest !== entry.version) {
+                    plugins.push({ pluginId: entry.pluginId, installedVersion: entry.version,
+                        status: 'site-review', latestVersion: null, reviewVersion: newest });
+                    continue;
+                }
             }
             const approvedCatalogRelease = catalog?.releases?.find((release) => release.version === approvedVersion && valid(release.version));
             const versions = approvedCatalogRelease && (!pinnedVersion || pinnedVersion === approvedVersion) ? [approvedVersion] : [];

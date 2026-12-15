@@ -8,7 +8,7 @@ import ConfirmDialog from '~/components/admin/ConfirmDialog.vue';
 import { useShopChanges, useShopMutationVersion, useShopSessionVersion } from '~/composables/shop/useShopNavigation';
 import ShopActionButton from './ShopActionButton.vue';
 import ShopArtwork from './ShopArtwork.vue';
-import { shopCostNote, shopError, shopTerms } from './shop-ui';
+import { shopError, shopTerms } from './shop-ui';
 
 const props = defineProps<{ items: readonly ShopPlugin[]; hiddenItems: readonly ShopPlugin[]; showHidden: boolean; complete: boolean; shopOpen: boolean }>();
 const emit = defineEmits<{ open: [plugin: ShopPlugin]; dirty: []; refresh: []; browse: [] }>();
@@ -174,9 +174,9 @@ async function setHidden(plugin: ShopPlugin, value: boolean): Promise<void> {
                         <p v-if="plugin.action === 'open' || plugin.action === 'turn-on' || plugin.action === 'upgrade'" class="flex items-center gap-1.5 text-sm text-(--ui-text-muted)">
                             <span v-if="plugin.action === 'open'" aria-hidden="true" class="size-2 rounded-full bg-(--ui-success)" />
                             {{ plugin.action === 'open' ? 'Active' : plugin.action === 'upgrade' ? 'Plan required' : 'Disabled' }}
+                            <span v-if="plugin.version">· v{{ plugin.version }}</span>
                         </p>
                         <p v-if="!plugin.owned && plugin.planEndsAt" class="text-sm text-(--ui-text-muted)">{{ shopTerms(plugin) }}</p>
-                        <p v-if="plugin.externalCostNote" class="text-sm text-(--ui-text-muted)">{{ shopCostNote(plugin) }}</p>
                     </div>
                     <div class="shop-owned-actions">
                         <ShopActionButton compact :plugin="plugin" @refresh="$emit('refresh')" />

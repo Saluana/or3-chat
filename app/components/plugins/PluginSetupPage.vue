@@ -286,7 +286,7 @@ onMounted(() => {
             {{ error.statusCode === 409
                 ? (shopSetup
                     ? 'This plugin was updated. Close and reopen setup to try again.'
-                    : 'This setup link is stale. Return to Marketplace and reopen Configure for the current release.')
+                    : 'This setup link is stale. Open the plugin again to set up the current version.')
                 : "This plugin's setup information is unavailable." }}
         </div>
 

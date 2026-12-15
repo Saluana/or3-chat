@@ -926,7 +926,7 @@
                     "category": "Using plugins",
                     "categoryOrder": 1,
                     "order": 0,
-                    "summary": "Start in Shop and My plugins. Check browser support, including Safari and iPhone Home Screen apps. Site administrators manage releases in Marketplace and configure site-wide Cloudflare invite email in Admin. Open and manage plugins, check permissions, restore a version and connect your personal Library."
+                    "summary": "Start in Shop and My plugins. Check browser support, including Safari and iPhone Home Screen apps. Site administrators manage releases in Marketplace and configure site-wide Cloudflare invite email in Admin. Members use their Chat accounts. Site administrators review and install updates."
                 },
                 {
                     "name": "library.md",
@@ -935,7 +935,7 @@
                     "category": "Using plugins",
                     "categoryOrder": 1,
                     "order": 1,
-                    "summary": "Connect a Marketplace account for independently acquired releases. Shop plugins appear in My plugins."
+                    "summary": "Site administrators can link independent purchases. Shop plugins appear in My plugins without a second account."
                 },
                 {
                     "name": "shop.md",

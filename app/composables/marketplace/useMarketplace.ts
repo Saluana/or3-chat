@@ -494,7 +494,8 @@ export interface MarketplaceUpdateCheckPlugin {
     readonly pluginId: string;
     readonly installedVersion: string;
     readonly latestVersion: string | null;
-    readonly status: 'up-to-date' | 'update-available' | 'blocked' | 'unknown';
+    readonly status: 'up-to-date' | 'update-available' | 'site-review' | 'blocked' | 'unknown';
+    readonly reviewVersion?: string;
     readonly reason?: string;
     readonly release?: {
         readonly releaseId: string;

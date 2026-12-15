@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import SiteUpdateReview from './SiteUpdateReview.vue';
 import MarketplaceState from './MarketplaceState.vue';
 import { pluginName } from './pluginPresentation';
 import ToolCardAuthorityReview from '~/components/plugins/ToolCardAuthorityReview.vue';
@@ -146,7 +147,11 @@ async function refreshUpdates(): Promise<void> {
 
 onMounted(() => {
     browserEngine.value = detectBrowserEngine();
-    installed.load();
+    void installed.load().then(() => {
+        if (installed.canManageSitePlugins.value && installed.packages.value.length && !installed.error.value) {
+            void refreshUpdates();
+        }
+    });
 });
 
 const candidates = computed(() =>
@@ -180,6 +185,10 @@ const availableUpdates = computed(() =>
         (entry) => entry.status === 'update-available' && entry.latestVersion !== null
     )
 );
+
+const siteReviews = computed(() => (updateCheck.result.value?.plugins ?? []).filter(
+    entry => entry.status === 'site-review' && entry.reviewVersion
+));
 
 /** Releases the registry itself refuses (quarantine, revocation, no metadata). */
 const problemChecks = computed(() =>
@@ -615,7 +624,7 @@ async function activate(entry: {
             <p v-if="!updateCheck.error.value" class="text-sm text-(--ui-text-muted)" role="status">
                 <template v-if="updateCheck.loading.value">Checking for updates…</template>
                 <template v-else-if="updateCheck.result.value?.configured === false">Connect Marketplace to check for updates.</template>
-                <template v-else-if="availableUpdates.length">Available updates</template>
+                <template v-else-if="availableUpdates.length || siteReviews.length">Available updates</template>
                 <template v-else-if="problemChecks.length">Some plugins couldn’t be checked.</template>
                 <template v-else-if="updateCheck.result.value?.ok && !candidates.length">No updates found.</template>
                 <template v-else>You choose which updates to install.</template>
@@ -639,6 +648,10 @@ async function activate(entry: {
         >
             {{ updateCheck.error.value }}
         </p>
+        <SiteUpdateReview v-for="entry in siteReviews"
+            :key="entry.pluginId + entry.reviewVersion + installed.workspaceId.value"
+            :entry="entry" :name="installed.packages.value.find(pkg => pkg.pluginId === entry.pluginId)?.display?.name || pluginName(entry.pluginId)"
+            @approved="refreshUpdates" />
         <ul
             v-if="availableUpdates.length > 0"
             class="flex flex-col gap-4"

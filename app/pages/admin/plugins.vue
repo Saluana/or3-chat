@@ -28,14 +28,14 @@
         <nav class="flex flex-wrap gap-2" aria-label="Plugin management sections">
             <UButton v-if="canManageSitePlugins && !workspaceScope" size="sm" color="neutral" variant="soft" to="#site-plugin-catalog">Allowed plugins</UButton>
             <UButton v-if="canManageSitePlugins && v2Packages.length" size="sm" color="neutral" variant="soft" to="#managed-v2">Installed</UButton>
-            <UButton size="sm" color="neutral" variant="soft" to="/chat?dashboard=marketplace&page=updates">Updates</UButton>
+            <UButton v-if="canManageSitePlugins" size="sm" color="neutral" variant="soft" to="/chat?dashboard=marketplace&page=updates">Check for updates</UButton>
         </nav>
 
-        <div class="flex flex-wrap items-center justify-between gap-3 rounded-[var(--md-sys-shape-corner-medium,12px)] border border-[var(--md-outline-variant)] bg-[var(--md-surface)] p-4">
+        <div v-if="canManageSitePlugins" class="flex flex-wrap items-center justify-between gap-3 rounded-[var(--md-sys-shape-corner-medium,12px)] border border-[var(--md-outline-variant)] bg-[var(--md-surface)] p-4">
             <div>
                 <h3 class="text-base font-medium">Marketplace</h3>
                 <p class="text-sm opacity-70">
-                    Find reviewed plugins and install them. It opens in OR3 with your own account.
+                    Review releases for this site, then choose what to offer in Shop.
                 </p>
             </div>
             <UButton to="/chat?dashboard=marketplace" icon="i-lucide-store">
@@ -449,7 +449,7 @@
             v-if="review"
             v-model="reviewOpen"
             :title="`Allow ${review.name} ${review.version} on this site?`"
-            message="People will see this plugin in Marketplace. Each workspace must still approve its permissions before using it."
+            message="This allows the release on your site. Manage its listing in Shop. Workspace permissions still apply."
             :important-note="review.pausesDefault ? 'New workspaces will stop getting this plugin until you turn the default back on.' : undefined"
             note-tone="warning"
             confirm-text="Approve for site"

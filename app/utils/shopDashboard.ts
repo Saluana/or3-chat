@@ -1,8 +1,8 @@
 // Presentation only. The server authorizes every site action independently.
 export type CatalogView = 'checking' | 'customer' | 'admin' | 'standalone';
 
-export function catalogView(shopEnabled: boolean, checked: boolean, siteAdmin: boolean): CatalogView {
-    if (!shopEnabled) return 'standalone';
+export function catalogView(serverAuthEnabled: boolean, checked: boolean, siteAdmin: boolean): CatalogView {
+    if (!serverAuthEnabled) return 'standalone';
     if (!checked) return 'checking';
     return siteAdmin ? 'admin' : 'customer';
 }

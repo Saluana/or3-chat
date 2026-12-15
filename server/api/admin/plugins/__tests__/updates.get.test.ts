@@ -241,6 +241,17 @@ describe('plugin update check', () => {
         expect((await callRoute()).plugins[0]).toMatchObject({ status: 'blocked', reason: 'This release requires Library coverage.' });
     });
 
+    it('shows an unapproved release for review without making it installable', async () => {
+        listSelectedMock.mockResolvedValue([readyPackage('or3.document-utilities', '2.0.0')]);
+        catalogMock.mockResolvedValue({ releases: [{ version: '2.9.0' }, { version: '2.10.0' }, { version: 'invalid' }, { version: '2.0.0' }] });
+        const item = (await callRoute()).plugins[0];
+        expect(item).toMatchObject({ status: 'site-review', latestVersion: null, reviewVersion: '2.10.0' });
+        expect(item).not.toHaveProperty('release');
+        expect(resolveReleaseMock).not.toHaveBeenCalled();
+        pinMock.mockResolvedValue('2.0.0');
+        expect((await callRoute()).plugins[0]?.status).toBe('up-to-date');
+    });
+
     it('does not offer a public release until it is approved for this site', async () => {
         listSelectedMock.mockResolvedValue([readyPackage('or3.model-compare', '1.2.0')]);
         policyMock.mockResolvedValue(null);
