@@ -488,7 +488,9 @@ test('saves a claim once and only to the right person and workspace', async ({ b
 
     // O7, O8: hiding is personal and changes nothing else.
     await json(await buyer.api.post(`/api/shop/plugins/${COLORS}/hide`, { headers: userHeaders(), data: { workspaceId: buyer.workspaceId, hidden: true } }));
-    expect((await json(await buyer.api.get('/api/shop/library'))).items).toEqual([]);
+    expect(await json(await buyer.api.get('/api/shop/library'))).toMatchObject({
+        items: [], hiddenItems: [{ pluginId: COLORS, enabledHere: true }],
+    });
     expect(await plugin(buyer, COLORS)).toMatchObject({ owned: true, enabledHere: true, action: 'open' });
     await json(await buyer.api.post(`/api/shop/plugins/${COLORS}/hide`, { headers: userHeaders(), data: { workspaceId: buyer.workspaceId, hidden: false } }));
     expect((await json(await buyer.api.get('/api/shop/library'))).items).toHaveLength(1);
@@ -745,7 +747,7 @@ test('template screens show what is needed, open the workspace and keep the choi
             await expect(row(REPORT).getByTestId('shop-action-message')).toContainText('can’t be added', { timeout: 60_000 });
             await page.getByRole('button', { name: 'Dismiss Report Builder' }).click();
             await expect(row(REPORT)).toHaveCount(0);
-            await row(QUICK_NOTES).getByRole('button', { name: 'Turn on here: Quick Notes' }).click();
+            await row(QUICK_NOTES).getByRole('button', { name: 'Enable: Quick Notes' }).click();
             await expect(row(QUICK_NOTES).getByRole('button', { name: 'Open: Quick Notes' })).toBeVisible({ timeout: 60_000 });
         } finally {
             await changeOffer(QUICK_NOTES, { action: 'list', terms: { kind: 'free' } });
@@ -1086,7 +1088,7 @@ test('a changed offer needs a fresh decision and saved setup enables the same cl
     await dialog.getByRole('button', { name: 'Save settings' }).click();
     expect((await saved).ok()).toBe(true);
     await page.screenshot({ path: info.outputPath('shop-setup-dialog.png') });
-    await dialog.getByRole('button', { name: 'Turn on here', exact: true }).click();
+    await dialog.getByRole('button', { name: 'Enable', exact: true }).click();
     await expect(pane.getByRole('button', { name: 'Open: Project Labels' })).toBeVisible();
     const library = JSON.parse(await readFile(libraryFile(shopper.id), 'utf8'));
     expect(library.items.find((item: ShopItem) => item.pluginId === id).grants).toHaveLength(1);
@@ -1179,10 +1181,13 @@ test('Shop closed preserves owned plugins, template capabilities and workspace s
     const notes = pane.getByTestId('shop-library-item').filter({ hasText: 'Quick Notes' });
     await expect(notes).toBeVisible();
     await page.screenshot({ path: info.outputPath('shop-closed-library.png') });
-    await notes.getByRole('button', { name: 'Turn on here: Quick Notes' }).click();
-    await expect(notes).toContainText('On in this workspace');
+    await notes.getByRole('button', { name: 'Enable: Quick Notes' }).click();
+    await expect(notes.getByText('Active', { exact: true })).toBeVisible();
     await expectReady(buyer, QUICK_NOTES);
-    await notes.getByRole('button', { name: 'Hide Quick Notes from list' }).click();
+    await expect(notes).not.toContainText('Ready to use');
+    await expect(notes).not.toContainText('Yours to keep');
+    await notes.getByRole('button', { name: 'More options for Quick Notes' }).click();
+    await page.getByRole('menuitem', { name: 'Hide from list' }).click();
     await expect(notes).toHaveCount(0);
     await expect(pane.getByRole('status').filter({ hasText: 'is hidden from this list' })).toBeFocused();
     expect((await library()).map((item) => item.pluginId)).not.toContain(QUICK_NOTES);
@@ -1190,7 +1195,18 @@ test('Shop closed preserves owned plugins, template capabilities and workspace s
     await pane.getByRole('button', { name: 'Undo' }).click();
     await expect(pane.getByRole('status').filter({ hasText: 'is back in My plugins' })).toBeFocused();
     await expect(notes).toBeVisible();
-    await expect(notes).toContainText('On in this workspace');
+    await expect(notes.getByText('Active', { exact: true })).toBeVisible();
+    await notes.getByRole('button', { name: 'More options for Quick Notes' }).click();
+    await page.getByRole('menuitem', { name: 'Hide from list' }).click();
+    const hiddenToggle = pane.getByRole('button', { name: 'Show hidden (1)' });
+    await expect(hiddenToggle).toBeVisible();
+    await page.reload();
+    await expect(notes).toHaveCount(0);
+    await hiddenToggle.click();
+    await pane.getByRole('button', { name: 'Restore Quick Notes' }).click();
+    await expect(notes.getByText('Active', { exact: true })).toBeVisible();
+    await expect(pane.getByRole('button', { name: /Show hidden|Collapse/ })).toHaveCount(0);
+    await expectReady(buyer, QUICK_NOTES);
     await switchTo(buyer, originalWorkspaceId);
     await expectReady(buyer, QUICK_NOTES);
 
@@ -1242,7 +1258,11 @@ test('Shop without hosted billing accepts Free listings only', async ({ browser 
     await addMember(visitor, owner.workspaceId, 'viewer');
     await switchTo(visitor, owner.workspaceId);
     await page.goto('/chat?dashboard=marketplace&page=discover');
-    await expect(page.getByTestId('marketplace-discover')).toBeVisible();
-    await expect(page.locator('#dashboard-sidebar').getByRole('button', { name: 'Shop', exact: true })).toBeVisible();
-    await expect(page.locator('#dashboard-sidebar').getByRole('button', { name: 'Marketplace', exact: true })).toHaveCount(0);
+    await expect(pane).toBeVisible();
+    await expect(page.locator('#dashboard-shell')).toBeHidden();
+    await page.getByRole('button', { name: 'Dashboard', exact: true }).click();
+    const sidebar = page.locator('#dashboard-sidebar');
+    await expect(sidebar).toBeVisible();
+    await expect(sidebar.getByRole('button', { name: /^(Shop|My plugins|Marketplace.*)$/i })).toHaveCount(0);
+    await expect(page.locator('#dashboard-shell')).toBeVisible();
 });

@@ -1166,6 +1166,8 @@ export function resumableOperationFor(
  * of the exact slot; the UI renders this instead of inventing `pointer.selected.version`.
  */
 export interface InstalledPackageDisplay {
+    readonly name?: string;
+    readonly iconName?: string;
     readonly version: string | null;
     readonly selectedDigest: string | null;
     readonly candidateVersion: string | null;
@@ -1270,7 +1272,7 @@ export function useMarketplaceInstalled() {
         if (code === undefined || code === 0) {
             return 'Could not connect to this OR3 instance. Your account access was not checked. Try again.';
         }
-        return 'Installed plugins could not be loaded. Try again in a moment.';
+        return 'Check your connection and try again in a moment.';
     };
 
     /** Runtime metadata is already scoped to the signed-in workspace. */
@@ -1292,6 +1294,8 @@ export function useMarketplaceInstalled() {
                     issueCodes: entry.descriptorStatus === 'blocked' ? [entry.blockCode] : [],
                 },
                 display: {
+                    name: descriptor?.name,
+                    iconName: descriptor?.iconName,
                     version: descriptor?.version ?? null,
                     selectedDigest: digest,
                     candidateVersion: null,

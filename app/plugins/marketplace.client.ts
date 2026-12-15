@@ -2,7 +2,7 @@
  * Dashboard > Marketplace registration.
  *
  * The marketplace is a dashboard app like the workspace manager: one registered
- * entry with Discover, Installed, Updates and contextual Configure pages that
+ * entry with Discover, Installed, Updates, Library and contextual Configure pages that
  * reuse the existing navigation, theme and components. No iframe and no
  * central-site embedding: it reads the local server's own marketplace endpoints.
  */
@@ -19,6 +19,7 @@ import { useMarketplaceSetupPlugin } from '~/composables/marketplace/useMarketpl
 const DISCOVER = import.meta.glob('../components/marketplace/MarketplaceDiscover.vue');
 const INSTALLED = import.meta.glob('../components/marketplace/MarketplaceInstalled.vue');
 const UPDATES = import.meta.glob('../components/marketplace/MarketplaceUpdates.vue');
+const LIBRARY = import.meta.glob('../components/library/LibraryHome.vue');
 const CONFIGURE = import.meta.glob('../components/marketplace/MarketplaceConfigure.vue');
 
 function lazyPage(modules: Record<string, unknown>, label: string): Component {
@@ -49,22 +50,29 @@ export default defineNuxtPlugin(() => {
                 id: 'discover',
                 title: 'Discover',
                 icon: 'i-lucide-search',
-                description: 'Browse published plugins and check what an install needs.',
+                description: 'Find new plugins.',
                 component: lazyPage(DISCOVER, 'Discover'),
             },
             {
                 id: 'installed',
                 title: 'Installed',
                 icon: 'i-lucide-package',
-                description: 'Open, configure, disable or remove installed plugins.',
+                description: 'Open and manage your plugins.',
                 component: lazyPage(INSTALLED, 'Installed'),
             },
             {
                 id: 'updates',
                 title: 'Updates',
                 icon: 'i-lucide-refresh-cw',
-                description: 'Review and activate waiting updates.',
+                description: 'Check for new versions.',
                 component: lazyPage(UPDATES, 'Updates'),
+            },
+            {
+                id: 'library',
+                title: 'Library',
+                icon: 'i-lucide-library',
+                description: 'Connect your account and find your purchases.',
+                component: lazyPage(LIBRARY, 'Library'),
             },
             {
                 id: 'configure',

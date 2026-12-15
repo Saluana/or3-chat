@@ -926,7 +926,7 @@
                     "category": "Using plugins",
                     "categoryOrder": 1,
                     "order": 0,
-                    "summary": "Set up site-wide Cloudflare invite email, find Pro installation guidance, browse the site catalog, review offline support, listing media and version notes, manage plugins in Instance and Workspace controls, and find enabled tools in the plugin library."
+                    "summary": "Start in Shop and My plugins. Site administrators manage releases in Marketplace and configure site-wide Cloudflare invite email in Admin. Open and manage plugins, check permissions, restore a version and connect your personal Library."
                 },
                 {
                     "name": "library.md",
@@ -935,7 +935,7 @@
                     "category": "Using plugins",
                     "categoryOrder": 1,
                     "order": 1,
-                    "summary": "Distinguish personal Plus and individual passes from site Pro, connect a marketplace account, browse purchases and coverage, understand reversals, and reconnect after an account restriction."
+                    "summary": "Connect a Marketplace account for independently acquired releases. Shop plugins appear in My plugins."
                 },
                 {
                     "name": "shop.md",
@@ -944,7 +944,7 @@
                     "category": "Using plugins",
                     "categoryOrder": 1,
                     "order": 2,
-                    "summary": "Understand member access after Pro coverage ends, browse shelves, add and open private Pro tools without Marketplace, set up plugins, add connectors and prompts, and manage the storefront."
+                    "summary": "Understand member access after Pro coverage ends, browse shelves, add and open private Pro tools without Marketplace, set up plugins, restore hidden plugins, add connectors and prompts, and manage the storefront."
                 },
                 {
                     "name": "pro.md",

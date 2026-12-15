@@ -156,7 +156,16 @@ const activations = reactive(
  */
 const activationEpochs = new Map<string, number>();
 
+// Pane, sidebar and tool discovery can demand the same worker before minting
+// has even created a "starting" entry. Explicit replacements still win.
+const pendingStarts = new Map<string, {
+    workspaceId: string;
+    descriptorKey: string;
+    promise: Promise<PortableActivation>;
+}>();
+
 function claimActivationEpoch(pluginId: string): number {
+    pendingStarts.delete(pluginId);
     const next = (activationEpochs.get(pluginId) ?? 0) + 1;
     activationEpochs.set(pluginId, next);
     return next;
@@ -707,11 +716,22 @@ export interface ActivatePortableInput {
 export async function activatePortableClient(
     input: ActivatePortableInput
 ): Promise<PortableActivation> {
+    const { id, descriptorKey } = input.descriptor;
+    const epoch = claimActivationEpoch(id);
+    const promise = startPortableClient(input, epoch);
+    if (holdsActivationEpoch(id, epoch)) {
+        pendingStarts.set(id, { workspaceId: input.workspaceId, descriptorKey, promise });
+    }
+    try {
+        return await promise;
+    } finally {
+        if (pendingStarts.get(id)?.promise === promise) pendingStarts.delete(id);
+    }
+}
+
+async function startPortableClient(input: ActivatePortableInput, epoch: number): Promise<PortableActivation> {
     const { descriptor, workspaceId } = input;
     const pluginId = descriptor.id;
-    // This activation claims the plugin's next epoch before any await, so a
-    // replacement started while it is still resolving supersedes it cleanly.
-    const epoch = claimActivationEpoch(pluginId);
     function emptyActivation(): InternalActivation {
         return {
             pluginId,
@@ -1067,15 +1087,20 @@ export function listPortableClientSources(): readonly PortableClientSource[] {
 
 /**
  * Demand-driven activation: start (or restart) the plugin from the last
- * verified manifest source. An active or starting activation is returned as is;
+ * verified manifest source. Concurrent callers wait for the same startup;
  * a blocked activation is reported rather than retried in a loop.
  */
 export async function ensurePortableClientActivation(
     pluginId: string
 ): Promise<PortableActivation | null> {
     const current = activations.get(pluginId);
-    if (current && (current.status !== 'stopped' || clientPauses.has(pluginId))) return snapshot(pluginId);
     const source = clientSources.get(pluginId);
+    const pending = pendingStarts.get(pluginId);
+    if (pending && source && !clientPauses.has(pluginId) &&
+        pending.workspaceId === source.workspaceId && pending.descriptorKey === source.descriptor.descriptorKey) {
+        return pending.promise;
+    }
+    if (current && (current.status !== 'stopped' || clientPauses.has(pluginId))) return snapshot(pluginId);
     if (!source) return current ? snapshot(pluginId) : null;
     return await activatePortableClient(source);
 }
@@ -1751,10 +1776,18 @@ export async function invokePortableToolRequest(
     payload: Readonly<Record<string, unknown>> = {},
 ): Promise<unknown> {
     assertNotPaused(pluginId);
+    const source = clientSources.get(pluginId);
     const activation = await ensurePortableClientActivation(pluginId);
     assertNotPaused(pluginId);
+    const latest = clientSources.get(pluginId);
+    if (!source || !latest || source.workspaceId !== latest.workspaceId ||
+        source.descriptor.descriptorKey !== latest.descriptor.descriptorKey) {
+        throw new Error('The workspace or plugin selection changed.');
+    }
     const current = activations.get(pluginId);
-    if (activation?.status !== 'active' || !current?.runtime || !current.approvedGrants.includes('tools.register.client')) {
+    if (activation?.status !== 'active' || !current?.runtime || current.status !== 'active' ||
+        current.generation !== activation.generation || current.workspaceId !== source.workspaceId ||
+        current.descriptorKey !== source.descriptor.descriptorKey || !current.approvedGrants.includes('tools.register.client')) {
         throw new Error('This plugin is not approved to provide chat tools in this workspace.');
     }
     const response = await current.runtime.callPlugin(method, payload);

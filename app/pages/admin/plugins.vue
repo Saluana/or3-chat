@@ -446,6 +446,28 @@
         </details>
 
         <AdminConfirmDialog
+            v-if="review"
+            v-model="reviewOpen"
+            :title="`Allow ${review.name} ${review.version} on this site?`"
+            message="People will see this plugin in Marketplace. Each workspace must still approve its permissions before using it."
+            :important-note="review.pausesDefault ? 'New workspaces will stop getting this plugin until you turn the default back on.' : undefined"
+            note-tone="warning"
+            confirm-text="Approve for site"
+            @confirm="review.finish(true)"
+            @update:model-value="!$event && review?.finish(false)"
+        >
+            <template #details>
+                <SiteReleaseReview
+                    :plugin-id="review.pluginId"
+                    :version="review.version"
+                    :digest="review.preview.packageTreeSha256"
+                    :grants="review.preview.requestedGrants"
+                    :authority="review.preview.authority"
+                />
+            </template>
+        </AdminConfirmDialog>
+
+        <AdminConfirmDialog
             v-model="showInstallTrustConfirm"
             title="Install plugin from source?"
             message="This plugin zip is application code. It will execute with OR3 server privileges once activated and is not sandboxed."
@@ -458,6 +480,7 @@
 </template>
 
 <script setup lang="ts">
+import SiteReleaseReview from '~/components/admin/SiteReleaseReview.vue';
 import AdminInviteEmail from '~/components/admin/AdminInviteEmail.vue';
 import { motionScrollBehavior } from '~/utils/motion';
 import { describePluginGrant } from '~~/shared/plugins/grant-description';
@@ -601,30 +624,34 @@ function changeSiteCatalogPage(delta: number) { siteCatalogPage.value += delta; 
 onMounted(() => {
     watch(canManageSitePlugins, (allowed) => { if (allowed) void loadSiteCatalog(); }, { immediate: true });
 });
+type ReleasePreview = {
+            name?: string; releaseId: string; packageTreeSha256: string; authoritySha256: string;
+            requestedGrants: string[]; authority: { trust?: string; destinations?: { host: string }[]; dataScopes?: string[]; connectionScopes?: string[]; writes?: string[] } | null;
+            current: { revision: number } | null;
+        };
+const reviewOpen = ref(false);
+const review = shallowRef<{
+    pluginId: string; version: string; name: string; preview: ReleasePreview;
+    pausesDefault: boolean; finish: (accepted: boolean) => void;
+}>();
+onBeforeUnmount(() => review.value?.finish(false));
 async function reviewSiteRelease(pluginId: string, version?: string) {
     if (!version || siteCatalogBusy.value) return;
     siteCatalogBusy.value = pluginId;
     try {
-        const preview = await $fetch<{
-            releaseId: string; packageTreeSha256: string; authoritySha256: string;
-            requestedGrants: string[]; authority: { trust?: string; destinations?: unknown[]; dataScopes?: string[]; connectionScopes?: string[]; writes?: string[] } | null;
-            current: { revision: number } | null;
-        }, `/api/admin/plugins/site-catalog/${string}`>(`/api/admin/plugins/site-catalog/${encodeURIComponent(pluginId)}`, { query: { version } });
-        const access = [
-            `Trust: ${preview.authority?.trust ?? 'unknown'}`,
-            `Grants: ${preview.requestedGrants.map(describePluginGrant).join('\n') || 'none'}`,
-            `Destinations: ${preview.authority?.destinations?.length ?? 0}`,
-            `Data scopes: ${preview.authority?.dataScopes?.join(', ') || 'none'}`,
-            `Connection scopes: ${preview.authority?.connectionScopes?.join(', ') || 'none'}`,
-            `Writes: ${preview.authority?.writes?.join(', ') || 'none'}`,
-        ].join('\n');
-        const clearsFutureDefault = sitePolicyFor(pluginId)?.futureDefaultEnabled &&
-            sitePolicyFor(pluginId)?.approvedRelease.version !== version;
-        const accepted = await confirm({
-            title: `Approve ${pluginId} ${version} for this site?`,
-            message: `${access}\n\nThis makes the release visible to workspace users. Workspace permission review and setup remain required.${clearsFutureDefault ? '\n\nThe current new-workspace default will pause until you review this version and enable the default again.' : ''}`,
-            importantNote: `Exact package: ${preview.packageTreeSha256}`,
-            confirmText: 'Approve for site',
+        const preview = await $fetch<ReleasePreview, `/api/admin/plugins/site-catalog/${string}`>(`/api/admin/plugins/site-catalog/${encodeURIComponent(pluginId)}`, { query: { version } });
+        const accepted = await new Promise<boolean>((resolve) => {
+            const policy = sitePolicyFor(pluginId);
+            review.value = {
+                pluginId, version, preview,
+                name: (typeof preview.name === 'string' && preview.name.trim()) || pluginId,
+                pausesDefault: !!policy?.futureDefaultEnabled && policy.approvedRelease.version !== version,
+                finish(approved) {
+                    review.value = undefined;
+                    resolve(approved);
+                },
+            };
+            reviewOpen.value = true;
         });
         if (!accepted) return;
         await $fetch<void, '/api/admin/plugins/site-catalog'>('/api/admin/plugins/site-catalog', {

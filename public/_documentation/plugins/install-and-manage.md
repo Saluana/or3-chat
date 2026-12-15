@@ -1,19 +1,24 @@
 # Install and manage plugins
 
+If you see **Shop**, start there. Select a plugin, review what it can do and choose **Get** or **Add to My plugins**. Open **My plugins** to use it or finish setup. See [Shop](/documentation/plugins/shop) for workspace controls.
+
+Site administrators can open **Marketplace (admin)** to manage releases. On sites without Shop, open **Dashboard → Marketplace**. Choose the section that matches what you want to do.
+
+| Section | What you can do |
+| --- | --- |
+| Discover | Find a plugin and review its permissions before installing it. |
+| Installed | Choose **Open** to use a plugin. The **⋯** menu holds settings and other actions. |
+| Updates | Check for a newer version and review changes before installing. |
+| Library | [Connect your account](/documentation/plugins/library) and find purchases. |
+
+If Discover says the store isn’t connected, try **Installed**. Plugins already on the site can still work. Ask a site administrator to connect the store for new downloads.
+
 For private site releases, follow [OR3 Pro and Writing desk](/documentation/plugins/pro). Review each version separately, including eligible first installs after coverage ends. Back up the site and test compatibility before changing Chat versions. Publishing requires no Pro purchase and follows the same review and signing checks.
 
 **Configuration ready** means the required settings and connections are complete.
 Trusted workspace apps can open their interface directly from Configure; they do
 not require an unrelated document selection. Plugins that operate on a document
 or message keep their selection requirement and explain how to supply it.
-
-Discover's **Manage in Installed** action opens workspace access and browser
-checks. Installation on the site and enablement in your current workspace are
-separate steps.
-
-Open **Dashboard → Marketplace** to find plugins approved for your site, see
-what is installed, and manage updates. A plugin's selected code version is
-shared by the instance; whether it is enabled is decided per workspace.
 
 ## Administrator scope
 
@@ -72,7 +77,7 @@ already running it. A purchase in Library does not bypass site approval.
 | Needs setup | Required settings or connections are incomplete | Open Configure, finish setup, and Continue |
 | Browser check pending | Installation exists but activation was not observed here | Open the plugin or use Run check; do not reinstall just to repeat the check |
 
-**Installed → Run check** refreshes the server state and observes activation in
+**Installed → ⋯ → Troubleshooting → Run check** refreshes the server state and observes activation in
 the selected workspace for up to 30 seconds. It does not run a paid model call
 or a workflow. A successful activation is not proof that every plugin feature works.
 Open enabled portable tools from the plugin library. You can pin a tool to the side rail for quick access. A portable app gets a dashboard entry only when its workspace approves the dashboard registration permission.
@@ -96,7 +101,7 @@ a repair step. When a write is still applying, refresh progress before retrying.
 
 ## Update a plugin
 
-Open **Updates** or choose **View updates** from an installed plugin. Checking
+Open **Updates** and choose **Check for updates**. Checking
 for updates requires system-administrator access. A newer public release must
 first be approved for this site.
 
@@ -119,12 +124,12 @@ not assume an automatic rollback happened.
 | Disable | Stops the plugin in a workspace | Preserved for re-enabling |
 | Uninstall | Removes the selected package from every workspace | Retained unless explicitly deleted through a separate operation |
 
-**View details → Restore previous version** opens an impact review. Every
+**Installed → ⋯ → View details → Manage plugin → Restore previous version** opens an impact review. Every
 currently enabled workspace must be compatible with the retained version.
 If the selection or workspace set changes, refresh the review. A refused restore
 keeps the current version selected. Run a browser check after restoration.
 
-For a workspace-only change, use Disable. Uninstall asks you to confirm the
+For a workspace-only change, use **Installed → ⋯ → Disable**. Uninstall asks you to confirm the
 instance-wide scope and exact package. It first disables the plugin across live
 workspaces; a failed workspace write can leave a partial result for you to retry.
 

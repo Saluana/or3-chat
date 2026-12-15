@@ -45,6 +45,8 @@ export default defineConfig({
         // files are loaded from linked provider packages with their own node_modules.
         dedupe: ['vue', 'nuxt', 'zod'],
         alias: {
+            // Vue transforms static logo URLs into imports during component tests.
+            '/logos': path.resolve(rootDir, 'public/logos'),
             // Resolve `@or3/plugin-sdk` subpaths to the live workspace source so
             // the host re-export shims and direct SDK imports share one module
             // instance under Vitest (the `file:` dependency in node_modules is a
