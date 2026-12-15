@@ -188,7 +188,8 @@ html[data-or3-tab-restore] .or3-boot-progress {
 html,
 body,
 #__nuxt,
-#__nuxt>div:where([class], [id]) {
+/* The workspace measures its own height, including on standalone iOS. */
+#__nuxt>div:where([class], [id]):not(:where(#page-container)) {
 	height: 100%;
 }
 

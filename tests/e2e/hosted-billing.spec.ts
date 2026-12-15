@@ -52,14 +52,24 @@ test('iPhone standalone fills the window with and without the subscription notic
     const headers = { origin: baseURL!, 'x-or3-cloud-intent': 'mutation' };
     const login = await page.request.post('/api/basic-auth/sign-in', { headers, data: { email: 'workspace-e2e@example.test', password: 'DisposableWorkspaceE2e!123' } });
     expect(login.ok(), await login.text()).toBe(true);
-    await page.setViewportSize({ width: 393, height: 852 });
-    await page.addInitScript(() => Object.defineProperty(navigator, 'standalone', { value: true }));
+    // Installed iPhone 14 on iOS 26.5 reports 797 for both innerHeight
+    // and visualViewport.height while drawing from y=0 on an 844px screen.
+    await page.setViewportSize({ width: 390, height: 797 });
+    await page.addInitScript(() => {
+        Object.defineProperty(navigator, 'standalone', { value: true });
+        Object.defineProperty(navigator, 'userAgent', { value: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 Version/26.5 Mobile/15E148 Safari/604.1' });
+        Object.defineProperty(screen, 'width', { value: 390 });
+        Object.defineProperty(screen, 'height', { value: 844 });
+    });
     await page.goto('/chat');
     const notice = page.getByRole('complementary', { name: 'Subscription' });
     await expect(notice).toBeVisible({ timeout: 30_000 });
-    await page.addStyleTag({ content: 'html { --or3-device-safe-top: 47px; --or3-viewport-height: calc(100dvh - 47px); }' });
+    await page.addStyleTag({ content: 'html { --or3-device-safe-top: 47px; }' });
     const shell = page.locator('#page-container');
-    const bottomGap = () => shell.evaluate(el => Math.abs(innerHeight - el.getBoundingClientRect().bottom));
+    const bottomGap = () => shell.evaluate(el => {
+        const edge = innerWidth === 390 ? screen.height : innerHeight;
+        return Math.abs(edge - el.getBoundingClientRect().bottom);
+    });
     await expect.poll(bottomGap).toBeLessThan(2);
     const close = notice.getByRole('button', { name: 'Dismiss plan notice' });
     await expect.poll(async () => (await close.boundingBox())!.y).toBeGreaterThanOrEqual(46);
@@ -69,7 +79,9 @@ test('iPhone standalone fills the window with and without the subscription notic
     await close.click();
     await expect(notice).toBeHidden();
     await expect.poll(bottomGap).toBeLessThan(2);
-    await page.setViewportSize({ width: 852, height: 393 });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect.poll(bottomGap).toBeLessThan(2);
+    await page.setViewportSize({ width: 844, height: 390 });
     await expect.poll(bottomGap).toBeLessThan(2);
 });
 

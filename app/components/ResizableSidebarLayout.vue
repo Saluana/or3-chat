@@ -254,10 +254,14 @@ onMounted(() => {
             if (!obscured) {
                 restingHeight = editing && !wasOpen ? Math.max(restingHeight, viewport.height) : viewport.height;
             }
-            // Installed WebKit can size dvh to the area below the status bar even
-            // when viewport-fit=cover puts the window origin behind it.
+            // Home Screen WebKit can exclude the status bar from both reported
+            // heights despite drawing at y=0. Only correct full-width iPhones.
+            const height = Math.max(window.innerHeight, viewport.height);
+            const fullPhone = standalone && /iPhone/.test(navigator.userAgent) &&
+                window.innerWidth === screen.width && screen.height > height &&
+                screen.height - height < 100;
             visualViewportStyle.value = standalone
-                ? { '--or3-viewport-height': `${Math.max(window.innerHeight, viewport.height)}px` }
+                ? { '--or3-viewport-height': `${fullPhone ? screen.height : height}px` }
                 : {};
             // Safari can leave the layout viewport scrolled after Done or after
             // focusing with a hardware keyboard. Inner scrollers own navigation.
