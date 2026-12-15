@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /** The Shop and My plugins. My plugins also works while the Shop is closed. Prompts and connectors live in their own places. */
-import { computed, nextTick, onActivated, onBeforeUnmount, onDeactivated, onMounted, reactive, ref, shallowReactive, shallowRef, useTemplateRef, watch } from 'vue';
+import { computed, defineAsyncComponent, nextTick, onActivated, onBeforeUnmount, onDeactivated, onMounted, reactive, ref, shallowReactive, shallowRef, useTemplateRef, watch } from 'vue';
 import type { PanePluginApi } from '~/plugins/pane-plugin-api.client';
 import type { ShopFront } from '~~/shared/shop/storefront';
 import { SHOP_KIND_LABELS, type ShopItemKind } from '~~/shared/shop/listings';
@@ -52,6 +52,8 @@ const catalog = shallowRef<ShopCatalogPage | null>(null);
 const rows = shallowRef<ShopCatalogPage['categoryPreviews']>([]);
 type PluginLibrary = { items: ShopPlugin[]; hiddenItems: ShopPlugin[]; complete: boolean };
 const library = shallowRef<PluginLibrary | null>(null);
+const LibraryHome = defineAsyncComponent(() => import('../library/LibraryHome.vue'));
+const libraryOpen = ref(false);
 const showHidden = ref(false);
 const hiddenCount = computed(() => library.value?.hiddenItems?.length ?? 0);
 watch(hiddenCount, count => { if (!count) showHidden.value = false; });
@@ -562,6 +564,7 @@ function clearDetailsCache(): void {
     detailsCache.clear();
 }
 function resetPaneData(): void {
+    libraryOpen.value = false;
     clearTimeout(searchTimer);
     listRequest?.abort();
     listRequest = undefined;
@@ -602,6 +605,7 @@ onMounted(() => {
     if (!consumeIntents()) void load();
 });
 onDeactivated(() => {
+    libraryOpen.value = false;
     isActive.value = false;
     // KeepAlive can detach the scroll container before this hook runs.
     rememberScroll();
@@ -755,6 +759,10 @@ onBeforeUnmount(() => {
                             </template>
                             <USkeleton v-for="index in 3" v-else :key="index" aria-hidden="true" class="h-20 w-full" />
                         </div>
+                        <UModal v-if="view === 'library' && workspaceId" v-model:open="libraryOpen" title="Marketplace library">
+                            <UButton class="self-start" variant="link" color="neutral" icon="i-lucide-library">Marketplace library</UButton>
+                            <template #body><LibraryHome v-if="libraryOpen" /></template>
+                        </UModal>
                         </template>
                     </div>
                 </Transition>
