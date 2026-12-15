@@ -1328,7 +1328,7 @@ const quotedText = computed(() => quotes.value.map(q =>
 const toolScope = { threadId: () => props.threadId, draftId: () => promptOwnerId.value };
 const composerTools = useChatToolPreferences(toolScope);
 const contextPreview = useContextPreview({ ...toolScope, toolPreferences: composerTools, model: previewModel,
-    enabled: () => inputActive.value && !props.streaming && !props.loading &&
+    enabled: () => inputActive.value && !props.historyLoading && !props.streaming && !props.loading &&
         Boolean(props.threadId || connected.value || apiKey.value || hasInstanceKey.value || isOpenAiModel(selectedModel.value) || chatSettingsOpen.value || showModelCatalog.value),
     text: promptText, extraText: () => [quotedText.value, ...largeTextBlocks.value.map(block => block.text)].filter(Boolean).join('\n\n'),
     attachments: () => attachments.value, promptSelection: stagedPromptId,

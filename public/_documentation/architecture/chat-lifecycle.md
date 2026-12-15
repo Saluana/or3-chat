@@ -406,7 +406,11 @@ plus one boundary row. It skips incomplete ordering ties and waits for full
 history if answer selection, pending replies or links cannot be resolved
 locally. You can type as soon as the composer appears. Sending, retrying,
 continuing and compacting wait for full history. Pressing Enter early leaves
-the draft in place without queuing a send. Only complete snapshots populate the pane
+the draft in place without queuing a send. The visible chat owns prompt and
+branch actions. Its tab stays in the loading state so a reload restores the
+incoming chat and Back returns to the previous chat in one step. Context
+estimation waits for full history before reading the canonical projection.
+Only complete snapshots populate the pane
 history, notify selection hooks and enter the history cache. Generation reads
 the canonical conversation, including applicable branch history, independently
 of the visible rows.

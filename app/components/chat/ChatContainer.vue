@@ -785,16 +785,16 @@ const workflowRunning = computed(() => {
 const streamingActive = computed(
     () => loading.value || workflowRunning.value || backgroundStreaming.value
 );
+// The preview can accept a draft before the controller has its canonical history.
+const historyLoading = computed(() => !!props.recentMessages);
 watch(
-    [() => props.tabId, streamingActive],
-    ([tabId, streaming]) => {
-        // Name the tab: a cached hidden view must not mark the pane's current one.
-        if (tabId) emit('tab-status', streaming ? 'streaming' : 'idle', tabId);
+    [() => props.tabId, streamingActive, historyLoading],
+    ([tabId, streaming, preview]) => {
+        // The tab host owns 'loading' and its reload intent until the pane binds.
+        if (tabId && !preview) emit('tab-status', streaming ? 'streaming' : 'idle', tabId);
     },
     { immediate: true }
 );
-// The preview can accept a draft before the controller has its canonical history.
-const historyLoading = computed(() => !!props.recentMessages);
 const inputLoading = computed(
     () => revisionPending.value || retryPending.value || loading.value || backgroundStreaming.value
 );

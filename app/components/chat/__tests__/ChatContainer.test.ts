@@ -214,12 +214,13 @@ describe('ChatContainer', () => {
         const send = vi.fn().mockResolvedValue({ status: 'complete' });
         const instance = makeChatInstance({ replaceCanonicalHistory: replace, send });
         const recent = [{ id: 'last', role: 'assistant' as const, content: 'Newest reply' }];
-        const wrapper = mountChatInstance(instance, { messageHistory: undefined, recentMessages: recent });
+        const wrapper = mountChatInstance(instance, { tabId: 'opening', messageHistory: undefined, recentMessages: recent });
         await flushPromises();
         expect(rowFor(wrapper, 'last').find('.test-text').text()).toBe('Newest reply');
         expect(wrapper.get('main').attributes('inert')).toBeUndefined();
         const composer = wrapper.getComponent(LazyChatInputDropper);
         expect(composer.props('historyLoading')).toBe(true);
+        expect(wrapper.emitted('tab-status')).toBeUndefined();
         const draft = { text: 'Early draft', model: 'model', settings: {}, registerResult: vi.fn() };
         composer.vm.$emit('send', draft);
         const message = wrapper.getComponent(LazyChatMessage);
@@ -236,6 +237,7 @@ describe('ChatContainer', () => {
         await wrapper.setProps({ recentMessages: undefined, messageHistory: full });
         expect(replace).toHaveBeenCalledExactlyOnceWith(full);
         expect(composer.props('historyLoading')).toBe(false);
+        expect(wrapper.emitted('tab-status')).toEqual([['idle', 'opening']]);
         expect(send).not.toHaveBeenCalled();
         composer.vm.$emit('send', draft);
         expect(send).toHaveBeenCalledTimes(1);

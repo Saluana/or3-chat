@@ -1,6 +1,6 @@
 // Start bun run dev, then node scripts/performance/thread-render.browser.mjs [port] [--type] [--profile].
-// --profile reports the interval from first to last full-history IDB read.
-// It includes overlapping Dexie/JS work and excludes the limited tail query.
+// --profile seeds model metadata and measures pane and later context reads.
+// --check-preview holds pane reads to exercise navigation and actions in a preview.
 // With --type, click into each long chat immediately and try Enter during loading.
 // Measure a real sidebar click through the first paint of the newest reply.
 // Use a fresh local profile, distinct threads per sample and a warm renderer.
@@ -8,6 +8,8 @@ import { chromium } from 'playwright';
 
 const port = Number(process.argv[2] ?? 3000);
 const testTyping = process.argv.includes('--type');
+const profile = process.argv.includes('--profile');
+const check = process.argv.includes('--check-preview');
 const browser = await chromium.launch();
 try {
     const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
@@ -19,9 +21,9 @@ try {
     await page.goto(origin + '/chat?welcome=1');
     await page.waitForFunction(() => window.__OR3_APP_INIT_FIRED__);
     await page.getByRole('button', { name: 'Dismiss welcome' }).click();
-    const sizes = [10, 100, 10000, 10000, 10000, 10000, 10000];
-    if (testTyping) sizes.push(30000, 30000, 30000, 30000, 30000);
-    await page.evaluate(async sizes => {
+    const sizes = check ? [10, 200, 200, 200] : [10, 100, 10000, 10000, 10000, 10000, 10000];
+    if (!check && testTyping) sizes.push(30000, 30000, 30000, 30000, 30000);
+    await page.evaluate(async ({ sizes, withModel }) => {
         const db = (await import('/_nuxt/db/client.ts')).getDb();
         const now = Math.floor(Date.now() / 1000);
         const threads = [];
@@ -38,25 +40,59 @@ try {
             for (let i = 0; i < size; i += 1000) await db.messages.bulkPut(rows.slice(i, i + 1000));
         }
         await db.threads.bulkPut(threads);
-    }, sizes);
-    const profile = process.argv.includes('--profile');
-    if (profile) await page.evaluate(() => {
-        // Instrument this isolated benchmark page only. Do not touch the
-        // result here: reading it would force IndexedDB deserialization.
+        if (withModel) {
+            const { setKvByName } = await import('/_nuxt/db/kv.ts');
+            const model = { id: 'fixture/benchmark', name: 'Local benchmark', context_length: 1000000 };
+            await setKvByName('favorite_models', JSON.stringify([model]), db);
+            for (const { id } of threads) {
+                await setKvByName('chat-model:' + id, JSON.stringify({ model: model.id, variant: 'off' }), db);
+            }
+        }
+    }, { sizes, withModel: profile || check });
+    if (check) {
+        const { checkPreview } = await import('./thread-preview.mjs');
+        await checkPreview(page);
+    } else await measure(page, sizes);
+    if (errors.length) throw new AggregateError(errors, 'Page errors during the benchmark');
+} finally {
+    await browser.close();
+}
+
+async function measure(page, sizes) {
+    if (profile) await page.evaluate(async () => {
+        const messageStore = (await import('/_nuxt/db/client.ts')).getDb().messages.name;
+        // Only profile the isolated fixture. Reading result.length on success
+        // includes deserialization in these timings. Dexie consumes the same array.
         const getAll = IDBIndex.prototype.getAll;
         IDBIndex.prototype.getAll = function (...args) {
             const request = getAll.apply(this, args);
             const span = window.historyRead;
             const range = args[0]?.query ?? args[0];
-            if (span && this.name === '[thread_id+index]' && range?.lower?.[0] === span.id
-                && !args[1] && !args[0]?.count) {
+            if (!span || this.objectStore.name !== messageStore) return request;
+            const ordered = this.name === '[thread_id+index]' && range?.lower?.[0] === span.id;
+            const context = this.name === 'thread_id' && (range?.lower ?? range) === span.id;
+            if (!ordered && !context) return request;
+            const limited = args[1] || args[0]?.count;
+            if (context) {
+                span.contextReads++;
+                if (window.__or3MultiPaneApi.panes.value[0].threadId !== span.id) span.earlyContext++;
+            } else if (!limited) {
                 span.first ??= performance.now() - span.start;
                 span.reads++;
                 if (range.lower[1] === -Infinity) span.starts++;
-                request.addEventListener('success', () => {
-                    span.last = performance.now() - span.start;
-                }, { once: true });
             }
+            request.addEventListener('success', () => {
+                const count = request.result.length;
+                if (context) {
+                    span.contextRows += count;
+                    span.contextReadEnd = performance.now() - span.start;
+                } else if (limited) {
+                    if (limited === 33) span.previewRows += count;
+                } else {
+                    span.paneRows += count;
+                    span.last = performance.now() - span.start;
+                }
+            }, { once: true });
             return request;
         };
     });
@@ -72,7 +108,10 @@ try {
             const timing = window.renderTiming = {};
             document.addEventListener('click', () => {
                 start = performance.now();
-                window.historyRead = { id, start, reads: 0, starts: 0 };
+                window.historyRead = {
+                    id, start, reads: 0, starts: 0, previewRows: 0, paneRows: 0,
+                    contextReads: 0, contextRows: 0, earlyContext: 0,
+                };
             }, { once: true, capture: true });
             if (type) {
                 const editor = '[contenteditable=true]';
@@ -118,15 +157,6 @@ try {
                 const pane = window.__or3MultiPaneApi.panes.value[0];
                 if (pane.threadId === id && pane.messages.length === size) {
                     timing.full = performance.now() - start;
-                    const span = window.historyRead;
-                    if (span?.last) {
-                        timing.reads = span.reads;
-                        timing.historyPasses = span.starts;
-                        timing.beforeRead = span.first;
-                        timing.readSpan = span.last - span.first;
-                        timing.afterRead = timing.full - span.last;
-                    }
-                    window.historyRead = undefined;
                     if (pane.messages.some((row, i) => row.id !== id + '-' + i))
                         throw Error('Incomplete or reordered pane history');
                 } else requestAnimationFrame(frame);
@@ -146,14 +176,34 @@ try {
         }
         try {
             await page.waitForFunction(() => window.renderTiming.paint && window.renderTiming.full, null, { timeout: 12000 });
+            if (profile && size >= 10000)
+                await page.waitForFunction(() => window.historyRead.contextReadEnd, null, { timeout: 15000 });
         } catch (error) {
-            console.error(await page.evaluate(() => [window.renderTiming, document.body.innerText.slice(-650)]));
+            console.error(await page.evaluate(() => [window.renderTiming, window.historyRead, document.body.innerText.slice(-650)]));
             throw error;
         }
-        const result = await page.evaluate(() => window.renderTiming);
+        // Keep observing beyond handoff and the debounced context projection.
+        await page.waitForTimeout(750);
+        const result = await page.evaluate(() => {
+            const timing = window.renderTiming;
+            const span = window.historyRead;
+            window.historyRead = undefined;
+            if (!span.last) return timing;
+            return {
+                ...timing, reads: span.reads, historyPasses: span.starts,
+                // A warmup can do more work after handoff, outside the critical path.
+                ...(span.last <= timing.full ? {
+                    beforeRead: span.first, readSpan: span.last - span.first,
+                    afterRead: timing.full - span.last,
+                } : {}),
+                previewRows: span.previewRows,
+                paneRows: span.paneRows, contextRows: span.contextRows,
+                contextReads: span.contextReads, earlyContext: span.earlyContext,
+                contextReadEnd: span.contextReadEnd,
+            };
+        });
         samples.push({ size, ...result });
         console.log(samples.at(-1));
-        await page.waitForTimeout(750);
         if (type) {
             if (!(result.firstInput < result.full) || !result.enterBlocked)
                 throw Error('Did not exercise typing and blocked Enter during history load');
@@ -176,20 +226,22 @@ try {
             await page.locator(`[data-msg-id="render-${n}-0"]`).waitFor({ state: 'visible', timeout: 5000 });
         }
     }
-    if (errors.length) throw new AggregateError(errors, 'Page errors during the benchmark');
     for (const size of new Set(sizes.filter(size => size >= 10000))) {
         const long = samples.filter(sample => sample.size === size);
         const median = key => long.map(sample => sample[key]).sort((a, b) => a - b)[Math.floor(long.length / 2)];
-        if (profile && long.some(sample => !sample.reads)) throw Error('Missing IndexedDB read timing');
-        if (profile && long.some(sample => sample.historyPasses !== 1))
+        if (profile && long.some(sample => !sample.reads || sample.readSpan === undefined)) throw Error('Missing IndexedDB read timing');
+        if (profile && long.some(sample => sample.historyPasses !== 1 || sample.paneRows !== size || sample.previewRows !== 33))
             throw Error('Expected one complete history pass for each settled thread');
+        if (profile && long.some(sample => sample.contextReads !== 1 || sample.contextRows !== size || sample.earlyContext))
+            throw Error('Expected one context projection after handoff per thread');
+        if (profile) console.log('Median rows read', {
+            preview: median('previewRows'), pane: median('paneRows'), context: median('contextRows'),
+        });
         console.log(size + ' rows, median ms (' + long.length + ' runs)', {
             firstPaint: median('paint'),
             ...(testTyping ? { firstInput: median('firstInput') } : {}),
-            ...(profile ? { beforeRead: median('beforeRead'), readSpan: median('readSpan'), afterRead: median('afterRead') } : {}),
+            ...(profile ? { beforeRead: median('beforeRead'), readSpan: median('readSpan'), afterRead: median('afterRead'), contextReadEnd: median('contextReadEnd') } : {}),
             fullHistory: median('full'),
         });
     }
-} finally {
-    await browser.close();
 }
