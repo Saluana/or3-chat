@@ -637,6 +637,7 @@ test.describe('Workspace chat home', () => {
             const settings = page.getByRole('dialog', { name: 'Selected block settings' });
             await expect(settings.getByRole('button', { name: 'Remove', exact: true })).toBeVisible();
             await screenshot(page, info, 'm06b-phone-block-sheet');
+            await settings.getByRole('button', { name: 'Edit shortcut' }).click();
             await settings.getByText('Change icon', { exact: true }).click();
             await settings.getByRole('textbox', { name: 'Search icons' }).fill('rocket');
             await settings.getByRole('button', { name: 'rocket', exact: true }).click();
@@ -665,14 +666,14 @@ test.describe('Workspace chat home', () => {
             await screenshot(page, info, 'm08-phone-published');
         });
 
-        test('removing a theme shortcut keeps the others stacked on a phone', async ({ page }, info) => {
+        test('removing a theme shortcut keeps the other square shortcuts side by side', async ({ page }, info) => {
             await openFreshWorkspace(page, info);
             const home = page.getByRole('region', { name: 'Workspace start screen' });
             const cards = home.locator('.chat-empty-action');
             await expect(cards).toHaveCount(3);
             await page.getByRole('button', { name: configureButton, exact: true }).click();
             const editor = page.getByRole('region', { name: configureButton, exact: true });
-            await editor.locator('.workspace-chat-home-block').filter({ hasText: 'Create a document' }).locator('.tile-hit').click();
+            await editor.locator('.workspace-chat-home-block').filter({ has: page.locator('[data-empty-chat-action="create-document"]') }).locator('.tile-hit').click();
             const settings = page.getByRole('dialog', { name: 'Selected block settings' });
             await settings.getByRole('button', { name: 'Remove', exact: true }).click();
             await editor.getByRole('button', { name: 'Publish', exact: true }).click();
@@ -680,10 +681,9 @@ test.describe('Workspace chat home', () => {
             await expect(editor).toBeHidden();
             await expect(cards).toHaveCount(2);
             const [first, second] = await Promise.all([cards.nth(0).boundingBox(), cards.nth(1).boundingBox()]);
-            // Still the theme's full-width stack, not two squeezed columns.
-            expect(Math.abs(first!.x - second!.x)).toBeLessThan(1);
-            expect(Math.abs(first!.width - second!.width)).toBeLessThan(1);
-            expect(second!.y).toBeGreaterThan(first!.y + first!.height);
+            expect(Math.abs(first!.y - second!.y)).toBeLessThan(1);
+            expect(Math.abs(first!.width - first!.height)).toBeLessThan(1);
+            expect(second!.x).toBeGreaterThan(first!.x + first!.width);
             await screenshot(page, info, 'm09-phone-two-shortcuts');
         });
 
@@ -692,7 +692,7 @@ test.describe('Workspace chat home', () => {
             const customize = page.getByRole('button', { name: configureButton, exact: true });
             await customize.click();
             const editor = page.getByRole('region', { name: configureButton });
-            const card = (label: string) => editor.locator('.workspace-chat-home-block').filter({ hasText: label });
+            const card = (label: string) => editor.locator('.workspace-chat-home-block').filter({ has: page.locator('.chat-empty-action[aria-label="' + label + '"]') });
             const client = await page.context().newCDPSession(page);
             const touch = async (type: 'touchStart' | 'touchMove' | 'touchEnd' | 'touchCancel', box?: { x: number; y: number; width: number; height: number }) =>
                 client.send('Input.dispatchTouchEvent', { type, touchPoints: box ? [{ x: box.x + box.width / 2, y: box.y + box.height / 2 }] : [] });
@@ -726,7 +726,7 @@ test.describe('Workspace chat home', () => {
             await expect(first.locator('.tile-hint')).toBeVisible();
             await screenshot(page, info, 'touch-swap');
             await touch('touchEnd');
-            await expect.poll(async () => (await first.boundingBox())!.y).toBeGreaterThan((await second.boundingBox())!.y);
+            await expect.poll(async () => (await first.boundingBox())!.x).toBeGreaterThan((await second.boundingBox())!.x);
             await expect(page.getByRole('dialog')).toHaveCount(0);
 
             await second.locator('.tile-hit').tap();
@@ -740,27 +740,29 @@ test.describe('Workspace chat home', () => {
             })).toBe(true);
             await screenshot(page, info, 'phone-visible-selection');
             await expect(settings.getByRole('group', { name: 'Width' })).toBeVisible();
+            await settings.getByRole('button', { name: 'Edit shortcut' }).click();
             await settings.getByRole('textbox', { name: 'Label' }).fill('Start a project with the whole creative team');
             await settings.getByRole('button', { name: 'Close element controls' }).click();
-            const stacked = async () => {
+            const squares = async () => {
                 const cards = page.locator('.workspace-chat-home-action:visible');
                 await expect(cards).toHaveCount(3);
                 await expect.poll(() => cards.evaluateAll(nodes => {
-                    const boxes = nodes.map(node => node.getBoundingClientRect()).sort((a, b) => a.top - b.top);
-                    return boxes.every((rect, i) => rect.width > 210 && (!i || rect.top >= boxes[i-1]!.bottom));
+                    const boxes = nodes.map(node => node.getBoundingClientRect()).sort((a, b) => a.left - b.left);
+                    return boxes.every((rect, i) => rect.width > 70 && Math.abs(rect.width - rect.height) < 1 &&
+                        (!i || Math.abs(rect.top - boxes[0]!.top) < 1 && rect.left > boxes[i-1]!.right));
                 })).toBe(true);
 
             };
-            await stacked();
+            await squares();
             await editor.getByRole('button', { name: 'Preview', exact: true }).click();
-            await stacked();
+            await squares();
             await screenshot(page, info, 'phone-resized-preview');
             await editor.getByRole('button', { name: 'Publish', exact: true }).click();
             await page.getByRole('dialog', { name: 'Publish start screen?' }).getByRole('button', { name: 'Publish', exact: true }).click();
             await expect(editor).toBeHidden();
             for (const width of [320, 390, 430]) {
                 await page.setViewportSize({ width, height: 844 });
-                await stacked();
+                await squares();
                 await screenshot(page, info, 'phone-published-' + width);
             }
         });
@@ -769,17 +771,18 @@ test.describe('Workspace chat home', () => {
             await openFreshWorkspace(page, info);
             await page.getByRole('button', { name: configureButton, exact: true }).click();
             const editor = page.getByRole('region', { name: configureButton, exact: true });
-            const card = (name: string) => editor.locator('.workspace-chat-home-block').filter({ has: page.locator(`.chat-empty-action:has-text("${name}")`) });
+            const card = (name: string) => editor.locator('.workspace-chat-home-block').filter({ has: page.locator(`.chat-empty-action[aria-label="${name}"]`) });
             await card('Start a chat').locator('.tile-hit').click();
             const settings = page.getByRole('dialog', { name: 'Selected block settings' });
-            await expect(settings.getByRole('button', { name: 'Move up', exact: true })).toBeVisible();
+            await settings.getByRole('button', { name: 'Layout and style' }).click();
+            await expect(settings.getByRole('button', { name: 'Move later', exact: true })).toBeVisible();
             await screenshot(page, info, 'm10-phone-move-buttons');
-            await settings.getByRole('button', { name: 'Move row down', exact: true }).click();
+            await settings.getByRole('button', { name: 'Move later', exact: true }).click();
             await settings.getByRole('button', { name: 'Close element controls', exact: true }).click();
             // Both cards move as the sheet closes and the pane scrolls back.
 
-            await expect.poll(async () => (await card('Start a chat').boundingBox())!.y -
-                (await card('Start a project').boundingBox())!.y).toBeGreaterThan(0);
+            await expect.poll(async () => (await card('Start a chat').boundingBox())!.x -
+                (await card('Start a project').boundingBox())!.x).toBeGreaterThan(0);
         });
     });
 });

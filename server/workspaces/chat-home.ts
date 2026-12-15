@@ -22,7 +22,7 @@ import { isStorageEnabled } from '../utils/storage/is-storage-enabled';
 const key = 'chat.home';
 const revision = z.number().int().nonnegative();
 const assetId = z.uuid();
-const mime = z.enum(['image/webp', 'image/gif', 'text/plain']);
+const mime = z.enum(['image/webp', 'image/png', 'image/gif', 'text/plain']);
 const asset = z.strictObject({ provider: z.string(), id: z.string(), mime });
 const record = z.strictObject({
     version: z.literal(1),
@@ -52,7 +52,7 @@ function conflict() {
 }
 
 function invalidArtwork() {
-    return createError({ statusCode: 400, statusMessage: 'Use a valid, workspace-owned WebP or GIF image up to 1 MiB.' });
+    return createError({ statusCode: 400, statusMessage: 'Use a valid, workspace-owned PNG, WebP or GIF image up to 1 MiB.' });
 }
 
 function mediaStore(event: H3Event) {
@@ -72,13 +72,15 @@ function decodeAsset(data: string, widget: boolean) {
         }
         return { mime: 'text/plain' as const, bytes };
     }
-    const match = /^data:(image\/(?:webp|gif));base64,([A-Za-z0-9+/]+={0,2})$/.exec(data);
+    const match = /^data:(image\/(?:webp|png|gif));base64,([A-Za-z0-9+/]+={0,2})$/.exec(data);
     if (!match) throw invalidArtwork();
     const type = mime.parse(match[1]);
     const bytes = Buffer.from(match[2]!, 'base64');
     if (bytes.byteLength > workspaceHomeMaxArtworkBytes || bytes.toString('base64') !== match[2]) throw invalidArtwork();
     const valid = type === 'image/webp'
         ? bytes.toString('latin1', 0, 4) === 'RIFF' && bytes.toString('latin1', 8, 12) === 'WEBP'
+        : type === 'image/png'
+        ? bytes.toString('hex', 0, 16) === '89504e470d0a1a0a0000000d49484452'
         : /^GIF8[79]a$/.test(bytes.toString('latin1', 0, 6));
     if (!valid) throw invalidArtwork();
     return { mime: type, bytes };

@@ -33,6 +33,7 @@ const block = z.discriminatedUnion('kind', [
         id,
         kind: z.literal('action'),
         actionId: z.enum(EMPTY_CHAT_ACTION_IDS),
+        iconImage: asset.optional(),
         label: z.string().max(120).optional(),
         description: z.string().max(300).optional(),
         icon: z.string().regex(/^[a-z0-9][a-z0-9_.:-]{0,127}$/i).optional(),
@@ -66,6 +67,7 @@ const backdrop = z.strictObject({
 // pinning a new design can append a block without rewriting the grid.
 export const homeGridColumns = 12;
 export const homeGridMinWidth = 3;
+export const phoneTileWidth = homeGridColumns / 3;
 export const homeGridMaxHeight = 24;
 const tile = z.strictObject({
     id, x: z.number().int().min(0).max(homeGridColumns - 1),
@@ -81,6 +83,7 @@ export const WorkspaceHomeLayoutSchema = z.strictObject({
     version: z.literal(1),
     backdrop: backdrop.nullable().optional(),
     grid: z.array(tile).max(workspaceHomeMaxBlocks).optional(),
+    compactColumns: z.literal(3).optional(),
     compactGrid: z.array(tile).max(workspaceHomeMaxBlocks).optional(),
     rows: z.array(row).max(workspaceHomeMaxRows),
 }).superRefine((layout, context) => {
@@ -110,6 +113,7 @@ export const WorkspaceHomeLayoutSchema = z.strictObject({
             }
             blockCount += cell.blocks.length;
             cell.blocks.forEach((block, blockIndex) => {
+                if (block.kind === 'action') checkImage(block.iconImage);
                 if (block.kind === 'artwork') checkImage(block.image);
                 blockIds.add(block.id);
                 checkId(block.id, [...cellPath, 'blocks', blockIndex, 'id']);
@@ -119,7 +123,9 @@ export const WorkspaceHomeLayoutSchema = z.strictObject({
     for (const key of ['grid', 'compactGrid'] as const) {
         const available = new Set(blockIds);
         for (const [index, item] of (layout[key] ?? []).entries()) {
-            if (!available.delete(item.id) || item.x + item.w > homeGridColumns || (key === 'compactGrid' && item.w < 6)) {
+            const invalidPhone = key === 'compactGrid' && (layout.compactColumns === 3
+                ? item.x % phoneTileWidth !== 0 || item.w % phoneTileWidth !== 0 : item.w < 6);
+            if (!available.delete(item.id) || item.x + item.w > homeGridColumns || invalidPhone) {
                 context.addIssue({ code: 'custom', path: [key, index], message: 'Invalid widget position' });
             }
         }
@@ -147,6 +153,7 @@ export function workspaceHomeAssetIds(layout: WorkspaceHomeLayout): string[] {
     for (const row of layout.rows) {
         for (const cell of row.cells) {
             for (const block of cell.blocks) {
+                if (block.kind === 'action' && block.iconImage) ids.add(block.iconImage.assetId);
                 if (block.kind === 'artwork' && block.image) ids.add(block.image.assetId);
                 if (block.kind === 'generated') ids.add(block.assetId);
             }
