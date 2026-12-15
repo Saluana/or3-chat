@@ -4,7 +4,9 @@ Open **Plugins → Shop**, select a plugin and review what it can do. Choose **G
 
 ## Site administrators
 
-In **Admin → Shop → Plugins**, choose **Check for updates**. If a version needs site approval, choose **Review version** and check its permissions. Approve only the version you want, then choose **Review update** and complete the installation checks. Verify the plugin opens and check the Shop listing for any permission or license changes.
+Open **Admin → Shop → Plugins → Check for updates**. Review the installed version, proposed version and permissions, then choose **Update to …**. The site verifies the package and updates the existing Shop listing. If nobody uses the plugin yet, you may need to choose a workspace for the test. This leaves disabled plugins off.
+
+After the update, users can open **My plugins** and choose **Enable** for a disabled plugin. **Show hidden** only restores a row to the list. New users get the installed version from **Shop**.
 
 You can also open **Dashboard → Marketplace (admin)** to manage site releases.
 
@@ -105,9 +107,7 @@ a repair step. When a write is still applying, refresh progress before retrying.
 
 ## Update a plugin
 
-Open **Updates** and choose **Check for updates**. Checking
-for updates requires system-administrator access. A newer public release must
-first be approved for this site.
+Use **Check for updates** in the admin console. When a version is already approved but still waiting to install, choose **Finish update** and review the version. Choose **Update to …** once and keep the page open until it confirms the installation. If a license changes, open **Shop settings → Review changes**. If a check fails, check for updates again to see the current step.
 
 Review the current and proposed versions, any release notes for the proposed
 version, permission changes, and affected workspaces. The update changes the shared code selection for every enabled

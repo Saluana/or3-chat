@@ -227,6 +227,16 @@ describe('plugin update check', () => {
         expect(result.plugins.every((entry) => entry.status === 'unknown')).toBe(true);
         expect(result.plugins[0]?.reason).toContain('Registry unreachable');
     });
+    it('picks an enabled workspace even when the console has no Chat session', async () => {
+        adminContextMock.mockResolvedValue({ session: null });
+        enabledMock.mockImplementation(async (_, id) => id === 'ws-2' ? ['or3.model-compare'] : []);
+        expect((await callRoute()).plugins[0]).toMatchObject({
+            status: 'update-available', updateScope: { workspaceId: 'ws-2', count: 1, free: true },
+        });
+        enabledMock.mockResolvedValue([]);
+        expect((await callRoute()).plugins[0]).toMatchObject({ updateScope: { workspaceId: null, count: 0 } });
+    });
+
     it('respects an explicit installed-version pin', async () => {
         listSelectedMock.mockResolvedValue([readyPackage('or3.model-compare', '1.2.0')]);
         pinMock.mockResolvedValue('1.2.0');

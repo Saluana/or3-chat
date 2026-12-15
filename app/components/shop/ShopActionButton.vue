@@ -77,12 +77,14 @@ const label = computed(() => {
         'turn-on': interrupted.value ? 'Continue setup' : 'Enable',
         'finish-setup': 'Finish setup',
         'cannot-check': 'Try again',
+        'update-pending': 'Refresh',
     };
     return labels[props.plugin.action] ?? null;
 });
 function actionExplanation(plugin: ShopPlugin): string {
     switch (plugin.action) {
         case 'ask-owner': return 'Saved to My plugins. Only a workspace owner can enable it.';
+        case 'update-pending': return 'Waiting for the site update. Refresh when it’s installed.';
         case 'needs-approval': return 'An administrator needs to approve this plugin before it can run here.';
         case 'cannot-check': return 'We can’t check access right now.';
         case 'unavailable': {
@@ -211,7 +213,7 @@ async function run(): Promise<void> {
         setupOpen.value = true;
         return;
     }
-    if (action === 'cannot-check') {
+    if (action === 'cannot-check' || action === 'update-pending') {
         if (refreshing.value || props.checking) return;
         refreshing.value = true;
         // Callers without a loading prop may fail without replacing the plugin.
@@ -269,7 +271,7 @@ onBeforeUnmount(() => {
         <UButton v-if="plugin.action === 'upgrade'" to="/billing" target="_blank" :size="size" :block="block" :aria-label="`Upgrade to use ${plugin.name} (opens in a new tab)`" @click="watchReturn">
             Upgrade
         </UButton>
-        <UButton v-else-if="label" :size="size" :block="block" :loading="busy || (plugin.action === 'cannot-check' && (checking || refreshing))" :color="plugin.action === 'cannot-check' ? 'neutral' : 'primary'" :aria-label="`${label}: ${plugin.name}`" @click="run">
+        <UButton v-else-if="label" :size="size" :block="block" :loading="busy || ((plugin.action === 'cannot-check' || plugin.action === 'update-pending') && (checking || refreshing))" :color="plugin.action === 'cannot-check' ? 'neutral' : 'primary'" :aria-label="`${label}: ${plugin.name}`" @click="run">
             {{ label }}
         </UButton>
         <p role="status" class="text-sm text-(--ui-text-muted) empty:hidden wrap-anywhere" data-testid="shop-action-message">{{ explanation }}</p>

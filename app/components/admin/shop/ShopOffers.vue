@@ -4,7 +4,7 @@
             <UInput v-model="search" type="search" icon="i-lucide-search" placeholder="Search plugins" aria-label="Search plugins" maxlength="80" class="w-full sm:w-80" />
             <p role="status" class="order-last w-full min-w-0 text-sm font-medium empty:hidden sm:order-none sm:w-auto sm:flex-1"><span v-if="result" :key="result" class="or3-new-content block">{{ result }}</span></p>
             <UButton v-if="shop?.plugins.length" color="neutral" variant="outline"
-                icon="i-lucide-download" to="/chat?dashboard=marketplace&page=updates">
+                icon="i-lucide-download" to="/admin/plugin-updates">
                 Check for updates
             </UButton>
             <UButton ref="addButton" color="neutral" icon="i-lucide-plus" :disabled="!shop" @click="openAdd()">Add plugin</UButton>
@@ -69,7 +69,8 @@
                         <p v-if="notice(plugin)" class="mt-3 max-w-[75ch] text-sm wrap-anywhere">
                             {{ notice(plugin) }}
                             <UButton v-if="plugin.offer?.review && plugin.release" color="neutral" variant="link" class="p-0 underline" @click="openReview(plugin)">Review changes</UButton>
-                            <ULink v-else-if="plugin.problem === 'not-approved' || (plugin.problem === 'not-installed' && plugin.offer)" to="/admin/plugins" class="underline">Open Plugins</ULink>
+                            <UButton v-else-if="plugin.problem === 'not-installed' && plugin.offer" size="sm" to="/admin/plugin-updates">Finish update</UButton>
+                            <ULink v-else-if="plugin.problem === 'not-approved'" to="/admin/plugins" class="underline">Open Plugins</ULink>
                         </p>
                         <p v-for="warning in dependencyWarnings(plugin, plugin.offer?.listed ? plugin.offer.terms.kind : undefined, shop.plugins)" :key="warning" class="mt-3 max-w-[75ch] text-sm wrap-anywhere">{{ warning }}</p>
                     </li>

@@ -45,6 +45,12 @@ interface UpdateCheckPlugin {
     readonly latestVersion: string | null;
     readonly status: 'up-to-date' | 'update-available' | 'site-review' | 'blocked' | 'unknown';
     readonly reviewVersion?: string;
+    readonly updateScope?: {
+        readonly workspaceId: string | null;
+        readonly count: number;
+        readonly fingerprint: string;
+        readonly free: boolean;
+    };
     readonly reason?: string;
     readonly release?: {
         readonly releaseId: string;
@@ -123,6 +129,26 @@ export default defineEventHandler(async (event) => {
                 plugins.push({ pluginId: entry.pluginId, installedVersion: entry.version, latestVersion: pinnedVersion, status: 'up-to-date' });
                 continue;
             }
+            const scopeForUpdate = async () => {
+                const enabledWorkspaceIds: string[] = [];
+                const allWorkspaceIds = [...workspaceIds].sort();
+                for (let offset = 0; offset < allWorkspaceIds.length; offset += 25) {
+                    const chunk = allWorkspaceIds.slice(offset, offset + 25);
+                    const enabled = await Promise.all(chunk.map((workspaceId) => getEnabledPlugins(services.settings, workspaceId)));
+                    for (let index = 0; index < chunk.length; index++) {
+                        if (enabled[index]?.includes(entry.pluginId)) enabledWorkspaceIds.push(chunk[index]!);
+                    }
+                }
+                return {
+                    enabledWorkspaceIds,
+                    updateScope: {
+                        workspaceId: enabledWorkspaceIds[0] ?? (allWorkspaceIds.length === 1 ? allWorkspaceIds[0]! : null),
+                        count: enabledWorkspaceIds.length,
+                        fingerprint: enabledWorkspaceFingerprint(enabledWorkspaceIds),
+                        free: catalog?.price?.kind === 'free',
+                    },
+                };
+            };
             // A catalog hint is never an install target. Review first verifies
             // the signed release and requires a separate site policy decision.
             if (!pinnedVersion && !sitePolicy.approvedRelease.distribution &&
@@ -134,7 +160,7 @@ export default defineEventHandler(async (event) => {
                 }, entry.version);
                 if (newest !== entry.version) {
                     plugins.push({ pluginId: entry.pluginId, installedVersion: entry.version,
-                        status: 'site-review', latestVersion: null, reviewVersion: newest });
+                        status: 'site-review', updateScope: (await scopeForUpdate()).updateScope, latestVersion: null, reviewVersion: newest });
                     continue;
                 }
             }
@@ -210,15 +236,7 @@ export default defineEventHandler(async (event) => {
                 authoritySha256: document.authoritySha256,
                 authority: document.authority ?? null,
             };
-            const enabledWorkspaceIds: string[] = [];
-            const allWorkspaceIds = [...workspaceIds].sort();
-            for (let offset = 0; offset < allWorkspaceIds.length; offset += 25) {
-                const chunk = allWorkspaceIds.slice(offset, offset + 25);
-                const enabled = await Promise.all(chunk.map((workspaceId) => getEnabledPlugins(services.settings, workspaceId)));
-                for (let index = 0; index < chunk.length; index++) {
-                    if (enabled[index]?.includes(entry.pluginId)) enabledWorkspaceIds.push(chunk[index]!);
-                }
-            }
+            const { enabledWorkspaceIds, updateScope } = await scopeForUpdate();
             let approvalRequired = false;
             const reviewWorkspaceIds = new Set(enabledWorkspaceIds);
             if (context.session?.workspace?.id) reviewWorkspaceIds.add(context.session.workspace.id);
@@ -242,7 +260,7 @@ export default defineEventHandler(async (event) => {
                 pluginId: entry.pluginId,
                 installedVersion: entry.version,
                 latestVersion: document.version,
-                status: 'update-available',
+                status: 'update-available', updateScope,
                 release: {
                     releaseId: document.releaseId,
                     version: document.version,

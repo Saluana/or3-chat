@@ -496,6 +496,12 @@ export interface MarketplaceUpdateCheckPlugin {
     readonly latestVersion: string | null;
     readonly status: 'up-to-date' | 'update-available' | 'site-review' | 'blocked' | 'unknown';
     readonly reviewVersion?: string;
+    readonly updateScope?: {
+        readonly workspaceId: string | null;
+        readonly count: number;
+        readonly fingerprint: string;
+        readonly free: boolean;
+    };
     readonly reason?: string;
     readonly release?: {
         readonly releaseId: string;

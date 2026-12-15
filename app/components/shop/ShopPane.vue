@@ -610,7 +610,12 @@ watch(workspaceId, (next, previous) => {
     resetPaneData();
     void load();
 });
+function refreshPendingUpdates() {
+    if (isActive.value && document.visibilityState === 'visible' && view.value === 'library' && !selected.value &&
+        !listRequest && library.value?.items.some(plugin => plugin.action === 'update-pending')) refreshSitePlugins();
+}
 onMounted(() => {
+    document.addEventListener('visibilitychange', refreshPendingUpdates);
     mounted = true;
     syncTabView();
     if (!consumeIntents()) void load();
@@ -625,10 +630,12 @@ onActivated(async () => {
     await nextTick();
     if (!isActive.value) return;
     scrollTo(savedScrollTop);
+    refreshPendingUpdates();
     if (!consumeIntents() && view.value === 'library' && libraryDirty.value && !selected.value && (!listRequest || listRequest.signal.aborted)) void load();
 });
 watch([listingIntent, viewIntent, () => props.focused], consumeIntents, { flush: 'post' });
 onBeforeUnmount(() => {
+    document.removeEventListener('visibilitychange', refreshPendingUpdates);
     mounted = false;
     isActive.value = false;
     if (props.tabId && tabViews.value.get(props.tabId) === tabView) tabViews.value.delete(props.tabId);
@@ -679,7 +686,7 @@ onBeforeUnmount(() => {
                             <UButton v-if="view === 'home'" color="neutral" variant="soft" icon="i-lucide-library" data-testid="shop-open-library" @click="navigateView('library')">My plugins</UButton>
                             <div v-else class="flex flex-wrap items-center gap-2">
                                 <UButton v-if="site.canInstall.value" color="neutral" variant="outline"
-                                    icon="i-lucide-download" to="/chat?dashboard=marketplace&page=updates">
+                                    icon="i-lucide-download" to="/admin/plugin-updates">
                                     Check for updates
                                 </UButton>
                                 <UButton v-else color="neutral" variant="ghost" icon="i-lucide-refresh-cw"

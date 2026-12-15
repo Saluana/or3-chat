@@ -24,6 +24,7 @@ import { mapShopFiles, shopPath, ShopStoreError } from './files';
 import { claimPlugin, readLibrary } from './library';
 import { listingCard, listListingCards } from './listings';
 import { keptOfferIds, listOffers, readOffer } from './offers';
+import { SitePluginPolicyStore } from '../admin/plugins/site-policy';
 import { browseRelease, installedRelease, reviewProblem } from './release';
 
 export interface ShopVisitor {
@@ -124,9 +125,16 @@ export async function shopPluginView(event: H3Event, visitor: ShopVisitor, plugi
     else if (current?.blockCode === 'package-dependency-blocked') runtimeBlock = 'dependency';
     else if (runtime && current?.status !== 'ready' && current?.blockCode !== 'package-grants-unreviewed') runtimeBlock = 'host';
 
+    // Keep the display identity while a newer approved package is waiting for installation.
+    // The policy alone never authorizes a claim, enable or launch.
+    const pending = inLibrary && offer?.listed && releaseState === 'not-installed'
+        ? await new SitePluginPolicyStore().read(pluginId).catch(() => null) : null;
+    const pendingDisplay = pending?.catalogVisible ? pending.approvedRelease.display : null;
+
     async function action(): Promise<ShopAction> {
         if (access.access === 'unavailable') return 'cannot-check';
         if (access.access === 'plan-required') return offer?.listed || inLibrary ? 'upgrade' : 'unavailable';
+        if (pendingDisplay) return 'update-pending';
         if (enabledHere && release) {
             if (!runtime) return 'cannot-check';
             if (current?.status === 'ready') return 'open';
@@ -147,7 +155,7 @@ export async function shopPluginView(event: H3Event, visitor: ShopVisitor, plugi
         return setup === 'required' ? 'finish-setup' : 'turn-on';
     }
 
-    const display = release?.approved.display;
+    const display = release?.approved.display ?? pendingDisplay;
     const plugin: ShopPlugin = {
         kind: 'plugin',
         pluginId,
