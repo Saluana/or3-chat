@@ -1,4 +1,4 @@
-import { independentMedia } from '~~/shared/or-media/tools';
+import { independentMedia, prepareMediaArgs } from '~~/shared/or-media/tools';
 import { defineAsyncComponent } from 'vue';
 import { defineTool, useToolRegistry } from '~/utils/chat/tools-public';
 import { registerToolCardBinding } from '~/composables/chat/tool-cards';
@@ -8,7 +8,6 @@ import type { MediaPlugin } from '~~/shared/or-media/types';
 import { collectReferences } from './references';
 import { generate, receiptKey } from './transport';
 import { resolveMediaModel, registerModelTools } from './models';
-import { checkCapabilities } from '~~/shared/or-media/catalog';
 import { guardSubmission } from './attempt';
 import { clearReceipt, retainUnsaved, withActiveJob } from './recovery';
 
@@ -35,8 +34,7 @@ export function registerMediaPlugin(plugin: MediaPlugin) {
         const scope = captureWorkspaceOperation(context);
         scope.assertCurrent('write');
         const chosen = await resolveMediaModel(scope, kind, typeof args.model === 'string' ? args.model : undefined);
-        const input = { ...args, model: chosen.id };
-        checkCapabilities(chosen, input);
+        const input = prepareMediaArgs(kind, chosen, args);
         const { refs, parents, model } = await collectReferences(plugin, input, scope, context, chosen);
         await context.assertToolAuthorized?.();
         const key = receiptKey(scope, context.messageId, context.callId);

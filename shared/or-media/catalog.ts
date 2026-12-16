@@ -152,19 +152,20 @@ function toolOptions(parameters: Parameters) {
     return options;
 }
 
+export const MAX_IMAGE_REFERENCES = 4;
+
 export function modelRules(kind: MediaKind, model: MediaModel) {
     const { id, name, inputs, required, frames, inlineVideo, parameters } = model;
     const refs = parameters.input_references;
-    const imageLimit = kind === 'image' ? 4 : 3;
-    const max = inputs.includes('image') || refs ? Math.min(imageLimit, refs?.max ?? imageLimit) : 0;
+    const max = inputs.includes('image') || refs ? Math.min(MAX_IMAGE_REFERENCES, refs?.max ?? MAX_IMAGE_REFERENCES) : 0;
     const actions = required.includes('audio') || (required.includes('video') && !inlineVideo) ? []
         : kind === 'image' && max > 0 ? ['generate', 'edit']
         : inlineVideo && parameters.task?.values ? parameters.task.values : ['generate'];
     return { kind, model: id, name, inputs, required, options: toolOptions(parameters), actions,
-        references: { ...refs, min: refs?.min ?? 0, max },
+        references: { ...refs, min: refs?.min ?? 0, max, providerMax: refs?.max ?? null },
         maxCombinedReferenceMiB: 20,
         ...(kind === 'video' ? { frames, inlineVideo, requiresHostedVideo: inputs.includes('video') && !inlineVideo,
-            note: 'Use firstFrame with optional lastFrame OR references. Edit and extend require a single inline source MP4. Hosted clips and audio inputs are unavailable.' }
+            note: 'Animate an image with firstFrame and optional lastFrame. For style or subject guidance use references instead. max is the OR3 limit. A null providerMax means the provider limit is unknown. Edit and extend require a single inline source MP4. Hosted clips and audio inputs are unavailable.' }
             : { note: 'Omit resolution unless requested. For editing use the first reference as source. One raster image per call.' }),
     };
 }

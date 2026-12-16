@@ -7,6 +7,8 @@ import {
   assertCardStateLimits,
   type CardOrigin,
 } from "~~/shared/chat/tool-card-data";
+// Host-rendered cards can display elapsed time without access to tool receipts.
+export const toolCardStartedAt: InjectionKey<Readonly<Ref<number | undefined>>> = Symbol('toolCardStartedAt');
 export interface CardChatScope {
   db: Or3DB;
   generation: number;

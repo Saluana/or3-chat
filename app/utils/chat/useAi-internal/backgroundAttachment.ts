@@ -131,6 +131,7 @@ export function createBackgroundAttachmentCoordinator(ports: {
                 name: call.name,
                 runtime: call.runtime,
                 waitingOtherDevice: call.waitingOtherDevice,
+                startedAt: call.startedAt,
                 status: mappedStatus,
                 args: call.args,
                 result: call.result,

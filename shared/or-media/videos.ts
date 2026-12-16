@@ -1,13 +1,13 @@
 import { validateToolArguments } from '../chat/tool-schema';
 import type { MediaKind, MediaPlugin } from './types';
-import { commonOptions } from './catalog';
+import { commonOptions, MAX_IMAGE_REFERENCES } from './catalog';
 
 export const VIDEO_MODEL = 'google/gemini-omni-1.2-flash';
 
-function reference(kind: MediaKind) {
+function reference(kind: MediaKind | 'either') {
     return {
         type: 'string',
-        pattern: `^(latest:${kind}|attachment:[1-9][0-9]?|workspace-file-(sha256-[a-f0-9]{64}|(md5-)?[a-f0-9]{32}))$`,
+        pattern: `^(latest:${kind === 'either' ? '(image|video)' : kind}|attachment:[1-9][0-9]?|workspace-file-(sha256-[a-f0-9]{64}|(md5-)?[a-f0-9]{32}))$`,
     };
 }
 
@@ -20,7 +20,7 @@ export const videos: MediaPlugin = {
     icon: 'i-lucide-video',
     tool: {
         name: 'generate_video',
-        description: 'Generate, animate, edit or extend a video in chat and Files. Call directly for a simple default request. Use search_media_models for named models and their rules, or get_media_model_rules for custom options on the default. Use attachment:1, latest:image, latest:video or a workspace-file ID. One paid video submission per reply. Never retry automatically.',
+        description: 'Generate, animate, edit or extend a video in chat and Files. Call directly for a simple default request. Use search_media_models for named models and their rules, or get_media_model_rules for custom options on the default. For style or subject guidance use references. To animate an image use firstFrame (e.g. latest:image, attachment:1 or a workspace-file ID). Use source only to edit or extend a video. One paid video submission per reply. Never retry automatically.',
         parameters: {
             type: 'object',
             additionalProperties: false,
@@ -28,11 +28,11 @@ export const videos: MediaPlugin = {
             properties: {
                 action: { type: 'string', enum: ['generate', 'edit', 'extend'] },
                 prompt: { type: 'string', minLength: 1, maxLength: 4000 },
-                source: { ...reference('video'), description: 'Required video for edit or extend. Omit frames and other references.' },
+                source: { ...reference('either'), description: 'Required MP4 for edit or extend. To animate a picture use firstFrame. Omit frames and other references.' },
                 references: {
                     type: 'array',
                     items: reference('image'),
-                    maxItems: 3,
+                    maxItems: MAX_IMAGE_REFERENCES,
                     uniqueItems: true,
                     description: 'Image IDs for style or subject guidance in a new video.',
                 },
@@ -55,7 +55,7 @@ export const videos: MediaPlugin = {
         if (typeof prompt !== 'string' || !prompt.trim()) throw new Error('Describe the video or edit.');
         if (!Array.isArray(references)) throw new Error('Provide a list of image references.');
         if (action !== 'generate') {
-            if (!source) throw new Error('Choose a source video to edit or extend.');
+            if (!source || source === 'latest:image') throw new Error('Choose a source video to edit or extend. Use firstFrame to animate an image.');
             if (references.length || videoReference || firstFrame || lastFrame)
                 throw new Error('Use just the source clip for video edits or extensions.');
         } else if (source) {

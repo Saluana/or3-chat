@@ -37,6 +37,13 @@ describe('ORVideos', () => {
         expect(body).not.toHaveProperty('frame_images');
     });
 
+    it('keeps four ordered guide images separate from first and last frames', () => {
+        const references = [file, 'attachment:1', 'attachment:2', 'attachment:3'];
+        const body = videos.build({ prompt, references }, id => id);
+        expect(body.input_references).toEqual(references.map(url => ({ type: 'image_url', image_url: { url } })));
+        expect(body.frame_images).toBeUndefined();
+    });
+
     it('maps a generated image and an uploaded image to the requested frame positions', () => {
         const resolve = vi.fn(() => image);
         const body = videos.build({ prompt, firstFrame: 'latest:image', lastFrame: 'attachment:2' }, resolve);
@@ -71,7 +78,7 @@ describe('ORVideos', () => {
         { action: 'extend', source: file, references: ['latest:image'] },
         { firstFrame: file, videoReference: 'attachment:1' }, { lastFrame: file },
         { firstFrame: 'latest:image', references: [file] }, { references: [file, file] },
-        { references: [file, 'attachment:1', 'attachment:2', 'attachment:3'] },
+        { references: [file, 'attachment:1', 'attachment:2', 'attachment:3', 'attachment:4'] },
         { videoReference: 'https://example.org/clip.mp4' }, { firstFrame: image },
         { model: 'custom' }, { callback_url: 'https://example.org' }, { previous_job_id: 'another-user' },
     ])('rejects invalid requests before reading files %#', args => {

@@ -93,7 +93,7 @@ export async function collectReferences(plugin: MediaPlugin, args: Record<string
             ? messages.filter(row => row.id !== messageId) : messages;
         previous = await priorOutputs(source, threadId, scope, historical);
     }
-    // At most four inputs. Validate every file and the combined budget before
+    // Validate every file and the combined budget before
     // fetching originals, then encode concurrently in the original prompt order.
     const files = await Promise.all([...requested].map(async ([ref, kind]) => {
         scope.assertCurrent('write');
@@ -137,10 +137,10 @@ export async function priorMediaProofs(messages: { id: string; thread_id: string
         if (row.role !== 'assistant' || row.deleted || row.thread_id !== threadId || row.id === messageId) continue;
         const calls = (row.data as { tool_calls?: unknown })?.tool_calls;
         if (!Array.isArray(calls)) continue;
-        for (const call of [...calls].reverse()) {
-            if (prior.length === 12) break;
-            if (!call?.id) continue;
-            const route = call.name === TOOL_ROUTING_TOOL ? parseToolRoutingCall(call.args) : undefined;
+        for (let i = calls.length - 1; i >= 0 && prior.length < 12; i--) {
+            const call = calls[i] as Record<string, unknown> | null;
+            if (typeof call?.id !== 'string' || !call.id || typeof call.name !== 'string') continue;
+            const route = call.name === TOOL_ROUTING_TOOL && typeof call.args === 'string' ? parseToolRoutingCall(call.args) : undefined;
             const name = route?.action === 'call' ? route.name : call.name;
             if (!['generate_image', 'generate_video'].includes(name) || blocked.has(name)) continue;
             if (call.status !== 'complete') {
@@ -151,7 +151,7 @@ export async function priorMediaProofs(messages: { id: string; thread_id: string
             }
             const result = typeof call.result === 'string'
                 ? await readToolResultStorage(call.result, id => scope.db.kv.get(id)).catch(() => '') : '';
-            if (result && result.length <= 2600 && matchesToolResultStorage(call.result, result,
+            if (typeof call.result === 'string' && result && result.length <= 2600 && matchesToolResultStorage(call.result, result,
                 { threadId, parentAssistantId: row.id, callId: call.id })) prior.push({ message: row.id, call: call.id, result });
             // A missing newer result must never silently retarget latest to an older file.
             else blocked.add(name);

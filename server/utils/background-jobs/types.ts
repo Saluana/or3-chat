@@ -137,6 +137,8 @@ export interface BackgroundJob {
         args?: string;
         result?: string;
         error?: string;
+        /** Display clock only, in Unix milliseconds. Keep the execution journal private. */
+        startedAt?: number;
         argument_fingerprint?: string;
         transcript?: CanonicalToolResult;
         /** Credential-free child outcomes retained with the parent transcript. */

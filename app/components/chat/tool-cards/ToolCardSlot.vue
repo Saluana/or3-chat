@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import {
   ref,
+  provide,
   computed,
   watch,
   onMounted,
@@ -14,6 +15,7 @@ import { pluginError, pluginOk, type PluginResult } from "@or3/plugin-sdk";
 import type { ToolCardBinding } from "~/composables/chat/tool-cards";
 import {
   captureCardChatScope,
+  toolCardStartedAt,
   useToolCardChatBridge,
 } from "~/composables/chat/tool-card-chat-bridge";
 import {
@@ -38,6 +40,7 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{ resize: [] }>();
 const bridge = useToolCardChatBridge();
+provide(toolCardStartedAt, computed(() => props.call.executionReceipt?.startedAt ?? props.call.startedAt));
 const scope = captureCardChatScope(bridge?.threadId.value ?? null, props.message.sourceThreadId ?? bridge?.threadId.value ?? null);
 const root = ref<HTMLElement>();
 const CARD_PRELOAD_PX = 600;

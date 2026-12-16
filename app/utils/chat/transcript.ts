@@ -66,6 +66,7 @@ export interface CanonicalToolCall {
     fingerprint?: string;
     status: ToolCallInfo['status'];
     outcome?: ToolCallInfo['outcome'];
+    startedAt?: number;
     executionReceipt?: ToolCallInfo['executionReceipt'];
     result?: string;
     error?: string;
@@ -205,6 +206,7 @@ export function messageToCanonicalTranscript(
             fingerprint: call.fingerprint,
             status: call.status,
             outcome: call.outcome,
+            startedAt: call.startedAt,
             executionReceipt: call.executionReceipt,
             result: call.result,
             error: call.error,
@@ -333,6 +335,7 @@ export function projectToolCall(call: CanonicalToolCall) {
         id: call.callId,
         name: call.name,
         outcome: call.outcome,
+        ...(call.startedAt === undefined ? {} : { startedAt: call.startedAt }),
         executionReceipt: call.executionReceipt,
         args: call.arguments,
         status: call.status,

@@ -169,6 +169,7 @@ export interface BackgroundJobStatus {
         error?: string;
         runtime?: 'client' | 'server' | 'hybrid';
         waitingOtherDevice?: boolean;
+        startedAt?: number;
         /** Server metadata is validated against the call before display. */
         delegation?: import('~~/shared/chat/delegation-checkpoint').DelegationDisplayActivity;
         /** Length of the assistant text when this call's results arrived. */

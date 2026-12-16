@@ -1,6 +1,6 @@
 import { validateToolArguments } from '../chat/tool-schema';
 import type { MediaPlugin } from './types';
-import { commonOptions } from './catalog';
+import { commonOptions, MAX_IMAGE_REFERENCES } from './catalog';
 import { DEFAULT_CHAT_LIMITS } from '../chat/chat-limits';
 
 export const MAX_IMAGES_PER_REPLY = DEFAULT_CHAT_LIMITS.generatedImages;
@@ -25,7 +25,7 @@ export const images: MediaPlugin = {
                 references: {
                     type: 'array',
                     description: 'Ordered image IDs. Use attachment:1 for the first attachment, latest:image for the last generated image, or a workspace-file ID from this chat. Editing requires a source.',
-                    maxItems: 4,
+                    maxItems: MAX_IMAGE_REFERENCES,
                     uniqueItems: true,
                     items: {
                         type: 'string',

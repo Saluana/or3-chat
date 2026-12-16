@@ -42,7 +42,7 @@ vi.mock('../../../api/storage/presign-upload.post', () => ({ default: env.presig
 vi.mock('../../../api/storage/commit.post', () => ({ default: env.commit }));
 vi.mock('~~/shared/or-media/catalog', async load => ({
     ...await load<Record<string, unknown>>(), publicCatalog: async (kind: string) => [{
-        id: 'fixture/' + kind, parameters: env.parameters, inputs: ['image', 'text'], frames: [], required: [],
+        id: 'fixture/' + kind, parameters: env.parameters, inputs: ['image', 'text'], frames: ['first_frame'], required: [],
     }],
 }));
 
@@ -323,6 +323,15 @@ it.each([true, false])('verifies same-chat references and rejects a different pa
     journal = [];
     expect((await run([edit('ok')])).get('ok')?.result).toContain('fixture/image');
     expect(requests('/images')[0]?.[1].body).toContain(png);
+    // The agent passed the exact saved image ID as source on a new video.
+    journal = [];
+    const animate = call('animate', 'video', { source: fileId });
+    await run([animate]);
+    expect(requests('/videos')).toHaveLength(1);
+    const body = JSON.parse(requests('/videos')[0]![1].body as string);
+    expect(body.frame_images).toEqual([{ frame_type: 'first_frame', type: 'image_url',
+        image_url: { url: 'data:image/png;base64,' + png } }]);
+    expect(body.input_references).toBeUndefined();
     if (signed) expect(requests('/original')[0]?.[1]).toMatchObject({ credentials: 'omit', redirect: 'error' });
 });
 

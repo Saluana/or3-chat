@@ -15,10 +15,10 @@ export function sealVideo(credential: string, user: string, workspace: string, p
 export function openVideo(credential: string, user: string, workspace: string, token: string) {
     try {
         if (token.split('.').length !== 4) return;
-        const record = JSON.parse(decryptBackgroundCredential(token, recoveryKey(credential, user, workspace)));
+        const record = JSON.parse(decryptBackgroundCredential(token, recoveryKey(credential, user, workspace))) as Record<string, unknown>;
         if (typeof record.poll === 'string' && record.poll && typeof record.model === 'string' &&
-            Number.isSafeInteger(record.expires) && record.expires > Date.now())
-            return record as { poll: string; model: string; expires: number };
+            typeof record.expires === 'number' && Number.isSafeInteger(record.expires) && record.expires > Date.now())
+            return { poll: record.poll, model: record.model, expires: record.expires };
     } catch { /* Invalid or revoked handle. */ }
 }
 

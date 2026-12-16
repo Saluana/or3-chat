@@ -13,8 +13,8 @@ import type { DurableStep, DurableTool, Outcome } from '../background-jobs/durab
 import { isModelHidden } from '~~/shared/ai/workspace-models';
 import { images, MAX_IMAGES_PER_REPLY } from '~~/shared/or-media/images';
 import { videos } from '~~/shared/or-media/videos';
-import { publicCatalog, checkCapabilities, modelRules, selectModel, searchModels } from '~~/shared/or-media/catalog';
-import { independentMedia, searchDefinition, rulesDefinition } from '~~/shared/or-media/tools';
+import { publicCatalog, modelRules, selectModel, searchModels } from '~~/shared/or-media/catalog';
+import { independentMedia, prepareMediaArgs, searchDefinition, rulesDefinition } from '~~/shared/or-media/tools';
 import { requestMedia, buildRequest, mediaType, routerBase, MediaFailure } from '~~/shared/or-media/provider';
 import type { MediaKind, MediaPlugin } from '~~/shared/or-media/types';
 import { sealVideo } from '../or-media-receipt';
@@ -104,9 +104,13 @@ export function backgroundMediaTools(job: BackgroundJob, assertLease: () => Prom
                     if (state.submitted || state.upload) return { error: 'The provider outcome is unknown. Check Files before trying again. Do not retry automatically.' };
                     const chosen = selectModel(await publicCatalog(kind, base), model);
                     model = chosen.id;
-                    const args = { ...step.args, model };
-                    checkCapabilities(chosen, args);
-                    const inputs = await resolveMediaInputs(job, step, plugin, check, chosen);
+                    let args;
+                    try {
+                        args = prepareMediaArgs(kind, chosen, step.args);
+                    } catch (error) {
+                        throw new MediaFailure(redactErrorText((error as Error).message, 260), 400);
+                    }
+                    const inputs = await resolveMediaInputs(job, step, plugin, check, chosen, args);
                     parents = inputs.parents;
                     const body = buildRequest(plugin, args, inputs.refs);
                     const limit = Math.min(MAX_IMAGES_PER_REPLY, execution.chatLimits?.generatedImages ?? MAX_IMAGES_PER_REPLY);

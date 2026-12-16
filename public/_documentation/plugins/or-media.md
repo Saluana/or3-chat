@@ -20,7 +20,7 @@ Defaults are separate for each user and workspace. Naming a model for one genera
 
 - Ask “Generate a landscape photo of a cabin” and then “Make that cabin snowy.” The built-in image default is Seedream 4.5. ORImages supports up to four ordered references. For an edit, the first image is the source.
 - Ask “Make five homepage mockups from this screenshot, each with a different layout.” You can also ask for several variations of the same prompt. Each image is a separate paid generation with its own preview and file. Numbered edits using the latest image start with the same original.
-- Ask “Animate the snowy image with a slow push in.” The built-in video default is Gemini Omni 1.2 Flash at five seconds and 720p. Other models use their own defaults. ORVideos accepts durations of 1–20 seconds where supported. Give first and optional last frames, or guide a new generation with up to three pictures and one reference clip. Private MP4 input needs a model supporting inline video, currently Gemini Omni.
+- Ask “Animate the snowy image with a slow push in.” The built-in video default is Gemini Omni 1.2 Flash at five seconds and 720p. Other models use their own defaults. ORVideos accepts durations of 1–20 seconds where supported. To animate a saved image, ORVideos uses it as the first frame. For subject or style guidance, ask to use up to four reference images instead of specifying frames. ORVideos also accepts one reference clip. A model may support fewer references than OR3 allows. Private MP4 input needs a model supporting inline video, currently Gemini Omni.
 - Ask “Extend the last clip by three seconds” or “Edit that video to add fog.” Editing and extension use a single MP4 source. The original stays in Files. Identical results reuse the existing file and preserve its title. Restore a file from Trash before referencing it.
 
 ## Generate several results together
@@ -39,11 +39,13 @@ For a text-only chat model, attach the media and select **Save as tool reference
 
 ## Pending or missing results
 
+Each image and video card measures elapsed time from the start of its own tool call. Running background timers keep counting when you scroll, switch chats or refresh. The timer disappears when generation finishes. **Loading preview** means OR3 is waiting for the saved result or loading the file. If this takes longer than usual, **Reload preview** checks for the existing file without submitting another generation. The animation follows your reduced motion setting.
+
 If OR3 loses the saved reply during streaming, it stops writing to that reply. If both message records are missing, OR3 can restore the original text to the empty composer in the same tab. Check Files before resending. Reattach any source files you need.
 
 OR3 reports the selected model and a short, redacted provider error when available. Each reply can request up to six images and one video. The server counts image and video submissions separately, allowing six images and four videos per user per minute across replies. Stricter workspace and account limits still apply. ORImages blocks repeated image numbers. Previously saved mockups remain in Files. OR3 can retry temporary video status, download and storage failures up to twice without paying for another generation. If the latest result cannot be verified, attach it from Files before editing.
 
-On [supported Cloud deployments](/cloud/background-execution#durable-server-tools), generation, model search and rule lookup can continue after the server accepts the chat, even if you close the tab. OR3 automatically uploads results to the existing workspace storage provider. Files and results appear as the workspace syncs. Model defaults are captured at send time. Keep the tab open when asking to change a default or use another browser-only tool.
+On [supported Cloud deployments](/documentation/cloud/background-execution#durable-server-tools), generation, model search and rule lookup can continue after the server accepts the chat, even if you close the tab. OR3 automatically uploads results to the existing workspace storage provider. Files and results appear as the workspace syncs. Model defaults are captured at send time. Keep the tab open when asking to change a default or use another browser-only tool.
 
 On other deployments, generation runs in the foreground. Keep the page open until the results are saved. If storage is full or the file exceeds the upload limit, choose **Download unsaved image** or **Download unsaved video** immediately. Only the most recent such result stays in memory for up to 15 minutes. Reloading or closing the page loses this temporary copy.
 

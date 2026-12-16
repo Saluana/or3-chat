@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { sseFrame, toolResponse } from './fixtures/chat-tool-script';
 
@@ -26,7 +27,7 @@ test('media plugins create, edit, animate and reuse Files across reloads', async
     const calls: { name: string; args: { prompt: string; references?: string[]; [key: string]: unknown } }[] = [
         { name: 'generate_image', args: { prompt: 'cabin' } },
         { name: 'generate_image', args: { prompt: 'snow', action: 'edit', references: ['latest:image'] } },
-        { name: 'generate_video', args: { prompt: 'animate', firstFrame: 'latest:image' } },
+        { name: 'generate_video', args: { prompt: 'animate', source: 'latest:image' } },
         { name: 'generate_video', args: { prompt: 'continue', action: 'extend', source: 'latest:video' } },
     ];
     let round = 0;
@@ -49,12 +50,25 @@ test('media plugins create, edit, animate and reuse Files across reloads', async
         }
         return route.fulfill({ contentType: 'text/event-stream', body: sseFrame({ content: 'Saved result ' + round }, 'stop') + 'data: [DONE]\n\n' });
     });
+    const holds = new Map([1, 3].map(n => [n, Promise.withResolvers<void>()]));
+    await page.addInitScript(() => {
+        const observer = new MutationObserver(() => {
+            if (document.body?.innerText.includes('Media unavailable.') || document.body?.innerText.includes('This file is unavailable.'))
+                document.documentElement.dataset.mediaFlash = 'true';
+        });
+        observer.observe(document, { childList: true, subtree: true, characterData: true });
+    });
     let mp4: Buffer;
     await page.route('**/api/openrouter/media', async route => {
         const { refs, kind, receipt, catalog: list } = route.request().postDataJSON();
         if (list) return route.fulfill({ json: catalog(kind) });
         if (!receipt) {
             submits++;
+            if (submits === 3) {
+                expect(route.request().postDataJSON().args.firstFrame).toBe('latest:image');
+                expect(route.request().postDataJSON().args.source).toBeUndefined();
+            }
+            await holds.get(submits)?.promise;
             if (submits <= 4) expect(Object.values(refs)[0]).toMatch(submits === 4 ? /^data:video\/mp4/ : /^data:image\/png/);
         }
         if (kind === 'image') return route.fulfill({ contentType: 'image/png', body: output });
@@ -104,13 +118,32 @@ test('media plugins create, edit, animate and reuse Files across reloads', async
             call.args.references = [(await input.innerText()).match(/workspace-file-[a-z0-9-]+/)![0]];
         }
         await page.getByRole('button', { name: 'Send message', exact: true }).click();
+        const hold = holds.get(index + 1);
+        if (hold) {
+            const kind = index === 0 ? 'image' : 'video';
+            const loading = page.locator('.media-loading.' + kind);
+            try {
+                await expect(loading).toBeVisible({ timeout: 15000 });
+                await expect(loading).toContainText('Generating ' + kind);
+                await expect(loading.locator('time')).toHaveText(/^\d+:[0-5]\d$/);
+                await expect(loading.locator('time')).not.toHaveText('0:00');
+                await loading.screenshot({ path: info.outputPath('loading-' + kind + '.png') });
+                await page.emulateMedia({ reducedMotion: 'reduce' });
+                expect(await loading.evaluate(el => getComputedStyle(el, '::before').animationName)).toBe('none');
+                await page.emulateMedia({ reducedMotion: 'no-preference' });
+            } finally { hold.resolve(); }
+        }
         await expect(page.getByText('Saved result ' + (index + 1), { exact: false }).first()).toBeVisible({ timeout: 20000 });
         await expect(page.getByText('Saved in Files', { exact: true })).toHaveCount(index + 1);
     }
+    await expect(page.locator('.media-loading')).toHaveCount(0);
+    await expect(page.locator('html')).not.toHaveAttribute('data-media-flash', 'true');
     await page.reload();
     await expect(page.locator('[data-tool-card="generate_video"] video')).toHaveCount(2, { timeout: 30000 });
     await expect(page.locator('[data-tool-card="generate_image"] img')).toHaveCount(2);
     await expect.poll(() => page.locator('video').last().evaluate(video => video.videoWidth)).toBe(160);
+    await expect(page.locator('.media-loading')).toHaveCount(0);
+    await expect(page.locator('html')).not.toHaveAttribute('data-media-flash', 'true');
     expect(submits).toBe(4);
     await page.screenshot({ path: info.outputPath('media-reload.png') });
     const photo = page.locator('[data-tool-card="generate_image"]').first();
@@ -186,6 +219,7 @@ test('five mockups use the original image, reject a duplicate and persist in one
     await page.setViewportSize({ width: 1280, height: 2400 });
     let turn = 0;
     const submissions: number[] = [];
+    let guidance: string[] = [];
     // No generation can finish until all five distinct requests are in flight.
     let release!: () => void;
     const allStarted = new Promise<void>(resolve => { release = resolve; });
@@ -208,7 +242,9 @@ test('five mockups use the original image, reject a duplicate and persist in one
                 body: sseFrame({ content: 'Finished round ' + turn }, 'stop') + 'data: [DONE]\n\n' });
         }
         turn++;
-        const calls = turn === 1 ? [{ id: 'base', name: 'generate_image', args: JSON.stringify({ prompt: 'base' }) }]
+        const calls = turn === 3 ? [{ id: 'guided', name: 'generate_video',
+            args: JSON.stringify({ prompt: 'same style', references: guidance }) }]
+            : turn === 1 ? [{ id: 'base', name: 'generate_image', args: JSON.stringify({ prompt: 'base' }) }]
             : [1, 2, 3, 4, 5, 3].map((imageIndex, i) => ({
                 id: 'mockup-' + i, name: 'generate_image', args: JSON.stringify({
                     prompt: 'a new variation', action: 'edit', references: ['latest:image'], imageIndex,
@@ -217,8 +253,14 @@ test('five mockups use the original image, reject a duplicate and persist in one
         return route.fulfill({ contentType: 'text/event-stream', body: toolResponse(calls) });
     });
     await page.route('**/api/openrouter/media', async route => {
-        const { catalog: list, args, refs } = route.request().postDataJSON();
-        if (list) return route.fulfill({ json: catalog('image') });
+        const { catalog: list, args, refs, kind } = route.request().postDataJSON();
+        if (list) return route.fulfill({ json: catalog(kind) });
+        if (kind === 'video') {
+            expect(args.firstFrame).toBeUndefined();
+            expect(args.references).toEqual(guidance);
+            expect(guidance.map(id => refs[id])).toEqual(output.slice(1, 5));
+            return route.fulfill({ status: 400, json: { mediaError: 'Guidance verified' } });
+        }
         const index = args.imageIndex ?? 0;
         submissions.push(index);
         if (index) {
@@ -256,6 +298,11 @@ test('five mockups use the original image, reject a duplicate and persist in one
         return canvas.toDataURL();
     }))).toEqual(output);
     expect(submissions).toHaveLength(6);
+    guidance = output.slice(1, 5).map(url => 'workspace-file-sha256-' +
+        createHash('sha256').update(Buffer.from(url.split(',')[1]!, 'base64')).digest('hex'));
+    await input.fill('Use the first four mockups as style references for a video');
+    await page.getByRole('button', { name: 'Send message', exact: true }).click();
+    await expect(page.getByText(/Guidance verified/).first()).toBeVisible({ timeout: 15000 });
 });
 
 test('independent image and video calls overlap, preserving model order', async ({ page }) => {

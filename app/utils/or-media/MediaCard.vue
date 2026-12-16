@@ -2,6 +2,7 @@
 import { computed, onScopeDispose, ref, shallowRef, watch } from 'vue';
 import { useObjectUrl } from '@vueuse/core';
 import { clearReceipt, isActive, readReceipt, unsavedFile, withActiveJob } from './recovery';
+import MediaLoading from './MediaLoading.vue';
 import MediaPreview from './MediaPreview.vue';
 import type { ToolCardContext } from '@or3/plugin-sdk/cards';
 import { liveQuery } from 'dexie';
@@ -58,27 +59,54 @@ const fileId = computed(() => {
     return typeof id === 'string' && id.startsWith('workspace-file-') ? id : '';
 });
 
-watch([origin, fileId, () => props.card.status], ([scope, id], _, cleanup) => {
+const args = computed(() => resultRecord(props.card.args));
+const model = computed(() => String(resultRecord(props.card.result).model || resultRecord(props.card.state).model || args.value.model || ''));
+const ready = ref(false);
+const retry = ref(0);
+const delayed = ref(false);
+watch([() => props.card.status, fileId, ready, retry], ([status, , shown], _, cleanup) => {
+    delayed.value = false;
+    if (status !== 'complete' || shown) return;
+    const timer = setTimeout(() => { delayed.value = true; }, 20000);
+    cleanup(() => clearTimeout(timer));
+}, { immediate: true });
+
+watch([origin, fileId, retry], ([scope, id], _, cleanup) => {
+    ready.value = false;
     preview.value = undefined;
     error.value = '';
     if (!scope) return;
     if (!id) return;
     let revision = 0;
-    const clear = () => { ++revision; preview.value = undefined; };
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const clear = () => {
+        clearTimeout(timer);
+        ++revision;
+        ready.value = false;
+        preview.value = undefined;
+    };
+    // The tool result, Files entry and original can arrive separately.
+    const load = async (hash: string, name: string, current: number, attempt = 0) => {
+        try {
+            const blob = await getFileBlob(hash, scope.db);
+            if (revision !== current) return;
+            if (!blob) {
+                if (attempt < 3) timer = setTimeout(() => void load(hash, name, current, attempt + 1), 1000 * 2 ** attempt);
+                return;
+            }
+            const type = mediaType(kind.value, new Uint8Array(await blob.slice(0, 12).arrayBuffer()));
+            scope.assertCurrent();
+            if (revision !== current) return;
+            preview.value = { filename: name, blob: blob.slice(0, blob.size, type) };
+            error.value = '';
+        } catch {
+            if (revision === current) error.value = 'Could not load the saved preview.';
+        }
+    };
     const sub = liveQuery(() => readPortableWorkspaceFile(scope, id)).subscribe({
-        async next(file) {
+        next(file) {
             clear();
-            const current = revision;
-            try {
-                if (!file) throw new Error();
-                const blob = await getFileBlob(file.hash, scope.db);
-                if (!blob) throw new Error();
-                const type = mediaType(kind.value, new Uint8Array(await blob.slice(0, 12).arrayBuffer()));
-                scope.assertCurrent();
-                if (revision !== current) return;
-                preview.value = { filename: file.name, blob: blob.slice(0, blob.size, type) };
-                error.value = '';
-            } catch { if (revision === current) error.value = 'This file is unavailable.'; }
+            if (file) void load(file.hash, file.name, revision);
         },
         error() { clear(); error.value = 'This file is unavailable.'; },
     });
@@ -117,22 +145,39 @@ async function recover() {
 </script>
 
 <template>
-    <div class="not-prose flex flex-col items-center gap-2 py-3 text-sm">
-        <MediaPreview v-if="preview && origin" v-bind="preview" :kind="kind"
-            :model="String(resultRecord(card.result).model || resultRecord(card.state).model || '')" :scope="origin" />
-        <template v-else-if="unsaved">
+    <div class="not-prose relative flex w-full flex-col items-center gap-2 py-3 text-sm">
+        <template v-if="unsaved">
             <p role="alert">Not saved in Files. Download now before leaving this page.</p>
             <UButton :href="download" :download="unsaved.name" size="sm">Download unsaved {{ kind }}</UButton>
         </template>
-        <UButton v-else-if="pending || recovering" size="sm" variant="outline" color="neutral" :loading="recovering" @click="recover">
+        <UButton v-else-if="(!fileId && pending) || recovering" size="sm" variant="outline" color="neutral" :loading="recovering" @click="recover">
             Retrieve existing video
         </UButton>
         <p v-else-if="!error && !fileId && resultRecord(card.result).recovery" role="status" class="text-muted">
             Video recovery expired. Check Files before generating again.
         </p>
-        <p v-else-if="!error" role="status" class="text-muted">
-            {{ fileId ? 'Loading preview…' : card.status === 'running' ? 'Generating ' + kind + '…' : card.error || 'Media unavailable.' }}
+        <p v-else-if="!fileId && card.status === 'error' && !error" role="alert" class="text-error">
+            {{ card.error || 'Media generation failed.' }}
         </p>
+        <template v-else-if="!error">
+            <MediaLoading v-if="!ready && !delayed" :kind="kind" :running="card.status === 'running' && !fileId"
+                :model="model" :aspect-ratio="args.aspectRatio" />
+            <div v-if="preview && origin" class="media-result flex w-full justify-center"
+                :class="{ waiting: !ready }" :inert="!ready">
+                <MediaPreview v-bind="preview" :kind="kind" :model="model" :scope="origin" @ready="ready = true" />
+            </div>
+            <span v-if="delayed" role="status" class="text-muted">Still waiting for the saved preview. Check Files.</span>
+        </template>
         <p v-if="error" role="alert" class="text-error">{{ error }}</p>
+        <UButton v-if="!unsaved && !pending && (delayed || (fileId && error))" size="sm" variant="outline"
+            color="neutral" @click="retry++">Reload preview</UButton>
     </div>
 </template>
+
+<style scoped>
+.waiting { position: absolute; opacity: 0; pointer-events: none; }
+@media (prefers-reduced-motion: no-preference) {
+    .media-result:not(.waiting) { animation: reveal .3s ease-out; }
+}
+@keyframes reveal { from { opacity: 0; } }
+</style>

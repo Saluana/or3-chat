@@ -9,11 +9,16 @@ import type { WorkspaceOperationScope } from '~/utils/chat/workspace-access';
 import type { MediaKind } from '~~/shared/or-media/types';
 
 const props = defineProps<{ blob: Blob; filename: string; model: string; kind: MediaKind; scope: WorkspaceOperationScope }>();
+const emit = defineEmits<{ ready: [] }>();
 const url = useObjectUrl(() => props.blob);
 const expanded = ref(false);
 const inline = ref<HTMLVideoElement>();
 const player = ref<HTMLVideoElement>();
 const videoRatio = ref(16 / 9);
+function unavailablePreview() {
+    unavailable.value = true;
+    emit('ready');
+}
 function measureVideo() {
     const video = inline.value;
     if (video?.videoHeight) videoRatio.value = video.videoWidth / video.videoHeight;
@@ -75,11 +80,12 @@ function transferPlayback(from?: HTMLVideoElement, to?: HTMLVideoElement) {
 
     <figure class="m-0 flex max-w-full flex-col items-center gap-2"
         :class="{ 'video-preview': kind === 'video' }" :style="{ '--ratio': videoRatio }">
-        <video v-if="kind === 'video'" ref="inline" :src="url" controls playsinline preload="metadata"
-            class="media-inline" :aria-label="filename" @loadedmetadata="measureVideo" @error="unavailable = true" />
+        <video v-if="kind === 'video'" ref="inline" :src="url" controls playsinline preload="auto"
+            class="media-inline" :aria-label="filename" @loadedmetadata="measureVideo"
+            @loadeddata="emit('ready')" @error="unavailablePreview" />
         <button v-else class="block max-w-full cursor-zoom-in rounded-xl focus-visible:outline-offset-4"
             type="button" aria-label="Open image preview" @click="expanded = true">
-            <img class="media-inline" :src="url" :alt="filename" @error="unavailable = true" />
+            <img class="media-inline" :src="url" :alt="filename" @load="emit('ready')" @error="unavailablePreview" />
         </button>
         <span v-if="unavailable" role="alert" class="text-sm text-muted">Preview unavailable. Try downloading the original.</span>
         <figcaption class="flex w-0 min-w-full items-center justify-between gap-2">

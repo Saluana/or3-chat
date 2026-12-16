@@ -52,7 +52,7 @@ import {
 } from '../background-jobs/store';
 import { encryptBackgroundCredential } from './crypto';
 import { createDurableTools } from './tool-plugins';
-import { planDurableBatch, runDurableBatch, resumableCall, type Outcome } from './durable-tools';
+import { matchesReceipt, planDurableBatch, runDurableBatch, resumableCall, type Outcome } from './durable-tools';
 import { getScopedAdmissionKey, hasAdmissionCancelled } from './admission-cancels';
 import { AdmissionCancelledError } from './types';
 import { claimAndRunBackgroundJob } from './lifecycle';
@@ -1214,12 +1214,24 @@ export async function consumeBackgroundStreamWithTools(params: {
                 } else {
                     if (index > 0) await persistToolCheckpoint(calls.slice(index));
                     await assertLease();
+                    let startsPublished = false;
                     completed = await runDurableBatch(batch, signal, params.context.execution!.toolReceipts ?? [],
                         async toolReceipts => {
                             const next = { ...params.context.execution!, toolReceipts };
                             if (!await params.provider.updateJobExecution(params.jobId, next, lease))
                                 throw createBackgroundJobLeaseLostError();
                             params.context.execution = next;
+                            // Publish the original start once, including on lease recovery.
+                            // Never forward receipt state, provider handles or credentials.
+                            if (!startsPublished && batch.every(({ call }) => toolReceipts.some(row => matchesReceipt(call, row)))) {
+                                startsPublished = true;
+                                for (const { call } of batch) {
+                                    const current = toolStates.get(call.id);
+                                    const receipt = toolReceipts.find(row => row.id === call.id)!;
+                                    if (current) setToolState(call.id, { ...current, startedAt: receipt.startedAt });
+                                }
+                                await emitToolState();
+                            }
                         }, async (call, outcome) => {
                             const value = outcome.error ?? outcome.result ?? '';
                             const stored = await retainBackgroundToolResult(historyJob, projectToolResultBounded(value).durable, call.id);

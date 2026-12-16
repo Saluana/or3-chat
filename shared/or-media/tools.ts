@@ -1,11 +1,27 @@
 import type { ToolDefinition } from '~/utils/chat/types';
 import type { MediaKind } from './types';
-import { modelOption } from './catalog';
+import { checkCapabilities, modelOption, type MediaModel } from './catalog';
+
+// An unqualified source on a new video can only be a first-frame image.
+// Both resolvers still authorize the exact file and verify its image signature.
+export function prepareMediaArgs(kind: MediaKind, model: MediaModel, args: Record<string, unknown>) {
+    const input: Record<string, unknown> = { ...args, model: model.id };
+    if (kind === 'video' && (input.action === undefined || input.action === 'generate') && input.source) {
+        if (input.firstFrame !== undefined || input.videoReference !== undefined || input.references !== undefined)
+            throw new Error('Choose a firstFrame image or references. Omit source for a new video.');
+        if (input.source === 'latest:video')
+            throw new Error('Use videoReference for guidance or choose edit or extend for a source video.');
+        input.firstFrame = input.source;
+        delete input.source;
+    }
+    checkCapabilities(model, input);
+    return input;
+}
 
 export function independentMedia(kind: MediaKind, args: Record<string, unknown>) {
     // Numbered edits always read the previous turn, never a sibling.
     if (kind === 'image' && Number.isInteger(args.imageIndex)) return true;
-    const refs = Array.isArray(args.references) ? args.references : [];
+    const refs: unknown[] = Array.isArray(args.references) ? args.references : [];
     return ![...refs, args.firstFrame, args.lastFrame, args.source, args.videoReference]
         .some(ref => typeof ref === 'string' && ref.startsWith('latest:'));
 }
