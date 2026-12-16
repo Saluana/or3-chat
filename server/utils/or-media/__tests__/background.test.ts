@@ -4,7 +4,7 @@ import type { H3Event } from 'h3';
 import { prepareToolResultStorage } from '~~/shared/chat/tool-result-artifact';
 import { createDurableTools } from '../../background-jobs/tool-plugins';
 import { planDurableBatch, runDurableBatch, type Receipt } from '../../background-jobs/durable-tools';
-import type { BackgroundJob } from '../../background-jobs/types';
+import { getChatJobExecution, type BackgroundJob } from '../../background-jobs/types';
 import { readLimitedJsonBody } from '../../security/limited-json-body';
 import { requireCloudMutation } from '../../security/cloud-mutation';
 import { resolveSessionContext } from '../../../auth/session';
@@ -359,4 +359,60 @@ it('returns a private retrieval handle after failed polls and cannot re-submit o
     expect((await run(calls)).get('movie')).toEqual(outcome);
     expect(requests('/videos')).toHaveLength(1);
     expect(requests('/abc')).toHaveLength(3);
+});
+
+it('asks for OpenRouter only on generation and never charges a later connection', async () => {
+    const media = getChatJobExecution(job)!.media!;
+    const original = media.credential;
+    try {
+        media.credential = null;
+        expect((await run()).get('a')?.error).toContain('Connect OpenRouter');
+        expect(env.fetch).not.toHaveBeenCalled();
+        expect(journal[0]?.state.submitted).toBeUndefined();
+    } finally { media.credential = original; }
+});
+
+it.each(['status', 'download', 'truncated download'])('retains the job after an interrupted %s', async stage => {
+    const send = env.fetch.getMockImplementation()!;
+    const target = stage === 'status' ? poll : poll + '/content?index=0';
+    env.fetch.mockImplementation(async (url: string) => {
+        if (url.endsWith('/videos')) return Response.json({ status: 'completed', polling_url: poll });
+        if (url !== target) return send(url);
+        if (stage === 'truncated download') return new Response('0000ftyp');
+        return new Response(new ReadableStream({ start(controller) {
+            controller.error(new TypeError('connection lost'));
+        } }));
+    });
+    const calls = [call('movie', 'video')];
+    const outcome = (await run(calls)).get('movie')!;
+    expect(JSON.parse(outcome.result!).recovery).toMatch(/^v1[.]/);
+    expect(outcome.modelResult).toContain('Retrieve existing video');
+    expect(journal[0]?.state.poll).toBe(poll);
+    expect(await run(calls)).toEqual(new Map([['movie', outcome]]));
+    expect(requests('/videos')).toHaveLength(1);
+    expect(requests(target).map(([, init]) => init.method)).toEqual(['GET', 'GET', 'GET']);
+});
+
+it('finishes after a brief download disconnect without repeating the paid request', async () => {
+    const send = env.fetch.getMockImplementation()!;
+    env.fetch.mockImplementation(async (url: string) => {
+        if (url.includes('/content') && requests('/content?index=0').length === 1)
+            return new Response(new ReadableStream({ start(controller) { controller.error(new Error('offline')); } }));
+        return send(url);
+    });
+    const outcome = (await run([call('movie', 'video')])).get('movie');
+    expect(outcome?.result).toContain('workspace-file-');
+    expect(requests('/videos')).toHaveLength(1);
+    expect(requests('/content?index=0')).toHaveLength(2);
+});
+
+it('stops on a terminal provider failure without offering retrieval or resubmitting', async () => {
+    env.fetch.mockResolvedValueOnce(Response.json({ polling_url: poll }))
+        .mockResolvedValueOnce(Response.json({ status: 'failed' }));
+    const calls = [call('movie', 'video')];
+    const result = await run(calls);
+    expect(result.get('movie')?.error).toContain('Video generation failed');
+    expect(await run(calls)).toEqual(result);
+    expect(requests('/videos')).toHaveLength(1);
+    expect(requests('/abc')).toHaveLength(1);
 });

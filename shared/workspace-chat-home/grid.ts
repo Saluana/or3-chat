@@ -191,19 +191,20 @@ export function flowPhoneTiles(ordered: HomeTile[]) {
     return placed;
 }
 
-export function screenTiles(layout: WorkspaceHomeLayout, compact: boolean) {
-    if (!compact) return homeTiles(layout);
+export function screenTiles(layout: WorkspaceHomeLayout, compact: boolean, visible?: (id: string) => boolean) {
+    const shown = (tile: HomeTile) => !visible || visible(tile.id);
+    if (!compact) return homeTiles(layout).filter(shown);
     const blocks = new Map(blocksOf(layout).map(block => [block.id, block]));
     const saved = layout.compactGrid;
     if (saved && layout.compactColumns === 3) {
         const placed = saved.filter(t => blocks.delete(t.id));
         for (const block of blocks.values()) placed.push(firstOpening(placed, phoneTile(block)));
-        return placed;
+        return placed.filter(shown);
     }
     // Project older two-column homes lazily. Keep phone order and styles,
     // approximate locked heights in square units, and never rewrite desktop.
     const original = saved ? homeTiles({ ...layout, grid: saved }) : homeTiles(layout);
-    return flowPhoneTiles(original.sort(gridOrder).map(tile => {
+    return flowPhoneTiles(original.filter(shown).sort(gridOrder).map(tile => {
         const initial = phoneTile(blocks.get(tile.id)!, tile.w);
         if (saved && tile.w > 6) initial.w = tile.w <= 8 ? 8 : columns;
         if (saved && tile.fixed) {

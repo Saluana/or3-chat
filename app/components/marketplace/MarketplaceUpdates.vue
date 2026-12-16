@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { isSha256 } from '~~/shared/plugins/acquisition/release-metadata';
 import SiteUpdateReview from './SiteUpdateReview.vue';
 import MarketplaceState from './MarketplaceState.vue';
 import { pluginName } from './pluginPresentation';
@@ -278,7 +279,7 @@ async function reviewUpdate(entry: MarketplaceUpdateCheckPlugin): Promise<void> 
     const currentEntry = updateCheck.result.value?.plugins.find(
         (candidate) => candidate.pluginId === entry.pluginId
     );
-    if (!currentEntry || !sameMarketplaceTarget(updateTarget(currentEntry), target)) {
+    if (!isSha256(target.packageTreeSha256) || !currentEntry || !sameMarketplaceTarget(updateTarget(currentEntry), target)) {
         delete approvedUpdates.value[entry.pluginId];
         toast.add({
             title: 'The reviewed release changed',
@@ -298,12 +299,14 @@ async function reviewUpdate(entry: MarketplaceUpdateCheckPlugin): Promise<void> 
         const finished = await install.start({
             pluginId: entry.pluginId,
             version: target.version,
+            installOnly: true,
+            expectedRelease: { releaseId: target.releaseId, packageTreeSha256: target.packageTreeSha256 },
             workspaceId: reviewedWorkspaceId,
             expectedWorkspaceId: reviewedWorkspaceId,
         });
         if (installed.workspaceId.value !== reviewedWorkspaceId) return;
         reportOutcome(entry.pluginId, finished);
-            await Promise.all([installed.load(), refreshUpdates()]);
+        await Promise.all([installed.load(), refreshUpdates()]);
     } finally {
         busyPluginId.value = null;
     }

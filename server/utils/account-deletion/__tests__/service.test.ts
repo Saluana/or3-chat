@@ -11,7 +11,7 @@ import { initializeVersionedJournal, openVersionedJournal } from '../../storage/
 import { requireUnenrolledStorage, versionedStorageScopeId } from '../../storage/versioned-runtime-config';
 import { durableWebhookStore } from '../webhooks';
 import { createDeletionService, installDeletionSchema } from '../service';
-import { runDeletionTurn, type WorkerContext } from '../worker';
+import { runDeletionTurn, type WorkerContext } from '../../../../packages/versioned-storage/runtime/server/account-deletion-worker';
 import { assertAccountOpen, assertUserOpen, registerDeletionService, requireDeletionService } from '../registry';
 
 const mock = vi.hoisted(() => ({
@@ -27,7 +27,7 @@ vi.mock('../billing', () => ({
 }));
 vi.mock('../secrets', () => ({ requireVaultClosureReady: vi.fn(), eraseAccountSecrets: mock.secrets }));
 vi.mock('../sqlite-connect', () => ({ revokeClosureConnections: async () => true }));
-vi.mock('../../storage/account-legacy', () => ({
+vi.mock('../../../../packages/versioned-storage/runtime/server/account-legacy', () => ({
     eraseLegacyWorkspaceBatch: mock.legacy, eraseAccountTemplateBatch: vi.fn(),
 }));
 vi.mock('../../storage/account-generations', () => ({ eraseAccountGenerationBatch: mock.generations }));

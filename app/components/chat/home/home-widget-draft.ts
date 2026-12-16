@@ -35,7 +35,7 @@ export function reconcileHomeWidgets(draft: WorkspaceHomeLayout, published: Work
                     if (!same(current, block) && !same(current, before)) settings.push(block.title);
                     blocks.push(block);
                 }
-            } else if (!current && (liveAssets.has(block.assetId) || draftWidgetHtml(uploads[block.assetId]))) {
+            } else if (!current && !original.has(block.id) && (liveAssets.has(block.assetId) || draftWidgetHtml(uploads[block.assetId]))) {
                 blocks.push(block);
             } else {
                 retired.push(block.title);

@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { Readable } from 'node:stream';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { S3Client } from '@aws-sdk/client-s3';
-import { eraseAccountTemplateBatch, eraseLegacyWorkspaceBatch, LEGACY_EMPTY_CONFIRM_SECONDS, LEGACY_GRANT_DRAIN_SECONDS } from '../account-legacy';
+import { eraseAccountTemplateBatch, eraseLegacyWorkspaceBatch, LEGACY_EMPTY_CONFIRM_SECONDS, LEGACY_GRANT_DRAIN_SECONDS } from '../../../../packages/versioned-storage/runtime/server/account-legacy';
 
 const root = 'host/tenant/user/';
 const key = root + 'sha256:' + 'a'.repeat(64);

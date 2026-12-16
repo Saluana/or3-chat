@@ -58,3 +58,9 @@ it('rejects a lookalike definition and request-supplied billing metadata', async
     await expect(admitMedia(event, session, tools, { ...choices, credential: 'fake' }))
         .rejects.toMatchObject({ statusCode: 409 });
 });
+
+it('admits text turns without binding missing OpenRouter credentials', async () => {
+    state.key = '';
+    await expect(admitMedia(event, session, tools, choices)).resolves.toMatchObject({ credential: null });
+    await expect(mediaCredential(event, session)).rejects.toMatchObject({ statusCode: 401 });
+});

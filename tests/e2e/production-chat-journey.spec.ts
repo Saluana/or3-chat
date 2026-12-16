@@ -4120,17 +4120,61 @@ test('catalog keeps platform identity, honest prices, recent choices and mobile 
     await expect(catalog.getByRole('listitem').first()).toContainText('Catalog new');
 });
 
+test('an editor download failure leaves an editable composer that sends plain text', async ({ page }) => {
+    let blocked = 0;
+    await page.route('**/@tiptap_starter-kit.js*', route => {
+        blocked++;
+        return route.abort('failed');
+    });
+    await openChat(page, '?workspace=1&turns=1');
+    const input = page.getByRole('textbox', { name: 'Message input' });
+    await input.fill('First version');
+    await expect.poll(() => blocked).toBeGreaterThan(0);
+    await expect(input).toHaveText('First version');
+    const draft = 'Plain text after editor failure';
+    await input.fill(draft);
+    await page.getByRole('button', { name: 'Send message' }).click();
+    await expect.poll(async () => (await turnRequests(page))[0]?.at(-1)?.text).toBe(draft);
+});
+
 for (const mobile of [false, true]) {
     test.describe('Assistant passage quotes on ' + (mobile ? 'touch' : 'desktop'), () => {
         test.use({ hasTouch: mobile, isMobile: mobile, viewport: mobile
             ? { width: 390, height: 844 } : { width: 1360, height: 840 } });
+
+        async function startConversation(page: Page, prompt: string) {
+            if (!mobile) return send(page, prompt);
+            await page.getByRole('textbox', { name: 'Message input' }).fill(prompt);
+            await page.getByRole('button', { name: 'Send message' }).tap();
+        }
+
+        if (mobile) test('Send excludes a removed passage from the provider request', async ({ page }) => {
+            await openChat(page, '?workspace=1&turns=1');
+            await startConversation(page, 'Discuss Oaxaca markets.');
+            const answer = page.locator('.cm-markdown-assistant').last();
+            await expect(answer).toContainText('Oaxaca');
+            await expect(page.getByRole('button', { name: 'Stop generation' })).toHaveCount(0);
+            const draft = 'Give me three ideas.';
+            const input = page.getByRole('textbox', { name: 'Message input' });
+            await input.fill(draft);
+            await input.blur();
+            await answer.evaluate(el => window.getSelection()!.selectAllChildren(el.querySelector('p')!));
+            const sendButton = page.getByRole('button', { name: 'Send message' });
+            await expect(sendButton).toBeEnabled();
+            await page.getByRole('button', { name: 'Quote', exact: true }).tap();
+            await page.getByRole('button', { name: 'Remove quote 1' }).tap();
+            await expect(page.getByRole('region', { name: 'Queued passages' })).toHaveCount(0);
+            await sendButton.tap();
+            await expect.poll(async () => (await turnRequests(page))[1]?.filter(m => m.role === 'user').at(-1)?.text)
+                .toBe(draft);
+        });
 
         test('collects selections into an existing draft before explicit Send', async ({ page }, info) => {
             test.setTimeout(150_000);
             if (mobile) await page.addInitScript(() => localStorage.setItem('theme', 'dark'));
             await openChat(page, '?workspace=1&turns=1');
             const prompt = 'Plan a trip to Oaxaca with time for mountain towns and local markets.';
-            await send(page, prompt);
+            await startConversation(page, prompt);
             const answer = page.locator('.cm-markdown-assistant').last();
             await expect(answer).toContainText('local markets');
             await expect(page.getByRole('button', { name: 'Stop generation' })).toHaveCount(0);
@@ -4211,9 +4255,13 @@ for (const mobile of [false, true]) {
             };
             await assertQuoteRowsFit();
             const longQuote = queue.getByRole('button', { name: prompt, exact: true });
-            await longQuote.click();
+            if (mobile) await longQuote.tap();
+            else await longQuote.click();
+            await expect(longQuote).toHaveAttribute('aria-expanded', 'true');
             await assertQuoteRowsFit();
-            await queue.getByRole('button', { name: 'Done', exact: true }).click();
+            const done = queue.getByRole('button', { name: 'Done', exact: true });
+            if (mobile) await done.tap();
+            else await done.click();
             if (!mobile) {
                 await page.getByRole('tabpanel', { name: 'New chat' }).getByRole('textbox', { name: 'Message input' }).click();
                 await page.getByRole('button', { name: 'Close split', exact: true }).click();
@@ -4229,7 +4277,7 @@ for (const mobile of [false, true]) {
                 }
             }
             if (!mobile) {
-                await queue.getByRole('button', { name: 'Edit reply' }).click();
+                await queue.getByRole('button', { name: 'Edit', exact: true }).click();
                 const reply = queue.getByRole('textbox', { name: 'Comment on this passage' });
                 await expect(reply).toBeFocused();
                 expect(await reply.evaluate(el => (el as HTMLTextAreaElement).selectionStart)).toBe('Start here.'.length);
@@ -4244,9 +4292,10 @@ for (const mobile of [false, true]) {
                 await page.locator('.chat-composer-shell').last().screenshot({ path: info.outputPath('expanded-reply.png'), animations: 'disabled' });
                 await queue.getByRole('button', { name: 'Done', exact: true }).click();
                 await expect(reply).toHaveCount(0);
-                await expect(queue.getByRole('button', { name: 'Edit reply' })).toHaveAttribute('aria-expanded', 'false');
+                await expect(queue.getByRole('button', { name: 'Edit', exact: true })).toHaveAttribute('aria-expanded', 'false');
             }
-            await input.click();
+            if (mobile) await input.tap();
+            else await input.click();
             await expect(page.getByRole('button', { name: 'Send message' })).toBeVisible();
             await page.locator('.chat-composer-shell').last().screenshot({ path: info.outputPath('queued-passages.png'), animations: 'disabled' });
             await input.evaluate(el => {
@@ -4260,7 +4309,9 @@ for (const mobile of [false, true]) {
             await expect(queue).toContainText('mountain towns');
             await expect(queue).toContainText('local markets');
             await expect(input).toContainText(draft);
-            await page.getByRole('button', { name: 'Send message' }).click();
+            const sendButton = page.getByRole('button', { name: 'Send message' });
+            if (mobile) await sendButton.tap();
+            else await sendButton.click();
             await expect(queue).toHaveCount(0);
             const sent = page.locator('.cm-text-user').last();
             await expect(sent).toContainText('> mountain towns');

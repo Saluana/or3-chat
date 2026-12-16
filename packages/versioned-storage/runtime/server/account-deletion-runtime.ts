@@ -1,7 +1,7 @@
-import { getShutdownRuntime } from '../shutdown/runtime';
-import { registerDeletionService } from './registry';
-import { createDeletionService, installDeletionSchema } from './service';
-import { runDeletionTurn, type WorkerContext } from './worker';
+import { getShutdownRuntime } from '../../../../server/utils/shutdown/runtime';
+import { registerDeletionService } from '../../../../server/utils/account-deletion/registry';
+import { createDeletionService, installDeletionSchema } from '../../../../server/utils/account-deletion/service';
+import { runDeletionTurn, type WorkerContext } from './account-deletion-worker';
 
 /** Receipts and identity tombstones outlive the intake flag. Disabling the
  * UI cannot abandon a previously confirmed closure or un-fence the account. */

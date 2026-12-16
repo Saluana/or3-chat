@@ -5,7 +5,7 @@ import type { PresignUploadRequest, PresignUploadResponse, StorageGatewayAdapter
 import type { ExternalStorageGenerationUploadIntent } from '../../storage/gateway/generation-upload';
 import { requireStorageWorkspaceAccess } from './workspace-access';
 import { createVersionedReclaimBatch, createVersionedUploadRecovery } from './versioned-recovery';
-import type { VersionedStorageDependencies as Pair } from './versioned-runtime';
+import type { VersionedStorageDependencies as Pair } from '../../../packages/versioned-storage/runtime/server/versioned-runtime';
 
 function fail(statusCode: number, statusMessage: string): never {
     throw createError({ statusCode, statusMessage });

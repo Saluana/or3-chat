@@ -109,6 +109,8 @@ a repair step. When a write is still applying, refresh progress before retrying.
 
 Use **Check for updates** in the admin console. When a version is already approved but still waiting to install, choose **Finish update** and review the version. Choose **Update to …** once and keep the page open until it confirms the installation. If a license changes, open **Shop settings → Review changes**. If a check fails, check for updates again to see the current step.
 
+In **Dashboard → Marketplace → Updates**, choose **Review update** to install the exact release approved for the site. Disabled workspaces stay disabled. If the release changes, check for updates and review it again.
+
 Review the current and proposed versions, any release notes for the proposed
 version, permission changes, and affected workspaces. The update changes the shared code selection for every enabled
 workspace. Existing approvals can carry forward when access is unchanged;

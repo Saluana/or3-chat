@@ -15,7 +15,7 @@ import type { StorageGatewayAdapter } from '../../../storage/gateway/types';
 import { getActiveWebhookStore } from '../../webhooks/store/registry';
 import { initializeVersionedJournal } from '../versioned-journal';
 import { readVersionedStorageMode, requireUnenrolledStorage, versionedStorageScopeId } from '../versioned-runtime-config';
-import { installVersionedStorage } from '../versioned-runtime';
+import { installVersionedStorage } from '../../../../packages/versioned-storage/runtime/server/versioned-runtime';
 
 const runtime = vi.hoisted(() => {
     const sync = { provider: 'sqlite', enabled: true };

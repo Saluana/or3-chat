@@ -29,7 +29,7 @@ export type MediaAdmission = {
     defaults: z.infer<typeof defaults>;
     provider: string;
     providerUserId: string;
-    credential: string;
+    credential: string | null;
     incarnation: string;
     storage: string;
 };
@@ -52,12 +52,18 @@ export async function supportsBackgroundMedia() {
 
 // Bind billing to the selected account and provider endpoint. Never persist a
 // second plaintext key or fall through to owner billing after a BYOK change.
-export async function mediaCredential(event: H3Event, session: SessionContext) {
+async function resolveMediaCredential(event: H3Event, session: SessionContext) {
     const { apiKey, source } = await resolveOpenRouterCredential(event, session);
-    if (!apiKey) throw createError({ statusCode: 401, statusMessage: 'Connect OpenRouter.' });
+    if (!apiKey) return null;
     const credential = createHmac('sha256', getBackgroundJobEncryptionKey())
         .update(JSON.stringify([source, apiKey, useRuntimeConfig().openrouterBaseUrl])).digest('hex');
     return { apiKey, credential };
+}
+
+export async function mediaCredential(event: H3Event, session: SessionContext) {
+    const live = await resolveMediaCredential(event, session);
+    if (!live) throw createError({ statusCode: 401, statusMessage: 'Connect OpenRouter.' });
+    return live;
 }
 
 export async function admitMedia(event: H3Event, session: SessionContext | null, tools: unknown, choices: unknown) {
@@ -68,7 +74,9 @@ export async function admitMedia(event: H3Event, session: SessionContext | null,
         [images, videos].some(plugin => tools.some(def => def.function?.name === plugin.tool.name &&
             !toolDefinitionEquals(def, { type: 'function', function: plugin.tool }))) ||
         !await supportsBackgroundMedia()) throw createError({ statusCode: 409, statusMessage: 'Background media unavailable.' });
-    const { credential } = await mediaCredential(event, session);
+    // Text turns can use another router. An unbound turn must never pick up
+    // a newly connected account or fall back to instance billing mid-turn.
+    const credential = (await resolveMediaCredential(event, session))?.credential ?? null;
     const incarnation = await getActiveSyncGatewayAdapter()!.getHistoryIncarnation!(event, { workspaceId });
     return { provider: session.provider, providerUserId: session.providerUserId, defaults: parsed.data, credential,
         storage: getActiveStorageGatewayAdapter()!.id, incarnation };
