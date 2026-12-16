@@ -95,7 +95,7 @@ export type SendFailureReason =
 export type SendResult =
     | { status: 'accepted'; requestId: string; userMessageId?: string; assistantMessageId?: string }
     | { status: 'rejected'; requestId?: string; reason: SendFailureReason; error?: string; lossyPreview?: import('~~/shared/chat/context-budget').LossyRequestPreview }
-    | { status: 'failed'; requestId: string; reason: SendFailureReason; error: string; userMessageId?: string; assistantMessageId?: string }
+    | { status: 'failed'; requestId: string; reason: SendFailureReason; error: string; userMessageId?: string; assistantMessageId?: string; recoverPrompt?: true }
     | { status: 'aborted'; requestId: string; reason: 'aborted'; userMessageId?: string; assistantMessageId?: string }
     | { status: 'complete'; requestId: string; userMessageId: string; assistantMessageId: string }
     | { status: 'detached'; requestId: string; reason: 'detached'; userMessageId?: string; assistantMessageId?: string };
@@ -128,6 +128,8 @@ export interface ToolExecutionContext {
     callId: string;
     requestId: string;
     abortSignal: AbortSignal;
+    /** Remaining image allowance for this reply before client tool submissions. */
+    generatedImageLimit?: number;
     /** Model settings captured from the request that admitted this tool call. */
     parentModel?: { model: string; thinking: boolean; reasoningEffort?: string | null };
 }

@@ -629,7 +629,7 @@
                     "category": "Using Cloud",
                     "categoryOrder": 1,
                     "order": 4,
-                    "summary": "Understand server-side jobs, admission recovery, deferred history retries, heartbeat timeouts, optional tool round limits, browser and server requirements for delegated chats, retained tool results, incremental text and reasoning polling, in-memory stream retention, workspace capacity, Stop settlement, and continuing a saved answer after worker interruption."
+                    "summary": "Understand automatic media uploads and recovery, server-side jobs, admission recovery, deferred history retries, heartbeat timeouts, optional tool round limits, browser and server requirements for delegated chats, retained tool results, incremental text and reasoning polling, in-memory stream retention, workspace capacity, Stop settlement, and continuing a saved answer after worker interruption."
                 },
                 {
                     "name": "notifications.md",
@@ -1062,6 +1062,15 @@
                     "categoryOrder": 4,
                     "order": 1,
                     "summary": "Trusted admin extensions and instance-wide plugin lifecycle hooks with optional workspace attribution."
+                },
+                {
+                    "name": "or-media.md",
+                    "path": "/plugins/or-media",
+                    "title": "ORImages and ORVideos",
+                    "category": "Using plugins",
+                    "categoryOrder": 1,
+                    "order": 9,
+                    "summary": "Find OpenRouter models and settings, set defaults, check image and video limits, generate mockups and videos in parallel or in the background, edit and preview media, recover interrupted uploads, retrieve existing videos and download unsaved results."
                 },
                 {
                     "name": "tool-cards.md",

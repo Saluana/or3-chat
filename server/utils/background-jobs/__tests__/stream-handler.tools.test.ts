@@ -520,6 +520,31 @@ describe('consumeBackgroundStreamWithTools', () => {
         }
     );
 
+    it('runs an admitted durable handler without handing its client tool to a browser', async () => {
+        const { provider, updateJobExecution, completeJob } = createProvider();
+        const body = { model: 'test-model', messages: [], tools: [clientToolDef] };
+        const execution: BackgroundJobExecution = {
+            version: 1, body, workspaceId: 'ws-1', referer: 'http://localhost:3000', apiKeyCiphertext: 'ciphertext',
+            history: { workspaceId: 'ws-1' } as ChatGenerationAdmissionEnvelope,
+        };
+        await provider.updateJobExecution('job-1', execution, 'worker-1');
+        const execute = vi.fn(async () => ({ result: 'saved' }));
+        const registry = vi.spyOn(await import('../tool-plugins'), 'createDurableTools').mockResolvedValue(
+            new Map([['client_echo', { definition: clientToolDef, execute }]]));
+        const fetch = vi.fn().mockResolvedValueOnce(makeToolCallResponse('client_echo')).mockResolvedValueOnce(makeTextResponse('done'));
+        vi.stubGlobal('fetch', fetch);
+        try {
+            await toolStream({ body, provider, toolRuntime: { client_echo: 'client' },
+                context: streamContext({ body, execution, leaseOwner: 'worker-1' }) });
+            expect(execute).toHaveBeenCalledTimes(1);
+            expect(updateJobExecution.mock.calls.some(([, state]) => state.clientToolCall)).toBe(false);
+            expect(updateJobExecution.mock.calls.some(([, state]) => state.toolReceipts?.[0]?.outcome?.result === 'saved')).toBe(true);
+            expect(fetch.mock.calls[1]?.[1].body).toContain('saved');
+            expect(fetch.mock.calls[1]?.[1].body).not.toContain('toolReceipts');
+            expect(completeJob).toHaveBeenCalledOnce();
+        } finally { registry.mockRestore(); }
+    });
+
     it('parks a client tool call with a restart-safe continuation', async () => {
         const { provider, updateJob, updateJobExecution, completeJob } =
             createProvider();

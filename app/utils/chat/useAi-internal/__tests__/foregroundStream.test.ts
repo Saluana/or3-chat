@@ -243,6 +243,63 @@ describe('runForegroundStreamLoop', () => {
         }
         expect(executeTool).toHaveBeenCalledTimes(acknowledged ? 1 : 0);
     });
+    it('checks the routed handler per call and waits for dependencies', async () => {
+        const { runForegroundStreamLoop } = await import('../foregroundStream');
+        const { prepareToolRouting } = await import('~/utils/chat/tool-routing');
+        const { getDb, getWorkspaceGeneration } = await import('~/db/client');
+        const db = getDb();
+        const messages = [{ role: 'user' as const, content: [{ type: 'text' as const, text: 'go' }] }];
+        const definition = { type: 'function' as const, function: { name: 'draw', description: 'draw',
+            parameters: { type: 'object' as const, properties: { source: { type: 'string' } } } } };
+        let round = 0;
+        openRouterStreamMock.mockImplementation(async function* () {
+            if (++round === 1) {
+                for (const source of ['first', 'second', 'latest']) {
+                    const args = JSON.stringify({ action: 'call', name: 'draw', arguments: { source } });
+                    yield { type: 'tool_call', tool_call: { id: source, type: 'function',
+                        function: { name: TOOL_ROUTING_TOOL, arguments: args } } };
+                }
+            } else yield { type: 'text', text: 'Finished' };
+        });
+        const signal = new AbortController().signal;
+        const started = deferred<void>();
+        const trace: string[] = [];
+        const registry = { ...useToolRegistry(), getEnabledDefinitions: () => [definition],
+            executeTool: async (name: string, json: string) => {
+                const { source } = JSON.parse(json);
+                trace.push('start ' + source);
+                if (source === 'first') await started.promise;
+                if (source === 'second') started.resolve();
+                trace.push('end ' + source);
+                return { result: source, toolName: name, timedOut: false };
+            } };
+        setHookEngine(createTypedHookEngine(createHookEngine()));
+        const registration = registry.registerTool(definition, () => '', {
+            supportsParallel: args => args.source !== 'latest',
+        });
+        try {
+            const toolRouting = await prepareToolRouting({
+                db, threadId: 'thread-1', user: { id: 'u1', index: 1, data: {
+                    tool_routing: { hint: '', known: ['draw'], noTool: false },
+                } } as Parameters<typeof prepareToolRouting>[0]['user'],
+                admit: async () => undefined, messages, tools: [definition], apiKey: null, signal, background: false,
+                preference: { db, workspaceGeneration: getWorkspaceGeneration(), maxContextTokens: null, maxToolRounds: null,
+                    experimentalToolRouting: true, experimentalPromptSelection: false, decisionModel: 'model', fastModel: 'model' },
+                registry,
+            });
+            await runForegroundStreamLoop({ apiKey: 'key', modelId: 'model', orMessages: messages,
+                tools: [toolRoutingDefinition], toolRouting, modalities: ['text'], abortSignal: signal,
+                assistantId: 'assistant-routed', streamId: 'stream-routed', threadId: 'thread-1',
+                streamAcc: { append: vi.fn() }, hooks: { doAction: vi.fn(async () => {}) },
+                toolRegistry: registry, persistAssistant: async () => null, assistantFileHashes: [], activeToolCalls: new Map(),
+                tailAssistant: { value: null }, rawMessages: { value: [] } });
+            expect(trace).toEqual(['start first', 'start second', 'end second', 'end first', 'start latest', 'end latest']);
+        } finally {
+            registration.dispose();
+            setHookEngine(null);
+        }
+    });
+
     it('rejects buffered late text when Stop occurs during progress persistence', async () => {
         const entered = deferred<void>(); const release = deferred<void>();
         const controller = new AbortController();

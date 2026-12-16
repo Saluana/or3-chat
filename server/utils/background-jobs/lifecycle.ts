@@ -1,5 +1,6 @@
 import { serializeError } from '~~/shared/errors';
 import { randomUUID } from 'node:crypto';
+import { resumableCall } from './durable-tools';
 import type { BackgroundJob, BackgroundJobProvider, DurableBackgroundJobProvider, JobUpdate } from './types';
 import { getChatJobExecution } from './types';
 import type { BackgroundStreamParams } from './stream-handler';
@@ -56,7 +57,7 @@ function hasUnsafeInterruptedTool(job: BackgroundJob): boolean {
     return (job.tool_calls ?? []).some(
         (call) =>
             call.status !== 'pending' &&
-            (!call.id || !checkpointed.has(call.id))
+            (!call.id || !checkpointed.has(call.id) && !resumableCall(getChatJobExecution(job), call.id, call.argument_fingerprint))
     );
 }
 
@@ -64,7 +65,7 @@ function pendingToolCleanup(job: BackgroundJob): JobUpdate | null {
     if ((job.attempts ?? 0) <= 1 || !job.tool_calls?.length) return null;
     const checkpointed = new Set(getChatJobExecution(job)?.checkpointedToolCallIds ?? []);
     const retained = job.tool_calls.filter(
-        (call) => call.id && checkpointed.has(call.id)
+        (call) => call.id && (checkpointed.has(call.id) || resumableCall(getChatJobExecution(job), call.id, call.argument_fingerprint))
     );
     return retained.length === job.tool_calls.length
         ? null

@@ -44,7 +44,11 @@ export interface RegisteredTool {
     ownerPluginId?: string;
     chatOptInKey?: string;
     requiresChatOptIn?: boolean;
+    /** Related host tools can follow an explicit tool selection until separately toggled. */
+    enabledWith?: readonly string[];
     workflowPolicy?: WorkflowToolRegistrationPolicy;
+    /** Foreground opt-in for trusted host tools only. */
+    supportsParallel?: (args: Record<string, unknown>) => boolean;
     timeoutMs?: number;
     dispose: () => boolean;
     _owner: symbol;
@@ -78,7 +82,8 @@ export const toolRegistryState: ToolRegistryState = g.__or3ToolRegistry;
 export const toolReadOnlyRegistrations: WeakSet<RegisteredTool> = g.__or3ToolReadOnlyRegistrations;
 
 export function isChatToolSelected(tool: RegisteredTool, preferences: ChatToolPreferences): boolean {
-    return preferences.tools[tool.definition.function.name] ?? !tool.requiresChatOptIn;
+    return preferences.tools[tool.definition.function.name] ??
+        (!tool.requiresChatOptIn || !!tool.enabledWith?.some(name => preferences.tools[name] === true));
 }
 
 export function isToolAvailable(tool: RegisteredTool, context: ToolAvailabilityContext): boolean {

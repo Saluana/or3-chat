@@ -1,4 +1,6 @@
 import { filterTurnCatalog } from '~/core/hooks/workspace-actions';
+import { workspaceFilesAvailable } from '~/utils/chat/workspace-access';
+import { hasMediaGeneration } from '~~/shared/or-media/types';
 import { maxChatModelImages } from '~~/shared/chat/attachment-limits';
 import type { Ref } from 'vue';
 import type { useToast } from '#imports';
@@ -573,7 +575,8 @@ export function createTurnPreparation(ports: {
         const hasBrowserTools = enabledToolDefs.some((tool) => tool.runtime === 'client');
         const browserToolCapability = forceForeground || !hasBrowserTools || !backgroundStreamingAllowed.value
             ? undefined : await getBackgroundClientToolCapability(preparationSignal, { onNetwork: markExternalWait });
-        const browserToolBridgeAvailable = !browserToolCapability || browserToolCapability.available;
+        const browserToolBridgeAvailable = (!browserToolCapability || browserToolCapability.available) &&
+            (!hasMediaGeneration(advertisedToolDefs) || (browserToolCapability?.durableMedia === true && workspaceFilesAvailable()));
         const allowBackgroundStreaming = !forceForeground && !requestScope.projectContext && backgroundStreamingAllowed.value && browserToolBridgeAvailable
             && modalities.length === 1 && modalities[0] === 'text';
         enabledToolDefs = placeServerModelSearch(enabledToolDefs, allowBackgroundStreaming && browserToolCapability?.serverModelSearch === true);

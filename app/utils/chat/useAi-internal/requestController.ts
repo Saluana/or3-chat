@@ -61,7 +61,7 @@ export type RequestTerminal = {
     /** Ordinary failed/aborted sends remove a genuinely empty placeholder. */
     deleteEmpty?: boolean;
     /** The existing tracker owns background persistence and its retry queue. */
-    persistence?: 'request' | 'tracker' | 'canonical';
+    persistence?: 'request' | 'tracker' | 'canonical' | 'superseded';
     /** Re-read already-finalized local canonical history before projecting UI. */
     canonicalFinalized?: boolean;
     attempt?: number;
@@ -416,7 +416,10 @@ export function finalizeRequest(
             result.effectError = error;
         }
         try {
-            if (terminal.persistence === 'tracker') {
+            if (terminal.persistence === 'superseded') {
+                result.superseded = true;
+                request.persistence.value = 'superseded';
+            } else if (terminal.persistence === 'tracker') {
                 request.persistence.value = 'tracker';
                 if (terminal.canonicalFinalized && request.assistantMessageId) {
                     let row: StoredMessage | undefined;
