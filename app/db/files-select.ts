@@ -191,7 +191,7 @@ export async function listImagePage(input: {
     cursor?: ImageIndexedCursor | null;
     /** Optional membership restriction (view/search/used-in-docs). */
     hashes?: ReadonlySet<string> | null;
-}): Promise<ImagePage> {
+}, db = getDb()): Promise<ImagePage> {
     if (!Number.isFinite(input.limit) || input.limit <= 0) {
         throw new Error('Image page limit must be a positive finite number.');
     }
@@ -205,7 +205,6 @@ export async function listImagePage(input: {
     }
 
     const { field, direction } = PAGE_SORT_INDEX[input.sort];
-    const db = getDb();
     // A filter that fits on one page already supplies every candidate primary
     // key. Searching for them in gallery order could walk the entire library.
     if (!cursor && input.hashes && input.hashes.size <= limit) {

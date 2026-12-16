@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /** The Shop and My plugins. My plugins also works while the Shop is closed. Prompts and connectors live in their own places. */
-import { computed, nextTick, onActivated, onBeforeUnmount, onDeactivated, onMounted, reactive, ref, shallowReactive, shallowRef, useTemplateRef, watch } from 'vue';
+import { computed, nextTick, onActivated, onBeforeUnmount, onDeactivated, onMounted, reactive, ref, shallowRef, useTemplateRef, watch } from 'vue';
 import type { PanePluginApi } from '~/plugins/pane-plugin-api.client';
 import type { ShopFront } from '~~/shared/shop/storefront';
 import { SHOP_KIND_LABELS, type ShopItemKind } from '~~/shared/shop/listings';
@@ -19,6 +19,7 @@ import ShopFeatured from './ShopFeatured.vue';
 import ShopLibrary from './ShopLibrary.vue';
 import ShopPluginPage from './ShopPluginPage.vue';
 import ShopStorefront from './ShopStorefront.vue';
+import { sameListing, shopDetailsCache } from './shop-details-cache';
 import { shopError, shopNoun } from './shop-ui';
 
 defineOptions({ name: 'ShopPane' });
@@ -82,8 +83,7 @@ const loadingDetails = ref(false);
 const loadingLinked = ref(false);
 const failedLinkedId = ref<string | null>(null);
 let selectedMutated = false;
-const detailsCache = shallowReactive(new Map<string, ShopPluginDetails>());
-const pendingDetails = new Map<string, AbortController>();
+const mediaCache = shopDetailsCache((id, signal) => fetchDetails(id, signal, false, true));
 
 // Commit filters with their results so pending requests cannot relabel the previous grid.
 const shelf = ref('');
@@ -160,6 +160,7 @@ async function load(): Promise<void> {
         if (loadingLibrary) {
             const answer = await $fetch<PluginLibrary, '/api/shop/library'>('/api/shop/library', { signal });
             if (!signal.aborted && revision === libraryRevision) {
+                clearDetailsCache();
                 library.value = answer;
                 libraryDirty.value = false;
             }
@@ -278,17 +279,7 @@ function fetchDetails(id: string, signal: AbortSignal, listing = false, media = 
 }
 
 async function loadFeaturedDetails(id: string): Promise<void> {
-    if (detailsCache.has(id) || pendingDetails.has(id)) return;
-    const controller = new AbortController();
-    pendingDetails.set(id, controller);
-    try {
-        const answer = await fetchDetails(id, controller.signal, false, true);
-        if (!controller.signal.aborted) detailsCache.set(id, answer);
-    } catch {
-        // The hero can always use its bundled artwork.
-    } finally {
-        if (pendingDetails.get(id) === controller) pendingDetails.delete(id);
-    }
+    try { await mediaCache.media(id); } catch { /* The hero has bundled artwork. */ }
 }
 
 function applyDetails(answer: ShopPluginDetails): void {
@@ -306,18 +297,18 @@ async function loadDetails(force = false): Promise<void> {
     detailRequest?.abort();
     detailsFailed.value = false;
     detailsUnavailable.value = false;
-    const cached = !force ? detailsCache.get(plugin.pluginId) : undefined;
+    const cached = !force ? mediaCache.get(plugin.pluginId) : undefined;
     if (cached) details.value = cached;
 
     const controller = new AbortController();
     detailRequest = controller;
-    loadingDetails.value = !cached || force;
+    loadingDetails.value = true;
     try {
         const data = await fetchDetails(plugin.pluginId, controller.signal);
         if (controller.signal.aborted) return;
-        const answer = cached?.detailsAvailable && !cached.mediaPending && data.mediaPending
+        const answer = cached && sameListing(cached.plugin, data.plugin) && data.mediaPending
             ? { ...cached, plugin: data.plugin } : data;
-        if (!selectedMutated) detailsCache.set(plugin.pluginId, answer);
+        if (!selectedMutated) mediaCache.remember(answer);
         const focusedHeading = !details.value && currentView.value?.querySelector('[data-shop-heading]') === document.activeElement;
         applyDetails(answer);
         if (focusedHeading) await focusHeading();
@@ -326,7 +317,7 @@ async function loadDetails(force = false): Promise<void> {
         detailsFailed.value = true;
         detailsUnavailable.value = (error as { statusCode?: number } | null)?.statusCode === 404;
         if (detailsUnavailable.value) {
-            detailsCache.delete(plugin.pluginId);
+            mediaCache.forget(plugin.pluginId);
             details.value = null;
         }
     } finally {
@@ -340,7 +331,7 @@ async function loadDetails(force = false): Promise<void> {
 function refreshDetails(): void {
     if (!selected.value) return;
     selectedMutated = false;
-    detailsCache.delete(selected.value.pluginId);
+    mediaCache.forget(selected.value.pluginId);
     void loadDetails(true);
 }
 
@@ -357,10 +348,8 @@ if (import.meta.client) changes.on((plugin) => {
         if (isActive.value) void load();
         else listRequest?.abort();
     }
-    if (!plugin) return;
-    detailsCache.delete(plugin.pluginId);
-    pendingDetails.get(plugin.pluginId)?.abort();
-    pendingDetails.delete(plugin.pluginId);
+    if (!plugin) { clearDetailsCache(); return; }
+    mediaCache.forget(plugin.pluginId);
     if (selected.value?.pluginId === plugin.pluginId) {
         selectedMutated = true;
         if (details.value) details.value = { ...details.value, plugin };
@@ -510,7 +499,7 @@ async function openLinkedPlugin(id: string): Promise<void> {
         selectedMutated = false;
         detailsFailed.value = false;
         detailsUnavailable.value = false;
-        detailsCache.set(id, answer);
+        mediaCache.remember(answer);
         details.value = answer;
         selected.value = answer.plugin;
         await focusHeading();
@@ -567,13 +556,12 @@ function consumeIntents(): boolean {
 watch(view, syncTabView);
 watch(() => session.data.value?.shopEnabled, (enabled) => {
     shopOpen.value = enabled === true;
+    clearDetailsCache();
     if (enabled && mounted && !consumeIntents() && view.value === 'home' && !catalog.value
         && !listRequest && !loadingLinked.value && !selected.value && !failedLinkedId.value) void load();
 });
 function clearDetailsCache(): void {
-    for (const controller of pendingDetails.values()) controller.abort();
-    pendingDetails.clear();
-    detailsCache.clear();
+    mediaCache.clear();
 }
 function resetPaneData(): void {
     clearTimeout(searchTimer);
@@ -598,6 +586,18 @@ function resetPaneData(): void {
 watch([() => session.data.value?.session?.user?.id, sessionVersion], () => {
     resetPaneData();
     scrollTo(0);
+}, { flush: 'sync' });
+watch(() => {
+    const current = session.data.value?.session;
+    return JSON.stringify([current?.role, current?.authorizationRevision, [...(current?.entitlements ?? [])].sort()]);
+}, () => {
+    clearDetailsCache();
+    if (!mounted || paneSessionVersion !== sessionVersion.value) return;
+    if (selected.value) {
+        details.value = null;
+        void loadDetails(true);
+    }
+    void load();
 }, { flush: 'sync' });
 watch(workspaceId, (next, previous) => {
     clearTimeout(searchTimer);
@@ -657,7 +657,7 @@ onBeforeUnmount(() => {
                         <UButton class="self-start" color="neutral" variant="ghost" icon="i-lucide-arrow-left" @click="closePlugin">
                             {{ view === 'library' ? 'My plugins' : 'Shop' }}
                         </UButton>
-                        <ShopPluginPage v-if="details" :plugin="details.plugin" :details="details" :failed="detailsFailed" :unavailable="detailsUnavailable" :checking="loadingDetails" :shareable="view === 'home' && shopOpen && !detailsFailed" @refresh="refreshDetails" />
+                        <ShopPluginPage v-if="details" :plugin="details.plugin" :details="details" :load-media="mediaCache.media" :failed="detailsFailed" :unavailable="detailsUnavailable" :checking="loadingDetails" :shareable="view === 'home' && shopOpen && !detailsFailed" @refresh="refreshDetails" />
                         <div v-else class="shop-message">
                             <h2 tabindex="-1" class="text-2xl font-semibold outline-none" data-shop-heading>{{ selected.name }}</h2>
                             <p>{{ selected.summary }}</p>
@@ -755,7 +755,7 @@ onBeforeUnmount(() => {
                                     <h3 class="text-lg font-semibold">Nothing in the Shop yet</h3>
                                     <p class="text-(--ui-text-muted)">Things appear here when an administrator adds them.</p>
                                 </div>
-                                <ShopFeatured v-else-if="!catalog.storefront && featured.length" v-model:selected-id="featuredId" :plugins="featured" :fallback="!catalog.featured.length" :details-cache="detailsCache" :load-details="loadFeaturedDetails" @open="openPlugin" />
+                                <ShopFeatured v-else-if="!catalog.storefront && featured.length" v-model:selected-id="featuredId" :plugins="featured" :fallback="!catalog.featured.length" :details-cache="mediaCache.ready" :load-details="loadFeaturedDetails" @open="openPlugin" />
 
                                 <ShopStorefront v-if="!filtering && rows.length" :front="automatic" automatic @open="openPlugin" @all="seeAll($event, true)" />
                                 <section v-else-if="catalog.items.length && (filtering || catalog.storefront || catalog.total > 1)" :aria-label="filtering ? 'Results' : `All ${noun()}`" data-shop-results data-shop-section="results">

@@ -48,6 +48,7 @@ import { getDb } from '~/db/client';
 import { newId } from '~/db/util';
 import { parseHashes } from '~/utils/files/attachments';
 import { createOrRefFile } from '~/db/files';
+import { getBuiltinMentionFilter } from '../mention-filter-identity';
 import { captureChatMediaScope } from '~/utils/chat/media-scope';
 import {
     shouldKeepAssistantMessage,
@@ -91,7 +92,7 @@ type ChatSettings = {
 /**
  * Minimal hook interface required by continue operations.
  */
-type HooksLike = {
+type HooksLike = Partial<Pick<import('~/core/hooks/typed-hooks').TypedHookEngine, 'hasFilter' | 'hasOnlyFilter' | 'captureFilterChain'>> & {
     applyFilters: (name: string, value: unknown) => Promise<unknown>;
 };
 
@@ -122,6 +123,7 @@ export type ContinueMessageContext = {
     streamAcc: StreamAccumulatorLike;
     streamState: { finalized: boolean };
     hooks: HooksLike;
+    cloudStorage?: import('../attachment-identity').AttachmentStorage;
     effectiveApiKey: Ref<string | null>;
     hasInstanceKey: Ref<boolean>;
     hasUserKey: Ref<boolean>;
@@ -374,7 +376,13 @@ export async function continueMessageImpl(
         });
 
         const selection = resolveOpenRouterLegacySelection({ model: modelOverride || ctx.defaultModelId });
+        const beforeSend = 'ai.chat.messages:filter:before_send';
+        const builtin = getBuiltinMentionFilter();
+        const unchanged = ctx.hooks.captureFilterChain?.([beforeSend]);
+        const deferOriginals = Boolean(ctx.cloudStorage?.enabled && unchanged && ctx.hooks.hasFilter &&
+            (!ctx.hooks.hasFilter(beforeSend) || (builtin && ctx.hooks.hasOnlyFilter?.(beforeSend, builtin))));
         let orMessages = await buildOpenRouterMessagesForSend({
+            cloudStorage: ctx.cloudStorage, deferOriginals,
             signal: continuationAbortController.signal,
             effectiveMessages: sanitizedEffectiveMessages,
             assistantHashes: [],
@@ -389,6 +397,7 @@ export async function continueMessageImpl(
             acceptsAudioInput: acceptsAudioInput(ctx.catalogModel?.(selection.requestModel)),
         });
 
+        if (deferOriginals && !unchanged?.()) throw new Error('Chat filters changed while preparing attachments. Retry the request.');
         const filteredMessages = await ctx.hooks.applyFilters(
             'ai.chat.messages:filter:before_send',
             { messages: orMessages }

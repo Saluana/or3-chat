@@ -6,6 +6,14 @@ import { getOfflineWorkspace } from '~/composables/auth/offline-workspace';
 
 const verifiedPolicies = new Map<string, FilePolicy>();
 
+type PolicyListener = (workspaceId: string, policy: FilePolicy) => void;
+const listeners = new Set<PolicyListener>();
+
+export function subscribeVerifiedFilePolicy(listener: PolicyListener): () => void {
+    listeners.add(listener);
+    return () => { listeners.delete(listener); };
+}
+
 export function isCloudFileStorageConfigured(): boolean {
     try {
         const config = useRuntimeConfig().public;
@@ -30,7 +38,24 @@ export function getVerifiedFilePolicy(workspaceId: string): FilePolicy | undefin
     return verifiedPolicies.get(workspaceId);
 }
 
+export function isCurrentCachePolicy(workspaceId: string, policy: FilePolicy): boolean {
+    const current = verifiedPolicies.get(workspaceId);
+    return !current || (current.maxCacheBytes === policy.maxCacheBytes &&
+        current.maxCachedFileBytes === policy.maxCachedFileBytes && current.retentionDays === policy.retentionDays);
+}
+
+type PolicyRequest = { controller: AbortController; result: Promise<FilePolicy>; readers: number };
+const pendingPolicies = new Map<string, PolicyRequest>();
+
+/** Session transitions invalidate in-flight authority. Keep previously verified
+ * workspace settings available for offline local intake only. */
+export function cancelFilePolicyRequests() {
+    for (const request of pendingPolicies.values()) request.controller.abort();
+    pendingPolicies.clear();
+}
+
 export async function loadFilePolicy(workspaceId: string, signal?: AbortSignal): Promise<FilePolicy> {
+    signal?.throwIfAborted();
     // Local intake can proceed offline after this workspace's settings were
     // verified. Uploads still pass the server's current policy on reconnect.
     if (typeof navigator !== 'undefined' && !navigator.onLine) {
@@ -38,11 +63,39 @@ export async function loadFilePolicy(workspaceId: string, signal?: AbortSignal):
         if (policy) return policy;
         throw new Error('Connect once to load this workspace’s file storage settings.');
     }
-    const policy = await withStorageDeadline(async requestSignal => {
-        const response = await fetch(`/api/storage/policy?workspaceId=${encodeURIComponent(workspaceId)}`, { cache: 'no-store', signal: requestSignal });
-        if (!response.ok) throw new Error('File storage settings are unavailable. Please retry.');
-        return FilePolicySchema.parse(await response.json());
-    }, signal);
-    verifiedPolicies.set(workspaceId, policy);
-    return policy;
+    let pending = pendingPolicies.get(workspaceId);
+    if (!pending) {
+        const controller = new AbortController();
+        const result = withStorageDeadline(async requestSignal => {
+            const response = await fetch(`/api/storage/policy?workspaceId=${encodeURIComponent(workspaceId)}`, {
+                cache: 'no-store', signal: requestSignal,
+            });
+            if (!response.ok) throw new Error('File storage settings are unavailable. Please retry.');
+            return FilePolicySchema.parse(await response.json());
+        }, controller.signal).then(policy => {
+            controller.signal.throwIfAborted();
+            const changed = !verifiedPolicies.has(workspaceId) || !isCurrentCachePolicy(workspaceId, policy);
+            verifiedPolicies.set(workspaceId, policy);
+            if (changed) {
+                for (const listener of listeners) {
+                    try { listener(workspaceId, policy); } catch { /* Maintenance cannot block file access. */ }
+                }
+            }
+            return policy;
+        }).finally(() => {
+            if (pendingPolicies.get(workspaceId)?.controller === controller) pendingPolicies.delete(workspaceId);
+        });
+        pending = { controller, result, readers: 0 };
+        pendingPolicies.set(workspaceId, pending);
+    }
+    pending.readers++;
+    try {
+        // One cancelled upload must not abort another reader's policy check.
+        return await (signal ? withStorageDeadline(() => pending.result, signal) : pending.result);
+    } finally {
+        if (--pending.readers === 0 && pendingPolicies.get(workspaceId) === pending) {
+            pendingPolicies.delete(workspaceId);
+            pending.controller.abort();
+        }
+    }
 }

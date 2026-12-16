@@ -1,3 +1,4 @@
+import { subscribePrivateCacheReset } from '~/utils/private-cache-reset';
 /**
  * @module app/core/theme/backgrounds
  *
@@ -28,6 +29,9 @@ import type {
     ThemeBackgrounds,
 } from '../../theme/_shared/types';
 import { getFileBlob } from '../../db/files';
+import { getDb } from '~/db/client';
+import { subscribeFileInvalidation } from '~/db/file-cache-invalidation';
+import { captureImageOwner } from '~/utils/files/image-originals';
 import { isBrowserWithDocument } from '../../utils/env';
 
 const CACHE_KEY = '__or3ThemeBackgroundTokenCache';
@@ -35,6 +39,31 @@ const DEFAULT_REPEAT = 'repeat';
 const DEFAULT_SIZE = '150px';
 
 type TokenCache = Map<string, string | Promise<string | null>>;
+const imageProperties = ['--app-content-bg-1', '--app-content-bg-2', '--app-sidebar-bg-1',
+    '--app-header-gradient', '--app-bottomnav-gradient'];
+
+function revoke(url: string) {
+    if (typeof document !== 'undefined') {
+        // Revocation alone does not clear pixels already decoded by CSS.
+        const style = document.documentElement.style;
+        for (const key of imageProperties) {
+            if (style.getPropertyValue(key).includes(url)) style.setProperty(key, 'none');
+        }
+    }
+    URL.revokeObjectURL(url);
+}
+
+let release: (() => void) | undefined;
+function bindBackgroundScope() {
+    if (release || !isBrowserWithDocument()) return;
+    const stopWorkspace = subscribePrivateCacheReset(revokeBackgroundBlobs);
+    const stopFiles = subscribeFileInvalidation((db, hashes) => {
+        if (db !== getDb()) return;
+        for (const hash of hashes) invalidateBackgroundToken(hash);
+    });
+    release = () => { stopWorkspace(); stopFiles(); };
+}
+if (import.meta.hot) import.meta.hot.dispose(() => { release?.(); revokeBackgroundBlobs(); });
 
 function getCache(): TokenCache {
     const g = globalThis as typeof globalThis & {
@@ -58,7 +87,7 @@ export function revokeBackgroundBlobs() {
     const cache = getCache();
     for (const url of cache.values()) {
         if (typeof url === 'string' && url.startsWith('blob:')) {
-            URL.revokeObjectURL(url);
+            revoke(url);
         }
     }
     cache.clear();
@@ -76,7 +105,7 @@ export function invalidateBackgroundToken(hash: string) {
     const cache = getCache();
     const url = cache.get(hash);
     if (typeof url === 'string' && url.startsWith('blob:')) {
-        URL.revokeObjectURL(url);
+        revoke(url);
     }
     cache.delete(hash);
 }
@@ -100,11 +129,13 @@ export function createThemeBackgroundTokenResolver() {
             return token;
         }
         const hash = token.slice('internal-file://'.length);
+        bindBackgroundScope();
+        const owner = captureImageOwner();
         const cached = cache.get(hash);
         if (cached !== undefined) return cached;
 
         const pending = getFileBlob(hash).then(blob => {
-            if (!blob || cache.get(hash) !== pending) return null;
+            if (!blob || !owner.current() || cache.get(hash) !== pending) return null;
             const url = URL.createObjectURL(blob);
             cache.set(hash, url);
             return url;

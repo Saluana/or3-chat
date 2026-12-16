@@ -56,6 +56,9 @@ import { DEFAULT_FILE_POLICY, STATIC_FILE_CEILING } from '~~/shared/storage/file
 import { getVerifiedFilePolicy, isCloudFileStorageConfigured, isCloudFileStorageEnabled, loadFilePolicy } from '~/core/storage/file-policy';
 import { isGenerationStorageId, PendingCloudDeleteError } from '~/core/storage/generation';
 import { usableFileBlob } from '~/core/storage/file-cache';
+import { warmSelectedImage } from '~/utils/files/image-previews';
+import { reclaimImagePreviewBytes } from './image-previews';
+import { captureImageOwner } from '~/utils/files/image-originals';
 import { getOfflineWorkspace } from '~/composables/auth/offline-workspace';
 
 /** Capture the owner before extension callbacks can yield or switch workspaces. */
@@ -291,7 +294,11 @@ async function changeRefCount(
 export async function createOrRefFile(
     file: Blob,
     name: string,
-    owner?: { assertCurrent(): void; onDirectUpload?(): void }
+    owner?: {
+        assertCurrent(): void;
+        onDirectUpload?(): void;
+        onVerifiedFile?(hash: string, file: Blob): void;
+    }
 ): Promise<FileMeta> {
     return (await createOrRefFileWithStatus(file, name, owner)).meta;
 }
@@ -303,6 +310,7 @@ export async function createOrRefFileWithStatus(
 ): Promise<{ meta: FileMeta; created: boolean }> {
     const warning = localStorageWarning();
     const { db, assertCurrent } = captureFileWrite();
+    const imageOwner = file.type?.startsWith('image/') ? captureImageOwner(db) : undefined;
     const assertCurrentDb = () => {
         owner?.assertCurrent();
         assertCurrent();
@@ -346,7 +354,11 @@ export async function createOrRefFileWithStatus(
     if (!direct && typeof browserStorage?.estimate === 'function') {
         const storage = await browserStorage.estimate();
         assertCurrentDb();
-        const projected = (storage.usage ?? 0) + file.size;
+        let projected = (storage.usage ?? 0) + file.size;
+        if (storage.quota && projected > storage.quota) {
+            projected -= await reclaimImagePreviewBytes(db, projected - storage.quota, assertCurrentDb).catch(() => 0);
+            assertCurrentDb();
+        }
         if (storage.quota && projected > storage.quota) {
             throw new Error('Browser storage is full. Save your local originals before freeing space, or use Cloud upload.');
         }
@@ -421,10 +433,16 @@ export async function createOrRefFileWithStatus(
                 assertCurrentDb();
                 return incremented;
             });
-        if (changed) await notifyFileRefChanges([changed.notification]);
+        if (changed) {
+            if (imageOwner && kind === 'image' && changed.row.hash === hash)
+                warmSelectedImage(db, changed.row, file, direct, imageOwner);
+            await notifyFileRefChanges([changed.notification]);
+        }
         const incremented = changed?.row;
         if (incremented) {
             await releaseIfOwnerChanged(incremented);
+            if (incremented.hash === hash && incremented.size_bytes === file.size)
+                owner?.onVerifiedFile?.(hash, file);
             if (import.meta.dev) {
                 console.debug('[files] ref existing', {
                     hash: hash.slice(0, 8),
@@ -530,15 +548,18 @@ export async function createOrRefFileWithStatus(
             tableName: FILE_TABLE,
         };
     });
+    // Both transaction branches set storedMeta before the write can commit.
+    const finalMeta = storedMeta!;
+    if (imageOwner && kind === 'image' && finalMeta.hash === hash)
+        warmSelectedImage(db, finalMeta, file, direct, imageOwner);
     await notifyFileRefChanges(referenceChanges);
     if (wasCreated()) {
         try { await hooks.doAction('db.files.create:action:after', actionPayload); }
         catch (error) { console.warn('[files] File committed; notification failed', error); }
     }
     await releaseIfOwnerChanged(storedMeta!);
-    // storedMeta is always set within the transaction, but TypeScript doesn't track this
-    // Use non-null assertion since the transaction guarantees the value is set
-    const finalMeta = storedMeta!;
+    if (finalMeta.hash === hash && finalMeta.size_bytes === file.size)
+        owner?.onVerifiedFile?.(hash, file);
     if (import.meta.dev) {
         console.debug(wasCreated() ? '[files] created' : '[files] ref existing', {
             hash: finalMeta.hash.slice(0, 8),
@@ -593,7 +614,7 @@ export async function getFileMeta(hash: string, db = getDb()): Promise<FileMeta 
  */
 export async function getFileBlob(hash: string, db = getDb(), options?: { localOnly?: boolean }): Promise<Blob | undefined> {
     return options?.localOnly
-        ? usableFileBlob(await db.file_blobs.get(hash))
+        ? usableFileBlob(await db.file_blobs.get(hash), db)
         : ensureFileBlob(hash, db);
 }
 
@@ -605,7 +626,7 @@ export async function ensureFileBlob(
     db = getDb()
 ): Promise<Blob | undefined> {
     const row = await db.file_blobs.get(hash);
-    const local = await usableFileBlob(row);
+    const local = await usableFileBlob(row, db);
     if (local) return local;
     if (!import.meta.client) return undefined;
     try {

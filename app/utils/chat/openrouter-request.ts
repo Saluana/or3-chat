@@ -1,3 +1,4 @@
+import { usageMessages } from './attachment-identity';
 import type { ToolDefinition, ToolChoice } from './types';
 import type { ORContentPart, ORMessage as BuiltMessage } from '~/core/auth/openrouter-build';
 import type { StreamedFieldMode } from '~~/shared/openrouter/parseOpenRouterSSE';
@@ -139,7 +140,7 @@ export async function prepareOpenRouterDispatch(params: OpenRouterStreamParams):
             requestedCompletionTokens: policy.requestedCompletionTokens ?? params.maxCompletionTokens },
             countTokensApprox, params.signal, async (request) => {
             const { messages, ...configuration } = request;
-            return estimateMeasuredChatRequest({ model: request.model, messages, tools: request.tools,
+            return estimateMeasuredChatRequest({ model: request.model, messages: usageMessages(messages, params.signal), tools: request.tools,
                 modalities: request.modalities, configuration, usage: params.contextPolicy?.measuredUsage,
                 countText: countTokensApprox });
         });

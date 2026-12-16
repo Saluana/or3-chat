@@ -55,7 +55,13 @@ export function useShopRecommendations() {
     const session = useSessionContext({ autoLoad: false });
     const userId = computed(() => session.data.value?.session?.user?.id);
     const workspaceId = computed(() => session.data.value?.session?.workspace?.id);
-    const key = computed(() => userId.value && workspaceId.value ? JSON.stringify([userId.value, workspaceId.value]) : null);
+    const key = computed(() => {
+        const current = session.data.value?.session;
+        return userId.value && workspaceId.value ? JSON.stringify([
+            userId.value, workspaceId.value, current?.role, current?.authorizationRevision,
+            [...(current?.entitlements ?? [])].sort(),
+        ]) : null;
+    });
     const cache = useState<{ key: string; result?: Recommendations; loading: boolean; failed: boolean } | null>(
         'shop-recommendations', () => null,
     );
@@ -101,7 +107,7 @@ export function useShopRecommendations() {
     }
 
     return {
-        userId, workspaceId, current, pendingPluginIds, settingUp,
+        userId, workspaceId, accessKey: key, current, pendingPluginIds, settingUp,
         setupTarget, setupFailed, setupFailedHere, setupRetryRevision, retrySetup, load,
     };
 }

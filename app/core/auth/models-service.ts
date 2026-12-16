@@ -4,12 +4,12 @@ import { parseModelPrice } from '~~/shared/ai/model-catalog';
  * @module app/core/auth/models-service
  *
  * Purpose:
- * Fetches the OpenRouter model catalog, caches it in localStorage, and
+ * Fetches the OpenRouter model catalog, shares its workspace cache, and
  * provides the canonical model list used by search, selectors, and chat.
  *
  * Responsibilities:
  * - Fetch models from OpenRouter via the shared SDK client
- * - Cache the catalog in localStorage with configurable TTL (default 1 hour)
+ * - Use the same 48-hour freshness window as the workspace model store
  * - Return cached data on network failure (resilient fallback)
  * - Normalize SDK model types to the local `OpenRouterModel` shape
  *
@@ -19,7 +19,7 @@ import { parseModelPrice } from '~~/shared/ai/model-catalog';
  *
  * Constraints:
  * - Client-only (guards against SSR via `typeof window` checks)
- * - localStorage may be unavailable in private browsing; cache writes fail silently
+ * - Import a local legacy catalog only for a compatible connection.
  *
  * @see shared/openrouter/sdk-v1-compat for catalog pagination
  * @see core/search/useModelSearch for search indexing on top of this catalog
@@ -31,6 +31,8 @@ import { fetchBrowserOpenRouterCatalog } from '~~/shared/openrouter/catalog';
 import { normalizeSDKError } from '~~/shared/openrouter/errors';
 import type { OpenRouterModel } from '~~/shared/openrouter/types';
 import { OPENAI_MODEL_PREFIX } from '~~/shared/openai/models';
+import { CATALOG_MAX_STALE_MS, CATALOG_TTL_MS, LEGACY_CATALOG, modelCatalogIdentity } from './catalog-identity';
+import { subscribePrivateCacheReset } from '~/utils/private-cache-reset';
 import { openAiKeyHeaders } from './useOpenAiKey';
 import { isServerRouteAvailable } from '~/utils/chat/server-route';
 import { useRuntimeConfig } from '#imports';
@@ -39,7 +41,7 @@ import { openRouterModelListSchema } from '~~/shared/openrouter/types';
 // Re-export the type from shared location for consumers
 export type { OpenRouterModel } from '~~/shared/openrouter/types';
 
-/** Shape of the cached model catalog stored in localStorage. */
+/** Original fetch time is preserved through cache reads. */
 export interface ModelCatalogCache {
     data: OpenRouterModel[];
     fetchedAt: number;
@@ -60,55 +62,36 @@ export interface ModelCatalogResult extends CatalogProvenance {
 }
 
 export type PlatformCatalogStatus = 'loading' | 'ready' | 'stale' | 'unavailable' | 'disconnected';
-export type CatalogOptions = { force?: boolean; ttlMs?: number; onPlatformStatus?: (platform: 'openai' | 'openrouter', status: PlatformCatalogStatus, provenance?: CatalogProvenance) => void };
+export type CatalogOptions = {
+    force?: boolean;
+    ttlMs?: number;
+    onPlatformStatus?: (platform: 'openai' | 'openrouter', status: PlatformCatalogStatus, provenance?: CatalogProvenance) => void;
+    /** The store owns the asynchronous, workspace-local cache. */
+    fallback?: (platform: 'openai' | 'openrouter') => Promise<ModelCatalogResult | undefined>;
+};
 
-const CACHE_KEY = 'openrouter_model_catalog_v1';
+// Standalone callers share one in-memory reference. Workspace requests go
+// through the store's normal freshness, cancellation and persistence rules.
+let recent: (ModelCatalogCache & { owner: string }) | undefined;
+let cacheEpoch = 0;
+let stopRecent: (() => void) | undefined;
 
-function saveCache(data: OpenRouterModel[], fetchedAt: number): void {
-    try {
-        if (typeof window === 'undefined') return;
-        const payload: ModelCatalogCache = { data, fetchedAt };
-        localStorage.setItem(CACHE_KEY, JSON.stringify(payload));
-    } catch {
-        // localStorage may fail in private browsing - ignore
-    }
-}
-
-function loadCache(): Pick<ModelCatalogResult, 'data' | 'fetchedAt'> | null {
+function legacyCache(): Pick<ModelCatalogResult, 'data' | 'fetchedAt'> | null {
     try {
         if (typeof window === 'undefined') return null;
-        const raw = localStorage.getItem(CACHE_KEY);
+        const raw = localStorage.getItem(LEGACY_CATALOG);
         if (!raw) return null;
         const parsed = JSON.parse(raw) as { data?: unknown; fetchedAt?: unknown };
         const validated = openRouterModelListSchema.safeParse(parsed.data);
         if (!validated.success) return null;
-        return { data: validated.data, fetchedAt: typeof parsed.fetchedAt === 'number'
-            && Number.isSafeInteger(parsed.fetchedAt) && parsed.fetchedAt > 0 ? parsed.fetchedAt : null };
-    } catch {
-        return null;
-    }
+        const fetchedAt = typeof parsed.fetchedAt === 'number' && Number.isSafeInteger(parsed.fetchedAt)
+            && parsed.fetchedAt > 0 ? parsed.fetchedAt : null;
+        if (fetchedAt && (fetchedAt > Date.now() || Date.now() - fetchedAt >= CATALOG_MAX_STALE_MS)) return null;
+        return { data: validated.data, fetchedAt };
+    } catch { return null; }
 }
 
-/**
- * Purpose:
- * Fetches the full OpenRouter model catalog, using localStorage as a
- * read-through cache. Falls back to stale cache on network errors.
- *
- * Behavior:
- * 1. Check localStorage cache; return if fresh (within `ttlMs`).
- * 2. Call OpenRouter SDK `models.list()`.
- * 3. Persist result to localStorage and return.
- * 4. On error, return stale cache if available; otherwise throw.
- *
- * @param opts.force - Bypass cache and always fetch from network.
- * @param opts.ttlMs - Cache lifetime in ms (default 1 hour).
- *
- * @example
- * ```ts
- * const models = await fetchModels();
- * const fresh  = await fetchModels({ force: true });
- * ```
- */
+/** Fetch available platforms, retaining each provider's own timestamp. */
 export async function fetchModels(opts?: {
     force?: boolean;
     ttlMs?: number;
@@ -125,7 +108,15 @@ export async function fetchModelCatalog(opts?: CatalogOptions): Promise<ModelCat
         const result = { data, source: 'openai-live' as const, fetchedAt: Date.now() };
         report?.('openai', data.length ? 'ready' : 'disconnected', result);
         return result;
-    }, error => { report?.('openai', 'unavailable'); throw error; });
+    }, async error => {
+        const fallback = await opts?.fallback?.('openai');
+        if (fallback) {
+            report?.('openai', 'stale', fallback);
+            return fallback;
+        }
+        report?.('openai', 'unavailable');
+        throw error;
+    });
     const openRouter = fetchOpenRouterModelCatalog(opts).then(result => {
         report?.('openrouter', result.stale ? 'stale' : result.data.length ? 'ready' : 'disconnected', result); return result;
     }, error => { report?.('openrouter', 'unavailable'); throw error; });
@@ -135,7 +126,7 @@ export async function fetchModelCatalog(opts?: CatalogOptions): Promise<ModelCat
         return result;
     });
     const first = await Promise.any([usable(openRouter), usable(openAi)]).catch(() => openRouter);
-    return first.source === 'openai-live'
+    return first.source === 'openai-live' || first.source === 'openai-cache'
         ? { ...first, openRouterPending: openRouter.then(result => result.data, () => []) }
         : { ...first, openAiPending: openAi.then(result => result.data, () => []) };
 }
@@ -155,49 +146,49 @@ async function fetchOpenAiModels(): Promise<OpenRouterModel[]> {
     return openRouterModelListSchema.parse(await response.json());
 }
 
-async function fetchOpenRouterModelCatalog(opts?: {
-    force?: boolean;
-    ttlMs?: number;
-}): Promise<ModelCatalogResult> {
-    const ttlMs = opts?.ttlMs ?? 1000 * 60 * 60; // 1 hour
-    if (!opts?.force) {
-        const cached = loadCache();
-        if (
-            cached &&
-            cached.fetchedAt !== null &&
-            Date.now() - cached.fetchedAt <= ttlMs &&
-            cached.data.length
-        ) {
-            return { ...cached, source: 'openrouter-cache' };
-        }
+async function fetchOpenRouterModelCatalog(opts?: CatalogOptions): Promise<ModelCatalogResult> {
+    if (typeof window !== 'undefined' && !opts?.fallback) {
+        stopRecent ??= subscribePrivateCacheReset(() => {
+            recent = undefined;
+            cacheEpoch++;
+        });
     }
-
+    const epoch = cacheEpoch;
+    const ttlMs = opts?.ttlMs ?? CATALOG_TTL_MS;
+    const scope = modelCatalogIdentity();
     const { apiKey } = useUserApiKey();
-    const runtimeConfig = useRuntimeConfig() as {
-        public?: { ssrAuthEnabled?: boolean; openRouter?: { baseUrl?: string } };
-    };
+    const runtimeConfig = useRuntimeConfig();
     await hydrateUserApiKeyFromKv();
+    if (epoch !== cacheEpoch || scope.memory !== modelCatalogIdentity().memory) throw new DOMException('Connection changed', 'AbortError');
     const key = apiKey.value;
+    const current = () => epoch === cacheEpoch && modelCatalogIdentity().memory === scope.memory && apiKey.value === key;
+    const cached = !opts?.fallback && recent?.owner === scope.memory &&
+        Date.now() - recent.fetchedAt < CATALOG_MAX_STALE_MS
+        ? { data: recent.data, fetchedAt: recent.fetchedAt }
+        : scope.legacy && !key ? legacyCache() : null;
+    if (!opts?.force && cached?.fetchedAt && Date.now() - cached.fetchedAt < ttlMs && cached.data.length) {
+        return { ...cached, source: 'openrouter-cache' };
+    }
     try {
+        let data: OpenRouterModel[];
         if (runtimeConfig.public?.ssrAuthEnabled === true) {
-            // The Cloud route needs an account. A loaded signed-out session keeps the cache.
             const payload = getCachedSessionPayload();
             if (payload && payload.session?.authenticated !== true)
-                return { ...(loadCache() ?? { data: [], fetchedAt: null }), source: 'openrouter-cache' };
+                return { data: [], fetchedAt: null, source: 'openrouter-cache' };
             const response = await fetch('/api/openrouter/models', { signal: AbortSignal.timeout(20_000), method: 'POST', credentials: 'same-origin', cache: 'no-store', redirect: 'error', headers: { 'content-type': 'application/json', 'x-or3-cloud-intent': CLOUD_MUTATION_INTENT }, body: '{}' });
             if (!response.ok) throw new Error('OpenRouter model catalog unavailable.');
-            const data = openRouterModelListSchema.parse(await response.json());
-            const fetchedAt = Date.now(); saveCache(data, fetchedAt);
-            return { data, fetchedAt, source: 'openrouter-live' };
+            data = openRouterModelListSchema.parse(await response.json());
+        } else {
+            data = await fetchBrowserOpenRouterCatalog(key ?? '', runtimeConfig.public?.openRouter?.baseUrl);
         }
-        const models = await fetchBrowserOpenRouterCatalog(key ?? '', runtimeConfig.public?.openRouter?.baseUrl);
-
+        if (!current()) throw new DOMException('Connection changed', 'AbortError');
         const fetchedAt = Date.now();
-        saveCache(models, fetchedAt);
-        return { data: models, fetchedAt, source: 'openrouter-live' };
+        if (typeof window !== 'undefined' && !opts?.fallback) recent = { data, fetchedAt, owner: scope.memory };
+        return { data, fetchedAt, source: 'openrouter-live' };
     } catch (error) {
-        // Fallback to cache on any error
-        const cached = loadCache();
+        if (!current()) throw error;
+        const fallback = await opts?.fallback?.('openrouter');
+        if (fallback) return fallback;
         if (cached?.data.length) return { ...cached, source: 'openrouter-cache', stale: true };
 
         const normalized = normalizeSDKError(error);

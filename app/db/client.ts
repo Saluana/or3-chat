@@ -17,6 +17,7 @@ import Dexie, { type Table, type Transaction } from 'dexie';
 import { shallowRef } from 'vue';
 import { isBrowser } from '~/utils/env';
 import { installHistoryRevisionTracking } from '~/utils/chat/history-revisions';
+import { installFileCacheInvalidation } from './file-cache-invalidation';
 import type { NativeRecoveryCheckpoint } from '~/utils/chat/native-recovery';
 import type { PersistedWorkspaceTabDraft } from '~/components/chat/chat-input/types';
 import { LRUCache } from 'lru-cache';
@@ -199,6 +200,27 @@ export interface WorkspaceDraftVersionRow {
     draft: PersistedWorkspaceTabDraft | null;
 }
 
+/** Local-only metadata. Updating recency must never rewrite the Blob. */
+export interface FileCacheAccessRow {
+    hash: string;
+    last_used_at: number;
+}
+
+export interface ImagePreviewRow {
+    hash: string;
+    width: number;
+    version: number;
+    source_type: string;
+    source_bytes: number;
+    source_created_at: number;
+    source_storage_id?: string;
+    source_provider_id?: string;
+    created_at: number;
+    expires_at: number;
+    bytes: number;
+    blob: Blob;
+}
+
 // Dexie database versioning & schema
 /**
  * Purpose:
@@ -223,6 +245,8 @@ export class Or3DB extends Dexie {
     attachments!: Table<Attachment, string>;
     file_meta!: Table<FileMeta, string>; // hash as primary key
     file_blobs!: Table<FileBlobRow, string>; // hash as primary key -> Blob
+    file_cache_access!: Table<FileCacheAccessRow, string>;
+    image_previews!: Table<ImagePreviewRow, [string, number]>;
     posts!: Table<Post, string>;
     file_transfers!: Table<FileTransfer, string>;
     notifications!: Table<Notification, string>;
@@ -555,12 +579,21 @@ export class Or3DB extends Dexie {
         const threadsStore = physicalStoreName('threads');
         this.version(34).stores({ [threadsStore]: stores[threadsStore] + ', summary_message_id' });
 
+        // These disposable tables are born in the protected namespace. Adding
+        // them requires no migration of originals, metadata or pending writes.
+        const derivedStores = {
+            file_cache_access: 'hash',
+            image_previews: '[hash+width], hash, [created_at+bytes+expires_at+version+hash+width]',
+        };
+        this.version(35).stores(Object.fromEntries(Object.entries(derivedStores)
+            .map(([name, schema]) => [physicalStoreName(name), schema])));
+
         // Keep the existing logical accessors and transaction API. Table objects
         // carry their real physical names, so Dexie scopes/hooks remain native.
         const table = this.table.bind(this);
         this.table = ((name: string) => table(physicalStoreName(name))) as typeof this.table;
-        for (const entry of retired) {
-            Object.defineProperty(this, entry.name, { configurable: true, value: this.table(entry.name) });
+        for (const name of [...retired.map(entry => entry.name), ...Object.keys(derivedStores)]) {
+            Object.defineProperty(this, name, { configurable: true, value: this.table(name) });
         }
         const transaction = this.transaction.bind(this);
         this.transaction = ((mode: string, ...args: unknown[]) => {
@@ -604,6 +637,7 @@ export class Or3DB extends Dexie {
         // Derived-key maintenance must run on every instance, including
         // workspace DBs, and independently of sync capture suppression.
         installDerivedIndexHooks(this);
+        installFileCacheInvalidation(this);
         installHistoryRevisionTracking(this);
     }
 }

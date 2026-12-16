@@ -1031,9 +1031,12 @@ async function open(target: FileListRow | string) {
         const meta = await origin.db.file_meta.get(hash);
         if (!sameImage() || meta?.kind !== 'image' || !isSupportedRasterMimeType(meta.mime_type)) return;
         origin.assertCurrent();
-        const { getFileBlob } = await import('~/db/files');
+        const [{ getFileBlob }, { imagePreview }] = await Promise.all([
+            import('~/db/files'), import('~/utils/files/image-previews'),
+        ]);
         if (!sameImage()) return;
-        const blob = await getFileBlob(meta.hash, origin.db);
+        const blob = await imagePreview(hash, 960, () => getFileBlob(hash, origin.db),
+            { db: origin.db, current: sameImage });
         if (!blob || !sameImage()) return;
         origin.assertCurrent();
         await readWorkspaceItem(origin, { kind: 'file', id: row.id });

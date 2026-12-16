@@ -8,6 +8,7 @@ import { readPortableWorkspaceFile } from '~/composables/plugins/portable-worksp
 import { getPaletteHostContext } from '~/composables/search/useCommandPalette';
 import { getActiveWorkspaceId, subscribeActiveWorkspaceDb } from '~/db/client';
 import { getFileBlob } from '~/db/files';
+import { imagePreview } from '~/utils/files/image-previews';
 import { resultRecord } from '~/utils/chat/portable-result-card';
 import { captureWorkspaceOperation } from '~/utils/chat/workspace-access';
 import { hasSupportedRasterBlobSignature, isSupportedRasterMimeType } from '~~/shared/files/file-kind';
@@ -74,10 +75,14 @@ watch([() => file.value?.hash, scope], async ([hash, origin], _, onCleanup) => {
     let url = '';
     onCleanup(() => { current = false; if (url) URL.revokeObjectURL(url); });
     try {
-        const blob = await getFileBlob(hash, origin.db);
-        if (!blob || !await hasSupportedRasterBlobSignature(blob, mimeType)) return;
+        const blob = await imagePreview(hash, 960, async () => {
+            const original = await getFileBlob(hash, origin.db);
+            if (!original || !await hasSupportedRasterBlobSignature(original, mimeType)) return;
+            return original.slice(0, original.size, mimeType);
+        }, { db: origin.db, current: () => current });
+        if (!blob) return;
         origin.assertCurrent();
-        if (current) preview.value = url = URL.createObjectURL(blob.slice(0, blob.size, mimeType));
+        if (current) preview.value = url = URL.createObjectURL(blob);
     } catch {
         // The catalog entry can still be opened while its original is unavailable.
     }

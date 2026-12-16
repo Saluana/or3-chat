@@ -130,18 +130,32 @@ test('mobile workspace cold-starts and saves local work offline', async ({ page,
   await reopened.keyboard.press('ControlOrMeta+K');
   const query = reopened.locator('[data-test="command-palette-input"]');
   await query.fill('doc: Offline field notes');
-  await expect(reopened.getByRole('option', { name: /Offline field notes/ })).toBeVisible();
+  // A restored tab and its document can both have this title.
+  await expect(reopened.locator('[role="option"][id^="or3-palette-option-document"]')
+    .filter({ hasText: 'Offline field notes' })).toBeVisible();
   await reopened.keyboard.press('Escape');
+  await expect(query).toBeHidden();
 
-  await reopened.getByRole('button', { name: 'Files', exact: true }).first().click();
-  const files = reopened.getByRole('region', { name: 'Workspace Files' });
+  const rail = reopened.getByRole('list', { name: 'Side rail', exact: true });
+  const filesButton = rail.getByRole('button', { name: 'Files', exact: true });
+  const filesPanel = reopened.getByRole('tabpanel', { name: 'Files', exact: true });
+  const files = filesPanel.getByRole('region', { name: 'Workspace Files' });
+  async function openFiles() {
+    await expect(filesButton).toBeVisible();
+    // A restored Files tab may already own the pane when hydration finishes.
+    await expect(async () => {
+      if (!await filesPanel.isVisible()) await filesButton.click();
+      await expect(files).toBeVisible({ timeout: 2400 });
+    }).toPass({ timeout: 12_000 });
+  }
+  await openFiles();
   const original = 'Original file saved with no connection.';
   await files.getByLabel('Upload files', { exact: true }).setInputFiles({
     name: 'field-notes.txt', mimeType: 'text/plain', buffer: Buffer.from(original),
   });
   await expect(files.getByRole('button', { name: 'Open field-notes.txt', exact: true })).toBeVisible();
   await reopened.reload();
-  await reopened.getByRole('button', { name: 'Files', exact: true }).first().click();
+  await openFiles();
   await files.getByRole('button', { name: 'Open field-notes.txt', exact: true }).click();
   const preview = reopened.getByRole('complementary', { name: 'File preview', exact: true });
   const download = reopened.waitForEvent('download');
@@ -150,6 +164,9 @@ test('mobile workspace cold-starts and saves local work offline', async ({ page,
   expect(await readFile(localCopy, 'utf8')).toBe(original);
 
   const navigation = reopened.getByRole('complementary', { name: 'Navigation', exact: true });
+  if (!await navigation.getByRole('button', { name: 'New project', exact: true }).isVisible()) {
+    await rail.getByRole('button', { name: 'Home', exact: true }).click();
+  }
   await navigation.getByRole('button', { name: 'New project', exact: true }).click();
   const project = reopened.getByRole('dialog', { name: 'New Project', exact: true });
   await project.getByPlaceholder('Project title').fill('Offline expedition');

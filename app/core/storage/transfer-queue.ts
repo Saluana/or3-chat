@@ -3,7 +3,7 @@ import { normalizeError, presentError, parseRetryAfter, errorDiagnostics } from 
 import Dexie, { liveQuery } from 'dexie';
 import { invalidateFirstBindEligibility } from '~/core/sync/history-incarnation';
 import { getDb, getWorkspaceDb } from '~/db/client';
-import type { Or3DB } from '~/db/client';
+import type { FileBlobRow, Or3DB } from '~/db/client';
 import { nowSec, nextClock, getWriteTxTableNames } from '~/db/util';
 import { useHooks } from '~/core/hooks/useHooks';
 import type { FileMeta } from '~/db/schema';
@@ -25,7 +25,7 @@ import { err, reportError } from '~/utils/errors';
 import { getActiveStorageProvider } from './provider-registry';
 import type { ObjectStorageProvider, PresignedUrlResult } from './types';
 import { isGenerationStorageId } from './generation';
-import { cacheDownloadedFile, cleanupFileCache, markUploadedFileCached, usableFileBlob } from './file-cache';
+import { cacheDownloadedFile, cleanupFileCache, markUploadedFileCached, usableFileBlob, type PressureAdmission } from './file-cache';
 import { isCloudFileStorageConfigured, isCloudFileStorageEnabled, loadFilePolicy } from './file-policy';
 import type { FilePolicy } from '~~/shared/storage/file-policy';
 import { withStorageDeadline } from './storage-request';
@@ -107,7 +107,9 @@ export class FileTransferQueue {
     private leaseDurationMs: number;
     private maxDownloadBytes: number;
     private readonly workerId = createRuntimeUuid();
+    private freshDownloads = new WeakMap<Or3DB, Map<string, Promise<Blob>>>();
     private completedDownloads = new Map<string, Blob>();
+    private admissions = new Map<string, PressureAdmission>();
     private directUploads = 0;
     private leaseRenewals = new Map<string, ReturnType<typeof setInterval>>();
     private claimTokens = new Map<string, string>();
@@ -146,6 +148,7 @@ export class FileTransferQueue {
         this.accountId = accountId;
         if (scopeChanged) {
             this.scopeGeneration++;
+            this.admissions.clear();
             this.partialDownloads.clear();
             this.recoveryCursor = undefined;
             this.recoveryComplete = false;
@@ -232,7 +235,7 @@ export class FileTransferQueue {
                 { ...context, dbName: context.db.name }, { meta, blob }), controller.signal, transferDeadlineMs(blob.size));
             this.assertBoundContext(context);
             assertCurrent();
-            if (isCloudFileStorageEnabled()) await markUploadedFileCached(context.db, context.workspaceId, this.provider.id, meta.hash).catch(() => {});
+            if (isCloudFileStorageEnabled()) await markUploadedFileCached(context.db, context.workspaceId, this.provider.id, meta.hash, assertCurrent, storageId).catch(() => {});
             return { ...meta, storage_id: storageId, storage_provider_id: this.provider.id,
                 ...(isGenerationStorageId(storageId) ? { mime_type: normalizeTransferMime(meta.mime_type) } : {}) };
         } finally {
@@ -277,6 +280,7 @@ export class FileTransferQueue {
         this.workspaceId = null;
         this.accountId = null;
         this.scopeGeneration++;
+        this.admissions.clear();
         this.partialDownloads.clear();
         this.pauseRunning();
         if (this.processQueueTimeout) clearTimeout(this.processQueueTimeout);
@@ -429,10 +433,20 @@ export class FileTransferQueue {
         const capturedContext = workspaceId ? { workspaceId, db, scopeGeneration: this.scopeGeneration } : undefined;
         const existing = await db.file_blobs.get(hash);
         if (capturedContext) this.assertBoundContext(capturedContext);
-        const local = await usableFileBlob(existing);
+        const local = await usableFileBlob(existing, db);
         if (capturedContext) this.assertBoundContext(capturedContext);
         if (local) return local;
         if (!capturedContext || !workspaceId) return undefined;
+        const active = this.admissions.get(hash);
+        if (!existing && active) {
+            const meta = await db.file_meta.get(hash);
+            this.assertBoundContext(capturedContext);
+            if (this.admissions.get(hash) === active && active.policyCurrent() &&
+                (queueInstance !== this || getActiveStorageProvider() === this.provider) &&
+                meta && !meta.deleted && meta.clock === active.clock && meta.storage_id === active.row.cache_storage_id &&
+                meta.storage_provider_id === this.provider.id && meta.size_bytes === active.row.blob.size &&
+                active.row.cache_workspace_id === workspaceId && isCloudFileStorageEnabled()) return active.row.blob;
+        }
         if (existing?.blob && existing.cache_accessed_at) {
             // Do not serve or delete an unreadable cached copy. Reuse the same
             // authorized and hash-verified download path as non-admitted originals.
@@ -441,7 +455,7 @@ export class FileTransferQueue {
                 id: createRuntimeUuid(), hash, workspace_id: workspaceId, direction: 'download',
                 state: 'queued', created_at: now, updated_at: now,
                 attempts: 0, bytes_total: 0, bytes_done: 0,
-            }, capturedContext);
+            }, capturedContext, existing);
         }
         const transfer = await this.enqueue(hash, 'download', {
             workspaceId,
@@ -471,17 +485,36 @@ export class FileTransferQueue {
         if (transient) return transient;
         const row = await db.file_blobs.get(hash);
         this.assertBoundContext(capturedContext);
-        const stored = await usableFileBlob(row);
+        const stored = await usableFileBlob(row, db);
         this.assertBoundContext(capturedContext);
         if (stored) return stored;
         // Cache admission may deliberately reject this file. The executing tab's
         // transient bytes are not shared, so retrieve and verify bytes for this caller.
-        return this.readFreshDownload(transfer, capturedContext);
+        return this.readFreshDownload(transfer, capturedContext, row);
     }
 
-    private async readFreshDownload(
+    private async readFreshDownload(transfer: FileTransfer, context: BoundQueueContext, repair?: FileBlobRow): Promise<Blob> {
+        const { db, workspaceId, scopeGeneration } = context;
+        const meta = await db.file_meta.get(transfer.hash);
+        this.assertBoundContext(context);
+        const key = JSON.stringify([this.accountId, scopeGeneration, workspaceId, this.provider.id, transfer.hash,
+            meta?.storage_id, meta?.clock, repair?.cache_accessed_at]);
+        let pending = this.freshDownloads.get(db);
+        if (!pending) this.freshDownloads.set(db, pending = new Map());
+        let request = pending.get(key);
+        if (!request) {
+            request = this.fetchFreshDownload(transfer, context, repair).finally(() => pending.delete(key));
+            pending.set(key, request);
+        }
+        const blob = await request;
+        this.assertBoundContext(context);
+        return blob;
+    }
+
+    private async fetchFreshDownload(
         transfer: FileTransfer,
-        context: BoundQueueContext
+        context: BoundQueueContext,
+        repair?: FileBlobRow,
     ): Promise<Blob> {
         this.assertBoundContext(context);
         const { workspaceId, db } = context;
@@ -491,7 +524,7 @@ export class FileTransferQueue {
         this.running.add(localTransfer.id);
         try {
             const blob = await withStorageDeadline(signal => this.doDownload(localTransfer, signal,
-                { ...context, workspaceId, dbName: db.name, db }), controller.signal, 300_000);
+                { ...context, workspaceId, dbName: db.name, db }, undefined, repair), controller.signal, 300_000);
             this.assertBoundContext(context);
             return blob;
         } finally {
@@ -652,13 +685,21 @@ export class FileTransferQueue {
         const policy = isCloudFileStorageConfigured()
             ? loadFilePolicy(context.workspaceId, controller.signal).catch(() => null) : undefined;
 
+        const admission: { work?: PressureAdmission } = {};
         try {
+            let uploadedId: string | undefined;
             const size = (await context.db.file_meta.get(transfer.hash))?.size_bytes ?? 0;
             await withStorageDeadline(async signal => {
                 if (transfer.direction === 'upload') {
-                    await this.doUpload(transfer, signal, context);
+                    uploadedId = await this.doUpload(transfer, signal, context);
                 } else {
-                    const blob = await this.doDownload(transfer, signal, context, policy);
+                    const blob = await this.doDownload(transfer, signal, context, policy, undefined,
+                        work => {
+                            if (signal.aborted || !this.isBoundContextCurrent(context)) work.close();
+                            else admission.work = work;
+                        });
+                    if (signal.aborted) throw createAbortError();
+                    this.assertBoundContext(context);
                     this.completedDownloads.set(transfer.id, blob);
                 }
             }, controller.signal, transferDeadlineMs(size));
@@ -676,15 +717,26 @@ export class FileTransferQueue {
             if (!markedDone) {
                 return;
             }
+            const underPressure = !!admission.work;
+            if (admission.work) {
+                this.admitAfterDownload(admission.work, context);
+                admission.work = undefined;
+            }
             this.resolveWaiters(transfer.id);
-            if (isCloudFileStorageEnabled()) void (async () => {
-                if (transfer.direction === 'upload' && this.provider.commitUpload) {
-                    await markUploadedFileCached(context.db, context.workspaceId, this.provider.id, transfer.hash);
+            if (!underPressure && isCloudFileStorageEnabled()) void (async () => {
+                const guard = () => {
+                    this.assertBoundContext(context);
+                    if (!isCloudFileStorageEnabled() || (queueInstance === this && getActiveStorageProvider() !== this.provider)) throw createAbortError();
+                };
+                if (this.provider.commitUpload && uploadedId) {
+                    await markUploadedFileCached(context.db, context.workspaceId, this.provider.id, transfer.hash, guard, uploadedId);
                 }
                 const settings = await policy;
                 if (!settings) return;
                 this.assertBoundContext(context);
-                await cleanupFileCache(context.db, context.workspaceId, this.provider, settings);
+                // Admission has already reconciled capacity. Sweep expiry without
+                // another origin scan unless a stale copy actually passes proof.
+                await cleanupFileCache(context.db, context.workspaceId, this.provider, settings, guard, transfer.direction === 'download');
             })().catch(() => {}); // Cache maintenance cannot fail a committed transfer.
         } catch (error) {
             if ((error as Error | undefined)?.name === 'LeaseLostError' || (controller.signal.reason as Error | undefined)?.name === 'LeaseLostError') return;
@@ -794,6 +846,7 @@ export class FileTransferQueue {
 
             this.scheduleProcessQueue(delay);
         } finally {
+            admission.work?.close();
             setTimeout(() => this.completedDownloads.delete(transfer.id), 0);
             this.requeueOnAbort.delete(transfer.id);
             this.stopLeaseRenewal(transfer.id);
@@ -1040,15 +1093,38 @@ export class FileTransferQueue {
             // envelope. A lost response must not preserve local-only provenance.
             await context.db.transaction('rw', ['sync_state'], () => invalidateFirstBindEligibility(context.db));
             await this.assertTransferActive(transfer, context.db, signal);
-            if (!presign.reused) await this.provider.commitUpload({
-                workspaceId: transfer.workspace_id,
-                hash: meta.hash,
-                storageId,
-                intentId: presign.intentId,
-                meta: toCommitMeta(managed ? { ...meta, mime_type: normalizeTransferMime(meta.mime_type) } : meta),
-                storageProviderId: this.provider.id,
-                signal,
-            });
+            if (!presign.reused) {
+                const commit = {
+                    workspaceId: transfer.workspace_id,
+                    hash: meta.hash,
+                    storageId,
+                    intentId: presign.intentId,
+                    meta: toCommitMeta(managed ? { ...meta, mime_type: normalizeTransferMime(meta.mime_type) } : meta),
+                    storageProviderId: this.provider.id,
+                    signal,
+                };
+                try {
+                    await this.provider.commitUpload(commit);
+                } catch (error) {
+                    // Retain neither a signed URL nor a cross-session capability.
+                    // Generation-backed storage reconciles through a fresh presign.
+                    const failure = normalizeError(error, { source: 'storage' });
+                    const transient = failure.status ? [500, 502, 503, 504].includes(failure.status) :
+                        error instanceof TypeError || error instanceof SyntaxError ||
+                        (error instanceof Error && error.name === 'TimeoutError');
+                    if (managed || !this.provider.supports.replayUploadCommit || !presign.intentId ||
+                        !transient || failure.retryAfterMs !== undefined || presign.expiresAt <= Date.now() ||
+                        signal.aborted || !this.uploadsEnabled || !this.isBoundContextCurrent(context)) throw error;
+                    await this.assertTransferActive(transfer, context.db, signal);
+                    const live = await context.db.file_meta.get(meta.hash);
+                    if (live?.clock !== initialRow?.clock || live?.storage_id !== initialRow?.storage_id ||
+                        live?.deleted !== initialRow?.deleted || live?.created_at !== initialRow?.created_at ||
+                        !this.uploadsEnabled || !this.isBoundContextCurrent(context) ||
+                        (queueInstance === this && getActiveStorageProvider() !== this.provider)) throw error;
+                    await this.assertTransferActive(transfer, context.db, signal);
+                    await this.provider.commitUpload(commit);
+                }
+            }
         }
 
         await this.assertTransferActive(transfer, context.db, signal);
@@ -1148,6 +1224,28 @@ export class FileTransferQueue {
         return storageId;
     }
 
+    /** Remote proof can take seconds on a weak connection. Return verified
+     * downloads immediately and share them only for this bounded proof pass. */
+    private admitAfterDownload(work: PressureAdmission, context: TransferExecutionContext) {
+        const { hash, blob } = work.row;
+        const retained = [...this.admissions.values()].reduce((n, item) => n + item.row.blob.size, 0);
+        if (!this.isBoundContextCurrent(context) || this.admissions.size >= 4 ||
+            retained + blob.size > 48 * 1024 * 1024 || this.admissions.has(hash)) {
+            work.close();
+            return;
+        }
+        this.admissions.set(hash, work);
+        const guard = () => {
+            this.assertBoundContext(context);
+            if (this.admissions.get(hash) !== work || !isCloudFileStorageEnabled() ||
+                (queueInstance === this && getActiveStorageProvider() !== this.provider)) throw createAbortError();
+        };
+        void work.run(guard).catch(() => { /* Retain every unproven victim. */ }).finally(() => {
+            if (this.admissions.get(hash) === work) this.admissions.delete(hash);
+            work.close();
+        });
+    }
+
     private async doDownload(
         transfer: FileTransfer,
         signal: AbortSignal,
@@ -1156,7 +1254,9 @@ export class FileTransferQueue {
             dbName: this.db.name,
             db: this.db,
         },
-        policy?: Promise<FilePolicy | null>
+        policy?: Promise<FilePolicy | null>,
+        repair?: FileBlobRow,
+        defer?: (work: PressureAdmission) => void,
     ): Promise<Blob> {
         const meta = await context.db.file_meta.get(transfer.hash);
         if (!meta?.storage_id) {
@@ -1323,13 +1423,20 @@ export class FileTransferQueue {
             try {
                 const settings = await (policy ?? loadFilePolicy(context.workspaceId, signal));
                 this.assertBoundContext(context);
+                const maintenance = isCloudFileStorageEnabled();
                 if (settings) await cacheDownloadedFile(context.db, context.workspaceId, this.provider.id, meta.hash, meta.storage_id, blob, settings,
-                    () => this.assertTransferActive(transfer, context.db, signal));
+                    async () => {
+                        this.assertBoundContext(context);
+                        if ((maintenance && !isCloudFileStorageEnabled()) ||
+                            (queueInstance === this && getActiveStorageProvider() !== this.provider)) throw createAbortError();
+                        await this.assertTransferActive(transfer, context.db, signal);
+                        this.assertBoundContext(context);
+                    }, maintenance ? this.provider : undefined, repair, meta.clock, defer);
             } catch {
                 await this.assertTransferActive(transfer, context.db, signal);
                 // The verified download is usable even when cache admission fails.
             }
-        } else {
+        } else if (!repair) {
             await context.db.transaction('rw', context.db.file_blobs, context.db.file_transfers, async () => {
                 await this.assertTransferActive(transfer, context.db, signal);
                 await context.db.file_blobs.put({ hash: meta.hash, blob });

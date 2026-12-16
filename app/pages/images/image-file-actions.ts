@@ -1,5 +1,7 @@
 import type { FileMeta } from '~/db/schema';
 import { getFileBlob } from '~/db/files';
+import { useSharedPreviewCache } from '~/composables/core/usePreviewCache';
+import { readImageOriginal } from '~/utils/files/image-originals';
 import { getDb, getWorkspaceGeneration } from '~/db/client';
 import { reportError } from '~/utils/errors';
 import { useToast } from '#imports';
@@ -26,12 +28,15 @@ export function captureWorkspaceOwner() {
  */
 export function useImageFileActions() {
     const toast = useToast();
+    const cache = useSharedPreviewCache();
+    const original = (hash: string) => cache.ownedOriginal(hash) ??
+        readImageOriginal(hash, () => getFileBlob(hash));
 
     async function download(meta: FileMeta) {
         const owner = captureWorkspaceOwner();
         let url: string | undefined;
         try {
-            const blob = await getFileBlob(meta.hash);
+            const blob = await original(meta.hash);
             owner.assertCurrent();
             if (!blob) throw new Error('blob missing');
             url = URL.createObjectURL(blob);
@@ -57,7 +62,7 @@ export function useImageFileActions() {
         const owner = captureWorkspaceOwner();
         let blob: Blob;
         try {
-            const resolved = await getFileBlob(meta.hash);
+            const resolved = await original(meta.hash);
             owner.assertCurrent();
             if (!resolved) throw new Error('blob missing');
             blob = resolved;

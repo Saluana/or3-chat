@@ -24,6 +24,7 @@ import { normalizeError, presentError, parseRetryAfter } from '~~/shared/errors'
  */
 import type { ObjectStorageProvider, PresignedUrlResult } from '../types';
 import { FILE_KIND_CAPABILITY } from '~~/shared/files/file-capability';
+import { STORAGE_PROVIDER_IDS } from '~~/shared/cloud/provider-ids';
 import { withStorageDeadline } from '../storage-request';
 
 /**
@@ -98,6 +99,8 @@ export function createGatewayStorageProvider(
         supports: {
             presignedUpload: true,
             presignedDownload: true,
+            replayUploadCommit: id === STORAGE_PROVIDER_IDS.fs ||
+                id === STORAGE_PROVIDER_IDS.s3 || id === STORAGE_PROVIDER_IDS.convex,
         },
 
         async getPresignedUploadUrl(input): Promise<PresignedUrlResult> {

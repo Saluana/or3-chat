@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { onBeforeUnmount, shallowRef, watch } from 'vue';
 import { getFileBlob } from '~/db/files';
+import { imagePreview } from '~/utils/files/image-previews';
 import { useThumbnailUrlCache } from '~/composables/core/useThumbnailUrlCache';
 import type { ConnectorImage } from '~/utils/connectors/connector-result';
 
@@ -14,11 +15,12 @@ watch(() => props.images.map(image => image.hash).join(), async (_key, _previous
     let current = true;
     onCleanup(() => { current = false; });
     for (const hash of retained) cache.release(hash);
-    retained = props.images.map(image => image.hash);
+    retained = props.images.map(image => 'attachment-grid:' + image.hash);
     for (const hash of retained) cache.retain(hash);
     const next: Record<string, string | null> = {};
     await Promise.all(props.images.map(async ({ hash }) => {
-        const state = await cache.ensure(hash, () => getFileBlob(hash)).catch(() => undefined);
+        const state = await cache.ensure('attachment-grid:' + hash, (active, signal) =>
+            imagePreview(hash, 480, () => getFileBlob(hash), { current: active, signal })).catch(() => undefined);
         next[hash] = state?.status === 'ready' && state.url ? state.url : null;
     }));
     if (current) urls.value = next;

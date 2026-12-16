@@ -16,6 +16,12 @@ Project family headers use an original chat's title and actions only when that o
 
 ---
 
+Repeated source searches can reuse normalized text for up to one minute in
+the active workspace. The in-memory cache holds at most 12 entries and 4 MiB.
+Each search still checks access, current source and document revisions, and
+the retrieval byte limit. Switching workspaces, signing out or leaving the
+page clears the cached text.
+
 ## What does it do?
 
 -   Validates incoming project objects with `ProjectSchema`.

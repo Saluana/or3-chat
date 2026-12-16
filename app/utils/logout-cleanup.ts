@@ -27,6 +27,7 @@ import { clearWorkspaceDbsOnLogout } from '~/utils/workspace-db-logout';
 import type { SessionPayload } from '~/composables/auth/useSessionContext';
 import { stopWorkspacePluginsAndAwait } from '~/composables/plugins/workspace-plugin-coordinator';
 import { stopAllPortableClientsAndAwait } from '~/composables/plugins/portable-client-runtime';
+import { clearPrivateCaches } from './private-cache-reset';
 
 type SyncEngine = { stop?: () => Promise<void> | void };
 
@@ -117,6 +118,7 @@ export async function logoutCleanup(
     const config = (nuxtApp?.$config ?? useRuntimeConfig()).public;
     const defaultLogoutPolicy = config.ssrAuthEnabled && config.clearWorkspaceOnLogout === true ? 'clear' : 'keep';
     if (!options.preservePluginSecrets) clearDevicePluginSecrets();
+    clearPrivateCaches();
     // Clear memory and invalidate pending reads before the first await. Start
     // the captured, guarded delete now so late cleanup cannot erase a new key.
     const clearApiKey = clearPersistedUserApiKey().catch(() => {
@@ -169,6 +171,7 @@ export async function logoutCleanup(
             'or3:background-streaming-available',
             'or3.tools.enabled',
             'last_selected_model',
+            'openrouter_model_catalog_v1',
         ];
         if (!options.preserveOpenRouterPkce) {
             keys.push(

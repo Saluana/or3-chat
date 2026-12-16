@@ -157,7 +157,8 @@ export async function catalogWorkspaceFile(scope: WorkspaceOperationScope, hash:
 }
 
 export async function importWorkspaceFile(scope: WorkspaceOperationScope, blob: Blob, name: string,
-    options: { onDirectUpload?(): void; recordingDurationMs?: number } = {}) {
+    options: { onDirectUpload?(): void; recordingDurationMs?: number;
+        onVerifiedFile?(hash: string, file: Blob): void } = {}) {
     scope.assertCurrent('write');
     if (!name.trim()) throw new Error('Enter a filename.');
     const filtered = await useHooks().applyFilters('files.attach:filter:input', {
@@ -172,7 +173,11 @@ export async function importWorkspaceFile(scope: WorkspaceOperationScope, blob: 
     if (!name.trim()) throw new Error('Enter a filename.');
     const text = await extractWorkspaceFileText(blob, name);
     scope.assertCurrent('write');
-    const meta = await createOrRefFile(blob, name, { assertCurrent: () => scope.assertCurrent('write'), onDirectUpload: options.onDirectUpload });
+    const meta = await createOrRefFile(blob, name, {
+        assertCurrent: () => scope.assertCurrent('write'),
+        onDirectUpload: options.onDirectUpload,
+        onVerifiedFile: options.onVerifiedFile,
+    });
     // createOrRefFile holds an intake reference. Transfer it to catalog ownership
     // without removing immutable bytes, including on failed/cancelled intake.
     try {

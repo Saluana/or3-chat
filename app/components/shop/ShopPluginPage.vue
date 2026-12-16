@@ -9,6 +9,7 @@ import ShopArtwork from './ShopArtwork.vue';
 import ShopListingAction from './ShopListingAction.vue';
 import ShopPermissions from './ShopPermissions.vue';
 import { shopCostNote, shopTerms } from './shop-ui';
+import { sameListing } from './shop-details-cache';
 
 const props = defineProps<{
     plugin: ShopItem;
@@ -16,6 +17,7 @@ const props = defineProps<{
     failed: boolean;
     shareable?: boolean;
     standalone?: boolean;
+    loadMedia?: (id: string, expected: ShopItem) => Promise<ShopPluginDetails>;
     unavailable?: boolean;
     checking?: boolean;
 }>();
@@ -28,16 +30,19 @@ const remote = shallowRef<ShopPluginDetails | null>(null);
 const media = computed(() => props.details?.mediaPending ? remote.value : props.details);
 const screenshots = computed(() => media.value?.screenshots ?? []);
 watch(() => props.details, async (details, previous, onCleanup) => {
-    if (details?.plugin.pluginId !== previous?.plugin.pluginId) remote.value = null;
+    if (!details || !previous || !sameListing(details.plugin, previous.plugin)) remote.value = null;
     if (!import.meta.client || !details?.mediaPending || remote.value?.detailsAvailable) return;
     const controller = new AbortController();
     onCleanup(() => controller.abort());
     const id = details.plugin.pluginId;
     try {
-        const result = await $fetch<ShopPluginDetails, `/api/shop/plugins/${string}`>(`/api/shop/plugins/${encodeURIComponent(id)}`, {
+        const result = props.loadMedia && !props.standalone
+            ? await props.loadMedia(id, details.plugin)
+            : await $fetch<ShopPluginDetails, `/api/shop/plugins/${string}`>(`/api/shop/plugins/${encodeURIComponent(id)}`, {
             query: { media: '1', listing: props.standalone ? '1' : undefined }, signal: controller.signal,
         });
-        if (!controller.signal.aborted) remote.value = result;
+        if (!controller.signal.aborted) remote.value = sameListing(details.plugin, result.plugin)
+            ? result : { ...details, detailsAvailable: false };
     } catch {
         if (!controller.signal.aborted) remote.value = { ...details, detailsAvailable: false };
     }

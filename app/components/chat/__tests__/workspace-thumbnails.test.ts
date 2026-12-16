@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mount, flushPromises, type VueWrapper } from '@vue/test-utils';
 import { defineComponent, h, nextTick, ref } from 'vue';
-import { setActiveWorkspaceDb, evictWorkspaceDb } from '~/db/client';
+import { getActiveWorkspaceId, setActiveWorkspaceDb, evictWorkspaceDb } from '~/db/client';
 import { useMessageThumbnails } from '~/composables/chat/useMessageThumbnails';
 import { createMessageMediaPrefetchController } from '~/composables/chat/useMessageMediaPrefetch';
 import MessageAttachmentsGallery from '../MessageAttachmentsGallery.vue';
@@ -198,7 +198,9 @@ describe('mounted thumbnail workspace consumers', () => {
     });
 
     it.each(['palette-first', 'prefetch-first'] as const)('does not release a current palette retention when default prefetch resets (%s)', async order => {
-        vi.mocked(URL.createObjectURL).mockReturnValueOnce('blob:prefetch-palette-origin').mockReturnValue('blob:prefetch-palette-target');
+        // Palette thumbnails and inline originals may finish in either order.
+        vi.mocked(URL.createObjectURL).mockImplementation(() => getActiveWorkspaceId() === 'consumer-thumbnails-a'
+            ? 'blob:prefetch-palette-origin' : 'blob:prefetch-palette-target');
         const createPrefetch = () => createMessageMediaPrefetchController({
             loadMeta: async () => originMeta, loadBlob: async () => raster(),
         });

@@ -1,6 +1,8 @@
+import { subscribePrivateCacheReset } from '~/utils/private-cache-reset';
 import type { PreviewCacheOptions } from '~/config/preview-cache';
 import { resolvePreviewCacheOptions } from '~/config/preview-cache';
-import { subscribeActiveWorkspaceDb } from '~/db/client';
+import { getDb } from '~/db/client';
+import { subscribeFileInvalidation } from '~/db/file-cache-invalidation';
 
 export type { PreviewCacheOptions } from '~/config/preview-cache';
 
@@ -17,6 +19,8 @@ interface CacheEntry {
     bytes: number;
     lastAccess: number;
     pin: number;
+    original?: Blob;
+    current?: () => boolean;
 }
 
 interface PendingLoad {
@@ -25,7 +29,7 @@ interface PendingLoad {
     promise: Promise<string | undefined>;
 }
 
-type LoaderResult = { url: string; bytes?: number };
+type LoaderResult = { url: string; bytes?: number; original?: Blob; current?: () => boolean };
 type Loader = () => Promise<unknown>;
 function isRecord(value: unknown): value is Record<string, unknown> {
     return !!value && typeof value === 'object';
@@ -111,6 +115,8 @@ export function usePreviewCache(opts: Partial<PreviewCacheOptions> = {}) {
         loader: Loader,
         pin = 0
     ): Promise<string | undefined> {
+        const prior = map.get(key);
+        if (prior?.current && !prior.current()) drop(key);
         const existing = map.get(key);
         if (existing) {
             existing.lastAccess = ++accessCounter;
@@ -131,6 +137,7 @@ export function usePreviewCache(opts: Partial<PreviewCacheOptions> = {}) {
         const promise = (async () => {
             try {
                 const result = await loader();
+                if (pendingLoad.cancelled && !result) return;
 
                 if (!isRecord(result)) {
                     throw new Error(
@@ -157,6 +164,9 @@ export function usePreviewCache(opts: Partial<PreviewCacheOptions> = {}) {
                     bytes: normalizedBytes,
                     lastAccess: ++accessCounter,
                     pin: pendingLoad.pin,
+                    original: result.original instanceof Blob && result.original.size <= options.maxBytes
+                        ? result.original : undefined,
+                    current: typeof result.current === 'function' ? result.current as () => boolean : undefined,
                 };
 
                 map.set(key, entry);
@@ -195,6 +205,7 @@ export function usePreviewCache(opts: Partial<PreviewCacheOptions> = {}) {
         const count = owners.get(key) ?? 0;
         if (count <= 1) owners.delete(key);
         else owners.set(key, count - 1);
+        if (count <= 1) evictIfNeeded('owner-release');
     }
 
     function acquireTile(key: string) {
@@ -302,6 +313,13 @@ export function usePreviewCache(opts: Partial<PreviewCacheOptions> = {}) {
         return map.get(key)?.url;
     }
 
+    // Borrow the exact bytes backing the active viewer URL. The Blob shares
+    // its storage with that URL. A tile can never supply download bytes.
+    function ownedOriginal(hash: string): Blob | undefined {
+        const entry = map.get(hash);
+        return owners.has(hash) && entry?.current?.() ? entry.original : undefined;
+    }
+
     return {
         ensure,
         promote,
@@ -316,6 +334,7 @@ export function usePreviewCache(opts: Partial<PreviewCacheOptions> = {}) {
         options,
         logMetrics,
         peek,
+        ownedOriginal,
         drop,
     };
 }
@@ -355,7 +374,15 @@ export function useSharedPreviewCache(
         sharedCache = usePreviewCache(overrides);
         sharedOptions = sharedCache.options;
         const cache = sharedCache;
-        stopSharedWorkspace = subscribeActiveWorkspaceDb(() => cache.flushAll());
+        const stopWorkspace = subscribePrivateCacheReset(() => cache.flushAll());
+        const stopInvalidation = subscribeFileInvalidation((db, hashes) => {
+            if (db !== getDb()) return;
+            for (const hash of hashes) {
+                cache.drop(hash);
+                cache.drop('gallery-tile:' + hash);
+            }
+        });
+        stopSharedWorkspace = () => { stopWorkspace(); stopInvalidation(); };
     } else if (
         import.meta.dev &&
         overrides &&

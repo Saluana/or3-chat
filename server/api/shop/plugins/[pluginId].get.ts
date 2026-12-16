@@ -33,7 +33,7 @@ export default defineEventHandler(async (event): Promise<ShopPluginDetails> => {
     // A private package supplies its own summary. Never look up its ID in the public catalog.
     if (!publicMedia) return { plugin, detailsAvailable: true, description: '', screenshots: [] };
     // Local terms and permissions never wait for the remote registry.
-    const media = shopMedia(id, getQuery(event).media === '1');
+    const media = shopMedia(id, plugin.version, getQuery(event).media === '1');
     return media ? { plugin, ...await media }
         : { plugin, detailsAvailable: true, mediaPending: true, description: '', screenshots: [] };
 });
@@ -42,9 +42,9 @@ type Media = Omit<ShopPluginDetails, 'plugin'>;
 const cache = new Map<string, { expires: number; result: Media | Promise<Media> }>();
 
 /** Share only public display fields. Review, acquisition and billing reads stay fresh. */
-function shopMedia(id: string, load: boolean): Media | Promise<Media> | undefined {
+function shopMedia(id: string, version: string | null, load: boolean): Media | Promise<Media> | undefined {
     const origin = acquisitionConfig().registryOrigin;
-    const key = JSON.stringify([origin, id]);
+    const key = JSON.stringify([origin, id, version]);
     const cached = cache.get(key);
     if (cached && cached.expires > Date.now()) {
         return !load && cached.result instanceof Promise ? undefined : cached.result;

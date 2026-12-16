@@ -105,6 +105,7 @@ export interface WorkspaceBackupProgress {
 const internalTables = new Set([
     'sync_state', 'pending_ops', 'tombstones', 'sync_runs', 'snapshot_staging',
     'sync_quarantine', 'file_transfers', 'chat_request_recoveries',
+    'image_previews', 'file_cache_access',
 ]);
 
 const draft = z.object({

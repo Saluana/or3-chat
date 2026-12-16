@@ -311,6 +311,7 @@ describe('workspace backup export reliability', () => {
             let aborted = false;
             let sawEnd = false;
             let changed = false;
+            let lastPortableTable: string | undefined;
             const chunks: Uint8Array[] = [];
             await expect(
                 streamWorkspaceExportToWritable({
@@ -319,10 +320,11 @@ describe('workspace backup export reliability', () => {
                         async write(chunk) {
                             chunks.push(chunk);
                             const line = JSON.parse(new TextDecoder().decode(chunk));
+                            if (line.type === 'meta') lastPortableTable = line.tables.at(-1)?.name;
                             if (line.type === 'end') sawEnd = true;
                             if (
                                 line.type === 'table-end' &&
-                                line.table === logicalStoreName(db.tables.at(-1)!.name)
+                                line.table === lastPortableTable
                             ) {
                                 await new Promise((resolve) => setTimeout(resolve, 20));
                                 // A sink awaiting a committed writer deadlocks if the

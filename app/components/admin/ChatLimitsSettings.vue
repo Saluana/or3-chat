@@ -34,6 +34,7 @@
 import { reactive, ref, watch } from 'vue';
 import { ADMIN_HEADERS } from '~/composables/admin/useAdminExtensions';
 import { ChatLimitsSchema, DEFAULT_CHAT_LIMITS, MAX_CONFIGURED_TOOL_ROUNDS, type ChatLimits } from '~~/shared/chat/chat-limits';
+import { invalidateWorkspaceChatLimits } from '~/utils/chat/workspace-chat-limits';
 
 const props = defineProps<{ workspaceId?: string }>();
 type Settings = { workspaceId: string; instance: ChatLimits; workspace: ChatLimits | null; effective: ChatLimits; canEditInstance: boolean; revision?: string };
@@ -65,6 +66,7 @@ async function write(scope: 'instance' | 'workspace', limits: ChatLimits | null)
     try {
         await $fetch<void, '/api/admin/chat-limits'>('/api/admin/chat-limits', { method: 'POST', headers: ADMIN_HEADERS,
             body: { scope, workspaceId: target, limits: limits && ChatLimitsSchema.parse(limits), ...(scope === 'instance' ? { revision: settings.value.revision } : {}) } });
+        invalidateWorkspaceChatLimits();
         await load(id);
         if (props.workspaceId === id) saved.value = scope === 'instance' ? 'Instance chat limits saved.' : 'Workspace chat limits saved.';
     } catch { if (props.workspaceId === id) error.value = 'Could not save chat limits. Check the values and refresh if settings changed elsewhere.'; }

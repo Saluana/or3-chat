@@ -7,6 +7,7 @@ import type { SessionPayload } from '~/composables/auth/useSessionContext';
 import { isOpenAiModel } from '~~/shared/openai/models';
 import { getKvByName, hardDeleteKvByName, setKvByName } from '~/db/kv';
 import { getDb, getWorkspaceGeneration, subscribeActiveWorkspaceDb } from '~/db/client';
+import { catalogConnectionChanged } from './catalog-identity';
 
 const LOCAL_KEY = 'openai_api_key';
 const CLOUD_CONNECTION_CHANGED = 'or3:openai-connection-changed';
@@ -82,6 +83,7 @@ async function credentialRequest(operation: 'status' | 'save' | 'delete', key?: 
     signal?.throwIfAborted();
     request.apply(result);
     if (operation !== 'status') {
+        catalogConnectionChanged();
         // Cross-tab invalidation carries no account or credential data.
         try { localStorage.setItem(CLOUD_CONNECTION_CHANGED, String(Date.now())); } catch { /* Storage may be disabled. */ }
     }
@@ -107,6 +109,7 @@ export async function saveOpenAiKey(input: string): Promise<void> {
     const request = beginStatus('mutation');
     try { await setKvByName(LOCAL_KEY, key); } catch { throw new Error('This browser could not save the key.'); }
     keyGeneration++;
+    catalogConnectionChanged();
     request.apply({ connected: true, available: true, instance: false });
 }
 
@@ -115,6 +118,7 @@ export async function removeOpenAiKey(): Promise<void> {
     const request = beginStatus('mutation');
     await hardDeleteKvByName(LOCAL_KEY);
     keyGeneration++;
+    catalogConnectionChanged();
     request.apply({ connected: false, available: true, instance: false });
 }
 

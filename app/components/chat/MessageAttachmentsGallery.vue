@@ -126,7 +126,8 @@
 </template>
 
 <script setup lang="ts">
-import { resizePreview } from '~/utils/files/resizePreview';
+import { imagePreview } from '~/utils/files/image-previews';
+import { readImageOriginal } from '~/utils/files/image-originals';
 import { reactive, watch, onBeforeUnmount } from 'vue';
 import { useToast } from '#imports';
 import { getFileBlob, getFileMeta } from '~/db/files';
@@ -195,12 +196,12 @@ async function ensure(h: string, owner: object) {
 
     thumbs[h] = { status: 'loading' };
     const state = await thumbUrlCache.ensure(cacheKey(h), async (cacheCurrent, signal) => {
-        const blob = await getFileBlob(h);
-        if (!cacheCurrent()) return null;
         thumbUrlCache.setIntrinsicSize(cacheKey(h), m.width, m.height);
-        if (!blob) return null;
-        const preview = await resizePreview(blob, 480, cacheCurrent, undefined, signal);
-        return { preview, original: blob };
+        let original: Blob | undefined;
+        const preview = await imagePreview(h, 480, () => getFileBlob(h), {
+            current: cacheCurrent, signal, onOriginal: blob => { original = blob; },
+        });
+        return preview && original && original !== preview ? { preview, original } : preview;
     });
     if (!current()) return;
     if (state) {
@@ -219,7 +220,7 @@ async function downloadAttachment(hash: string, index: number): Promise<void> {
     downloading[hash] = true;
     const generation = getWorkspaceGeneration();
     try {
-        const blob = await getFileBlob(hash);
+        const blob = await readImageOriginal(hash, () => getFileBlob(hash));
         if (!isComponentActive || generation !== getWorkspaceGeneration()) return;
         if (!blob) throw new Error('This file is not on this device yet. Try again once sync finishes.');
         const url = URL.createObjectURL(blob);

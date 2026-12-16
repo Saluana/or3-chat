@@ -41,6 +41,12 @@ In **Files**, use **Trash** to view deleted items and **Back to files** to retur
 Restore is available on each deleted item;
 creation and upload controls belong to the active Files view.
 
+## Use the installed app offline
+
+After opening OR3 online, you can reopen the installed app and browse locally available work where your workspace permits offline access. The app keeps a limited set of recently read documentation pages and image previews. A visible thumbnail does not guarantee that the full file is on this device. Reconnect to open or download a missing original.
+
+An app update normally waits for the open tabs and installed windows to close. Save your work, close all OR3 windows and reopen the app to use a downloaded update.
+
 ## Keep a backup
 
 Open **Workspace Backup** from the dashboard to export the active workspace as a JSONL backup. Keep the downloaded file somewhere safe. Import validates a backup and defaults to **Append & merge** with conflict overwrite off, preserving existing records. Choose **Replace workspace** explicitly to remove the active workspace's existing data. Export before restoring or resetting browser storage.

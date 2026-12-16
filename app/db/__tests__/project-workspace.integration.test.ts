@@ -3,6 +3,7 @@ import { Blob as NodeBlob } from 'node:buffer';
 import { zipSync, strToU8 } from 'fflate';
 import Dexie from 'dexie';
 import { createOrRefFile } from '../files';
+import * as files from '../files';
 import { catalogWorkspaceFile } from '../workspace-files';
 import { addProjectUpload, processProjectSource } from '~/utils/projects/source-intake';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -139,9 +140,11 @@ describe('persistent project workspace', () => {
         }
         vi.stubGlobal('Worker', TextWorker);
         vi.stubGlobal('Blob', NodeBlob);
+        const reads = vi.spyOn(files, 'getFileBlob');
         try {
             const file = Object.assign(new NodeBlob(['SQLite project evidence.'], { type: 'image/png' }), { name: 'evidence.txt' });
             const source = await addProjectUpload(scope(), 'a', file as unknown as File);
+            expect(reads).not.toHaveBeenCalled();
             expect(hookActions).toHaveBeenCalledWith('project.source:action:processed', {
                 workspaceId: 'local', projectId: 'a', sourceId: source.row.id,
                 revisionId: source.value.current_revision_id, status: 'ready',
@@ -151,7 +154,7 @@ describe('persistent project workspace', () => {
             await db.threads.put(threadRow({ id: 'text-image', project_id: 'a', clock: 1 }));
             const context = await buildProjectContext(scope(), 'text-image', 'SQLite', false);
             expect(context?.receipt.sources[0]).toMatchObject({ state: 'retrieved', excerpt: 'SQLite project evidence.' });
-        } finally { vi.unstubAllGlobals(); }
+        } finally { reads.mockRestore(); vi.unstubAllGlobals(); }
     });
 
     async function extractedSource(mode: 'relevant' | 'always') {
@@ -165,6 +168,27 @@ describe('persistent project workspace', () => {
                 status: 'ready', coverage: 'full', created_at: 1 }] }, 'source-binding');
         return { original, extracted, catalog };
     }
+    it('reuses decoding across relevant searches but still checks bytes, identity and deletion', async () => {
+        const { extracted } = await extractedSource('relevant');
+        const text = vi.spyOn(NodeBlob.prototype, 'text');
+        try {
+            for (const term of ['nebula', 'calibration']) {
+                const turn = await buildProjectContext(scope(), 'source-chat', term, false);
+                expect(turn?.receipt.sources[0]?.excerpt).toContain('August 2042');
+            }
+            expect(text).toHaveBeenCalledTimes(1);
+            await buildProjectContext({ ...scope(), subject: 'other' }, 'source-chat', 'nebula', false);
+            await buildProjectContext({ ...scope(), generation: 10 }, 'source-chat', 'nebula', false);
+            expect(text).toHaveBeenCalledTimes(3);
+            await db.file_blobs.delete(extracted.hash);
+            const missing = await buildProjectContext(scope(), 'source-chat', 'nebula', false);
+            expect(missing?.receipt.sources[0]?.reason).toMatch(/unavailable/i);
+            expect(JSON.stringify(missing?.messages)).not.toContain('August 2042');
+            await db.file_meta.update(extracted.hash, { deleted: true });
+            const deleted = await buildProjectContext(scope(), 'source-chat', 'nebula', false);
+            expect(deleted?.receipt.sources[0]?.reason).toMatch(/unavailable/i);
+        } finally { text.mockRestore(); }
+    });
     it.each((['relevant', 'always'] as const).flatMap(mode =>
         (['missing-original', 'deleted-original', 'missing-extraction', 'deleted-extraction', 'missing-bytes'] as const)
             .map(change => ({ mode, change }))))('refuses unavailable cached source $change in $mode mode', async ({ mode, change }) => {

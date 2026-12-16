@@ -1,6 +1,7 @@
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { extname, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { documentationIndex } from '../../shared/config/pwa-cache';
 import {
     inspectProductionHostEsmFacade,
     recordProductionHostEsmFacadeReport,
@@ -58,6 +59,15 @@ if (modeArg === 'ssr' && !hasPackagedBetterSqliteBindings()) {
 }
 if (modeArg === 'static' && !existsSync(resolve(publicRoot, 'index.html'))) {
     fail('static generation is missing .output/public/index.html');
+}
+
+// A missing importScripts dependency silently prevents the entire PWA from
+// installing. Verify the final output, including every current guide digest.
+const docs = documentationIndex(publicRoot);
+const worker = readFileSync(resolve(publicRoot, 'sw.js'), 'utf8');
+if (!worker.includes('/' + docs.filename) || !existsSync(resolve(publicRoot, docs.filename)) ||
+    readFileSync(resolve(publicRoot, docs.filename), 'utf8') !== docs.source) {
+    fail('service worker is missing its matching documentation index');
 }
 
 const publicFiles = executableFiles(publicRoot);

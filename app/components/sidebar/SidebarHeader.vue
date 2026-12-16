@@ -26,7 +26,7 @@
                     <!-- The default wordmark has a lighter variant for dark modes; CSS
                          shows one, and lazy loading skips fetching the hidden one. -->
                     <template v-else>
-                        <img src="/logos/logo-svg.svg" :alt="appName" width="344" height="76"
+                        <img :src="defaultLogo" :alt="appName" width="344" height="76"
                             loading="lazy" class="or3-wordmark or3-wordmark--light h-7 w-auto" />
                         <img src="/logos/logo-svg-dark.svg" :alt="appName" width="344" height="76"
                             loading="lazy" class="or3-wordmark or3-wordmark--dark h-7 w-auto" />
@@ -52,6 +52,7 @@
 </template>
 
 <script setup lang="ts">
+import defaultLogo from '../../../public/logos/logo-svg.svg?url';
 import {
     computed,
     type StyleValue,
@@ -80,7 +81,7 @@ const appName = computed(
 );
 const customLogo = computed(() => Boolean(runtimeConfig.public?.branding?.logoUrl));
 const logoUrl = computed(
-    () => runtimeConfig.public?.branding?.logoUrl || '/logos/logo-svg.svg'
+    () => runtimeConfig.public?.branding?.logoUrl || defaultLogo
 );
 
 const sidebarToggleOverrides = theme

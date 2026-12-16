@@ -197,6 +197,7 @@
     </AppModal>
 </template>
 <script setup lang="ts">
+import defaultLogo from '../../../public/logos/logo-svg.svg?url';
 const hoistedUiChevronLeftIcon = useIcon('ui.chevron.left');
 const hoistedUiCloseIcon = useIcon('ui.close');
 
@@ -261,7 +262,7 @@ const shouldDeferDashboardGrid = computed(
 );
 const appName = computed(() => runtimeConfig.public?.branding?.appName || 'OR3');
 const logoUrl = computed(
-    () => runtimeConfig.public?.branding?.logoUrl || '/logos/logo-svg.svg'
+    () => runtimeConfig.public?.branding?.logoUrl || defaultLogo
 );
 
 // Core (built-in) items; can be overridden by external plugin with same id

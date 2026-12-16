@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { clearWorkspaceChatLimitsCache, resolveWorkspaceChatLimits } from '../workspace-chat-limits';
+import { clearWorkspaceChatLimitsCache, invalidateWorkspaceChatLimits, resolveWorkspaceChatLimits } from '../workspace-chat-limits';
+import { evictWorkspaceDb, setActiveWorkspaceDb } from '~/db/client';
 
 const limits = { toolIterations: 4, generatedImages: 2 };
 
@@ -33,6 +34,15 @@ describe('workspace chat limits', () => {
         await expect(resolveWorkspaceChatLimits('ws-1', async () => ({ toolIterations: 0 }))).rejects.toThrow();
     });
 
+    it.each([401, 403, 404])('forgets limits after access is rejected with %i', async status => {
+        vi.useFakeTimers();
+        await resolveWorkspaceChatLimits('ws-1', async () => limits);
+        vi.setSystemTime(Date.now() + 61_000);
+        const denied = Object.assign(new Error('denied'), { response: { status } });
+        await expect(resolveWorkspaceChatLimits('ws-1', async () => { throw denied; })).rejects.toBe(denied);
+        await expect(resolveWorkspaceChatLimits('ws-1', async () => { throw new Error('offline'); })).rejects.toThrow('offline');
+    });
+
     it('reports Stop as a cancellation and passes the signal to the request', async () => {
         await resolveWorkspaceChatLimits('ws-1', async () => limits);
         vi.useFakeTimers();
@@ -43,6 +53,41 @@ describe('workspace chat limits', () => {
             throw Object.assign(new Error('fetch aborted'), { cause: signal?.reason });
         });
         await expect(resolveWorkspaceChatLimits('ws-1', load, controller.signal)).rejects.toMatchObject({ name: 'AbortError' });
-        expect(load).toHaveBeenCalledWith(controller.signal);
+        expect(load.mock.calls[0]?.[0]?.aborted).toBe(true);
+    });
+
+    it('joins four concurrent loads and lets one reader cancel without affecting the rest', async () => {
+        let finish!: (limits: unknown) => void;
+        const load = vi.fn((_signal?: AbortSignal) => new Promise<unknown>(resolve => { finish = resolve; }));
+        const controller = new AbortController();
+        const callers = Array.from({ length: 4 }, (_, i) => resolveWorkspaceChatLimits('ws-1', load,
+            i === 0 ? controller.signal : undefined));
+        await Promise.resolve();
+        controller.abort();
+        await expect(callers[0]).rejects.toMatchObject({ name: 'AbortError' });
+        expect(load.mock.calls[0]?.[0]?.aborted).toBe(false);
+        finish(limits);
+        expect(await Promise.all(callers.slice(1))).toEqual([limits, limits, limits]);
+        expect(load).toHaveBeenCalledOnce();
+        const stopped = new AbortController();
+        stopped.abort();
+        await expect(resolveWorkspaceChatLimits('ws-1', load, stopped.signal)).rejects.toMatchObject({ name: 'AbortError' });
+    });
+
+    it('drops pending reads on a workspace switch and reloads after an admin save', async () => {
+        const old = resolveWorkspaceChatLimits('ws-1', () => new Promise(() => {}));
+        await Promise.resolve();
+        setActiveWorkspaceDb('ws-2');
+        try {
+            await expect(old).rejects.toMatchObject({ name: 'AbortError' });
+            const load = vi.fn(async () => limits);
+            await resolveWorkspaceChatLimits('ws-2', load);
+            invalidateWorkspaceChatLimits();
+            await resolveWorkspaceChatLimits('ws-2', load);
+            expect(load).toHaveBeenCalledTimes(2);
+        } finally {
+            setActiveWorkspaceDb(null);
+            evictWorkspaceDb('ws-2');
+        }
     });
 });

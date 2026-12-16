@@ -1,3 +1,4 @@
+import { cancelFilePolicyRequests, subscribeVerifiedFilePolicy } from '~/core/storage/file-policy';
 import {
     registerStorageProvider,
     listStorageProviderIds,
@@ -6,7 +7,8 @@ import { useSessionContext } from '~/composables/auth/useSessionContext';
 import { watch, effectScope } from 'vue';
 import { canUseOfflineWorkspaceDb } from '~/composables/auth/offline-workspace';
 import { useCloudAccess } from '~/core/cloud/access';
-import { subscribeActiveWorkspaceDb } from '~/db/client';
+import { getActiveWorkspaceId, getDb, subscribeActiveWorkspaceDb } from '~/db/client';
+import { trimImagePreviews } from '~/db/image-previews';
 
 export default defineNuxtPlugin(async (nuxtApp) => {
     if (import.meta.server) return;
@@ -42,13 +44,23 @@ export default defineNuxtPlugin(async (nuxtApp) => {
     const accessScope = effectScope();
     const cloudEnabled = accessScope.run(() => useCloudAccess())!;
     const { data: sessionData } = useSessionContext();
+    const stopPolicy = subscribeVerifiedFilePolicy((id, policy) => {
+        if (id === getActiveWorkspaceId()) void trimImagePreviews(getDb(), policy).catch(() => {});
+    });
 
+    let generation = 0;
+    let previousScope: string | undefined;
     const stop = watch(
         () => ({ session: sessionData.value?.appAccessAllowed === false ? null : sessionData.value?.session, enabled: cloudEnabled.value }),
         ({ session, enabled }) => {
             const workspaceId = session?.authenticated && session.workspace && canUseOfflineWorkspaceDb(session.workspace.id, session.user?.id)
                 ? session.workspace?.id ?? null
                 : null;
+            const scope = JSON.stringify([workspaceId, session?.user?.id, enabled]);
+            if (scope === previousScope) return;
+            if (previousScope !== undefined) cancelFilePolicyRequests();
+            previousScope = scope;
+            const current = ++generation;
             // Bind first: re-enabling uploads requeues deferred admissions in
             // the queue's current workspace, which access and session often
             // change together.
@@ -60,12 +72,15 @@ export default defineNuxtPlugin(async (nuxtApp) => {
                         import('~/db/client'), import('~/core/storage/provider-registry'),
                         import('~/core/storage/file-policy'), import('~/core/storage/file-cache'),
                     ]);
+                    if (generation !== current) return;
                     const db = getDb();
                     const policy = await loadFilePolicy(workspaceId);
                     const provider = getActiveStorageProvider();
-                    if (cloudEnabled.value && provider && queue.getWorkspaceId() === workspaceId && getDb() === db) {
-                        await cleanupFileCache(db, workspaceId, provider, policy);
-                    }
+                    const guard = () => {
+                        if (generation !== current || !cloudEnabled.value || queue.getWorkspaceId() !== workspaceId ||
+                            getDb() !== db || provider !== getActiveStorageProvider()) throw new Error('Storage scope changed');
+                    };
+                    if (provider) await cleanupFileCache(db, workspaceId, provider, policy, guard);
                 })().catch(() => {}); // Offline/settings failure preserves every local copy.
             }
         },
@@ -77,7 +92,7 @@ export default defineNuxtPlugin(async (nuxtApp) => {
             ? session.workspace.id : null,
             session?.authenticated ? session.user?.id ?? null : null);
     });
-    const dispose = () => { stop(); stopDb(); accessScope.stop(); queue?.dispose(); };
+    const dispose = () => { generation++; cancelFilePolicyRequests(); stopPolicy(); stop(); stopDb(); accessScope.stop(); queue?.dispose(); };
     nuxtApp.vueApp.onUnmount(dispose);
     import.meta.hot?.dispose(dispose);
 });

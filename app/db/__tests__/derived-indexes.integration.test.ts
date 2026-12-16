@@ -141,7 +141,7 @@ describe('derived index maintenance', () => {
         legacy.close();
 
         const aborted = new Or3DB(name);
-        aborted.version(35).stores({}).upgrade(() => { throw new Error('Abort explorer index upgrade'); });
+        aborted.version(36).stores({}).upgrade(() => { throw new Error('Abort explorer index upgrade'); });
         await expect(aborted.open()).rejects.toThrow('Abort explorer index upgrade');
         aborted.close();
         await legacy.open();
@@ -246,7 +246,7 @@ describe('derived index maintenance', () => {
         const db = new Or3DB(name);
         databases.push(db);
         await db.open();
-        expect(db.verno).toBe(34);
+        expect(db.verno).toBe(35);
         expect(await db.snapshot_staging.count()).toBe(0);
 
         const storedActive = await db.posts.get('doc-active');
@@ -696,7 +696,7 @@ describe('derived index maintenance', () => {
         const db = new Or3DB(name);
         databases.push(db);
         await db.open();
-        expect(db.verno).toBe(34);
+        expect(db.verno).toBe(35);
         if (sourceVersion >= 18) expect(await db.snapshot_staging.get('__active__')).toEqual(sentinel);
 
         // IDs, revisions, attempts, statuses, and payloads are preserved.

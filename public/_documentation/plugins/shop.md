@@ -15,6 +15,11 @@ The Shop confirms the save to **My plugins** first. For workspace owners, setup 
 
 Use **Copy link** on a listing to share it. The address uses this site’s domain and the plugin’s ID, for example `/shop/pdf-reader` for a plugin whose ID is `pdf-reader`. Recipients sign in with their own account and see the access and setup options for their workspace.
 
+While browsing the Shop, the featured card and the open listing can share
+screenshots and descriptions for the same plugin version and offer revision.
+The pane keeps at most 24 entries for up to a minute. Opening a listing still
+checks current terms, price and workspace access.
+
 ## Prompts and connectors
 
 Prompts and connectors have the same kind of page as plugins and are always free to add. An outside service may still charge for its own account, and the page says so when the site admin noted it.

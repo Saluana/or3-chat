@@ -44,6 +44,7 @@ import {
     createThemeBackgroundTokenResolver,
 } from './backgrounds';
 import { isBrowser } from '~/utils/env';
+import { captureImageOwner } from '~/utils/files/image-originals';
 import {
     DENSITY_TOKEN_VARIABLES,
     ELEVATION_TOKEN_VARIABLES,
@@ -101,6 +102,9 @@ export async function applyMergedTheme(
     } = {}
 ) {
     if (!isBrowser()) return;
+    const owner = captureImageOwner();
+    const valid = shouldCommit;
+    shouldCommit = () => owner.current() && (!valid || valid());
 
     // Get active base theme (from theme plugin registry)
     if (!themePlugin) {
@@ -137,7 +141,7 @@ export async function applyMergedTheme(
         density: sectionSignature(overrides.density),
         elevation: sectionSignature(overrides.elevation),
         colors: sectionSignature(overrides.colors),
-        backgrounds: sectionSignature(overrides.backgrounds),
+        backgrounds: JSON.stringify([owner.generation, owner.user, sectionSignature(overrides.backgrounds)]),
         ui: sectionSignature(overrides.ui),
         chat: sectionSignature(overrides.chat),
     };

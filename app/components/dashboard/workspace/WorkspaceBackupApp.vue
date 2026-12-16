@@ -206,6 +206,7 @@
                 </UButton>
             </div>
         </section>
+        <BrowserStorageRow />
     </div>
 </template>
 
@@ -217,6 +218,7 @@ import {
 } from '~/composables/core/useWorkspaceBackup';
 import { useIcon } from '~/composables/useIcon';
 import DashboardListRow from '../DashboardListRow.vue';
+import BrowserStorageRow from './BrowserStorageRow.vue';
 import { err, reportError, type AppError } from '~/utils/errors';
 import { useThemeOverrides } from '~/composables/useThemeResolver';
 import { useButtonOverrides } from '~/composables/useTypedThemeOverrides';

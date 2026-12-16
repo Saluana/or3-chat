@@ -7,6 +7,13 @@ import { captureOpenRouterCallback } from '~/core/auth/openrouter-pkce';
 
 export default defineNuxtPlugin(() => {
     if (process.server) return;
+    // A previous worker may still control this page while the update waits
+    // for other tabs. Drop only its callback cache, without delaying PKCE.
+    try {
+        void window.caches?.delete('openrouter-callback-pages').catch(() => {});
+    } catch {
+        // Cache Storage can be disabled by the browser.
+    }
     try {
         const loc = window.location;
         if (loc.pathname === '/openrouter-callback') {

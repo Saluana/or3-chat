@@ -57,6 +57,7 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { NodeViewWrapper, type NodeViewProps } from '@tiptap/vue-3';
 import { getFileBlob } from '~/db/files';
+import { imagePreview } from '~/utils/files/image-previews';
 import { getDb, getWorkspaceGeneration, subscribeActiveWorkspaceDb } from '~/db/client';
 import { getLocalWorkspaceSession } from '~/composables/auth/useLocalWorkspaceSession';
 import { useIcon } from '~/composables/useIcon';
@@ -109,7 +110,7 @@ async function loadImage(hash: string) {
     const current = () => revision === requestRevision && hasOwnerScope() &&
         String(props.node.attrs.hash || '') === hash;
     try {
-        const blob = await getFileBlob(hash, ownerDb);
+        const blob = await imagePreview(hash, 960, () => getFileBlob(hash, ownerDb), { db: ownerDb, current });
         if (blob && current()) objectUrl.value = URL.createObjectURL(blob);
     } catch {
         // The unavailable placeholder is also the local read failure state.

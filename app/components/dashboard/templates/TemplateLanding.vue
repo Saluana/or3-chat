@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import defaultLogo from '../../../../public/logos/logo-svg.svg?url';
 import { createReusableTemplate, useMounted } from '@vueuse/core';
 import { computed, defineAsyncComponent, nextTick, onScopeDispose, ref, watch } from 'vue';
 import TemplateEditableText from './TemplateEditableText.vue';
@@ -1441,7 +1442,7 @@ const [DefineItemTools, ItemTools] = createReusableTemplate<{ what: string; inde
 
         <footer class="flex items-center justify-center gap-2 border-t border-default px-5 py-4 text-xs text-muted">
             Made with
-            <img src="/logos/logo-svg.svg" alt="or3.chat" class="h-4 w-auto" />
+            <img :src="defaultLogo" alt="or3.chat" class="h-4 w-auto" />
         </footer>
     </article>
 </template>

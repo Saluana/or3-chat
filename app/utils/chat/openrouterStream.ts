@@ -1,3 +1,4 @@
+import { usageMessages } from './attachment-identity';
 import { CLOUD_MUTATION_INTENT } from '~~/shared/sync/types';
 /** OpenRouter foreground streaming, with compatibility exports for host jobs. */
 import { useRuntimeConfig } from '#imports';
@@ -147,7 +148,7 @@ export async function* openRouterStream(params: OpenRouterStreamParams): AsyncGe
     const runtime = createAiRuntime(streamAdapter, openPreparedProvider);
     const { messages: _messages, ...providerConfiguration } = providerSnapshot;
     const measurePrefix = (configuration: Omit<typeof providerSnapshot, 'messages'>) => captureUsagePrefix({
-        model: providerSnapshot.model, messages: providerSnapshot.messages, tools: configuration.tools,
+        model: providerSnapshot.model, messages: usageMessages(providerSnapshot.messages, signal), tools: configuration.tools,
         modalities: providerSnapshot.modalities, configuration, countText: countTokensApprox }).catch(() => undefined);
     // Usage arrives at the end of the stream; the prefix must describe the transmitted tools.
     let usagePrefix = measurePrefix(providerConfiguration);

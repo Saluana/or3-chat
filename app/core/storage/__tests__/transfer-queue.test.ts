@@ -240,6 +240,29 @@ describe('FileTransferQueue', () => {
         expect(await db.file_meta.get(meta.hash)).toMatchObject({ storage_id: generationId, mime_type: 'text/plain' });
     });
 
+    it('reconciles a lost managed commit through fresh verified reuse without requesting a restore', async () => {
+        const meta = makeMeta();
+        const db = createDbStub([meta], [{ hash: meta.hash, blob: new Blob(['hello']) }]);
+        const request = vi.fn().mockResolvedValueOnce(signed)
+            .mockResolvedValueOnce({ reused: true, storageId: generationId, url: '', expiresAt: 0 });
+        const provider = makeProvider({ getPresignedUploadUrl: request,
+            commitUpload: vi.fn(async () => { throw new Error('lost commit response'); }) });
+        vi.stubGlobal('fetch', vi.fn(async () => new Response('', { status: 200 })));
+        const queue = new FileTransferQueue(db as any, provider);
+        queue.setWorkspaceId('ws-1');
+        const transfer = makeTransfer({ id: 'retry', hash: meta.hash, direction: 'upload', state: 'running' });
+        await db.file_transfers.put(transfer);
+        const attempt = () => (queue as any).doUpload(transfer, new AbortController().signal);
+        await expect(attempt()).rejects.toThrow('lost commit response');
+        expect((await db.file_meta.get(meta.hash))?.storage_id).toBeUndefined();
+        await expect(attempt()).resolves.toBe(generationId);
+        expect(request.mock.calls[1]![0]).not.toHaveProperty('expectedStorageId');
+        expect(fetch).toHaveBeenCalledOnce();
+        expect(provider.commitUpload).toHaveBeenCalledOnce();
+        expect((await db.file_meta.get(meta.hash))?.storage_id).toBe(generationId);
+        queue.dispose();
+    });
+
     it('skips PUT and commit for verified reuse and rejects stale restore targets without local bytes', async () => {
         const meta = makeMeta();
         const db = createDbStub([meta], []);

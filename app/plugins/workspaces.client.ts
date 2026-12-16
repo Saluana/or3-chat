@@ -91,7 +91,7 @@ export default defineNuxtPlugin(() => {
 /** Workspaces made from a template list its plugins, and say once what is left to choose. */
 function registerRecommendedPlugins() {
     const app = useNuxtApp();
-    const { userId, workspaceId, current, settingUp, load } = useShopRecommendations();
+    const { accessKey, workspaceId, current, settingUp, load } = useShopRecommendations();
     const route = useRoute();
     const router = useRouter();
     const toast = useToast();
@@ -103,12 +103,12 @@ function registerRecommendedPlugins() {
     app.hook('app:mounted', () => {
         const onTemplatePage = computed(() => route.path.startsWith('/s/'));
         let registered = false;
-        const stopDiscovery = watch([userId, workspaceId, onTemplatePage], ([user, workspace, onTemplate], previous) => {
-            if (user !== previous[0] || workspace !== previous[1]) {
+        const stopDiscovery = watch([accessKey, onTemplatePage], ([access, onTemplate], previous) => {
+            if (access !== previous[0]) {
                 unregisterDashboardPluginPage('workspaces', pageId);
                 registered = false;
             }
-            if (user && workspace && !onTemplate) void load(true);
+            if (access && !onTemplate) void load();
         }, { immediate: true });
 
         const retryOnFocus = () => {

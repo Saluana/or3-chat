@@ -147,6 +147,8 @@ export async function buildSystemPromptMessage(
  * Parameters for building OpenRouter-compatible messages for send.
  */
 export type BuildOpenRouterMessagesParams = {
+    cloudStorage?: import('../attachment-identity').AttachmentStorage;
+    deferOriginals?: boolean;
     signal?: AbortSignal;
     effectiveMessages: ChatMessage[];
     assistantHashes: string[];
@@ -394,6 +396,8 @@ export async function buildOpenRouterMessagesForSend(
             acceptsAudioInput: params.acceptsAudioInput,
             acceptsVideoInput: params.acceptsVideoInput,
             signal: params.signal,
+            cloudStorage: params.cloudStorage,
+            deferOriginals: params.deferOriginals,
             debug: false,
         }
     );

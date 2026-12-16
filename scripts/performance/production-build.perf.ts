@@ -47,6 +47,8 @@ type CompressionStats = {
 export type ProductionBuildStats = {
     javascript: ArtifactStats;
     css: ArtifactStats;
+    modules: ArtifactStats;
+    allCss: ArtifactStats;
     precache: PrecacheStats;
     rootHtml: ResourceHintStats;
     compression: CompressionStats;
@@ -211,6 +213,44 @@ function inspectPrecache(publicRoot: string): PrecacheStats {
     };
 }
 
+// Compare Workbox install keys, including revisions of mutable filenames.
+// Use matching build layouts. Encoded bytes estimate the shipped Brotli sidecar
+// where available and the original otherwise, excluding HTTP cache effects.
+export function comparePrecache(previousOutput: string, currentOutput: string) {
+    function entries(output: string) {
+        const source = readFileSync(resolve(output, 'public/sw.js'), 'utf8');
+        const manifest = arrayAfterMarker(source, 'precacheAndRoute(');
+        if (!manifest) throw new Error('Missing precache manifest');
+        const keys = new Map<string, string>();
+        for (const match of manifest.matchAll(/\burl:"((?:\\.|[^"\\])*)",revision:(null|"[^"]*")/g)) {
+            const url: string = JSON.parse('"' + match[1] + '"');
+            keys.set(JSON.stringify([url, match[2]]), url);
+        }
+        if (!keys.size || keys.size !== [...manifest.matchAll(/\burl:"/g)].length) {
+            throw new Error('Unrecognized or duplicate precache entries');
+        }
+        return keys;
+    }
+    const previous = entries(previousOutput);
+    const current = entries(currentOutput);
+    let changedFiles = 0;
+    let changedRawBytes = 0;
+    let changedEncodedBytes = 0;
+    for (const [key, url] of current) {
+        if (previous.has(key)) continue;
+        const path = localPublicPath(resolve(currentOutput, 'public'), url);
+        if (!path) throw new Error('Expected a local precache file');
+        changedFiles++;
+        changedRawBytes += statSync(path).size;
+        changedEncodedBytes += statSync(existsSync(path + '.br') ? path + '.br' : path).size;
+    }
+    return {
+        previousFiles: previous.size, currentFiles: current.size,
+        removedFiles: [...previous.keys()].filter(key => !current.has(key)).length,
+        changedFiles, changedRawBytes, changedEncodedBytes,
+    };
+}
+
 function linkAttributes(tag: string): Record<string, string> {
     const attributes: Record<string, string> = {};
     for (const match of tag.matchAll(/([:\w-]+)\s*=\s*(["'])(.*?)\2/g)) {
@@ -307,6 +347,8 @@ export function inspectProductionBuild(
     return {
         javascript: summarize(outputRoot, artifactFiles(assetRoot, '.js')),
         css: summarize(outputRoot, artifactFiles(assetRoot, '.css')),
+        modules: summarize(outputRoot, artifactFiles(publicRoot, '.mjs')),
+        allCss: summarize(outputRoot, artifactFiles(publicRoot, '.css')),
         precache: inspectPrecache(publicRoot),
         rootHtml: inspectRootHtml(publicRoot),
         compression: inspectCompression(outputRoot, publicRoot),
@@ -439,7 +481,9 @@ if (import.meta.main) {
         ),
     };
 
+    const previousOutput = process.env.OR3_PERF_PREVIOUS_OUTPUT?.trim();
     const reportPath = writePerformanceReport('production-build-assets', {
+        update: previousOutput ? comparePrecache(previousOutput, resolve('.output')) : undefined,
         benchmark: 'production-build-assets',
         stats,
         budgets,

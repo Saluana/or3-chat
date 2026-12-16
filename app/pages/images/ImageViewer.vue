@@ -2,6 +2,7 @@
 import { onBeforeUnmount, reactive, watch, computed, ref, type Ref } from 'vue';
 import type { FileMeta } from '~/db/schema';
 import { getFileBlob } from '~/db/files';
+import { captureImageOwner, readImageOriginal } from '~/utils/files/image-originals';
 import { getWorkspaceGeneration, subscribeActiveWorkspaceDb } from '~/db/client';
 import { useDialogFocus } from '~/composables/ui/useDialogFocus';
 import { reportError } from '~/utils/errors';
@@ -169,10 +170,11 @@ async function load() {
     if (!nextMeta) return;
     try {
         const url = await cache.ensure(nextMeta.hash, async () => {
-            const blob = await getFileBlob(nextMeta.hash);
+            const owner = captureImageOwner();
+            const blob = await readImageOriginal(nextMeta.hash, () => getFileBlob(nextMeta.hash), owner);
             if (!blob) throw new Error('blob missing');
             const url = URL.createObjectURL(blob);
-            return { url, bytes: blob.size };
+            return { url, bytes: blob.size, original: blob, current: owner.current };
         });
         if (isCurrent() && url && props.modelValue && props.meta?.hash === nextMeta.hash) {
             state.url = url;
