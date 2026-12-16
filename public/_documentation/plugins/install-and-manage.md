@@ -1,8 +1,14 @@
 # Install and manage plugins
 
-If you see **Shop**, start there. Select a plugin, review what it can do and choose **Get** or **Add to My plugins**. Open **My plugins** to use it or finish setup. See [Shop](/documentation/plugins/shop) for workspace controls.
+Open **Plugins → Shop**, select a plugin and review what it can do. Choose **Get** or **Add to My plugins**. Use **My plugins** to open it or finish setup. Your Chat account is enough. Refresh the list to see versions installed by your site administrator.
 
-Site administrators can open **Marketplace (admin)** to manage releases. On sites without Shop, open **Dashboard → Marketplace**. Choose the section that matches what you want to do.
+## Site administrators
+
+Open **Admin → Shop → Plugins → Check for updates**. Review the installed version, proposed version and permissions, then choose **Update to …**. Keep the page open while Chat tests the update and refreshes the Shop listing. The current release stays available during testing. Chat reuses an active workspace or the previous installation workspace when available. If there’s no suitable record, choose a workspace once. Testing leaves disabled plugins off.
+
+After the update, users can open **My plugins** and choose **Enable** for a disabled plugin. **Show hidden** only restores a row to the list. New users get the installed version from **Shop**.
+
+Sign in to Admin in the same browser to see **Dashboard → Marketplace (admin)** and manage site releases. Workspace admin access alone does not grant installation rights.
 
 | Section | What you can do |
 | --- | --- |
@@ -32,7 +38,7 @@ For a V2 ZIP or URL upload, a system administrator first opens **One workspace**
 
 You need an authenticated OR3 Cloud workspace and a site configured for
 marketplace installation. Static builds cannot install or run these packages.
-Portable plugins currently require a Chromium browser. If installation is
+Portable plugins work in Safari (including the iPhone Home Screen app), Chrome and Edge. If installation is
 unavailable, the page explains the missing configuration or permission;
 [Runtime and security](/documentation/plugins/runtime-and-security#operator-configuration) covers
 administrator setup.
@@ -101,9 +107,7 @@ a repair step. When a write is still applying, refresh progress before retrying.
 
 ## Update a plugin
 
-Open **Updates** and choose **Check for updates**. Checking
-for updates requires system-administrator access. A newer public release must
-first be approved for this site.
+Use **Check for updates** in the admin console. When a version is already approved but still waiting to install, choose **Finish update** and review the version. Choose **Update to …** once and keep the page open until it confirms the installation. If a license changes, open **Shop settings → Review changes**. If a check fails, check for updates again to see the current step.
 
 Review the current and proposed versions, any release notes for the proposed
 version, permission changes, and affected workspaces. The update changes the shared code selection for every enabled
@@ -139,7 +143,7 @@ workspaces; a failed workspace write can leave a partial result for you to retry
 | --- | --- |
 | Continue / interrupted | Resume the same recorded operation |
 | Needs setup | Open Configure for the recorded workspace and version, then Continue |
-| Unsupported browser | Open the link in a qualified Chromium browser |
+| Unsupported browser | Open the link in Safari, Chrome or Edge |
 | Connect Library / coverage required | Link the account that owns the release, then retry |
 | Permissions changed or review stale | Refresh and review the exact release again |
 | Registry unavailable or download interrupted | Retry when connectivity returns; the operation retains its identity |
@@ -159,10 +163,7 @@ identifiers before sharing.
 
 ## If you cannot install
 
-A member can view a plugin and share its administrator deep link. A member
-with an acquired Library version can also use **Request installation**. The
-administrator reviews that exact version and workspace; the buyer's credential
-stays on the server. See [Your Library](/documentation/plugins/library).
+If a plugin is missing from Shop, ask your site administrator to review it.
 
 ### Trusted-host browser checks
 

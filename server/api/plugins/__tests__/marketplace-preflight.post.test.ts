@@ -2,6 +2,8 @@ import { expect, it, vi } from 'vitest';
 
 const preflight = vi.fn(async (input: unknown) => input);
 const approvedSiteRelease = vi.fn();
+const siteAdmin = vi.hoisted(() => vi.fn());
+vi.mock('../../../admin/api', () => ({ requireAdminApiContext: siteAdmin }));
 vi.mock('h3', () => ({
     defineEventHandler: (handler: unknown) => handler,
     createError: (options: { statusMessage: string; statusCode: number }) => Object.assign(new Error(options.statusMessage), options),

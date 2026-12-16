@@ -341,7 +341,10 @@
                           ? 'pt-[46px] h-full'
                           : 'pt-0 h-full',
                     'relative flex flex-row gap-0 items-stretch w-full pane-container',
-                    { 'pane-container--multiple': panes.length > 1 && !isMobile },
+                    {
+                        'pane-container--multiple': panes.length > 1 && !isMobile,
+                        'pane-container--mobile-header': isMobile && workspaceTabsLayoutReserved,
+                    },
                 ]"
             >
                 <div
@@ -627,8 +630,9 @@ import {
     useCommandPalette,
 } from '~/composables/search/useCommandPalette';
 import { useCommandPaletteShortcut } from '~/composables/search/useCommandPaletteShortcut';
-import { useRailLayout } from '~/composables/sidebar/useRailLayout';
-import { sidebarPluginPages } from '~/composables/sidebar/useActiveSidebarPage';
+import { mobileChatNavigationKey } from './chat/mobile-navigation';
+import { LIBRARY_PAGE_ID, useRailLayout } from '~/composables/sidebar/useRailLayout';
+import { pluginLibraryAvailable, setActiveSidebarPage, sidebarPluginPages } from '~/composables/sidebar/useActiveSidebarPage';
 import {
     useSystemPromptsModal,
     type SystemPromptsModalMode,
@@ -2738,12 +2742,25 @@ function ensureCoreDashboardRegistered(): Promise<void> {
     return coreDashboardPromise;
 }
 const {
+    open: openCommandPalette,
     isOpen: commandPaletteOpen,
     close: closeCommandPalette,
     getCoordinator: getPaletteCoordinator,
 } = useCommandPalette();
 const paletteRailLayout = useRailLayout();
 useCommandPaletteShortcut();
+
+provide(mobileChatNavigationKey, {
+    home: onNewChat,
+    search: openCommandPalette,
+    pluginsAvailable: pluginLibraryAvailable,
+    async plugins() {
+        if (await setActiveSidebarPage(LIBRARY_PAGE_ID)) layoutRef.value?.expand();
+        else toast.add({ title: 'Unable to open plugins', color: 'error' });
+    },
+    dashboard: toggleDashboard,
+    dashboardEnabled,
+});
 // Kept-alive routes retain their watchers. Only the visible shell may render
 // the shared palette, otherwise a route redirect can open multiple dialogs.
 const shellActive = ref(true);
@@ -3159,7 +3176,7 @@ const paneChromeClearanceStyle = computed(() => {
     return {
         '--or3-workspace-chrome-height': workspaceTabsLayoutReserved.value
             ? isMobile.value
-                ? 'calc(var(--or3-workspace-chrome-mobile-size, 52px) + env(safe-area-inset-top))'
+                ? 'calc(var(--or3-workspace-chrome-mobile-size, 52px) + var(--or3-shell-safe-top, env(safe-area-inset-top, 0px)))'
                 : 'var(--or3-workspace-chrome-size, 48px)'
             : '46px',
         '--or3-pane-chrome-top-clearance': hasOverlayChrome ? '46px' : '0px',

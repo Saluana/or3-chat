@@ -135,7 +135,8 @@ const error = ref('');
 const feedback = ref('');
 const selected = ref<Post | null>(null);
 const actionTarget = ref<Post | null>(null);
-const preview = computed(() => selected.value !== null);
+// The inspector stays mounted while a replacement file is being read.
+const preview = ref(false);
 const previewError = ref('');
 const previewText = ref('');
 const previewImageUrl = ref('');
@@ -180,8 +181,12 @@ function fileErrorMessage(caught: unknown, fallback: string): string {
     return reportError(caught, { message, toast: false, tags: { domain: 'files' } }).message;
 }
 function clearPreview() {
-    previewGeneration++;
+    preview.value = false;
     previewTrigger = null;
+    resetPreviewContent();
+}
+function resetPreviewContent() {
+    previewGeneration++;
     selected.value = null;
     previewText.value = '';
     previewError.value = '';
@@ -989,9 +994,13 @@ function renameOnEnter(event: KeyboardEvent) {
 // Claim the preview before resolving a link. A later row click, navigation or
 // workspace change must supersede every part of the read, including failures.
 async function open(target: FileListRow | string) {
-    clearPreview();
     const origin = scope;
     if (!origin || disposed) return;
+    if (typeof target !== 'string' && selected.value?.id === target.id && !previewError.value) {
+        // A missing local image may have finished syncing since the last click.
+        if (previewImageUrl.value || !isSupportedRasterMimeType(detail(target)?.mime_type ?? '')) return;
+    }
+    resetPreviewContent();
     const request = previewGeneration;
     const current = () => !disposed && origin === scope && request === previewGeneration;
     previewTrigger = document.activeElement instanceof HTMLElement ? document.activeElement : null;
@@ -1010,6 +1019,7 @@ async function open(target: FileListRow | string) {
         if (!current()) return;
         origin.assertCurrent();
         selected.value = item.row as Post;
+        preview.value = true;
         previewText.value = row.postType === 'doc' ? documentPreview(selected.value.content) : item.content;
         await nextTick();
         if (!current()) return;
@@ -1668,7 +1678,7 @@ onBeforeUnmount(() => { resizeObserver?.disconnect(); disposed = true; generatio
         <Transition name="files-inspector">
         <aside v-if="preview" aria-label="File preview" class="files-inspector" :class="{ 'files-inspector-compact': !widePreview }" @keydown.esc.stop="closePreview">
             <div class="files-inspector-header"><h2 ref="previewHeading" tabindex="-1">File preview</h2><UButton size="workspace" :icon="closeIcon" aria-label="Close" color="neutral" variant="ghost" square @click="closePreview" /></div>
-            <div class="files-inspector-body">
+            <div class="files-inspector-body" :aria-busy="!selected && !previewError">
             <WorkspaceFilePreview v-if="selected" :title="selected.title" :type="fileType(selected)" :size="formatSize(selected)" :icon="fileIcon(selected)" :coverage="textCoverage(selected)" :project="projectNames(selected).join(', ')"
                 :files-location="explorerEnabled ? filePath(selected) : undefined" :project-locations="explorerEnabled ? previewProjectLocations : undefined"
                 @reveal="revealInFiles(selected)" @reveal-project="revealInProject" :text="previewText" :image-url="previewImageUrl" :partial="workspaceItemMetadata(selected.meta)?.text?.coverage !== 'full'" :disabled="trash" :document="selected.postType === 'doc'" :status="previewSyncStatus" @ask="askInChat(selected)" @download="download" @open="openEditor(selected)" />

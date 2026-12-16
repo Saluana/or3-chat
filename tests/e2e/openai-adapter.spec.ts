@@ -511,6 +511,8 @@ test('SQLite admin grants apply and revoke to cached workspace sessions', async 
     expect((await page.request.post('/api/admin/auth/login', { headers: adminHeaders, data: {
         username: 'openai-adapter-admin', password: process.env.OR3_OPENAI_E2E_ADMIN_PASSWORD,
     } })).ok()).toBe(true);
+    const marketplace = '/api/admin/auth/marketplace';
+    expect(await (await page.request.get(marketplace)).json()).toEqual({ canInstall: true });
     const account = (await (await page.request.get('/api/auth/session')).json()).session as { user: { id: string }; providerUserId: string; workspace: { id: string } };
     const workspaceId = account.workspace.id;
     const instanceSettings = await page.request.get(`/api/admin/chat-limits?workspaceId=${encodeURIComponent(workspaceId)}`);
@@ -522,11 +524,13 @@ test('SQLite admin grants apply and revoke to cached workspace sessions', async 
     const member = await browser.newContext({ baseURL: origin });
     try {
         expect((await member.request.post('/api/basic-auth/sign-in', { headers: cloudHeaders, data: credentials })).ok()).toBe(true);
+        expect(await (await member.request.get(marketplace)).json()).toEqual({ canInstall: false });
         expect((await member.request.get('/api/admin/auth/session')).status()).toBe(401);
         expect((await member.request.post('/api/admin/workspace/models', { headers: adminHeaders, data: { workspaceId, policy: { hidden: [], pinned: [], defaultModel: null } } })).status()).toBe(401);
         expect((await page.request.post('/api/admin/admin-users/grant', { headers: adminHeaders, data: { userId: account.user.id } })).ok()).toBe(true);
         const adminSession = await member.request.get('/api/admin/auth/session');
         expect(await adminSession.json()).toMatchObject({ authenticated: true, kind: 'workspace_admin', workspace: { id: workspaceId } });
+        expect(await (await member.request.get(marketplace)).json()).toEqual({ canInstall: false });
         const settingsPage = await member.newPage();
         settingsPage.setDefaultTimeout(10_000);
         await settingsPage.goto('/admin/workspace');

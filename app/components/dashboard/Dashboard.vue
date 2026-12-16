@@ -285,21 +285,22 @@ const contentBusy = computed(() => state.loadingPage || shouldDeferDashboardGrid
 const marketplaceAccount = useMarketplaceAccount();
 watch(
     () => [open.value, sessionContext?.data.value?.shopEnabled, sessionContext?.data.value?.session?.user?.id] as const,
-    ([isOpen, shopEnabled, userId]) => {
+    ([isOpen, , userId]) => {
         marketplaceAccount.invalidate();
-        if (isOpen && shopEnabled && userId) void marketplaceAccount.load();
+        if (isOpen && ssrAuthEnabled && userId) void marketplaceAccount.load();
     },
     { immediate: true, flush: 'sync' },
 );
 
 const catalog = computed(() => {
     const session = sessionContext?.data.value;
-    if (ssrAuthEnabled && !session) return 'checking';
-    return catalogView(session?.shopEnabled === true, marketplaceAccount.checked.value, marketplaceAccount.canInstall.value);
+    if (ssrAuthEnabled && !session?.session?.user?.id) return 'checking';
+    return catalogView(ssrAuthEnabled, marketplaceAccount.checked.value, marketplaceAccount.canInstall.value);
 });
 const redirectStore = computed(() => {
     if (catalog.value === 'standalone' || catalog.value === 'admin') return null;
-    return customerDestination(state.activePluginId, state.activePageId);
+    const target = customerDestination(state.activePluginId, state.activePageId);
+    return target === 'shop' && !sessionContext?.data.value?.shopEnabled ? 'library' : target;
 });
 const dashboardItems = computed(() => {
     const items = projectProfileItems('dashboard', rawDashboardItems.value.filter(

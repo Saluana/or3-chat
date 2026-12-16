@@ -15,8 +15,11 @@ const banner = ref<HTMLElement>();
 const heightProperty = '--or3-billing-banner-height';
 useResizeObserver(banner, entries => {
     const entry = entries[0];
-    if (entry) document.documentElement.style.setProperty(heightProperty, `${entry.borderBoxSize[0]?.blockSize ?? entry.target.clientHeight}px`);
-});
+    if (entry && entry.target === banner.value) {
+        const height = entry.borderBoxSize?.[0]?.blockSize ?? banner.value.offsetHeight;
+        document.documentElement.style.setProperty(heightProperty, `${height}px`);
+    }
+}, { box: 'border-box' });
 watch(banner, element => { if (!element && import.meta.client) document.documentElement.style.removeProperty(heightProperty); });
 onScopeDispose(() => { if (import.meta.client) document.documentElement.style.removeProperty(heightProperty); });
 const message = computed(() => {
@@ -65,8 +68,8 @@ const messageParts = computed(() => {
 <style>
 /* This stylesheet exists only in billing-enabled builds. Preserve the chat viewport. */
 html #page-container {
-    height: calc(100dvh / var(--app-ui-zoom, 1) - var(--or3-billing-banner-height, 0px));
-    max-height: calc(100dvh / var(--app-ui-zoom, 1) - var(--or3-billing-banner-height, 0px));
+    height: calc(var(--or3-viewport-height, 100dvh) / var(--app-ui-zoom, 1) - var(--or3-billing-banner-height, 0px));
+    max-height: calc(var(--or3-viewport-height, 100dvh) / var(--app-ui-zoom, 1) - var(--or3-billing-banner-height, 0px));
 }
 </style>
 
@@ -77,6 +80,7 @@ html #page-container {
     color: var(--ui-text-muted, currentColor);
     background: var(--ui-bg-muted, color-mix(in srgb, currentColor 4%, transparent));
     border-block-end: 1px solid var(--ui-border, color-mix(in srgb, currentColor 12%, transparent));
+    padding-top: var(--or3-safe-top);
     padding-inline: max(.75rem, env(safe-area-inset-left)) max(.25rem, env(safe-area-inset-right));
     font-size: .75rem;
     line-height: 1.35;
@@ -136,14 +140,14 @@ html #page-container {
 .billing-notice__link:focus-visible, .billing-notice__dismiss:focus-visible { outline: 2px solid currentColor; outline-offset: -2px; }
 .billing-notice__link:focus-visible { outline-offset: 1px; }
 
-/* Touch and phone sizes: a 42px row with 30px CTA and 40px dismiss. Long states wrap; actions stay on the first line. */
+/* Touch and phone sizes: a 42px row with 30px CTA and 44px dismiss. Long states wrap; actions stay on the first line. */
 @media (max-width: 640px), (pointer: coarse) {
     .billing-notice { font-size: .8125rem; padding-inline-start: max(1rem, env(safe-area-inset-left)); }
     .billing-notice__row { min-height: 2.625rem; gap: .625rem; }
     .billing-notice__status { padding-block: .5rem; }
     .billing-notice__link { height: 1.875rem; padding-inline: .6875rem; }
     .billing-notice__link::after { inset: -.375rem -.25rem; }
-    .billing-notice__dismiss { width: 2.5rem; height: 2.5rem; }
+    .billing-notice__dismiss { width: calc(44px / var(--app-ui-zoom, 1)); height: calc(44px / var(--app-ui-zoom, 1)); }
 }
 /* Very small phones: drop the secondary " · detail" so the row never wraps for the default state. */
 @media (max-width: 359px) {

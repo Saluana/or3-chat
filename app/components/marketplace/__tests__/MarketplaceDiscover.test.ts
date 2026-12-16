@@ -98,9 +98,8 @@ function preflightResponse(overrides: Record<string, unknown> = {}) {
 
 function responseFor(url: string): unknown {
     if (url.startsWith('/api/admin/plugins-page')) return {workspaceId: 'ws-1', role: 'owner', canManageSitePlugins: true, plugins: [], packagePlugins: [], enabledPlugins: []};
-    // The real admin session contract: a principal kind, not a role.
-    if (url.startsWith('/api/admin/auth/session')) {
-        return { authenticated: true, kind: 'super_admin' };
+    if (url.startsWith('/api/admin/auth/marketplace')) {
+        return { canInstall: true };
     }
     if (url.startsWith('/api/plugins/marketplace/catalog')) {
         return {
@@ -191,8 +190,8 @@ function twoPluginFetch(options: {
 }): void {
     fetchMock.mockImplementation((url: string, init?: MockInit) => {
         const target = String(url);
-        if (target.startsWith('/api/admin/auth/session')) {
-            return Promise.resolve({ authenticated: true, kind: 'super_admin' });
+        if (target.startsWith('/api/admin/auth/marketplace')) {
+            return Promise.resolve({ canInstall: true });
         }
         if (target.startsWith('/api/plugins/marketplace/catalog')) {
             return Promise.resolve({
@@ -838,11 +837,8 @@ describe('MarketplaceDiscover', () => {
 
     it('offers a copyable admin request when the account cannot install', async () => {
         fetchMock.mockImplementation((url: string) => {
-            // A plain member is refused by the admin session route (403).
-            if (url.startsWith('/api/admin/auth/session')) {
-                return Promise.reject(
-                    Object.assign(new Error('Forbidden'), { statusCode: 403 })
-                );
+            if (url.startsWith('/api/admin/auth/marketplace')) {
+                return Promise.resolve({ canInstall: false });
             }
             return Promise.resolve(responseFor(url));
         });

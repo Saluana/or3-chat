@@ -115,6 +115,50 @@ it('keeps a manual selection made while the initial lookup is pending', async ()
     expect(read).toHaveBeenCalledOnce();
 });
 
+it('keeps the inspector mounted when selecting files and only reopens it after closing', async () => {
+    await mountPane(null);
+    observers[0]!.next({ projects: [], rows: [row('First'), row('Second')], metadata: {}, more: false });
+    await vi.waitFor(() => expect(pane.find('button[aria-label="Open First"]').exists()).toBe(true));
+    const click = async (title: string) => {
+        await pane.get(`button[aria-label="Open ${title}"]`).trigger('click');
+        await flushPromises();
+    };
+    await click('First');
+    const inspector = pane.get('aside').element;
+    const heading = pane.get('aside h2').element;
+    let finish!: () => void;
+    read.mockReturnValueOnce(new Promise(resolve => {
+        finish = () => resolve({ row: row('Second') });
+    }));
+    await click('Second');
+    expect(pane.get('aside').element).toBe(inspector);
+    expect(pane.get('aside').text()).not.toContain('First');
+    finish();
+    await flushPromises();
+    expect(pane.get('aside').element).toBe(inspector);
+    expect(pane.get('aside h2').element).toBe(heading);
+    expect(pane.get('aside').text()).toContain('Second');
+    await click('Second');
+    expect(pane.get('aside').element).toBe(inspector);
+    expect(read).toHaveBeenCalledTimes(2);
+    await pane.get('aside button[aria-label="Close"]').trigger('click');
+    expect(pane.find('aside').exists()).toBe(false);
+    await click('First');
+    expect(pane.get('aside').element).not.toBe(inspector);
+    expect(pane.get('aside').text()).toContain('First');
+});
+
+it('stays closed when a pending replacement finishes after dismissal', async () => {
+    await mountPane('First');
+    const held = holdLookup();
+    await pane.setProps({ recordId: 'Second' });
+    await pane.get('aside').trigger('keydown', { key: 'Escape' });
+    held.resolve(row('Second'));
+    await flushPromises();
+    expect(pane.find('aside').exists()).toBe(false);
+    expect(read).toHaveBeenCalledOnce();
+});
+
 it('clears the generic tab and ignores retired observers after reopening the same ID', async () => {
     await mountPane('A');
     expect(pane.get('aside').text()).toContain('A');

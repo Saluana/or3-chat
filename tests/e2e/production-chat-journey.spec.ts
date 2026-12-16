@@ -4271,3 +4271,44 @@ for (const mobile of [false, true]) {
         });
     });
 }
+
+test.describe('mobile chat navigation', () => {
+    test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 });
+
+    test('returns home from a thread, hides while typing and opens workspace tools', async ({ page }, info) => {
+        test.setTimeout(90_000);
+        await page.goto(`${chatPage}?compaction=1&presentation=1`);
+        const nav = page.getByRole('navigation', { name: 'Chat navigation' });
+        const button = (name: string) => nav.getByRole('button', { name, exact: true });
+        const editor = page.getByRole('textbox', { name: 'Message input' });
+        const capture = async (name: string) => {
+            const path = info.outputPath(`${name}.png`);
+            await page.screenshot({ path, animations: 'disabled' });
+            await info.attach(name, { path, contentType: 'image/png' });
+        };
+        await expect(page.locator('.cm-text-user:visible').last()).toBeVisible({ timeout: 45_000 });
+        await expect(nav).toBeInViewport();
+        await expect(button('Home')).not.toHaveAttribute('aria-current', 'page');
+        await capture('thread');
+        await button('Home').tap();
+        await expect(button('Home')).toHaveAttribute('aria-current', 'page');
+        await expect(page.locator('.cm-text-user:visible')).toHaveCount(0);
+        await editor.tap();
+        await editor.fill('Help me plan a weekend on Vancouver Island');
+        await expect(nav).toBeHidden();
+        await capture('focused');
+        await editor.blur();
+        await expect(nav).toBeInViewport();
+        await button('Home').tap();
+        await expect(editor).toContainText('Vancouver Island');
+        await button('Search').tap();
+        await expect(page.locator('[data-test="command-palette"]')).toBeVisible();
+        await page.keyboard.press('Escape');
+        await button('Dashboard').tap();
+        await page.getByRole('button', { name: 'Close dashboard' }).tap();
+        await button('Plugins').tap();
+        await expect(page.locator('#plugin-library-search')).toBeInViewport();
+        await page.setViewportSize({ width: 1200, height: 850 });
+        await expect(nav).toHaveCount(0);
+    });
+});

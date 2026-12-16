@@ -144,7 +144,9 @@ export class SitePluginPolicyStore {
             const current = await this.read(pluginId);
             if ((current?.revision ?? 0) !== expectedRevision) throw new SitePolicyError('policy-conflict', 'Site approval changed; refresh and review it again');
             const retain = decision.catalogVisible && current?.catalogVisible &&
-                decision.approvedRelease.distribution === 'site-pro' &&
+                // Public upgrades use the same pointer-based handoff as Pro.
+                // Never transfer a private approval to a public channel.
+                (decision.approvedRelease.distribution === 'site-pro' || !current.approvedRelease.distribution) &&
                 current.approvedRelease.packageTreeSha256 !== decision.approvedRelease.packageTreeSha256 &&
                 (await new PluginPackagePointerStore(this.#root, this.#packages).readPointer(pluginId))?.current?.packageDigest === current.approvedRelease.packageTreeSha256;
             const record = RecordSchema.parse({

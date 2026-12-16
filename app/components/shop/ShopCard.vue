@@ -68,6 +68,7 @@ const pill = computed(() => {
         case 'unavailable': return 'Unavailable';
         case 'cannot-check': return 'Access unknown';
         case 'ask-owner': return 'Owner required';
+        case 'update-pending': return 'Update pending';
         case 'needs-approval': return 'Needs approval';
         case 'finish-setup': return 'Setup required';
         case 'turn-on': return inLibrary ? 'Added' : 'Off';

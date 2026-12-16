@@ -188,7 +188,8 @@ html[data-or3-tab-restore] .or3-boot-progress {
 html,
 body,
 #__nuxt,
-#__nuxt>div:where([class], [id]) {
+/* The workspace measures its own height, including on standalone iOS. */
+#__nuxt>div:where([class], [id]):not(:where(#page-container)) {
 	height: 100%;
 }
 
@@ -1082,6 +1083,8 @@ html .duration-1000 {
    so the shell divides its 100dvh by the scale. */
 html {
 	--app-ui-zoom: 1;
+	--or3-device-safe-top: env(safe-area-inset-top, 0px);
+	--or3-safe-top: calc(var(--or3-device-safe-top) / var(--app-ui-zoom));
 }
 
 html[data-or3-shell] {
@@ -1112,7 +1115,9 @@ html[data-or3-shell] body {
 }
 
 #page-container {
-	height: calc(100dvh / var(--app-ui-zoom));
+	/* The in-flow plan notice already covers the status bar when visible. */
+	--or3-shell-safe-top: max(0px, var(--or3-safe-top) - var(--or3-billing-banner-height, 0px));
+	height: calc(var(--or3-viewport-height, 100dvh) / var(--app-ui-zoom));
 }
 
 html[data-or3-shell] :is(.or3-prose, .cm-text-user) {

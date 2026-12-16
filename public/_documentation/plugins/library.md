@@ -2,9 +2,7 @@
 
 [OR3 Pro](/documentation/plugins/pro) belongs to a site and adds nothing to your personal Library. Existing Plus subscriptions and individual update passes keep their own dates, receipts and recovery rights. To switch, explicitly cancel Plus renewal and buy for the chosen site after the paid period ends. Personal acquisitions stay here. Buying both concurrently requires acknowledging both charges.
 
-**Plugins → My plugins → Marketplace library** shows plugin releases acquired by your marketplace
-account. Connect that account to the local OR3 user you are signed in as, then
-install an acquired release or request an administrator to install it.
+Site administrators can use **Dashboard → Marketplace (admin) → Library** to access releases purchased directly from Marketplace. Members use **Plugins → Shop** and **My plugins** with their Chat account.
 
 The marketplace account and the local Chat account are separate. Connecting
 Library links them for purchases and downloads; matching email addresses do
@@ -12,7 +10,7 @@ not merge accounts.
 
 ## Connect your account
 
-1. Sign in to Chat and open **Plugins → My plugins → Marketplace library**. On sites without Shop, open **Dashboard → Marketplace → Library**. For plugins added from Shop, use **My plugins**. No Marketplace account is needed.
+1. Sign in as the site administrator and open **Marketplace (admin) → Library**.
 2. Choose **Connect marketplace account**. Note the comparison code and open
    the verification link.
 3. Sign in on the marketplace and compare the code before approving the link.
@@ -35,23 +33,6 @@ releases. A version's coverage window and acquisition date help explain which
 updates the account can obtain. The marketplace shows **In your Library** for
 an existing purchase instead of offering the same purchase again.
 
-## Request installation
-
-If you do not have installation authority, choose **Request installation** on
-an acquired release. The request names the exact version and digest in your
-current workspace and has a seven-day review window.
-
-The site administrator sees the request in their Library, switches to the
-requested workspace, and reviews the release in Marketplace. They never receive
-your credential. The server uses your encrypted Library binding for that request
-and rechecks your workspace membership and account binding before fetching paid
-bytes. Keep the link connected until any covered download is complete.
-
-An operation started within the review window can later be retried under the
-same recorded request while the buyer still belongs to that live workspace and
-the original link remains valid. A purchase never grants local installation
-permission or bypasses the site's catalog policy.
-
 ## Disconnect or reconnect
 
 Choose **Disconnect** to stop this server using the link immediately. If the
@@ -72,10 +53,6 @@ Switching or disconnecting the marketplace account clears the previous list.
 
 Coverage shows one summary per plugin instead of every renewal or refund.
 The underlying grants and purchase history remain on the marketplace.
-An ordinary buyer can request installation of an older acquired version after
-loading it; the server checks that exact release against the buyer's own
-marketplace account before creating the request.
-
 A full refund or dispute stops new acquisitions under the affected purchase or
 Plus billing period. Other valid purchases and periods remain available, and
 previously acquired versions remain in your history. If a marketplace account

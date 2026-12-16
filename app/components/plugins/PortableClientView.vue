@@ -18,7 +18,9 @@ import AppModal from '~/components/ui/AppModal.vue';
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import PortablePaneFrame from './PortablePaneFrame.vue';
 import PortableUiTree from './PortableUiTree.vue';
-import { openPortablePane } from '~/composables/plugins/portable-pane';
+import { closeSidebarIfMobile } from '~/utils/sidebarLayoutApi';
+import { isPaneShortcut } from '~/composables/plugins/portable-navigation';
+import { openPortablePane, portablePaneId } from '~/composables/plugins/portable-pane';
 import { $fetch, navigateTo, useRoute, useToast } from '#imports';
 import {
     bindPortableFileRequests,
@@ -188,10 +190,19 @@ const stoppedMessage = computed(() => {
     return activation.value?.blockMessage ?? `${pluginName.value} stopped unexpectedly. Your typed values are still here.`;
 });
 const blockedMessage = computed(() => {
-    if (['activation-unavailable', 'activation-invalid-response'].includes(activation.value?.blockCode ?? '')) {
-        return `Couldn't reconnect to ${pluginName.value}. Please try again.`;
+    switch (activation.value?.blockCode) {
+        case 'activation-session-required':
+            return 'We couldn’t verify your sign-in. If this keeps happening, sign out and sign back in.';
+        case 'plan-required':
+            return 'This plugin requires Cloud access on your account. Check your plan or ask your workspace owner for help.';
+        case 'activation-unavailable':
+        case 'activation-invalid-response':
+            return 'We couldn’t connect. Check your connection and try again.';
+        case 'activation-refused':
+            return 'Check that this plugin is enabled in My plugins, or ask your workspace owner for access.';
+        default:
+            return 'This plugin isn’t available right now. Check My plugins for updates or ask your workspace owner for help.';
     }
-    return activation.value?.blockMessage ?? `${pluginName.value} could not open in this workspace.`;
 });
 
 /** The host execution lock: one write or plugin request at a time. */
@@ -272,6 +283,25 @@ function canonicalize(nodesToRender: readonly PortableUiNode[]): readonly Portab
     });
 }
 const renderNodes = computed(() => canonicalize(nodes.value));
+const showSidebarPrompt = computed(() => {
+    const navigation = activation.value?.view?.navigation;
+    return props.surface === 'pane' && activation.value?.status === 'active'
+        && !!navigation?.length && !isPaneShortcut(navigation)
+        && renderNodes.value.length === 2 && renderNodes.value[0]?.type === 'heading'
+        && renderNodes.value[1]?.type === 'text';
+});
+
+async function showPluginSidebar() {
+    const id = portablePaneId(props.pluginId);
+    try {
+        const { openSidebarPlugin } = await import('~/composables/sidebar/useActiveSidebarPage');
+        if (await openSidebarPlugin(id)) return;
+    } catch {
+        // Keep the existing pane usable if the sidebar is unavailable.
+    }
+    toast.add({ title: 'Couldn’t open the sidebar', description: 'Try opening this plugin from Plugins.', color: 'error' });
+}
+
 
 async function executePrepared(prepared: PreparedHostAction): Promise<void> {
     const result = await hostActions.execute(prepared);
@@ -521,10 +551,10 @@ async function restartActivation(): Promise<void> {
         }
         nodes.value = surfaceNodes.value;
         await loadFirstAction();
-    } catch (error) {
+    } catch {
         toast.add({
             title: `Couldn't open ${pluginName.value}`,
-            description: error instanceof Error ? error.message : 'Please try again.',
+            description: activation.value?.status === 'blocked' ? blockedMessage.value : 'Please try again.',
             color: 'error',
         });
     } finally {
@@ -578,7 +608,7 @@ const statusLabel = computed(() => {
 
 const canRestart = computed(
     () => (activation.value?.status === 'stopped' ||
-        ['activation-unavailable', 'activation-invalid-response'].includes(activation.value?.blockCode ?? '')) && getPortableClientSource(props.pluginId) !== null
+        ['activation-session-required', 'activation-unavailable', 'activation-invalid-response'].includes(activation.value?.blockCode ?? '')) && getPortableClientSource(props.pluginId) !== null
 );
 
 /**
@@ -815,7 +845,7 @@ async function forwardUiEvent(payload: PortableUiEvent, liveField?: true): Promi
             }
         } else applyFieldReplacement(response);
         if (props.surface === 'sidebar' && payload.action.startsWith('navigation.open:')) {
-            await openPortablePane(props.pluginId);
+            if (await openPortablePane(props.pluginId)) closeSidebarIfMobile();
         }
     } catch (error) {
         toast.add({
@@ -841,18 +871,21 @@ async function forwardUiEvent(payload: PortableUiEvent, liveField?: true): Promi
             This plugin is not running in the current workspace.
         </div>
 
-        <UAlert
+        <section
             v-else-if="activation.status === 'blocked'"
-            color="warning"
-            variant="subtle"
-            :title="`Couldn't open ${pluginName}`"
-            :description="blockedMessage"
+            role="alert"
             data-testid="portable-plugin-blocked"
+            class="mx-auto flex w-full max-w-sm flex-col items-center gap-3 px-5 py-10 text-center"
         >
-            <template v-if="canRestart" #actions>
-                <UButton :loading="restartBusy" @click="restartActivation">Try again</UButton>
-            </template>
-        </UAlert>
+            <span class="flex size-12 items-center justify-center rounded-full bg-(--md-surface-variant)" aria-hidden="true">
+                <UIcon :name="activation.blockCode === 'activation-session-required' ? 'i-lucide-lock' : 'i-lucide-puzzle'" class="size-6" />
+            </span>
+            <h2 class="text-base font-semibold text-balance">Couldn’t open {{ pluginName }}</h2>
+            <p class="text-sm leading-relaxed text-(--md-on-surface-variant)">{{ blockedMessage }}</p>
+            <UButton v-if="canRestart" class="mt-1 min-h-[max(44px,calc(44px/var(--app-ui-zoom,1)))] px-5" :loading="restartBusy" @click="restartActivation">
+                Try again
+            </UButton>
+        </section>
 
         <div v-else-if="(activation.status === 'starting' || recovering) && renderNodes.length === 0" class="flex items-center gap-2 text-sm">
             <UIcon name="i-lucide-loader-circle" class="animate-spin" />
@@ -967,7 +1000,9 @@ async function forwardUiEvent(payload: PortableUiEvent, liveField?: true): Promi
 
             <div
                 v-if="renderNodes.length > 0"
-                :class="surface === 'pane' ? 'flex min-h-0 flex-1 flex-col overflow-hidden' : 'flex flex-col gap-2'"
+                :class="showSidebarPrompt
+                    ? 'flex min-h-0 flex-1 flex-col items-center gap-2 overflow-y-auto px-6 py-8 text-center'
+                    : surface === 'pane' ? 'flex min-h-0 flex-1 flex-col overflow-hidden' : 'flex flex-col gap-2'"
                 :aria-busy="busy || activation.status !== 'active' || !activation.view"
                 data-testid="portable-plugin-view"
             >
@@ -1000,6 +1035,9 @@ async function forwardUiEvent(payload: PortableUiEvent, liveField?: true): Promi
                     </UButton>
                 </template>
             </AppModal>
+            <div v-if="showSidebarPrompt" class="mt-auto mb-2 grid size-14 shrink-0 place-items-center rounded-2xl bg-elevated">
+                <UIcon name="i-lucide-panel-left" class="size-7 text-muted" aria-hidden="true" />
+            </div>
             <PortablePaneFrame v-if="surface === 'pane' && activation.status === 'active' && renderNodes.length === 1 && renderNodes[0]?.type === 'pane'"
                 :key="[pluginId,activation.workspaceId,activation.generation,activation.descriptorKey,renderNodes[0].id].join(':')"
                 :plugin-id="pluginId" :target="activation" :node="renderNodes[0]" :title="getPortableClientSource(pluginId)?.descriptor.name ?? pluginId" />
@@ -1019,6 +1057,9 @@ async function forwardUiEvent(payload: PortableUiEvent, liveField?: true): Promi
                 :live-updating="liveUpdating && activation.status === 'active' && !!activation.view"
                 @ui-event="forwardUiEvent"
             />
+            <UButton v-if="showSidebarPrompt" class="mt-3 mb-auto min-h-11 shrink-0" color="neutral" @click="showPluginSidebar">
+                Open sidebar
+            </UButton>
             </div>
             <div v-else class="text-sm text-(--ui-text-muted)">
                 <p>The plugin has not rendered anything yet.</p>

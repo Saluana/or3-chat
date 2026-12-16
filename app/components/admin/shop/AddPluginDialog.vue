@@ -48,7 +48,7 @@
 
         <div v-else-if="keepCount !== null" ref="message" tabindex="-1" class="or3-new-content space-y-3 outline-none" data-testid="shop-add-keep">
             <p class="text-lg font-medium">About {{ keepCount }} {{ keepCount === 1 ? 'person' : 'people' }} will keep this plugin.</p>
-            <p class="text-sm">They can already use it, so it stays theirs. <strong>New users will need the plan.</strong></p>
+            <p class="text-sm">They can already use it, so it stays theirs. <strong>New users need their own Cloud access. Trials and complimentary access count.</strong></p>
         </div>
 
         <!-- Decide -->
@@ -90,6 +90,7 @@
                         <UButton color="neutral" :variant="terms === 'plan' ? 'solid' : 'soft'" :aria-pressed="terms === 'plan'" :disabled="Boolean(step) || Boolean(planBlocked)" :aria-describedby="planBlocked ? 'shop-add-plan-blocked' : undefined" @click="terms = 'plan'">In plan</UButton>
                     </div>
                     <p v-if="planBlocked" id="shop-add-plan-blocked" class="text-sm text-[var(--md-on-surface-variant)]">{{ planBlocked }}</p>
+                    <p v-else-if="terms === 'plan'" class="text-sm text-(--md-on-surface-variant)">Includes paid plans, active trials and complimentary Cloud access.</p>
                     <p v-for="warning in dependencyWarnings(review, terms, plugins)" :key="warning" class="text-sm">{{ warning }}</p>
                 </div>
             </div>

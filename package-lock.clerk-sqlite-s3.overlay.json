@@ -1,5 +1,5 @@
 {
-  "sha256": "fd28ef9acca5ed43e1803bf4a4dd803350403131fdc445019ce31f70c2417a31",
+  "sha256": "1e35ca589fe45da417d925b56ef7bb4ea3c7d7dc984e992d18029f4e09a66d01",
   "remove": [
     "node_modules/@emnapi/runtime",
     "node_modules/@tailwindcss/oxide-wasm32-wasi/node_modules/@emnapi/core",
@@ -50,7 +50,7 @@
         "lru-cache": "^11.5.2",
         "mammoth": "^1.13.0",
         "nuxt": "4.6.4",
-        "or3-provider-clerk": "0.0.14",
+        "or3-provider-clerk": "0.0.15",
         "or3-provider-s3": "0.0.18",
         "or3-provider-sqlite": "0.0.36",
         "or3-scroll": "0.1.6",
@@ -757,9 +757,9 @@
     },
     "node_modules/optionator": {
       "node_modules/or3-provider-clerk": {
-        "version": "0.0.14",
-        "resolved": "https://registry.npmjs.org/or3-provider-clerk/-/or3-provider-clerk-0.0.14.tgz",
-        "integrity": "sha512-Xx14Efiu03xoVSPv/x977sU60es1xnk+xZlswrU/Qb+u8GCQOere0NoIfKyLvTR8GG3gevsYvIT+w47nVfioFA==",
+        "version": "0.0.15",
+        "resolved": "https://registry.npmjs.org/or3-provider-clerk/-/or3-provider-clerk-0.0.15.tgz",
+        "integrity": "sha512-FZr7J3554ezUzIU3mtqRAaFKat/9ecI9qEAX5Cl6RS7e9vvvduQdbLy3kZSebbQQLOIDSX6r1MxECl9BtaVEpQ==",
         "license": "MIT",
         "dependencies": {
           "@clerk/nuxt": "3.1.44"

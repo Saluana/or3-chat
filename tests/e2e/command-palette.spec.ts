@@ -75,6 +75,20 @@ test('requires two clicks and locks the first-click preview selection', async ({
     await expect(palette(page)).toBeHidden();
 });
 
+test('keeps mobile search and Cancel below the status bar', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.evaluate(() => {
+        document.documentElement.style.setProperty('--or3-device-safe-top', '59px');
+    });
+    await openPalette(page);
+    const cancel = palette(page).getByRole('button', { name: 'Close search' });
+    for (const control of [query(page), cancel]) {
+        await expect.poll(async () => (await control.boundingBox())?.y).toBeGreaterThanOrEqual(59);
+    }
+    await cancel.click();
+    await expect(palette(page)).toBeHidden();
+});
+
 test('fits the mobile viewport without horizontal overflow', async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 740 });
     await openPalette(page);

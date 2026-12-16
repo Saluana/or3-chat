@@ -23,7 +23,7 @@
                     "category": "Start here",
                     "categoryOrder": 0,
                     "order": 1,
-                    "summary": "Start a draft from the OR3 website, connect OpenRouter, choose a model, send a message, enable decision-model system prompt selection, configure per-chat plugin and connector switches, pin chats and documents, and recover drafts and saved work."
+                    "summary": "Use mobile chat navigation, start a draft from the OR3 website, connect OpenRouter, choose a model, send a message, enable decision-model system prompt selection, configure per-chat plugin and connector switches, pin chats and documents, and recover drafts and saved work."
                 },
                 {
                     "name": "command-palette.md",
@@ -32,7 +32,7 @@
                     "category": "Start here",
                     "categoryOrder": 0,
                     "order": 2,
-                    "summary": "Filter sidebar titles and linked project items, search workspace records and saved-file excerpts, launch plugins visible in the workspace profile, open the first available match with Enter, and preview results with workspace-scoped action feedback."
+                    "summary": "Open Search below the mobile composer, filter sidebar titles and linked project items, search workspace records and saved-file excerpts, launch plugins visible in the workspace profile, open the first available match with Enter, and preview results with workspace-scoped action feedback."
                 },
                 {
                     "name": "projects.md",
@@ -926,7 +926,7 @@
                     "category": "Using plugins",
                     "categoryOrder": 1,
                     "order": 0,
-                    "summary": "Start in Shop and My plugins. Site administrators manage releases in Marketplace and configure site-wide Cloudflare invite email in Admin. Open and manage plugins, check permissions, restore a version and connect your personal Library."
+                    "summary": "Start in Shop and My plugins. Check browser support, including Safari and iPhone Home Screen apps. Site administrators signed in to Admin manage releases in Marketplace and configure site-wide Cloudflare invite email in Admin. Members use their Chat accounts. Site administrators review and install updates."
                 },
                 {
                     "name": "library.md",
@@ -935,7 +935,7 @@
                     "category": "Using plugins",
                     "categoryOrder": 1,
                     "order": 1,
-                    "summary": "Connect a Marketplace account for independently acquired releases. Shop plugins appear in My plugins."
+                    "summary": "Site administrators can link independent purchases. Shop plugins appear in My plugins without a second account."
                 },
                 {
                     "name": "shop.md",

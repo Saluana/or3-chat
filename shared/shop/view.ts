@@ -11,6 +11,7 @@ export type ShopAction =
     | 'finish-setup'
     | 'upgrade'
     | 'ask-owner'
+    | 'update-pending'
     | 'needs-approval'
     | 'cannot-check'
     | 'unavailable';

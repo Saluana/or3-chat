@@ -21,6 +21,7 @@ export default defineNuxtPlugin(() => {
         ]);
         (window as unknown as { __or3ContainmentHarness?: unknown }).__or3ContainmentHarness = {
             startPortableWorker: bootstrap.startPortableWorker,
+            detectBrowserEngine: bootstrap.detectBrowserEngine,
             defaultHostAbi: bootstrap.defaultHostAbi,
             assessPortableHost: bootstrap.assessPortableHost,
             PORTABLE_PROFILE_NAME: bootstrap.PORTABLE_PROFILE_NAME,

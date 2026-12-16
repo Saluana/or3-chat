@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { mkdtemp, rm, writeFile, mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
+import { PluginPackagePointerStore } from '../package-pointer-store';
 import { SitePluginPolicyStore } from '../site-policy';
 import { approvedCatalogPage, isSiteReleaseStillApproved } from '../site-policy-service';
 
@@ -29,6 +30,28 @@ describe('site policy persistence', () => {
         await expect(policy.save('acme.test', approved.revision, { catalogVisible: true, approvedRelease: release, futureDefault: null }, 'admin-a')).rejects.toMatchObject({ code: 'policy-conflict' });
         expect(await policy.seedIfAbsent('acme.test', release)).toBe(false);
         expect((await policy.read('acme.test'))?.catalogVisible).toBe(false);
+    });
+
+    it('keeps the public release live through failed checks and switches on pointer promotion', async () => {
+        const { root, policy } = await store();
+        const id = 'acme.update';
+        const pointers = new PluginPackagePointerStore(root);
+        const next = { ...release, version: '2.0.0', releaseId: 'rel_new', packageTreeSha256: `sha256-${'c'.repeat(64)}` };
+        const slot = (digest: string) => ({ packageDigest: digest, manifestDigest: digest, recordedAt: 1,
+            stateCompatibility: { version: 1, rollback: 'safe', reads: { minimum: 1, maximum: 1 } } });
+        const current = slot(release.packageTreeSha256);
+        const candidate = slot(next.packageTreeSha256);
+        const pointer = { schemaVersion: 1, pluginId: id, revision: 2, current, candidate, previous: null };
+        await mkdir(join(root, '.active'));
+        await writeFile(pointers.pointerPath(id), JSON.stringify(pointer));
+        await policy.save(id, 0, { catalogVisible: true, approvedRelease: release, futureDefault: null }, 'admin');
+        await policy.save(id, 1, { catalogVisible: true, approvedRelease: next, futureDefault: null }, 'admin');
+        expect(await isSiteReleaseStillApproved(id, next, policy)).toBe(true);
+        expect((await policy.read(id))?.approvedRelease.version).toBe('1.0.0');
+        await writeFile(pointers.pointerPath(id), JSON.stringify({ ...pointer, revision: 3, candidate: null }));
+        expect((await new SitePluginPolicyStore(root).read(id))?.approvedRelease.version).toBe('1.0.0');
+        await writeFile(pointers.pointerPath(id), JSON.stringify({ ...pointer, revision: 4, current: candidate, previous: current, candidate: null }));
+        expect((await policy.read(id))?.approvedRelease.version).toBe('2.0.0');
     });
 
     it('fails closed for corrupt policy files', async () => {

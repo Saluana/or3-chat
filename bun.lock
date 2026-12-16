@@ -42,7 +42,7 @@
         "mammoth": "^1.13.0",
         "nuxt": "4.6.4",
         "or3-provider-basic-auth": "0.0.23",
-        "or3-provider-clerk": "0.0.14",
+        "or3-provider-clerk": "0.0.15",
         "or3-provider-convex": "0.0.31",
         "or3-provider-fs": "0.0.20",
         "or3-provider-s3": "0.0.18",
@@ -2294,7 +2294,7 @@
 
     "or3-provider-basic-auth": ["or3-provider-basic-auth@0.0.23", "", { "dependencies": { "bcryptjs": "^3.0.3", "better-sqlite3": "^13.0.3", "jsonwebtoken": "^9.0.2", "zod": "^4.6.7" }, "peerDependencies": { "@nuxt/kit": "^3.0.0 || ^4.0.0", "nuxt": "^3.0.0 || ^4.0.0" } }, "sha512-DcJJnhPvDD5fT654jjnXSNgry2AVXBCQz0rI71Qt3nvMzwPHSpGVo9cgvXJokQNjyAf5k8ZLFXsMe3BYfxxAvg=="],
 
-    "or3-provider-clerk": ["or3-provider-clerk@0.0.14", "", { "dependencies": { "@clerk/nuxt": "3.1.44" }, "peerDependencies": { "@nuxt/kit": "^3.0.0 || ^4.0.0", "nuxt": "^3.0.0 || ^4.0.0" } }, "sha512-Xx14Efiu03xoVSPv/x977sU60es1xnk+xZlswrU/Qb+u8GCQOere0NoIfKyLvTR8GG3gevsYvIT+w47nVfioFA=="],
+    "or3-provider-clerk": ["or3-provider-clerk@0.0.15", "", { "dependencies": { "@clerk/nuxt": "3.1.44" }, "peerDependencies": { "@nuxt/kit": "^3.0.0 || ^4.0.0", "nuxt": "^3.0.0 || ^4.0.0" } }, "sha512-FZr7J3554ezUzIU3mtqRAaFKat/9ecI9qEAX5Cl6RS7e9vvvduQdbLy3kZSebbQQLOIDSX6r1MxECl9BtaVEpQ=="],
 
     "or3-provider-convex": ["or3-provider-convex@0.0.31", "", { "dependencies": { "convex": "^1.48.0", "convex-nuxt": "0.1.5", "convex-vue": "^0.1.4" }, "peerDependencies": { "@nuxt/kit": "^3.0.0 || ^4.0.0", "nuxt": "^3.0.0 || ^4.0.0", "zod": "^3.0.0 || ^4.0.0" }, "bin": { "or3-provider-convex": "scripts/init.mjs" } }, "sha512-ZGPugmrTQ9mYNtkaPdf6xRxwrf90EX3z8QdGxSJjelva79gwD06Q1z/EFEQhNK+zbLCiAG/+AnSeNEkMloltAw=="],
 

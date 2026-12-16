@@ -1,3 +1,4 @@
+import { isPaneShortcut } from '~/composables/plugins/portable-navigation';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { PORTABLE_FILE_GRANTS } from '@or3/plugin-sdk';
 import type { PackageV2PluginDescriptor } from '~~/shared/plugins/runtime-descriptor';
@@ -264,4 +265,16 @@ it('honors a newer sidebar selection while a portable plugin is starting', async
         vi.unstubAllGlobals();
         vi.useRealTimers();
     }
+});
+
+it('only skips the sidebar for a plain pane shortcut', () => {
+    const link = { type: 'item', id: 'main', label: 'Open', action: 'navigation.open:main' } as const;
+    expect(isPaneShortcut([link])).toBe(true);
+    expect(isPaneShortcut([])).toBe(false);
+    expect(isPaneShortcut([link, link])).toBe(false);
+    expect(isPaneShortcut([{ ...link, deleteAction: 'remove' }])).toBe(false);
+    expect(isPaneShortcut([{ ...link, children: [link] }])).toBe(false);
+    expect(isPaneShortcut([{ type: 'stack', direction: 'row', children: [
+        { type: 'button', id: 'add', label: 'New list', action: 'tasks.toggle-new-list' },
+    ] }])).toBe(false);
 });

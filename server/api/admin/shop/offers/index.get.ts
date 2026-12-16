@@ -66,7 +66,9 @@ async function readAdminShop(event: H3Event) {
             offer: offer && {
                 revision: offer.revision, listed: offer.listed, featured: offer.featured, terms: offer.terms,
                 listedAt: offer.listedAt ?? offer.updatedAt, externalCostNote: offer.externalCostNote,
-                approved: offer.approval !== null, selectedAlternative: offer.license.selectedAlternative,
+                approved: offer.approval !== null,
+                reviewedLicense: { expression: offer.license.expression, textSha256: offer.license.textSha256 },
+                selectedAlternative: offer.license.selectedAlternative,
                 review: release && typeof release !== 'string' ? reviewProblem(offer, release)
                     : preview && offer.approval?.authoritySha256 !== policy?.approvedRelease.authoritySha256 ? 'permissions' as const : null,
             },

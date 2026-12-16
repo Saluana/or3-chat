@@ -1,4 +1,5 @@
 import { createError, defineEventHandler, readBody, setResponseHeader } from 'h3';
+import { requireAdminApiContext } from '../../../admin/api';
 import { requireCan, requireSession } from '../../../auth/can';
 import { resolveSessionContext } from '../../../auth/session';
 import { readLimitedJsonBody } from '../../../utils/security/limited-json-body';
@@ -33,6 +34,7 @@ export default defineEventHandler(async (event) => {
         throw createError({ statusCode: 401, statusMessage: 'Unauthorized' });
     }
     requireCan(session, 'workspace.read', { kind: 'workspace', id: workspaceId });
+    await requireAdminApiContext(event, { superAdminOnly: true });
     setResponseHeader(event, 'Cache-Control', 'no-store');
 
     const body = await readLimitedJsonBody<PreflightBody | undefined>(event);

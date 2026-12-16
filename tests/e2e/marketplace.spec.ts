@@ -11,7 +11,7 @@ const qualificationDir = resolve('output/playwright/marketplace-admin');
  * signed-in session. Identity is simulated at the network boundary — the same
  * technique the original harness used, with the field shapes the app actually
  * reads (`/api/auth/session` for the app session and its `authRequired` gate,
- * `/api/admin/auth/session` with `kind` for install authority) — so the journey
+ * `/api/admin/auth/marketplace` with `canInstall` for install authority) — so the journey
  * is deterministic without a live registry, a published package, a real
  * provider account or an administrator:
  *
@@ -125,15 +125,13 @@ async function stubMarketplace(
             body: JSON.stringify(sessionPayload(true)),
         })
     );
-    // `kind` is what the marketplace account check reads; a member (or a
-    // workspace-admin without deployment authority) gets the request path.
-    await page.route('**/api/admin/auth/session', (route) =>
+    // Only the site administrator can install.
+    await page.route('**/api/admin/auth/marketplace', (route) =>
         route.fulfill({
             status: 200,
             contentType: 'application/json',
             body: JSON.stringify({
-                authenticated: true,
-                kind: options.role === 'owner' ? 'super_admin' : 'workspace_admin',
+                canInstall: options.role === 'owner',
             }),
         })
     );

@@ -52,7 +52,7 @@
         >
             <div
                 id="sidebar-container-outer"
-                class="resizable-sidebar-container h-full flex flex-col max-md:pt-[env(safe-area-inset-top)]"
+                class="resizable-sidebar-container h-full flex flex-col max-md:pt-[var(--or3-shell-safe-top)]"
                 :class="{ 'sidebar-pending-preferences': !hydrated && storageKey === 'sidebar:width' }"
             >
                 <SidebarHeader
@@ -214,6 +214,8 @@ onMounted(() => {
     if (!viewport) return;
     const touchScreen = window.matchMedia('(any-pointer: coarse)');
     const primaryTouch = window.matchMedia('(pointer: coarse)');
+    const standalone = window.matchMedia('(display-mode: standalone)').matches ||
+        (navigator as Navigator & { standalone?: boolean }).standalone === true;
     let restingHeight = 0;
     let layoutWidth = 0;
     let settledTop = 0;
@@ -252,7 +254,15 @@ onMounted(() => {
             if (!obscured) {
                 restingHeight = editing && !wasOpen ? Math.max(restingHeight, viewport.height) : viewport.height;
             }
-            visualViewportStyle.value = {};
+            // Home Screen WebKit can exclude the status bar from both reported
+            // heights despite drawing at y=0. Only correct full-width iPhones.
+            const height = Math.max(window.innerHeight, viewport.height);
+            const fullPhone = standalone && /iPhone/.test(navigator.userAgent) &&
+                window.innerWidth === screen.width && screen.height > height &&
+                screen.height - height < 100;
+            visualViewportStyle.value = standalone
+                ? { '--or3-viewport-height': `${fullPhone ? screen.height : height}px` }
+                : {};
             // Safari can leave the layout viewport scrolled after Done or after
             // focusing with a hardware keyboard. Inner scrollers own navigation.
             if (touchScreen.matches && (wasOpen || editing) && (window.scrollX || window.scrollY)) {

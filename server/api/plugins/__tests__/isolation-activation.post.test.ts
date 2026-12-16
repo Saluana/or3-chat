@@ -168,6 +168,15 @@ describe('POST /api/plugins/isolation/activation', () => {
         expect(readBodyMock).not.toHaveBeenCalled();
     });
 
+    it('reports a plan denial separately from a missing session', async () => {
+        checkPluginAccessMock.mockResolvedValueOnce({
+            decision: { allowed: false, reasons: ['plan-required'] },
+        });
+        await expect(handler(makeEvent())).rejects.toMatchObject({
+            statusCode: 403, data: { reason: 'plan-required' },
+        });
+    });
+
     it('requires an authenticated workspace session', async () => {
         resolveSessionContextMock.mockResolvedValue({
             authenticated: false,

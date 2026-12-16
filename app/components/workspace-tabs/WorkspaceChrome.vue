@@ -262,11 +262,11 @@ defineExpose({ openTabSwitcher });
 }
 .workspace-chrome--mobile {
     --or3-workspace-chrome-height: calc(
-        var(--or3-workspace-chrome-mobile-size, 52px) + env(safe-area-inset-top)
+        var(--or3-workspace-chrome-mobile-size, 52px) + var(--or3-shell-safe-top, env(safe-area-inset-top, 0px))
     );
     display: block;
     align-items: stretch;
-    padding-top: env(safe-area-inset-top);
+    padding-top: var(--or3-shell-safe-top, env(safe-area-inset-top, 0px));
     padding-bottom: var(--or3-chrome-pad-block);
 }
 .workspace-chrome--mobile:has(.mobile-toolbar-host > *) .workspace-chrome-mobile-row {

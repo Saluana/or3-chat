@@ -17,7 +17,7 @@ export function shopNoun(kinds: Iterable<ShopItemKind>, count = 2): string {
 /** The single label on a card. */
 export function shopCardLabel(plugin: ShopCardItem): string {
     if (plugin.kind !== 'plugin') return 'Free';
-    if (plugin.action === 'upgrade') return 'Needs the paid plan';
+    if (plugin.action === 'upgrade') return 'Cloud access required';
     if (plugin.action === 'cannot-check') return 'Can’t check access';
     if (plugin.action === 'open') return 'Active';
     if (plugin.inLibrary) return 'In My plugins';
@@ -30,7 +30,7 @@ export function shopTerms(plugin: ShopItem, connectorPlanRequired = false): stri
     if (plugin.owned) return 'Owned';
     if (plugin.planEndsAt) return `Included in your plan until ${formatDate(plugin.planEndsAt)}`;
     if (plugin.terms?.kind === 'free') return 'Free';
-    return plugin.terms ? 'Included in the paid plan' : 'No longer in the Shop';
+    return plugin.terms ? 'Included with Cloud' : 'No longer in the Shop';
 }
 
 /** What an outside service costs, which the Shop's own terms do not cover. */
