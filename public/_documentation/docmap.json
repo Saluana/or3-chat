@@ -681,7 +681,7 @@
                     "title": "Workspace start screen",
                     "category": "Workspaces",
                     "order": 2,
-                    "summary": "Scroll and rearrange a three-column phone grid independently from desktop, save widget variants, upload custom icons, recover conflicting drafts and publish to your workspace. Manage synced progress, live Markdown, images, links, API parameters, alerts, Dashboard connectors, trusted automatic reads and manual plugin actions."
+                    "summary": "Scroll and rearrange a three-column phone grid independently from desktop, skip hidden artwork in automatic layouts, save widget variants, upload custom icons, resolve draft conflicts without restoring deleted widgets and publish to your workspace. Manage synced progress, live Markdown, images, links, API parameters, alerts, Dashboard connectors, trusted automatic reads and manual plugin actions."
                 },
                 {
                     "name": "provider-sqlite.md",
@@ -893,7 +893,7 @@
                     "category": "Architecture",
                     "categoryOrder": 0,
                     "order": 1,
-                    "summary": "Understand queued assistant passages and per-quote replies, immediate send feedback, newest-first chat tab previews with immediate typing and tab-scoped actions, full history before context estimation and generation, pending reply checks, phone composer and drawer behavior during conversation switches, chat admission, persistence, direct OpenAI cache boundaries and live qualification, in-place Edit and Save with reload protection, latest-turn Retry using saved tool execution policy, output-limit continuation, synced answer selections and saved request recovery, draft-safe pane plugin sends, streaming checkpoint failures and recovery, mobile keyboard behavior in pickers and libraries, draft-safe notification navigation, sidebar tab shortcuts, closing the last New chat tab, live tab titles, draft and partial reply recovery, message edit conflicts, background reply and approval indicators, tab and pane navigation ownership, dashboard subpages preserved across unrelated URL updates, retired command handles, durable layouts, attachment resource cleanup, and local token estimates, streaming Markdown prefix reuse with custom images and tail-only repair, cached Mermaid remounts, worker highlighting, pre-paint scroll anchoring and collapse refill, and restoring a loading tab on refresh."
+                    "summary": "Learn how to queue and remove quotes, edit replies and send plain text when the editor fails to load. Understand immediate send feedback, newest-first chat tab previews with immediate typing and tab-scoped actions, full history before context estimation and generation, pending reply checks, phone composer and drawer behavior during conversation switches, chat admission, persistence, direct OpenAI cache boundaries and live qualification, in-place Edit and Save with reload protection, latest-turn Retry using saved tool execution policy, output-limit continuation, synced answer selections and saved request recovery, draft-safe pane plugin sends, streaming checkpoint failures and recovery, mobile keyboard behavior in pickers and libraries, draft-safe notification navigation, sidebar tab shortcuts, closing the last New chat tab, live tab titles, draft and partial reply recovery, message edit conflicts, background reply and approval indicators, tab and pane navigation ownership, dashboard subpages preserved across unrelated URL updates, retired command handles, durable layouts, attachment resource cleanup, and local token estimates, streaming Markdown prefix reuse with custom images and tail-only repair, cached Mermaid remounts, worker highlighting, pre-paint scroll anchoring and collapse refill, and restoring a loading tab on refresh."
                 },
                 {
                     "name": "ai-preferences.md",
@@ -926,7 +926,7 @@
                     "category": "Using plugins",
                     "categoryOrder": 1,
                     "order": 0,
-                    "summary": "Start in Shop and My plugins. Check browser support, including Safari and iPhone Home Screen apps. Site administrators signed in to Admin manage releases in Marketplace and configure site-wide Cloudflare invite email in Admin. Members use their Chat accounts. Site administrators review and install updates."
+                    "summary": "Start in Shop and My plugins. Check browser support, including Safari and iPhone Home Screen apps. Site administrators signed in to Admin manage releases in Marketplace and configure site-wide Cloudflare invite email in Admin. Members use their Chat accounts. Site administrators can install the exact approved release from Marketplace Updates."
                 },
                 {
                     "name": "library.md",
@@ -1070,7 +1070,7 @@
                     "category": "Using plugins",
                     "categoryOrder": 1,
                     "order": 9,
-                    "summary": "Find OpenRouter models and settings, set defaults, check image and video limits, generate mockups and videos in parallel or in the background, track elapsed generation time, animate a saved image, reload previews without generating again, recover interrupted uploads, retrieve existing videos and download unsaved results."
+                    "summary": "Find OpenRouter models and settings, set defaults, check image and video limits, generate mockups and videos in parallel or in the background, track elapsed generation time, animate a saved image, reload previews without generating again, recover interrupted uploads, retry video retrieval without another generation, reopen recovered clips and download unsaved results."
                 },
                 {
                     "name": "tool-cards.md",
