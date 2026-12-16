@@ -194,6 +194,8 @@ const diagnosticCheckpoints = [
 export type DiagnosticCheckpoint = (typeof diagnosticCheckpoints)[number];
 
 const diagnosticExceptionNames = new Set([
+    'AssistantWriteConflict:missing', 'AssistantWriteConflict:deleted',
+    'AssistantWriteConflict:replaced', 'AssistantWriteConflict:settled',
     'AbortError', 'ConstraintError', 'DataCloneError', 'DatabaseClosedError',
     'InvalidStateError', 'NetworkError', 'NotReadableError', 'QuotaExceededError',
     'SecurityError', 'TimeoutError', 'TransactionInactiveError', 'TypeError',

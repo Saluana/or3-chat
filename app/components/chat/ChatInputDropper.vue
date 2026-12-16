@@ -47,6 +47,12 @@
             <p v-if="unavailableModelMessage" role="status" class="text-xs text-muted">{{ unavailableModelMessage }}
                 <UButton size="xs" color="neutral" variant="link" @click="showModelCatalog = true">Choose model</UButton>
             </p>
+            <div v-if="mediaReferences.length && !streaming && !viewOnly" class="flex flex-wrap items-center gap-2 text-xs text-muted">
+                <UButton size="xs" color="neutral" variant="outline" :loading="savingReferences" @click="useReferences">
+                    Save as tool references
+                </UButton>
+                Saves media to Files and sends only file IDs to the chat model.
+            </div>
             <p v-if="failedAttachmentNames.length" role="alert" class="text-sm text-(--md-error)">
                 Attachments could not be saved: {{ failedAttachmentNames.join(', ') }}.
                 Remove and attach those files again.
@@ -549,6 +555,7 @@ import {
 } from '#imports';
 import { useHooks } from '~/core/hooks/useHooks';
 import { captureWorkspaceOperation } from '~/utils/chat/workspace-access';
+import { useMediaReferences } from '~/utils/or-media/composer';
 import { getActiveWorkspaceId } from '~/db/client';
 import { createRuntimeUuid } from '~~/shared/runtime-id';
 import { trustedEditorRevision } from '~/composables/plugins/trusted-editor';
@@ -1925,6 +1932,13 @@ const selectedToolDefinitions = computed(() => contextTools.getEnabledDefinition
     { workspaceId: getActiveWorkspaceId(), threadId: props.threadId ?? null },
     compatibilityConnectors.preferences.value,
 ));
+const { mediaReferences, savingReferences, useReferences } = useMediaReferences({
+    attachments: () => attachments.value, tools: () => selectedToolDefinitions.value,
+    tab: () => props.tabId, thread: () => props.threadId, disposed: () => componentDisposed,
+    initialize: ensureEditorInitialized, remove: removeImage,
+    insert: text => editor.value?.commands.insertContent({ type: 'text', text }) ?? false,
+    failed: () => toast.add({ title: 'Could not insert media references. Check Files and your draft.', color: 'error' }),
+});
 const needsToolCompatibility = computed(() => openRouterToolCapability(compatibilityModel.value) !== 'supported');
 const needsProjectToolPolicy = computed(() => Boolean(props.threadId) && composerTools.ready.value
     && (selectedToolDefinitions.value.length > 0 || hasConnectorGrant(composerTools.preferences.value)));
@@ -1940,7 +1954,7 @@ const toolPolicyPending = computed(() => needsToolCompatibility.value && !toolPo
     && (!composerTools.ready.value || (needsProjectToolPolicy.value && projectToolSettings.value === undefined)));
 const toolPolicyBlocksSend = computed(() => toolPolicyPending.value || Boolean(toolPolicyError.value));
 // Like `loading`, busy states start after mount so the server and client render the same button.
-const sendBusy = computed(() => composerMounted.value && (props.historyLoading || loading.value || toolPolicyPending.value || getPendingAttachmentCount(attachments.value) > 0));
+const sendBusy = computed(() => composerMounted.value && (savingReferences.value || props.historyLoading || loading.value || toolPolicyPending.value || getPendingAttachmentCount(attachments.value) > 0));
 const canRunBackgroundTools = computed(() => {
     const config = runtimeConfig.public;
     if (config.ssrAuthEnabled !== true || config.sync?.enabled !== true
@@ -2256,8 +2270,20 @@ const performSend = async (decision: { inspectLossyRequest?: boolean; lossyConfi
         // Release any blob URLs to avoid leaking when clearing attachments
         clearAll();
         autoResize();
+        const clearedRevision = composerRevision;
+        const clearedThread = props.threadId;
         try {
-            return await sendResult;
+            const result = await sendResult;
+            if (result.status === 'failed' && result.recoverPrompt && submittedText &&
+                !componentDisposed && submittedWorkspaceGeneration === getWorkspaceGeneration() &&
+                submittedScope.key === tabDrafts.scope().key && props.tabId === submittedTabId &&
+                props.threadId === clearedThread && composerRevision === clearedRevision &&
+                !promptText.value && !attachments.value.length && !largeTextBlocks.value.length) {
+                // Keep a recoverable draft, never a second persisted turn.
+                if (editor.value) editor.value.commands.setContent(plainTextDoc(submittedText), { emitUpdate: true });
+                else setText(submittedText);
+            }
+            return result;
         } catch (error) {
             return {
                 status: 'failed',
@@ -2483,6 +2509,10 @@ if (import.meta.client) {
 }
 </script>
 
+<!-- Keep the external block at index zero. Vite's standalone style transform
+     has only one descriptor when Vitest loads this stylesheet independently. -->
+<style scoped src="./ChatInputDropper.css"></style>
+
 <style>
 .chat-input-main .passage-quote-button { width: auto; min-width: max-content; min-height: 40px; padding-inline: .75rem; border-radius: var(--md-border-radius-large); color: var(--md-on-primary); background: var(--md-primary); }
 ::highlight(or3-passage) { background-color: color-mix(in srgb, var(--md-primary) 32%, transparent); }
@@ -2539,5 +2569,3 @@ if (import.meta.client) {
 }
 .passage-reply button:hover, .passage-reply button:focus-visible { background: var(--md-surface-container-high); }
 </style>
-
-<style scoped src="./ChatInputDropper.css"></style>

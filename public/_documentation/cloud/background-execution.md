@@ -95,6 +95,22 @@ provider lacks the durable claim/settle bridge, that turn uses the foreground
 tool loop. The server also rejects an unsupported browser-tool admission before
 creating a job or contacting the model.
 
+### Durable server tools
+
+A trusted server tool can checkpoint private state in the chat job, reuse a saved outcome, and publish each result as it finishes. The worker keeps its renewable job lease and one worker slot while running tools, including video polling. This path uses the chat job provider directly. It has no dependency on Workflows.
+
+[ORImages and ORVideos](/documentation/plugins/or-media) automatically use the workspace’s existing storage provider when background streaming, persistent jobs with lease recovery, the browser tool bridge, canonical chat history, tool result retention, workspace items, posts snapshots and file sync are available. No media-specific storage settings are required. Static builds, in-memory jobs and incompatible providers keep media in the foreground.
+
+Each generated file goes straight to the configured storage provider under the normal workspace permissions, upload limits and quota. The job stores the content hash, upload identifiers and Files sync operation IDs. It keeps media bytes and signed upload URLs out of the job record. A replacement worker can finish an interrupted commit or replay the same Files writes. If a provider assigns its object ID only after upload and that response was lost, recovery depends on whether OR3 can match the file by hash in the workspace.
+
+Check that the signed-in capability response includes `durableMediaVersion: 1`. For a test, send a job in a non-project chat with Files and the tools enabled. Once the server accepts it, close the tab, reopen the chat and verify that the files and inline results appear. On a test instance with a simulated provider, stop the worker after a video polling handle is saved. A replacement should resume polling and issue no second generation POST.
+
+The server captures default model IDs for the turn and checks the active account, workspace, generation, model policy and billing credential before dispatch. It can resolve synced SHA-256 attachments and up to twelve recent verified same-chat results. Wait for sync or attach the original file when a reference is unavailable. Changes to defaults and other browser-only tools still need the originating browser.
+
+The worker can run up to five independent calls at a time. Calls that depend on a previous output wait. The worker polls for up to 15 minutes from call start. If polling times out or temporary failures exhaust the retries, the originating user can retrieve the existing video from the card for up to 24 hours. The encrypted handle is bound to the account, workspace, endpoint and billing connection. Provider retention may be shorter. A worker that stops before the upload completes can lose an image. If OR3 cannot confirm the outcome or recover the original result, it stops without resubmitting the paid request. Check Files and provider activity before explicitly trying again. Stop cannot guarantee a provider refund.
+
+### Delegated chats and browser tools
+
 Without a compatible durable provider, `delegate_chat` waits for a child chat
 in the originating browser, even when the parent is a background job. Keep that browser open until the response is
 received. While the authorized browser remains connected, it refreshes the

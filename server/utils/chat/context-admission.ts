@@ -191,7 +191,7 @@ export function contextAdmissionResponse(error: ChatContextAdmissionError) {
 export function withoutOr3RequestMetadata(body: Record<string, unknown>): Record<string, unknown> {
     const providerBody = { ...body };
     for (const key of ['_background', '_threadId', '_messageId', '_backgroundAdmissionId', '_backgroundMode',
-        '_toolRuntime', '_toolRouting', '_clientDeviceId', '_streamedFieldMode', '_history', '_context', '_delegationDefaults', '_durableDelegation']) delete providerBody[key];
+        '_toolRuntime', '_toolRouting', '_clientDeviceId', '_streamedFieldMode', '_history', '_context', '_delegationDefaults', '_durableDelegation', '_mediaDefaults']) delete providerBody[key];
     return providerBody;
 }
 

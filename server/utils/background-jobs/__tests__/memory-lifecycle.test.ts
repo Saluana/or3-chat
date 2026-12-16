@@ -923,6 +923,24 @@ describe('memory background job admission and lifecycle', () => {
         } finally { clock.mockRestore(); }
     });
 
+    it.each([true, false])('allows only matching interrupted tool receipts on lease recovery (match=%s)', async matches => {
+        const now = Date.now();
+        const { toolCallFingerprint } = await import('~~/shared/chat/tool-ledger');
+        const call = { id: 'one', type: 'function' as const, function: { name: 'generate_image', arguments: '{"prompt":"one"}' } };
+        const fingerprint = toolCallFingerprint(call.function.name, call.function.arguments);
+        const id = await createJob({ execution: { ...execution(), modelDispatch: 'ready', pendingToolCalls: [call],
+            toolReceipts: [{ id: call.id, name: call.function.name, fingerprint: matches ? fingerprint : 'changed',
+                startedAt: now, state: { submitted: true } }] } });
+        await memoryJobProvider.claimJob!(id, 'dead', now, now + 1000);
+        await memoryJobProvider.updateJob(id, { leaseOwner: 'dead', tool_calls: [
+            { id: call.id, name: call.function.name, status: 'loading', argument_fingerprint: fingerprint },
+        ] });
+        const recovered = await memoryJobProvider.claimJob!(id, 'replacement', now + 1001, now + 60_000);
+        const execute = vi.fn();
+        await runClaimedBackgroundJob(recovered!, { provider: memoryJobProvider, encryptionKey: secret, execute });
+        expect(execute).toHaveBeenCalledTimes(matches ? 1 : 0);
+    });
+
     it('retains a dispatched ordinary round for explicit Continue when its worker disappears', async () => {
         const now = Date.now();
         const id = await createJob({ execution: { ...execution(), modelDispatch: 'started' } });

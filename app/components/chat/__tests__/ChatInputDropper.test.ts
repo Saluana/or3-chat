@@ -1232,6 +1232,31 @@ describe('ChatInputDropper', () => {
         }
     });
 
+    it.each(['', 'new draft'])('recovers a lost prompt without replacing newer text (%s)', async newer => {
+        const terminal = deferred<SendResult>();
+        const wrapper = mount(ChatInputDropper, {
+            props: { loading: false, threadId: 'test-thread' },
+            attrs: { onSend: (payload: { registerResult(t: Promise<SendResult>, a: Promise<SendResult>): void }) => {
+                payload.registerResult(terminal.promise, Promise.resolve({ status: 'accepted', requestId: 'r', userMessageId: 'u' }));
+            } },
+            global: { mocks: { $theme: createThemeMock() } },
+        });
+        const vm = wrapper.vm as unknown as { setText(text: string): void; triggerSend(): Promise<SendResult> };
+        vm.setText('original prompt');
+        await waitForSendEnabled(wrapper);
+        const pending = vm.triggerSend();
+        await vi.waitFor(() => expect(wrapper.emitted('send')).toHaveLength(1));
+        await wrapper.vm.$nextTick();
+        if (newer) vm.setText(newer);
+        terminal.resolve({ status: 'failed', requestId: 'r', reason: 'stream_error', error: 'missing', recoverPrompt: true });
+        await pending;
+        expect(wrapper.emitted('send')).toHaveLength(1);
+        await waitForSendEnabled(wrapper);
+        await vm.triggerSend();
+        expect(wrapper.emitted('send')?.[1]?.[0]).toMatchObject({ text: newer || 'original prompt' });
+        wrapper.unmount();
+    });
+
     it('clears the draft after durable acceptance without waiting for the stream', async () => {
         const terminal = deferred<SendResult>();
         const accepted = deferred<SendResult>();

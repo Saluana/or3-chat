@@ -19,6 +19,7 @@ import { patchMessageInDb } from '~/db/messages';
 import { serializeFileHashes } from '~/db/files-util';
 import type { StoredMessage, AssistantPersister } from './types';
 import {
+    AssistantWriteConflict,
     createForegroundGenerationLease,
     FOREGROUND_GENERATION_LEASE_MS,
 } from '~/utils/chat/generation-lease';
@@ -167,6 +168,7 @@ export function makeAssistantPersister(
             ...(terminalPatch ? { error: terminalPatch.error } : {}),
             updated_at: nowSec(),
         };
+        let conflict: AssistantWriteConflict['reason'] = 'deleted';
         const saved = await unlessThreadDeleted(patchMessageInDb(
             db,
             assistantDbMsg.id,
@@ -175,17 +177,20 @@ export function makeAssistantPersister(
             generationLeaseId && !finalize
                 ? (latest) => {
                     const data = latest?.data as Record<string, unknown> | null;
-                    return latest?.pending === true && !latest.deleted &&
-                        data?.generation_lease_id === generationLeaseId &&
-                        data.generation_state !== 'superseded' &&
-                        typeof data.superseded_by !== 'string' &&
-                        (ifCurrent?.(latest) ?? true);
+                    if (!latest) conflict = 'missing';
+                    else if (latest.deleted) conflict = 'deleted';
+                    else if (data?.generation_lease_id !== generationLeaseId ||
+                        data.generation_state === 'superseded' || typeof data.superseded_by === 'string' ||
+                        (ifCurrent && !ifCurrent(latest))) conflict = 'replaced';
+                    else if (latest.pending !== true) conflict = 'settled';
+                    else return true;
+                    return false;
                 }
                 : ifCurrent,
             undefined,
             liveThreadGuard(db, assistantDbMsg.thread_id)
         ));
-        if (requireCurrent && !saved) throw new Error('The assistant write was not acknowledged; the originating generation is no longer current.');
+        if (requireCurrent && !saved) throw new AssistantWriteConflict(conflict);
         if (ownedSerialized !== undefined) {
             lastSerialized = ownedSerialized;
             return lastSerialized;

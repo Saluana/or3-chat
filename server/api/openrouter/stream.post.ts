@@ -123,6 +123,8 @@ export default defineEventHandler(async (event) => {
         return { error: 'Fallback model lists are not accepted in chat requests.', code: 'unsupported_model_routing' };
     }
     const backgroundRequested = isBackgroundModeRequest(body);
+    const mediaDefaults = body._mediaDefaults;
+    delete body._mediaDefaults;
     const toolRoundLimit = ToolRoundLimitSchema.safeParse(body._maxToolRounds ?? null);
     if (!toolRoundLimit.success || (!backgroundRequested && body._maxToolRounds !== undefined)) {
         setResponseStatus(event, 400);
@@ -325,7 +327,10 @@ export default defineEventHandler(async (event) => {
             if (limitsResult.status === 'rejected') throw limitsResult.reason;
             if (modelsResult.status === 'rejected') throw modelsResult.reason;
             const chatLimits = limitsResult.value.effective;
+            const media = mediaDefaults === undefined ? undefined :
+                await (await import('../../utils/or-media/admission')).admitMedia(event, modelSession, body.tools, mediaDefaults);
             const result = await startBackgroundStream({
+                ...(media && { media }),
                 ...admission.value, bodyAdmitted: true,
                 chatLimits: { ...chatLimits, toolIterations: effectiveToolRoundLimit(chatLimits.toolIterations, toolRoundLimit.data) },
                 workspaceModels: modelsResult.value,

@@ -1,4 +1,6 @@
 import { emitWorkspaceAction, filterTurnCatalog } from '~/core/hooks/workspace-actions';
+import { workspaceFilesAvailable } from '~/utils/chat/workspace-access';
+import { hasMediaGeneration } from '~~/shared/or-media/types';
 import type { TypedHookEngine } from '~/core/hooks/typed-hooks';
 import type { ChatRequest as ChatRequestScope } from './requestController';
 import type { NativeExecutionInput, StoredMessage } from './nativeExecutionTypes';
@@ -146,7 +148,8 @@ export function createNativeRecovery(ports: {
         // A durable retry may outlive the server version that accepted the original turn.
         const browserToolCapability = forceForeground || !hasBrowserTools || !ports.backgroundAllowed()
             ? undefined : await getBackgroundClientToolCapability(signal, { force: true });
-        const bridgeReady = !browserToolCapability || browserToolCapability.available;
+        const bridgeReady = (!browserToolCapability || browserToolCapability.available) &&
+            (!hasMediaGeneration(advertisedToolDefs) || (browserToolCapability?.durableMedia === true && workspaceFilesAvailable()));
         const modalities = getChatModalities(readiness.metadata); const allowBackgroundStreaming = !forceForeground && !projectId && ports.backgroundAllowed() && bridgeReady && modalities.length === 1 && modalities[0] === 'text';
         enabledToolDefs = placeServerModelSearch(enabledToolDefs, allowBackgroundStreaming && browserToolCapability?.serverModelSearch === true);
         const foregroundToolDefs = enabledToolDefs.filter((tool) => tool.runtime !== 'server');

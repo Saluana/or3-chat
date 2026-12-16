@@ -51,6 +51,8 @@ import {
     isBackgroundStreamingEnabled,
 } from '../background-jobs/store';
 import { encryptBackgroundCredential } from './crypto';
+import { createDurableTools } from './tool-plugins';
+import { matchesReceipt, planDurableBatch, runDurableBatch, resumableCall, type Outcome } from './durable-tools';
 import { getScopedAdmissionKey, hasAdmissionCancelled } from './admission-cancels';
 import { AdmissionCancelledError } from './types';
 import { claimAndRunBackgroundJob } from './lifecycle';
@@ -235,6 +237,7 @@ async function assertModelDispatchLease(jobId: string, context: BackgroundStream
  * - `apiKey` must be a valid OpenRouter API key.
  */
 export interface BackgroundStreamParams {
+    media?: BackgroundJobExecution['media'];
     body: Record<string, unknown>;
     apiKey: string;
     credentialSource?: 'personal' | 'server';
@@ -577,6 +580,7 @@ export async function startBackgroundStream(
     const execution: BackgroundJobExecution = {
         version: 1,
         credentialSource: params.credentialSource,
+        ...(params.media && { media: params.media }),
         ...(params.chatLimits ? { chatLimits: params.chatLimits } : {}),
         ...(params.workspaceModels ? { workspaceModels: params.workspaceModels } : {}),
         body: executionBody,
@@ -1056,6 +1060,8 @@ export async function consumeBackgroundStreamWithTools(params: {
         if (typeof tool_round === 'number' && Number.isSafeInteger(tool_round) && tool_round >= 0) {
             nextToolRound = Math.max(nextToolRound, tool_round + 1);
         }
+        if (resumableCall(params.context.execution, call.id, fingerprint) &&
+            !params.context.execution?.checkpointedToolCallIds?.includes(call.id)) continue;
         toolLedger.set(call.id, {
             callId: call.id, name: call.name, argumentFingerprint: fingerprint,
             state, result: call.result, error: call.error,
@@ -1164,7 +1170,19 @@ export async function consumeBackgroundStreamWithTools(params: {
             { admission, callId, reference: result });
     };
 
+    const lease = params.context.leaseOwner;
+    const signal = params.abortSignal ?? new AbortController().signal;
+    const assertLease = async () => {
+        signal.throwIfAborted();
+        const current = await params.provider.getJob(params.jobId, params.context.userId);
+        if (!lease || !current || current.leaseOwner !== lease || (current.leaseExpiresAt ?? 0) <= Date.now())
+            throw createBackgroundJobLeaseLostError();
+        if (current.status !== 'streaming' || getChatJobExecution(current)?.cancellationRequestedAt) throw createAbortError();
+    };
+    const durable = historyJob && lease ? await createDurableTools(historyJob, assertLease) : undefined;
     const processToolQueue = async (calls: ToolCall[]): Promise<boolean> => {
+        let completed = new Map<string, Outcome>();
+        const retained = new Map<string, string>();
         let discoveries: Map<string, string> | undefined;
         for (let index = 0; index < calls.length; index += 1) {
             const toolCall = calls[index]!;
@@ -1183,6 +1201,51 @@ export async function consumeBackgroundStreamWithTools(params: {
             const admittedDefinition = (!routing || !isRoutableTool(name) &&
                 (!routed || route?.action === 'call' && known.has(target))) ? admittedByName.get(target) : undefined;
             const decision = decide(toolCall);
+            if (decision.action === 'execute' && params.context.execution?.toolReceipts?.some(row => row.id === toolCall.id) &&
+                (!admittedDefinition || !durable?.has(target))) {
+                throw new Error('Cannot recover a durable tool through another runtime.');
+            }
+            if (durable && lease && historyJob && admittedDefinition && decision.action === 'execute' &&
+                durable.has(target) && !completed.has(toolCall.id)) {
+                const batch = planDurableBatch(calls.slice(index), durable, admittedByName, routing ? known : undefined,
+                    call => decide(call).action === 'execute');
+                if (!batch.length) {
+                    completed.set(toolCall.id, { error: 'Invalid durable tool definition or arguments.' });
+                } else {
+                    if (index > 0) await persistToolCheckpoint(calls.slice(index));
+                    await assertLease();
+                    let startsPublished = false;
+                    completed = await runDurableBatch(batch, signal, params.context.execution!.toolReceipts ?? [],
+                        async toolReceipts => {
+                            const next = { ...params.context.execution!, toolReceipts };
+                            if (!await params.provider.updateJobExecution(params.jobId, next, lease))
+                                throw createBackgroundJobLeaseLostError();
+                            params.context.execution = next;
+                            // Publish the original start once, including on lease recovery.
+                            // Never forward receipt state, provider handles or credentials.
+                            if (!startsPublished && batch.every(({ call }) => toolReceipts.some(row => matchesReceipt(call, row)))) {
+                                startsPublished = true;
+                                for (const { call } of batch) {
+                                    const current = toolStates.get(call.id);
+                                    const receipt = toolReceipts.find(row => row.id === call.id)!;
+                                    if (current) setToolState(call.id, { ...current, startedAt: receipt.startedAt });
+                                }
+                                await emitToolState();
+                            }
+                        }, async (call, outcome) => {
+                            const value = outcome.error ?? outcome.result ?? '';
+                            const stored = await retainBackgroundToolResult(historyJob, projectToolResultBounded(value).durable, call.id);
+                            retained.set(call.id, stored);
+                            setToolState(call.id, { id: call.id, name: call.function.name, args: call.function.arguments,
+                                argument_fingerprint: toolCallFingerprint(call.function.name, call.function.arguments),
+                                runtime: 'server', status: outcome.error ? 'error' : 'complete',
+                                result: outcome.error ? undefined : stored, error: outcome.error });
+                            await emitToolState();
+                        });
+                }
+            }
+            const durableResult = completed.get(toolCall.id);
+            completed.delete(toolCall.id);
             const blockedDelegation = params.context.execution?.delegationBlocked === true &&
                 toolCall.function.name === DELEGATE_CHAT_TOOL && decision.action === 'execute';
 
@@ -1243,7 +1306,7 @@ export async function consumeBackgroundStreamWithTools(params: {
             }
 
             if (
-                runtimeHint === 'client' &&
+                runtimeHint === 'client' && !durableResult &&
                 admittedDefinition &&
                 decision.action === 'execute' &&
                 !blockedDelegation && !durableDelegationError
@@ -1317,6 +1380,10 @@ export async function consumeBackgroundStreamWithTools(params: {
                 status = 'skipped';
                 errorMessage = `Tool "${toolCall.function.name}" was not advertised for this request.`;
                 toolResultText = errorMessage;
+            } else if (durableResult) {
+                status = durableResult.error ? 'error' : 'complete';
+                errorMessage = durableResult.error;
+                toolResultText = durableResult.error ?? durableResult.result ?? '';
             } else if (runtimeHint === 'client') {
                 status = 'error';
                 errorMessage = `Tool "${toolCall.function.name}" could not be delegated to the browser.`;
@@ -1377,7 +1444,11 @@ export async function consumeBackgroundStreamWithTools(params: {
             }
 
             const projectedResult = projectToolResultBounded(toolResultText);
+            const modelResult = durableResult?.modelResult ?? params.context.execution?.toolReceipts
+                ?.find(row => row.id === toolCall.id && row.outcome?.result === toolResultText)?.outcome?.modelResult;
+            if (modelResult) projectedResult.model = projectToolResultBounded(modelResult).model;
             if (replayReference) projectedResult.durable = replayReference;
+            else if (retained.has(toolCall.id)) projectedResult.durable = retained.get(toolCall.id)!;
             else if (historyJob) projectedResult.durable = await retainBackgroundToolResult(historyJob, projectedResult.durable, toolCall.id);
             logBackgroundEvent('info', 'background.tools.call.completed', {
                 jobId: params.jobId,
@@ -1407,7 +1478,7 @@ export async function consumeBackgroundStreamWithTools(params: {
                 id: toolCall.id,
                 name: toolCall.function.name,
                 status,
-                runtime:
+                runtime: durableResult ? 'server' :
                     runtimeHint === 'client' || runtimeHint === 'hybrid'
                         ? runtimeHint
                         : 'server',
@@ -1692,6 +1763,7 @@ export async function executeBackgroundJob(
         _context,
         _delegationDefaults,
         _durableDelegation,
+        _mediaDefaults,
         ...cleanBody
     } = admittedBody;
     const toolRuntime =

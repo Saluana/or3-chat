@@ -245,6 +245,7 @@ const LUCIDE_ICON_TOKENS: Record<string, IconToken> = {
     users: 'dashboard.workspaces',
     'users-round': 'dashboard.workspaces',
     utensils: 'glyph.utensils',
+    video: 'external-agent.file.video',
     wallpaper: 'dashboard.images',
     webhook: 'glyph.webhook',
     workflow: 'palette.workflow',

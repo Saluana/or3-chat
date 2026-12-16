@@ -6,6 +6,7 @@ import type { AuthWorkspaceStore } from '../store/types';
 import { registerAuthProvider } from '../registry';
 import type { ProviderSession } from '../types';
 import {
+    backgroundWorkspaceEvent,
     resolveSessionContext,
     _resetSharedSessionCache,
     invalidateSharedSessionCacheForIdentity,
@@ -35,6 +36,7 @@ const authWorkspaceStoreMock = vi.hoisted(() => ({
     getOrCreateUser: vi.fn().mockResolvedValue({ userId: 'user-1' }),
     getOrCreateDefaultWorkspace: vi.fn().mockResolvedValue({ workspaceId: 'ws-1', workspaceName: 'Default' }),
     getWorkspaceRole: vi.fn().mockResolvedValue('owner'),
+    listUserWorkspaces: vi.fn().mockResolvedValue([{ id: 'ws-1', name: 'Default', role: 'owner' }]),
     listInvites: vi.fn().mockResolvedValue([]),
     validateInvite: vi.fn().mockResolvedValue({ ok: true, role: 'viewer' }),
     acceptInviteAndProvisionUser: vi.fn().mockResolvedValue({
@@ -156,6 +158,20 @@ describe('resolveSessionContext provisioning and caching', () => {
                 sync: { provider: 'convex' },
             },
         };
+    });
+
+    it('initializes Nitro and the authorized session for direct worker calls', async () => {
+        const { event, session } = await backgroundWorkspaceEvent({
+            id: 'job-1', userId: 'user-1', syncProviderId: 'convex',
+            execution: {
+                workspaceId: 'ws-1',
+                media: { provider: PROVIDER_ID, providerUserId: 'user-1' },
+            },
+        } as import('../../utils/background-jobs/types').BackgroundJob);
+
+        expect(event.context.nitro).toMatchObject({ errors: [] });
+        expect(await resolveSessionContext(event)).toBe(session);
+        expect(providerGetSessionMock).not.toHaveBeenCalled();
     });
 
     it('checks durable closure on request and cross-request caches, including requests already in flight', async () => {

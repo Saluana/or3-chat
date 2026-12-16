@@ -1,3 +1,4 @@
+import { hasMediaGeneration } from '~~/shared/or-media/types';
 import { effectiveToolRoundLimit } from '~~/shared/chat/chat-limits';
 import type { Ref } from 'vue';
 import { finalizeTurnFailure, releaseTurnView, type TurnLifecyclePorts } from './turnFailure';
@@ -215,6 +216,10 @@ export function createNativeExecution(ports: TurnLifecyclePorts & {
                         );
                     }
 
+                    const mediaDefaults = hasMediaGeneration(enabledToolDefs)
+                        ? await (await import('~/utils/or-media/models')).captureMediaDefaults(
+                            requestScope.workspaceId, requestThreadId, assistantDbMsg.id, preparationSignal)
+                        : undefined;
                     // No request has been sent yet. A session or view change
                     // during history capture must not dispatch under the new
                     // authority. The pending turn uses normal interruption recovery.
@@ -237,6 +242,7 @@ export function createNativeExecution(ports: TurnLifecyclePorts & {
                         contextPolicy,
                         delegationDefaults,
                         durableDelegation,
+                        mediaDefaults,
                         threadId: requestThreadId,
                         messageId: assistantDbMsg.id,
                         admissionId: backgroundAdmissionId,

@@ -137,6 +137,8 @@ export interface BackgroundJob {
         args?: string;
         result?: string;
         error?: string;
+        /** Display clock only, in Unix milliseconds. Keep the execution journal private. */
+        startedAt?: number;
         argument_fingerprint?: string;
         transcript?: CanonicalToolResult;
         /** Credential-free child outcomes retained with the parent transcript. */
@@ -194,6 +196,9 @@ export interface BackgroundJobExecution {
     normalizedToolState?: NormalizedStreamState;
     /** Remaining calls from the current assistant tool-call batch. */
     pendingToolCalls?: BackgroundPendingToolCall[];
+    /** Private, lease-fenced state. Never included in provider messages or job views. */
+    toolReceipts?: import('./durable-tools').Receipt[];
+    media?: import('../or-media/admission').MediaAdmission;
     /** Present while execution is parked for the originating browser. */
     clientToolCall?: BackgroundClientToolCall;
     /** Server-owned delegation, present only for qualified persistent providers. */

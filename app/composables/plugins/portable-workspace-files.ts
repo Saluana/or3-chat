@@ -85,8 +85,8 @@ export async function readPortableWorkspaceFiles(scope: WorkspaceOperationScope,
 }
 
 /** Match refs against the actual user turn, before reading any original. */
-export async function resolvePortableChatFileIds(scope: WorkspaceOperationScope, context: ToolExecutionContext, raw: unknown) {
-    if (!context.messageId || !Array.isArray(raw)) throw new Error('This call has no authorized file references.');
+export async function portableChatFileAccess(scope: WorkspaceOperationScope, context: ToolExecutionContext) {
+    if (!context.messageId) throw new Error('This call has no authorized file references.');
     const assistant = await scope.db.messages.get(context.messageId);
     const turnId = (assistant?.data as { turn_id?: unknown } | undefined)?.turn_id;
     const user = typeof turnId === 'string' ? await scope.db.messages.get(turnId) : undefined;
@@ -100,10 +100,20 @@ export async function resolvePortableChatFileIds(scope: WorkspaceOperationScope,
     const content = (user.data as { content?: unknown } | null)?.content;
     const explicit = typeof content === 'string' ? content.match(/\bworkspace-file-(?:sha256-|md5-)?[a-f0-9]+\b/giu) ?? [] : [];
     const allowed = new Set([...attached, ...explicit]);
-    return raw.map((ref: unknown) => {
+    function resolve(ref: unknown) {
         const index = typeof ref === 'string' ? /^attachment:([1-9][0-9]*)$/u.exec(ref) : null;
         const id = index ? attached[Number(index[1]) - 1] : ref;
-        if (typeof id !== 'string' || !allowed.has(id)) {
+        return typeof id === 'string' && allowed.has(id) ? id : undefined;
+    }
+    return { resolve, attachments: new Map(attached.map((id, i) => [id, hashes[i]!])) };
+}
+
+export async function resolvePortableChatFileIds(scope: WorkspaceOperationScope, context: ToolExecutionContext, raw: unknown) {
+    if (!Array.isArray(raw)) throw new Error('This call has no authorized file references.');
+    const { resolve } = await portableChatFileAccess(scope, context);
+    return raw.map((ref: unknown) => {
+        const id = resolve(ref);
+        if (!id) {
             throw new Error('Attach the file or include its saved file ID in your message before running this tool.');
         }
         return id;

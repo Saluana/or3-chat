@@ -82,7 +82,10 @@ export interface RegisterOptions {
     chatOptInKey?: string;
     /** Requires this tool to be enabled explicitly in each chat. */
     requiresChatOptIn?: boolean;
+    enabledWith?: readonly string[];
     workflowPolicy?: WorkflowToolRegistrationPolicy;
+    /** Foreground opt-in for trusted host tools only. */
+    supportsParallel?: (args: Record<string, unknown>) => boolean;
     /** Host-owned long-running tools may opt into a longer bounded timeout. */
     timeoutMs?: number;
 }
@@ -300,7 +303,9 @@ export function useToolRegistry() {
             ownerPluginId: opts.ownerPluginId,
             chatOptInKey: opts.ownerPluginId ? undefined : opts.chatOptInKey,
             requiresChatOptIn: opts.requiresChatOptIn,
+            enabledWith: opts.ownerPluginId ? undefined : opts.enabledWith,
             workflowPolicy: opts.workflowPolicy,
+            supportsParallel: opts.ownerPluginId || isConnector ? undefined : opts.supportsParallel,
             timeoutMs: opts.ownerPluginId ? DEFAULT_TIMEOUT_MS : (opts.timeoutMs ?? DEFAULT_TIMEOUT_MS),
             _owner: owner,
             _stopWatcher: () => undefined,

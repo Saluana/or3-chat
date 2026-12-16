@@ -89,6 +89,7 @@ export type NormalizedStreamingToolCall = {
     name: string;
     status: 'loading' | 'complete' | 'error' | 'pending';
     outcome?: import('./uiMessages').ToolCallInfo['outcome'];
+    startedAt?: number;
     executionReceipt?: import('./uiMessages').ToolCallInfo['executionReceipt'];
     args?: string;
     result?: string;
@@ -172,6 +173,8 @@ export function normalizeStreamingMessage(input: {
             status,
             outcome: call.outcome === 'completed' || call.outcome === 'failed' || call.outcome === 'timed_out'
                 || call.outcome === 'canceled' || call.outcome === 'unresolved' ? call.outcome : undefined,
+            startedAt: typeof call.startedAt === 'number' && Number.isSafeInteger(call.startedAt) && call.startedAt > 0
+                ? call.startedAt : undefined,
             executionReceipt: receipt && (receipt.state === 'running' || receipt.state === 'settled' || receipt.state === 'unresolved')
                 && typeof receipt.argumentFingerprint === 'string' && typeof receipt.startedAt === 'number'
                 && Number.isFinite(receipt.startedAt) && receipt.startedAt >= 0

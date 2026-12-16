@@ -697,3 +697,41 @@ export function invalidateSharedSessionCacheForIdentity(input: {
 
     globalAuthorizationRevision = revision;
 }
+
+// Only a server-owned job may open a provider event. No browser session,
+// cookies, deployment-admin privileges or request headers are carried over.
+export async function backgroundWorkspaceEvent(job: import('../utils/background-jobs/types').BackgroundJob,
+    input?: { url: string; bytes: Buffer; type: string; method: 'POST' | 'PUT' }) {
+    const { getChatJobExecution } = await import('../utils/background-jobs/types');
+    const { getAuthWorkspaceStore } = await import('./store/registry');
+    const { requireCan } = await import('./can');
+    const { createEvent } = await import('h3');
+    const { IncomingMessage, ServerResponse } = await import('node:http');
+    const { Socket } = await import('node:net');
+    const execution = getChatJobExecution(job);
+    const binding = execution?.media;
+    const config = useRuntimeConfig();
+    const provider = config.auth.provider || CLERK_PROVIDER_ID;
+    if (!execution || !binding || !job.syncProviderId || binding.provider !== provider ||
+        job.syncProviderId !== config.public.sync.provider) throw createError({ statusCode: 403 });
+    const store = getAuthWorkspaceStore(job.syncProviderId);
+    const member = (await store?.listUserWorkspaces(job.userId, execution.workspaceId))?.find(row => row.id === execution.workspaceId);
+    if (!member) throw createError({ statusCode: 403 });
+    assertAccountOpen(provider, binding.providerUserId, job.userId);
+    const session: SessionContext = { authenticated: true, user: { id: job.userId }, provider,
+        providerUserId: binding.providerUserId, workspace: { id: member.id, name: member.name }, role: member.role };
+    requireCan(session, 'workspace.write', { kind: 'workspace', id: execution.workspaceId });
+    const req = new IncomingMessage(new Socket());
+    req.method = input?.method ?? 'GET';
+    req.url = input?.url ?? '/';
+    req.headers = { host: 'localhost', 'x-forwarded-host': 'localhost', 'x-forwarded-proto': 'http', origin: 'http://localhost', 'x-or3-cloud-intent': 'mutation',
+        'content-type': input?.type ?? 'application/json', 'content-length': String(input?.bytes.length ?? 0) };
+    if (input) req.push(input.bytes);
+    req.push(null);
+    const event = createEvent(req, new ServerResponse(req));
+    // Internal handlers bypass Nitro's onRequest hook. Runtime config needs its request context.
+    event.context.nitro = { errors: [] };
+    event.context[REQUEST_ID_KEY] = 'job-' + job.id;
+    event.context[SESSION_CONTEXT_KEY_PREFIX + event.context[REQUEST_ID_KEY] + '_' + provider] = session;
+    return { event, session };
+}

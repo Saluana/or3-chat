@@ -103,6 +103,46 @@ afterEach(async () => {
 });
 function chat(threadId?: string) { scope = effectScope(); return scope.run(() => useChat([], threadId))!; }
 
+it.each(['generate_image', 'generate_video'])('keeps %s out of the short-lived background client claim', async name => {
+    vi.stubGlobal('$fetch', async () => ({ toolIterations: 10, generatedImages: 6 }));
+    external.background = true;
+    const thread = await createThreadInDb(getDb(), { title: 'Media' });
+    const tool = useToolRegistry().registerTool({ type: 'function', function: { name, description: 'Generate media',
+        parameters: { type: 'object', properties: {} } } }, () => 'unused', { runtime: 'client', enabled: true });
+    try {
+        const result = await chat(thread.id).sendMessage('Use media', { model: 'fixture/model' });
+        expect(external.bodies[0]?.tools).toMatchObject([{ function: { name } }]);
+        expect(external.bodies[0]?._background).toBeFalsy();
+        expect(result.status, JSON.stringify(result)).toBe('complete');
+    } finally { tool.dispose(); }
+});
+
+it.each([false, true])('sends private media defaults only on capable workers (routing=%s)', async routed => {
+    const { images } = await import('~~/shared/or-media/images');
+    const files = vi.spyOn(await import('~/utils/chat/workspace-access'), 'workspaceFilesAvailable').mockReturnValue(true);
+    await useAiSettings().set({ experimentalToolRouting: routed });
+    vi.stubGlobal('$fetch', async () => ({ toolIterations: 10, generatedImages: 6 }));
+    external.background = true;
+    const thread = await createThreadInDb(getDb(), { title: 'Durable media' });
+    const tool = useToolRegistry().registerTool({ type: 'function', function: images.tool },
+        () => 'unused', { runtime: 'client', enabled: true });
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+        if (url === '/api/openrouter/models') return scriptedCloudCatalog();
+        if (url === '/api/openai/models') return Response.json([]);
+        if (url === '/api/openrouter/title') return Response.json({ title: 'Durable media' });
+        if (url === '/api/jobs/client-tool/capability') return Response.json({ available: true, durableMediaVersion: 1 });
+        external.bodies.push(JSON.parse(init?.body as string));
+        return Response.json({ code: 'context_full', error: 'Scripted refusal before job', retryable: false }, { status: 400 });
+    }));
+    try {
+        const result = await chat(thread.id).sendMessage('Make an image', { model: 'fixture/model' });
+        const body = external.bodies.find(row => row._background);
+        expect(body, JSON.stringify(result)).toMatchObject({ _background: true,
+            _mediaDefaults: { image: images.defaultModel, prior: [] }, tools: [{ function: images.tool }] });
+        expect(JSON.stringify(body?.messages)).not.toContain('_mediaDefaults');
+    } finally { tool.dispose(); files.mockRestore(); }
+});
+
 describe('canonical history presentation at the controller boundary', () => {
     it('keeps unchanged rows idle while applying canonical edits, metadata, ordering and removal', async () => {
         const controller = chat();

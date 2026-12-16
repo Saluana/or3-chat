@@ -169,6 +169,7 @@ export interface BackgroundJobStatus {
         error?: string;
         runtime?: 'client' | 'server' | 'hybrid';
         waitingOtherDevice?: boolean;
+        startedAt?: number;
         /** Server metadata is validated against the call before display. */
         delegation?: import('~~/shared/chat/delegation-checkpoint').DelegationDisplayActivity;
         /** Length of the assistant text when this call's results arrived. */
@@ -335,6 +336,7 @@ export async function startBackgroundStream(params: {
     contextPolicy?: ContextRequestPolicy;
     delegationDefaults?: import('~~/shared/chat/delegation-checkpoint').DelegationDefaults;
     durableDelegation?: boolean;
+    mediaDefaults?: Awaited<ReturnType<typeof import('~/utils/or-media/models').captureMediaDefaults>>;
     streamedFieldMode?: StreamedFieldMode;
     signal?: AbortSignal;
     responseTimeoutMs?: number;
@@ -345,6 +347,7 @@ export async function startBackgroundStream(params: {
     const admission = routed ? { ...routed, tools: buildOpenRouterRequestBody(params).tools } : await prepareOpenRouterRequest(params);
     const body: OpenRouterRequestBody & {
         _toolRouting?: ToolRoutingAdmission;
+        _mediaDefaults?: typeof params.mediaDefaults;
         _maxToolRounds?: number;
         _background: true;
         _threadId: string;
@@ -375,6 +378,7 @@ export async function startBackgroundStream(params: {
     }
     if (params.delegationDefaults) body._delegationDefaults = params.delegationDefaults;
     if (params.durableDelegation) body._durableDelegation = 1;
+    if (params.mediaDefaults) body._mediaDefaults = params.mediaDefaults;
     if (params.streamedFieldMode) {
         body._streamedFieldMode = params.streamedFieldMode;
     }
@@ -787,7 +791,7 @@ export async function claimBackgroundClientTool(
 }
 
 /** Defaults capture and durable delegation are independently versioned. */
-type Capability = { available: boolean; defaultsCapture: boolean; durableDelegation: boolean; serverModelSearch: boolean };
+type Capability = { durableMedia?: boolean; available: boolean; defaultsCapture: boolean; durableDelegation: boolean; serverModelSearch: boolean };
 const unavailable: Capability = { available: false, defaultsCapture: false, durableDelegation: false, serverModelSearch: false };
 let capabilityCache: { session: NonNullable<ReturnType<typeof getCachedSessionPayload>>['session'] | null; generation: number;
     expires: number; result: Promise<Capability> } | undefined;
@@ -801,9 +805,9 @@ async function fetchCapability(): Promise<Capability | undefined> {
         { credentials: 'include', cache: 'no-store' }, { timeoutMs: 3_000 });
     if (!response.ok) return;
     const body = await readResponseJsonWithIdleDeadline<{ available?: unknown; delegationDefaultsCaptureVersion?: unknown;
-        durableDelegationVersion?: unknown; serverModelSearchVersion?: unknown } | null>(response, { timeoutMs: 3_000 });
+        durableMediaVersion?: unknown; durableDelegationVersion?: unknown; serverModelSearchVersion?: unknown } | null>(response, { timeoutMs: 3_000 });
     if (typeof body?.available !== 'boolean') return;
-    return { available: body.available, defaultsCapture: body.delegationDefaultsCaptureVersion === 1,
+    return { available: body.available, ...(body.durableMediaVersion === 1 && { durableMedia: true }), defaultsCapture: body.delegationDefaultsCaptureVersion === 1,
         durableDelegation: body.durableDelegationVersion === 1, serverModelSearch: body.serverModelSearchVersion === 1 };
 }
 
