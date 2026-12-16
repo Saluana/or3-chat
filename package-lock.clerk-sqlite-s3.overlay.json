@@ -1,5 +1,5 @@
 {
-  "sha256": "1e35ca589fe45da417d925b56ef7bb4ea3c7d7dc984e992d18029f4e09a66d01",
+  "sha256": "b149c38ad0e48c48e96d335d684a2eed28701df4a1228d41438f251a30266afb",
   "remove": [
     "node_modules/@emnapi/runtime",
     "node_modules/@tailwindcss/oxide-wasm32-wasi/node_modules/@emnapi/core",
@@ -107,6 +107,8 @@
         "fake-indexeddb": "^6.2.8",
         "jsdom": "^31.0.1",
         "patch-package": "8.0.1",
+        "postcss": "8.5.33",
+        "postcss-selector-parser": "7.1.7",
         "react": "^19.3.1",
         "react-dom": "^19.3.1",
         "rolldown": "1.2.19",
