@@ -2509,6 +2509,10 @@ if (import.meta.client) {
 }
 </script>
 
+<!-- Keep the external block at index zero. Vite's standalone style transform
+     has only one descriptor when Vitest loads this stylesheet independently. -->
+<style scoped src="./ChatInputDropper.css"></style>
+
 <style>
 .chat-input-main .passage-quote-button { width: auto; min-width: max-content; min-height: 40px; padding-inline: .75rem; border-radius: var(--md-border-radius-large); color: var(--md-on-primary); background: var(--md-primary); }
 ::highlight(or3-passage) { background-color: color-mix(in srgb, var(--md-primary) 32%, transparent); }
@@ -2565,5 +2569,3 @@ if (import.meta.client) {
 }
 .passage-reply button:hover, .passage-reply button:focus-visible { background: var(--md-surface-container-high); }
 </style>
-
-<style scoped src="./ChatInputDropper.css"></style>
