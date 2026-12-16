@@ -48,7 +48,7 @@ export function rememberedAttachment(signal: AbortSignal | undefined, value: str
 /** Usage fingerprints already normalize inline bytes to SHA-256. Substitute
  * only exact verified strings before the usage code clones and decodes them.
  * The checkpoint, provider projection and transport messages stay untouched. */
-export function usageMessages(messages: import('./openrouter-request').ORMessage[], signal?: AbortSignal) {
+export function usageMessages(messages: import('./openrouter-message').ORMessage[], signal?: AbortSignal) {
     if (!signal || !turns.has(signal)) return messages;
     return messages.map(message => {
         if (!Array.isArray(message.content)) return message;

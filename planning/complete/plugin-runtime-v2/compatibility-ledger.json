@@ -2836,7 +2836,7 @@
     },
     {
       "source": "app/composables/index.ts",
-      "apiSha256": "5290311ba75911e6198a2801050ab69529bac0694f5470a574ecad1b71482bb5",
+      "apiSha256": "f6f3de58a1b68e58c6d8c67e316572dff0685a6e1268d4f8f000ad2ec262e512",
       "runtime": "client",
       "publicPaths": [
         "~/composables"
@@ -3191,7 +3191,7 @@
           "declarations": [
             {
               "source": "app/composables/chat/useModelStore.ts",
-              "line": 91,
+              "line": 95,
               "syntaxKind": "TypeAliasDeclaration",
               "text": "export type ContextModelReadiness =\n    | { ok: false; code: 'model_metadata_unavailable' }\n    | { ok: true; selectedModelId: string; modelId: string; source: ModelCatalogResult['source'];\n        fetchedAt: number | null; metadata: ContextModelMetadata; model: OpenRouterModel };"
             }
@@ -4795,7 +4795,7 @@
           "declarations": [
             {
               "source": "app/composables/chat/useModelStore.ts",
-              "line": 130,
+              "line": 136,
               "syntaxKind": "VariableDeclaration",
               "text": "MODELS_CACHE_KEY = 'MODELS_CATALOG'"
             }
@@ -4809,9 +4809,9 @@
           "declarations": [
             {
               "source": "app/composables/chat/useModelStore.ts",
-              "line": 131,
+              "line": 137,
               "syntaxKind": "VariableDeclaration",
-              "text": "MODELS_TTL_MS = 48 * 60 * 60 * 1000"
+              "text": "MODELS_TTL_MS = CATALOG_TTL_MS"
             }
           ]
         },
@@ -7425,7 +7425,7 @@
               "resolvedReturnType": null,
               "declaration": {
                 "source": "app/composables/chat/useModelStore.ts",
-                "line": 193,
+                "line": 208,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function useModelStore();"
               }
@@ -7434,7 +7434,7 @@
           "declarations": [
             {
               "source": "app/composables/chat/useModelStore.ts",
-              "line": 193,
+              "line": 208,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function useModelStore();"
             }
