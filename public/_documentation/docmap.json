@@ -14,7 +14,7 @@
                     "category": "Start here",
                     "categoryOrder": 0,
                     "order": 0,
-                    "summary": "Learn the basics of conversations, documents, projects, workspaces, and local-first storage."
+                    "summary": "Start with conversations, documents, projects and workspaces. Learn what you can open offline, when app updates take effect and why backups matter."
                 },
                 {
                     "name": "first-chat.md",
@@ -197,7 +197,7 @@
                     "category": "Records",
                     "categoryOrder": 1,
                     "order": 3,
-                    "summary": "Manage projects, membership, knowledge, and memory using the database APIs."
+                    "summary": "Manage project membership, knowledge, revision-aware source search and memory using the database APIs."
                 },
                 {
                     "name": "posts.md",
@@ -251,7 +251,7 @@
                     "category": "Files",
                     "categoryOrder": 2,
                     "order": 0,
-                    "summary": "Hash-addressed blobs, local-only cache reads, captured workspace ownership, provisional reference cleanup, and transaction-safe delete/restore hooks."
+                    "summary": "Hash-addressed originals, bounded offline previews, workspace ownership, cache lifetime, provisional reference cleanup and transaction-safe delete and restore hooks."
                 },
                 {
                     "name": "message-files.md",
@@ -314,7 +314,7 @@
                     "category": "Start here",
                     "categoryOrder": 0,
                     "order": 3,
-                    "summary": "Find Backup & Restore, export Cloud archives as a workspace owner, export sanitized local recovery copies, and restore with file hash checks and workspace history fencing."
+                    "summary": "Find Backup & Restore, request browser storage protection, export Cloud or local recovery copies and restore with file hash and workspace history checks."
                 }
             ]
         },
@@ -356,7 +356,7 @@
                     "category": "Developer reference",
                     "categoryOrder": 1,
                     "order": 1,
-                    "summary": "Browse and refresh platform catalogs, understand model ID matching, defaults and when new OpenAI models appear, and configure workspace nicknames and favorites."
+                    "summary": "Browse and refresh connection-specific model catalogs, understand offline results and model IDs, and configure workspace nicknames and favorites."
                 },
                 {
                     "name": "openrouter-build.md",
@@ -798,7 +798,7 @@
                     "category": "Advanced",
                     "categoryOrder": 5,
                     "order": 20,
-                    "summary": "Hash-addressed Cloud files with durable uploads, offline reconnect and transfer retry delays, authenticated resumable downloads, reusable chat attachments, and bounded browser caching."
+                    "summary": "Hash-addressed Cloud files, verified cache replacement and repair, offline previews, upload confirmation retries, resumable downloads and chat attachment references."
                 },
                 {
                     "name": "plugin-access-gating.md",
@@ -944,7 +944,7 @@
                     "category": "Using plugins",
                     "categoryOrder": 1,
                     "order": 2,
-                    "summary": "Understand member access after Pro coverage ends, browse shelves, add and open private Pro tools without Marketplace, set up plugins, restore hidden plugins, add connectors and prompts, and manage the storefront."
+                    "summary": "Understand member access after Pro coverage ends, browse shelves, add and open private Pro tools without Marketplace, set up plugins, restore hidden plugins, add connectors and prompts, and manage the storefront. Learn when listing media is reused and access is checked again."
                 },
                 {
                     "name": "pro.md",

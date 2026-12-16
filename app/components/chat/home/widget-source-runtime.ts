@@ -1,4 +1,5 @@
 import { reactive } from 'vue';
+import { subscribePrivateCacheReset } from '~/utils/private-cache-reset';
 import type { WidgetRow, WidgetPayload, BindingValues } from '~~/shared/workspace-chat-home/source';
 
 type Reader = (signal: AbortSignal) => Promise<WidgetPayload>;
@@ -11,7 +12,20 @@ const recent = new Map<string, { grant: string; payload: WidgetPayload; expires:
 
 export function discardSourceGrant(grant: string) {
     for (const [key, entry] of recent) if (entry.grant === grant) recent.delete(key);
+    for (const [key, source] of sources) {
+        if (source.grant !== grant) continue;
+        source.revoke();
+        sources.delete(key);
+    }
 }
+
+let stop: (() => void) | undefined;
+function reset() {
+    recent.clear();
+    for (const source of sources.values()) source.revoke();
+    sources.clear();
+}
+if (import.meta.hot) import.meta.hot.dispose(() => { stop?.(); reset(); });
 
 function publicSourceError(error: unknown) {
     const failure = error as { status?: number; data?: { data?: { reason?: string } } } | null;
@@ -43,10 +57,11 @@ function createSource(key: string, grant: string | undefined, minutes: number, c
     }
     let timer: ReturnType<typeof setTimeout> | undefined;
     let request: AbortController | undefined;
+    let revoked = false;
     async function refresh() {
         clearTimeout(timer);
         const read = readers.values().next().value;
-        if (!read || request) return;
+        if (!read || request || revoked) return;
         if (deadline > Date.now()) {
             timer = setTimeout(refresh, deadline - Date.now());
             return;
@@ -83,16 +98,30 @@ function createSource(key: string, grant: string | undefined, minutes: number, c
         }
     }
     return {
-        state, users: 0,
+        state, grant, users: 0,
+        revoke() {
+            revoked = true;
+            clearTimeout(timer);
+            readers.clear();
+            request?.abort();
+            request = undefined;
+            state.rows = [];
+            state.values = undefined;
+            state.busy = false;
+            state.error = '';
+        },
         retry() {
+            if (revoked) return;
             // A completed action invalidates any read that began before it.
+            recent.delete(key);
             request?.abort();
             request = undefined;
             deadline = 0;
-            if (tool) state.values = undefined;
+            if (connector || tool) state.values = undefined;
             void refresh();
         },
         visible(read: Reader, show: boolean) {
+            if (revoked) return;
             if (show) readers.add(read);
             else readers.delete(read);
             if (readers.size) void refresh();
@@ -108,6 +137,10 @@ function createSource(key: string, grant: string | undefined, minutes: number, c
 
 // One-time grants cannot populate or restore the remembered cache.
 export function subscribeSource(id: string, read: Reader, grant?: string, minutes = 15) {
+    stop ??= subscribePrivateCacheReset(reset);
+    // Only remembered public feeds may be restored. Never retain private
+    // connector and tool results, even if a caller passes a grant by mistake.
+    if (id.startsWith('connector:') || id.startsWith('tool:')) grant = undefined;
     const key = JSON.stringify([id, grant, minutes]);
     const source = sources.get(key) ?? createSource(key, grant, minutes, id.startsWith('connector:'), id.startsWith('tool:'));
     sources.set(key, source);
@@ -118,7 +151,7 @@ export function subscribeSource(id: string, read: Reader, grant?: string, minute
         visible(show: boolean) { source.visible(read, show); },
         dispose() {
             source.visible(read, false);
-            if (!--source.users) sources.delete(key);
+            if (!--source.users && sources.get(key) === source) sources.delete(key);
         },
     };
 }

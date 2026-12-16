@@ -1,5 +1,5 @@
-import { computed, type Ref } from 'vue';
-import { useAsyncData } from '#imports';
+import { computed, onMounted, onUnmounted, type Ref } from 'vue';
+import { useAsyncData, useNuxtApp } from '#imports';
 
 // Public assets are not available to Nitro's internal $fetch during SSR.
 // Vite supplies lazy raw modules so direct visits render the same Markdown.
@@ -12,7 +12,11 @@ export function useDocumentationContent(
     routePath: Ref<string>,
     contentOverride: Ref<string | undefined>
 ) {
-    const { data: fetchedContent, pending, error, refresh } = useAsyncData(
+    const nuxt = useNuxtApp();
+    const initialPath = routePath.value;
+    const serverRendered = nuxt.isHydrating && nuxt.payload.serverRendered;
+    let clientFetched = false;
+    const { data: fetchedContent, pending, error } = useAsyncData(
         () => `doc-content:v4:${routePath.value}`,
         async () => {
             const path = routePath.value;
@@ -26,20 +30,38 @@ export function useDocumentationContent(
                 if (!load) throw new Error('Documentation page not found');
                 return await load();
             }
+            clientFetched = true;
             return await $fetch<string, typeof markdownPath>(markdownPath, {
                 responseType: 'text',
+                credentials: 'omit',
             });
         },
         {
             server: true,
             lazy: false,
             default: () => '',
-            watch: [routePath],
         }
     );
 
+    // Hydration uses the SSR payload and skips the Markdown request. Let the
+    // controlling worker verify and retain that same public page for offline use.
+    const warmPage = () => {
+        const slug = initialPath.slice('/documentation'.length) || '/start/overview';
+        void fetch('/_documentation' + slug + '.md', { credentials: 'omit' }).catch(() => {});
+    };
+    onMounted(() => {
+        if (!serverRendered || clientFetched || contentOverride.value || !fetchedContent.value ||
+            !navigator.serviceWorker || !/^\/documentation(?:\/[\w-]+)*$/.test(initialPath)) return;
+        if (navigator.serviceWorker.controller) warmPage();
+        else navigator.serviceWorker.addEventListener('controllerchange', warmPage, { once: true });
+    });
+    onUnmounted(() => navigator.serviceWorker?.removeEventListener('controllerchange', warmPage));
+
     const currentContent = computed(() => {
         if (error.value) {
+            if (import.meta.client && !navigator.onLine && error.value.statusCode !== 404) {
+                return `# Page Unavailable Offline\n\nReconnect to read this documentation page.\n\n[← Back to Documentation](/documentation)`;
+            }
             return `# Page Not Found\n\nThe documentation page you're looking for doesn't exist.\n\n[← Back to Documentation](/documentation)`;
         }
         return fetchedContent.value || '';

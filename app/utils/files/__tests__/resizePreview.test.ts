@@ -1,7 +1,24 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import { resizePreview } from '../resizePreview';
+import { resizePreview, withPreviewAdmission } from '../resizePreview';
 
 afterEach(() => vi.unstubAllGlobals());
+
+it('keeps large photos out of concurrent decodes and releases waiters on cancellation', async () => {
+    const order: string[] = [];
+    let finish!: () => void;
+    const first = withPreviewAdmission(async () => {
+        order.push('photo');
+        await new Promise<void>(resolve => { finish = resolve; });
+    }, undefined, 12_000_000);
+    const cancel = new AbortController();
+    const second = withPreviewAdmission(async () => { order.push('cancelled'); }, cancel.signal, 12_000_000);
+    const third = withPreviewAdmission(async () => { order.push('tile'); });
+    await Promise.resolve();
+    cancel.abort();
+    try { expect(order).toEqual(['photo']); } finally { finish(); }
+    await Promise.all([first, second, third]);
+    expect(order).toEqual(['photo', 'tile']);
+});
 
 it('resizes a large JPEG and closes the bitmap', async () => {
     const close = vi.fn();
@@ -45,6 +62,34 @@ it('preserves animated PNG', async () => {
     vi.stubGlobal('createImageBitmap', decode);
     expect(await resizePreview(png, 100)).toBe(png);
     expect(decode).not.toHaveBeenCalled();
+});
+
+it.each(['transparent', 'webp', 'unsupported', 'rejected'] as const)('keeps alpha and negotiates compact opaque previews (%s)', async mode => {
+    const input = new Blob([new Uint8Array([137,80,78,71,13,10,26,10, 0,0,0,0, 73,68,65,84, 0,0,0,0]),
+        new Uint8Array(500_000)], { type: 'image/png' });
+    const png = new Blob([new Uint8Array(400_000)], { type: 'image/png' });
+    const drawImage = vi.fn();
+    const bitmap = { width: 100, height: 4000, close: vi.fn() };
+    const encode = vi.fn(async ({ type }: { type: string }) => {
+        if (type === 'image/png') return png;
+        if (type === 'image/webp') {
+            if (mode === 'unsupported') return png;
+            if (mode === 'rejected') throw new Error('Codec unavailable');
+        }
+        return new Blob(['compact'], { type });
+    });
+    vi.stubGlobal('createImageBitmap', vi.fn().mockResolvedValue(bitmap));
+    vi.stubGlobal('OffscreenCanvas', class {
+        getContext() {
+            return { drawImage, getImageData: () => ({ data: [10, 20, 30, mode === 'transparent' ? 253 : 255] }) };
+        }
+        convertToBlob = encode;
+    });
+    const result = await resizePreview(input, 160);
+    expect(result.type).toBe(mode === 'transparent' ? 'image/png' : mode === 'webp' ? 'image/webp' : 'image/jpeg');
+    expect(encode).toHaveBeenCalledTimes(mode === 'transparent' ? 1 : mode === 'webp' ? 2 : 3);
+    expect(drawImage).toHaveBeenCalledWith(bitmap, 0, 0, 8, 320);
+    expect(bitmap.close).toHaveBeenCalledOnce();
 });
 
 it('resizes a static PNG', async () => {

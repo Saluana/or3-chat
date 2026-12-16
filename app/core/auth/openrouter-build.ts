@@ -31,6 +31,7 @@ import { projectToolResult } from '~~/shared/chat/tool-limits';
  * @see db/files for local blob storage
  */
 
+import { attachmentIdentity, rememberAttachment, type AttachmentIdentity, type AttachmentStorage } from '~/utils/chat/attachment-identity';
 import { parseFileHashes } from '~/db/files-util';
 import { captureChatMediaScope } from '~/utils/chat/media-scope';
 import { waitForToolResultSync } from '~/utils/chat/tool-result-sync';
@@ -152,6 +153,7 @@ type MediaHydration = {
     scope: ReturnType<typeof captureChatMediaScope>;
     signal?: AbortSignal;
     cache: Map<string, string>;
+    storage?: AttachmentStorage;
 };
 function cacheDataUrl(media: MediaHydration, key: string, value: string): void {
     media.scope.assertCurrent();
@@ -311,8 +313,43 @@ async function hydrateHashToDataUrl(hash: string, media: MediaHydration): Promis
     const current = await getFileMeta(hash, media.scope.db);
     media.scope.assertCurrent();
     if (!current || current.deleted) return null;
+    // A durable native checkpoint still needs the complete inline message.
+    // Verify the immutable Blob directly so dispatch need not decode that URL.
+    const provider = media.storage?.enabled && media.storage.provider;
+    const identity = provider && attachmentIdentity(current, hash, provider);
+    if (identity && media.signal && identity.size === blob.size && dataUrl.startsWith(`data:${identity.mime};base64,`)) {
+        try {
+            const { computeHashHex } = await import('~/utils/hash');
+            if (`sha256:${await computeHashHex(blob, 'sha256')}` === hash)
+                rememberAttachment(media.signal, dataUrl, identity, media.scope);
+        } catch { media.scope.assertCurrent(); }
+    }
     cacheDataUrl(media, hash, dataUrl);
     return dataUrl;
+}
+
+/** Materialize a selected original when the current server declines a reference. */
+export async function inlineCloudOriginal(identity: AttachmentIdentity, messageIndex: number, scope: MediaHydration['scope'], signal?: AbortSignal) {
+    const { hash, mime, size } = identity;
+    const unavailable = () => new AttachmentHydrationError({ reason: 'unavailable', messageIndex });
+    scope.assertCurrent();
+    const { getFileMeta, getFileBlob } = await getFilesMod();
+    const check = async () => {
+        const meta = await getFileMeta(hash, scope.db);
+        scope.assertCurrent();
+        if (!meta || meta.deleted || meta.kind !== (mime === 'application/pdf' ? 'pdf' : 'image') ||
+            meta.mime_type.toLowerCase().split(';', 1)[0]?.trim() !== mime || meta.size_bytes !== size) throw unavailable();
+    };
+    await check();
+    const blob = await getFileBlob(hash, scope.db);
+    scope.assertCurrent();
+    if (!blob || blob.size !== size) throw unavailable();
+    const { computeHashHex } = await import('~/utils/hash');
+    if (`sha256:${await computeHashHex(blob, 'sha256')}` !== hash) throw unavailable();
+    scope.assertCurrent();
+    const url = await blobToDataUrl(blob.slice(0, size, mime), signal);
+    await check();
+    return url;
 }
 
 async function hydrateFileData(
@@ -408,6 +445,9 @@ async function hydrateFileData(
  * - `imageInclusionPolicy` affects how far back message scanning goes
  */
 export interface BuildOptions {
+    cloudStorage?: AttachmentStorage;
+    /** Only non-checkpointed Cloud continuations without byte-consuming hooks. */
+    deferOriginals?: boolean;
     maxImageInputs?: number; // total images across history
     dedupeImages?: boolean; // skip duplicate hashes
     imageInclusionPolicy?:
@@ -594,7 +634,7 @@ export async function buildOpenRouterMessages(
     messages: ChatMessageLike[],
     opts: BuildOptions = {}
 ): Promise<ORMessage[]> {
-    const media: MediaHydration = { scope: captureChatMediaScope(undefined, opts.signal), signal: opts.signal, cache: new Map() };
+    const media: MediaHydration = { scope: captureChatMediaScope(undefined, opts.signal), signal: opts.signal, cache: new Map(), storage: opts.cloudStorage };
     media.scope.assertCurrent();
     // Stored user turns retain hashes after the transient attachment parts are gone.
     // Classify them before the image limit so recordings never displace a photo.
@@ -637,6 +677,16 @@ export async function buildOpenRouterMessages(
         byMessageIndex.set(s.messageIndex, list);
     }
 
+    const defer = async (hash: string, kind: 'pdf' | 'image') => {
+        const provider = opts.cloudStorage?.enabled && opts.cloudStorage.provider;
+        if (!opts.deferOriginals || !opts.signal || !provider || !/^sha256:[a-f0-9]{64}$/.test(hash)) return false;
+        const { getFileMeta } = await getFilesMod();
+        const meta = await getFileMeta(hash, media.scope.db);
+        media.scope.assertCurrent();
+        const identity = attachmentIdentity(meta, hash, provider);
+        return !!identity && meta?.kind === kind && rememberAttachment(opts.signal, hash, identity, media.scope);
+    };
+
     // Build ORMessage array preserving original order
     const orMessages: ORMessage[] = [];
     for (let i = 0; i < prepared.length; i++) {
@@ -677,6 +727,10 @@ export async function buildOpenRouterMessages(
                 }
                 if (mediaType.startsWith('video/') && (!isChatVideoMime(mediaType) || !opts.acceptsVideoInput)) {
                     parts.push({ type: 'text', text: `[Video attachment: ${filename}. Video was not sent to this model.]` });
+                    continue;
+                }
+                if (isPdf && typeof part.data === 'string' && await defer(part.data, 'pdf')) {
+                    parts.push({ type: 'file', file: { filename, file_data: part.data } });
                     continue;
                 }
                 let fileData = await hydrateFileData(
@@ -848,6 +902,10 @@ export async function buildOpenRouterMessages(
                 continue;
             }
             // At this point either it's declared an image or remote unknown -> attempt hydration
+            if (await defer(img.hash, 'image')) {
+                parts.push({ type: 'image_url', image_url: { url: img.hash } });
+                continue;
+            }
             let dataUrl: string | null;
             try {
                 dataUrl = await hydrateHashToDataUrl(img.hash, media);

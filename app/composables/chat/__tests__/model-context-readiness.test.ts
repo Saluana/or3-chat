@@ -6,6 +6,7 @@ import { setHookEngine, useHooks } from '~/core/hooks/useHooks';
 import { createHookEngine } from '~/core/hooks/hooks';
 import { createTypedHookEngine } from '~/core/hooks/typed-hooks';
 
+import { modelCatalogIdentity, catalogConnectionChanged } from '~/core/auth/catalog-identity';
 import { persistUserApiKey } from '~/core/auth/useUserApiKey';
 import { testRuntimeConfig } from '../../../../tests/setup';
 const { list, configure } = vi.hoisted(() => ({ list: vi.fn(), configure: vi.fn() }));
@@ -99,11 +100,13 @@ describe('existing catalog context readiness', () => {
             release(); hooks.removeFilter('db.kv.getByName:filter:output', hold);
         }
     });
-    it('publishes a cached OpenRouter catalog while OpenAI discovery is still pending', async () => {
+    it('publishes the Cloud OpenRouter response while OpenAI is pending and ignores an unowned catalog', async () => {
         testRuntimeConfig.value.public.ssrAuthEnabled = true;
-        browserCache(Date.now());
+        browserCache(Date.now(), sdkModel(32_000, 'unowned/model'));
         let release!: (response: Response) => void;
-        vi.stubGlobal('fetch', vi.fn(() => new Promise<Response>(resolve => { release = resolve; })));
+        vi.stubGlobal('fetch', vi.fn((url: string) => url === '/api/openrouter/models'
+            ? Promise.resolve(Response.json([sdkModelToLocal(sdkModel())]))
+            : new Promise<Response>(resolve => { release = resolve; })));
         try {
             const pending = service.fetchModelCatalog();
             const outcome = await Promise.race([pending.then(() => 'ready'), new Promise<string>(resolve => setTimeout(() => resolve('blocked'), 250))]);
@@ -119,10 +122,12 @@ describe('existing catalog context readiness', () => {
     });
     it('makes model choosers wait for the slower platform instead of using the partial catalog', async () => {
         testRuntimeConfig.value.public.ssrAuthEnabled = true;
-        browserCache(Date.now());
+        browserCache(Date.now(), sdkModel(32_000, 'unowned/model'));
         const direct = sdkModelToLocal(sdkModel(32_000, '@openai/gpt-5.4-mini'));
         let release!: (response: Response) => void;
-        vi.stubGlobal('fetch', vi.fn(() => new Promise<Response>(resolve => { release = resolve; })));
+        vi.stubGlobal('fetch', vi.fn((url: string) => url === '/api/openrouter/models'
+            ? Promise.resolve(Response.json([sdkModelToLocal(sdkModel())]))
+            : new Promise<Response>(resolve => { release = resolve; })));
         try {
             const store = useModelStore();
             // The picker still publishes the first platform immediately.
@@ -158,7 +163,10 @@ describe('existing catalog context readiness', () => {
     it('preserves each platform timestamp through a slow stale merge and cache reload', async () => {
         testRuntimeConfig.value.public.ssrAuthEnabled = true;
         const fetchedAt = Date.now() - 3_600_001;
-        browserCache(fetchedAt);
+        await kv.set(MODELS_CACHE_KEY, JSON.stringify({
+            version: 1, owner: await modelCatalogIdentity().persistent(),
+            data: [sdkModelToLocal(sdkModel())], fetchedAt,
+        }));
         const direct = sdkModelToLocal(sdkModel(32_000, '@openai/gpt-5.4-mini'));
         let release!: (response: Response) => void;
         const held = new Promise<Response>(resolve => { release = resolve; });
@@ -187,6 +195,28 @@ describe('existing catalog context readiness', () => {
         } finally { release(new Response('', { status: 503 })); vi.unstubAllGlobals(); }
     });
 
+    it('persists a single workspace copy and refetches after a connection change', async () => {
+        const store = useModelStore();
+        list.mockImplementationOnce(async () => pages(sdkModel(32_000, 'first/model')))
+            .mockImplementationOnce(async () => pages(sdkModel(64_000, 'second/model')));
+        expect((await store.fetchModels())[0]?.id).toBe('first/model');
+        await vi.waitFor(async () => expect((await kv.get(MODELS_CACHE_KEY))?.value).toContain('first/model'));
+        expect(localStorage.getItem('openrouter_model_catalog_v1')).toBeNull();
+        expect((await store.fetchModels())[0]?.id).toBe('first/model');
+        catalogConnectionChanged();
+        expect((await store.fetchModels())[0]?.id).toBe('second/model');
+        expect(list).toHaveBeenCalledTimes(2);
+    });
+    it('migrates only a compatible local legacy list after a successful workspace write', async () => {
+        const fetchedAt = Date.now() - 1000;
+        browserCache(fetchedAt);
+        const store = useModelStore();
+        expect((await store.fetchModels())[0]?.id).toBe('catalog/model');
+        await vi.waitFor(() => expect(localStorage.getItem('openrouter_model_catalog_v1')).toBeNull());
+        const saved = await kv.get(MODELS_CACHE_KEY);
+        expect(JSON.parse(saved!.value as string)).toMatchObject({ fetchedAt, owner: await modelCatalogIdentity().persistent() });
+        expect(list).not.toHaveBeenCalled();
+    });
     it('does not renew expired metadata merely by rewriting its KV record', async () => {
         const fetchedAt = Date.now() - 3 * 24 * 60 * 60 * 1000;
         await kv.set(MODELS_CACHE_KEY, JSON.stringify({ version: 1, data: [sdkModelToLocal(sdkModel(32_000))], fetchedAt }));

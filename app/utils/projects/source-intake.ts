@@ -110,7 +110,12 @@ export async function addProjectUpload(
     options: ProjectUploadOptions = {},
 ): Promise<ProjectRecord<ProjectSource>> {
     scope.assertCurrent('write');
-    const imported = await importWorkspaceFile(scope, file, file.name);
+    // Attachment filters can replace the picker File. Only the bytes that
+    // actually passed canonical intake are safe to send to the extractor.
+    let accepted: { hash: string; blob: Blob } | undefined;
+    const imported = await importWorkspaceFile(scope, file, file.name, {
+        onVerifiedFile(hash, blob) { accepted = { hash, blob }; },
+    });
     scope.assertCurrent('write');
     const hash = parseFileHashes(imported.post.file_hashes)[0]!;
     const meta = await scope.db.file_meta.get(hash);
@@ -167,11 +172,14 @@ export async function addProjectUpload(
     if (revision.status === 'ready') return saved;
     if (options.background) {
         // The Processing lease makes an interrupted extraction retryable.
-        void processProjectSource(options.backgroundScope ?? scope, projectId, saved, revision.id).catch((error) =>
+        const background = options.backgroundScope ?? scope;
+        const sameOwner = background.db === scope.db && background.subject === scope.subject &&
+            background.generation === scope.generation && background.workspaceId === scope.workspaceId;
+        void processSource(background, projectId, saved, revision.id, sameOwner ? accepted : undefined).catch((error) =>
             console.warn('[projects] Source bound; background extraction failed', error));
         return saved;
     }
-    return processProjectSource(scope, projectId, saved, revision.id);
+    return processSource(scope, projectId, saved, revision.id, accepted);
 }
 
 export async function processProjectSource(
@@ -179,6 +187,16 @@ export async function processProjectSource(
     projectId: string,
     source: ProjectRecord<ProjectSource>,
     revisionId = source.value.current_revision_id,
+): Promise<ProjectRecord<ProjectSource>> {
+    return processSource(scope, projectId, source, revisionId);
+}
+
+async function processSource(
+    scope: WorkspaceOperationScope,
+    projectId: string,
+    source: ProjectRecord<ProjectSource>,
+    revisionId: string,
+    accepted?: { hash: string; blob: Blob },
 ): Promise<ProjectRecord<ProjectSource>> {
     let current = source.value.revisions.find((r) => r.id === revisionId)!;
     if (!current.original_hash)
@@ -192,7 +210,10 @@ export async function processProjectSource(
         revisions: source.value.revisions.map(revision => revision.id === revisionId ? current : revision),
     }, source.row.id, source.row);
     const meta = await scope.db.file_meta.get(originalHash);
-    const blob = await getFileBlob(originalHash, scope.db);
+    scope.assertCurrent('write');
+    const blob = !meta || meta.deleted ? undefined :
+        accepted?.hash === originalHash && accepted.blob.size === meta.size_bytes
+            ? accepted.blob : await getFileBlob(originalHash, scope.db);
     scope.assertCurrent('write');
     let result: Extraction =
         !meta || !blob

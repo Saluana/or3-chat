@@ -2,6 +2,12 @@
 
 Open **Dashboard → Workspaces → Backup & Restore**. On a browser-only site, this page is available without signing in when the backup feature is enabled. Cloud exports include canonical workspace records and original files from server storage, including files absent from this browser. Local-only builds export their on-device database. Neither format is an operator deployment backup.
 
+## Protect local data
+
+On supported browsers, choose **Browser storage → Request protection** in Backup & Restore. Your browser decides whether to grant persistent storage for this site. The page shows the decision and, when available, estimated space used by all workspaces on this site. Selecting a file never prompts for this permission.
+
+Protection can help keep unsynced changes and local originals when the device runs low on space. You can still clear site data, and OR3 can still remove replaceable previews and synced copies. Keep a separate backup. Exports omit generated thumbnails and cache access times.
+
 ## Cloud backup and restore
 
 The active workspace’s owner role is required to export a Cloud archive. This limits bulk export of retained files, including Trash, to workspace owners.

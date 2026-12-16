@@ -1,5 +1,6 @@
 import { computed, onBeforeUnmount, shallowReactive, ref, watch, type Ref } from 'vue';
-import { resizePreview } from '~/utils/files/resizePreview';
+import { imagePreview } from '~/utils/files/image-previews';
+import { readImageOriginal } from '~/utils/files/image-originals';
 import { parseHashes, type AttachmentSelection } from '~/utils/files/attachments';
 import { getFileBlob, getFileMeta } from '~/db/files';
 import {
@@ -83,7 +84,7 @@ export function useMessageThumbnails(message: Ref<MessageWithAttachments>) {
             return;
         }
         if (
-            !meta ||
+            !meta || meta.deleted ||
             meta.kind !== 'image' ||
             !isSupportedRasterMimeType(meta.mime_type)
         ) {
@@ -104,10 +105,10 @@ export function useMessageThumbnails(message: Ref<MessageWithAttachments>) {
         try {
             const state = await cache.ensure(key, async (current, signal) => {
                 if (generation !== getWorkspaceGeneration()) return null;
-                const blob = await getFileBlob(hash);
-                if (generation !== getWorkspaceGeneration()) return null;
-                if (!blob) return null;
-                return key === hash ? blob : resizePreview(blob, 160, current, undefined, signal);
+                // Inline assistant artwork can be viewed or copied at full
+                // resolution. Use the derivative only for attachment tiles.
+                if (key === hash) return readImageOriginal(hash, () => getFileBlob(hash));
+                return imagePreview(hash, 160, () => getFileBlob(hash), { current, signal });
             });
 
             if (!current()) return;

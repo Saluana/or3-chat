@@ -1021,6 +1021,7 @@ export function useChat(
                 const prepareTurn = createTurnPreparation({
                     view: { messages, rawMessages, threadIdRef, pendingPromptIdRef, abortController }, options, hooks, toast,
                     defaultModel: DEFAULT_CHAT_MODEL, connected, allowUserOverride, effectiveApiKey, hasInstanceKey,
+                    cloudStorage: runtimeConfig.public.ssrAuthEnabled === true ? runtimeConfig.public.storage : undefined,
                     guestAccessEnabled, backgroundStreamingAllowed, ssrAuthEnabled: () => runtimeConfig.public.ssrAuthEnabled === true,
                     startLogin: () => { void openRouterAuth.startLogin(); }, taskPrompt: () => activePromptContent.value,
                     enforceClientLimits, recoverNativeTurn: (...args) => recoverNativeTurn(...args),
@@ -1151,6 +1152,7 @@ export function useChat(
                     streamAcc,
                     streamState,
                     hooks,
+                    cloudStorage: runtimeConfig.public.ssrAuthEnabled === true ? runtimeConfig.public.storage : undefined,
                     effectiveApiKey,
                     hasInstanceKey,
                     hasUserKey: computed(() => allowUserOverride.value && connected.value),

@@ -11,6 +11,7 @@ import type { Post } from '~/db/schema';
 import { chunkText } from '~/core/search/command-palette/chunker';
 import { tiptapToPlainText } from '~/core/search/command-palette/normalize';
 import { projectToolSourceAccess } from './tool-sources';
+import { searchPassages } from './search-passages';
 import type { WorkspaceOperationScope } from '~/utils/chat/workspace-access';
 import { parseFileHashes } from '~/db/files-util';
 import { PROJECT_MEMORY_HEADING, projectToolEnabled } from '~~/shared/projects/workspace';
@@ -173,6 +174,7 @@ export async function buildProjectContext(
     const scored = state.sources.map((source) => ({
         source,
         excerpt: undefined as string | undefined,
+        searchedItem: undefined as Post | undefined,
         skipped: undefined as string | undefined,
         score: terms.filter((term) =>
             source.value.title.toLowerCase().includes(term),
@@ -209,10 +211,10 @@ export async function buildProjectContext(
         if (entry.source.value.mode !== 'relevant' || !terms.length) continue;
         const item = await scope.db.posts.get(entry.source.value.item_id);
         if (!(await sourceAvailable(entry.source, item))) { entry.skipped = 'Source unavailable'; continue; }
-        let text =
-            item!.postType === 'doc'
-                ? tiptapToPlainText(item!.content)
-                : '';
+        const document = item!.postType === 'doc';
+        let readText: () => string | Promise<string> = () =>
+            document ? tiptapToPlainText(item!.content) : '';
+        let size: number | undefined;
         const revision = entry.source.value.revisions.find(
             (r) => r.id === entry.source.value.current_revision_id,
         )!;
@@ -237,19 +239,25 @@ export async function buildProjectContext(
             }
             if (!blob) { entry.skipped = 'Extracted text unavailable'; continue; }
             retrievalBytes -= blob.size;
-            text = await blob.text();
+            size = blob.size;
+            readText = () => blob.text();
         }
-        if (!(await sourceAvailable(entry.source, item))) { entry.skipped = 'Source unavailable after reading'; continue; }
+        const passages = await searchPassages(scope, [
+            projectId, entry.source.row.id, item!.id, revision.id,
+            revision.original_hash, revision.text_hash, size,
+            document ? await workspaceRevision(item!) : undefined,
+        ], readText, () => sourceAvailable(entry.source, item));
+        if (!passages) { entry.skipped = 'Source unavailable after reading'; continue; }
         let bestScore = 0;
-        for (const passage of chunkText(text, { size: 8000, overlap: 500 })) {
+        for (const { text: passage, normalized } of passages) {
             scope.assertCurrent();
-            const normalized = passage.toLowerCase();
             const score = terms.filter((term) =>
                 normalized.includes(term),
             ).length;
             if (score > bestScore) {
                 bestScore = score;
                 entry.excerpt = passage;
+                entry.searchedItem = item;
             }
         }
         entry.score += bestScore;
@@ -259,7 +267,7 @@ export async function buildProjectContext(
             b.score - a.score || a.source.row.id.localeCompare(b.source.row.id),
     );
     let relevant = 0;
-    for (const { source, score, excerpt, skipped } of scored) {
+    for (const { source, score, excerpt, searchedItem, skipped } of scored) {
         scope.assertCurrent();
         const revision = source.value.revisions.find(
             (r) => r.id === source.value.current_revision_id,
@@ -283,7 +291,9 @@ export async function buildProjectContext(
             sourceReceipt.reason = 'Not selected for this turn';
             continue;
         }
-        const item = await scope.db.posts.get(source.value.item_id);
+        // An excerpt is valid only for the exact row that was scored. A fresh
+        // read here could otherwise authorize stale text under a newer revision.
+        const item = searchedItem ?? await scope.db.posts.get(source.value.item_id);
         if (
             !(await sourceAvailable(source, item)) ||
             !['ready', 'partial'].includes(revision.status)
@@ -332,10 +342,7 @@ export async function buildProjectContext(
             };
             sourceReceipt.image = true;
         } else {
-            let text =
-                source.value.kind === 'document'
-                    ? tiptapToPlainText(item!.content)
-                    : '';
+            let text = '';
             if (source.value.kind === 'file' && !revision.text_hash) {
                 if (required) throw new Error('Required extracted text is unavailable.');
                 sourceReceipt.reason = 'Extracted text unavailable';
@@ -355,15 +362,18 @@ export async function buildProjectContext(
                     continue;
                 }
                 text = await blob.text();
+            } else if (source.value.kind === 'document') {
+                text = tiptapToPlainText(item!.content);
             }
             if (required && revision.coverage !== 'full')
                 throw projectInputError(
                     `“${source.value.title}” is only partially readable. Use when relevant or replace it.`,
                 );
             if (!required) {
+                const normalized = text.toLowerCase();
                 const first =
                     terms
-                        .map((term) => text.toLowerCase().indexOf(term))
+                        .map((term) => normalized.indexOf(term))
                         .filter((at) => at >= 0)
                         .sort((a, b) => a - b)[0] ?? 0;
                 text = text.slice(

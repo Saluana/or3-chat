@@ -11,6 +11,7 @@ export function getEmptyStateArtwork(src?: string | null) {
     const variant = (width: number, extension = 'webp') => `/chat-artwork/${name}-${width}.${extension}`;
     const background = name.startsWith('blank-chat-');
     return background ? {
+        fallback: variant(768),
         srcset: `${variant(768)} 768w, ${variant(1448)} 1448w`,
         sizes: '(max-width: 767px) 768px, 1448px',
         avifSrcset: `${variant(768, 'avif')} 768w, ${variant(1448, 'avif')} 1448w`,
@@ -19,6 +20,7 @@ export function getEmptyStateArtwork(src?: string | null) {
             mobile: `image-set(url("${variant(768, 'avif')}") type("image/avif") 1x, url("${variant(768)}") type("image/webp") 1x, url("${variant(1448, 'avif')}") type("image/avif") 2x, url("${variant(1448)}") type("image/webp") 2x)`,
         },
     } : {
+        fallback: variant(480),
         srcset: `${variant(480)} 480w, ${variant(960)} 960w, ${src} 1536w`,
         // The artwork box is at most 280px tall (420px wide at its 3:2 ratio).
         sizes: '(max-width: 440px) 100vw, 420px',

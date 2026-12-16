@@ -13,6 +13,8 @@ import {
     isUiScaleChoice,
 } from './theme-token-presets';
 import { invalidateBackgroundToken, revokeBackgroundBlobs } from './backgrounds';
+import { getLocalWorkspaceSession } from '~/composables/auth/useLocalWorkspaceSession';
+import { subscribeActiveWorkspaceDb } from '~/db/client';
 import { isBrowser } from '~/utils/env';
 
 const STORAGE_KEY_LIGHT = 'or3:user-theme-overrides:light';
@@ -198,6 +200,13 @@ function initializeStore(store: StoreState): void {
     store.light.value = loadFromStorage('light') ?? createEmpty();
     store.dark.value = loadFromStorage('dark') ?? createEmpty();
     store.activeMode.value = detectModeFromHtml();
+    const resetBackgrounds = () => {
+        revokeBackgroundBlobs();
+        reportedMissingImages.clear();
+        scheduleCommit(store);
+    };
+    const stopWorkspace = subscribeActiveWorkspaceDb(resetBackgrounds);
+    const stopIdentity = watch(() => getLocalWorkspaceSession()?.user?.id, resetBackgrounds, { flush: 'sync' });
 
     store.stopWatch = watch(
         [
@@ -224,6 +233,8 @@ function initializeStore(store: StoreState): void {
     if (import.meta.hot) {
         import.meta.hot.dispose(() => {
             store.stopWatch?.();
+            stopWorkspace();
+            stopIdentity();
             store.observer?.disconnect();
             if (store.persistTimer) clearTimeout(store.persistTimer);
             revokeBackgroundBlobs();

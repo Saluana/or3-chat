@@ -125,6 +125,7 @@ vi.mock('~/db/client', () => ({
     getDb: () => activeDb,
     getActiveWorkspaceId: () => null,
     getWorkspaceGeneration: () => workspaceGeneration,
+    subscribeActiveWorkspaceDb: () => () => {},
 }));
 
 const recoveryStore = new Map<string, any>();

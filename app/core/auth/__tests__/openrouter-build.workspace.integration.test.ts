@@ -1,4 +1,5 @@
 import 'fake-indexeddb/auto';
+import { createHash } from 'node:crypto';
 import { Blob as NativeBlob } from 'node:buffer';
 import Dexie from 'dexie';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -29,6 +30,7 @@ beforeEach(() => {
     setHookEngine(createTypedHookEngine(createHookEngine()));
 });
 afterEach(async () => {
+    vi.unstubAllGlobals();
     setActiveWorkspaceDb(null); setHookEngine(null);
     for (const { id, db } of databases.splice(0)) { evictWorkspaceDb(id); await Dexie.delete(db.name); }
 });
@@ -49,6 +51,106 @@ async function fixture(kind: 'image' | 'file') {
     return { id, db, hash, input };
 }
 describe('provider attachment ownership with real workspace stores', () => {
+    it.each(['s3', 'convex', 'fs'])('negotiates %s originals before reading bytes and rechecks every round', async provider => {
+        const { id, db } = await workspaceFixture();
+        setActiveWorkspaceDb(id);
+        boundary.session = { authenticated: true, user: { id: 'alice' }, workspace: { id }, role: 'owner' } as SessionContext;
+        const hash = 'sha256:' + 'a'.repeat(64);
+        const storageId = provider === 'fs' ? `${id}:${hash}` : provider === 's3' ? `${id}/${hash}` : 'blob-1';
+        const mime = provider === 'convex' ? 'application/pdf' : 'image/png';
+        await db.file_meta.put(FileMetaSchema.parse({ hash, name: 'private', kind: provider === 'convex' ? 'pdf' : 'image',
+            mime_type: mime, size_bytes: 40000, storage_provider_id: provider, storage_id: storageId,
+            ref_count: 1, clock: 1, created_at: 1, updated_at: 1 }));
+        const read = vi.fn(async () => {});
+        boundary.beforeBlob = read;
+        const storage = { enabled: true, provider };
+        const { signal } = new AbortController();
+        const messages = await buildOpenRouterMessages([{ role: 'user', content: provider === 'convex'
+            ? [{ type: 'file', data: hash, mediaType: mime }] : 'describe', file_hashes: JSON.stringify([hash]) }],
+            { signal, cloudStorage: storage, deferOriginals: true });
+        const request = { model: 'test', stream: true as const, messages };
+        const fetchMock = vi.fn(async () => Response.json({ version: 1, workspaceId: id, eligible: [0] }));
+        vi.stubGlobal('fetch', fetchMock);
+        const { prepareCloudAttachmentReferences } = await import('~/utils/chat/cloud-attachments');
+        for (let index = 0; index < 2; index++) {
+            const prepared = await prepareCloudAttachmentReferences(structuredClone(request), signal, storage);
+            expect(prepared).toMatchObject({ _cloudAttachments: [{ hash, storageId, prefix: `data:${mime};base64,` }] });
+        }
+        expect(fetchMock).toHaveBeenCalledTimes(2);
+        expect(read).not.toHaveBeenCalled();
+        fetchMock.mockImplementationOnce(async () => {
+            await db.file_meta.update(hash, { deleted: true });
+            return Response.json({ version: 1, workspaceId: id, eligible: [0] });
+        });
+        await expect(prepareCloudAttachmentReferences(request, signal, storage)).rejects.toMatchObject({ code: 'ATTACHMENT_HYDRATION_FAILED' });
+        expect(read).not.toHaveBeenCalled();
+        boundary.session.user!.id = 'bob';
+        await expect(prepareCloudAttachmentReferences(request, signal, storage)).rejects.toThrow(/workspace or account/);
+    });
+
+    it('materializes a deferred original on an older adapter and respects cancellation', async () => {
+        const { id, db } = await workspaceFixture();
+        setActiveWorkspaceDb(id);
+        boundary.session = { authenticated: true, user: { id: 'alice' }, workspace: { id }, role: 'owner' } as SessionContext;
+        const bytes = Buffer.alloc(40000, 17);
+        const hash = 'sha256:' + createHash('sha256').update(bytes).digest('hex');
+        await db.file_meta.put(FileMetaSchema.parse({ hash, name: 'private', kind: 'image',
+            mime_type: 'image/png', size_bytes: bytes.length, storage_provider_id: 's3', storage_id: `${id}/${hash}`,
+            ref_count: 1, clock: 1, created_at: 1, updated_at: 1 }));
+        await db.file_blobs.put({ hash, blob: new NativeBlob([bytes], { type: 'image/png' }) as unknown as Blob });
+        const storage = { enabled: true, provider: 's3' };
+        const controller = new AbortController();
+        const messages = await buildOpenRouterMessages([{ role: 'user', content: 'describe', file_hashes: JSON.stringify([hash]) }],
+            { signal: controller.signal, cloudStorage: storage, deferOriginals: true });
+        const request = { model: 'test', stream: true as const, messages };
+        vi.stubGlobal('fetch', vi.fn(async () => Response.json({ version: 0, workspaceId: id, eligible: [] })));
+        const { prepareCloudAttachmentReferences } = await import('~/utils/chat/cloud-attachments');
+        const prepared = await prepareCloudAttachmentReferences(request, controller.signal, storage);
+        expect(prepared).not.toHaveProperty('_cloudAttachments');
+        expect(JSON.stringify(prepared)).toContain('data:image/png;base64,' + bytes.toString('base64'));
+        expect(JSON.stringify(request)).toContain(hash);
+        controller.abort();
+        await expect(prepareCloudAttachmentReferences(request, controller.signal, storage)).rejects.toMatchObject({ name: 'AbortError' });
+    });
+
+    it('reuses only an exact verified checkpoint URL and leaves transformed bytes inline', async () => {
+        const { id, db } = await workspaceFixture();
+        setActiveWorkspaceDb(id);
+        boundary.session = { authenticated: true, user: { id: 'alice' }, workspace: { id }, role: 'owner' } as SessionContext;
+        const bytes = Buffer.alloc(40000, 25);
+        const hash = 'sha256:' + createHash('sha256').update(bytes).digest('hex');
+        const storage = { enabled: true, provider: 's3' };
+        await db.file_meta.put(FileMetaSchema.parse({ hash, name: 'private', kind: 'image',
+            mime_type: 'image/png', size_bytes: bytes.length, storage_provider_id: 's3', storage_id: `${id}/${hash}`,
+            ref_count: 1, clock: 1, created_at: 1, updated_at: 1 }));
+        await db.file_blobs.put({ hash, blob: new NativeBlob([bytes], { type: 'image/png' }) as unknown as Blob });
+        const { signal } = new AbortController();
+        const messages = await buildOpenRouterMessages([{ role: 'user', content: 'describe', file_hashes: JSON.stringify([hash]) }],
+            { signal, cloudStorage: storage });
+        const request = { model: 'test', stream: true as const, messages };
+        const original = 'data:image/png;base64,' + bytes.toString('base64');
+        expect(JSON.stringify(request)).toContain(original);
+        const fetchMock = vi.fn(async () => Response.json({ version: 1, workspaceId: id, eligible: [0] }));
+        vi.stubGlobal('fetch', fetchMock);
+        const { prepareCloudAttachmentReferences } = await import('~/utils/chat/cloud-attachments');
+        const { usageMessages } = await import('~/utils/chat/attachment-identity');
+        const { captureUsagePrefix } = await import('~~/shared/chat/request-usage');
+        const measure = (input: typeof messages | ReturnType<typeof usageMessages>) =>
+            captureUsagePrefix({ model: 'test', messages: input, countText: async text => text.length });
+        const baseline = await measure(messages);
+        const decode = vi.spyOn(globalThis, 'atob');
+        try {
+            expect(await prepareCloudAttachmentReferences(structuredClone(request), signal, storage)).toHaveProperty('_cloudAttachments');
+            expect(await measure(usageMessages(messages, signal))).toEqual(baseline);
+            expect(JSON.stringify(messages)).toContain(original);
+            expect(decode).not.toHaveBeenCalled();
+            const modified = JSON.parse(JSON.stringify(request).replace(original, 'data:image/png;base64,' + Buffer.alloc(bytes.length, 26).toString('base64')));
+            expect(await prepareCloudAttachmentReferences(modified, signal, storage)).toEqual(modified);
+            expect(fetchMock).toHaveBeenCalledTimes(1);
+            expect(decode).toHaveBeenCalledOnce();
+        } finally { decode.mockRestore(); }
+    });
+
     it('sends a saved voice clip as native audio only for an audio-input model', async () => {
         const { id, db } = await workspaceFixture();
         setActiveWorkspaceDb(id);

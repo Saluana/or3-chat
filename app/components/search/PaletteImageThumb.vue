@@ -19,6 +19,7 @@ import { policyNumber } from '~~/shared/config/operator-policy';
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useThumbnailUrlCache } from '~/composables/core/useThumbnailUrlCache';
 import { getFileBlob, getFileMeta } from '~/db/files';
+import { allowThumbnailDownload, imagePreview } from '~/utils/files/image-previews';
 import { getWorkspaceGeneration, subscribeActiveWorkspaceDb } from '~/db/client';
 import { isSupportedRasterMimeType } from '~~/shared/files/file-kind';
 
@@ -33,6 +34,7 @@ const props = defineProps<{
 const MAX_THUMB_BYTES = policyNumber('files.previews.searchThumbnailMaxMiB', 6) * 1024 * 1024;
 
 const cache = useThumbnailUrlCache({ graceMs: 15_000 });
+const key = (hash: string) => 'palette-thumb:' + hash;
 const rootRef = ref<HTMLElement | null>(null);
 const url = ref<string | undefined>();
 
@@ -49,7 +51,7 @@ function releaseCurrent(): void {
     loadToken++;
     url.value = undefined;
     if (!retainedHash) return;
-    cache.release(retainedHash);
+    cache.release(key(retainedHash));
     retainedHash = null;
     url.value = undefined;
 }
@@ -57,23 +59,23 @@ function releaseCurrent(): void {
 async function load(hash: string): Promise<void> {
     if (retainedHash === hash) return;
     releaseCurrent();
-    if (!hash || tooLarge()) return;
+    if (!hash) return;
     retainedHash = hash;
     const generation = getWorkspaceGeneration();
     const token = ++loadToken;
-    cache.retain(hash);
-    const state = await cache.ensure(hash, async () => {
+    cache.retain(key(hash));
+    const state = await cache.ensure(key(hash), async (current, signal) => {
         const meta = await getFileMeta(hash).catch(() => undefined);
         if (generation !== getWorkspaceGeneration()) return null;
         if (
-            !meta ||
+            !meta || meta.deleted ||
             meta.kind !== 'image' ||
             !isSupportedRasterMimeType(meta.mime_type)
         ) {
             return null;
         }
-        const blob = await getFileBlob(hash);
-        return blob;
+        return imagePreview(hash, 160, () => getFileBlob(hash, undefined, { localOnly: !allowThumbnailDownload(meta.size_bytes) }),
+            { current, signal, savedOnly: tooLarge() || meta.size_bytes > MAX_THUMB_BYTES });
     });
     // The row may have been recycled to another image while the blob loaded.
     if (token !== loadToken || generation !== getWorkspaceGeneration() || retainedHash !== hash) return;

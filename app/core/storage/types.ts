@@ -59,6 +59,8 @@ export interface ObjectStorageProvider {
         presignedUpload: boolean;
         presignedDownload: boolean;
         multipart?: boolean;
+        /** An exact retry of a commit for the same upload intent is idempotent. */
+        replayUploadCommit?: boolean;
     };
 
     getPresignedUploadUrl(input: {

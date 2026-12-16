@@ -890,10 +890,16 @@ test('catalog publishes platforms independently and keeps saved models during an
     stage = 2;
     await catalog.getByRole('button', { name: 'Refresh model catalog' }).click();
     await expect(catalog.locator('[data-model-id="openai/gpt-6-luna"]')).toBeVisible();
-    await expect(catalog.getByText('OpenAI: Models unavailable. Refresh to try again.')).toBeVisible();
+    // The first response saved the direct model. Its failed refresh must
+    // preserve that row alongside the newly available routed model.
+    const savedOpenAi = catalog.getByText('OpenAI: Showing saved models. Refresh to try again.');
+    await expect(savedOpenAi).toBeVisible();
+    await expect(catalog.locator('[data-model-id="@openai/gpt-6-luna"]')).toBeVisible();
     stage = 3;
     await catalog.getByRole('button', { name: 'Refresh model catalog' }).click();
     await expect(catalog.getByText('OpenRouter: Showing saved models. Refresh to try again.')).toBeVisible();
+    await expect(savedOpenAi).toBeVisible();
+    await expect(catalog.locator('[data-model-id="@openai/gpt-6-luna"]')).toBeVisible();
     await expect(catalog.locator('[data-model-id="openai/gpt-6-luna"]')).toBeVisible();
     await page.screenshot({ path: resolve(process.env.OR3_OPENAI_E2E_OUTPUT!, 'catalog-platform-recovery.png') });
     await info.attach('catalog-platform-recovery', { contentType: 'application/json', body: JSON.stringify({ fastPlatformVisibleWhileOtherHeld: true, failuresIsolatedBothWays: true, staleCatalogPreserved: true }) });

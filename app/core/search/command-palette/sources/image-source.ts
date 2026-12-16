@@ -1,4 +1,5 @@
 import type { Or3DB } from '~/db/client';
+import { listImagePage, type ImageIndexedCursor } from '~/db/files-select';
 import type { FileMeta } from '~/db/schema';
 import {
     classifyFileKind,
@@ -32,9 +33,33 @@ export function createImagePaletteSource(): PaletteSearchSource {
         async load(context) {
             context.signal?.throwIfAborted();
             const db = (await context.getDb()) as Or3DB;
-            const files = (await db.file_meta.toArray()).filter(isImageFileMeta);
+            const resources: PaletteResource[] = [];
+            let cursor: ImageIndexedCursor | null = null;
+            do {
+                context.signal?.throwIfAborted();
+                const page = await listImagePage({ state: 'active', sort: 'newest', limit: 250, cursor }, db);
+                context.signal?.throwIfAborted();
+                resources.push(...page.items.map(fileMetaToResource));
+                cursor = page.nextCursor;
+            } while (cursor);
+            return resources;
+        },
+        async loadRecords(context, recordIds) {
             context.signal?.throwIfAborted();
-            return files.map(fileMetaToResource);
+            const db = await context.getDb() as Or3DB;
+            const ids = [...new Set(recordIds)];
+            const resources: PaletteResource[] = [];
+            const removedKeys: string[] = [];
+            for (let start = 0; start < ids.length; start += 250) {
+                context.signal?.throwIfAborted();
+                const rows = await db.file_meta.bulkGet(ids.slice(start, start + 250));
+                context.signal?.throwIfAborted();
+                rows.forEach((row, i) => {
+                    if (row && isImageFileMeta(row)) resources.push(fileMetaToResource(row));
+                    else removedKeys.push('image:' + ids[start + i]);
+                });
+            }
+            return { resources, removedKeys };
         },
         async hydratePreview(resource, context) {
             return hydrateImagePreview(resource, context);
@@ -60,7 +85,7 @@ export function fileMetaToResource(meta: FileMeta): PaletteResource {
         subtitle: meta.mime_type,
         keywords,
         updatedAt: meta.updated_at,
-        revision: String(meta.updated_at),
+        revision: `${meta.clock}:${meta.updated_at}:${meta.name}:${meta.mime_type}:${meta.width}x${meta.height}`,
         icon: 'i-lucide-image',
         primaryAction: {
             id: `image:open:${meta.hash}`,
@@ -84,13 +109,26 @@ export async function hydrateImagePreview(
 ): Promise<PalettePreview> {
     const db = (await context.getDb()) as Or3DB;
     try {
-        const blobRow = await db.file_blobs.get(resource.recordId);
-        if (!blobRow?.blob) {
+        context.signal?.throwIfAborted();
+        const [{ allowThumbnailDownload, imagePreview }, { getFileBlob }] = await Promise.all([
+            import('~/utils/files/image-previews'), import('~/db/files'),
+        ]);
+        const hash = resource.recordId;
+        const blob = await imagePreview(hash, 480, async () => {
+            const meta = await db.file_meta.get(hash);
+            if (!meta || !isImageFileMeta(meta) || context.signal?.aborted) return;
+            return getFileBlob(hash, db, { localOnly: !allowThumbnailDownload(meta.size_bytes) });
+        },
+            { db, signal: context.signal });
+        if (!blob) {
+            const meta = await db.file_meta.get(hash);
+            const remote = !context.signal?.aborted && !!meta?.storage_id && isImageFileMeta(meta);
             return {
                 title: resource.title,
                 categoryId: 'image',
                 metadata: resource.metadata,
-                unavailable: true,
+                unavailable: !remote,
+                description: remote ? 'Open this image while online to load the original.' : undefined,
             };
         }
         if (context.signal?.aborted) {
@@ -100,7 +138,7 @@ export async function hydrateImagePreview(
                 unavailable: true,
             };
         }
-        const objectUrl = URL.createObjectURL(blobRow.blob);
+        const objectUrl = URL.createObjectURL(blob);
         return {
             title: resource.title,
             categoryId: 'image',

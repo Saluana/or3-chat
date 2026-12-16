@@ -11,7 +11,7 @@
                 class="lock-mobile-logo absolute h-8 w-auto object-contain object-left"
             />
             <img
-                src="/lock-page/cloud-nest.webp"
+                :src="cloudNest"
                 width="900"
                 height="900"
                 alt=""
@@ -36,7 +36,7 @@
                 class="lock-app-preview absolute inset-x-[3.8%] top-[7.7%] bottom-[10.8%] overflow-hidden rounded-[1.25rem] bg-white shadow-[0_24px_60px_-20px_rgb(20_60_20/0.28),0_2px_10px_rgb(20_60_20/0.08)]"
             />
             <img
-                src="/lock-page/cloud-nest.webp"
+                :src="cloudNest"
                 width="900"
                 height="900"
                 alt=""
@@ -113,6 +113,9 @@
 </template>
 
 <script setup lang="ts">
+import defaultLogo from '../../../public/logos/logo-svg.svg?url';
+import cloudNest from '../../../public/lock-page/cloud-nest.webp?url';
+import handFont from '../../../public/lock-page/caveat-latin.woff2?url';
 import { computed } from 'vue';
 import { useHead, useRuntimeConfig } from '#imports';
 
@@ -122,7 +125,7 @@ useHead({
     link: [{
         key: 'or3-lock-hand-font',
         rel: 'preload',
-        href: '/lock-page/caveat-latin.woff2',
+        href: handFont,
         as: 'font',
         type: 'font/woff2',
         crossorigin: 'anonymous',
@@ -136,7 +139,7 @@ const siteName = computed(
         'OR3'
 );
 const logoUrl = computed(
-    () => runtimeConfig.public?.branding?.logoUrl || '/logos/logo-svg.svg'
+    () => runtimeConfig.public?.branding?.logoUrl || defaultLogo
 );
 </script>
 

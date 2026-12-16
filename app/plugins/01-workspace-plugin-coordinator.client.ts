@@ -25,8 +25,19 @@ export default defineNuxtPlugin((nuxtApp) => {
             sessionKey: current?.authenticated ? current.user?.id ?? null : null,
         };
     };
-    const refresh = () => { void coordinator.refresh(context()); };
-    const stop = () => { void coordinator.refresh({ workspaceId: null, sessionKey: null }); };
+    let pending: Promise<void> | undefined;
+    // Access changes are observed synchronously below. Only a passive wake-up
+    // may join the current check. Recovery, policy and reconnect supersede it.
+    const refresh = () => {
+        const request = pending = coordinator.refresh(context());
+        const settle = () => { if (pending === request) pending = undefined; };
+        void request.then(settle, settle);
+    };
+    const resume = () => { if (!pending) refresh(); };
+    const stop = () => {
+        pending = undefined;
+        void coordinator.refresh({ workspaceId: null, sessionKey: null });
+    };
     let stopWatcher = () => {};
     // All execution adapters register during plugin setup, before the boot fetch.
     const removeMountedHook = nuxtApp.hook('app:mounted', () => {
@@ -40,18 +51,18 @@ export default defineNuxtPlugin((nuxtApp) => {
             () => JSON.stringify([...(session.data.value?.session?.entitlements ?? [])].sort()),
         ], refresh, { immediate: true, flush: 'sync' });
     });
-    window.addEventListener('focus', refresh);
+    window.addEventListener('focus', resume);
     window.addEventListener('online', refresh);
-    window.addEventListener('pageshow', refresh);
+    window.addEventListener('pageshow', resume);
     window.addEventListener('pagehide', stop);
     window.addEventListener(WORKSPACE_PLUGIN_RECONCILE_EVENT, refresh);
     if (import.meta.hot) {
         import.meta.hot.dispose(() => {
             removeMountedHook();
             stopWatcher();
-            window.removeEventListener('focus', refresh);
+            window.removeEventListener('focus', resume);
             window.removeEventListener('online', refresh);
-            window.removeEventListener('pageshow', refresh);
+            window.removeEventListener('pageshow', resume);
             window.removeEventListener('pagehide', stop);
             window.removeEventListener(WORKSPACE_PLUGIN_RECONCILE_EVENT, refresh);
             installWorkspacePluginCoordinator(null);

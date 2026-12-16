@@ -4,7 +4,7 @@ import Dexie from 'dexie';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { getFileBlob } from '~/db/files';
 import { Or3DB } from '~/db/client';
-import { cleanupFileCache, originCacheBytes } from '../file-cache';
+import { cacheDownloadedFile, cleanupFileCache, markUploadedFileCached, originCacheBytes, usableFileBlob } from '../file-cache';
 import { DEFAULT_FILE_POLICY } from '~~/shared/storage/file-policy';
 
 // Failure inventory: an old done marker can outlive its remote object; queued,
@@ -18,6 +18,7 @@ const bytes = new TextEncoder().encode('original');
 const hash = 'sha256:0682c5f2076f099c34cfdd15a9e063849ed437a49677e6fcc5b4198c76575be5';
 const provider = { id: 'fs', getPresignedDownloadUrl: vi.fn(async () => ({ url: 'https://storage.test/original', storageId: 'object-1' })) };
 beforeEach(async () => {
+    vi.stubGlobal('navigator', { locks: { request: (_name: string, run: () => unknown) => run() } });
     vi.stubGlobal('Blob', NodeBlob);
     vi.stubGlobal('fetch', vi.fn(async () => new Response(bytes)));
     db = new Or3DB(`or3-cache-test-${crypto.randomUUID()}`);
@@ -30,6 +31,13 @@ afterEach(async () => { await db.delete(); vi.unstubAllGlobals(); vi.clearAllMoc
 it('returns a cached original without rewriting the IndexedDB blob row', async () => {
     const result = await getFileBlob(hash, db, { localOnly: true });
     expect(await result?.text()).toBe('original');
+    expect((await db.file_blobs.get(hash))?.cache_accessed_at).toBe(1);
+});
+
+it('does not renew or rewrite an already classified original after a repeated commit', async () => {
+    const writes = vi.spyOn(db.file_blobs, 'put');
+    await markUploadedFileCached(db, 'workspace', 'fs', hash, undefined, 'object-1');
+    expect(writes).not.toHaveBeenCalled();
     expect((await db.file_blobs.get(hash))?.cache_accessed_at).toBe(1);
 });
 
@@ -219,4 +227,110 @@ it.each(['pending message', 'draft', 'version', 'operation', 'quarantine'])('rec
     await cleanupFileCache(db, 'workspace', provider as any, DEFAULT_FILE_POLICY);
     expect(fetch).toHaveBeenCalledOnce();
     expect(await db.file_blobs.get(hash)).toBeDefined();
+});
+
+const incoming = 'sha256:2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824';
+const pressurePolicy = { ...DEFAULT_FILE_POLICY, maxCacheBytes: 16, maxCachedFileBytes: 16 };
+const nextHash = 'sha256:' + 'b'.repeat(64);
+async function seedPressure() {
+    const meta = (await db.file_meta.get(hash))!;
+    const row = (await db.file_blobs.get(hash))!;
+    await db.delete();
+    db = new Or3DB('or3-db-cache-pressure-' + crypto.randomUUID());
+    await db.open();
+    await db.file_meta.bulkPut([meta, { ...meta, hash: nextHash, storage_id: 'object-2' },
+        { ...meta, hash: incoming, size_bytes: 5, storage_id: 'hello' }]);
+    const now = Date.now();
+    await db.file_blobs.bulkPut([{ ...row, cache_accessed_at: now - 2000 },
+        { ...row, hash: nextHash, cache_storage_id: 'object-2', cache_accessed_at: now - 1000 }]);
+}
+
+function admission(onProof?: () => Promise<void>, policy = pressurePolicy) {
+    const proof = vi.fn(async ({ hash, storageId }: { hash: string; storageId?: string }) => {
+        await onProof?.();
+        return { storageId, expiresAt: 0, url: '', verifiedContent: { hash, sizeBytes: bytes.length } };
+    });
+    return { proof, run: () => cacheDownloadedFile(db, 'workspace', 'fs', incoming, 'hello',
+        new NodeBlob(['hello']) as unknown as Blob, policy, undefined, { id: 'fs', getPresignedDownloadUrl: proof }) };
+}
+
+it('persists approximate recency across reopen, stops after one proof and preserves hard retention', async () => {
+    await seedPressure();
+    const writes = vi.spyOn(db.file_blobs, 'put');
+    const touches = vi.spyOn(db.file_cache_access, 'put');
+    for (let read = 0; read < 3; read++) await usableFileBlob(await db.file_blobs.get(hash), db);
+    expect((await db.file_cache_access.get(hash))?.last_used_at).toBeGreaterThan(0);
+    expect(writes).not.toHaveBeenCalled();
+    expect(touches).toHaveBeenCalledOnce();
+    const name = db.name;
+    db.close();
+    db = new Or3DB(name);
+    await db.open();
+    const { proof, run } = admission();
+    await run();
+    expect(proof).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ hash: nextHash, verifyContent: true }));
+    expect(fetch).not.toHaveBeenCalled();
+    expect(await db.file_blobs.get(nextHash)).toBeUndefined();
+    expect(await (await db.file_blobs.get(incoming))?.blob.text()).toBe('hello');
+    expect(await originCacheBytes()).toBe(13);
+    await db.file_blobs.put({ ...(await db.file_blobs.get(hash))!, cache_accessed_at: 1 });
+    await cleanupFileCache(db, 'workspace', provider as any, pressurePolicy);
+    expect(await db.file_blobs.get(hash)).toBeUndefined();
+    expect(await db.file_cache_access.get(hash)).toBeUndefined();
+});
+
+it.each(['changed', 'held', 'pressure-gone', 'quota', 'oversized', 'no-lock', 'no-inventory', 'revoked', 'history-reset', 'read-during-proof'] as const)(
+    'does not discard originals when admission changes (%s)', async reason => {
+        await seedPressure();
+        const { proof, run } = admission(async () => {
+            if (reason === 'changed') await db.file_meta.update(hash, { clock: 42 });
+            if (reason === 'held') await db.sync_quarantine.put({ id: 'held', variant: 'incoming', status: 'quarantined', op: { hash } } as any);
+            if (reason === 'pressure-gone') await db.file_blobs.delete(nextHash);
+            if (reason === 'revoked') await db.file_meta.update(incoming, { storage_id: 'other' });
+            if (reason === 'history-reset') await db.sync_state.put({ id: 'sync_history', phase: 'resetting' } as any);
+            if (reason === 'read-during-proof') await usableFileBlob(await db.file_blobs.get(hash), db);
+        }, reason === 'oversized' ? { ...pressurePolicy, maxCachedFileBytes: 4 } : pressurePolicy);
+        if (reason === 'no-lock') vi.stubGlobal('navigator', {});
+        if (reason === 'no-inventory') vi.stubGlobal('indexedDB', {});
+        if (reason === 'quota') {
+            vi.spyOn(db.file_blobs, 'put').mockRejectedValueOnce(new DOMException('quota', 'QuotaExceededError'));
+            await expect(run()).rejects.toThrow();
+        } else await run();
+        expect(proof).toHaveBeenCalledTimes(['oversized', 'no-lock', 'no-inventory'].includes(reason) ? 0 : 1);
+        expect(await db.file_blobs.get(hash)).toBeDefined();
+        expect(Boolean(await db.file_blobs.get(incoming))).toBe(reason === 'pressure-gone');
+    });
+
+it('reconciles new workspace usage between proof and commit without discarding a partial victim set', async () => {
+    await seedPressure();
+    const other = new Or3DB('or3-db-new-' + crypto.randomUUID());
+    let locked = false;
+    vi.stubGlobal('navigator', { locks: { request: async (_name: string, run: () => Promise<unknown>) => {
+        if (locked) throw new Error('nested cache lock');
+        locked = true;
+        try { return await run(); } finally { locked = false; }
+    } } });
+    try {
+        const { run } = admission(async () => {
+            await other.open();
+            await other.file_meta.put((await db.file_meta.get(incoming))!);
+            await cacheDownloadedFile(other, 'other', 'fs', incoming, 'hello',
+                new NodeBlob(['hello']) as unknown as Blob, DEFAULT_FILE_POLICY);
+        });
+        await run();
+        expect(await originCacheBytes()).toBe(21);
+        expect(await db.file_blobs.count()).toBe(2);
+        expect(await db.file_blobs.get(incoming)).toBeUndefined();
+        expect(await other.file_blobs.get(incoming)).toBeDefined();
+    } finally { await other.delete(); }
+});
+
+it('stops fallback body checks as soon as verified capacity covers the deficit', async () => {
+    await seedPressure();
+    await cacheDownloadedFile(db, 'workspace', 'fs', incoming, 'hello',
+        new NodeBlob(['hello']) as unknown as Blob, pressurePolicy, undefined, provider as any);
+    expect(fetch).toHaveBeenCalledOnce();
+    expect(await db.file_blobs.get(hash)).toBeUndefined();
+    expect(await db.file_blobs.get(nextHash)).toBeDefined();
+    expect(await db.file_blobs.get(incoming)).toBeDefined();
 });

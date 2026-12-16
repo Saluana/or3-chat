@@ -25,7 +25,7 @@ import { getCachedSessionContext } from '~/composables/auth/useSessionContext';
 import { getActiveWorkspaceId, getWorkspaceGeneration, subscribeActiveWorkspaceDb } from '~/db/client';
 import { useThemeOverrides } from '~/composables/useThemeResolver';
 import { DEFAULT_FAST_MODEL } from '~~/shared/ai/fast-model';
-import { forgetFastModel } from '~/utils/fast-model';
+import { forgetFastModel, readCloudFastModel } from '~/utils/fast-model';
 import { appendModelVariant } from '~~/shared/openrouter/model-variants';
 import { splitOpenRouterVariant } from '~~/shared/openrouter/selection';
 import { isOpenAiModel } from '~~/shared/openai/models';
@@ -57,9 +57,7 @@ async function load() {
     try {
         let next: string;
         if (cloud) {
-            const response = await fetch('/api/openrouter/title-model', { cache: 'no-store', credentials: 'same-origin' });
-            if (!response.ok) throw new Error();
-            next = (await response.json() as { model: string }).model;
+            next = await readCloudFastModel(true);
         } else {
             await settings.ensureLoaded();
             next = settings.settings.value.titleGenerationModel;

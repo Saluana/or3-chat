@@ -1,7 +1,8 @@
 import { operator } from './shared/config/source-env';
 // https://nuxt.com/docs/api/configuration/nuxt-config
 import { useRuntimeConfig as useBuildRuntimeConfig } from '@nuxt/kit';
-import { existsSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
+import { writeFileSync, existsSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
+import { brotliCompressSync, gzipSync } from 'node:zlib';
 import { basename, dirname, join, resolve, sep } from 'path';
 import { or3CloudConfig } from './config.or3cloud';
 import { or3Config } from './config.or3';
@@ -20,6 +21,7 @@ import { mermaidFramePlugin } from './plugins/vite-mermaid-frame.mjs';
 import { resolveDevProviderModule } from './shared/dev/local-providers';
 import { resolveLocalPackageAliases } from './shared/dev/local-packages';
 import { hostEsmFacadeImportMapScript, HOST_ESM_FACADE_IMPORTS } from './shared/plugins/host-esm-facade';
+import { documentationIndex, pwaRuntimeCaching } from './shared/config/pwa-cache';
 import { renderOfflineShell } from './shared/config/offline-shell';
 import materialIcons from './app/theme/_shared/material-icon-collection';
 import { DEFAULT_ICONS } from './app/config/icon-tokens';
@@ -216,6 +218,7 @@ const effectiveStorageEnabled = applicationPlan.features.storage.enabled;
 // Branding defaults (sourced from or3Config)
 const appName = or3Config.site.name;
 const appShortName = appName.length > 12 ? appName.slice(0, 12) : appName;
+const docsIndex = documentationIndex(resolve(__dirname, 'public'));
 const pwaNavigateFallback = isStaticGenerateBuild ? '/index.html' : null;
 // Server builds never serve prerendered HTML online; this shell is precached
 // and used only when a navigation fails because the network is unavailable.
@@ -223,7 +226,7 @@ const pwaOfflineShell = '/200.html';
 let offlineClientManifest: Parameters<typeof renderOfflineShell>[0] | undefined;
 const pwaOpenRouterCallbackFallback = isStaticGenerateBuild
     ? '/openrouter-callback/index.html'
-    : undefined;
+    : pwaOfflineShell;
 
 export default defineNuxtConfig({
     // The Clerk instance may be shared with Marketplace. Change only this
@@ -528,6 +531,9 @@ export default defineNuxtConfig({
                 : [pwaOfflineShell],
         },
         routeRules: {
+            '/openrouter-callback': {
+                headers: { 'cache-control': 'no-store' },
+            },
             // Hashed Nuxt chunks - immutable forever
             '/_nuxt/**': {
                 headers: {
@@ -559,8 +565,9 @@ export default defineNuxtConfig({
     },
     // PWA configuration
     pwa: {
-        // Auto update SW when new content is available
-        registerType: 'autoUpdate',
+        // Download updates automatically, then let existing tabs finish on their
+        // own manifest. No forced reload while editing or importing lazy features.
+        registerType: 'prompt',
         // Enable PWA in dev so you can install/test while developing
         devOptions: {
             enabled: false,
@@ -574,15 +581,15 @@ export default defineNuxtConfig({
         },
         // Basic offline support; let Workbox handle common assets
         workbox: {
-            skipWaiting: true, // activate new SW immediately
+            skipWaiting: false, // activate after the last controlled client closes
             clientsClaim: true, // control pages right away
             cleanupOutdatedCaches: true,
             // The app bundle currently exceeds Workbox's 2 MiB default during
             // production preview/E2E builds. Raise the cap so local preview and
             // Playwright can boot instead of hard-failing the build.
             maximumFileSizeToCacheInBytes: 4 * 1024 * 1024,
-            // Match callback parameters and build-versioned theme stylesheet URLs.
-            ignoreURLParametersMatching: [/^code$/, /^state$/, /^v$/],
+            // Only build-versioned theme stylesheets use a query alias.
+            ignoreURLParametersMatching: [/^v$/],
             // Never serve the generic SPA fallback for these routes.
             // /openrouter-callback uses a dedicated runtime rule below with
             // a precache fallback to the prerendered callback HTML.
@@ -607,6 +614,12 @@ export default defineNuxtConfig({
             ],
             globIgnores: [
                 'streamsaver/**',
+                'sw-docs-*.js',
+                'sw-bypass-streamsaver.js',
+                // Imported by Vite and installed once under their hashed URLs.
+                'lock-page/cloud-nest.webp',
+                'lock-page/caveat-latin.woff2',
+                'logos/logo-svg.svg',
                 // These assets remain available online, but are not required to
                 // install or operate the offline application shell.
                 'screenshots/**',
@@ -631,93 +644,11 @@ export default defineNuxtConfig({
                 'logos/app-icon-maskable.svg',
                 'logos/logo-1024.webp',
             ],
-            importScripts: ['/sw-bypass-streamsaver.js'],
-            runtimeCaching: [
-                // OpenRouter callback: prefer network, but fall back to the
-                // prerendered callback page from precache if localhost drops.
-                {
-                    urlPattern: ({ request, url }) =>
-                        request.mode === 'navigate' &&
-                        /^\/openrouter-callback\/?$/.test(url.pathname),
-                    handler: 'NetworkFirst',
-                    options: {
-                        cacheName: 'openrouter-callback-pages',
-                        matchOptions: { ignoreSearch: true },
-                        networkTimeoutSeconds: 2,
-                        ...(pwaOpenRouterCallbackFallback
-                            ? {
-                                  precacheFallback: {
-                                      fallbackURL:
-                                          pwaOpenRouterCallbackFallback,
-                                  },
-                              }
-                            : {}),
-                    },
-                },
-                // Serve verified SSR responses online and the neutral shell on transport failure.
-                {
-                    urlPattern: ({ request, sameOrigin }) => sameOrigin && request.mode === 'navigate',
-                    handler: 'NetworkOnly',
-                    ...(!isStaticGenerateBuild && {
-                        options: { precacheFallback: { fallbackURL: pwaOfflineShell } },
-                    }),
-                },
-                // Build chunks have content-hashed names, so a cached copy is
-                // always current. This keeps every feature used once available
-                // offline. Build metadata (`/_nuxt/builds/`) stays network-only.
-                {
-                    urlPattern: ({ url, sameOrigin }) =>
-                        sameOrigin &&
-                        url.pathname.startsWith('/_nuxt/') &&
-                        !url.pathname.startsWith('/_nuxt/builds/'),
-                    handler: 'CacheFirst',
-                    method: 'GET',
-                    options: {
-                        cacheName: 'nuxt-chunks',
-                        expiration: { maxEntries: 800, maxAgeSeconds: 30 * 24 * 60 * 60 },
-                        cacheableResponse: { statuses: [200] },
-                    },
-                },
-                // Static images
-                {
-                    urlPattern: /\.(?:png|webp|avif|jpg|jpeg|gif|svg|ico)$/,
-                    handler: 'CacheFirst',
-                    method: 'GET',
-                    options: {
-                        cacheName: 'static-images',
-                        expiration: {
-                            maxEntries: 200,
-                            maxAgeSeconds: 7 * 24 * 60 * 60,
-                        },
-                    },
-                },
-                // Fonts
-                {
-                    urlPattern: /^\/_fonts\//,
-                    handler: 'CacheFirst',
-                    method: 'GET',
-                    options: {
-                        cacheName: 'nuxt-fonts',
-                        expiration: {
-                            maxEntries: 50,
-                            maxAgeSeconds: 30 * 24 * 60 * 60,
-                        },
-                    },
-                },
-                // Icon API
-                {
-                    urlPattern: /\/api\/_nuxt_icon\/.*$/,
-                    handler: 'StaleWhileRevalidate',
-                    method: 'GET',
-                    options: {
-                        cacheName: 'nuxt-icons',
-                        expiration: {
-                            maxEntries: 200,
-                            maxAgeSeconds: 30 * 24 * 60 * 60,
-                        },
-                    },
-                },
-            ],
+            importScripts: ['/' + docsIndex.filename, '/sw-bypass-streamsaver.js'],
+            runtimeCaching: pwaRuntimeCaching(
+                pwaOpenRouterCallbackFallback,
+                isStaticGenerateBuild ? undefined : pwaOfflineShell,
+            ),
         },
         // Web App Manifest
         manifest: {
@@ -804,7 +735,7 @@ export default defineNuxtConfig({
             // uses v10 APIs that the root v14 no longer exports.
             dedupe: [
                 'katex', '@floating-ui/core', '@floating-ui/dom',
-                '@floating-ui/utils', 'ufo', 'ohash',
+                '@floating-ui/utils', 'ufo', 'ohash', '@shikijs/langs',
             ],
             // Use sibling source checkouts during multi-repo development, but
             // fall back to installed registry packages in generated projects
@@ -946,6 +877,16 @@ export default defineNuxtConfig({
         // at runtime via isAdminEnabled() check in server/middleware/admin-gate.ts.
     ].filter(Boolean) as string[],
     hooks: {
+        // Nuxt cleans its build directory after nitro:init. Emit this worker
+        // dependency into the final assets after copying, for both presets.
+        'nitro:build:public-assets'(nitro) {
+            const index = join(nitro.options.output.publicDir, docsIndex.filename);
+            writeFileSync(index, docsIndex.source);
+            if (nitro.options.compressPublicAssets) {
+                writeFileSync(index + '.br', brotliCompressSync(docsIndex.source));
+                writeFileSync(index + '.gz', gzipSync(docsIndex.source));
+            }
+        },
         'nitro:init'(nitro) {
             const paths = configuredBearerPaths();
             if (!paths.length) return;

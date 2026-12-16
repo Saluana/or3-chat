@@ -1,4 +1,5 @@
-import { getWorkspaceGeneration } from '~/db/client';
+import { getDb, getWorkspaceGeneration } from '~/db/client';
+import { subscribeFileMetadata } from '~/db/file-cache-invalidation';
 import { useHooks } from '~/core/hooks/useHooks';
 import type { PaletteCoordinator } from './coordinator';
 import { listPaletteSources } from './registry';
@@ -62,6 +63,9 @@ export function bindPaletteLifecycle(
         }, RECONCILE_DEBOUNCE_MS);
     };
     const scheduleFullReconcile = () => scheduleReconcile();
+    const stopMetadata = subscribeFileMetadata((db, hashes) => {
+        if (db === getDb()) scheduleReconcile(['image'], new Map([['image', [...hashes]]]));
+    });
 
     const syncEvents = [
         'sync.bootstrap:action:complete',
@@ -164,6 +168,8 @@ export function bindPaletteLifecycle(
                 if (chatIds) records.set('chat', chatIds);
                 const documentIds = documentRecordIds(name, payload);
                 if (documentIds) records.set('document', documentIds);
+                const hashes = imageRecordIds(name, payload);
+                if (hashes) records.set('image', hashes);
                 scheduleReconcile(group.sourceIds(), records);
             };
             (hooks.addAction as (name: string, fn: () => void) => void)(
@@ -175,6 +181,7 @@ export function bindPaletteLifecycle(
     }
 
     return () => {
+        stopMetadata();
         if (timer) clearTimeout(timer);
         pendingSourceIds.clear();
         pendingRecordIds.clear();
@@ -187,6 +194,18 @@ export function bindPaletteLifecycle(
             );
         }
     };
+}
+
+function imageRecordIds(name: string, payload: unknown): string[] | undefined {
+    if (!name.startsWith('db.files.') || !payload || typeof payload !== 'object') return;
+    const row = payload as Record<string, unknown>;
+    const hashes = new Set<string>();
+    for (const candidate of [row, row.entity, row.before, row.after]) {
+        if (!candidate || typeof candidate !== 'object') continue;
+        const hash = (candidate as Record<string, unknown>).hash;
+        if (typeof hash === 'string' && hash) hashes.add(hash);
+    }
+    return hashes.size ? [...hashes] : undefined;
 }
 
 function documentRecordIds(name: string, payload: unknown): string[] | undefined {

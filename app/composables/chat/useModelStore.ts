@@ -1,3 +1,4 @@
+import { subscribePrivateCacheReset } from '~/utils/private-cache-reset';
 import { getKvRecordByName, setKvByName } from '~/db/kv';
 /**
  * @module composables/chat/useModelStore
@@ -50,8 +51,11 @@ import { getKvRecordByName, setKvByName } from '~/db/kv';
  */
 
 import { kv } from '~/db';
-import { getWorkspaceGeneration, getDb, subscribeActiveWorkspaceDb, type Or3DB } from '~/db/client';
+import { getWorkspaceGeneration, getDb, type Or3DB } from '~/db/client';
 import { ref } from 'vue';
+import {
+    CATALOG_MAX_STALE_MS, CATALOG_TTL_MS, LEGACY_CATALOG, modelCatalogIdentity,
+} from '~/core/auth/catalog-identity';
 
 import modelsService, {
     type OpenRouterModel,
@@ -94,11 +98,13 @@ export type ContextModelReadiness =
         fetchedAt: number | null; metadata: ContextModelMetadata; model: OpenRouterModel };
 
 /** Decode the existing cache key; legacy lists retain unknown fetch provenance. */
-function decodeCatalog(raw: string): (Pick<ModelCatalogResult, 'data' | 'fetchedAt'> & { origins: CatalogOrigins }) | null {
+async function decodeCatalog(raw: string, identity: ReturnType<typeof modelCatalogIdentity>):
+    Promise<(Pick<ModelCatalogResult, 'data' | 'fetchedAt'> & { origins: CatalogOrigins }) | null> {
     const parsed: unknown = JSON.parse(raw);
     const envelope = parsed && typeof parsed === 'object' && !Array.isArray(parsed)
         ? parsed as Record<string, unknown> : null;
     if (envelope && envelope.version !== 1) return null;
+    if (envelope?.owner !== undefined ? envelope.owner !== await identity.persistent() : !identity.legacy) return null;
     const validated = openRouterModelListSchema.safeParse(envelope ? envelope.data : parsed);
     if (!validated.success) return null;
     const timestamp = (value: unknown) => typeof value === 'number' && Number.isSafeInteger(value) && value > 0 ? value : null;
@@ -128,7 +134,7 @@ function waitForCatalog<T>(pending: Promise<T>, signal?: AbortSignal): Promise<T
 }
 
 export const MODELS_CACHE_KEY = 'MODELS_CATALOG';
-export const MODELS_TTL_MS = 48 * 60 * 60 * 1000; // 48 hours
+export const MODELS_TTL_MS = CATALOG_TTL_MS;
 
 // A guarded write the workspace left behind is refused on purpose, not a failure.
 const isCancelled = (e: unknown) => (e as { rpcCode?: unknown } | null)?.rpcCode === 'cancelled';
@@ -168,7 +174,16 @@ const lastLoadedAt = ref<number | undefined>(undefined);
 let favoriteRevision = 0;
 let favoriteWrites = Promise.resolve();
 let stopWorkspace: (() => void) | undefined;
+let catalogOwner: string | undefined;
+function claimCatalog() {
+    const identity = modelCatalogIdentity();
+    if (catalogOwner && catalogOwner !== identity.memory) resetCatalog();
+    catalogOwner = identity.memory;
+    return identity;
+}
+
 function resetCatalog() {
+    catalogOwner = undefined;
     catalogPublication++;
     latestCatalogRequest = null;
     inFlight = null;
@@ -192,11 +207,12 @@ if (import.meta.hot) import.meta.hot.dispose(() => { stopWorkspace?.(); resetMem
 
 export function useModelStore() {
     if (typeof window !== 'undefined' && !stopWorkspace) {
-        stopWorkspace = subscribeActiveWorkspaceDb(resetMemory);
+        stopWorkspace = subscribePrivateCacheReset(resetMemory);
     }
     function isFresh(ts: number | undefined, ttl: number) {
         if (!ts) return false;
-        return Date.now() - ts < ttl;
+        const age = Date.now() - ts;
+        return age >= 0 && age < ttl;
     }
 
     async function loadFromDexie(
@@ -205,7 +221,9 @@ export function useModelStore() {
         if (!canUseDexie()) return null;
         const db = getDb();
         const generation = getWorkspaceGeneration();
-        const current = () => db === getDb() && generation === getWorkspaceGeneration();
+        const identity = claimCatalog();
+        const current = () => db === getDb() && generation === getWorkspaceGeneration() &&
+            identity.memory === modelCatalogIdentity().memory;
         const requestOwner = latestCatalogRequest;
         const publication = catalogPublication;
         try {
@@ -231,7 +249,9 @@ export function useModelStore() {
             const raw = rec.value;
             if (!raw || typeof raw !== 'string') return null;
             try {
-                const validated = decodeCatalog(raw);
+                const validated = await decodeCatalog(raw, identity);
+                if (!current()) return null;
+                if (requestOwner !== latestCatalogRequest || publication !== catalogPublication) return inFlight ?? catalog.value;
                 if (!validated || Object.values(validated.origins).some(origin => origin.fetchedAt !== null && !isFresh(origin.fetchedAt, ttl))) return null;
                 catalog.value = validated.data;
                 lastLoadedAt.value = validated.fetchedAt ?? updatedAtMs;
@@ -267,7 +287,14 @@ export function useModelStore() {
     async function saveToDexie(list: OpenRouterModel[], origins: CatalogOrigins, db: Or3DB, isValid: () => boolean) {
         if (!canUseDexie()) return;
         try {
-            await kv.set(MODELS_CACHE_KEY, JSON.stringify({ version: 1, data: list, fetchedAt: oldestFetch(list, origins), origins }), db, { isValid });
+            const identity = modelCatalogIdentity();
+            if (!identity.durable) return;
+            const owner = await identity.persistent();
+            if (!isValid()) return;
+            await kv.set(MODELS_CACHE_KEY, JSON.stringify({ version: 1, owner, data: list, fetchedAt: oldestFetch(list, origins), origins }), db, { isValid });
+            if (list.length && isValid() && modelCatalogIdentity().legacy) {
+                try { localStorage.removeItem(LEGACY_CATALOG); } catch { /* best effort migration */ }
+            }
             if (import.meta.dev)
                 console.debug('[models-cache] saved catalog to Dexie', {
                     count: list.length,
@@ -298,7 +325,9 @@ export function useModelStore() {
         const ttl = opts?.ttlMs ?? MODELS_TTL_MS;
         const db = getDb();
         const workspaceGeneration = getWorkspaceGeneration();
-        const current = () => db === getDb() && workspaceGeneration === getWorkspaceGeneration();
+        const identity = claimCatalog();
+        const current = () => db === getDb() && workspaceGeneration === getWorkspaceGeneration() &&
+            identity.memory === modelCatalogIdentity().memory;
 
         // Memory fast-path
         if (
@@ -344,14 +373,32 @@ export function useModelStore() {
             }
             try {
                 const origins: CatalogOrigins = {};
-                const result = await modelsService.fetchModelCatalog({ ...opts, onPlatformStatus(platform, status, provenance) {
+                // Only consult the stale snapshot when a provider actually failed.
+                // Never resurrect a disconnected provider or extend its timestamp.
+                let stale: ReturnType<typeof decodeCatalog> | undefined;
+                const fallback = async (platform: Platform): Promise<ModelCatalogResult | undefined> => {
+                    if (!canUseDexie() || !ownsRequest()) return;
+                    stale ??= (async () => {
+                        const record = await kv.get(MODELS_CACHE_KEY, db);
+                        if (!record?.updated_at || !isFresh(record.updated_at * 1000, CATALOG_MAX_STALE_MS) ||
+                            typeof record.value !== 'string' || !ownsRequest()) return null;
+                        return decodeCatalog(record.value, identity);
+                    })().catch(() => null);
+                    const saved = await stale;
+                    const origin = saved?.origins[platform];
+                    if (!saved || !origin || !ownsRequest() ||
+                        (origin.fetchedAt !== null && !isFresh(origin.fetchedAt, CATALOG_MAX_STALE_MS))) return;
+                    const data = saved.data.filter(row => modelPlatform(row.id) === platform);
+                    if (data.length) return { ...origin, data, stale: true };
+                };
+                const result = await modelsService.fetchModelCatalog({ ...opts, ttlMs: ttl, fallback, onPlatformStatus(platform, status, provenance) {
                     if (provenance) origins[platform] = { source: provenance.source, fetchedAt: provenance.fetchedAt };
                     queueMicrotask(() => {
                         if (ownsRequest())
                             platformStatus.value = { ...platformStatus.value, [platform]: status };
                     });
                 } });
-                if (!ownsRequest()) return catalog.value;
+                if (!ownsRequest()) return current() ? catalog.value : [];
                 const list = result.data;
                 catalogPublication += 1;
                 catalog.value = list;
@@ -378,74 +425,6 @@ export function useModelStore() {
             } catch (err) {
                 if (!ownsRequest()) return [];
                 console.warn('[models-cache] network fetch failed', err);
-                // On network failure, attempt to serve stale Dexie record (even if expired)
-                // BUT: max stale age is 7 days to prevent serving extremely outdated data
-                const MAX_STALE_AGE_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
-                if (canUseDexie()) {
-                    try {
-                        const rec = await kv.get(MODELS_CACHE_KEY, db);
-                        if (!ownsRequest()) return [];
-                        const raw = rec?.value;
-                        const updatedAtMs = rec?.updated_at
-                            ? rec.updated_at * 1000
-                            : 0;
-                        const staleness = Date.now() - updatedAtMs;
-
-                        if (
-                            raw &&
-                            typeof raw === 'string' &&
-                            staleness < MAX_STALE_AGE_MS
-                        ) {
-                            try {
-                                const validated = decodeCatalog(raw);
-                                if (
-                                    validated &&
-                                    validated.data.length &&
-                                    Object.values(validated.origins).every(origin => origin.fetchedAt === null || isFresh(origin.fetchedAt, MAX_STALE_AGE_MS))
-                                ) {
-                                    catalog.value = validated.data;
-                                    lastLoadedAt.value =
-                                        validated.fetchedAt ?? updatedAtMs;
-                                    catalogOrigins = validated.origins;
-                                    console.warn(
-                                        '[models-cache] network failed; serving stale cached models',
-                                        {
-                                            count: validated.data.length,
-                                            staleDays: Math.floor(
-                                                staleness /
-                                                    (24 * 60 * 60 * 1000)
-                                            ),
-                                        }
-                                    );
-                                    return validated.data;
-                                }
-                            } catch {
-                                // corrupted; best-effort delete
-                                try {
-                                    await kv.delete(MODELS_CACHE_KEY, db, { isValid: ownsRequest });
-                                } catch (deleteErr: unknown) {
-                                    if (import.meta.dev) {
-                                        console.warn(
-                                            '[models-cache] failed to delete corrupt record',
-                                            deleteErr
-                                        );
-                                    }
-                                }
-                            }
-                        } else if (staleness >= MAX_STALE_AGE_MS) {
-                            if (import.meta.dev) {
-                                console.warn(
-                                    '[models-cache] stale cache too old, not serving'
-                                );
-                            }
-                        }
-                    } catch (e) {
-                        console.warn(
-                            '[models-cache] Dexie read during network failure failed',
-                            e
-                        );
-                    }
-                }
                 throw err;
             }
         })();
@@ -474,10 +453,11 @@ export function useModelStore() {
     /** Capture validated catalog facts. This prepares metadata only, never a chat turn. */
     async function resolveContextModel(selectedModelId: string, opts?: { signal?: AbortSignal; onCatalogWait?: () => void }): Promise<ContextModelReadiness> {
         const signal = opts?.signal;
+        const identity = claimCatalog();
         const db = getDb();
         const generation = getWorkspaceGeneration();
         const checkCanceled = () => {
-            if (signal?.aborted || db !== getDb() || generation !== getWorkspaceGeneration())
+            if (signal?.aborted || db !== getDb() || generation !== getWorkspaceGeneration() || identity.memory !== modelCatalogIdentity().memory)
                 throw new DOMException('Model preparation canceled.', 'AbortError');
         };
         checkCanceled();
@@ -609,9 +589,11 @@ export function useModelStore() {
     async function ensureCompleteCatalog(opts?: { ttlMs?: number }): Promise<OpenRouterModel[]> {
         const db = getDb();
         const generation = getWorkspaceGeneration();
-        if (!catalog.value.length) await fetchModels(opts);
+        const identity = claimCatalog();
+        if (!catalog.value.length || (lastLoadedAt.value !== undefined &&
+            !isFresh(lastLoadedAt.value, opts?.ttlMs ?? MODELS_TTL_MS))) await fetchModels(opts);
         if (remainingModelsInFlight) await remainingModelsInFlight;
-        return db === getDb() && generation === getWorkspaceGeneration() ? catalog.value : [];
+        return db === getDb() && generation === getWorkspaceGeneration() && identity.memory === modelCatalogIdentity().memory ? catalog.value : [];
     }
 
     return {

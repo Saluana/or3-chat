@@ -1,5 +1,6 @@
+import { usageMessages } from './attachment-identity';
 import type { ToolDefinition, ToolChoice } from './types';
-import type { ORContentPart, ORMessage as BuiltMessage } from '~/core/auth/openrouter-build';
+import type { ORMessage } from './openrouter-message';
 import type { StreamedFieldMode } from '~~/shared/openrouter/parseOpenRouterSSE';
 import type { OpenRouterReasoningConfig } from '~~/shared/openrouter/reasoning';
 import { getAnthropicPromptCacheControl, type OpenRouterCacheControl } from '~~/shared/openrouter/request';
@@ -9,17 +10,7 @@ import { admitProviderRequest, ChatContextAdmissionError, type ContextRequestPol
 import { estimateMeasuredChatRequest } from '~~/shared/chat/request-usage';
 import { countTokensApprox } from './tokens';
 
-type ORMessagePart = ORContentPart | { type: string; [key: string]: unknown };
-
-// Permissive message type that accepts both strict ORMessage from openrouter-build
-// and tool messages. Content is optional for tool role messages.
-export type ORMessage = BuiltMessage | {
-    role: string;
-    content?: string | ORMessagePart[];
-    name?: string;
-    tool_call_id?: string;
-    [key: string]: unknown;
-};
+export type { ORMessage } from './openrouter-message';
 
 export type OpenRouterRequestBody = {
     model: string;
@@ -139,7 +130,7 @@ export async function prepareOpenRouterDispatch(params: OpenRouterStreamParams):
             requestedCompletionTokens: policy.requestedCompletionTokens ?? params.maxCompletionTokens },
             countTokensApprox, params.signal, async (request) => {
             const { messages, ...configuration } = request;
-            return estimateMeasuredChatRequest({ model: request.model, messages, tools: request.tools,
+            return estimateMeasuredChatRequest({ model: request.model, messages: usageMessages(messages, params.signal), tools: request.tools,
                 modalities: request.modalities, configuration, usage: params.contextPolicy?.measuredUsage,
                 countText: countTokensApprox });
         });

@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { createChatPaletteSource, buildChatResources } from '../sources/chat-source';
 import { createDocumentPaletteSource, postToDocumentResource } from '../sources/document-source';
 import { projectToResource } from '../sources/project-source';
-import { fileMetaToResource, isImageFileMeta } from '../sources/image-source';
+import { createImagePaletteSource, fileMetaToResource, isImageFileMeta } from '../sources/image-source';
 import { postToPluginResource } from '../sources/plugin-post-source';
 import { createDefaultCoreCommandSpecs } from '../sources/command-source';
 import { postToPromptResource } from '../sources/prompt-source';
@@ -314,6 +314,36 @@ describe('palette source adapters', () => {
             clock: 1,
         } as never);
         expect(resource.content).toContain('project desc match');
+    });
+
+    it('pages image metadata, refreshes renamed records, removes trash and stops on abort without reading blobs', async () => {
+        const { Or3DB } = await import('~/db/client');
+        const db = new Or3DB('palette-images-' + crypto.randomUUID());
+        const source = createImagePaletteSource();
+        const localContext = { ...context, getDb: async () => db };
+        try {
+            const images = Array.from({ length: 251 }, (_, index) => ({
+                name: 'photo-' + index, hash: 'sha256:' + index.toString(16).padStart(64, '0'),
+                clock: 1, created_at: index + 1, updated_at: 1, deleted: false,
+                size_bytes: 2048, kind: 'image' as const, mime_type: 'image/png', ref_count: 1,
+            }));
+            await db.file_meta.bulkPut(images);
+            const readAll = vi.spyOn(db.file_meta, 'toArray');
+            const readBlob = vi.spyOn(db.file_blobs, 'get');
+            const list = await source.load(localContext);
+            expect(list).toHaveLength(251);
+            expect(new Set(list.map(item => item.key)).size).toBe(251);
+            const a = images[0]!.hash;
+            const b = images[250]!.hash;
+            await db.file_meta.update(a, { name: 'renamed' });
+            await db.file_meta.update(b, { deleted: true });
+            const delta = await source.loadRecords!(localContext, [a, b, a]);
+            expect(delta.resources.map(item => item.title)).toEqual(['renamed']);
+            expect(delta.removedKeys).toEqual(['image:' + b]);
+            await expect(source.load({ ...localContext, signal: AbortSignal.abort() })).rejects.toMatchObject({ name: 'AbortError' });
+            expect(readAll).not.toHaveBeenCalled();
+            expect(readBlob).not.toHaveBeenCalled();
+        } finally { await db.delete(); }
     });
 
     it('indexes image metadata without blobs', () => {

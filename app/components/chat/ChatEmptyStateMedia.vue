@@ -40,10 +40,11 @@ watch(
     },
     { immediate: true, flush: 'sync' },
 );
-const artwork = computed(() => responsiveFailed.value ? null : getEmptyStateArtwork(url.value));
+const bundled = computed(() => getEmptyStateArtwork(url.value));
+const artwork = computed(() => responsiveFailed.value ? null : bundled.value);
+const imageSrc = computed(() => responsiveFailed.value ? bundled.value?.fallback : url.value ?? undefined);
 function onImageError() {
-    // Responsive copies are cached on demand. An offline/failed variant must
-    // still use the original (also available in the existing PWA precache).
+    // High-DPR variants and the full originals are optional. Retry the installed WebP.
     if (artwork.value) responsiveFailed.value = true;
     else failed.value = true;
 }
@@ -52,8 +53,8 @@ const backgroundStyle = computed(() => ({
     '--chat-empty-mobile-image': !failed.value ? artwork.value?.background?.mobile : undefined,
     backgroundColor: props.background?.color,
     backgroundImage:
-        !failed.value && url.value
-            ? 'url(' + JSON.stringify(url.value) + ')'
+        !failed.value && imageSrc.value
+            ? 'url(' + JSON.stringify(imageSrc.value) + ')'
             : undefined,
     backgroundSize: props.background?.fit ?? props.background?.size ?? 'cover',
     backgroundRepeat: props.background?.repeat ?? 'no-repeat',
@@ -74,7 +75,7 @@ const backgroundStyle = computed(() => ({
             <source v-if="artwork?.avifSrcset" type="image/avif"
                 :srcset="artwork.avifSrcset" :sizes="artwork.sizes" />
             <img
-                :src="url"
+                :src="imageSrc"
                 :srcset="artwork?.srcset"
                 :sizes="artwork?.sizes"
                 :loading="loading"
@@ -89,7 +90,7 @@ const backgroundStyle = computed(() => ({
         v-else-if="url && !failed"
         v-bind="$attrs"
         :key="url + String(responsiveFailed)"
-        :src="url"
+        :src="imageSrc"
         :srcset="artwork?.srcset"
         :sizes="artwork?.sizes"
         :loading="loading"

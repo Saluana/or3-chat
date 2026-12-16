@@ -3,6 +3,24 @@ const storage = vi.hoisted(() => ({ read: vi.fn() }));
 vi.mock('~/db/files', () => ({ getFileBlob: storage.read }));
 import { documentToMarkdown } from '../document-to-markdown';
 const content = { type: 'doc', content: [{ type: 'or3Image', attrs: { hash: 'saved-image', alt: 'A <photo>', width: 50 } }] };
+it('bounds simultaneous reads and embeds every reference, including duplicates', async () => {
+    let busy = 0;
+    let peak = 0;
+    storage.read.mockReset().mockImplementation(async () => {
+        peak = Math.max(peak, ++busy);
+        await new Promise(resolve => setTimeout(resolve, 5));
+        busy--;
+        return new Blob(['image-bytes'], { type: 'image/png' });
+    });
+    const images = Array.from({ length: 10 }, (_, i) => ({
+        type: 'or3Image', attrs: { hash: 'image-' + i % 7, width: 50 },
+    }));
+    const result = await documentToMarkdown({ type: 'doc', content: images });
+    expect(storage.read).toHaveBeenCalledTimes(7);
+    expect(peak).toBe(3);
+    expect(result.match(/data:image\/png;base64/g)).toHaveLength(10);
+    storage.read.mockReset();
+});
 it.each([
     ['left', 'margin-left:0;margin-right:auto'],
     ['center', 'margin-left:auto;margin-right:auto'],

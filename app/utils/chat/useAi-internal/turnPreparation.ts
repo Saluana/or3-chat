@@ -71,6 +71,7 @@ export function createTurnPreparation(ports: {
     guestAccessEnabled: Readonly<Ref<boolean>>;
     backgroundStreamingAllowed: Readonly<Ref<boolean>>;
     ssrAuthEnabled: () => boolean;
+    cloudStorage?: import('../attachment-identity').AttachmentStorage;
     startLogin: () => void;
     taskPrompt: () => unknown;
     enforceClientLimits: (isNewThread: boolean) => Promise<boolean>;
@@ -508,6 +509,7 @@ export function createTurnPreparation(ports: {
         const effectiveMessages = await hooks.applyFilters('ai.chat.messages:filter:input', messagesWithSystemRaw);
         const sanitizedEffectiveMessages = (Array.isArray(effectiveMessages) ? effectiveMessages : []).filter(shouldKeepAssistantMessage);
         let orMessages = await buildOpenRouterMessagesForSend({ effectiveMessages: sanitizedEffectiveMessages,
+            cloudStorage: ports.cloudStorage,
             assistantHashes, prevAssistantId: prevAssistant?.id, contextHashes: context_hashes,
             fileHashes: Array.isArray(file_hashes) ? file_hashes : [], maxImageInputs: maxChatModelImages, imageInclusionPolicy: 'all',
             acceptsImageInput: imageInput, acceptsAudioInput: audioInput, acceptsVideoInput: videoInput, signal: preparationSignal,
