@@ -124,7 +124,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
     return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-function isSha256(value: unknown): value is Sha256 {
+export function isSha256(value: unknown): value is Sha256 {
     return typeof value === 'string' && SHA256_PATTERN.test(value);
 }
 
