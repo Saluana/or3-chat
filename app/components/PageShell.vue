@@ -630,8 +630,9 @@ import {
     useCommandPalette,
 } from '~/composables/search/useCommandPalette';
 import { useCommandPaletteShortcut } from '~/composables/search/useCommandPaletteShortcut';
-import { useRailLayout } from '~/composables/sidebar/useRailLayout';
-import { sidebarPluginPages } from '~/composables/sidebar/useActiveSidebarPage';
+import { mobileChatNavigationKey } from './chat/mobile-navigation';
+import { LIBRARY_PAGE_ID, useRailLayout } from '~/composables/sidebar/useRailLayout';
+import { pluginLibraryAvailable, setActiveSidebarPage, sidebarPluginPages } from '~/composables/sidebar/useActiveSidebarPage';
 import {
     useSystemPromptsModal,
     type SystemPromptsModalMode,
@@ -2741,12 +2742,25 @@ function ensureCoreDashboardRegistered(): Promise<void> {
     return coreDashboardPromise;
 }
 const {
+    open: openCommandPalette,
     isOpen: commandPaletteOpen,
     close: closeCommandPalette,
     getCoordinator: getPaletteCoordinator,
 } = useCommandPalette();
 const paletteRailLayout = useRailLayout();
 useCommandPaletteShortcut();
+
+provide(mobileChatNavigationKey, {
+    home: onNewChat,
+    search: openCommandPalette,
+    pluginsAvailable: pluginLibraryAvailable,
+    async plugins() {
+        if (await setActiveSidebarPage(LIBRARY_PAGE_ID)) layoutRef.value?.expand();
+        else toast.add({ title: 'Unable to open plugins', color: 'error' });
+    },
+    dashboard: toggleDashboard,
+    dashboardEnabled,
+});
 // Kept-alive routes retain their watchers. Only the visible shell may render
 // the shared palette, otherwise a route redirect can open multiple dialogs.
 const shellActive = ref(true);

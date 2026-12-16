@@ -96,6 +96,10 @@ const libraryDestinations = computed(() =>
     projectProfileItems('navigation', listSidebarPages.value).filter((page) => page.pluginId || page.id === LIBRARY_PAGE_ID)
 );
 
+export const pluginLibraryAvailable = computed(() =>
+    libraryDestinations.value.some((page) => page.id === LIBRARY_PAGE_ID)
+);
+
 /** Plugin destinations available in the current workspace, regardless of pinning. */
 export const sidebarPluginPages = computed(() => libraryDestinations.value.filter((page) => page.pluginId));
 

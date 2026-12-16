@@ -23,7 +23,7 @@
                     "category": "Start here",
                     "categoryOrder": 0,
                     "order": 1,
-                    "summary": "Start a draft from the OR3 website, connect OpenRouter, choose a model, send a message, enable decision-model system prompt selection, configure per-chat plugin and connector switches, pin chats and documents, and recover drafts and saved work."
+                    "summary": "Use mobile chat navigation, start a draft from the OR3 website, connect OpenRouter, choose a model, send a message, enable decision-model system prompt selection, configure per-chat plugin and connector switches, pin chats and documents, and recover drafts and saved work."
                 },
                 {
                     "name": "command-palette.md",
@@ -32,7 +32,7 @@
                     "category": "Start here",
                     "categoryOrder": 0,
                     "order": 2,
-                    "summary": "Filter sidebar titles and linked project items, search workspace records and saved-file excerpts, launch plugins visible in the workspace profile, open the first available match with Enter, and preview results with workspace-scoped action feedback."
+                    "summary": "Open Search below the mobile composer, filter sidebar titles and linked project items, search workspace records and saved-file excerpts, launch plugins visible in the workspace profile, open the first available match with Enter, and preview results with workspace-scoped action feedback."
                 },
                 {
                     "name": "projects.md",

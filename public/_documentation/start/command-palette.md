@@ -9,6 +9,7 @@ keyboard. Saved-file text coverage is bounded and shown in the results.
 
 - Press **Cmd+K** (macOS) or **Ctrl+K** (Windows/Linux) anywhere in the
   workspace.
+- On a phone, tap **Search** below the chat composer. Tap outside the message field first if you’re typing.
 - Click the **⌘K** badge in the sidebar search field.
 
 Pressing the shortcut while the palette is already open reselects the query
@@ -130,9 +131,8 @@ To launch a plugin, search for its name and press **Enter** on its result under
 **Plugins**. Any plugin available in the library can be launched here, even when
 unpinned. A tool with one destination opens its tab or focuses that tab if
 already open. Plugins with their own sidebar open it so you can pick a destination.
-On mobile, **More → Plugins** opens the library even when the workspace profile
-lists just a few pages in its bottom navigation. More omits the library and any
-pinned plugins that the workspace profile hides.
+On mobile, tap **Plugins** below the composer or in the sidebar to open the library.
+The workspace profile controls which plugins are visible.
 
 If an action fails, the palette stays open, keeps your active result, and shows
 a recoverable error message so you can retry or pick something else. If you

@@ -196,6 +196,7 @@
                 @beforeinput.capture.once="prewarmComposer"
                 :class="[
                     'chat-inner-input-container',
+                    { 'flex-col': showMobileNavigation },
                     innerInputContainerClass,
                     innerInputContainerProps?.class ?? '',
                     'relative',
@@ -261,12 +262,34 @@
                     @resize="onInputResize"
                     class="chat-input pointer-events-auto w-full max-w-[780px] mx-auto mb-1 sm:mb-2"
                 />
+                <nav
+                    v-if="showMobileNavigation && mobileNav"
+                    ref="navigationBar"
+                    v-theme="{ identifier: 'chat.mobile-navigation', context: 'chat' }"
+                    class="chat-mobile-nav pointer-events-auto"
+                    aria-label="Chat navigation"
+                >
+                    <button type="button" :aria-current="emptyChatEligible ? 'page' : undefined"
+                        @click="!emptyChatEligible && mobileNav.home()">
+                        <UIcon :name="homeIcon" />Home
+                    </button>
+                    <button type="button" @click="mobileNav.search()">
+                        <UIcon :name="searchIcon" />Search
+                    </button>
+                    <button v-if="mobileNav.pluginsAvailable.value" type="button" @click="mobileNav.plugins()">
+                        <UIcon name="i-lucide-box" />Plugins
+                    </button>
+                    <button v-if="mobileNav.dashboardEnabled.value" type="button" @click="mobileNav.dashboard()">
+                        <UIcon :name="dashboardIcon" />Dashboard
+                    </button>
+                </nav>
             </div>
         </div>
     </main>
 </template>
 
 <script setup lang="ts">
+import { mobileChatNavigationKey } from './mobile-navigation';
 import { presentError } from '~~/shared/errors';
 import { disclosureMotionDuration } from '~/utils/motion';
 import { delegatedChatController } from '~/utils/chat/delegated-chat-runtime';
@@ -400,13 +423,19 @@ const pendingPromptId = ref<string | null>(null);
 const containerRoot: Ref<HTMLElement | null> = ref(null);
 const { width: containerWidth } = useElementSize(containerRoot);
 // Live height emitted directly from component for more precise padding (especially during dynamic editor growth)
+const mobileNav = inject(mobileChatNavigationKey, null);
+const navigationBar = ref<HTMLElement | null>(null);
+const { height: navigationHeight } = useElementSize(navigationBar, undefined, { box: 'border-box' });
+const homeIcon = useIcon('sidebar.page.home');
+const searchIcon = useIcon('sidebar.search');
+const dashboardIcon = useIcon('dashboard.home');
 const emittedInputHeight = ref<number | null>(null);
 // CLS fix: use a stable default height that matches typical input to prevent shift during initial render
 // Conservative estimate for chat input (single line + padding + controls)
 const DEFAULT_INPUT_HEIGHT = 140;
 // Rely on emitted height; fallback to stable default when unavailable
 const effectiveInputHeight = computed(
-    () => emittedInputHeight.value ?? DEFAULT_INPUT_HEIGHT
+    () => (emittedInputHeight.value ?? DEFAULT_INPUT_HEIGHT) + (navigationBar.value ? navigationHeight.value : 0)
 );
 
 // Extra scroll padding so list content isn't hidden behind input; add a little more on mobile
@@ -2050,6 +2079,9 @@ const emptyChatEligible = computed(() =>
     !props.threadId && !currentThreadId.value && !allMessages.value.length
     && !inputLoading.value && !streamingActive.value && !compaction.active.value,
 );
+const showMobileNavigation = computed(() =>
+    mobileNav && mounted.value && isMobile.value && !workspaceHomeEditorOpen.value,
+);
 const workspaceHomeSessionReady = computed(() => {
     void delegatedWorkspaceGeneration.value;
     const session = authSessionState.value?.session;
@@ -2280,6 +2312,48 @@ defineExpose({ visibleThreadId, captureViewState, restoreViewState, scrollToMess
 </script>
 
 <style>
+.chat-mobile-nav {
+    display: flex;
+    width: min(100%, 440px);
+    margin-inline: auto;
+    gap: 2px;
+    height: 68px;
+    padding-top: 14px;
+    flex-shrink: 0;
+}
+.chat-mobile-nav button {
+    display: flex;
+    flex: 1 1 0;
+    min-width: 0;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 3px;
+    border-radius: 999px;
+    font-size: 12px;
+    line-height: 15px;
+    font-weight: 500;
+    color: var(--md-on-surface-variant);
+}
+.chat-mobile-nav button > span { font-size: 23px; }
+.chat-mobile-nav button:is([aria-current], :active) {
+    position: relative;
+    isolation: isolate;
+    color: var(--md-on-surface);
+    font-weight: 600;
+}
+.chat-mobile-nav button:is([aria-current], :active)::before {
+    content: '';
+    position: absolute;
+    inset: 0 5%;
+    z-index: -1;
+    border-radius: inherit;
+    background: color-mix(in srgb, var(--md-on-surface) 7%, transparent);
+}
+.chat-inner-input-container:has(:is([contenteditable="true"], textarea, input):focus) > .chat-mobile-nav {
+    display: none;
+}
+
 .chat-container--rebinding > :not(.chat-rebinding-status) { visibility: hidden; }
 /* PageShell's pre-paint script sets this while a saved tab is about to replace
    the server-rendered blank chat, so its artwork never flashes first. */
