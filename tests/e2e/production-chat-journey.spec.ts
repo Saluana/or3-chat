@@ -4339,10 +4339,10 @@ test.describe('mobile chat navigation', () => {
         };
         await expect(page.locator('.cm-text-user:visible').last()).toBeVisible({ timeout: 45_000 });
         await expect(nav).toBeInViewport();
-        await expect(button('Home')).not.toHaveAttribute('aria-current', 'page');
+        await expect(button('Chat')).not.toHaveAttribute('aria-current', 'page');
         await capture('thread');
-        await button('Home').tap();
-        await expect(button('Home')).toHaveAttribute('aria-current', 'page');
+        await button('Chat').tap();
+        await expect(button('Chat')).toHaveAttribute('aria-current', 'page');
         await expect(page.locator('.cm-text-user:visible')).toHaveCount(0);
         await editor.tap();
         await editor.fill('Help me plan a weekend on Vancouver Island');
@@ -4350,7 +4350,7 @@ test.describe('mobile chat navigation', () => {
         await capture('focused');
         await editor.blur();
         await expect(nav).toBeInViewport();
-        await button('Home').tap();
+        await button('Chat').tap();
         await expect(editor).toContainText('Vancouver Island');
         await button('Search').tap();
         await expect(page.locator('[data-test="command-palette"]')).toBeVisible();
@@ -4358,7 +4358,21 @@ test.describe('mobile chat navigation', () => {
         await button('Dashboard').tap();
         await page.getByRole('button', { name: 'Close dashboard' }).tap();
         await button('Plugins').tap();
-        await expect(page.locator('#plugin-library-search')).toBeInViewport();
+        await expect(page.locator('.workspace-pane input[aria-label="Search all plugins"]')).toBeInViewport();
+        await expect(button('Plugins')).toHaveAttribute('aria-current', 'page');
+        await button('Search').tap();
+        const palette = page.locator('[data-test="command-palette"]');
+        await palette.locator('input').first().fill('New document');
+        await palette.getByText('New document', { exact: true }).first().tap();
+        const documentPane = page.locator('.document-editor-shell:visible');
+        await expect(documentPane).toBeVisible();
+        await expect(nav).toBeInViewport();
+        expect((await documentPane.boundingBox())!.y + (await documentPane.boundingBox())!.height)
+            .toBeLessThanOrEqual((await nav.boundingBox())!.y + 1);
+        await button('Plugins').tap();
+        await expect(button('Plugins')).toHaveAttribute('aria-current', 'page');
+        await button('Chat').tap();
+        await expect(button('Chat')).toHaveAttribute('aria-current', 'page');
         await page.setViewportSize({ width: 1200, height: 850 });
         await expect(nav).toHaveCount(0);
     });

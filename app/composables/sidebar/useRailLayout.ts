@@ -17,6 +17,7 @@ import { useSessionContext } from '~/composables/auth/useSessionContext';
 
 export const RAIL_SPACER = 'rail:spacer';
 /** Sidebar page that lists installed plugins. */
+export const LIBRARY_PANE_ID = 'or3-plugin-library';
 export const LIBRARY_PAGE_ID = 'sidebar-plugin-library';
 /** The arrangement the desktop rail currently shows; empty while no rail is mounted. */
 export const railVisibleKeys = shallowRef<string[]>([]);

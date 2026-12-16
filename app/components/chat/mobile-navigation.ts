@@ -1,10 +1,12 @@
 import type { ComputedRef, InjectionKey } from 'vue';
 
-export const mobileChatNavigationKey: InjectionKey<{
-    home: () => void;
+export interface MobileNavigation {
+    chat: () => void;
     search: () => void;
     plugins: () => Promise<void>;
     pluginsAvailable: ComputedRef<boolean>;
     dashboard: () => void;
     dashboardEnabled: ComputedRef<boolean>;
-}> = Symbol('mobile-chat-navigation');
+}
+
+export const mobileChatNavigationKey: InjectionKey<MobileNavigation> = Symbol('mobile-chat-navigation');

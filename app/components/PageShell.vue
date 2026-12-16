@@ -472,6 +472,14 @@
                     />
                 </div>
             </div>
+            <!-- Chat measures its own bar with the floating composer. Other panes
+                 reserve a flex row so the editor and plugin controls stay clear. -->
+            <div v-if="isMobile && mobilePane && !isCoreChatPane(mobilePane)" class="pane-mobile-footer">
+                <MobilePaneNavigation
+                    :mobile-nav="mobileNavigation"
+                    :plugins-active="mobilePane.mode === LIBRARY_PANE_ID"
+                />
+            </div>
         </div>
         <component
             :is="dashboardModalComponent"
@@ -626,13 +634,15 @@ import {
     useDashboardNavigation,
 } from '~/composables/dashboard/useDashboardPlugins';
 import {
+    ensurePaletteHostContext,
     setPaletteHostContext,
     useCommandPalette,
 } from '~/composables/search/useCommandPalette';
 import { useCommandPaletteShortcut } from '~/composables/search/useCommandPaletteShortcut';
-import { mobileChatNavigationKey } from './chat/mobile-navigation';
-import { LIBRARY_PAGE_ID, useRailLayout } from '~/composables/sidebar/useRailLayout';
-import { pluginLibraryAvailable, setActiveSidebarPage, sidebarPluginPages } from '~/composables/sidebar/useActiveSidebarPage';
+import MobilePaneNavigation from './chat/MobilePaneNavigation.vue';
+import { mobileChatNavigationKey, type MobileNavigation } from './chat/mobile-navigation';
+import { LIBRARY_PANE_ID, useRailLayout } from '~/composables/sidebar/useRailLayout';
+import { pluginLibraryAvailable, sidebarPluginPages } from '~/composables/sidebar/useActiveSidebarPage';
 import {
     useSystemPromptsModal,
     type SystemPromptsModalMode,
@@ -2750,17 +2760,25 @@ const {
 const paletteRailLayout = useRailLayout();
 useCommandPaletteShortcut();
 
-provide(mobileChatNavigationKey, {
-    home: onNewChat,
+const mobilePane = computed(() => panes.value[activePaneIndex.value]);
+const mobileNavigation: MobileNavigation = {
+    chat: onNewChat,
     search: openCommandPalette,
     pluginsAvailable: pluginLibraryAvailable,
     async plugins() {
-        if (await setActiveSidebarPage(LIBRARY_PAGE_ID)) layoutRef.value?.expand();
-        else toast.add({ title: 'Unable to open plugins', color: 'error' });
+        if (mobilePane.value?.mode === LIBRARY_PANE_ID) return;
+        const host = await ensurePaletteHostContext();
+        const tab = workspaceTabs.tabs.value.find(({ resource }) =>
+            resource.kind === 'app' && resource.appId === LIBRARY_PANE_ID);
+        const result = tab && host?.openWorkspaceTab
+            ? await host.openWorkspaceTab(tab.id)
+            : await host?.openPaneApp(LIBRARY_PANE_ID, undefined, 'active');
+        if (!result?.ok) toast.add({ title: 'Unable to open plugins', color: 'error' });
     },
     dashboard: toggleDashboard,
     dashboardEnabled,
-});
+};
+provide(mobileChatNavigationKey, mobileNavigation);
 // Kept-alive routes retain their watchers. Only the visible shell may render
 // the shared palette, otherwise a route redirect can open multiple dialogs.
 const shellActive = ref(true);
@@ -3448,6 +3466,11 @@ useEventListener(window, 'or3:compact-thread', async (event: Event) => {
 </script>
 <style scoped src="./PageShell.css"></style>
 <style scoped>
+.pane-mobile-footer {
+    flex: none;
+    padding: 0 4px calc(env(safe-area-inset-bottom, 0px) + 6px);
+}
+:global(#page-container[data-keyboard-open] .pane-mobile-footer) { display: none; }
 .mobile-toolbar-host {
     container: home-editor / inline-size;
 }

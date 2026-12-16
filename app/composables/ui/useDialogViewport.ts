@@ -1,3 +1,4 @@
+import { standalonePhoneHeight } from '~/utils/standalone-phone-height';
 import { computed, onMounted, onScopeDispose, shallowRef, type CSSProperties } from 'vue';
 import { createSharedComposable, useEventListener } from '@vueuse/core';
 
@@ -28,9 +29,28 @@ export const useVisibleDialogFrame = createSharedComposable(() => {
 
 export function useDialogViewport(layout: () => DialogLayout, keepPhoneHeight = false) {
     const frame = useVisibleDialogFrame();
+    // Teleported palettes cannot inherit the shell's corrected height.
+    const phoneHeight = shallowRef<number>();
+    const updatePhoneHeight = () => {
+        if (innerWidth >= 640 ||
+            !(window.matchMedia('(display-mode: standalone)').matches ||
+                (navigator as Navigator & { standalone?: boolean }).standalone)) {
+            phoneHeight.value = undefined;
+            return;
+        }
+        const height = Math.max(innerHeight, window.visualViewport?.height ?? 0);
+        phoneHeight.value = standalonePhoneHeight(height);
+    };
+    if (layout() === 'palette') {
+        onMounted(updatePhoneHeight);
+        useEventListener(() => import.meta.client ? window : undefined, 'resize', updatePhoneHeight);
+    }
     return computed(() => {
         const visible = frame.value;
-        if (!visible) return { style: undefined, 'data-compact-viewport': undefined };
+        const surface = phoneHeight.value
+            ? { height: `calc(${phoneHeight.value}px / var(--app-ui-zoom, 1))` }
+            : undefined;
+        if (!visible) return { style: surface, 'data-compact-viewport': undefined };
         const kind = layout();
         const fullscreen = kind === 'fullscreen' ||
             ((kind === 'workspace' || kind === 'palette') && visible.width < 640);
@@ -41,9 +61,10 @@ export function useDialogViewport(layout: () => DialogLayout, keepPhoneHeight = 
         if (fullscreen && kind === 'palette') {
             // Keep the phone palette at full height: the keyboard covers the
             // bottom of its results instead of shrinking and compacting it.
-            const inset = Math.max(0, visible.layoutHeight - visible.top - visible.height);
+            const inset = Math.max(0, (phoneHeight.value ?? visible.layoutHeight) - visible.top - visible.height);
             return {
                 style: {
+                    ...surface,
                     top: localPixels(visible.top),
                     translate: 'var(--tw-translate-x, 0) 0 !important',
                     '--dialog-keyboard-inset': `calc(${inset}px / var(--app-ui-zoom, 1))`,

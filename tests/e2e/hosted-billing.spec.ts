@@ -79,6 +79,12 @@ test('iPhone standalone fills the window with and without the subscription notic
     await close.click();
     await expect(notice).toBeHidden();
     await expect.poll(bottomGap).toBeLessThan(2);
+    await page.getByRole('navigation', { name: 'Chat navigation' }).getByRole('button', { name: 'Search' }).click();
+    const palette = page.locator('[data-test="command-palette"]');
+    await expect(palette).toBeVisible();
+    await expect.poll(() => palette.evaluate(el => Math.abs(el.getBoundingClientRect().bottom - screen.height))).toBeLessThan(2);
+    await page.keyboard.press('Escape');
+    await expect(palette).toBeHidden();
     await page.setViewportSize({ width: 390, height: 844 });
     await expect.poll(bottomGap).toBeLessThan(2);
     await page.setViewportSize({ width: 844, height: 390 });

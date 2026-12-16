@@ -6,17 +6,17 @@
         :items="items"
         :compact="isMobile"
         :select-props="projectSelect"
-        list-id="plugin-library-results"
+        :list-id="resultsId"
     >
         <template #search>
             <!-- Same frame and field as Home's title filter, so every theme spaces it alike. -->
-            <div id="nav-header" class="side-nav-content-header pt-2 pb-2">
+            <div :id="inPane ? undefined : 'nav-header'" class="side-nav-content-header pt-2 pb-2">
                 <SidebarSearchField
                     v-model="query"
-                    input-id="plugin-library-search"
+                    :input-id="inPane ? paneId : 'plugin-library-search'"
                     placeholder="Search plugins…"
                     aria-label="Search all plugins"
-                    aria-controls="plugin-library-results"
+                    :aria-controls="resultsId"
                     autocomplete="off"
                     @escape="blurSearch"
                 />
@@ -101,6 +101,10 @@ import { useSidebarThemeProps } from '~/composables/sidebar/useSidebarThemeProps
 import { isMobile } from '~/state/global';
 import { useSessionContext } from '~/composables/auth/useSessionContext';
 import { MY_PLUGINS_PANE_ID, openShopPane, SHOP_PANE_ID } from '~/composables/shop/useShopNavigation';
+
+const props = defineProps<{ inPane?: boolean }>();
+const paneId = useId();
+const resultsId = computed(() => props.inPane ? paneId + '-results' : 'plugin-library-results');
 
 const session = useRuntimeConfig().public.ssrAuthEnabled
     ? useSessionContext({ autoLoad: false }).data
