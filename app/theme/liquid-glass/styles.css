@@ -500,6 +500,11 @@ html[data-theme="liquid-glass"] {
 
     /* Fade the messages while keeping the pane background visible. */
     .chat-message-list { --app-chat-list-mask: var(--or3-composer-fade); }
+    @media (max-width: 767px) {
+        .chat-message-list[data-scrolled] {
+            --or3-chat-top-stops: transparent 0px, black 22px;
+        }
+    }
 
     .chat-input {
         margin-bottom: 0 !important;

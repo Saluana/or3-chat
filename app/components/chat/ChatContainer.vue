@@ -44,6 +44,7 @@
             :padding-bottom="bottomPad"
             :padding-top="28"
             class="chat-message-list"
+            :data-scrolled="hasScrolledPastTop || undefined"
             :aria-busy="historyLoading || undefined"
             :style="scrollParentStyle"
             @wheel.passive="historyNavigation = true"
@@ -1281,6 +1282,7 @@ const atBottom = ref(true);
 const historyNavigation = ref(false);
 const distanceFromBottom = ref(0);
 const isScrollable = ref(false);
+const hasScrolledPastTop = ref(false);
 let lastScrollTop = 0;
 let lastScrollActivityAt = 0;
 const iconScrollToBottom = useIcon('chat.scrollToBottom');
@@ -1329,6 +1331,7 @@ function onScroll(payload: {
     if (!(scroller.value as { $el?: HTMLElement } | null)?.$el?.isConnected) return;
     lastScrollActivityAt = Date.now();
     lastScrollTop = payload.scrollTop;
+    hasScrolledPastTop.value = payload.scrollTop > 0 && payload.scrollHeight > payload.clientHeight;
     atBottom.value = payload.isAtBottom;
     const nextDistance = payload.scrollHeight - payload.scrollTop - payload.clientHeight;
     if (atBottom.value || distanceFromBottom.value <= 200 || nextDistance <= 200) {
@@ -2313,6 +2316,7 @@ html[data-or3-tab-restore] .chat-container--empty > * { visibility: hidden; }
 /* Mask the scrolling content so the pane's image stays visible behind the composer. */
 .chat-message-list {
     --or3-composer-fade: linear-gradient(to bottom,
+        var(--or3-chat-top-stops, black 0px),
         black calc(100% - var(--composer-height, 0px) - 12px),
         transparent calc(100% - var(--composer-height, 0px)));
     mask-image: var(--app-chat-list-mask, none);
