@@ -46,12 +46,14 @@ export function buildRequest(plugin: MediaPlugin, args: Record<string, unknown>,
 
 export async function boundedBytes(response: Response, limit: number): Promise<Uint8Array<ArrayBuffer>> {
     const reader = response.body?.getReader();
-    if (!reader) throw new Error('Empty generation response.');
+    if (!reader) throw new MediaFailure('Empty generation response.');
     const chunks: Uint8Array[] = [];
     let size = 0;
     try {
         for (;;) {
-            const { done, value } = await reader.read();
+            const { done, value } = await reader.read().catch(() => {
+                throw new MediaFailure('OpenRouter response interrupted.');
+            });
             if (done) break;
             size += value.length;
             if (size > limit) throw new Error('Generation exceeds the file limit.');
@@ -128,12 +130,18 @@ export async function requestMedia(apiKey: string, base: string, signal: AbortSi
             return { bytes };
         } catch { throw new MediaFailure('OpenRouter returned malformed image data.'); }
     }
+    // Persist the handle before attempting the download, even for an
+    // immediately completed submission. Only a read may be retried.
+    if (data.status === 'completed' && 'kind' in request && data.polling_url)
+        return { poll: videoUrl(data.polling_url, base) };
     if (data.status === 'completed') {
         const job = 'poll' in request ? request.poll : data.polling_url;
         const url = videoUrl(data.unsigned_urls?.[0] ?? videoUrl(job, base) + '/content?index=0', base, true);
         if (job && new URL(url).pathname !== new URL(videoUrl(job, base)).pathname + '/content')
             throw new MediaFailure('OpenRouter returned a different video job.');
-        return { bytes: await boundedBytes(await send(url), MAX_RESULT_BYTES) };
+        const bytes = await boundedBytes(await send(url), MAX_RESULT_BYTES);
+        if (bytes.length < 12) throw new MediaFailure('Incomplete video download.');
+        return { bytes };
     }
     if (['failed', 'expired', 'cancelled', 'canceled'].includes(data.status ?? '')) throw new MediaFailure('Video generation ' + data.status + '.', 422);
     if ('poll' in request && !data.status) throw new MediaFailure('OpenRouter returned no video status.');

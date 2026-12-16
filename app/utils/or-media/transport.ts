@@ -67,7 +67,7 @@ export async function generate(plugin: MediaPlugin, args: Record<string, unknown
             const wait = error instanceof MediaFailure ? error.retryAfter ?? 0 : 0;
             if ((!receipt && !recovery) || signal.aborted || failures >= 2 ||
                 wait > 60 || !(error instanceof TypeError || (error instanceof MediaFailure &&
-                    [429, 500, 502, 503, 504].includes(error.status)))) throw error;
+                    [408, 429, 500, 502, 503, 504].includes(error.status)))) throw error;
             await delay(signal, Math.max(wait * 1000, 5000 * ++failures));
             continue;
         }

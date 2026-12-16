@@ -72,6 +72,8 @@ export function backgroundMediaTools(job: BackgroundJob, assertLease: () => Prom
 
     async function generate(plugin: MediaPlugin, step: DurableStep): Promise<Outcome> {
         const { kind } = plugin;
+        const credential = media.credential;
+        if (!credential) return { error: 'Connect OpenRouter to generate media. Do not retry automatically.' };
         const { state, startedAt } = step.receipt;
         const signal = step.signal;
         let model = String(state.model ?? step.args.model ?? media.defaults[kind]);
@@ -87,7 +89,7 @@ export function backgroundMediaTools(job: BackgroundJob, assertLease: () => Prom
             const event = await check();
             const { resolveSessionContext } = await import('../../auth/session');
             const live = await mediaCredential(event, await resolveSessionContext(event));
-            if (live.credential !== media.credential) throw new MediaFailure('OpenRouter connection changed.', 403);
+            if (live.credential !== credential) throw new MediaFailure('OpenRouter connection changed.', 403);
             await chargeMediaRequest(event, job.userId, kind, poll);
             await assertLease();
             signal.throwIfAborted();
@@ -129,7 +131,7 @@ export function backgroundMediaTools(job: BackgroundJob, assertLease: () => Prom
                 }
                 const recover = (handle: string) => {
                     const expires = startedAt + 86_400_000;
-                    const recovery = sealVideo(media.credential, job.userId, workspaceId, handle, model, expires);
+                    const recovery = sealVideo(credential, job.userId, workspaceId, handle, model, expires);
                     const summary = 'Video polling interrupted. Use Retrieve existing video in chat. Do not submit another generation.';
                     return { result: JSON.stringify({ kind, workspaceId, model, recovery, expires, summary }), modelResult: summary };
                 };

@@ -46,18 +46,19 @@ const retryToken = computed(() => {
         typeof result.recovery === 'string' && result.recovery && Number(result.expires) > Date.now()
         ? result.recovery : undefined;
 });
-const pending = computed(() => kind.value === 'video' && jobKey.value && !isActive(jobKey.value) &&
-    (readReceipt(jobKey.value) || retryToken.value));
 const fileId = computed(() => {
     const result = resultRecord(props.card.result);
     const state = resultRecord(props.card.state);
     // setState publishes an optimistic update before its database write finishes.
     const recovery = !recovering.value && kind.value === 'video' && (!state.workspaceId || state.workspaceId === origin.value?.workspaceId)
         ? state.recoveredFileId : undefined;
-    const id = recovered.value || (result.workspaceId === origin.value?.workspaceId && result.kind === kind.value
-        ? result.fileId : recovery);
+    const saved = result.workspaceId === origin.value?.workspaceId && result.kind === kind.value
+        ? result.fileId : undefined;
+    const id = recovered.value || saved || recovery;
     return typeof id === 'string' && id.startsWith('workspace-file-') ? id : '';
 });
+const pending = computed(() => !fileId.value && kind.value === 'video' && jobKey.value && !isActive(jobKey.value) &&
+    (readReceipt(jobKey.value) || retryToken.value));
 
 const args = computed(() => resultRecord(props.card.args));
 const model = computed(() => String(resultRecord(props.card.result).model || resultRecord(props.card.state).model || args.value.model || ''));
