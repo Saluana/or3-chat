@@ -55,6 +55,17 @@ it('stores different configurations of one asset independently', async () => {
     await removeWidget(key, original.assetId);
 });
 
+it('retires a deleted widget while keeping new copies of its shared asset', () => {
+    const removed = example();
+    const kept = { ...example(), assetId: removed.assetId };
+    const copy = { ...example(), assetId: removed.assetId };
+    const layout = (...blocks: GeneratedBlock[]) => ({ version: 1 as const, rows: [{ id: 'row', columns: 1 as const,
+        cells: [{ id: 'cell', span: 1 as const, blocks }] }] });
+    const result = reconcileHomeWidgets(layout(removed, kept, copy), layout(kept), {}, layout(removed, kept));
+    expect(result.retired).toEqual([removed.title]);
+    expect(result.layout).toEqual(layout(kept, copy));
+});
+
 it('keeps intentional deletions, adopts remote additions and flags concurrent changes', () => {
     const untouched = example();
     const changed = example();

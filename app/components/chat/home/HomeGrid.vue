@@ -35,7 +35,7 @@ const step = computed(() => props.compact ? phoneStep(props.paneWidth) : gridSte
 const pixels = ref(new Map<string, number>());
 
 const tiles = computed(() => {
-    const visible = screenTiles(props.layout, props.compact).filter(t => blocks.value.has(t.id));
+    const visible = screenTiles(props.layout, props.compact, id => blocks.value.has(id));
     // Buttons and artwork fill their cells. Measuring them back into the
     // grid would freeze their old height across rotation or a return to Auto.
     const sizes = new Map<string, number>();

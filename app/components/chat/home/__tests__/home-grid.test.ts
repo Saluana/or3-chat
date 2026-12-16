@@ -50,6 +50,16 @@ describe('home grid', () => {
         ].map(t => ({ ...t, style: { surface: 'solid' } })));
         expect(home).toEqual(prior);
     });
+    it('reflows hidden tiles only in automatic phone layouts', () => {
+        const home = layout();
+        const visible = (id: string) => id !== 'block0';
+        const saved = screenTiles(home, true);
+        expect(screenTiles(home, true, visible)).toEqual([tile('block1', 0, 0, 8)]);
+        home.compactGrid = saved;
+        home.compactColumns = 3;
+        expect(screenTiles(home, true, visible)).toEqual([tile('block1', 4, 0, 8)]);
+        expect(screenTiles(home, false, visible)).toEqual([tile('block1', 4, 0, 8)]);
+    });
     it('keeps a compact arrangement independent, with new pins on both screens', () => {
         const home = layout();
         const desktop = homeTiles(home);
