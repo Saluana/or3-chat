@@ -581,11 +581,13 @@ export async function mintHostActivation(
                 return { ok: false, code: 'activation-session-required', message: 'Sign in again to open this plugin.' };
             }
             if (response.status === 403) {
-                const payload = await response.json().catch(() => null);
-                if (payload?.data?.reason === 'plan-required') {
+                const payload: unknown = await response.json().catch(() => null);
+                const data = payload && typeof payload === 'object' && 'data' in payload ? payload.data : null;
+                const reason = data && typeof data === 'object' && 'reason' in data ? data.reason : null;
+                if (reason === 'plan-required') {
                     return { ok: false, code: 'plan-required', message: 'This plugin requires an active Cloud plan.' };
                 }
-                if (payload?.data?.reason === 'shop-unavailable') {
+                if (reason === 'shop-unavailable') {
                     return { ok: false, code: 'activation-unavailable', message: 'Could not check plugin access.' };
                 }
             }
