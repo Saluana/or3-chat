@@ -180,18 +180,6 @@ interface AcquisitionListResponse {
 }
 
 /**
- * The admin session route returns `{ authenticated, kind }`: the principal kind,
- * not a role. Only `super_admin` passes the acquisition routes' `superAdminOnly`
- * gate, so that is what "can install" means.
- */
-interface AdminSessionView {
-    readonly authenticated?: boolean;
-    readonly kind?: string;
-}
-
-export const SUPER_ADMIN_KIND = 'super_admin';
-
-/**
  * The shareable request an administrator can actually open: the app shell
  * consumes `dashboard`/`plugin` from the query, opens Marketplace and selects
  * the plugin. A link no code reads is not a deep link.
@@ -220,13 +208,13 @@ function unwrapAcquisitionOperation(response: Partial<AcquisitionResponse> | nul
  * uses it only to decide between an install action and the request-an-admin path.
  */
 export function useMarketplaceAccount() {
-    const kind = ref<string | null>(null);
+    const canInstall = ref(false);
     const checked = ref(false);
     let generation = 0;
 
     const invalidate = (): void => {
         generation += 1;
-        kind.value = null;
+        canInstall.value = false;
         checked.value = false;
     };
 
@@ -234,25 +222,23 @@ export function useMarketplaceAccount() {
         if (checked.value) return;
         const request = ++generation;
         try {
-            const session = await apiGet<AdminSessionView>('/api/admin/auth/session');
+            const access = await apiGet<{ canInstall: boolean }>('/api/admin/auth/marketplace');
             if (request !== generation) return;
-            kind.value = session.authenticated === false ? null : (session.kind ?? null);
+            canInstall.value = access.canInstall === true;
         } catch {
             if (request !== generation) return;
-            // A member without admin authority is refused by the route, which is
-            // exactly the "ask an administrator" case.
-            kind.value = null;
+            // Fail closed when the admin service is unavailable.
+            canInstall.value = false;
         } finally {
             if (request === generation) checked.value = true;
         }
     };
 
     return {
-        kind,
+        canInstall,
         checked,
         load,
         invalidate,
-        canInstall: computed(() => kind.value === SUPER_ADMIN_KIND),
     };
 }
 

@@ -926,7 +926,7 @@
                     "category": "Using plugins",
                     "categoryOrder": 1,
                     "order": 0,
-                    "summary": "Start in Shop and My plugins. Check browser support, including Safari and iPhone Home Screen apps. Site administrators manage releases in Marketplace and configure site-wide Cloudflare invite email in Admin. Members use their Chat accounts. Site administrators review and install updates."
+                    "summary": "Start in Shop and My plugins. Check browser support, including Safari and iPhone Home Screen apps. Site administrators signed in to Admin manage releases in Marketplace and configure site-wide Cloudflare invite email in Admin. Members use their Chat accounts. Site administrators review and install updates."
                 },
                 {
                     "name": "library.md",

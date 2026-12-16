@@ -8,7 +8,7 @@ Open **Admin → Shop → Plugins → Check for updates**. Review the installed 
 
 After the update, users can open **My plugins** and choose **Enable** for a disabled plugin. **Show hidden** only restores a row to the list. New users get the installed version from **Shop**.
 
-You can also open **Dashboard → Marketplace (admin)** to manage site releases.
+Sign in to Admin in the same browser to see **Dashboard → Marketplace (admin)** and manage site releases. Workspace admin access alone does not grant installation rights.
 
 | Section | What you can do |
 | --- | --- |
