@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { createError } from 'h3';
 import type { StorageGatewayAdapter, StorageReclamationProgress } from '../../storage/gateway/types';
 import type { ExternalStorageGenerationRecord } from '../../storage/gateway/generation-lifecycle';
-import type { VersionedStorageDependencies } from './versioned-runtime';
+import type { VersionedStorageDependencies } from '../../../packages/versioned-storage/runtime/server/versioned-runtime';
 import { assertVersionedJournalGuard } from './versioned-journal';
 import { cleanupAllowed, S3_RETENTION_SECONDS, STORAGE_BATCH_LIMIT } from './retention-policy';
 

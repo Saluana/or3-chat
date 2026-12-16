@@ -79,6 +79,7 @@ jobs:
               - 'server/**'
               - 'shared/**'
               - 'modules/**'
+              - 'packages/versioned-storage/**'
               - 'tests/**'
               - 'scripts/test/**'
               - '.github/fixtures/**'

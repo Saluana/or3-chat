@@ -83,6 +83,7 @@ jobs:
               - 'server/**'
               - 'shared/**'
               - 'modules/**'
+              - 'packages/versioned-storage/**'
               - 'extensions/**'
               - 'plugins/**'
               - 'tests/e2e/{chat-tools,chat-tools-cloud,openai-adapter}.spec.ts'
@@ -120,6 +121,7 @@ jobs:
               - 'config.or3cloud.ts'
               - 'extensions/**'
               - 'modules/**'
+              - 'packages/versioned-storage/**'
               - 'nuxt.config.ts'
               - 'or3.providers.generated.json'
               - 'package-lock*.json'
@@ -145,6 +147,8 @@ jobs:
         run: |
           bun scripts/release/check-lock-drift.mjs
           OR3_DOCKER_PROFILE=clerk-sqlite-s3 bun scripts/release/check-lock-drift.mjs
+      - name: Check Nitro storage profile isolation
+        run: bunx vitest run --project=integration tests/integration/nitro-storage-profile.test.ts
       - name: Check banned provider imports
         if: github.event_name == 'workflow_dispatch' || steps.changes.outputs.banned_imports == 'true'
         run: bash scripts/check-banned-imports.sh
@@ -239,6 +243,7 @@ jobs:
               - 'Dockerfile'
               - 'compose*.yaml'
               - 'modules/**'
+              - 'packages/versioned-storage/**'
               - 'packages/or3-cloud/**'
               - 'packages/create-or3-chat/first-party-versions.json'
               - 'scripts/docker/**'

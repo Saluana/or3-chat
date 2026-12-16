@@ -11,7 +11,7 @@ import {
 import { readGenerationTestConnection } from './versioned-browser-bucket';
 import {
     eraseAccountTemplateBatch, eraseLegacyWorkspaceBatch, LEGACY_EMPTY_CONFIRM_SECONDS, LEGACY_GRANT_DRAIN_SECONDS,
-} from '../../server/utils/storage/account-legacy';
+} from '../../packages/versioned-storage/runtime/server/account-legacy';
 
 function check(ok: unknown): asserts ok {
     if (!ok) throw new Error('Account fixture assertion failed');
