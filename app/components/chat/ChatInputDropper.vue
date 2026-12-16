@@ -297,13 +297,13 @@
                     <AttachmentCompatibilityPopover v-if="modelCannotReadAttachments && !streaming"
                         ref="attachmentWarningButton" :title="attachmentWarningTitle" @choose-model="showModelCatalog = true" />
                     <UButton v-if="showTouchQuote" key="quote" data-quote-control
-                            type="button" color="primary" class="passage-quote-button" :icon="iconQuote"
+                            type="button" color="primary" class="passage-quote-button"
+                            :icon="iconQuote"
                             @touchstart.prevent="quoteTouch.onTouchstart" @touchmove.passive="quoteTouch.onTouchmove"
                             @touchend="quoteTouch.onTouchend($event, undefined)" @touchcancel="quoteTouch.onTouchcancel"
-                            :aria-disabled="alreadyQuoted" @pointerdown.prevent @click.stop="queuePassage">
-                            {{ alreadyQuoted ? 'Quoted' : 'Quote' }}
-                        </UButton>
-                    <div v-else class="or3-view-stack">
+                            :aria-label="alreadyQuoted ? 'Quoted' : 'Quote'"
+                            :aria-disabled="alreadyQuoted" @pointerdown.prevent @click.stop="queuePassage" />
+                    <div class="or3-view-stack">
                         <Transition name="or3-fade" @before-leave="makeLeavingInert">
                         <UButton
                             class="chat-input-send-btn"
@@ -320,9 +320,7 @@
                                 sendBusy ||
                                 !!toolPolicyError ||
                                 viewOnly ||
-                                (!quotes.length && !promptText.trim() &&
-                                    uploadedImages.length === 0 &&
-                                    largeTextBlocks.length === 0)
+                                !hasSendableDraft
                             "
                             type="button"
                             aria-label="Send message"
@@ -632,7 +630,16 @@ function loadTipTapModules(): Promise<TipTapModules> {
         Node: core.Node,
         StarterKit: starterKit.default,
         Placeholder: placeholder.Placeholder,
-    })));
+    })).catch(error => {
+        tipTapModulesPromise = null;
+        throw error;
+    }));
+}
+
+// A failed preload must leave the plain-text composer usable. The next
+// interaction can retry the upgrade without dropping the current draft.
+function warmEditor() {
+    void loadTipTapModules().catch(() => undefined);
 }
 
 const EditorContentComponent = shallowRef<Component | null>(null);
@@ -842,13 +849,13 @@ function schedulePostTypingUpgrade(): void {
 }
 
 function onFallbackInteract(): void {
-    void loadTipTapModules();
+    warmEditor();
     schedulePostTypingUpgrade();
 }
 
 function onFallbackFocus(): void {
     pendingFocusAfterInit = true;
-    void loadTipTapModules();
+    warmEditor();
     schedulePostTypingUpgrade();
 }
 
@@ -867,7 +874,7 @@ function onFallbackInput(event: Event): void {
     if (nextText.includes('@')) {
         void ensureEditorInitialized();
     } else {
-        void loadTipTapModules();
+        warmEditor();
         schedulePostTypingUpgrade();
     }
 }
@@ -1300,7 +1307,7 @@ const previewReasoning = computed(() => {
 });
 const quotes = ref<PassageQuote[]>([]);
 const { passage, touch: touchQuote, anchor: quoteAnchor, inComposer: quoteInComposer, position: quotePosition, editing: editingQuote,
-    comment: quoteComment, clear: clearSelection, restoreRange } = usePassageSelection(
+    comment: quoteComment, clear: clearSelection, dismiss: dismissPassage, restoreRange } = usePassageSelection(
     () => composerShell.value?.rootElement ?? null, () => inputActive.value && !viewOnly.value);
 const quotePopoverStyle = computed(() => ({
     left: quotePosition.value.left + 'px',
@@ -1313,6 +1320,8 @@ onBeforeUnmount(() => clearTimeout(addedQuoteTimer));
 const alreadyQuoted = computed(() => quotes.value.some(q => q.id === passage.value?.id && q.text === passage.value.text));
 const showTouchQuote = computed(() => quoteAnchor.value && touchQuote.value && !streaming.value &&
     !(quoteInComposer.value && alreadyQuoted.value));
+const hasSendableDraft = computed(() => Boolean(quotes.value.length || promptText.value.trim() ||
+    uploadedImages.value.length || largeTextBlocks.value.length));
 const quoteCommentInput = ref<HTMLInputElement>();
 async function openQuote() {
     editingQuote.value = true;
@@ -1326,7 +1335,10 @@ function queuePassage() {
     clearTimeout(addedQuoteTimer);
     addedQuoteTimer = setTimeout(() => { addedQuoteId.value = ''; }, 850);
     editingQuote.value = false;
-    if (touchQuote.value) void nextTick(restoreRange);
+    if (touchQuote.value) {
+        if (quoteInComposer.value) dismissPassage();
+        else void nextTick(restoreRange);
+    }
 }
 const quoteTouch = useTouchActivation<void>(queuePassage);
 const quotedText = computed(() => quotes.value.map(q =>
@@ -1367,6 +1379,7 @@ function noteDraftEdit(textChanged: boolean): void {
     draftRestoreFailed = false;
 }
 function updateQuotes(next: PassageQuote[]) {
+    if (alreadyQuoted.value && !next.some(quote => quote.id === passage.value?.id)) dismissPassage();
     quotes.value = next;
     composerRevision++;
     if (props.tabId) tabContentRevisions.set(props.tabId, (tabContentRevisions.get(props.tabId) ?? 0) + 1);
@@ -1803,7 +1816,7 @@ function updateEditorMultiline() {
     }
     updateEditorOverflow();
 }
-// The wider Quote button can temporarily wrap a one-line draft. Measure it
+// The extra quote action can temporarily wrap a one-line draft. Measure it
 // again at the normal send width when the user resumes typing.
 watch(showTouchQuote, async (visible, previous) => {
     if (visible || !previous || !editorMultiline.value) return;
@@ -2145,11 +2158,7 @@ const performSend = async (decision: { inspectLossyRequest?: boolean; lossyConfi
         });
         return { status: 'rejected', reason: 'missing_credentials' };
     }
-    if (
-        independent ? explicitText.trim() : (quotes.value.length || promptText.value.trim() ||
-        uploadedImages.value.length > 0 ||
-        largeTextBlocks.value.length > 0)
-    ) {
+    if (independent ? explicitText.trim() : hasSendableDraft.value) {
         // Provide the current editor JSON to hooks so downstream filters (mentions)
         // can extract structured mentions before the text is flattened.
         // Programmatic text is literal text, never editor HTML or the user's mentions.
@@ -2514,7 +2523,29 @@ if (import.meta.client) {
 <style scoped src="./ChatInputDropper.css"></style>
 
 <style>
-.chat-input-main .passage-quote-button { width: auto; min-width: max-content; min-height: 40px; padding-inline: .75rem; border-radius: var(--md-border-radius-large); color: var(--md-on-primary); background: var(--md-primary); }
+@layer utilities {
+    .chat-input-main .passage-quote-button {
+        display: inline-grid;
+        place-items: center;
+        box-sizing: border-box;
+        flex: none;
+        /* Themes can give text buttons a taller minimum than icon buttons. */
+        width: var(--passage-button-size) !important;
+        height: var(--passage-button-size) !important;
+        min-width: var(--passage-button-size) !important;
+        min-height: var(--passage-button-size) !important;
+        padding: 0 !important;
+        border-radius: 50% !important;
+    }
+}
+.chat-input-main .passage-quote-button {
+    --passage-button-size: 34px;
+    margin-inline: 5px;
+    color: var(--md-on-surface-variant);
+    background: var(--md-surface-variant);
+    position: relative;
+}
+.chat-input-main .passage-quote-button::before { content: ''; position: absolute; inset: -5px; }
 ::highlight(or3-passage) { background-color: color-mix(in srgb, var(--md-primary) 32%, transparent); }
 .passage-popover {
     position: fixed;
