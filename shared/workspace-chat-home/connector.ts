@@ -39,6 +39,12 @@ export function connectorValues(spec: WidgetConnector, reply: Record<string, unk
     // JSON text can hide credentials in Unicode escapes. Check before
     // truncation as well as after projection.
     guard(data);
+    const values = projectPrivateValues(spec, data);
+    guard(values);
+    return values;
+}
+
+export function projectPrivateValues(spec: Pick<WidgetConnector, 'itemsPath' | 'limit' | 'bindings'>, data: unknown): BindingValues {
     const read = (obj: unknown, path?: string) => {
         if (path && path !== '$') for (const part of path.split('.')) {
             if (!obj || typeof obj !== 'object' || !Object.hasOwn(obj, part)) return;
@@ -57,6 +63,5 @@ export function connectorValues(spec: WidgetConnector, reply: Record<string, unk
         });
     }
     if (new TextEncoder().encode(JSON.stringify(values)).length > 65536) throw Error('Widget result too large');
-    guard(values);
     return values;
 }

@@ -57,13 +57,33 @@ Workspace owners with private media storage can design [start screen widgets](/d
 
 | Tool | What it does |
 | --- | --- |
-| `get_widget_guide` | Returns the full authoring guide or one topic from design, layout, theming, data, memory, animation, examples and editing. |
+| `get_widget_guide` | Returns the full authoring guide or one topic from design, layout, images, theming, data, tools, memory, animation, examples and editing. |
+| `list_widget_tools` | Discover enabled Home reads and actions selected for this chat. Pass a tool name to inspect its input parameters, mode and available fields. A manual tool requires confirmation on published Home for every invocation, including reads. |
 | `validate_widget` | Checks a design without previewing or publishing. For edits, include the published `id` and original `revision` from `get_chat_home`. Returns `valid` and `issues`. |
 | `get_chat_home` | Lists published generated widgets. Supply an ID to read the design, shared settings and layout revision. |
 | `create_home_widget` | Previews a design with optional editable settings and a suggested chat prompt. Use it again to revise an unpublished design. |
 | `update_home_widget` | Previews a replacement for a published widget in its existing position. Supply the inspected `id` and `revision`. If the layout changed, read it again and reapply your edits. Keep control keys stable to reuse saved progress. |
 
 Create and update also check the markup, field bindings, timers, prompt references and supported data sources. Use up to 50 distinct control keys across timers and checks. Timer durations must be 1–1,440 minutes. Validation cannot confirm visual fit or live service availability. Review the preview before publishing.
+
+For a native or plugin tool widget use `get_widget_guide` topic `tools`. Request a single `tools.read` and up to four `tools.actions`. Each specifies a tool name, fixed public JSON arguments in `args` and the listed `pluginId` for plugins. The host derives read bindings from the markup and renders action buttons outside the sandbox. For example:
+
+```json
+{
+  "title": "Color mode",
+  "fields": [],
+  "html": "<strong data-bind='mode'></strong>",
+  "tools": {
+    "read": { "tool": "get_appearance", "args": {} },
+    "actions": [
+      { "tool": "set_appearance_mode", "args": { "mode": "light" } },
+      { "tool": "set_appearance_mode", "args": { "mode": "dark" } }
+    ]
+  }
+}
+```
+
+Use [Home tool registration](/documentation/utils/tool-runtime#home-tool-registration) for plugin output fields and row actions. Keep tool widgets separate from public feeds, MCP connectors, external images, links, weather and chat shortcuts.
 
 For a live list, supply a short heading in HTML and a top-level `source` with `url`, `format` (`feed` for RSS/Atom or `json`) and optional `limit` (1–8, default 4). For JSON, use dot-separated `itemsPath` to select an array or object and `titlePath`, `detailPath` and `linkPath` relative to each item. Only the title is required and defaults to `title` for objects. See `get_widget_guide` topic `data` for examples.
 
@@ -81,7 +101,7 @@ The server reads one approved public HTTPS URL using GET with no cookies, custom
 
 Use `data-date` and `data-clock` for local values. For live weather use `<div data-weather></div>` with an empty fields array. Use `<div data-weather="animated"></div>` to animate current conditions. Identical edits are rejected before a preview is created. OR3 displays its own city picker and forecast using Open-Meteo outside the sandbox. No location is requested automatically. Leave out `action` unless a chat shortcut is requested.
 
-Chat tools cannot read personal widget progress. A widget action adds plain text to the current composer and leaves sending to the user.
+Chat tools cannot read personal widget progress. The separate `action.prompt` shortcut adds plain text to the current composer and leaves sending to the user.
 
 ## Conversation tools
 

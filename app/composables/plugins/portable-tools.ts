@@ -1,4 +1,5 @@
 import { useToolRegistry } from '~/utils/chat/tools-public';
+import { widgetToolPolicy } from '~~/shared/workspace-chat-home/tools';
 import { validateToolDefinition } from '~~/shared/chat/tool-schema';
 import { PORTABLE_FILE_COUNT, PORTABLE_FILE_GRANTS, PORTABLE_FILE_METHODS, portableFileOperation } from '@or3/plugin-sdk';
 import { captureWorkspaceOperation, workspaceFilesAvailable, workspaceToolsAvailable } from '~/utils/chat/workspace-access';
@@ -100,7 +101,12 @@ export async function registerPortableTools(pluginId: string): Promise<() => voi
         }
         const recordingMetadata = (raw as { recordingMetadata?: unknown }).recordingMetadata === true;
         const requiresChatOptIn = recordingMetadata || fileOperation !== null || (raw as { requiresChatOptIn?: unknown }).requiresChatOptIn === true;
-        return { definition, fileOperation, recordingMetadata, requiresChatOptIn, resultCard };
+        // Never bridge message attachments, recording access or chat grants into Home.
+        const advertisedWidget = (raw as { widget?: unknown }).widget;
+        const widget = requiresChatOptIn ? undefined : widgetToolPolicy.safeParse(advertisedWidget).data;
+        // A portable publisher can't lower the confirmation level for a write.
+        return { definition: { ...definition, widget: widget?.mode === 'interactive'
+            ? { mode: 'confirm' as const } : widget }, fileOperation, recordingMetadata, requiresChatOptIn, resultCard };
     });
     if (!stillCurrent()) return () => {};
     const handles: { dispose(): unknown }[] = [];
@@ -187,6 +193,8 @@ export async function registerPortableTools(pluginId: string): Promise<() => voi
                 {
                     runtime: 'client',
                     ownerPluginId: pluginId,
+                    widgetRevision: source.descriptor.descriptorKey,
+                    manualWidget: !!definition.widget,
                     requiresChatOptIn,
                     available: context => stillCurrent() && (!recordingMetadata || Boolean(canReadRecordings()) && workspaceToolsAvailable(context) && workspaceFilesAvailable()) && (!fileOperation
                         || (workspaceToolsAvailable(context) && !getOfflineWorkspace() && workspaceFilesAvailable())),

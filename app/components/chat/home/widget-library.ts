@@ -4,7 +4,7 @@ import { generatedBlock, widgetHtml, type GeneratedBlock } from '~~/shared/works
 
 // A design has its own copy of the markup. Home assets are retired when
 // their last instance is removed. Never store personal progress or grants.
-const savedWidget = z.strictObject({ block: generatedBlock, html: widgetHtml, savedAt: z.number() });
+const savedWidget = z.strictObject({ entryId: z.uuid().optional(), block: generatedBlock, html: widgetHtml, savedAt: z.number() });
 export type SavedWidget = z.infer<typeof savedWidget>;
 let table: Table<SavedWidget, [string, string]> | undefined;
 
@@ -27,11 +27,20 @@ export async function listWidgets(scope: string) {
 
 export function saveWidget(scope: string, block: GeneratedBlock, html: string) {
     const entry = savedWidget.parse({ block, html, savedAt: Date.now() });
-    return library().put(entry, [scope, entry.block.assetId]);
+    const designs = library();
+    return designs.db.transaction('rw', designs, async () => {
+        // The original design keeps its legacy key. Duplicated instances share
+        // markup but get independent entries, updated by subsequent saves.
+        const existing = (await listWidgets(scope)).find(item =>
+            item.block.assetId === block.assetId && item.block.id === block.id);
+        const entryId = existing ? existing.entryId ?? block.assetId
+            : await designs.get([scope, block.assetId]) ? crypto.randomUUID() : block.assetId;
+        return designs.put({ ...entry, entryId }, [scope, entryId]);
+    });
 }
 
-export function removeWidget(scope: string, assetId: string) {
-    return library().delete([scope, assetId]);
+export function removeWidget(scope: string, entryId: string) {
+    return library().delete([scope, entryId]);
 }
 
 const prefix = 'data:text/plain;base64,';

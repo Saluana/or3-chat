@@ -81,3 +81,42 @@ it('relays approved values into the ready frame and clears them on disconnect', 
         vi.unstubAllGlobals();
     }
 });
+
+it('syncs saved controls and resets across open Home frames, with a single grid scroll area', async () => {
+    const { updateMemory } = await import('../widget-memory');
+    const ports: { postMessage: ReturnType<typeof vi.fn>; onmessage: (event: { data: unknown }) => void }[] = [];
+    vi.stubGlobal('MessageChannel', class {
+        port1 = { postMessage: vi.fn(), close: vi.fn(), onmessage: (_e: { data: unknown }) => {} };
+        port2 = { close: vi.fn() };
+        constructor() { ports.push(this.port1); }
+    });
+    vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+    const block = generatedBlock.parse({ kind: 'generated', title: 'Checklist', fields: [],
+        assetId: crypto.randomUUID(), id: crypto.randomUUID() });
+    const html = '<button data-check="task">Task</button>';
+    const frames = [true, true, false].map(inGrid => mount(GeneratedHomeWidget, {
+        props: { block, html, inGrid, preview: !inGrid, previewWorkspaceId: 'ws' },
+        global: { stubs: { UButton: { template: '<button><slot/></button>' }, UPopover: true } },
+    }));
+    try {
+        for (const wrapper of frames) await wrapper.get('iframe').trigger('load');
+        await vi.waitFor(() => expect(ports).toHaveLength(3));
+        for (const port of ports) {
+            port.onmessage({ data: { keys: ['task'] } });
+            port.onmessage({ data: { height: 720 } });
+        }
+        await vi.waitFor(() => expect(ports[1]!.postMessage).toHaveBeenCalledWith({ state: {} }));
+        expect(frames[0]!.get('iframe').element.style.height).toBe('720px');
+        expect(frames[2]!.get('iframe').element.style.height).toBe('480px');
+        await frames[2]!.get('button').trigger('click');
+        expect(frames[2]!.get('iframe').element.style.height).toBe('720px');
+        ports[0]!.onmessage({ data: { key: 'task', value: true } });
+        await vi.waitFor(() => expect(ports[1]!.postMessage).toHaveBeenCalledWith({ state: { task: true } }));
+        expect(ports[2]!.postMessage).not.toHaveBeenCalledWith({ state: { task: true } });
+        await updateMemory(JSON.stringify(['user', 'ws', block.id]), null);
+        await vi.waitFor(() => expect(ports[1]!.postMessage).toHaveBeenLastCalledWith({ state: {} }));
+    } finally {
+        frames.forEach(frame => frame.unmount());
+        vi.unstubAllGlobals();
+    }
+});

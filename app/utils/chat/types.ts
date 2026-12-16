@@ -116,6 +116,8 @@ export type ToolRuntime = 'hybrid' | 'client' | 'server';
 
 /** Request-scoped authority and cancellation passed to every tool handler. */
 export interface ToolExecutionContext {
+    /** Explicit host execution without a chat or a model. */
+    origin?: 'widget';
     /** Recheck captured registry/project authority inside a host mutation transaction. */
     assertToolAuthorized?: () => Promise<void>;
     projectId?: string | null;
@@ -132,6 +134,8 @@ export interface ToolExecutionContext {
 
 /** Immutable admission decision associated with a provider-visible tool call. */
 export interface ToolExecutionAdmission {
+    /** Trusted confirmation event for a single portable widget invocation. */
+    widgetConfirmation?: MouseEvent;
     definition: ToolDefinition;
     /** Async pre-handler revalidation, outside storage transactions. Never forwarded into local authorization guards. */
     beforeExecute?: () => Promise<void>;

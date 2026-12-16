@@ -40,3 +40,29 @@ it('retains locally staged markup through a conflict without reviving retired de
     expect(draftWidgetHtml('data:text/plain;base64,**')).toBeUndefined();
     expect(() => widgetUpload('🚀'.repeat(16385))).toThrow();
 });
+
+it('stores different configurations of one asset independently', async () => {
+    const key = crypto.randomUUID();
+    const original = example();
+    const duplicate = { ...example(), assetId: original.assetId };
+    duplicate.fields[0]!.value = '8';
+    await saveWidget(key, original, '<p>One</p>');
+    await saveWidget(key, duplicate, '<p>One</p>');
+    const entries = await listWidgets(key);
+    expect(entries.map(entry => entry.block.fields[0]!.value).sort()).toEqual(['7', '8']);
+    await removeWidget(key, entries.find(entry => entry.block.id === duplicate.id)!.entryId!);
+    expect((await listWidgets(key)).map(entry => entry.block)).toEqual([original]);
+    await removeWidget(key, original.assetId);
+});
+
+it('keeps intentional deletions, adopts remote additions and flags concurrent changes', () => {
+    const untouched = example();
+    const changed = example();
+    const added = example();
+    const layout = (...blocks: GeneratedBlock[]) => ({ version: 1 as const, rows: [{ id: 'row', columns: 1 as const,
+        cells: [{ id: 'cell', span: 1 as const, blocks }] }] });
+    const result = reconcileHomeWidgets(layout(), layout(untouched, { ...changed, title: 'Updated' }, added), {}, layout(untouched, changed));
+    expect(result.deleted).toEqual(['Updated']);
+    expect(result.added).toBe(1);
+    expect(result.layout?.rows.flatMap(row => row.cells.flatMap(cell => cell.blocks))).toEqual([added]);
+});

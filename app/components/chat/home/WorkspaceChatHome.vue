@@ -242,7 +242,7 @@ function tileWidth(span: number, columns: number) {
                 </span>
                 <UIcon :name="chevronIcon" class="chat-empty-action-chevron" aria-hidden="true" />
             </UButton>
-            <GeneratedHomeWidget v-else-if="block.kind === 'generated'" :block="block" :html="draftWidgetHtml(draftImages?.[block.assetId])"
+            <GeneratedHomeWidget v-else-if="block.kind === 'generated'" in-grid :block="block" :html="draftWidgetHtml(draftImages?.[block.assetId])"
                 :preview="editing || preview" :preview-workspace-id="previewWorkspaceId" :can-edit="canEdit" @prompt="emit('prompt', $event)" />
             <div v-else-if="block.kind === 'widget'" class="workspace-chat-home-widget">
                 <NuxtErrorBoundary v-if="widgetAvailable(block)">

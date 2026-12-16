@@ -33,7 +33,7 @@ import { validateToolDefinition } from '~~/shared/chat/tool-schema';
  * ```
  */
 export function defineTool<T extends Record<string, unknown>>(
-    def: ToolDefinition
+    def: ToolDefinition & Pick<TypedToolDefinition<T>, 'widget'>
 ): TypedToolDefinition<T> {
     const validation = validateToolDefinition(def);
     if (!validation.valid) throw new Error(`Invalid tool definition: ${validation.error}`);

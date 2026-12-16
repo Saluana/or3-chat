@@ -104,6 +104,10 @@ async function publish(asCopy = false) {
                     <div class="flex max-w-72 flex-col gap-2 p-3 text-sm">
                         <SaveHomeWidget :block="preview.block" :html="html" />
                         <span class="border-t border-default pt-2">{{ published ? 'Already on Home.' : 'Everyone in this workspace will see the widget.' }}</span>
+                        <details v-if="preview.block.tools" class="break-all text-xs">
+                            <summary>Shared tools and arguments</summary>
+                            <pre class="max-h-48 overflow-auto whitespace-pre-wrap">{{ JSON.stringify(preview.block.tools, null, 2) }}</pre>
+                        </details>
                         <div v-if="preview.block.connector" class="break-all text-xs">
                             Shared connector arguments for {{ preview.block.connector.tool }}
                             <pre class="whitespace-pre-wrap">{{ JSON.stringify(preview.block.connector.args, null, 2) }}</pre>

@@ -150,3 +150,19 @@ the same owner check.
 - Deterministic failure and recovery tests: [Chat tool reliability](/documentation/utils/chat-tool-reliability)
 
 Plugins can observe registration changes and narrow eligible tools during native turn preparation. See [workspace lifecycle hooks](/documentation/hooks/reference#workspace-lifecycle-hooks).
+
+## Home tool registration
+
+Opt in on the definition with a top-level `widget` property. The registry keeps the declaration outside provider tool definitions. Only enabled client-capable tools available without a thread qualify. The host validates arguments, checks the account and workspace, and passes `origin: 'widget'`, a null thread and message, and fresh execution IDs. Check the abort signal and call `assertToolAuthorized` again before committing changes. Return JSON as a string from a source handler. Report failures by throwing or returning `{ "ok": false }`.
+
+| Policy | Intended use |
+| --- | --- |
+| `{ mode: 'read', outputSchema: { 'tasks[].id': 'string', 'tasks[].title': 'string' } }` | Side-effect-free reads only. Each viewer personally approves periodic execution for trusted reads. |
+| `{ mode: 'interactive' }` | A low-risk operation such as switching color mode, initiated by a host button. |
+| `{ mode: 'confirm' }` | Require user confirmation of the tool and exact arguments before a write. |
+
+Portable plugin registrations have a separate manual Home permission. A chat default of off does not prevent manual use. Explicit registry disablement blocks Home use as well. The host requires an owner or editor to confirm each call on published Home, including reads. A portable plugin cannot opt into periodic execution.
+
+List only display-safe string, number and boolean paths. Use `text` for plain text. Bind a repeated field such as `tasks[].title` with `<div data-repeat="tasks"><span data-bind="title"></span></div>`. The default limit is four items and the maximum is eight. Results are bounded to 512 characters per string and 64 KiB total.
+
+For an action on a row, declare `row: { repeat: 'tasks', label: 'title', path: 'id', argument: 'taskId' }` on the widget action alongside its tool, plugin ID and fixed args. The read and action must belong to the same plugin. Display the label in the repeated markup. Omit the dynamic argument from fixed args. The host takes the ID from the approved result, validates the complete arguments and refreshes automatic reads after success. Manual reads require another user confirmation. Never accept arbitrary tool names or arguments from a frame.

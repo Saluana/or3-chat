@@ -3537,6 +3537,9 @@ export { isChatToolSelected, type LegacyToolHandler, type ContextualToolHandler,
 import type { ChatToolPreferences } from './tool-preferences';
 import type { WorkflowToolRegistrationPolicy } from '~~/shared/chat/workflow-tool-policy';
 export interface RegisterOptions {
+    widgetRevision?: string;
+    /** Portable tools require a separate user gesture for every invocation. */
+    manualWidget?: boolean;
     ownerPluginId?: string;
     override?: boolean;
     enabled?: boolean;
@@ -3601,7 +3604,7 @@ import type { TypedToolDefinition } from './tool-registry';
  * });
  * ```
  */
-export declare function defineTool<T extends Record<string, unknown>>(def: ToolDefinition): TypedToolDefinition<T>;
+export declare function defineTool<T extends Record<string, unknown>>(def: ToolDefinition & Pick<TypedToolDefinition<T>, 'widget'>): TypedToolDefinition<T>;
 
 // ---- server/hooks/admin-hook-types.ts ----
 /**

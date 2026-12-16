@@ -14,7 +14,9 @@ vi.mock('../../../utils/security/limited-json-body', () => ({ readLimitedJsonBod
 vi.mock('../../../utils/rate-limit/enforce', () => ({ enforceRateLimit: vi.fn() }));
 vi.mock('../../../utils/sync/rate-limiter', () => ({ checkSyncRateLimit: vi.fn(), recordSyncRequest: vi.fn() }));
 vi.mock('../../../workspaces/chat-home', () => ({ readWorkspaceHome: read }));
-vi.mock('../../../workspaces/widget-source', () => ({ fetchWidgetRows: load }));
+vi.mock('../../../workspaces/widget-source', async original => ({
+    ...await original<typeof import('../../../workspaces/widget-source')>(), fetchWidgetRows: load,
+}));
 
 it('limits members to the exact published source and owners to their own workspace', async () => {
     const event = {} as H3Event;
@@ -75,4 +77,13 @@ it('authorizes the published parameter before resolving a member selection', asy
     body.mockResolvedValue({ ...input, option: 1 });
     await handler(event);
     expect(load).toHaveBeenCalledWith({ ...source, url: 'https://example.org/item/2' });
+});
+
+it('only returns a sanitized category for recognized upstream failures', async () => {
+    const { WidgetReadFailure } = await import('../../../workspaces/widget-source');
+    const source = { url: 'https://example.org/slow', format: 'json' };
+    body.mockResolvedValue({ workspaceId: 'w', userId: 'u', id: crypto.randomUUID(), source, preview: true });
+    read.mockResolvedValue({ canEdit: true, canUploadArtwork: true });
+    load.mockRejectedValueOnce(new WidgetReadFailure('timeout'));
+    await expect(handler({} as H3Event)).rejects.toMatchObject({ statusCode: 502, data: { reason: 'timeout' } });
 });

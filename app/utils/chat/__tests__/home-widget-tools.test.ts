@@ -19,7 +19,7 @@ vi.mock('../workspace-access', () => ({
     workspaceToolsAvailable: () => true,
     captureWorkspaceOperation: () => ({ workspaceId, assertCurrent: vi.fn() }),
 }));
-const prefs = vi.hoisted(() => ({ connectorsEnabled: true, tools: { 'or3_connector_grant_private-grant': true } }));
+const prefs = vi.hoisted(() => ({ enabled: true, connectorsEnabled: true, tools: { 'or3_connector_grant_private-grant': true } }));
 vi.mock('../tool-preferences', async original => ({
     ...await original<typeof import('../tool-preferences')>(), readChatToolPreferences: async () => prefs,
 }));
@@ -52,7 +52,7 @@ it('registers owner-only previews, preserves the placement on edits and never wr
         expect(create.available?.(context)).toBe(true);
         const guide = registry.getTool('get_widget_guide')!;
         const validate = registry.getTool('validate_widget')!;
-        const sections = ['design', 'layout', 'images', 'theming', 'data', 'memory', 'animation', 'examples', 'editing'];
+        const sections = ['design', 'layout', 'images', 'theming', 'data', 'tools', 'memory', 'animation', 'examples', 'editing'];
         for (const topic of sections) {
             const section = String(await guide.handler({ topic }, context));
             expect(section).toContain('<img data-src=');
@@ -237,5 +237,44 @@ it('derives image, link and style paths and rejects unapproved destinations and 
     for (const invalid of [html.replace('data-href', 'href'), html.replace('data-src', 'src'),
         html.replaceAll('price', 'cost'), html.replace('gt 10', 'bad syntax')]) {
         expect(widgetIssues({ ...design, html: invalid, source }).length).toBeGreaterThan(0);
+    }
+});
+
+it('discovers and validates selected widget tools without executing them', async () => {
+    const registry = useToolRegistry();
+    const dispose = registerHomeWidgetTools();
+    const handler = vi.fn(() => '{"total":5}');
+    const name = 'example_count';
+    const pluginId = 'example';
+    const tool = registry.registerTool({
+        type: 'function', function: { name, description: 'Count items', parameters: {
+            type: 'object', additionalProperties: false, properties: { count: { type: 'number' } },
+        } },
+        widget: { mode: 'read', outputSchema: { total: 'number' } },
+    }, handler, { ownerPluginId: pluginId });
+    const context = { workspaceId, threadId: 'chat', abortSignal: new AbortController().signal,
+        subject: null, callId: 'call', messageId: null, requestId: 'request' };
+    vi.stubGlobal('$fetch', vi.fn().mockResolvedValue({ revision: 7, canEdit: true, canUploadArtwork: true }));
+    const catalog = () => registry.getTool('list_widget_tools')!.handler({ tool: name }, context);
+    const read = { tool: name, pluginId, args: {} };
+    const widget = { title: 'Counter', fields: [], html: '<span data-bind="total"></span>', tools: { read } };
+    const create = (args: Record<string, unknown>) => registry.getTool('create_home_widget')!.handler(args, context);
+    try {
+        expect(JSON.parse(await catalog())).toMatchObject([{ tool: name, pluginId, mode: 'read', outputSchema: { total: 'number' } }]);
+        expect(JSON.parse(await create(widget)).block.tools.read).toEqual({ ...read, bindings: [{ path: 'total' }] });
+        for (const invalid of [
+            { ...widget, html: '<span data-bind="unknown"></span>' },
+            { ...widget, tools: { read: { ...read, args: { count: 'no' } } } },
+            { ...widget, tools: { read: { ...read, pluginId: undefined } } },
+            { ...widget, tools: { actions: [read] }, html: '<div>Counter</div>' },
+        ]) await expect(create(invalid)).rejects.toThrow();
+        Object.assign(prefs.tools, { [name]: false });
+        expect(await catalog()).toBe('[]');
+        await expect(create(widget)).rejects.toThrow(/list_widget_tools/);
+        expect(handler).not.toHaveBeenCalled();
+    } finally {
+        Reflect.deleteProperty(prefs.tools, name);
+        tool.dispose();
+        dispose();
     }
 });

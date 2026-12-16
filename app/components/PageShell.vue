@@ -65,6 +65,9 @@
                 @copy-link="copyWorkspaceTabLink($event)"
                 @toggle-pin="toggleWorkspaceTabPin($event)"
             >
+                <template #mobile-toolbar>
+                    <div ref="mobileToolbarHost" class="mobile-toolbar-host" />
+                </template>
                 <template #sidebar>
                     <UTooltip :delay-duration="0" :disabled="isMobile" text="Open sidebar">
                         <UButton
@@ -212,6 +215,7 @@
                 }"
                 class="absolute z-50 top-0 w-full h-[46px] inset-0 flex items-center justify-between pr-2 gap-2 pointer-events-none"
             >
+                <div v-if="isMobile" ref="mobileToolbarHost" class="mobile-toolbar-host" />
                 <div
                     class="h-full items-center justify-center px-4 pointer-events-auto md:hidden"
                     :class="{ flex: isMobile, hidden: !isMobile }"
@@ -674,6 +678,8 @@ const layoutRef = ref<InstanceType<typeof ResizableSidebarLayout> | null>(null);
 const { railWidth } = useThemeLayout();
 const sideNavExpandedRef = ref<any | null>(null);
 const showDashboardModal = ref(false);
+const mobileToolbarHost = shallowRef<HTMLElement | null>(null);
+provide('or3:mobile-toolbar-host', mobileToolbarHost);
 provide('or3:dashboard-modal-open', showDashboardModal);
 const dashboardModalActivated = ref(false);
 watch(showDashboardModal, (open) => {
@@ -3428,6 +3434,24 @@ useEventListener(window, 'or3:compact-thread', async (event: Event) => {
 </script>
 <style scoped src="./PageShell.css"></style>
 <style scoped>
+.mobile-toolbar-host {
+    container: home-editor / inline-size;
+}
+#top-nav > .mobile-toolbar-host {
+    display: none;
+    --or3-workspace-chrome-mobile-size: 46px;
+}
+#top-nav:has(.mobile-toolbar-host > *) {
+    padding-inline: 0;
+}
+#top-nav > .mobile-toolbar-host:has(> *) {
+    display: block;
+    width: 100%;
+    pointer-events: auto;
+}
+#top-nav > .mobile-toolbar-host:has(> *) ~ * {
+    display: none;
+}
 .workspace-pane-cached-view {
     position: absolute;
     inset: 0;

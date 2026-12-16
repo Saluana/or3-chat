@@ -8,7 +8,7 @@ import { requireCloudMutation } from '../../utils/security/cloud-mutation';
 import { readLimitedJsonBody } from '../../utils/security/limited-json-body';
 import { checkSyncRateLimit, recordSyncRequest } from '../../utils/sync/rate-limiter';
 import { readWorkspaceHome } from '../../workspaces/chat-home';
-import { fetchWidgetRows } from '../../workspaces/widget-source';
+import { fetchWidgetRows, WidgetReadFailure } from '../../workspaces/widget-source';
 import { requireWorkspaceSession } from './_helpers';
 
 const request = z.strictObject({
@@ -61,7 +61,11 @@ export default defineEventHandler(async event => {
     const resolved = { ...source, url };
     try {
         return await (preview ? fetchWidgetRows(resolved) : publishedRows(workspaceId, resolved));
-    } catch {
+    } catch (error) {
+        // Never forward third-party status text, response bodies or URLs.
+        if (error instanceof WidgetReadFailure) throw createError({
+            statusCode: 502, statusMessage: 'Source read failed.', data: { reason: error.reason },
+        });
         throw createError({ statusCode: 502, statusMessage: 'Could not read this feed. Check its format and direct HTTPS address.' });
     }
 });

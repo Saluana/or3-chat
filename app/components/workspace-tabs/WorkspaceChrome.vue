@@ -11,6 +11,7 @@
         data-workspace-tabs
     >
         <template v-if="mobile">
+            <slot name="mobile-toolbar" />
             <div class="workspace-chrome-mobile-row">
                 <div class="workspace-chrome-mobile-leading">
                     <slot name="sidebar" />
@@ -267,6 +268,9 @@ defineExpose({ openTabSwitcher });
     align-items: stretch;
     padding-top: var(--or3-shell-safe-top, env(safe-area-inset-top, 0px));
     padding-bottom: var(--or3-chrome-pad-block);
+}
+.workspace-chrome--mobile:has(.mobile-toolbar-host > *) .workspace-chrome-mobile-row {
+    display: none;
 }
 .workspace-chrome-mobile-row {
     touch-action: pan-x pinch-zoom;
