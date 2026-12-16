@@ -383,6 +383,9 @@ export default defineNuxtConfig({
         },
     // Load Tailwind + theme variables globally
     css: ['~/assets/css/fonts.css', '~/assets/css/main.css'],
+    postcss: {
+        plugins: { [resolve(__dirname, 'plugins/postcss-touch-hover.mjs')]: {} },
+    },
     // Use the same preference as the theme runtime in Nuxt's pre-paint script.
     colorMode: {
         storageKey: 'theme',
