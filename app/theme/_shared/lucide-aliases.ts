@@ -164,6 +164,7 @@ const LUCIDE_ICON_TOKENS: Record<string, IconToken> = {
     'paint-bucket': 'glyph.palette',
     paintbrush: 'glyph.palette',
     palette: 'glyph.palette',
+    'panel-left': 'ui.open_pane',
     'panel-left-close': 'shell.sidebar.toggle.left',
     'panel-left-open': 'shell.sidebar.toggle.right',
     'panel-right': 'editor.inspector',
