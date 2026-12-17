@@ -26,3 +26,10 @@ export function mediaAttachmentPlan(files: readonly MessageFileRef[], hashes: re
     }
     return { hint: references.size ? '[Media tool references for this message: ' + [...references.values()].join(', ') + ']' : undefined };
 }
+
+/** Never shift attachment positions or silently omit missing retry inputs. */
+export function retryMediaFiles(hashes: readonly string[],
+    metadata: readonly ({ mime_type: string; deleted: boolean } | undefined)[]) {
+    if (hashes.length !== metadata.length || metadata.some(meta => !meta || meta.deleted)) return null;
+    return hashes.map((url, index) => ({ url, type: metadata[index]!.mime_type }));
+}

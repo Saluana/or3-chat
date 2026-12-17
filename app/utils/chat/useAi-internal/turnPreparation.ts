@@ -1,6 +1,6 @@
 import { filterTurnCatalog } from '~/core/hooks/workspace-actions';
 import { workspaceFilesAvailable } from '~/utils/chat/workspace-access';
-import { mediaAttachmentPlan } from '~/utils/or-media/composer';
+import { mediaAttachmentPlan, retryMediaFiles } from '~/utils/or-media/composer';
 import { hasMediaGeneration } from '~~/shared/or-media/types';
 import { maxChatModelImages } from '~~/shared/chat/attachment-limits';
 import type { Ref } from 'vue';
@@ -322,7 +322,9 @@ export function createTurnPreparation(ports: {
 
         ports.flushForSend();
 
-        const prevAssistantRaw = [...rawMessages.value]
+        // A retry already carries the original message's ordered hashes. The
+        // superseded assistant's generated files are not inputs to that message.
+        const prevAssistantRaw = sendMessagesParams.retryReplacement ? undefined : [...rawMessages.value]
             .reverse()
             .find((m) => m.role === 'assistant');
         const prevAssistant = prevAssistantRaw
@@ -581,11 +583,14 @@ export function createTurnPreparation(ports: {
         const referenceTools = !prepared.delegation && hasMediaGeneration(executionTools) && workspaceFilesAvailable()
             ? executionTools : [];
         let referenceFiles = hydratedFiles;
-        if (sendMessagesParams.retryReplacement && !referenceFiles.length && referenceTools.length) {
-            // Retry carries only hashes. Read the saved metadata without reattaching the originals.
-            const hashes = sendMessagesParams.file_hashes ?? [];
-            const metadata = await requestScope.originDb.file_meta.bulkGet(hashes);
-            referenceFiles = metadata.flatMap((meta, i) => meta && !meta.deleted ? [{ type: meta.mime_type, url: hashes[i]! }] : []);
+        if (sendMessagesParams.retryReplacement && !referenceFiles.length && file_hashes.length) {
+            // Retry only carries hashes. Check the originals even when tools were disabled.
+            const metadata = await requestScope.originDb.file_meta.bulkGet(file_hashes);
+            if (!ownsPreparation()) return early({ status: 'aborted', requestId, reason: 'aborted' });
+            const originals = retryMediaFiles(file_hashes, metadata);
+            if (!originals) return early({ status: 'rejected', requestId, reason: 'unavailable',
+                error: 'An original attachment is unavailable. Restore it before retrying this message.' });
+            referenceFiles = originals;
         }
         const media = mediaAttachmentPlan(referenceFiles, file_hashes, referenceTools, { image: imageInput, video: videoInput });
         if (media.blocked) return early({ status: 'rejected', requestId, reason: 'unsupported_input',

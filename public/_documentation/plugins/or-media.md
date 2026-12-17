@@ -39,7 +39,7 @@ Attach media to the current message or ask to reuse a completed generation in th
 
 Click an image or choose **Full screen** below an image or video to open the viewer. Press Escape or choose **Close preview** to return. **Copy image** puts the picture on your clipboard. **Download** saves the original image or video to your device.
 
-Attach a picture or clip, describe what you want and send the message. The attachment stays visible with your original text. ORImages can use attached images. ORVideos can use images or MP4 clips. With a text-only chat model that supports tools, OR3 passes a numbered reference to the model and sends the media to the generation provider when the tool runs. Compatible chat models still receive normal attachments. Use PNG, JPEG, WebP and MP4, up to 20 MiB combined per generation. Workspace storage limits still apply.
+Attach a picture or clip, describe what you want and send the message. The attachment stays visible with your original text. ORImages can use attached images. ORVideos can use images or MP4 clips. With a text-only chat model that supports tools, OR3 passes a numbered reference to the model and sends the media to the generation provider when the tool runs. Compatible chat models still receive normal attachments. Use PNG, JPEG, WebP and MP4, up to 20 MiB combined per generation. Workspace storage limits still apply. Retrying uses the original attachments in their saved order. Restore missing files or re-enable a required media tool before retrying.
 
 ## Pending or missing results
 

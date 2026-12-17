@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest';
 import { images } from '~~/shared/or-media/images';
 import { videos } from '~~/shared/or-media/videos';
-import { mediaAttachmentPlan } from '../composer';
+import { mediaAttachmentPlan, retryMediaFiles } from '../composer';
 
 const image = { type: 'image/jpeg', url: 'photo' };
 const video = { type: 'video/mp4', url: 'clip' };
@@ -26,4 +26,15 @@ it('preserves normal input for a vision model and blocks unsupported media witho
 it('does not authorize an unstored attachment or formats the generation provider cannot read', () => {
     expect(mediaAttachmentPlan([image], [], [imageTool], textOnly).blocked).toBe('image');
     expect(mediaAttachmentPlan([{ ...video, type: 'video/webm' }], ['clip'], [videoTool], textOnly).blocked).toBe('video');
+});
+
+it('rechecks original attachments when a retry loses its media tool or a saved file', () => {
+    const hashes = ['pdf', 'clip'];
+    const pdf = { mime_type: 'application/pdf', deleted: false };
+    const clip = { mime_type: 'video/mp4', deleted: false };
+    const files = retryMediaFiles(hashes, [pdf, clip])!;
+    expect(mediaAttachmentPlan(files, hashes, [], textOnly).blocked).toBe('video');
+    expect(mediaAttachmentPlan(files, hashes, [videoTool], textOnly).hint).toContain('video attachment:2');
+    expect(retryMediaFiles(hashes, [undefined, clip])).toBeNull();
+    expect(retryMediaFiles(hashes, [pdf, { ...clip, deleted: true }])).toBeNull();
 });
