@@ -197,7 +197,7 @@
                     "category": "Records",
                     "categoryOrder": 1,
                     "order": 3,
-                    "summary": "Manage project membership, knowledge, revision-aware source search and memory using the database APIs."
+                    "summary": "Manage project membership, knowledge, revision-aware source search and memory using the database APIs. Learn how Home preserves the scroll position when expanding project shortcuts."
                 },
                 {
                     "name": "posts.md",

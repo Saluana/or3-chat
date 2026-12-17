@@ -6,6 +6,8 @@ Client navigation uses `useProjectSidebar()` from `~/composables/sidebar/useProj
 
 Project activity reuses `SidebarTimeGroupedList` with `type="all"`, `projectId`, and an explicit `query` string. Omitting `query` retains the normal inherited sidebar search. Its optional `header` slot places the project summary in the same virtual scroll container as the activity rows; loading and empty messages stay below that header. Project document filtering includes both document associations and live document sources from Knowledge. Standard selection, rename, delete, and add-to-project events retain their existing sidebar handlers.
 
+Expanding a project shortcut on Home keeps the sidebar at its current scroll position. The project tree initializes its virtual rows from the shared sidebar’s scroll offset.
+
 Kept-alive activity views unsubscribe when hidden and refresh when activated.
 Home's project query loads six live rows (five shortcuts and a Show more sentinel);
 the complete catalog loads only for search or the project picker. Project activity

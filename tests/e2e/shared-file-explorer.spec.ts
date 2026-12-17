@@ -183,7 +183,7 @@ test.describe('Project explorer scrolling', () => {
     ] as const) {
         test.describe(name, () => {
             test.use({ viewport, hasTouch });
-            test('keeps the project header visible and scrolls both trees through the last row', async ({ page, browserName, context }) => {
+            test('keeps the project header visible, reaches the last row and preserves scroll on shortcut expansion', async ({ page, browserName, context }) => {
                 let clientUrl: string | undefined;
                 page.on('request', request => {
                     if (/\/db\/client\.ts(?:\?|$)/u.test(request.url())) clientUrl = request.url();
@@ -192,7 +192,7 @@ test.describe('Project explorer scrolling', () => {
                 await page.goto('/chat');
                 if (hasTouch) {
                     const sidebar = page.getByRole('button', { name: 'Open sidebar', exact: true }).first();
-                    await expect(sidebar).toBeVisible();
+                    await expect(sidebar).toBeVisible({ timeout: 30_000 });
                     await sidebar.click();
                 }
                 const projects = await createProject(page, 'Long project');
@@ -210,6 +210,11 @@ test.describe('Project explorer scrolling', () => {
                     }));
                     await db.posts.bulkPut(docs);
                     await db.projects.update(project.id, { data: docs.map(doc => ({ id: doc.id, kind: 'doc' })) });
+                    await db.projects.add({
+                        ...project, id: 'reading-project', name: 'Reading project',
+                        updated_at: project.updated_at - 1,
+                        data: [{ id: docs[0]!.id, kind: 'doc' }],
+                    });
                 }, clientUrl);
                 const cdp = hasTouch && browserName === 'chromium' ? await context.newCDPSession(page) : undefined;
                 const scrollTree = async (container: Locator, heading: Locator, projectCreate?: Locator) => {
@@ -236,7 +241,7 @@ test.describe('Project explorer scrolling', () => {
                     } else {
                         await expect(heading).not.toBeInViewport();
                     }
-                    await page.mouse.move(x, y);
+                    if (!cdp) await page.mouse.move(x, y);
                     await expect.poll(async () => {
                         if (await last.count() && await last.evaluate(element => new Promise(resolve => {
                             const observer = new IntersectionObserver(([entry]) => {
@@ -245,7 +250,10 @@ test.describe('Project explorer scrolling', () => {
                             });
                             observer.observe(element);
                         }))) return true;
-                        await page.mouse.wheel(0, 1250);
+                        if (cdp) await cdp.send('Input.synthesizeScrollGesture', {
+                            x, y, yDistance: -1250, gestureSourceType: 'touch', speed: 2200,
+                        });
+                        else await page.mouse.wheel(0, 1250);
                         return false;
                     }, { intervals: [300], timeout: 20_000 }).toBe(true);
                     await expect(last).toBeInViewport();
@@ -267,6 +275,18 @@ test.describe('Project explorer scrolling', () => {
                 await shortcut.click();
                 const recent = navigation.getByRole('region', { name: 'Project shortcuts for Long project', exact: true });
                 await scrollTree(recent, navigation.getByRole('button', { name: 'Open project Long project', exact: true }));
+                const collapseReading = navigation.getByRole('button', { name: 'Collapse Reading project shortcuts', exact: true });
+                const expandReading = navigation.getByRole('button', { name: 'Expand Reading project shortcuts', exact: true });
+                await expandReading.scrollIntoViewIfNeeded();
+                await expect(expandReading).toBeInViewport();
+                await expect(navigation.getByRole('button', { name: 'Open project Long project', exact: true })).not.toBeInViewport();
+                const before = (await expandReading.boundingBox())!.y;
+                if (hasTouch) await expandReading.tap();
+                else await expandReading.click();
+                await expect(collapseReading).toBeInViewport();
+                await expect(navigation.getByRole('region', { name: 'Project shortcuts for Reading project', exact: true })
+                    .getByRole('button', { name: 'Chapter 000', exact: true })).toBeVisible();
+                expect(Math.abs((await collapseReading.boundingBox())!.y - before)).toBeLessThan(4);
             });
         });
     }

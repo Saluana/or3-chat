@@ -253,6 +253,9 @@ const virtualizer = useVirtualizer(computed(() => ({
     count: visible.value.length,
     estimateSize: () => rowHeight.value,
     getScrollElement: () => scrollOwner.value,
+    // A shortcut tree can mount while its shared sidebar is already scrolled.
+    enabled: scrollOwner.value !== null,
+    initialOffset: () => scrollOwner.value?.scrollTop ?? 0,
     getItemKey: index => visible.value[index]!.node.key,
     scrollMargin: scrollMargin.value,
     overscan: 8,
