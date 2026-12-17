@@ -182,7 +182,8 @@ test('installed calendar widgets and pane keep independent dates and lose access
     await expect(appPicker.getByRole('button', { name: /^Calendar/ })).toBeVisible();
     await photo('10-widget-picker-apps');
     await page.keyboard.press('Escape');
-    await expect(homeEditor.getByText('Matches published version')).toBeVisible();
+    await expect(appPicker).toBeHidden();
+    await expect(homeEditor.locator('.home-edit-status')).toBeHidden();
     await expect(homeEditor.getByRole('button', { name: 'Publish', exact: true })).toBeDisabled();
     await homeEditor.getByRole('button', { name: 'Done', exact: true }).click();
     await expect(day).toHaveText(selectedDate);

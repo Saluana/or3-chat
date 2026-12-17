@@ -12,8 +12,8 @@ import {
     type ResolvedChatEmptyState,
 } from '~/theme/_shared/chat-empty-state';
 import { chatHomeWidgetSettings, useChatHomeWidgets, useChatHomeWidgetSourcesReady } from '~/composables/plugins/useChatHomeWidgets';
-import { packWorkspaceHomeRow, workspaceHomeTrackCapacity } from '~~/shared/workspace-chat-home/packing';
 import HomeGrid from './HomeGrid.vue';
+import { desktopCanvasWidth, gridGap } from '~~/shared/workspace-chat-home/grid';
 import { workspaceHomeAssetPath, type HomeTile, type WorkspaceHomeBlock, type WorkspaceHomeLayout } from '~~/shared/workspace-chat-home/schema';
 import { draftWidgetHtml } from './widget-library';
 import ChatEmptyStateColorMedia from '../ChatEmptyStateColorMedia.vue';
@@ -23,6 +23,8 @@ const PortableChatHomeWidget = defineAsyncComponent(() => import('~/components/p
 
 const props = defineProps<{
     layout: WorkspaceHomeLayout;
+    phone?: boolean;
+    canvasWidth?: number;
     appearance?: ResolvedChatEmptyState | null;
     mediaVariants?: { light: ResolvedChatEmptyState | null; dark: ResolvedChatEmptyState | null };
     availableActions?: readonly EmptyChatActionId[];
@@ -78,21 +80,17 @@ function trackHold(event: PointerEvent) {
     if (origin && Math.hypot(event.clientX - origin.x, event.clientY - origin.y) > 8) cancelHold();
 }
 onBeforeUnmount(cancelHold);
-const { width: measuredWidth } = useElementSize(root, { width: 780, height: 0 });
-// Switching grids changes this same element's height. Wait for resize
-// delivery to finish and ignore hidden panes when Customize opens.
-const width = ref(780);
-watch(measuredWidth, (next, _, cleanup) => {
-    if (!next || next === width.value) return;
-    const frame = requestAnimationFrame(() => { width.value = next; });
-    cleanup(() => cancelAnimationFrame(frame));
+const { width: measuredWidth } = useElementSize(root, { width: desktopCanvasWidth, height: 0 });
+// Observe only the available track. A hidden live pane retains its last size.
+const paneWidth = ref(desktopCanvasWidth);
+watch(measuredWidth, next => {
+    if (next) paneWidth.value = next;
 });
-const board = computed(() => props.editing || props.layout.grid || width.value < 540);
+// Switch the layout and its geometry together, before the first preview frame.
+const width = computed(() => props.canvasWidth ?? paneWidth.value);
 const active = useCachedViewActivity();
 const catalog = useChatHomeWidgets();
 const widgetSourcesReady = useChatHomeWidgetSourcesReady();
-const capacity = computed(() => workspaceHomeTrackCapacity(width.value));
-
 function widgetEntry(block: Extract<WorkspaceHomeBlock, { kind: 'widget' }>) {
     return catalog.value.find(item => item.pluginId === block.pluginId && item.id === block.widgetId);
 }
@@ -108,34 +106,8 @@ function isVisible(block: WorkspaceHomeBlock) {
     return Boolean(block.text ?? (block.kind === 'heading' ? props.appearance?.heading : props.appearance?.description));
 }
 
-// The theme's start screen is a column: artwork, heading, copy, then a card grid.
-// Rows with that shape dissolve into the same markup (see the styles below), so
-// theme CSS lays them out exactly as it does the built-in screen.
 // Widgets load after the composer is usable; ChatContainer anchors it for them.
 const hasWidgets = computed(() => props.layout.rows.some(row => row.cells.some(cell => cell.blocks.some(block => block.kind === 'widget' || block.kind === 'generated'))));
-const themeColumns = computed(() => props.appearance?.layout === 'stacked' ? 1 : 3);
-const rows = computed(() => props.layout.rows.flatMap(row => {
-    const cells = row.cells.flatMap(cell => {
-        const blocks = cell.blocks.filter(isVisible);
-        return blocks.length || !cell.blocks.length ? [{ ...cell, blocks }] : [];
-    });
-    if (!cells.some(cell => cell.blocks.length)) return [];
-    const actions = cells.every(cell => cell.blocks.every(block => block.kind === 'action'));
-    // A row the owner styled keeps its own box: it never dissolves into the theme's column.
-    const surface = row.style?.surface;
-    const flow = !surface && !row.style?.align && actions && row.columns === themeColumns.value
-            && cells.every(cell => !cell.blocks.length || cell.span === 1 && cell.blocks.length === 1) ? 'native'
-        : row.columns === 1 && !actions && !row.style ? 'stack' : 'grid';
-    // Leave room for the icon, label and chevron even in mixed or styled rows.
-    // Editor gutters must never force an extra column onto a narrow phone.
-    const hasShortcut = cells.some(cell => cell.blocks.some(block => block.kind === 'action'));
-    const tracks = hasShortcut && width.value < 480 ? 1 : capacity.value;
-    const columns = Math.min(row.columns, tracks) as typeof row.columns;
-    const lines = !cells.length ? [[]] : packWorkspaceHomeRow({ ...row, cells }, columns);
-    const placements = lines.flatMap((line, rowIndex) => line.map(cell => ({ cell, gridRow: rowIndex + 1 })));
-    return [{ id: row.id, row, columns, placements, flow, actions: actions && !surface && !row.style?.align }];
-}));
-
 function action(block: Extract<WorkspaceHomeBlock, { kind: 'action' }>) {
     const inherited = props.appearance?.actions.find(item => item.id === block.actionId)
         ?? EMPTY_CHAT_ACTIONS.find(item => item.id === block.actionId)!;
@@ -178,9 +150,6 @@ function variantArt(block: Extract<WorkspaceHomeBlock, { kind: 'artwork' }>, var
     return image ? { ...image, alt: block.alt ?? image.alt } : undefined;
 }
 
-function tileWidth(span: number, columns: number) {
-    return (width.value - (columns - 1) * 16) / columns * span + (span - 1) * 16;
-}
 </script>
 
 <template>
@@ -287,42 +256,21 @@ function tileWidth(span: number, columns: number) {
         </div>
     </DefineBlock>
     <section
-        ref="root" v-bind="rootProps" @pointerdown="startHold" @pointermove="trackHold"
+        ref="root" v-bind="rootProps" :style="canvasWidth ? { width: canvasWidth + 'px' } : undefined" @pointerdown="startHold" @pointermove="trackHold"
         @pointerup="cancelHold" @pointercancel="cancelHold" @pointerleave="cancelHold"
-        class="chat-empty-state workspace-chat-home" :class="{ 'workspace-chat-home--editing': editing, 'workspace-chat-home--widgets': hasWidgets, 'workspace-chat-home--columns': !!board || rows.some(row => row.flow === 'grid') }"
-        :data-layout="appearance?.layout ?? 'cards'" aria-label="Workspace start screen"
+        class="chat-empty-state workspace-chat-home" :class="{ 'workspace-chat-home--editing': editing, 'workspace-chat-home--widgets': hasWidgets }"
+        :data-layout="!phone && appearance?.layout !== 'compact' ? 'desktop' : appearance?.layout ?? 'cards'" aria-label="Workspace start screen"
     >
-        <HomeGrid v-if="board" :layout="layout" :pane-width="width" :compact="width < 540" :editing="editing" :selected="selected"
+        <HomeGrid :class="{ 'simulated-phone': phone && canvasWidth }" :layout="layout" :pane-width="width" :compact="!!phone" :editing="editing" :selected="selected"
             :visible="isVisible" :typing="typing" :label="blockLabel"
             @arrange="(tiles, compact, id) => emit('arrange', tiles, compact, id)"
             @projection="(tiles, compact) => emit('projection', tiles, compact)"
             @select="(block, controls) => emit('select', block, controls)" @pick="emit('pick', $event)"
             @moving="emit('moving', $event)" @add="(x,y) => emit('add', x, y)" @dismiss="emit('dismiss')">
             <template #default="{ block, width: span }">
-                <ReuseBlock :block="block" :square="width < 540 && span === 4" :compact="(width + 12) * span / 12 - 12 < 360" />
+                <ReuseBlock :block="block" :square="phone && span === 4" :compact="(width + gridGap) * span / 12 - gridGap < 360" />
             </template>
         </HomeGrid>
-        <template v-else>
-            <template v-for="row in rows" :key="row.id">
-                <div
-                    class="workspace-chat-home-row"
-                    :class="['workspace-chat-home-row--' + row.flow, { 'chat-empty-actions': row.actions }]"
-                    :data-surface="row.row.style?.surface" :data-spacing="row.row.style?.spacing" :data-align="row.row.style?.align"
-                    :style="row.flow === 'grid' || (row.flow === 'native' && row.columns === 1)
-                        ? { gridTemplateColumns: 'repeat(' + row.columns + ', minmax(0, 1fr))' } : undefined"
-                >
-                    <div
-                        v-for="{ cell, gridRow } in row.placements" :key="cell.id"
-                        class="workspace-chat-home-cell"
-                        :style="row.flow === 'grid' ? { gridColumn: 'span ' + cell.span, gridRow } : undefined"
-                    >
-                        <div v-for="block in cell.blocks" :key="block.id" :data-block="block.id" class="workspace-chat-home-block">
-                            <ReuseBlock :block="block" :compact="tileWidth(cell.span, row.columns) < 360" />
-                        </div>
-                    </div>
-                </div>
-            </template>
-        </template>
     </section>
 </template>
 
@@ -466,92 +414,93 @@ function tileWidth(span: number, columns: number) {
         min-height: 64px;
     }
 }
+/* Desktop Home responds to each tile, independently of the surrounding pane. */
 @container chat-pane (max-width: 620px) {
-    .chat-empty-actions {
+    :where(.chat-empty-state:not([data-layout="desktop"])) .chat-empty-actions {
         gap: 8px;
     }
-    .chat-empty-action {
+    :where(.chat-empty-state:not([data-layout="desktop"])) .chat-empty-action {
         padding: 12px;
         gap: 8px;
     }
-    .chat-empty-action-icon {
+    :where(.chat-empty-state:not([data-layout="desktop"])) .chat-empty-action-icon {
         flex-basis: 32px;
         height: 32px;
     }
-    .chat-empty-action-icon .iconify {
+    :where(.chat-empty-state:not([data-layout="desktop"])) .chat-empty-action-icon .iconify {
         width: 20px;
         height: 20px;
     }
-    .chat-empty-action-description {
+    :where(.chat-empty-state:not([data-layout="desktop"])) .chat-empty-action-description {
         display: none;
     }
-    .chat-empty-description {
+    :where(.chat-empty-state:not([data-layout="desktop"])) .chat-empty-description {
         font-size: 14px;
     }
 }
 @container chat-pane (max-width: 440px) {
-    .chat-empty-actions {
+    :where(.chat-empty-state:not([data-layout="desktop"])) .chat-empty-actions {
         grid-template-columns: 1fr;
         margin-top: 18px;
     }
-    .chat-empty-action {
+    :where(.chat-empty-state:not([data-layout="desktop"])) .chat-empty-action {
         min-height: 44px;
         align-items: center;
         padding: 8px 12px;
     }
-    .chat-empty-artwork {
+    :where(.chat-empty-state:not([data-layout="desktop"])) .chat-empty-artwork {
         max-height: 180px;
         margin-bottom: 12px;
     }
-    .chat-empty-heading {
+    :where(.chat-empty-state:not([data-layout="desktop"])) .chat-empty-heading {
         font-size: 26px;
     }
 }
 @container chat-pane (max-height: 660px) {
-    .chat-empty-artwork {
+    :where(.chat-empty-state:not([data-layout="desktop"])) .chat-empty-artwork {
         height: 120px;
         margin-bottom: 10px;
     }
-    .chat-empty-heading {
+    :where(.chat-empty-state:not([data-layout="desktop"])) .chat-empty-heading {
         font-size: 26px;
     }
-    .chat-empty-description:not([data-home-custom]) {
+    :where(.chat-empty-state:not([data-layout="desktop"])) .chat-empty-description:not([data-home-custom]) {
         display: none;
     }
-    .chat-empty-action {
+    :where(.chat-empty-state:not([data-layout="desktop"])) .chat-empty-action {
         min-height: 44px;
         padding: 8px 12px;
         align-items: center;
     }
-    .chat-empty-action-icon {
+    :where(.chat-empty-state:not([data-layout="desktop"])) .chat-empty-action-icon {
         flex-basis: 28px;
         height: 28px;
     }
-    .chat-empty-action-description {
+    :where(.chat-empty-state:not([data-layout="desktop"])) .chat-empty-action-description {
         display: none;
     }
-    .chat-empty-actions {
+    :where(.chat-empty-state:not([data-layout="desktop"])) .chat-empty-actions {
         margin-top: 16px;
     }
 }
 @container chat-pane (max-height: 420px) {
-    .chat-empty-artwork,
-    :is(.chat-empty-heading, .chat-empty-description):not([data-home-custom]) {
+    :where(.chat-empty-state:not([data-layout="desktop"])) .chat-empty-artwork,
+    :where(.chat-empty-state:not([data-layout="desktop"])) :is(.chat-empty-heading, .chat-empty-description):not([data-home-custom]) {
         display: none;
     }
-    .chat-empty-actions {
+    :where(.chat-empty-state:not([data-layout="desktop"])) .chat-empty-actions {
         grid-template-columns: repeat(3, minmax(0, 1fr));
         margin-top: 0;
         gap: 6px;
     }
-    .chat-empty-action {
+    :where(.chat-empty-state:not([data-layout="desktop"])) .chat-empty-action {
         justify-content: center;
         padding: 8px;
     }
-    .chat-empty-action-icon {
+    :where(.chat-empty-state:not([data-layout="desktop"])) .chat-empty-action-icon {
         display: none;
     }
-    .chat-empty-action-label {
+    :where(.chat-empty-state:not([data-layout="desktop"])) .chat-empty-action-label {
         font-size: 12px;
     }
 }
@@ -605,83 +554,21 @@ function tileWidth(span: number, columns: number) {
     min-width: 0;
     overflow-wrap: anywhere;
 }
+.workspace-chat-home[data-layout="desktop"] {
+    max-width: none;
+    flex: none;
+    margin-inline: auto;
+}
+/* Match a standing phone's query viewport even when its host is a short
+   desktop window. The grid's natural minimum still grows for longer homes. */
+.home-grid.simulated-phone {
+    container: chat-pane / size;
+    height: 720px;
+}
 .workspace-chat-home--editing {
     display: grid;
     gap: 24px;
     margin-inline: auto;
-}
-.workspace-chat-home-row--grid {
-    position: relative;
-    display: grid;
-    gap: 16px;
-    width: 100%;
-    align-items: start;
-}
-.workspace-chat-home-row--grid[data-align="center"] { align-items: center; }
-.workspace-chat-home-row--grid[data-align="end"] { align-items: end; }
-.workspace-chat-home:not(.workspace-chat-home--editing) > .workspace-chat-home-row--grid:not(:first-child) {
-    margin-top: 24px;
-}
-.workspace-chat-home-cell {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr);
-    gap: 12px;
-    min-width: 0;
-    align-content: start;
-}
-/* Row styles an owner picks. Colors come from theme tokens, so every theme and
-   mode keeps its own palette. Spacing beats the theme's card grid on purpose. */
-.workspace-chat-home-row:is([data-surface='frosted'], [data-surface='solid'], [data-surface='tinted']) {
-    padding: 14px;
-    border: var(--md-border-width, 1px) solid var(--home-row-border);
-    border-radius: calc(var(--md-border-radius-large, 14px) + min(12px, var(--md-border-radius-large, 14px)));
-    background: var(--home-row-background);
-}
-.workspace-chat-home-row[data-surface='frosted'] {
-    --home-row-border: color-mix(in srgb, var(--md-outline) 50%, transparent);
-    --home-row-background: color-mix(in srgb, var(--md-surface) 72%, transparent);
-    box-shadow: var(--app-elevation-low, none);
-    -webkit-backdrop-filter: blur(14px);
-    backdrop-filter: blur(14px);
-}
-.workspace-chat-home-row[data-surface='solid'] {
-    --home-row-border: var(--md-outline-variant);
-    --home-row-background: var(--md-surface-container, var(--md-surface));
-}
-.workspace-chat-home-row[data-surface='tinted'] {
-    --home-row-border: color-mix(in srgb, var(--md-primary) 22%, transparent);
-    --home-row-background: color-mix(in srgb, var(--md-primary) 8%, transparent);
-}
-.workspace-chat-home-row[data-spacing='compact'],
-.workspace-chat-home-row[data-spacing='compact'] > .workspace-chat-home-cell { gap: 8px !important; }
-.workspace-chat-home-row[data-spacing='roomy'] { gap: 28px !important; }
-.workspace-chat-home-row[data-spacing='roomy'] > .workspace-chat-home-cell { gap: 20px !important; }
-.workspace-chat-home-block {
-    position: relative;
-    min-width: 0;
-}
-/* Theme-shaped rows dissolve so their artwork, copy and cards become direct
-   children of the column or card grid, exactly like the theme's own screen. */
-.workspace-chat-home-row--stack,
-.workspace-chat-home-row:is(.workspace-chat-home-row--stack, .workspace-chat-home-row--native) > .workspace-chat-home-cell,
-.workspace-chat-home-row:is(.workspace-chat-home-row--stack, .workspace-chat-home-row--native) .workspace-chat-home-block,
-.workspace-chat-home-row:is(.workspace-chat-home-row--stack, .workspace-chat-home-row--native) .workspace-chat-home-block-body {
-    display: contents;
-}
-.workspace-chat-home-row--stack:not(:first-child) > .workspace-chat-home-cell:first-child
-    > .workspace-chat-home-block:first-child > .workspace-chat-home-block-body > * {
-    margin-top: 24px;
-}
-.workspace-chat-home-row--stack :is(.workspace-chat-home-block + .workspace-chat-home-block, .workspace-chat-home-cell + .workspace-chat-home-cell > .workspace-chat-home-block:first-child)
-    > .workspace-chat-home-block-body > :not(.chat-empty-description, .chat-empty-heading) {
-    margin-top: 12px;
-}
-.workspace-chat-home-row--stack .workspace-chat-home-block:not(:has(.chat-empty-artwork)) + .workspace-chat-home-block
-    > .workspace-chat-home-block-body > .chat-empty-heading {
-    margin-top: 12px;
-}
-.workspace-chat-home-row--stack :is(.workspace-chat-home-widget, .workspace-chat-home-action, .workspace-chat-home-placeholder) {
-    align-self: stretch;
 }
 .workspace-chat-home--editing :is(.chat-empty-artwork, .chat-empty-description) {
     margin: 0;

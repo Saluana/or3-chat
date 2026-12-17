@@ -1060,8 +1060,9 @@ html[data-theme="carbon"] {
     }
 
     .chat-input-wrapper {
+        --chat-composer-bottom: 28px;
         min-height: 0px !important;
-        padding-bottom: 28px !important;
+        padding-bottom: var(--chat-composer-bottom) !important;
     }
 
     .chat-inner-input-container {

@@ -49,7 +49,7 @@ async function editor(shortcut?: WorkspaceHomeBlock) {
         props: { open: true, availableActions: ['start-chat', 'create-document'] },
         global: { stubs: {
             GeneratedHomeWidget: true, UIcon: true, UButton: { template: '<button><slot /></button>' },
-            NuxtErrorBoundary: true, UTooltip: { inheritAttrs: false, template: '<slot />' }, UDropdownMenu: true, UModal: { props: ['open'], template: '<div v-if="open"><slot name="body"/><slot name="footer"/></div>' },
+            NuxtErrorBoundary: true, UTooltip: { inheritAttrs: false, template: '<slot />' }, UDropdownMenu: true, UModal: { props: ['open'], template: '<div v-if="open"><slot name="content"/><slot name="body"/><slot name="footer"/></div>' },
             UInput: { props: ['modelValue'], emits: ['update:modelValue'], template: `<input :value="modelValue" @input="$emit('update:modelValue', $event.target.value)" />` },
             UPopover: {
                 props: ['open'], emits: ['update:open'], data: () => ({ expanded: false }),
@@ -82,9 +82,13 @@ it('previews a full row move, supports cancel, commits only on release and resto
         await grip.trigger('pointerup', { ...pointer, clientY: 110 });
         expect(draft()?.grid?.map(t => t.y)).toEqual([1, 1, 0]);
         expect(writeWorkspaceHomeDraft).toHaveBeenCalledTimes(1);
+        await flushPromises();
+        expect(wrapper.get('.home-edit-status').text()).toBe('Draft saved on this device');
         await wrapper.get('[aria-label="Undo layout change"]').trigger('click');
         expect(wrapper.get<HTMLElement>(originalRow).element.style.gridRow).toBe('1 / span 1');
         expect(deleteWorkspaceHomeDraft).toHaveBeenCalledTimes(1);
+        await flushPromises();
+        expect(wrapper.get('.home-edit-status').text()).toBe('');
     } finally { wrapper.unmount(); }
 });
 
@@ -242,6 +246,7 @@ it('offers an explicit way out when local draft persistence keeps failing', asyn
         await wrapper.get(originalRow + ' .tile-grip').trigger('click');
         await wrapper.get('[data-edge="bottom"]').trigger('keydown', { key: 'ArrowDown' });
         await flushPromises();
+        expect(wrapper.get('.home-edit-status').text()).toBe('Check draft storage');
         await wrapper.get('.home-done').trigger('click');
         await flushPromises();
         expect(ask).toHaveBeenCalledWith(expect.stringContaining('Leave without saving'));

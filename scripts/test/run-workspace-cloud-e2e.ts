@@ -218,8 +218,12 @@ ${adapter}`);
             recursive: true,
             filter: path => !['dist', 'node_modules', '.or3-pack'].some(name => path === join(calendarSource, name)),
         });
-        await mkdir(join(calendar, 'node_modules/@or3'), { recursive: true });
-        await symlink(sdk, join(calendar, 'node_modules/@or3/plugin-sdk'));
+        // The package checker follows symlinks. Install the SDK's source
+        // exports inside the fixture so they resolve under node_modules.
+        const installed = join(calendar, 'node_modules/@or3/plugin-sdk');
+        await mkdir(installed, { recursive: true });
+        await cp(join(sdk, 'package.json'), join(installed, 'package.json'));
+        await cp(join(sdk, 'src'), join(installed, 'src'), { recursive: true });
         calendarCandidate = join(root, 'workspace-calendar-candidate');
         await writeFile(join(root, 'launcher.json'), JSON.stringify({ host: '127.0.0.1', port }));
         for (const args of [

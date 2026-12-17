@@ -4,7 +4,7 @@ import { createReusableTemplate, useEventListener, useManualRefHistory, useResiz
 import { useNuxtApp } from '#imports';
 import { NEUTRAL_SURFACES } from '~/theme/_shared/neutral-theme';
 import { contrastRatio } from '~/utils/theme-colors';
-import { isMobile } from '~/state/global';
+import { isMobile as mobileShell } from '~/state/global';
 import type { EmptyChatActionId } from '~/theme/_shared/chat-empty-state';
 import ResponsiveSettingsSurface from '~/components/ui/ResponsiveSettingsSurface.vue';
 import { useSessionContext } from '~/composables/auth/useSessionContext';
@@ -19,7 +19,7 @@ import {
     type WorkspaceHomeColumns, type WorkspaceHomeLayout, type WorkspaceHomeRowStyle,
 } from '~~/shared/workspace-chat-home/schema';
 import { workspaceHomeMaxArtworkBytes, workspaceHomeMaxArtworkUploads, type WorkspaceHomeSettings } from '~~/shared/workspace-chat-home/settings';
-import { appendHomeBlock, blocksOf, bounds, firstOpening, fitTiles, flowPhoneTiles, resizePhoneTile, gridBands, gridOrder, moveBand, newTile, phoneTile, placeTile, pruneGrid, insertPhoneTile } from '~~/shared/workspace-chat-home/grid';
+import { appendHomeBlock, blocksOf, bounds, desktopCanvasWidth, firstOpening, fitTiles, flowPhoneTiles, resizePhoneTile, gridBands, gridOrder, moveBand, newTile, phoneTile, placeTile, pruneGrid, insertPhoneTile } from '~~/shared/workspace-chat-home/grid';
 import { EMPTY_CHAT_ACTIONS } from '~/theme/_shared/chat-empty-state';
 import {
     deleteWorkspaceHomeDraft, readWorkspaceHomeDraft, writeWorkspaceHomeDraft,
@@ -92,11 +92,29 @@ const panel = ref<'backdrop' | 'block'>();
 const sheetPage = ref<'main' | 'layout' | 'content'>('main');
 const target = ref<Target>();
 const moving = ref(false);
-const compact = ref(false);
+// A window resize must never redirect an edit to the other saved layout.
+const isMobile = ref(mobileShell.value);
+const compact = ref(isMobile.value);
+const previewWidth = ref(desktopCanvasWidth);
+const presets = [
+    { label: 'Wide', width: desktopCanvasWidth },
+    { label: 'Split', width: 560 },
+    { label: 'Narrow', width: 360 },
+];
+const availableWidth = ref(desktopCanvasWidth);
+const canvasWidth = computed(() => Math.min(availableWidth.value, compact.value ? 370 : preview.value ? previewWidth.value : desktopCanvasWidth));
+function chooseLayout(phone: boolean) {
+    if (compact.value === phone) return;
+    finishCopy();
+    clearSelection();
+    compact.value = phone;
+    announce(phone ? 'Phone layout selected.' : 'Desktop layout selected.');
+}
 const toolbarHost = inject('or3:mobile-toolbar-host', shallowRef<HTMLElement | null>(null));
 const docked = computed(() => isMobile.value && !!toolbarHost.value);
 const toolbar = ref<HTMLElement>();
-const phoneCanvas = ref(false);
+const [DefineEditor, ReuseEditor] = createReusableTemplate();
+const [DefineTools, ReuseTools] = createReusableTemplate();
 const projection = shallowRef<HomeTile[]>([]);
 const selectedTile = computed(() => projection.value.find(tile => tile.id === selected.value));
 const selectedBand = computed(() => gridBands(projection.value).findIndex(b => b.ids.includes(selected.value)));
@@ -111,7 +129,7 @@ const [DefineIconPicker, ReuseIconPicker] = createReusableTemplate();
 const [DefineWidgetSettings, ReuseWidgetSettings] = createReusableTemplate();
 /** Desktop block toolbar, placed in editor coordinates where it covers nothing. */
 const tools = ref<HTMLElement>();
-const toolsAt = shallowRef<{ left: number; top: number; above: boolean }>();
+const toolsAt = shallowRef<{ left: number; top: number; above: boolean; menuHeight: number }>();
 /** Viewport offset that keeps small menus below the editing bar. */
 const menuTop = ref(16);
 const iconQuery = ref('');
@@ -221,7 +239,7 @@ function insertSaved(entry: SavedWidget) {
 
 const pickerGroups = computed(() => {
     const terms = searchTerms(query.value.trim().slice(0, 120));
-    type Entry = { label: string; icon: string; aliases?: string; remove?: () => void; onSelect: () => void };
+    type Entry = { label: string; icon: string; source?: string; aliases?: string; remove?: () => void; onSelect: () => void };
     const group = (label: string, items: Entry[]) => ({
         label, items: items.filter(item => {
             const name = searchTerms(item.label + ' ' + (item.aliases ?? '')).join(' ');
@@ -262,7 +280,7 @@ const pickerGroups = computed(() => {
         group('Content', builtins.filter(item => item.kind !== 'action').map(builtin)),
         group('Shortcuts', builtins.filter(item => item.kind === 'action' && props.availableActions.includes(item.actionId)).map(builtin)),
         group('From apps', widgets.value.map(widget => ({
-            label: widget.label, aliases: widget.pluginName,
+            label: widget.label, aliases: widget.pluginName, source: widget.pluginName,
             icon: widget.icon?.replace('lucide:', 'i-lucide-') ?? 'i-lucide-puzzle',
             onSelect: () => addWidget(widget),
         }))),
@@ -356,7 +374,6 @@ async function load() {
     if (!scope || !open.value) return;
     loading.value = true;
     anotherEditor.value = false;
-    phoneCanvas.value = false;
     state.value = undefined;
     saving.value = false;
     uploading.value = false;
@@ -523,8 +540,7 @@ watch([panel, selected, canvas], () => {
 }, { flush: 'post' });
 
 function project(tiles: HomeTile[], narrow: boolean) {
-    projection.value = tiles;
-    compact.value = narrow;
+    if (narrow === compact.value) projection.value = tiles;
 }
 
 function setPhoneGrid(layout: WorkspaceHomeLayout, tiles: HomeTile[]) {
@@ -630,7 +646,9 @@ function appendBlock(block: WorkspaceHomeBlock, preferred?: WorkspaceHomeColumns
     });
     if (!locate(canvas.value, block.id)) return;
     target.value = undefined;
-    focusInserted(block);
+    selectBlock(block.id);
+    if (isMobile.value) focusInserted(block);
+    else pendingFocus = block;
     void nextTick(() => blockElement(block.id)?.scrollIntoView({ block: 'nearest' }));
 }
 
@@ -664,8 +682,16 @@ function updateBlock(message: string, apply: (block: WorkspaceHomeBlock) => void
     });
 }
 
+// The gallery traps focus until its close animation finishes.
+let pendingFocus: WorkspaceHomeBlock | undefined;
+function restorePickerFocus(event: Event) {
+    const block = pendingFocus;
+    pendingFocus = undefined;
+    if (!block || target.value || selected.value !== block.id) return;
+    event.preventDefault();
+    focusInserted(block);
+}
 function focusInserted(block: WorkspaceHomeBlock) {
-    selectBlock(block.id);
     if (!isText(block)) return focusBlock(block.id);
     void nextTick(() => {
         const field = blockElement(block.id)?.querySelector<HTMLElement>('[contenteditable]');
@@ -690,6 +716,14 @@ function selectBlock(id: string, openSettings = !isMobile.value) {
 }
 
 const editor = ref<HTMLElement>();
+// A background click focuses the dialog itself. Listen at that boundary,
+// leaving portalled pickers and confirmation dialogs to own their shortcuts.
+const keyboardRoot = computed(() => isMobile.value ? editor.value
+    : editor.value?.closest<HTMLElement>('[role="dialog"]') ?? editor.value);
+useEventListener(keyboardRoot, 'keydown', keyboard);
+useResizeObserver(editor, ([entry]) => {
+    if (entry?.contentRect.width) availableWidth.value = Math.floor(entry.contentRect.width);
+});
 function focusControl(selector: string) {
     void nextTick(() => editor.value?.querySelector<HTMLElement>(selector)?.focus());
 }
@@ -697,7 +731,7 @@ function focusControl(selector: string) {
 /** Prefer the space above the selection, then look for a clear gap beside the stack. */
 function placeTools() {
     const root = editor.value;
-    const bar = toolbar.value?.getBoundingClientRect().bottom ?? 0;
+    const bar = (root?.querySelector('.home-edit-controls') ?? toolbar.value)?.getBoundingClientRect().bottom ?? 0;
     menuTop.value = Math.round(bar) + 8;
     const element = tools.value;
     const block = blockElement(selected.value);
@@ -706,35 +740,46 @@ function placeTools() {
         return;
     }
     const frame = root.getBoundingClientRect();
+    const anchor = element.parentElement!.getBoundingClientRect();
     const target = block.getBoundingClientRect();
     const { width, height } = element.getBoundingClientRect();
     // Prefer a clear slot above or below, then the free gutter beside the block.
     const gap = 12;
-    const roomAbove = target.top - gap - height >= menuTop.value;
-    const pane = (root.closest('.chat-input-wrapper') ?? root).getBoundingClientRect();
+    const pane = (root.closest('.home-studio, .chat-input-wrapper') ?? root).getBoundingClientRect();
     const center = Math.min(Math.max(target.left + (target.width - width) / 2, frame.left), frame.right - width);
     const aboveY = target.top - gap - height;
     const belowY = target.bottom + gap;
-    const sideY = Math.max(menuTop.value, target.top + (target.height - height) / 2);
-    const occupied = [...root.querySelectorAll('.workspace-chat-home-block, .grid-add')]
+    // Line up the menu edge with the bottom of a shortcut so the icon
+    // picker can extend beyond the side gutter without obscuring the preview.
+    const sideY = Math.max(menuTop.value, target.bottom - height);
+    const add = root.querySelector('.grid-add')?.getBoundingClientRect();
+    const occupied = [...root.querySelectorAll('.workspace-chat-home-block')]
         .filter(node => node !== block).map(node => node.getBoundingClientRect());
     const candidates = [
         { left: center, top: aboveY }, { left: center, top: belowY },
         { left: target.right + 16, top: sideY }, { left: target.left - width - 16, top: sideY },
     ];
-    const spot = candidates.find(({ left, top }) =>
+    const clear = candidates.find(({ left, top }) =>
         left >= pane.left + 6 && left + width < pane.right - 6 && top >= menuTop.value && top + height < pane.bottom &&
-        !occupied.some(rect => rect.left < left + width && rect.right > left && rect.top < top + height && rect.bottom > top))
-        ?? { left: center, top: roomAbove ? aboveY : belowY };
-    const above = spot.top < target.top;
-    // Screen measurements include the app's UI zoom; CSS offsets do not.
+        (!add || top + height <= add.top || top >= add.bottom) &&
+        !occupied.some(rect => rect.left < left + width && rect.right > left && rect.top < top + height && rect.bottom > top));
+    // No free slot? The toolbar stays in the sticky layout strip, in flow.
+    // Its contents must never hide a neighboring widget or the Add button.
+    if (!clear) {
+        toolsAt.value = undefined;
+        return;
+    }
+    const above = clear.top < target.top;
     const zoom = frame.width / root.offsetWidth || 1;
+    const room = above ? clear.top - menuTop.value : pane.bottom - clear.top - height;
     toolsAt.value = {
-        left: Math.round((spot.left - frame.left) / zoom), top: Math.round((spot.top - frame.top) / zoom), above,
+        left: Math.round((clear.left - frame.left - frame.width / 2) / zoom),
+        top: Math.round((clear.top - anchor.top) / zoom), above,
+        menuHeight: Math.max(140, Math.floor((room - 32) / zoom) - 24),
     };
 }
 watch([selected, canvas, preview, isMobile, panel], () => nextTick(placeTools), { flush: 'post', deep: true });
-useResizeObserver([editor, tools], () => placeTools());
+useResizeObserver([editor, tools, toolbar], () => placeTools());
 useEventListener(window, 'resize', () => placeTools(), { passive: true });
 useEventListener(window, 'scroll', () => placeTools(), { capture: true, passive: true });
 
@@ -825,7 +870,8 @@ function undo(redo = false) {
     announce(redo ? 'Redid the last change.' : 'Undid the last change.');
 }
 function keyboard(event: KeyboardEvent) {
-    if (event.key === 'Escape' && !event.defaultPrevented) {
+    if (event.defaultPrevented || event.isComposing) return;
+    if (event.key === 'Escape') {
         if (event.target instanceof HTMLElement && event.target.closest('[contenteditable]')) return;
         event.preventDefault();
         if (panel.value) {
@@ -1147,16 +1193,10 @@ const status = computed(() => {
     if (draftWarning.value) return { tone: 'warning', label: 'Check draft storage' };
     if (writing.value) return { tone: 'draft', label: 'Saving draft…' };
     if (dirty.value) return { tone: 'draft', label: 'Draft saved on this device' };
-    if (!state.value?.layout) return null;
-    return { tone: 'idle', label: 'Matches published version' };
+    return null;
 });
 const moreItems = computed(() => [[
     ...isMobile.value ? [{ label: 'Backdrop', icon: 'i-lucide-wallpaper', onSelect: () => { clearSelection(); panel.value = 'backdrop'; } }] : [],
-    ...!isMobile.value && (!compact.value || phoneCanvas.value) ? [{
-        label: phoneCanvas.value ? 'Back to desktop layout' : 'Edit phone layout',
-        icon: phoneCanvas.value ? 'i-lucide-monitor' : 'i-lucide-smartphone',
-        onSelect: () => { clearSelection(); phoneCanvas.value = !phoneCanvas.value; },
-    }] : [],
     ...compact.value && canvas.value.compactGrid ? [{ label: 'Use desktop order', icon: 'i-lucide-rotate-ccw', onSelect: resetPhoneLayout }] : [],
     { label: 'Close gaps', icon: 'i-lucide-layout-grid', disabled: !blockCount.value, onSelect: tidy },
     { label: 'Reset to theme', icon: 'i-lucide-rotate-ccw', disabled: layout.value === null, onSelect: resetToTheme },
@@ -1169,11 +1209,12 @@ onMounted(() => { announce('Editing the start screen. Select anything to change 
 </script>
 
 <template>
+    <DefineEditor>
     <div
-        ref="editor" class="home-edit chat-empty-state" :class="{ 'home-edit--preview': preview, 'home-phone-canvas': phoneCanvas }"
+        ref="editor" class="home-edit" :class="{ 'chat-empty-state': isMobile, 'home-edit--preview': preview }"
         :style="sheetSpace ? { paddingBottom: sheetSpace + 'px' } : undefined"
-        :data-layout="appearance?.layout ?? 'cards'"
-        role="region" aria-label="Customize start screen" @keydown="keyboard"
+        :data-layout="isMobile ? appearance?.layout ?? 'cards' : undefined"
+        role="region" aria-label="Customize start screen"
     >
         <div role="status" aria-live="polite" class="sr-only">{{ notice }}</div>
         <div v-if="recovery && !panel && !preview" class="home-recovery">
@@ -1410,7 +1451,9 @@ onMounted(() => { announce('Editing the start screen. Select anything to change 
                             </label>
                         </section>
                         <section v-else-if="selectedBlock.kind === 'action'" class="home-sheet-section">
-                            <div class="home-sheet-line justify-between">
+                            <!-- Editing the first field reveals Reset on blur. Reserve its
+                                 height so Close stays under the finger during the tap. -->
+                            <div class="home-sheet-line min-h-11 justify-between">
                                 <h4>Shortcut</h4>
                                 <UButton v-if="selectedBlock.label || selectedBlock.icon || selectedBlock.iconImage || selectedBlock.description !== undefined" color="neutral" variant="ghost" size="sm" icon="i-lucide-rotate-ccw" class="-me-2.5" @click="updateBlock('Restored the theme action.', block => { if (block.kind === 'action') { delete block.label; delete block.description; delete block.icon; delete block.iconImage; } })">Use theme defaults</UButton>
                             </div>
@@ -1438,7 +1481,7 @@ onMounted(() => { announce('Editing the start screen. Select anything to change 
         <input ref="fileInput" type="file" accept="image/jpeg,image/png,image/webp" hidden @change="upload" />
         <!-- Keep the draft backdrop outside the phone scroller so it covers
              the same pane as the published backdrop, including the composer. -->
-        <Teleport :to="backdropHost ?? 'body'" :disabled="!backdropHost">
+        <Teleport :to="backdropHost ?? 'body'" :disabled="!isMobile || !backdropHost">
             <WorkspaceChatHomeBackdrop
                 class="home-edit-backdrop"
                 :backdrop="canvas.backdrop" :appearance="appearance" :media-variants="mediaVariants"
@@ -1446,91 +1489,197 @@ onMounted(() => { announce('Editing the start screen. Select anything to change 
             />
         </Teleport>
 
-        <!-- Editor toolbar -->
-        <Teleport :to="toolbarHost ?? 'body'" :disabled="!docked">
-            <div ref="toolbar" class="home-edit-bar" :class="{ 'phone-bar': isMobile, docked }" @keydown="docked && keyboard($event)" role="toolbar" aria-label="Start screen editing">
-                <UButton color="neutral" variant="ghost" icon="i-lucide-plus" aria-label="Open widget gallery" title="Widgets"
-                    :disabled="preview || !state?.canEdit || state.readFailed || blockCount >= maxBlocks" @click="showPicker()">
-                    <span class="home-label">Widgets</span>
-                </UButton>
-                <div class="home-seg" role="group" aria-label="Editor view">
-                    <button v-if="!isMobile || preview" type="button" title="Edit" :aria-pressed="!preview" @click="preview = false">
-                        <UIcon name="i-lucide-pencil" aria-hidden="true" /><span class="home-label">Edit</span>
-                    </button>
-                    <button v-if="!isMobile || !preview" type="button" title="Preview" :aria-pressed="preview" @click="preview = true; clearSelection()">
-                        <UIcon name="i-lucide-eye" aria-hidden="true" /><span class="home-label">Preview</span>
-                    </button>
-                </div>
-                <!-- Keep Undo and Redo available in Preview. -->
-                <div class="home-edit-tools" :inert="!state?.canEdit || state.readFailed">
-                    <span class="home-edit-divider" aria-hidden="true" />
-                    <UTooltip text="Undo" :kbds="['meta', 'z']">
-                        <UButton icon="i-lucide-undo-2" color="neutral" variant="ghost" aria-label="Undo layout change" class="home-bar-icon" :disabled="!history.canUndo.value" @click="undo()" />
-                    </UTooltip>
-                    <UTooltip text="Redo" :kbds="['meta', 'shift', 'z']">
-                        <UButton icon="i-lucide-redo-2" color="neutral" variant="ghost" aria-label="Redo layout change" class="home-bar-icon" :disabled="!history.canRedo.value" @click="undo(true)" />
-                    </UTooltip>
-                    <UPopover
-                        v-if="!isMobile" :open="panel === 'backdrop'" :disabled="preview" :content="{ ...menu(), align: 'start' }"
-                        @update:open="(value: boolean) => { if (value) { clearSelection(); panel = 'backdrop'; } else if (panel === 'backdrop') panel = undefined; }"
-                    >
-                        <UButton
-                            icon="i-lucide-wallpaper" color="neutral" :variant="panel === 'backdrop' ? 'soft' : 'ghost'"
-                            class="home-edit-label-button" title="Backdrop" :aria-pressed="panel === 'backdrop'"
-                        ><span class="home-label">Backdrop</span></UButton>
-                        <template #content><div class="home-menu"><ReuseBackdrop /></div></template>
+        <DefineTools>
+            <div
+                v-if="!isMobile && !preview && selectedBlock && panel === 'block'" v-show="!moving"
+                ref="tools" class="home-tools" :class="{ floating: toolsAt }" role="toolbar" aria-label="Block tools"
+                :style="toolsAt ? { left: 'calc(50% + ' + toolsAt.left + 'px)', top: toolsAt.top + 'px' } : undefined"
+            >
+                <template v-if="selectedBlock.kind === 'action'">
+                    <UPopover :content="toolMenu" @update:open="(value: boolean) => { if (!value) closeIcons(); }">
+                        <UButton color="neutral" variant="ghost" size="sm" :icon="selectedBlock.iconImage ? 'i-lucide-image' : selectedBlock.icon?.replace('lucide:', 'i-lucide-') ?? 'i-lucide-shapes'" trailing-icon="i-lucide-chevron-down">Icon</UButton>
+                        <template #content>
+                            <div class="home-menu home-menu--icons" :style="toolsAt && { '--picker-height': toolsAt.menuHeight + 'px' }">
+                                <ReuseIconPicker />
+                            </div>
+                        </template>
                     </UPopover>
-                    <UDropdownMenu :disabled="preview" :items="moreItems" :content="{ align: 'end' }">
-                        <UButton icon="i-lucide-ellipsis" color="neutral" variant="ghost" aria-label="More layout options" class="home-bar-icon" />
-                    </UDropdownMenu>
-                </div>
-                <span class="home-edit-divider" aria-hidden="true" />
-                <UButton color="neutral" variant="ghost" class="home-done" :disabled="saving" @click="done()">Done</UButton>
-                <UButton
-                    class="home-publish" aria-label="Publish" icon="i-lucide-send"
-                    :disabled="!state?.canEdit || state.readFailed || !dirty || conflict || missingArtwork.size > 0 || loading || uploading || saving"
-                    @click="finishCopy(); confirm = true"
-                ><span class="home-publish-label">Publish</span></UButton>
+                    <UTooltip text="Use theme label, description, and icon">
+                        <UButton
+                            color="neutral" variant="ghost" size="sm" square icon="i-lucide-rotate-ccw" aria-label="Use theme defaults"
+                            @click="updateBlock('Restored the theme action.', block => { if (block.kind === 'action') { delete block.label; delete block.description; delete block.icon; delete block.iconImage; } })"
+                        />
+                    </UTooltip>
+                </template>
+                <template v-else-if="selectedBlock.kind === 'heading' || selectedBlock.kind === 'text'">
+                    <UPopover :content="toolMenu">
+                        <UButton color="neutral" variant="ghost" size="sm" icon="i-lucide-palette" trailing-icon="i-lucide-chevron-down">Color</UButton>
+                        <template #content>
+                            <div class="home-menu">
+                                <ReuseTextColor />
+                            </div>
+                        </template>
+                    </UPopover>
+                    <UTooltip text="Use theme text">
+                        <UButton
+                            color="neutral" variant="ghost" size="sm" square icon="i-lucide-rotate-ccw" aria-label="Use theme text"
+                            @click="updateBlock('Restored the theme text.', block => { if (block.kind === 'heading' || block.kind === 'text') delete block.text; })"
+                        />
+                    </UTooltip>
+                </template>
+                <template v-else-if="selectedBlock.kind === 'artwork'">
+                    <UButton color="neutral" variant="ghost" size="sm" icon="i-lucide-upload" :disabled="uploading || !state?.canUploadArtwork" @click="chooseMedia({ blockId: selected })">Replace</UButton>
+                    <UPopover :content="toolMenu">
+                        <UButton color="neutral" variant="ghost" size="sm" icon="i-lucide-text" trailing-icon="i-lucide-chevron-down">Alt text</UButton>
+                        <template #content>
+                            <label class="home-menu home-field">
+                                <span>Description for screen readers</span>
+                                <UInput :model-value="selectedBlock.alt" maxlength="250" placeholder="What the image shows" @change="updateBlock('Updated alternative text.', block => { if (block.kind === 'artwork') block.alt = fieldValue($event); })" />
+                            </label>
+                        </template>
+                    </UPopover>
+                    <UTooltip text="Use theme art">
+                        <UButton
+                            color="neutral" variant="ghost" size="sm" square icon="i-lucide-rotate-ccw" aria-label="Use theme art"
+                            @click="updateBlock('Restored theme artwork.', block => { if (block.kind === 'artwork') { delete block.image; delete block.alt; } })"
+                        />
+                    </UTooltip>
+                    <UTooltip text="Hide image">
+                        <UButton color="neutral" variant="ghost" size="sm" square icon="i-lucide-eye-off" aria-label="Hide image" @click="updateBlock('Hid artwork.', block => { if (block.kind === 'artwork') block.image = null; })" />
+                    </UTooltip>
+                </template>
+                <template v-else-if="selectedBlock.kind === 'widget' || selectedBlock.kind === 'generated'">
+                    <SaveHomeWidget v-if="selectedBlock.kind === 'generated'" compact :block="selectedBlock" :html="draftWidgetHtml(images[selectedBlock.assetId])" />
+                    <UPopover v-if="hasWidgetSettings" :content="toolMenu">
+                        <UButton color="neutral" variant="ghost" size="sm" icon="i-lucide-settings-2" trailing-icon="i-lucide-chevron-down">Settings</UButton>
+                        <template #content><div class="home-menu"><ReuseWidgetSettings /></div></template>
+                    </UPopover>
+                    <UButton color="neutral" variant="ghost" size="sm" icon="i-lucide-repeat-2" @click="replaceWidget">Replace</UButton>
+                </template>
+                <UPopover v-if="selectedTile" :content="toolMenu">
+                    <UTooltip text="Resize">
+                        <UButton color="neutral" variant="ghost" size="sm" square icon="i-lucide-move-horizontal" aria-label="Resize" />
+                    </UTooltip>
+                    <template #content><div class="home-menu"><ReuseWidth /></div></template>
+                </UPopover>
+                <span class="home-tools-divider" aria-hidden="true" />
+                <UTooltip text="Duplicate">
+                    <UButton color="neutral" variant="ghost" size="sm" square icon="i-lucide-copy" aria-label="Duplicate" :disabled="blockCount >= maxBlocks" @click="duplicateBlock" />
+                </UTooltip>
+                <UTooltip text="Remove">
+                    <UButton color="error" variant="ghost" size="sm" square icon="i-lucide-trash-2" aria-label="Remove" @click="removeBlock" />
+                </UTooltip>
             </div>
-        </Teleport>
-        <div v-if="!docked" class="home-edit-status" :data-tone="status?.tone" aria-live="polite">
-            <span v-if="compact">Phone layout</span>
-            <span v-if="loading || status">{{ loading ? 'Loading…' : status?.label }}</span>
-        </div>
-        <!-- Only things that need the owner's attention appear here. -->
-        <div class="home-edit-notices">
-            <div v-if="error" class="home-callout" data-tone="error" role="alert">
-                <UIcon name="i-lucide-circle-alert" aria-hidden="true" />
-                <span>{{ error }}</span>
-                <UButton v-if="!state || state.readFailed" size="sm" color="neutral" variant="soft" @click="load">Try again</UButton>
-            </div>
-            <div v-if="conflict" class="home-callout" data-tone="warning" role="alert">
-                <UIcon name="i-lucide-git-compare" aria-hidden="true" />
-                <span>Another version was published. This device still has your draft.</span>
-                <UButton size="sm" color="neutral" variant="soft" @click="resolveConflict(true)">Keep my draft</UButton>
-                <UButton size="sm" color="neutral" variant="ghost" @click="resolveConflict(false)">Reload saved version</UButton>
-            </div>
-            <div v-if="missingArtwork.size" class="home-callout" data-tone="warning" role="alert">
-                <span>Some artwork was removed from the published screen or a widget was replaced. Replace or remove it before publishing. Your other edits will stay.</span>
-                <UButton size="sm" color="neutral" variant="soft" @click="removeMissingArtwork">Remove missing artwork and widgets</UButton>
-            </div>
-            <p v-if="draftWarning" class="home-callout" role="status">
-                <UIcon name="i-lucide-hard-drive" aria-hidden="true" /><span>{{ draftWarning }}</span>
-                <UButton v-if="anotherEditor" size="sm" color="neutral" variant="soft" @click="reloadDraft">Load other draft</UButton>
-            </p>
-            <p v-if="widgetEditNotice" class="home-callout" role="status">
-                <UIcon name="i-lucide-info" aria-hidden="true" /><span>{{ widgetEditNotice }}</span>
-            </p>
-            <p v-if="state && !state.canEdit && !state.readFailed" class="home-callout" role="status">
-                <UIcon name="i-lucide-lock" aria-hidden="true" />
-                <span>This workspace provider does not support start screen publishing.</span>
-            </p>
-        </div>
+        </DefineTools>
 
+        <div class="home-edit-controls">
+            <Teleport :to="toolbarHost ?? 'body'" :disabled="!docked">
+                <div ref="toolbar" class="home-edit-bar" :class="{ 'phone-bar': isMobile, docked }" @keydown="docked && keyboard($event)" role="toolbar" aria-label="Start screen editing">
+                    <UButton color="neutral" variant="ghost" icon="i-lucide-plus" aria-label="Open widget gallery" title="Widgets"
+                        :disabled="preview || !state?.canEdit || state.readFailed || blockCount >= maxBlocks" @click="showPicker()">
+                        <span class="home-label">Widgets</span>
+                    </UButton>
+                    <div class="home-seg" role="group" aria-label="Editor view">
+                        <button v-if="!isMobile || preview" type="button" title="Edit" :aria-pressed="!preview" @click="preview = false">
+                            <UIcon name="i-lucide-pencil" aria-hidden="true" /><span class="home-label">Edit</span>
+                        </button>
+                        <button v-if="!isMobile || !preview" type="button" title="Preview" :aria-pressed="preview" @click="preview = true; clearSelection()">
+                            <UIcon name="i-lucide-eye" aria-hidden="true" /><span class="home-label">Preview</span>
+                        </button>
+                    </div>
+                    <!-- Keep Undo and Redo available in Preview. -->
+                    <div class="home-edit-tools" :inert="!state?.canEdit || state.readFailed">
+                        <span class="home-edit-divider" aria-hidden="true" />
+                        <UTooltip text="Undo" :kbds="['meta', 'z']">
+                            <UButton icon="i-lucide-undo-2" color="neutral" variant="ghost" aria-label="Undo layout change" class="home-bar-icon" :disabled="!history.canUndo.value" @click="undo()" />
+                        </UTooltip>
+                        <UTooltip text="Redo" :kbds="['meta', 'shift', 'z']">
+                            <UButton icon="i-lucide-redo-2" color="neutral" variant="ghost" aria-label="Redo layout change" class="home-bar-icon" :disabled="!history.canRedo.value" @click="undo(true)" />
+                        </UTooltip>
+                        <UPopover
+                            v-if="!isMobile" :open="panel === 'backdrop'" :disabled="preview" :content="{ ...menu(), align: 'start' }"
+                            @update:open="(value: boolean) => { if (value) { clearSelection(); panel = 'backdrop'; } else if (panel === 'backdrop') panel = undefined; }"
+                        >
+                            <UButton
+                                icon="i-lucide-wallpaper" color="neutral" :variant="panel === 'backdrop' ? 'soft' : 'ghost'"
+                                class="home-edit-label-button" title="Backdrop" :aria-pressed="panel === 'backdrop'"
+                            ><span class="home-label">Backdrop</span></UButton>
+                            <template #content><div class="home-menu"><ReuseBackdrop /></div></template>
+                        </UPopover>
+                        <UDropdownMenu :disabled="preview" :items="moreItems" :content="{ align: 'end' }">
+                            <UButton icon="i-lucide-ellipsis" color="neutral" variant="ghost" aria-label="More layout options" class="home-bar-icon" />
+                        </UDropdownMenu>
+                    </div>
+                    <span class="home-edit-divider" aria-hidden="true" />
+                    <UButton color="neutral" variant="ghost" class="home-done" :disabled="saving" @click="done()">Done</UButton>
+                    <UButton
+                        class="home-publish" aria-label="Publish" icon="i-lucide-send"
+                        :disabled="!state?.canEdit || state.readFailed || !dirty || conflict || missingArtwork.size > 0 || loading || uploading || saving"
+                        @click="finishCopy(); confirm = true"
+                    ><span class="home-publish-label">Publish</span></UButton>
+                </div>
+            </Teleport>
+            <div v-if="!isMobile" class="home-layout-controls">
+                <div class="home-seg" role="group" aria-label="Layout to customize">
+                    <button type="button" :aria-pressed="!compact" @click="chooseLayout(false)">
+                        <UIcon name="i-lucide-monitor" aria-hidden="true" />Desktop
+                    </button>
+                    <button type="button" :aria-pressed="compact" @click="chooseLayout(true)">
+                        <UIcon name="i-lucide-smartphone" aria-hidden="true" />Phone
+                    </button>
+                </div>
+                <ReuseTools />
+                <template v-if="preview && !compact">
+                    <div class="home-seg" role="group" aria-label="Preview sizes">
+                        <button v-for="size in presets" :key="size.width" type="button"
+                            :aria-pressed="previewWidth === size.width" @click="previewWidth = size.width">{{ size.label }}</button>
+                    </div>
+                    <label class="home-preview-size">
+                        <input v-model.number="previewWidth" aria-label="Preview width" type="range"
+                            min="280" :max="Math.min(desktopCanvasWidth, availableWidth)" step="1" />
+                        <output>{{ canvasWidth }} px</output>
+                    </label>
+                </template>
+            </div>
+            <div v-if="!docked" class="home-edit-status" :data-tone="status?.tone" aria-live="polite">
+                <span v-if="compact && isMobile">Phone layout</span>
+                <span v-if="loading || status">{{ loading ? 'Loading…' : status?.label }}</span>
+            </div>
+            <!-- Only things that need the owner's attention appear here. -->
+            <div class="home-edit-notices">
+                <div v-if="error" class="home-callout" data-tone="error" role="alert">
+                    <UIcon name="i-lucide-circle-alert" aria-hidden="true" />
+                    <span>{{ error }}</span>
+                    <UButton v-if="!state || state.readFailed" size="sm" color="neutral" variant="soft" @click="load">Try again</UButton>
+                </div>
+                <div v-if="conflict" class="home-callout" data-tone="warning" role="alert">
+                    <UIcon name="i-lucide-git-compare" aria-hidden="true" />
+                    <span>Another version was published. This device still has your draft.</span>
+                    <UButton size="sm" color="neutral" variant="soft" @click="resolveConflict(true)">Keep my draft</UButton>
+                    <UButton size="sm" color="neutral" variant="ghost" @click="resolveConflict(false)">Reload saved version</UButton>
+                </div>
+                <div v-if="missingArtwork.size" class="home-callout" data-tone="warning" role="alert">
+                    <span>Some artwork was removed from the published screen or a widget was replaced. Replace or remove it before publishing. Your other edits will stay.</span>
+                    <UButton size="sm" color="neutral" variant="soft" @click="removeMissingArtwork">Remove missing artwork and widgets</UButton>
+                </div>
+                <p v-if="draftWarning" class="home-callout" role="status">
+                    <UIcon name="i-lucide-hard-drive" aria-hidden="true" /><span>{{ draftWarning }}</span>
+                    <UButton v-if="anotherEditor" size="sm" color="neutral" variant="soft" @click="reloadDraft">Load other draft</UButton>
+                </p>
+                <p v-if="widgetEditNotice" class="home-callout" role="status">
+                    <UIcon name="i-lucide-info" aria-hidden="true" /><span>{{ widgetEditNotice }}</span>
+                </p>
+                <p v-if="state && !state.canEdit && !state.readFailed" class="home-callout" role="status">
+                    <UIcon name="i-lucide-lock" aria-hidden="true" />
+                    <span>This workspace provider does not support start screen publishing.</span>
+                </p>
+            </div>
+        </div>
         <WorkspaceChatHome
             v-if="state && !state.readFailed"
             :layout="shown" :preview-workspace-id="workspaceId" :appearance="appearance" :media-variants="mediaVariants"
-            :draft-images="images" :editing="!preview" :preview="preview"
+            :draft-images="images" :editing="!preview" :preview="preview" :phone="compact"
+            :canvas-width="isMobile ? undefined : canvasWidth"
             :available-actions="availableActions" owner
             :override-block="inlineText" :editing-action="editingAction"
             :selected="selected" :typing="typingOnCanvas" :block-label="blockLabel"
@@ -1566,90 +1715,12 @@ onMounted(() => { announce('Editing the start screen. Select anything to change 
             </template>
 
         </WorkspaceChatHome>
-        <div v-if="docked && !preview" class="home-edit-status mt-3" :data-tone="status?.tone" aria-live="polite">
+        <div v-if="docked && !preview && (loading || status)" class="home-edit-status mt-3" :data-tone="status?.tone" aria-live="polite">
             <span>{{ loading ? 'Loading…' : status?.label }}</span>
         </div>
         <p v-if="!preview && blockCount && (isMobile || !selected)" class="home-edit-hint" :class="{ invisible: selected }">
             {{ isMobile ? 'Hold to move. Tap for options.' : 'Drag to move. Select a widget to resize it.' }}
         </p>
-
-        <!-- Desktop: a slim toolbar beside the selected block. Text is typed on the canvas. -->
-        <div
-            v-if="!isMobile && !preview && selectedBlock && panel === 'block'" v-show="!moving"
-            ref="tools" class="home-tools" role="toolbar" aria-label="Block tools"
-            :style="toolsAt ? { left: toolsAt.left + 'px', top: toolsAt.top + 'px' } : { visibility: 'hidden' }"
-        >
-            <template v-if="selectedBlock.kind === 'action'">
-                <UPopover :content="toolMenu" @update:open="(value: boolean) => { if (!value) closeIcons(); }">
-                    <UButton color="neutral" variant="ghost" size="sm" :icon="selectedBlock.iconImage ? 'i-lucide-image' : selectedBlock.icon?.replace('lucide:', 'i-lucide-') ?? 'i-lucide-shapes'" trailing-icon="i-lucide-chevron-down">Icon</UButton>
-                    <template #content><div class="home-menu home-menu--icons"><ReuseIconPicker /></div></template>
-                </UPopover>
-                <UTooltip text="Use theme label, description, and icon">
-                    <UButton
-                        color="neutral" variant="ghost" size="sm" square icon="i-lucide-rotate-ccw" aria-label="Use theme defaults"
-                        @click="updateBlock('Restored the theme action.', block => { if (block.kind === 'action') { delete block.label; delete block.description; delete block.icon; delete block.iconImage; } })"
-                    />
-                </UTooltip>
-            </template>
-            <template v-else-if="selectedBlock.kind === 'heading' || selectedBlock.kind === 'text'">
-                <UPopover :content="toolMenu">
-                    <UButton color="neutral" variant="ghost" size="sm" icon="i-lucide-palette" trailing-icon="i-lucide-chevron-down">Color</UButton>
-                    <template #content>
-                        <div class="home-menu">
-                            <ReuseTextColor />
-                        </div>
-                    </template>
-                </UPopover>
-                <UTooltip text="Use theme text">
-                    <UButton
-                        color="neutral" variant="ghost" size="sm" square icon="i-lucide-rotate-ccw" aria-label="Use theme text"
-                        @click="updateBlock('Restored the theme text.', block => { if (block.kind === 'heading' || block.kind === 'text') delete block.text; })"
-                    />
-                </UTooltip>
-            </template>
-            <template v-else-if="selectedBlock.kind === 'artwork'">
-                <UButton color="neutral" variant="ghost" size="sm" icon="i-lucide-upload" :disabled="uploading || !state?.canUploadArtwork" @click="chooseMedia({ blockId: selected })">Replace</UButton>
-                <UPopover :content="toolMenu">
-                    <UButton color="neutral" variant="ghost" size="sm" icon="i-lucide-text" trailing-icon="i-lucide-chevron-down">Alt text</UButton>
-                    <template #content>
-                        <label class="home-menu home-field">
-                            <span>Description for screen readers</span>
-                            <UInput :model-value="selectedBlock.alt" maxlength="250" placeholder="What the image shows" @change="updateBlock('Updated alternative text.', block => { if (block.kind === 'artwork') block.alt = fieldValue($event); })" />
-                        </label>
-                    </template>
-                </UPopover>
-                <UTooltip text="Use theme art">
-                    <UButton
-                        color="neutral" variant="ghost" size="sm" square icon="i-lucide-rotate-ccw" aria-label="Use theme art"
-                        @click="updateBlock('Restored theme artwork.', block => { if (block.kind === 'artwork') { delete block.image; delete block.alt; } })"
-                    />
-                </UTooltip>
-                <UTooltip text="Hide image">
-                    <UButton color="neutral" variant="ghost" size="sm" square icon="i-lucide-eye-off" aria-label="Hide image" @click="updateBlock('Hid artwork.', block => { if (block.kind === 'artwork') block.image = null; })" />
-                </UTooltip>
-            </template>
-            <template v-else-if="selectedBlock.kind === 'widget' || selectedBlock.kind === 'generated'">
-                <SaveHomeWidget v-if="selectedBlock.kind === 'generated'" compact :block="selectedBlock" :html="draftWidgetHtml(images[selectedBlock.assetId])" />
-                <UPopover v-if="hasWidgetSettings" :content="toolMenu">
-                    <UButton color="neutral" variant="ghost" size="sm" icon="i-lucide-settings-2" trailing-icon="i-lucide-chevron-down">Settings</UButton>
-                    <template #content><div class="home-menu"><ReuseWidgetSettings /></div></template>
-                </UPopover>
-                <UButton color="neutral" variant="ghost" size="sm" icon="i-lucide-repeat-2" @click="replaceWidget">Replace</UButton>
-            </template>
-            <UPopover v-if="selectedTile" :content="toolMenu">
-                <UTooltip text="Resize">
-                    <UButton color="neutral" variant="ghost" size="sm" square icon="i-lucide-move-horizontal" aria-label="Resize" />
-                </UTooltip>
-                <template #content><div class="home-menu"><ReuseWidth /></div></template>
-            </UPopover>
-            <span class="home-tools-divider" aria-hidden="true" />
-            <UTooltip text="Duplicate">
-                <UButton color="neutral" variant="ghost" size="sm" square icon="i-lucide-copy" aria-label="Duplicate" :disabled="blockCount >= maxBlocks" @click="duplicateBlock" />
-            </UTooltip>
-            <UTooltip text="Remove">
-                <UButton color="error" variant="ghost" size="sm" square icon="i-lucide-trash-2" aria-label="Remove" @click="removeBlock" />
-            </UTooltip>
-        </div>
 
         <!-- Phones: the settings sheet for the selected block or backdrop. -->
         <ResponsiveSettingsSurface
@@ -1661,8 +1732,9 @@ onMounted(() => { announce('Editing the start screen. Select anything to change 
             </template>
         </ResponsiveSettingsSurface>
 
-        <UModal :open="!!target" :title="target?.replace ? 'Replace widget' : 'Add widget'"
-            description="Choose a saved widget, a shortcut or an app." @update:open="(value: boolean) => { if (!value) closePicker(); }">
+        <!-- Keep search stationary when the result list shrinks. -->
+        <UModal :ui="{ content: 'h-[min(680px,85dvh)]' }" :open="!!target" :title="target?.replace ? 'Replace widget' : 'Add widget'"
+            :content="{ onCloseAutoFocus: restorePickerFocus }" description="Choose a saved widget, a shortcut or an app." @update:open="(value: boolean) => { if (!value) closePicker(); }">
             <template #body>
                 <div class="home-gallery">
                     <UInput v-model="query" icon="i-lucide-search" placeholder="Search widgets" aria-label="Search widgets"
@@ -1677,6 +1749,7 @@ onMounted(() => { announce('Editing the start screen. Select anything to change 
                             <div v-for="(item, i) in group.items" :key="i" class="relative">
                                 <button type="button" class="gallery-item" @click="item.onSelect()">
                                     <UIcon :name="item.icon" aria-hidden="true" />{{ item.label }}
+                                    <span v-if="item.source" class="text-xs text-muted">{{ item.source }}</span>
                                 </button>
                                 <button v-if="item.remove" type="button" class="gallery-remove" title="Remove from saved widgets"
                                     :aria-label="'Remove ' + item.label + ' from saved widgets'" @click="item.remove">
@@ -1707,12 +1780,81 @@ onMounted(() => { announce('Editing the start screen. Select anything to change 
             </template>
         </UModal>
     </div>
+    </DefineEditor>
+    <ReuseEditor v-if="isMobile" />
+    <UModal v-else :open="open" fullscreen :transition="false" :dismissible="false"
+        title="Customize start screen" description="Edit the desktop and phone layouts or preview different widths."
+        :content="{ onCloseAutoFocus: (event: Event) => event.preventDefault() }">
+        <template #content>
+            <div class="home-studio"><ReuseEditor /></div>
+        </template>
+    </UModal>
 </template>
 
 <style scoped>
-/* The editor sits where the start screen renders, beside the real composer, and
-   takes the theme's start-screen placement (.chat-empty-state). Preview dissolves
-   into that slot, so it lays out exactly like the live screen. */
+/* The desktop canvas has its own scrollport, independent of the pane
+   that opened it. The phone editor stays in its original shell. */
+.home-studio {
+    position: relative;
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
+    overscroll-behavior: contain;
+    padding: 0 clamp(20px, 5vw, 48px) 72px;
+    background: var(--md-surface);
+    container: chat-pane / size;
+}
+.home-studio .home-edit {
+    display: flex;
+    flex-direction: column;
+    color: var(--md-on-surface);
+    text-align: center;
+    margin-inline: auto;
+    max-width: 780px;
+    align-items: stretch;
+    min-height: 100%;
+}
+.home-studio .home-edit-controls {
+    display: block;
+    position: sticky;
+    top: 0;
+    z-index: 5;
+    padding: 22px 0 12px;
+    margin-bottom: 22px;
+}
+.home-layout-controls, .home-preview-size {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: center;
+    gap: 12px;
+}
+.home-layout-controls {
+    position: relative;
+    min-height: 50px;
+    width: fit-content;
+    max-width: 100%;
+    margin: 0 auto 10px;
+    border-radius: var(--home-round);
+    padding: 4px;
+    background: color-mix(in srgb, var(--md-surface) 90%, transparent);
+    backdrop-filter: blur(14px);
+    box-shadow: var(--app-elevation-low);
+}
+.home-preview-size {
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+    padding: 0 12px;
+}
+.home-preview-size input { width: 112px; accent-color: var(--md-primary); cursor: ew-resize; }
+.home-preview-size output { min-width: 6ch; }
+.home-studio .home-edit-status { margin-bottom: 0; }
+.home-studio .home-edit-status:empty { display: none; }
+.home-studio .home-edit--preview :deep(.workspace-chat-home) {
+    outline: 1px dashed color-mix(in srgb, var(--md-outline) 42%, transparent);
+    outline-offset: 12px;
+    border-radius: var(--md-border-radius-large, 14px);
+}
 .home-edit {
     /* Pills and round badges follow the theme's corner scale, so square themes stay square. */
     -webkit-user-select: none;
@@ -1727,8 +1869,8 @@ onMounted(() => { announce('Editing the start screen. Select anything to change 
     container: home-editor / inline-size;
 }
 .home-edit :deep(:is([contenteditable="true"], input, textarea)) { -webkit-user-select: text; user-select: text; -webkit-touch-callout: default; }
-.home-edit.home-phone-canvas :deep(.workspace-chat-home) { width: min(100%, 370px); margin-inline: auto; }
-.home-edit--preview { min-height: auto; }
+.home-edit :deep(.workspace-chat-home) { margin-inline: auto; }
+.home-edit-controls { display: contents; }
 .home-edit-status > span + span::before { content: '·'; margin-inline-end: 9px; }
 /* While editing, the canvas is a plain grid inside that placement. */
 .home-edit :deep(.chat-empty-state.workspace-chat-home--editing[data-layout]) {
@@ -1949,7 +2091,7 @@ onMounted(() => { announce('Editing the start screen. Select anything to change 
 }
 /* Desktop block toolbar and its small menus */
 .home-tools {
-    position: absolute;
+    position: static;
     z-index: 3;
     /* Its size must not depend on where it last sat, or placement measures a wrapped bar. */
     width: max-content;
@@ -1963,6 +2105,7 @@ onMounted(() => { announce('Editing the start screen. Select anything to change 
     box-shadow: var(--app-elevation-medium, 0 8px 28px rgb(0 0 0 / 0.12));
     white-space: nowrap;
 }
+.home-tools.floating { position: absolute; }
 .home-tools :deep(button) { border-radius: var(--home-round); }
 .home-tools-divider {
     width: 1px;
@@ -2006,7 +2149,12 @@ onMounted(() => { announce('Editing the start screen. Select anything to change 
 }
 .home-icon-option :deep(svg) { width: 18px; height: 18px; }
 .home-icon-option:focus-visible { outline: var(--app-focus-ring-width, 2px) solid var(--md-focus-ring, var(--md-primary)); outline-offset: 1px; }
-.home-menu--icons .home-icons { width: 284px; }
+.home-menu--icons .home-icons {
+    display: flex;
+    flex-direction: column;
+    width: 284px;
+    max-height: var(--picker-height, 320px);
+}
 .home-icons-empty { padding: 12px 4px; font-size: 13px; color: var(--md-on-surface-variant); }
 .home-sheet-header {
     display: flex;
@@ -2161,7 +2309,7 @@ onMounted(() => { announce('Editing the start screen. Select anything to change 
 @container home-editor (width < 405px) {
     .home-edit-bar :deep(.home-publish [data-slot="leadingIcon"]) { display: none; }
 }
-@container home-editor (width < 350px) {
+@container home-editor (width < 410px) {
     .home-edit-bar:not(.phone-bar) { flex-wrap: wrap; border-radius: 16px; }
 }
 .home-edit-bar.phone-bar {
@@ -2198,6 +2346,14 @@ onMounted(() => { announce('Editing the start screen. Select anything to change 
 .phone-bar :deep(.home-done) { padding-inline: 8px !important; }
 .phone-bar :deep(.home-publish [data-slot="leadingIcon"]) { display: none; }
 .phone-bar + .home-edit-status { gap: 9px; margin-bottom: 13px; }
+@container home-editor (width < 360px) {
+    .home-edit-bar.phone-bar.docked { padding-inline: 2px; }
+    .home-edit-bar.phone-bar :deep(button:not(.home-done, .home-publish)) {
+        width: 32px; min-width: 0;
+    }
+    .home-edit-bar.phone-bar :deep(.home-publish) { padding-inline: 8px !important; }
+    .home-edit-bar.phone-bar :deep(.home-done) { padding-inline: 4px !important; }
+}
 @container home-editor (width < 335px) {
     .phone-bar :deep(.home-publish) { padding-inline: 9px !important; }
     .phone-bar :deep(.home-done) { padding-inline: 4px !important; }

@@ -79,6 +79,7 @@ test('generated home widget isolates markup, remembers progress and drafts promp
     const composer = page.getByRole('textbox', { name: 'Message input', exact: true });
     await composer.fill('Draft');
     await expect(page.getByRole('button', { name: 'Plan launch' })).toHaveCount(0);
+    await page.locator('iframe[title="Launch prep"]').hover();
     await page.getByRole('button', { name: 'Options for Launch prep' }).click();
     await page.getByRole('button', { name: 'Plan launch' }).click();
     await expect(composer).toContainText('Help me launch Orion');
@@ -97,6 +98,7 @@ test('generated home widget isolates markup, remembers progress and drafts promp
         await expect(memberWidget.getByRole('button', { name: /Launch email/ })).toHaveAttribute('aria-pressed', 'false');
         expect((await member.request.post('/api/workspaces/home', { headers, data })).status()).toBe(403);
     } finally { await member.context().close(); }
+    await page.locator('iframe[title="Launch prep"]').hover();
     await page.getByRole('button', { name: 'Options for Launch prep' }).click();
     page.once('dialog', dialog => dialog.accept());
     await page.getByText('Reset my data').click();
@@ -209,11 +211,13 @@ test('generated home widget previews in chat before owner publishing', async ({ 
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await expect.poll(() => motion.evaluate(el => el.getAnimations({ subtree: true }).length)).toBe(0);
     expect(requests).toHaveLength(2);
+    await page.locator('iframe[title="Daily focus"]').hover();
     await page.getByRole('button', { name: 'Pin Daily focus' }).click();
     await page.getByRole('button', { name: 'Add to home' }).click();
     await expect(page.getByText('Published to workspace home', { exact: true })).toBeVisible();
     // Both previews were generated from revision zero. Pinning the second
     // should preserve the first and use the latest revision for the write.
+    await page.locator('iframe[title="Sibling"]').hover();
     await page.getByRole('button', { name: 'Pin Sibling' }).click();
     await page.getByRole('button', { name: 'Add to home' }).click();
     await expect.poll(async () => (await (await page.request.get('/api/workspaces/home')).json()).revision).toBe(2);

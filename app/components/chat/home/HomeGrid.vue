@@ -6,7 +6,7 @@ import {
     type WorkspaceHomeBlock, type WorkspaceHomeLayout,
 } from '~~/shared/workspace-chat-home/schema';
 import {
-    blocksOf, bounds, gridBands, gridBottom, gridGap, gridStep, measureTiles,
+    blocksOf, bounds, desktopDropY, desktopProjection, gridBands, gridBottom, gridGap, gridStep, measureTiles,
     resizePhoneTile, moveBand, phoneBoxes, phoneDrop, phoneStep, placeTile, screenTiles,
 } from '~~/shared/workspace-chat-home/grid';
 
@@ -34,8 +34,13 @@ const blocks = computed(() => new Map(blocksOf(props.layout).filter(props.visibl
 const step = computed(() => props.compact ? phoneStep(props.paneWidth) : gridStep);
 const pixels = ref(new Map<string, number>());
 
+const projection = computed(() => {
+    const tiles = screenTiles(props.layout, props.compact, id => blocks.value.has(id));
+    if (props.editing || props.compact) return { tiles, stacked: new Set<string>() };
+    return desktopProjection(tiles, props.paneWidth, id => blocks.value.get(id)!.kind);
+});
 const tiles = computed(() => {
-    const visible = screenTiles(props.layout, props.compact, id => blocks.value.has(id));
+    const visible = projection.value.tiles;
     // Buttons and artwork fill their cells. Measuring them back into the
     // grid would freeze their old height across rotation or a return to Auto.
     const sizes = new Map<string, number>();
@@ -44,7 +49,7 @@ const tiles = computed(() => {
         const height = pixels.value.get(t.id);
         if (props.compact && (kind === 'action' || kind === 'artwork')) {
             sizes.set(t.id, kind === 'action' ? 1 : 2);
-        } else if (height) {
+        } else if (height && kind !== 'artwork') {
             const rows = Math.ceil((height + gridGap) / step.value);
             sizes.set(t.id, Math.min(homeGridMaxHeight, rows));
         }
@@ -99,6 +104,7 @@ const bands = computed(() => gridBands(tiles.value));
 const gesture = shallowRef<{
     mode: Mode; pointer: number; from: HomeTile; base: HomeTile[];
     x: number; y: number; top: number; row: number; boxes: HomeTile[];
+    pane: HTMLElement | null; scrollTop: number; scrollLimit: number;
 }>();
 const preview = shallowRef<HomeTile[]>();
 const hint = ref('');
@@ -113,6 +119,9 @@ function phoneStyle(box: HomeTile) {
         width: 'calc((100% + var(--gap)) * ' + box.w / columns + ' - var(--gap))',
     };
 }
+function desktopStyle(tile: HomeTile) {
+    return { gridColumn: (tile.x + 1) + ' / span ' + tile.w, gridRow: (tile.y + 1) + ' / span ' + tile.h };
+}
 const dropTarget = computed(() => lift.value && rendered.value.find(t => t.id === gesture.value?.from.id));
 const entries = computed(() => {
     const positions = new Map(rendered.value.map(t => [t.id, t]));
@@ -123,7 +132,7 @@ const entries = computed(() => {
         const cursor = gesture.value?.from.id === tile.id ? lift.value : undefined;
         const style = props.compact
             ? { ...phoneStyle(box), ...(cursor && { top: cursor.top + 'px', left: cursor.left + 'px' }) }
-            : { gridColumn: (box.x + 1) + ' / span ' + box.w, gridRow: (box.y + 1) + ' / span ' + box.h };
+            : { ...desktopStyle(box), ...(cursor && { translate: cursor.left + 'px ' + cursor.top + 'px' }) };
         return { tile: logical.get(tile.id)!, block: blocks.value.get(tile.id)!, style };
     });
 });
@@ -153,6 +162,14 @@ function cancel() {
 }
 onBeforeUnmount(cancel);
 useEventListener('blur', cancel);
+// Pointer capture doesn't move keyboard focus to the handle.
+useEventListener('keydown', event => {
+    if (gesture.value && event.key === 'Escape') {
+        event.preventDefault();
+        event.stopPropagation();
+        cancel();
+    }
+}, { capture: true });
 watch([() => props.compact, () => props.layout, () => props.editing], cancel);
 
 function start(event: PointerEvent, tile: HomeTile, mode: Mode, row = -1) {
@@ -161,12 +178,22 @@ function start(event: PointerEvent, tile: HomeTile, mode: Mode, row = -1) {
     suppressClick = false;
     const handle = event.currentTarget as HTMLElement;
     handle.setPointerCapture(event.pointerId);
+    const pane = root.value.closest<HTMLElement>('.home-studio, .home-mobile-scroll, .chat-input-wrapper');
     gesture.value = { mode, from: tile, base: tiles.value, x: event.clientX, y: event.clientY,
-        pointer: event.pointerId, top: root.value.getBoundingClientRect().top, row, boxes: boxes.value };
+        pointer: event.pointerId, top: root.value.getBoundingClientRect().top,
+        pane, scrollTop: pane?.scrollTop ?? 0, row, boxes: boxes.value,
+        // Don't keep growing the scroll range by dragging into the new space.
+        scrollLimit: pane ? pane.scrollHeight - pane.clientHeight : 0 };
     if (event.pointerType !== 'touch' || mode !== 'move' || handle.hasAttribute('data-block-id')) return;
     hold = setTimeout(() => {
         if (gesture.value) pickup();
     }, 360);
+}
+// Selected shortcuts expose inline text fields instead of the hit overlay.
+function dragSelectedShortcut(event: PointerEvent, tile: HomeTile) {
+    if (!props.editing || props.compact || props.selected !== tile.id || blocks.value.get(tile.id)?.kind !== 'action') return;
+    if (event.target instanceof Element && event.target.closest('[contenteditable], input, textarea, button')) return;
+    start(event, tile, 'move');
 }
 function pickup() {
     if (!gesture.value || preview.value) return;
@@ -217,7 +244,11 @@ function track(event: PointerEvent) {
     const box = root.value.getBoundingClientRect();
     const zoom = box.width / root.value.offsetWidth || 1;
     const dx = Math.round((event.clientX - g.x) / ((box.width + gridGap * zoom) / (props.compact ? 3 : columns)));
-    const dy = Math.round((event.clientY - g.y + g.top - box.top) / (step.value * zoom));
+    const pane = g.pane;
+    const offset = props.compact ? g.top - box.top : ((pane?.scrollTop ?? 0) - g.scrollTop) * zoom;
+    const travel = (event.clientY - g.y + offset) / (step.value * zoom);
+    const dy = !props.compact && g.mode === 'move'
+        ? desktopDropY(g.base, g.from, travel) - g.from.y : Math.round(travel);
     if (props.compact && g.mode === 'move') {
         const origin = g.boxes.find(t => t.id === g.from.id)!;
         const x = g.from.x + g.from.w / 2 + (event.clientX - g.x) * columns / (box.width + gridGap * zoom);
@@ -237,14 +268,32 @@ function track(event: PointerEvent) {
         const to = gap > g.row ? gap - 1 : gap;
         preview.value = moveBand(g.base, g.row, to);
         hint.value = 'Row ' + (to + 1);
-    } else preview.value = propose(g.base, g.from, g.mode, dx, dy);
+    } else {
+        preview.value = propose(g.base, g.from, g.mode, dx, dy);
+        if (g.mode === 'move') {
+            // The dashed destination snaps. The lifted card tracks the pointer
+            // continuously, even when crossing several occupied rows at once.
+            const landing = preview.value.find(t => t.id === g.from.id)!;
+            const trackWidth = (box.width / zoom + gridGap) / columns;
+            const x = g.from.x * trackWidth + (event.clientX - g.x) / zoom;
+            lift.value = {
+                left: Math.max(0, Math.min((columns - g.from.w) * trackWidth, x)) - landing.x * trackWidth,
+                top: (Math.max(0, g.from.y + travel) - landing.y) * gridStep,
+            };
+        }
+    }
     cancelAnimationFrame(scrollFrame);
-    const pane = root.value.closest('.home-mobile-scroll, .chat-input-wrapper');
     if (!pane || event.type !== 'pointermove') return;
     const area = pane.getBoundingClientRect();
-    const scrollDelta = event.clientY < area.top + (props.compact ? 44 : 85) ? -8 : event.clientY > area.bottom - 44 ? 8 : 0;
+    const header = pane.querySelector('.home-edit-controls')?.getBoundingClientRect();
+    const top = Math.max(area.top, header?.bottom ?? area.top);
+    const edge = Math.min(44, (area.bottom - top) / 3);
+    const edgeDistance = event.clientY < top + edge ? event.clientY - top - edge
+        : Math.max(0, event.clientY - area.bottom + edge);
+    if (!edgeDistance || edge <= 0) return;
     const before = pane.scrollTop;
-    pane.scrollTop += scrollDelta;
+    const speed = Math.sign(edgeDistance) * Math.min(12, Math.max(2, Math.abs(edgeDistance) / 3));
+    pane.scrollTop = Math.max(0, Math.min(g.scrollLimit, before + speed));
     if (before !== pane.scrollTop) scrollFrame = requestAnimationFrame(() => track(event));
 }
 function finish(event: PointerEvent) {
@@ -280,7 +329,7 @@ function vacant(event: MouseEvent) {
     const zoom = box.width / root.value.offsetWidth || 1;
     if (props.compact) {
         const x = Math.min(2, Math.max(0, Math.floor((event.clientX - box.left) / (zoom * step.value)))) * phoneTileWidth;
-        const y = Math.max(0, Math.floor((event.clientY - box.top) / (zoom * step.value)));
+        const y = Math.min(bottom.value, Math.max(0, Math.floor((event.clientY - box.top) / (zoom * step.value))));
         if (!tiles.value.some(t => x >= t.x && x < t.x + t.w && y >= t.y && y < t.y + t.h)) emit('add', x, y);
         return;
     }
@@ -296,16 +345,16 @@ function vacant(event: MouseEvent) {
         @pointerdown.capture="suppressClick = false" @keydown.capture="suppressClick = false"
         @click.capture="swallowDrop" @click.self="vacant" @pointermove="track" @pointerup="finish"
         @lostpointercapture="event => { if (gesture?.pointer === event.pointerId) cancel(); }" @pointercancel="cancel"
-        @keydown.esc="event => { if (gesture) { event.stopPropagation(); cancel(); } }"
         @touchmove="event => { if (preview && event.cancelable) event.preventDefault(); }">
-        <div v-if="dropTarget" class="tile-destination" :style="phoneStyle(dropTarget)" aria-hidden="true" />
+        <div v-if="dropTarget" class="tile-destination" :style="compact ? phoneStyle(dropTarget) : desktopStyle(dropTarget)" aria-hidden="true" />
         <div v-for="{ tile, block, style } in entries" :key="tile.id"
             class="workspace-chat-home-block home-grid-tile" :data-block="tile.id"
             :data-surface="tile.style?.surface" :data-spacing="tile.style?.spacing"
+            :data-stacked="projection.stacked.has(tile.id) || undefined"
             :data-align="tile.style?.align" :data-kind="block.kind" :data-span="tile.w" :data-tall="tile.h > 1 || undefined"
             :class="{ selected: editing && selected === tile.id, explicit: tile.fixed, lifted: preview && gesture?.from.id === tile.id }"
             :style="style">
-            <div class="tile-scroll">
+            <div class="tile-scroll" @pointerdown="dragSelectedShortcut($event, tile)">
                 <div v-measure class="tile-content" :data-measure="tile.id">
                     <slot :block="block" :width="tile.w" />
                 </div>
@@ -328,7 +377,7 @@ function vacant(event: MouseEvent) {
         </div>
         <template v-if="editing">
             <div v-for="(band, i) in compact ? [] : bands" :key="i" class="band-grip" :data-row="i"
-                :style="{ top: band.y * gridStep + 'px' }">
+                :style="{ top: ((band.y + band.end) * gridStep - gridGap) / 2 + 'px' }">
                 <button v-if="bands.length > 1" type="button" data-move="grip" :aria-label="'Reorder row ' + (i + 1)"
                     title="Move row" @pointerdown="start($event, tiles.find(t => t.id === band.ids[0])!, 'row', i)"
                     @keydown.up.prevent="moveRow(i, -1)" @keydown.down.prevent="moveRow(i, 1)">
@@ -373,6 +422,32 @@ function vacant(event: MouseEvent) {
 }
 .tile-scroll { max-height: 100%; overflow: auto; border-radius: inherit; scrollbar-width: thin; }
 .tile-content { display: flow-root; min-width: 0; }
+/* Auto-sized shortcuts already grow to fit. A nested scroll clip can
+   round off their last border pixel at fractional interface scales. */
+.home-grid:not(.phone) .home-grid-tile[data-kind="action"]:not(.explicit) .tile-scroll {
+    overflow: visible;
+}
+/* Keep scrolling for manually shortened shortcuts, with space around the
+   button for the focus ring. Leave the measured content box unchanged. */
+.home-grid:not(.phone) .home-grid-tile[data-kind="action"].explicit .tile-scroll {
+    margin: -4px;
+    padding: 4px;
+    height: calc(100% + 8px);
+    max-height: calc(100% + 8px);
+}
+.home-grid:not(.phone) .home-grid-tile :deep(.workspace-chat-home-action) {
+    align-items: center;
+}
+@container home-tile (width >= 420px) {
+    .home-grid:not(.phone) .home-grid-tile :deep(.chat-empty-action-chevron) {
+        display: block;
+        margin-inline-start: auto;
+        flex: none;
+        width: 18px;
+        height: 18px;
+        color: var(--md-on-surface-variant);
+    }
+}
 .phone .home-grid-tile[data-kind="action"] .tile-scroll,
 .phone .home-grid-tile[data-kind="action"] .tile-content,
 .phone .home-grid-tile[data-kind="action"] :deep(.workspace-chat-home-block-body),
@@ -398,12 +473,39 @@ function vacant(event: MouseEvent) {
 }
 .home-grid-tile[data-align="center"] { align-content: center; }
 .home-grid-tile[data-align="end"] { align-content: end; }
-@container home-tile (width < 210px) {
+@container home-tile (width < 216px) {
     .home-grid-tile :deep(.workspace-chat-home-action) { flex-direction: column; padding: 10px; gap: 7px !important; justify-content: center; text-align: center; align-items: center; }
     .home-grid-tile :deep(.chat-empty-action-description), .home-grid-tile :deep(.chat-empty-action-chevron) { display: none !important; }
     .home-grid-tile :deep(.chat-empty-action-icon) { width: 40px !important; height: 40px !important; flex: none !important; }
     .home-grid-tile :deep(.chat-empty-action-copy) { flex: none !important; max-width: 100%; }
     .home-grid-tile :deep(.chat-empty-action-label) { overflow-wrap: anywhere; white-space: normal; }
+}
+/* Keep two lines of a compact label within the standard two grid units. */
+@container home-tile (width < 216px) {
+    .home-grid:not(.phone) .home-grid-tile :deep(.chat-empty-action-label) { line-height: 1.25; }
+    @layer utilities {
+        .home-grid:not(.phone) .home-grid-tile :deep(.workspace-chat-home-action) {
+            padding: 7px 8px !important;
+        }
+    }
+}
+@container home-tile (216px <= width < 320px) {
+    @layer utilities {
+        .home-grid:not(.phone) .home-grid-tile :deep(.workspace-chat-home-action) {
+            padding: 9px 12px !important; gap: 10px;
+        }
+    }
+}
+/* A collapsed desktop band stays a single column of shallow, readable rows. */
+.home-grid:not(.phone) .home-grid-tile[data-stacked] :deep(.chat-empty-action-description) { display: none !important; }
+.home-grid:not(.phone) .home-grid-tile[data-stacked] :deep(.chat-empty-action-icon) {
+    flex: none !important; width: 30px !important; height: 30px !important;
+}
+@layer utilities {
+    .home-grid:not(.phone) .home-grid-tile[data-stacked] :deep(.workspace-chat-home-action) {
+        flex-direction: row; justify-content: flex-start; text-align: start;
+        min-height: 44px !important; padding: 6px 12px !important;
+    }
 }
 /* Themes normally force action buttons to fit their copy. A phone
    shortcut's entire grid cell is its touch target. */
@@ -470,7 +572,7 @@ function vacant(event: MouseEvent) {
 .phone .tile-grip { width: 34px; height: 34px; top: -9px; left: -5px; }
 .phone .home-grid-tile:not(.selected,.lifted) .tile-grip { pointer-events: none; }
 .home-grid-tile:is(.selected,.lifted,:focus-within) .tile-grip, .home-grid:not(.phone) .home-grid-tile:hover .tile-grip { opacity: 1; }
-.band-grip { position: absolute; left: -33px; width: 28px; height: 44px; }
+.band-grip { position: absolute; translate: 0 -50%; left: -33px; width: 28px; height: 44px; }
 .band-grip button { width: 100%; height: 100%; opacity: .55; }
 .band-grip button:is(:hover,:focus-visible) { background: var(--md-surface-container-high); opacity: 1; }
 .tile-edge { width: 30px; height: 30px; }
@@ -497,7 +599,8 @@ function vacant(event: MouseEvent) {
     border: 2px dashed var(--md-primary);
     pointer-events: none;
 }
-.phone.moving .lifted { z-index: 3; }
+.home-grid:not(.phone) .tile-destination { position: relative; }
+.moving .lifted { z-index: 3; }
 .phone.moving .tile-edge { visibility: hidden; }
 @media (prefers-reduced-motion: no-preference) {
     .phone.moving .home-grid-tile:not(.lifted) { transition: top .15s ease-out, left .15s ease-out; }
