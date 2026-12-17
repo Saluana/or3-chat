@@ -13,6 +13,7 @@ import { isSyncEnabled } from '../sync/is-sync-enabled';
 import { hasMediaGeneration } from '~~/shared/or-media/types';
 import { toolDefinitionEquals } from '~~/shared/chat/tool-policy';
 import { images } from '~~/shared/or-media/images';
+import { authorizeMediaPackages, type MediaPackages } from './packages';
 import { videos } from '~~/shared/or-media/videos';
 
 const modelId = z.string().max(180).regex(/^[a-zA-Z0-9_.-]+\/[a-zA-Z0-9_.:-]+$/);
@@ -26,6 +27,7 @@ const defaults = z.object({
     })).max(12).optional(),
 }).strict();
 export type MediaAdmission = {
+    packages: MediaPackages;
     defaults: z.infer<typeof defaults>;
     provider: string;
     providerUserId: string;
@@ -74,10 +76,13 @@ export async function admitMedia(event: H3Event, session: SessionContext | null,
         [images, videos].some(plugin => tools.some(def => def.function?.name === plugin.tool.name &&
             !toolDefinitionEquals(def, { type: 'function', function: plugin.tool }))) ||
         !await supportsBackgroundMedia()) throw createError({ statusCode: 409, statusMessage: 'Background media unavailable.' });
+    const kinds = [images, videos].filter(plugin => tools.some(def => def.function?.name === plugin.tool.name))
+        .map(plugin => plugin.kind);
+    const packages = await authorizeMediaPackages(event, workspaceId, kinds);
     // Text turns can use another router. An unbound turn must never pick up
     // a newly connected account or fall back to instance billing mid-turn.
     const credential = (await resolveMediaCredential(event, session))?.credential ?? null;
     const incarnation = await getActiveSyncGatewayAdapter()!.getHistoryIncarnation!(event, { workspaceId });
-    return { provider: session.provider, providerUserId: session.providerUserId, defaults: parsed.data, credential,
+    return { packages, provider: session.provider, providerUserId: session.providerUserId, defaults: parsed.data, credential,
         storage: getActiveStorageGatewayAdapter()!.id, incarnation };
 }

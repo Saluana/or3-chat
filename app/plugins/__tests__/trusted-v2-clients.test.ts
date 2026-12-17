@@ -12,7 +12,7 @@ import { applyTrustedEditorExtensions } from '~/composables/plugins/trusted-edit
 
 // Execute the actual Nuxt plugin with the HMR metadata supplied by this loader.
 // The engine and contribution registry survive module disposal, as in 00-hooks.
-function loadHostPlugin(hooks: ReturnType<typeof createTypedHookEngine>, dispose: Array<() => void>) {
+function loadHostPlugin(hooks: ReturnType<typeof createTypedHookEngine>, dispose: Array<() => void>, overrides: Record<string, unknown> = {}) {
     const source = readFileSync(resolve(process.cwd(), 'app/plugins/02-trusted-v2-clients.client.ts'), 'utf8');
     const compiled = ts.transpileModule(source.replaceAll('import.meta.hot', '__hmr'), {
         compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
@@ -31,6 +31,7 @@ function loadHostPlugin(hooks: ReturnType<typeof createTypedHookEngine>, dispose
         '~~/shared/plugins/host-esm-facade-runtime': { createProductionModuleV2Loader: () => ({}) },
         '~~/shared/plugins/module-v2-loader': { buildPluginPackageAssetUrl: () => '' },
     };
+    Object.assign(modules, overrides);
     const exports: { default?: (app: { runWithContext<T>(callback: () => T): T }) => void | Promise<void> } = {};
     const require = (name: string) => {
         if (!(name in modules)) throw new Error(`Unexpected plugin dependency: ${name}`);
@@ -69,4 +70,77 @@ describe('trusted editor host bridge lifecycle', () => {
             for (const dispose of hotDisposers) dispose();
         }
     });
+});
+
+// Run against two extracted, independently built archives. No plugin checkout
+// is required to run the host suite without this qualification fixture.
+const root = process.env.OR3_MEDIA_PACKAGE_FIXTURES;
+it.runIf(root)('activates reviewed media packages independently and releases the last shared tools', async () => {
+    const { ModuleV2Loader } = await import('~~/shared/plugins/module-v2-loader');
+    const { TRUSTED_HOST_FEATURES } = await import('~~/shared/plugins/host-esm-facade-runtime');
+    const { useToolRegistry } = await import('~/utils/chat/tools-public');
+    const { resolveToolCard } = await import('~/composables/chat/tool-cards');
+    const { verifyPluginV2Compatibility } = await import('~~/shared/plugins/v2-compatibility');
+    const { OR3_PLUGIN_V2_HOST_CAPABILITIES: host } = await import('~~/server/admin/plugins/v2-host-capabilities');
+    const { Or3ExtensionManifestV2Schema } = await import('~~/server/admin/extensions/types');
+    const hooks = createTypedHookEngine(createHookEngine());
+    const entries = new Map<string, string>();
+    const tools = useToolRegistry();
+    let manager!: TrustedV2ClientManager;
+    const hotDisposers: Array<() => void> = [];
+    await loadHostPlugin(hooks, hotDisposers, {
+        '~/composables/plugins/trusted-v2-manager': { TrustedV2ClientManager,
+            installTrustedV2ClientManager: (value: TrustedV2ClientManager) => { manager = value; } },
+        '~/utils/or-media/trusted': await import('~/utils/or-media/trusted'),
+        '~~/shared/plugins/host-esm-facade-runtime': { TRUSTED_HOST_FEATURES, createProductionModuleV2Loader: () =>
+            new ModuleV2Loader({
+                assetUrl: ({ pluginId }) => '/' + pluginId,
+                hostExternals: { vue: Vue, '@or3/plugin-sdk': {} },
+                trustedHostUiEvidence: { generatedFacade: true, importMap: true, vueSingletonIdentity: true,
+                    sdkSingletonIdentity: true, vueReactivity: true, vueComponentRendering: true, cspCompatible: true },
+                importModule: url => import(/* @vite-ignore */ entries.get(url)!),
+            }) },
+    });
+    function descriptor(slug: string): import('~~/shared/plugins/runtime-descriptor').PackageV2PluginDescriptor {
+        const directory = resolve(root!, slug);
+        const bytes = readFileSync(resolve(directory, 'client.mjs'));
+        const manifest = Or3ExtensionManifestV2Schema.parse(JSON.parse(readFileSync(resolve(directory, 'or3.manifest.json'), 'utf8')));
+        expect(verifyPluginV2Compatibility({ manifest, host, dependencies: [] }).status).not.toBe('blocked');
+        entries.set('/' + manifest.id, 'data:text/javascript;base64,' + bytes.toString('base64'));
+        return {
+            id: manifest.id, name: manifest.name, version: manifest.version, workspaceId: 'one',
+            manifestVersion: 2, source: 'package', trust: 'trusted-host', effectiveGrants: manifest.requestedGrants,
+            policyRevision: 'p', grantsRevision: 'g', resolvedDependencyKeys: [], pluginApiVersion: '2.1.0',
+            descriptorKey: ('sha256-' + slug) as `sha256-${string}`,
+            artifact: { kind: 'package-v2', packageDigest: 'sha256-package', clientEntry: 'client.mjs',
+                client: { entry: 'client.mjs', isolation: 'host', digest: 'sha256-client' }, serverRoutes: [] },
+        };
+    }
+    const image = descriptor('orimages');
+    const video = descriptor('orvideos');
+    const load = (...items: typeof image[]) => manager.reconcile({
+        workspaceId: 'one', revision: String(items.length),
+        installedPluginIds: [image.id, video.id], enabledPluginIds: items.map(item => item.id),
+        runtime: Object.fromEntries(items.map(item => [item.id, { descriptorStatus: 'ready',
+            descriptor: item, lifecycleCoverage: 'managed-v2', hasServerRoutes: false, loadAllowed: true }])),
+    }, 'one');
+    try {
+        await load(image);
+        expect(tools.getTool('generate_image')?.requiresChatOptIn).toBe(true);
+        expect(tools.getTool('generate_video')).toBeFalsy();
+        await load(image, video);
+        expect(resolveToolCard('generate_image')).toBeTruthy();
+        expect(resolveToolCard('generate_video')).toBeTruthy();
+        await load(video);
+        expect(tools.getTool('generate_image')).toBeFalsy();
+        expect(tools.getTool('generate_video')?.timeoutMs).toBe(900000);
+        expect(tools.getTool('search_media_models')).toBeTruthy();
+        await load();
+        expect(tools.getTool('generate_video')).toBeFalsy();
+        expect(tools.getTool('search_media_models')).toBeFalsy();
+        expect(resolveToolCard('generate_video')).toBeNull();
+    } finally {
+        await manager.stopAll();
+        hotDisposers[0]!();
+    }
 });

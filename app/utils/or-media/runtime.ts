@@ -4,7 +4,7 @@ import { defineTool, useToolRegistry } from '~/utils/chat/tools-public';
 import { registerToolCardBinding } from '~/composables/chat/tool-cards';
 import { captureWorkspaceOperation, workspaceFilesAvailable, type WorkspaceOperationScope } from '~/utils/chat/workspace-access';
 import { importWorkspaceFile } from '~/db/workspace-files';
-import type { MediaPlugin } from '~~/shared/or-media/types';
+import type { MediaRegistration } from '~~/shared/or-media/contribution';
 import { collectReferences } from './references';
 import { generate, receiptKey } from './transport';
 import { resolveMediaModel, registerModelTools } from './models';
@@ -24,11 +24,13 @@ export async function saveMedia(scope: WorkspaceOperationScope, blob: Blob, stor
     return saved.post.id;
 }
 
-export function registerMediaPlugin(plugin: MediaPlugin) {
+export function registerMediaPlugin({ plugin, execute }: MediaRegistration, assertActive: () => void = () => {}) {
     const { label, icon, tool, kind } = plugin;
     const definition = defineTool({ type: 'function', function: tool, runtime: 'client',
         ui: { label, icon, category: 'Media', defaultEnabled: false } });
-    const registration = useToolRegistry().registerTool(definition, async (args, context) => {
+    const registration = useToolRegistry().registerTool(definition, async (original, context) => {
+        assertActive();
+        const args = execute(structuredClone(original));
         if (!context.messageId || !context.threadId || !workspaceFilesAvailable())
             throw new Error('Open a chat with Workspace Files enabled.');
         const scope = captureWorkspaceOperation(context);
@@ -37,6 +39,7 @@ export function registerMediaPlugin(plugin: MediaPlugin) {
         const input = prepareMediaArgs(kind, chosen, args);
         const { refs, parents, model } = await collectReferences(plugin, input, scope, context, chosen);
         await context.assertToolAuthorized?.();
+        assertActive();
         const key = receiptKey(scope, context.messageId, context.callId);
         const attempt = JSON.stringify([scope.workspaceId, scope.subject, context.threadId, context.messageId, kind]);
         const image = kind === 'image' ? { prompt: String(args.prompt), limit: context.generatedImageLimit,
@@ -64,7 +67,14 @@ export function registerMediaPlugin(plugin: MediaPlugin) {
                 module: { mount() {}, component: defineAsyncComponent(() => import('./MediaCard.vue')) } } });
         try {
             const disposeModels = registerModelTools();
-            return () => { disposeModels(); card.dispose(); registration.dispose(); };
+            let disposed = false;
+            return () => {
+                if (disposed) return;
+                disposed = true;
+                disposeModels();
+                card.dispose();
+                registration.dispose();
+            };
         } catch (error) { card.dispose(); throw error; }
     } catch (error) {
         registration.dispose();

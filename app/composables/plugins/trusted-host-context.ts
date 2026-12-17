@@ -174,6 +174,7 @@ export interface CreateTrustedHostContextInput {
         options?: { readonly priority?: number; readonly signal?: AbortSignal }
     ) => () => void;
     readonly settingDefaults?: Readonly<Record<string, PluginJsonValue>>;
+    readonly registerOperation?: (contribution: PluginContribution, assertActive: () => void) => () => void;
     readonly requestedFeatures?: readonly string[];
     readonly activationId?: string;
     readonly runtimeServices?: (authority: { activationId?: string; pluginId: string; db: ReturnType<typeof getDb>; messageTypes?: ReadonlySet<string>; allow(grant: PluginGrant): void; current(): boolean; cleanup(callback: () => void): void }) => ReturnType<typeof createTrustedRuntimeServices>;
@@ -736,6 +737,11 @@ export function createTrustedHostContext(
                 );
             case 'chat.tool.client': {
                 const record = asRecord(contribution.definition);
+                if (record?.operation !== undefined) {
+                    allow('tools.register.client');
+                    if (!input.registerOperation) return unsupported('Tool operation unavailable');
+                    return bindDispose(input.registerOperation(contribution, live));
+                }
                 const fn = record ? asRecord(record.function) : null;
                 if (!fn || typeof fn.name !== 'string' || fn.name.length === 0) {
                     invalid('Tool contribution name is required');
