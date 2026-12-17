@@ -303,7 +303,13 @@ export function usePaneApps() {
             );
     });
 
+    /** Only panes available to this workspace member can be opened. */
+    function findPluginPane(pluginId: string) {
+        return listPaneApps.value.find((app) => app.pluginId === pluginId);
+    }
+
     return {
+        findPluginPane,
         registerPaneApp,
         unregisterPaneApp,
         getPaneApp,

@@ -926,7 +926,7 @@
                     "category": "Using plugins",
                     "categoryOrder": 1,
                     "order": 0,
-                    "summary": "Start in Shop and My plugins. Check browser support, including Safari and iPhone Home Screen apps. Site administrators signed in to Admin manage releases in Marketplace and configure site-wide Cloudflare invite email in Admin. Members use their Chat accounts. Site administrators can install the exact approved release from Marketplace Updates."
+                    "summary": "Find plugin panes, chat tools and setup options. Check browser support, including Safari and iPhone Home Screen apps. Site administrators signed in to Admin manage releases in Marketplace and configure site-wide Cloudflare invite email in Admin. Members use their Chat accounts. Site administrators can install the exact approved release from Marketplace Updates."
                 },
                 {
                     "name": "library.md",
@@ -944,7 +944,7 @@
                     "category": "Using plugins",
                     "categoryOrder": 1,
                     "order": 2,
-                    "summary": "Understand member access after Pro coverage ends, browse shelves, add and open private Pro tools without Marketplace, set up plugins, restore hidden plugins, add connectors and prompts, and manage the storefront. Learn when listing media is reused and access is checked again."
+                    "summary": "Learn when Open appears and where to use chat tools. Understand member access after Pro coverage ends, browse shelves, use private Pro tools without Marketplace, set up plugins, restore hidden plugins, add connectors and prompts, and manage the storefront. Learn when listing media is reused and access is checked again."
                 },
                 {
                     "name": "pro.md",

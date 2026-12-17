@@ -1,6 +1,6 @@
 # Install and manage plugins
 
-Open **Plugins → Shop**, select a plugin and review what it can do. Choose **Get** or **Add to My plugins**. Use **My plugins** to open it or finish setup. Your Chat account is enough. Refresh the list to see versions installed by your site administrator.
+Open **Plugins → Shop**, select a plugin and review what it can do. Choose **Get** or **Add to My plugins**. Use **My plugins** to check its status or finish setup. Choose **Open** when the plugin has a workspace pane. For chat tools, go to **Chat settings → Plugins & Connectors**. Your Chat account is enough. Refresh the list to see versions installed by your site administrator.
 
 ## Site administrators
 
@@ -13,7 +13,7 @@ Sign in to Admin in the same browser to see **Dashboard → Marketplace (admin)*
 | Section | What you can do |
 | --- | --- |
 | Discover | Find a plugin and review its permissions before installing it. |
-| Installed | Choose **Open** to use a plugin. The **⋯** menu holds settings and other actions. |
+| Installed | Choose **Open** for plugins with an available workspace pane. The **⋯** menu holds settings and other actions. |
 | Updates | Check for a newer version and review changes before installing. |
 | Library | [Connect your account](/documentation/plugins/library) and find purchases. |
 
@@ -60,8 +60,7 @@ system-admin login is separate from a regular Chat session.
 3. Choose the installation action and approve the requested access.
 4. Complete **Configure** if settings or a connection are required. Continue
    the same installation when setup is ready.
-5. Let the browser finish the package check. Once installed, choose **Open**
-   and exercise the plugin's first useful action.
+5. Let the browser finish the package check. Once installed, try the plugin in its workspace pane or wherever it adds a feature.
 
 The server downloads and verifies the signed package; a plugin cannot choose
 an arbitrary download URL. The installation records its progress, so refreshing

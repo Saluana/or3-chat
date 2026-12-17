@@ -14,6 +14,7 @@ import {
     describePluginStatus,
 } from '~~/shared/plugins/lifecycle/lifecycle-view';
 import { pluginLifecycleView } from '~/composables/plugins/plugin-lifecycle-view';
+import { usePaneApps } from '~/composables/core/usePaneApps';
 import { openInstalledPluginPane } from '~/composables/plugins/portable-pane';
 import { useTrustedV2Activations } from '~/composables/plugins/trusted-v2-manager';
 import { requestWorkspacePluginReconcile } from '~/composables/plugins/workspace-plugin-coordinator';
@@ -43,6 +44,7 @@ function requestUninstall(pluginId: string): void {
 }
 const activations = usePortableActivations();
 const trustedActivations = useTrustedV2Activations();
+const { findPluginPane } = usePaneApps();
 const closeDashboard = inject<() => void>('or3:dashboard:close', () => {});
 const busyPluginId = ref<string | null>(null);
 type HealthResult = {
@@ -335,7 +337,7 @@ async function apiGet<T>(url: string): Promise<T> {
                                 {{ status.state === 'enabled-unconfirmed' ? 'Enabled' : status.label }}
                             </span>
                         </div>
-                        <UButton v-if="entry.display?.canOpen && enabled && !status.state.startsWith('needs-')" size="sm" color="neutral" variant="soft"
+                        <UButton v-if="entry.display?.canOpen && enabled && !status.state.startsWith('needs-') && findPluginPane(entry.pluginId)" size="sm" color="neutral" variant="soft"
                             class="open-plugin" :disabled="!hasCurrentWorkspace" @click="openPlugin(entry.pluginId)">Open</UButton>
                         <UButton v-else-if="!enabled && installed.canManageWorkspacePlugins.value && status.action === 'enable'"
                             size="sm" class="open-plugin" :loading="busyPluginId === entry.pluginId"

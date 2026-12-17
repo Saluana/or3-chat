@@ -532,6 +532,7 @@ describe('MarketplaceDiscover', () => {
         await wrapper.get('[data-testid="marketplace-card"]').trigger('click');
         await flush();
 
+        expect(wrapper.find('[data-testid="marketplace-installed-open"]').exists()).toBe(false);
         expect(wrapper.get('[data-testid="marketplace-installed-actions"]').text()).toContain(
             'Configure'
         );
