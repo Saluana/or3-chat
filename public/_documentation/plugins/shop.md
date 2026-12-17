@@ -49,6 +49,8 @@ Shop checks the signed plugin’s requirements against the running Chat server b
 
 If installation stops, use **View diagnostics** or **Copy diagnostics** in the same dialog. The report identifies the plugin, release and failed check. After an update, reopen **Finish adding** for an approved plugin. You can keep the original submission.
 
+If the console cannot verify the plugin runtime, check that its own origin serves `/_plugins/host-vue.mjs`, `/_plugins/host-sdk.mjs` and `/_plugins/host-render-proof.mjs` as JavaScript. Reload the console after repairs. **Finish adding** runs a fresh browser check. Installation still requires a pass.
+
 1. In **Admin → Shop → Plugins**, select **Add plugin** and search the marketplace.
 2. Choose a plugin and a release. The review shows its requested permissions, any outside costs the developer disclosed, the plugins it needs and its license.
 3. Choose **Free** or **In plan**. In plan requires hosted OR3 Cloud billing, an upgrade destination and a license that allows charging. Some licenses also ask you to choose an alternative or confirm that you have read them.

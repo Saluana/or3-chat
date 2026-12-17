@@ -95,6 +95,7 @@ export function acquisitionDiagnosticReport(
             readonly degradedContributions?: readonly string[];
         };
         readonly activationTimedOut?: boolean;
+        readonly browserCheck?: 'trusted-host-ui-abi-unproven';
     } = {}
 ) {
     return JSON.stringify({
@@ -106,6 +107,7 @@ export function acquisitionDiagnosticReport(
         status: view.status,
         stage: view.stage,
         failureCode: view.failure?.code ?? null,
+        browserCheck: extra.browserCheck,
         retryable: view.retryable,
         needsSetup: view.needsSetup,
         release: {

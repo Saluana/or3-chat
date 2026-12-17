@@ -97,6 +97,13 @@ export function useAddToShop() {
         if (view?.status === 'completed') return null;
         if (view?.needsSetup) return { status: 'setup', workspaceId: view.workspaceId };
         if (!view) return { status: 'failed', message: install.error.value ?? 'The installation could not be followed. Try again to continue it.' };
+        if (view.failure?.code === 'client-canary-pending' && install.canaryStatus.value === 'trusted-host-ui-abi-unproven') {
+            return {
+                status: 'failed',
+                message: 'The admin console could not verify its plugin runtime. Check that the proxy serves host-vue.mjs, host-sdk.mjs and host-render-proof.mjs under /_plugins/. Reload the page and choose Finish adding.',
+                report: acquisitionDiagnosticReport(view, { browserCheck: 'trusted-host-ui-abi-unproven' }),
+            };
+        }
         const help = acquisitionFailureHelp(view);
         return { status: 'failed', message: `${help.title}. ${help.message}`, report: acquisitionDiagnosticReport(view), recheck: !view.retryable };
     }

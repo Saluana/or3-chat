@@ -8,7 +8,7 @@ import AddPluginDialog from '~/components/admin/shop/AddPluginDialog.vue';
 import { readShopReview, useAddToShop } from '../useAddToShop';
 
 const mocks = vi.hoisted(() => ({
-    canaryStatus: { value: null },
+    canaryStatus: { value: null as string | null },
     canCancel: { value: false },
     request: vi.fn(),
     listOperations: vi.fn(),
@@ -682,6 +682,25 @@ describe('Shop installation recovery', () => {
         expect((await useAddToShop().run(initial, choice)).status).toBe('changed');
         expect(mocks.request).toHaveBeenCalledTimes(2);
         expect(mocks.listOperations).not.toHaveBeenCalled();
+    });
+    it('names the missing runtime checks without sharing raw browser errors', async () => {
+        const initial = await readShopReview(row.pluginId, row.version, saved);
+        mocks.start.mockResolvedValueOnce({
+            ...operation, stage: 'candidate-recorded', status: 'failed', retryable: true,
+            release: { ...review, archiveSha256: 'archive', manifestSha256: 'manifest' },
+            failure: { code: 'client-canary-pending', message: 'private-detail' },
+        });
+        mocks.canaryStatus.value = 'trusted-host-ui-abi-unproven';
+        try {
+            const result = await useAddToShop().run(initial, choice);
+            expect(result).toMatchObject({
+                status: 'failed', message: expect.stringContaining('host-render-proof.mjs'),
+                report: expect.stringContaining('trusted-host-ui-abi-unproven'),
+            });
+            expect(JSON.stringify(result)).not.toContain('private-detail');
+        } finally {
+            mocks.canaryStatus.value = null;
+        }
     });
     it('offers sanitized diagnostics even for an old blocked installation', async () => {
         const initial = await readShopReview(row.pluginId, row.version, saved);

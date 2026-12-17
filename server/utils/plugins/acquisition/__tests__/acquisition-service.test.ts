@@ -96,6 +96,7 @@ function setupPlanFor(root: string, settings: WorkspaceSettingsStore) {
 
 function makeHarness(input: {
     fixture: ReleaseFixture;
+    clientCanary?: AcquisitionServiceDeps['clientCanary'];
     workspaceIds?: readonly string[];
     failDownload?: () => boolean;
     installEnabled?: boolean;
@@ -176,7 +177,7 @@ function makeHarness(input: {
             supportedGrants: ['network.http'],
             supportedFeatures: [PORTABLE_PROFILE],
         },
-        clientCanary: async () => ({ status: 'passed' as const }),
+        clientCanary: input.clientCanary ?? (async () => ({ status: 'passed' as const })),
         setupPlan: setupPlanFor(root, settings),
         ...(input.registryState === undefined ? {} : { registryState: input.registryState }),
         ...(input.resolveCoveredArtifact === undefined
@@ -482,6 +483,26 @@ describe('recovery and cancellation (5.3)', () => {
         expect(resumed.failure).toBeNull();
         expect((await harness.services.pointers.readPointer('alpha'))?.current?.packageDigest)
             .toBe(fixture.treeDigest);
+    });
+
+    it('requires new browser evidence after a failed check and only promotes after a pass', async () => {
+        const fixture = await releaseFixture({ version: '1.0.0' });
+        let repaired = false;
+        const harness = makeHarness({
+            fixture,
+            clientCanary: () => repaired
+                ? { status: 'passed' }
+                : { status: 'blocked', code: 'trusted-host-ui-abi-unproven' },
+        });
+        const started = await harness.start({ version: fixture.version });
+        expect(started.ok).toBe(true);
+        if (!started.ok) return;
+        const { operationId } = started.operation;
+        expect(started.operation.failure?.code).toBe('client-canary-pending');
+        expect((await harness.service.retry(operationId)).failure?.code).toBe('client-canary-pending');
+        expect((await harness.services.pointers.readPointer('alpha'))?.current).toBeFalsy();
+        repaired = true;
+        expect(await harness.service.retry(operationId)).toMatchObject({ operationId, status: 'completed' });
     });
 
     it('pauses a first install whose setup is incomplete and re-checks readiness on retry', async () => {
