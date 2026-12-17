@@ -14,7 +14,8 @@ async function openFreshWorkspace(page: Page, info: TestInfo) {
 async function seedDraft(page: Page, layout: unknown) {
     const { session: { user, workspace }, workspaceHome } = await (await page.request.get('/api/auth/session')).json();
     await page.evaluate(({ key, revision, layout }) => new Promise<void>((resolve, reject) => {
-        const request = indexedDB.open('or3-workspace-home-drafts', 10);
+        // A different tab may already have upgraded the draft store.
+        const request = indexedDB.open('or3-workspace-home-drafts');
         request.onupgradeneeded = () => { request.result.createObjectStore('drafts'); };
         request.onerror = () => reject(request.error);
         request.onsuccess = () => {

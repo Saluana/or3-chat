@@ -132,7 +132,7 @@ test.describe('workspace home render', () => {
 
         let releaseManifest!: () => void;
         const manifestGate = new Promise<void>(resolve => { releaseManifest = resolve; });
-        await page.route('**/api/plugins/runtime-manifest', async route => {
+        await page.route(url => url.pathname === '/api/plugins/runtime-manifest', async route => {
             await manifestGate;
             await route.continue();
         });

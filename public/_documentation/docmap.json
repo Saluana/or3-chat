@@ -681,7 +681,7 @@
                     "title": "Workspace start screen",
                     "category": "Workspaces",
                     "order": 2,
-                    "summary": "Scroll and rearrange a three-column phone grid independently from desktop, skip hidden artwork in automatic layouts, save widget variants, upload custom icons, resolve draft conflicts without restoring deleted widgets and publish to your workspace. Manage synced progress, live Markdown, images, links, API parameters, alerts, Dashboard connectors, trusted automatic reads and manual plugin actions."
+                    "summary": "Edit desktop and phone layouts in an expanded editor, preview adaptive desktop widths, skip hidden artwork in automatic layouts, save widget variants, upload custom icons, resolve draft conflicts without restoring deleted widgets and publish to your workspace. Manage synced progress, live Markdown, images, links, API parameters, alerts, Dashboard connectors, trusted automatic reads and manual plugin actions."
                 },
                 {
                     "name": "provider-sqlite.md",

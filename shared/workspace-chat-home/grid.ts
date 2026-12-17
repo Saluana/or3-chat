@@ -6,6 +6,11 @@ import { packWorkspaceHomeRow } from './packing';
 
 export const gridGap = 12;
 export const gridStep = 56;
+export const desktopCanvasWidth = 780;
+const shortcutMinimum = 130;
+const minimumWidth = {
+    action: shortcutMinimum, widget: 256, generated: 256, heading: 160, text: 160, artwork: 112,
+};
 export const gridOrder = (a: HomeTile, b: HomeTile) => a.y - b.y || a.x - b.x;
 export const gridBottom = (tiles: HomeTile[]) => Math.max(0, ...tiles.map(t => t.y + t.h));
 export const blocksOf = (layout: WorkspaceHomeLayout) => layout.rows.flatMap(row => row.cells.flatMap(cell => cell.blocks));
@@ -19,16 +24,23 @@ export function newTile(block: WorkspaceHomeBlock, y: number, w = columns): Home
 
 // A read-only projection until the first layout edit. Retain block IDs,
 // original stacks, widths and appearance without touching the saved rows.
-export function homeTiles(layout: WorkspaceHomeLayout): HomeTile[] {
+export function homeTiles(layout: WorkspaceHomeLayout, visible?: (id: string) => boolean): HomeTile[] {
     if (layout.grid) {
         const blocks = new Map(blocksOf(layout).map(b => [b.id, b]));
         const tiles = layout.grid.filter(tile => blocks.delete(tile.id));
         for (const block of blocks.values()) tiles.push(newTile(block, gridBottom(tiles)));
-        return tiles;
+        // Explicit coordinates describe intentional holes, even for hidden tiles.
+        return visible ? tiles.filter(t => visible(t.id)) : tiles;
     }
     const tiles: HomeTile[] = [];
     for (const row of layout.rows) {
-        for (const line of packWorkspaceHomeRow(row)) {
+        // Automatic rows must pack only visible content. Keep deliberately empty
+        // cells, but don't leave a hole for hidden art or an unavailable plugin.
+        const cells = visible ? row.cells.flatMap(cell => {
+            const blocks = cell.blocks.filter(block => visible(block.id));
+            return blocks.length || !cell.blocks.length ? [{ ...cell, blocks }] : [];
+        }) : row.cells;
+        for (const line of packWorkspaceHomeRow({ ...row, cells })) {
             const top = gridBottom(tiles);
             let x = 0;
             for (const cell of line) {
@@ -135,6 +147,100 @@ export function gridBands(tiles: HomeTile[]) {
     return bands;
 }
 
+// A shorter, full-width row is an insertion boundary. Once crossed, keep
+// its bottom as a floor until the pointer moves back over the same boundary.
+export function desktopDropY(base: HomeTile[], from: HomeTile, travel: number) {
+    const top = from.y + travel;
+    let y = Math.round(top);
+    if (from.h === 1) return y;
+    // Between adjacent matching rows, swap at their midpoint. Previewing
+    // a half-row insertion here would briefly shove every later row down.
+    if (from.w === columns) {
+        const matches = base.filter(t => t.w === columns && t.h === from.h);
+        const above = matches.find(t => t.y <= top && top < t.y + t.h);
+        if (above && matches.some(t => t.y === above.y + above.h)) {
+            return top < above.y + above.h / 2 ? above.y : above.y + above.h;
+        }
+    }
+    if (travel <= 0) return y;
+    const center = from.y + from.h / 2 + travel;
+    for (const t of base) {
+        if (t.w === columns && t.h < from.h && t.y >= from.y + from.h && center >= t.y) {
+            y = Math.max(y, t.y + t.h);
+        }
+    }
+    return y;
+}
+
+// Only lend tracks within a single continuous row. Start at the saved
+// widths and take from the sibling with the most spare tracks first.
+function fitBand(group: HomeTile[], required: number[]) {
+    if (group.every((t, i) => t.w >= required[i]!)) return group;
+    if (group.at(-1)!.x + group.at(-1)!.w !== columns ||
+        !group.every((t, i) => t.y === group[0]!.y &&
+            t.x === (i ? group[i - 1]!.x + group[i - 1]!.w : 0))) return;
+
+    const widths = group.map((t, i) => Math.max(t.w, required[i]!));
+    let excess = widths.reduce((sum, w) => sum + w, 0) - columns;
+    while (excess-- > 0) {
+        let donor = -1;
+        let spare = 0;
+        for (const [i, w] of widths.entries()) {
+            if (w - required[i]! > spare) {
+                spare = w - required[i]!;
+                donor = i;
+            }
+        }
+        if (donor < 0) return;
+        widths[donor] = widths[donor]! - 1;
+    }
+    let x = 0;
+    return group.map((tile, i) => {
+        const next = { ...tile, x, w: widths[i]! };
+        x += next.w;
+        return next;
+    });
+}
+
+// Derive every band from the saved desktop grid. Never persist a projection.
+export function desktopProjection(tiles: HomeTile[], width: number, kind: (id: string) => WorkspaceHomeBlock['kind']) {
+    const original = new Map(tiles.map(t => [t.id, t]));
+    const projected: HomeTile[] = [];
+    const stacked = new Set<string>();
+    const track = (width + gridGap) / columns;
+    const wideTrack = (desktopCanvasWidth + gridGap) / columns;
+    let offset = 0;
+    for (const band of gridBands(tiles)) {
+        const group = band.ids.map(id => original.get(id)!);
+        const required = group.map(t => {
+            // A deliberately small widget gets a gutter of tolerance so
+            // zoom rounding or a scrollbar won't break the full-width layout.
+            const min = Math.min(minimumWidth[kind(t.id)], wideTrack * t.w - 2 * gridGap);
+            return Math.ceil((min + gridGap) / track);
+        });
+        const fitted = fitBand(group, required);
+        if (fitted) {
+            for (const tile of fitted) {
+                if (width < (shortcutMinimum + gridGap) * 3 - gridGap && tile.w === columns &&
+                    kind(tile.id) === 'action') stacked.add(tile.id);
+                projected.push({ ...tile, y: tile.y + offset });
+            }
+            continue;
+        }
+
+        let y = band.y + offset;
+        for (const tile of group) {
+            const row = kind(tile.id) === 'action';
+            if (row) stacked.add(tile.id);
+            const h = row && !tile.fixed ? 1 : tile.h;
+            projected.push({ ...tile, x: 0, w: columns, y, h });
+            y += h;
+        }
+        offset = y - band.end;
+    }
+    return { tiles: projected, stacked };
+}
+
 export function moveBand(tiles: HomeTile[], from: number, to: number) {
     const bands = gridBands(tiles);
     const source = bands[from], destination = bands[to];
@@ -193,7 +299,7 @@ export function flowPhoneTiles(ordered: HomeTile[]) {
 
 export function screenTiles(layout: WorkspaceHomeLayout, compact: boolean, visible?: (id: string) => boolean) {
     const shown = (tile: HomeTile) => !visible || visible(tile.id);
-    if (!compact) return homeTiles(layout).filter(shown);
+    if (!compact) return homeTiles(layout, visible);
     const blocks = new Map(blocksOf(layout).map(block => [block.id, block]));
     const saved = layout.compactGrid;
     if (saved && layout.compactColumns === 3) {

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { WorkspaceHomeLayoutSchema, type WorkspaceHomeColumns, type WorkspaceHomeRow, type HomeTile, type WorkspaceHomeLayout } from '~~/shared/workspace-chat-home/schema';
 import { packWorkspaceHomeRow } from '~~/shared/workspace-chat-home/packing';
 import {
-    appendHomeBlock, bounds, firstOpening, fitTiles, gridBands, homeTiles, measureTiles,
+    appendHomeBlock, bounds, desktopDropY, desktopProjection, firstOpening, fitTiles, gridBands, homeTiles, measureTiles,
     resizePhoneTile, moveBand, overlaps, phoneBoxes, phoneDrop, phoneStep, placeTile, pruneGrid, screenTiles, insertPhoneTile,
 } from '~~/shared/workspace-chat-home/grid';
 
@@ -17,6 +17,70 @@ function widths(row: WorkspaceHomeRow) {
     WorkspaceHomeLayoutSchema.parse({ version: 1, rows: [row] });
     return packWorkspaceHomeRow(row).map(line => line.map(cell => cell.span));
 }
+
+describe('adaptive desktop Home', () => {
+    const cards = [3, 3, 6].map((w, i) => ({ id: String(i), x: i * 3, w, y: 2, h: 2 }));
+    it('keeps a shortcut group intact, borrows width, then stacks in reading order', () => {
+        const source = structuredClone(cards);
+        const show = (width: number) => desktopProjection(source, width, () => 'action');
+        expect(show(780).tiles).toEqual(cards);
+        expect(show(520).tiles.map(t => t.w)).toEqual([4, 4, 4]);
+        expect(show(414).tiles.map(t => t.y)).toEqual([2, 2, 2]);
+        const small = show(413);
+        expect(small.tiles.map(t => [t.id, t.x, t.y, t.w])).toEqual([
+            ['0', 0, 2, 12], ['1', 0, 3, 12], ['2', 0, 4, 12],
+        ]);
+        expect([...small.stacked]).toEqual(['0', '1', '2']);
+        expect(show(780).tiles).toEqual(cards);
+        expect(source).toEqual(cards);
+    });
+
+    it('borrows spare columns before splitting a mixed row, including fractional widths', () => {
+        const tiles = [tile('widget', 0, 0, 4, 3), tile('shortcut', 4, 0, 8, 2)];
+        const show = (width: number) => desktopProjection(tiles, width, id => id === 'widget' ? 'widget' : 'action').tiles;
+        for (const width of [780, 779.99, 779, 760]) expect(show(width)).toEqual(tiles);
+        expect(show(700).map(t => [t.x, t.w, t.y])).toEqual([[0, 5, 0], [5, 7, 0]]);
+        expect(show(340).map(t => [t.w, t.y])).toEqual([[12, 0], [12, 3]]);
+        expect(show(780)).toEqual(tiles);
+    });
+
+    it('swaps matching rows without displacing the rest of the grid mid-drag', () => {
+        const rows = [0, 2, 4].map(y => tile(String(y), 0, y, 12, 2));
+        for (const from of rows) {
+            for (let i = 0; i <= 40; i++) {
+                const y = desktopDropY(rows, from, i / 10 - from.y);
+                expect(y).toBe(Math.round(i / 20) * 2);
+                const placed = placeTile(rows, { ...from, y }).tiles;
+                expect(placed.map(t => t.y).sort()).toEqual([0, 2, 4]);
+            }
+        }
+    });
+
+    it('never jumps backward as a tall tile crosses a shorter full row', () => {
+        const from = tile('a', 0, 0, 12, 4);
+        const tiles = [from, tile('b', 0, 4, 12), tile('c', 0, 5, 6)];
+        const positions = Array.from({ length: 801 }, (_, i) => desktopDropY(tiles, from, i / 100));
+        expect(positions[250]).toBe(5);
+        expect(positions[301]).toBe(5);
+        expect(positions).toEqual([...positions].sort((a, b) => a - b));
+        expect(desktopDropY(tiles, from, 0)).toBe(0);
+    });
+
+    it('preserves intentional gaps and never overlaps a tall widget or the row below', () => {
+        const tiles: HomeTile[] = [
+            { id: 'widget', x: 0, w: 6, y: 1, h: 5, fixed: true },
+            { id: 'a', x: 6, w: 6, y: 1, h: 2 },
+            { id: 'b', x: 6, w: 6, y: 3, h: 2 },
+            { id: 'c', x: 0, w: 12, y: 8, h: 2 },
+        ];
+        for (let width = 240; width <= 780; width++) {
+            const result = desktopProjection(tiles, width, id => id === 'widget' ? 'widget' : 'action').tiles;
+            expect(result[0]).toMatchObject({ y: 1, h: 5, fixed: true });
+            expect(result.at(-1)!.y).toBe(Math.max(...result.slice(0, 3).map(t => t.y + t.h)) + 2);
+            expect(result.every((t, i) => result.slice(i + 1).every(other => !overlaps(t, other)))).toBe(true);
+        }
+    });
+});
 
 describe('start screen row layout', () => {
     it('keeps unequal pairs together in two-track panes without overriding the saved design', () => {
@@ -50,7 +114,16 @@ describe('home grid', () => {
         ].map(t => ({ ...t, style: { surface: 'solid' } })));
         expect(home).toEqual(prior);
     });
-    it('reflows hidden tiles only in automatic phone layouts', () => {
+    it('packs visible artwork and widgets before computing automatic desktop positions', () => {
+        const home = layout();
+        home.rows[0]!.cells[0]!.blocks.unshift({ kind: 'artwork', id: 'hidden', image: null });
+        const visible = (id: string) => id !== 'hidden';
+        expect(screenTiles(home, false, visible)[0]).toMatchObject({ id: 'block0', y: 0 });
+        home.grid = homeTiles(home);
+        expect(screenTiles(home, false, visible)[0]).toMatchObject({ id: 'block0', y: 4 });
+    });
+
+    it('reflows hidden tiles only in automatic layouts', () => {
         const home = layout();
         const visible = (id: string) => id !== 'block0';
         const saved = screenTiles(home, true);
@@ -58,6 +131,8 @@ describe('home grid', () => {
         home.compactGrid = saved;
         home.compactColumns = 3;
         expect(screenTiles(home, true, visible)).toEqual([tile('block1', 4, 0, 8)]);
+        expect(screenTiles(home, false, visible)).toEqual([tile('block1', 0, 0, 8)]);
+        home.grid = homeTiles(home);
         expect(screenTiles(home, false, visible)).toEqual([tile('block1', 4, 0, 8)]);
     });
     it('keeps a compact arrangement independent, with new pins on both screens', () => {

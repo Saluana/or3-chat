@@ -155,8 +155,6 @@
                 <!-- Keep a real parent around the async theme component while history
                      replaces the empty state. Its pending Suspense placeholder must
                      not become an anchor in the chat's outer render block. -->
-                <!-- The editor takes the start screen's place, so editing, preview
-                     and the published screen share one position beside the composer. -->
                 <WorkspaceChatHomeEditor
                     v-if="workspaceHomeEditorOpen"
                     v-model:open="workspaceHomeEditorOpen"
@@ -168,7 +166,8 @@
                 />
                 <!-- Keep live views and their unsent form values while the editor shows samples. -->
                 <div v-if="activeWorkspaceHome || themeEmptyAppearance" v-show="!workspaceHomeEditorOpen"
-                    class="contents" :inert="workspaceHomeEditorOpen || undefined">
+                    :class="mounted && isMobile || customEmptyState && themeEmptyAppearance ? 'contents' : 'home-desktop-scroll'"
+                    :inert="workspaceHomeEditorOpen || undefined">
                     <component
                         :is="customEmptyState" v-if="themeEmptyAppearance && customEmptyState"
                         :key="emptyMediaKey" :appearance="themeEmptyAppearance" :actions="emptyActions" @action="onEmptyChatAction"
@@ -177,6 +176,7 @@
                         v-else
                         :key="JSON.stringify([authSessionState?.session?.user?.id, activeWorkspaceHomeId])"
                         :layout="activeWorkspaceHome ?? emptyThemeLayout"
+                        :phone="mounted && isMobile"
                         :appearance="emptyAppearance"
                         :media-variants="emptyMediaVariants"
                         :available-actions="availableEmptyActionIds"
@@ -2152,7 +2152,7 @@ watch(workspaceHomeEditorOpen, async (open) => {
     if (workspaceHomeOpener?.isConnected) workspaceHomeOpener.focus();
     // Customize is remounted on close. Focusing the composer here opens
     // the iOS keyboard over the very layout the owner is checking.
-    else if (workspaceHomeOpener && isMobile.value) customizeButton.value?.$el.focus({ preventScroll: true });
+    else if (workspaceHomeOpener && customizeButton.value) customizeButton.value.$el.focus({ preventScroll: true });
     else if (workspaceHomeOpener && props.paneId && viewActive.value) focusPaneInput(props.paneId);
     workspaceHomeOpener = null;
 });
@@ -2455,29 +2455,37 @@ html[data-or3-tab-restore] .chat-container--empty > * { visibility: hidden; }
 .chat-container--empty .chat-input-wrapper .chat-empty-state:is(.workspace-chat-home, .home-edit)[data-layout] {
     min-height: auto;
 }
-/* Themes narrow their own start screen to a phone-style column in a narrow
-   pane. The editor and an owner's column layout need the pane's full width. */
-@container chat-pane (width < 900px) and (height > 420px) {
-    .chat-container--empty .chat-input-wrapper .chat-empty-state:is(.workspace-chat-home--columns, .home-edit)[data-layout] {
-        max-width: none !important;
-    }
+/* Give the home its own scrollport. The available width comes from the
+   pane alone, and loading or stacking another row cannot move the composer. */
+.chat-container--empty:not(.chat-container--mobile-home) .chat-input-wrapper:has(.home-desktop-scroll) {
+    overflow: hidden;
+    gap: 16px;
+    padding: 0 16px var(--chat-composer-bottom, 24px) !important;
+}
+.home-desktop-scroll {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: safe center;
+    flex: 1 1 0;
+    min-height: 0;
+    width: calc(100% + 32px);
+    padding: 52px 16px 10px;
+    overflow: auto;
+    /* Stacking can remove overflow. Keep the measured width stable either way. */
+    scrollbar-gutter: stable both-edges;
+    overscroll-behavior: contain;
+}
+.home-desktop-scroll:has(.workspace-chat-home--widgets) {
+    justify-content: flex-start;
 }
 .chat-container--empty .chat-inner-input-container {
     position: sticky;
     bottom: 0;
     z-index: 1;
 }
-/* While editing, the inert composer must not cover the canvas. */
 .chat-container--home-editing .chat-input-wrapper > .chat-inner-input-container {
     position: relative;
-}
-/* Widgets load after the composer is usable, so a home with widgets starts at
-   the top and keeps the composer at the bottom instead of re-centering it. */
-.chat-container--empty .chat-input-wrapper:has(> .contents > :not([inert]) > .workspace-chat-home--widgets) {
-    justify-content: flex-start;
-}
-.chat-container--empty .chat-input-wrapper:has(> .contents > :not([inert]) > .workspace-chat-home--widgets) > .chat-inner-input-container {
-    margin-top: auto;
 }
 /* The editor's toolbar and settings stay pinned to this pane while it scrolls. */
 .chat-container--home-editing {

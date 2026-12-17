@@ -13,6 +13,29 @@ async function openFreshWorkspace(page: Page, info: TestInfo) {
     await expect(composer(page)).toBeVisible({ timeout: 60_000 });
 }
 
+async function openShortcutWorkspace(page: Page, info: TestInfo, label?: string) {
+    const origin = new URL(info.project.use.baseURL!).origin;
+    await registerAccount(page.request, origin);
+    const { session: { workspace: { id: workspaceId } } } = await (await page.request.get('/api/auth/session')).json();
+    const blocks = ['open-image-library', 'open-system-prompts', 'open-dashboard', 'start-chat', 'create-document', 'start-project']
+        .map((actionId, i) => ({ id: 'action-' + i, kind: 'action', actionId, label: i === 1 ? label : undefined }));
+    const layout = {
+        version: 1,
+        rows: [{ id: 'row', columns: 1, cells: [{ id: 'cell', span: 1, blocks }] }],
+        grid: blocks.map(({ id }, i) => ({ id, x: 0, y: 2 * i, w: 12, h: 2 })),
+        compactColumns: 3,
+        compactGrid: blocks.map(({ id }, i) => ({ id, x: 0, y: i, w: 12, h: 1 })),
+    };
+    const response = await page.request.post('/api/workspaces/home', {
+        headers: { origin, 'x-or3-cloud-intent': 'mutation' },
+        data: { workspaceId, revision: 0, layout },
+    });
+    expect(response.ok(), await response.text()).toBe(true);
+    await page.addLocatorHandler(page.getByRole('button', { name: 'Dismiss welcome', exact: true }), button => button.click());
+    await page.goto('/chat', { waitUntil: 'domcontentloaded' });
+    await expect(page.locator('.workspace-chat-home-action:visible')).toHaveCount(blocks.length, { timeout: 60_000 });
+}
+
 async function selectTheme(page: Page, theme: 'retro' | 'cyberpunk' | 'carbon') {
     await page.getByRole('button', { name: 'Dashboard', exact: true }).click();
     await page.locator('#dashboard-sidebar, #dashboard-plugin-grid')
@@ -37,7 +60,7 @@ async function expectToolsAtBlock(page: Page) {
         const tile = editor.querySelector('.home-grid-tile.selected')!.getBoundingClientRect();
         const bar = editor.querySelector('.home-edit-bar')!.getBoundingClientRect();
         return box.left >= 0 && box.right <= innerWidth && box.top >= bar.bottom &&
-            (box.bottom <= tile.top || box.top >= tile.bottom);
+            (box.bottom <= tile.top || box.top >= tile.bottom || box.right <= tile.left || box.left >= tile.right);
     })).toBe(true);
 }
 
@@ -50,14 +73,26 @@ async function expectEveryToolbarAtBlock(page: Page, editor: Locator) {
     }
 }
 
-/** Drags like a person: the block toolbar must get out of the way before the drop. */
 /** Where an element rests once scrolling and layout have finished moving it. */
+async function expectStackSpacing(container: Locator, count: number) {
+    const buttons = container.locator('.home-grid-tile[data-stacked] .workspace-chat-home-action');
+    await expect(buttons).toHaveCount(count);
+    // Measure the visible buttons, since an extra grid track can be empty.
+    await expect.poll(() => buttons.evaluateAll(nodes => {
+        const grid = nodes[0]!.closest<HTMLElement>('.home-grid')!;
+        const scale = grid.getBoundingClientRect().width / grid.offsetWidth;
+        const boxes = nodes.map(node => node.getBoundingClientRect()).sort((a, b) => a.top - b.top);
+        return boxes.slice(1).map((box, i) => Math.round((box.top - boxes[i]!.bottom) / scale));
+    })).toEqual(Array(count - 1).fill(12));
+}
+
 async function restingBox(locator: Locator) {
     let last = '';
     await expect.poll(async () => last === (last = JSON.stringify(await locator.boundingBox()))).toBe(true);
     return JSON.parse(last) as NonNullable<Awaited<ReturnType<Locator['boundingBox']>>>;
 }
 
+/** Drags like a person: the block toolbar must get out of the way before the drop. */
 async function drag(page: Page, source: Locator, target: Locator) {
     const from = await restingBox(source);
     await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
@@ -74,6 +109,9 @@ async function screenshot(page: Page, info: TestInfo, name: string) {
     await page.screenshot({ path, animations: 'disabled', style: '[id^="nuxt-devtools"], nuxt-devtools-frame { display: none !important; }' });
     await info.attach(name, { path, contentType: 'image/png' });
 }
+
+// Exercise the same layout constraints as desktops with non-overlay scrollbars.
+test.use({ launchOptions: { ignoreDefaultArgs: ['--hide-scrollbars'] } });
 
 test.describe('Workspace chat home', () => {
     test.skip(process.env.OR3_WORKSPACE_CHAT_HOME_E2E !== 'true', 'Use the disposable workspace cloud runner with --chat-home.');
@@ -109,6 +147,160 @@ test.describe('Workspace chat home', () => {
         await expect(page.getByRole('heading', { name: 'Custom theme welcome' })).toBeVisible();
     });
 
+    test('Home settles at the shortcut stacking threshold', async ({ page }, info) => {
+        await openShortcutWorkspace(page, info);
+        const errors: string[] = [];
+        page.on('pageerror', error => {
+            if (error.message.includes('ResizeObserver loop')) errors.push(error.message);
+        });
+        await page.addStyleTag({ content: `
+            .home-desktop-scroll { width: 450px !important; flex: 0 0 500px !important; scrollbar-width: auto !important; }
+            .home-desktop-scroll::-webkit-scrollbar { width: 8px !important; }
+        ` });
+        const pane = page.locator('.home-desktop-scroll:visible').first();
+        const widths = await pane.evaluate(async node => {
+            const grid = node.querySelector('.home-grid')!;
+            const samples = [];
+            for (let i = 0; i < 20; i++) {
+                await new Promise(requestAnimationFrame);
+                samples.push(grid.getBoundingClientRect().width);
+            }
+            return samples.slice(-10);
+        });
+        expect(new Set(widths).size).toBe(1);
+        expect(widths[0]).toBeGreaterThan(0);
+        expect(errors).toEqual([]);
+    });
+
+    test('desktop split panes and preview reflow the same shortcuts without changing layouts', async ({ page }, info) => {
+        await openFreshWorkspace(page, info);
+        await page.getByRole('button', { name: 'New chat', exact: true }).first().click();
+        await page.getByRole('tab', { name: 'New chat 1', exact: true }).click({ button: 'right' });
+        await page.getByRole('menuitem', { name: 'Open in split', exact: true }).click();
+        const panes = page.locator('.home-desktop-scroll:visible');
+        await expect(panes).toHaveCount(2);
+        const home = panes.first();
+        const shortcut = home.locator('.workspace-chat-home-action').first();
+        const original = await shortcut.elementHandle();
+        const divider = page.getByRole('separator', { name: 'Resize pane 1' });
+        const bounds = await restingBox(divider);
+        const y = bounds.y + bounds.height * 0.25;
+        await page.mouse.move(bounds.x + bounds.width / 2, y);
+        await page.mouse.down();
+        await page.mouse.move(bounds.x + 140, y, { steps: 10 });
+        await expect(home.locator('[data-stacked]')).toHaveCount(0);
+        await page.mouse.move(bounds.x - 175, y, { steps: 16 });
+        await page.mouse.up();
+        await expectStackSpacing(home, 3);
+        await expect(home.locator('.home-grid.phone')).toHaveCount(0);
+        expect(await original!.evaluate(node => node.isConnected)).toBe(true);
+        const split = await restingBox(divider);
+        await page.getByRole('button', { name: configureButton, exact: true }).first().click();
+        const editor = page.getByRole('region', { name: configureButton });
+        const button = (name: string) => editor.getByRole('button', { name, exact: true });
+        await expect(button('Desktop')).toHaveAttribute('aria-pressed', 'true');
+        await button('Preview').click();
+        const grid = editor.locator('.home-grid');
+        const first = await grid.locator('.workspace-chat-home-action').first().elementHandle();
+        for (const [label, width] of [['Wide', 780], ['Split', 560], ['Narrow', 360]] as const) {
+            await button(label).click();
+            await expect.poll(() => grid.evaluate(el => el.clientWidth)).toBe(width);
+            await expect(grid.locator('[data-stacked]')).toHaveCount(width < 414 ? 3 : 0);
+            await expect(grid.locator('.chat-empty-action-description:visible')).toHaveCount(width < 672 ? 0 : 3);
+        }
+        await editor.getByRole('slider', { name: 'Preview width' }).fill('660');
+        await expect.poll(() => grid.evaluate(el => el.clientWidth)).toBe(660);
+        expect(await first!.evaluate(node => node.isConnected)).toBe(true);
+        await button('Phone').click();
+        await expect(grid).toHaveClass(/phone/);
+        await button('Desktop').click();
+        await expect(grid).not.toHaveClass(/phone/);
+        await expect(button('Publish')).toBeDisabled();
+        await button('Done').click();
+        await expect(editor).toBeHidden();
+        await expect(panes).toHaveCount(2);
+        expect((await restingBox(divider)).x).toBeCloseTo(split.x, 0);
+        expect(await original!.evaluate(node => node.isConnected)).toBe(true);
+    });
+
+    test('expanded editing keeps tools clear, follows a drag to the edge and accepts shortcuts from the canvas', async ({ page }, info) => {
+        await page.setViewportSize({ width: 1100, height: 500 });
+        await openShortcutWorkspace(page, info);
+        await page.getByRole('button', { name: configureButton }).click();
+        const studio = page.locator('.home-studio');
+        const grip = studio.locator('.tile-grip').first();
+        await grip.click();
+        await expectToolsAtBlock(page);
+        const tools = studio.getByRole('toolbar', { name: 'Block tools' });
+        await expect.poll(() => tools.evaluate(element => {
+            const bar = element.getBoundingClientRect();
+            return [...document.querySelectorAll('.home-studio .home-grid-tile')].every(tile => {
+                const rect = tile.getBoundingClientRect();
+                return bar.bottom <= rect.top || bar.top >= rect.bottom || bar.left >= rect.right || bar.right <= rect.left;
+            });
+        })).toBe(true);
+        const publish = studio.getByRole('button', { name: 'Publish', exact: true });
+        // Selected shortcuts still drag from the card outside their inline text.
+        const cards = studio.locator('.home-grid-tile');
+        const first = cards.first();
+        const second = cards.nth(1);
+        await drag(page, first, second);
+        await expect(publish).toBeEnabled();
+        await studio.click({ position: { x: 8, y: 120 } });
+        await page.keyboard.press('ControlOrMeta+z');
+        await expect(publish).toBeDisabled();
+
+        const box = await restingBox(grip);
+        await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+        await page.mouse.down();
+        await page.mouse.move(440, 488, { steps: 12 });
+        await expect.poll(() => studio.evaluate(el => el.scrollTop)).toBeGreaterThan(20);
+        await page.keyboard.press('Escape');
+        await page.mouse.up();
+        await expect(studio).toBeVisible();
+        await expect(publish).toBeDisabled();
+        await grip.click();
+        await expect(tools).toBeVisible();
+        await studio.click({ position: { x: 8, y: 120 } });
+        await page.keyboard.press('Escape');
+        await expect(tools).toBeHidden();
+        await expect(studio).toBeVisible();
+        await page.keyboard.press('Escape');
+        await expect(studio).toBeHidden();
+    });
+
+    test('short desktop and simulated phone previews use the same card layout as the corresponding pane', async ({ page }, info) => {
+        await page.setViewportSize({ width: 1512, height: 400 });
+        await openShortcutWorkspace(page, info, 'Browse and manage all the saved system prompts for this workspace');
+        const grid = page.locator('.home-grid:visible');
+        const metrics = () => grid.evaluate(el => {
+            const card = el.querySelector<HTMLElement>('.chat-empty-action')!;
+            const { padding, gap } = getComputedStyle(card);
+            const icon = card.querySelector<HTMLElement>('.chat-empty-action-icon')!;
+            const description = card.querySelector<HTMLElement>('.chat-empty-action-description')!;
+            return [el.clientWidth, card.clientHeight, padding, gap, icon.offsetWidth, description.offsetHeight];
+        });
+        await expect(grid.locator('.chat-empty-action-description:visible')).toHaveCount(6);
+        const desktop = await metrics();
+        await page.getByRole('button', { name: configureButton }).click();
+        const studio = page.locator('.home-studio');
+        await studio.getByRole('button', { name: 'Preview', exact: true }).click();
+        await studio.getByRole('button', { name: 'Wide', exact: true }).click();
+        await expect.poll(metrics).toEqual(desktop);
+        await studio.getByRole('button', { name: 'Narrow', exact: true }).click();
+        await expectStackSpacing(grid, 6);
+        const heights = await grid.locator('.workspace-chat-home-action').evaluateAll(nodes => nodes.map(el => el.clientHeight));
+        expect(heights[1]).toBeGreaterThan(heights[0]!);
+        await studio.getByRole('button', { name: 'Phone', exact: true }).click();
+        await expect(grid).toHaveClass(/simulated-phone/);
+        await expect.poll(() => grid.evaluate(el => el.clientWidth)).toBe(370);
+        const phone = await metrics();
+        await studio.getByRole('button', { name: 'Done', exact: true }).click();
+        await expect(studio).toBeHidden();
+        await page.setViewportSize({ width: 382, height: 844 });
+        await expect.poll(metrics).toEqual(phone);
+    });
+
     test('desktop preview matches the theme and the published draft', async ({ page }, info) => {
         await openFreshWorkspace(page, info);
         const artwork = page.locator('img[src*="bird-on-cloud"]:visible');
@@ -117,10 +309,15 @@ test.describe('Workspace chat home', () => {
             await expect(artwork).toBeVisible();
             await expect(backdrop).toBeVisible();
             return {
-                artwork: await artwork.boundingBox(),
+                // Preview centers the artwork in the window. Live Home centers it in the pane.
+                artwork: await artwork.evaluate(element => {
+                    const { x, width, height } = element.getBoundingClientRect();
+                    const home = element.closest('.workspace-chat-home')!.getBoundingClientRect();
+                    return { width, height, centered: Math.abs(x + width / 2 - home.x - home.width / 2) < 1 };
+                }),
                 backdrop: await backdrop.evaluate(element => {
-                    const { width, height, backgroundImage, backgroundSize, maskImage, opacity } = getComputedStyle(element);
-                    return { width, height, backgroundImage, backgroundSize, maskImage, opacity };
+                    const { backgroundImage, backgroundSize, maskImage, opacity } = getComputedStyle(element);
+                    return { backgroundImage, backgroundSize, maskImage, opacity };
                 }),
             };
         };
@@ -148,7 +345,7 @@ test.describe('Workspace chat home', () => {
         await openFreshWorkspace(page, info);
         await page.getByRole('button', { name: configureButton, exact: true }).press('Enter');
         const editor = page.getByRole('region', { name: configureButton, exact: true });
-        const announcements = editor.locator('[aria-live="polite"]');
+        const announcements = editor.locator('[role="status"][aria-live="polite"]');
         await editor.getByRole('button', { name: 'More layout options', exact: true }).click();
         await page.getByRole('menuitem', { name: 'Clear layout', exact: true }).click();
         await screenshot(page, info, '04a-empty-editor');
@@ -353,7 +550,7 @@ test.describe('Workspace chat home', () => {
 
         const picker = page.getByRole('dialog', { name: 'Add widget', exact: true });
         await editor.getByRole('button', { name: 'Add widget', exact: true }).click();
-        for (const name of ['Start chat', 'New system prompt', 'System prompts', 'Dashboard', 'Image library', 'Theme settings', 'AI settings', 'Light or dark'])
+        for (const name of ['Start a chat', 'New system prompt', 'System prompts', 'Dashboard', 'Image library', 'Theme settings', 'AI settings', 'Light or dark'])
             await expect(picker.getByRole('button', { name: new RegExp('^' + name) })).toBeVisible();
         await screenshot(page, info, '18-command-shortcuts');
         await picker.getByRole('button', { name: /^Light or dark/ }).click();
@@ -369,7 +566,14 @@ test.describe('Workspace chat home', () => {
         const home = page.locator('.workspace-chat-home');
         await home.getByRole('button', { name: 'Light or dark', exact: true }).click();
         await expect.poll(dark).toBe(!before);
-        await home.getByRole('button', { name: 'Dashboard', exact: true }).click();
+        // The last shortcut must have room to paint its border and focus
+        // ring even when the desktop grid lands between device pixels.
+        const dashboard = home.getByRole('button', { name: 'Dashboard', exact: true });
+        await dashboard.focus();
+        await expect(dashboard).toBeFocused();
+        await expect(dashboard).toHaveCSS('align-items', 'center');
+        await expect(home.locator('.tile-scroll:has([data-empty-chat-action="open-dashboard"])')).toHaveCSS('overflow', 'visible');
+        await dashboard.click();
         await expect(page.getByRole('button', { name: 'Close dashboard', exact: true })).toBeVisible();
     });
 
@@ -474,16 +678,18 @@ test.describe('Workspace chat home', () => {
         const slider = cards.first().locator('[data-edge="right"]');
 
         const edge = await restingBox(slider);
-        const before = await restingBox(cards.nth(1));
+        // Rows are sorted on drop. Compare the same shortcut across that reorder.
+        const neighbor = cards.filter({ has: page.locator('[data-empty-chat-action="start-project"]') });
+        const before = await restingBox(neighbor);
         await page.mouse.move(edge.x + edge.width / 2, edge.y + edge.height / 2);
         await page.mouse.down();
         await page.mouse.move(edge.x + before.width + 20, edge.y + edge.height / 2, { steps: 12 });
-        const during = await restingBox(cards.nth(1));
+        const during = await restingBox(neighbor);
         expect(Math.abs(during.x - before.x) + Math.abs(during.y - before.y)).toBeGreaterThan(1);
 
         await screenshot(page, info, 'live-resize');
         await page.mouse.up();
-        expect(Math.abs((await restingBox(cards.nth(1))).x - during.x)).toBeLessThan(2);
+        expect(Math.abs((await restingBox(neighbor)).x - during.x)).toBeLessThan(2);
         await editor.getByRole('button', { name: 'Undo layout change' }).click();
 
         await editor.getByRole('button', { name: 'Add widget', exact: true }).click();
@@ -507,11 +713,12 @@ test.describe('Workspace chat home', () => {
         await screenshot(page, info, 'duplicate-heading');
 
         // A change to the phone projection should leave desktop width intact.
-        const desktop = page.viewportSize()!;
         const savedWidth = (await restingBox(cards.first())).width;
-        await page.setViewportSize({ width: 390, height: 830 });
+        await editor.getByRole('button', { name: 'Phone', exact: true }).click();
+        await expect(editor.locator('.home-grid.phone')).toBeVisible();
         await editor.locator('.home-grid-tile[data-kind="action"] .tile-grip').first().press('ArrowDown');
-        await page.setViewportSize(desktop);
+        await editor.getByRole('button', { name: 'Desktop', exact: true }).click();
+        await expect(editor.locator('.home-grid.phone')).toHaveCount(0);
         await expect.poll(async () => Math.round((await restingBox(cards.first())).width)).toBe(Math.round(savedWidth));
 
     });
@@ -526,7 +733,7 @@ test.describe('Workspace chat home', () => {
         await expectEveryToolbarAtBlock(page, editor);
 
         // Shortcut text is typed on the card.
-        const card = editor.locator('.workspace-chat-home-block').filter({ has: page.locator('.chat-empty-action:has-text("Start a chat")') });
+        const card = editor.locator('.workspace-chat-home-block:has([data-empty-chat-action="start-chat"])');
         await card.locator('.tile-hit').click();
         await expectToolsAtBlock(page);
         await screenshot(page, info, '14-shortcut-toolbar');
@@ -547,7 +754,7 @@ test.describe('Workspace chat home', () => {
         const picker = (await icons.boundingBox())!;
         expect(picker.y + picker.height <= shortcut.y || picker.y >= shortcut.y + shortcut.height).toBe(true);
         await icons.getByRole('textbox', { name: 'Search icons' }).fill('rock');
-        await expect(icons.getByRole('button')).toHaveCount(1);
+        await expect(icons.getByRole('group', { name: 'Icons' }).getByRole('button')).toHaveCount(1);
         await icons.getByRole('textbox', { name: 'Search icons' }).fill('');
         await screenshot(page, info, '15-icon-picker');
         await icons.getByRole('button', { name: 'rocket', exact: true }).click();
@@ -609,7 +816,10 @@ test.describe('Workspace chat home', () => {
             const mobileRow = page.locator('.workspace-chrome-mobile-row').first();
             const toolbar = page.getByRole('toolbar', { name: 'Start screen editing' });
             await expect(canvas).toBeVisible();
-            const composerTop = (await restingBox(input)).y;
+            // The mobile tab bar is hidden while editing. The composer
+            // should move down by exactly the height the bar occupied.
+            const nav = input.locator('.chat-mobile-nav');
+            const composerTop = (await restingBox(input)).y + (await restingBox(nav)).height;
             await composer(page).focus();
             await expect(page.locator('.home-mobile-scroll').first()).toBeHidden();
             await composer(page).blur();
@@ -618,6 +828,7 @@ test.describe('Workspace chat home', () => {
             await page.getByRole('button', { name: configureButton, exact: true }).click();
             const editor = page.getByRole('region', { name: configureButton, exact: true });
             await expect(mobileRow).toBeHidden();
+            await expect(nav).toBeHidden();
             await expect(toolbar).toBeInViewport({ ratio: 1 });
             await expect.poll(async () => Math.abs((await input.boundingBox())!.y - composerTop)).toBeLessThan(2);
             await toolbar.getByRole('button', { name: 'More layout options', exact: true }).click();
@@ -643,7 +854,7 @@ test.describe('Workspace chat home', () => {
             await expect(picker).toBeHidden();
             await screenshot(page, info, 'm05-phone-heading-selected');
             await editor.getByRole('button', { name: 'Add widget', exact: true }).click();
-            await picker.getByRole('button', { name: /^Start chat/ }).click();
+            await picker.getByRole('button', { name: /^Start a chat/ }).click();
             await expect(picker).toBeHidden();
             await screenshot(page, info, 'm06-phone-shortcut-added');
             await editor.locator('.tile-grip').and(editor.getByRole('button', { name: 'Start a chat', exact: true })).click();
