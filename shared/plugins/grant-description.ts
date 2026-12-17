@@ -13,7 +13,7 @@ const descriptions = {
     'chat.tool.card.embed':
         'Cards can display content from the exact external origins listed in review.',
     'ui.workspace-profile.register': 'Register a workspace layout and navigation profile.',
-    'ai.provider': 'Read the configured AI provider and its API key. The plugin receives the raw key.',
+    'ai.provider': 'Use the configured AI provider. Cloud requests run through the server. On local installations this permission can expose your raw API key.',
     'tools.use': 'List and execute enabled tools with their existing approval policy.',
     'jobs.background': 'Start, track and stop background work in this workspace.',
     'hooks.emit': 'Emit the approved workflow lifecycle events to the host.',

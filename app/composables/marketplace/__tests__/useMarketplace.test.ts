@@ -233,6 +233,22 @@ describe('marketplace mutations reconcile the plugin runtime', () => {
 });
 
 describe('durable operations are recovered', () => {
+    it('does not repeat a successful browser check when the server still reports pending', async () => {
+        const operation = statusView({
+            stage: 'candidate-recorded', status: 'failed', retryable: true,
+            failure: { code: 'client-canary-pending', retryable: true },
+        });
+        fetchMock.mockImplementation(async (url: string) =>
+            url.endsWith('/canary') ? { ok: true } : { ok: true, operation }
+        );
+        const install = useMarketplaceInstall();
+        const result = await install.start({ pluginId: 'sample.plugin' });
+        expect(result?.status).toBe('failed');
+        expect(fetchMock.mock.calls.filter(([url]) => url.endsWith('/canary'))).toHaveLength(1);
+        expect(fetchMock.mock.calls.filter(([url]) => url.endsWith('/retry'))).toHaveLength(1);
+        expect(reconcileReasons()).toEqual([]);
+    });
+
     it('targets the recorded workspace when a resumed operation needs a browser canary', async () => {
         const operation = statusView({
             workspaceId: 'approved-workspace',

@@ -310,6 +310,7 @@
             <div class="space-y-3">
                 <div
                     v-for="packagePlugin in v2Packages"
+                    :id="'package-' + packagePlugin.pluginId"
                     :key="packagePlugin.pluginId"
                     class="min-w-0 p-3 rounded border border-[var(--md-outline-variant)] bg-[var(--md-surface-container-lowest)]"
                 >

@@ -47,13 +47,31 @@ Enable the storefront under **Admin → Features → Shop**. Site admins prepare
 
 ### Add a plugin
 
+Shop checks the signed release against the running Chat server, required plugin versions and features, available storage and the browser runtime before approval. For a new public installation, Shop can suggest an older compatible release after checking up to three earlier releases. You see the exact version before approving it. Shop keeps your explicit choice, an installed copy or a saved Pro purchase pinned to its release. If a feature is missing, choose another version or update Chat and select **Check again**. A Marketplace release can require features added after your site’s last update.
+
+If installation stops, use **View diagnostics** or **Copy diagnostics** in the same dialog. The report identifies the plugin, release and failed check. After an update, reopen **Finish adding** for an approved plugin. You can keep the original submission.
+
+If the console cannot verify the plugin runtime, check that its own origin serves `/_plugins/host-vue.mjs`, `/_plugins/host-sdk.mjs` and `/_plugins/host-render-proof.mjs` as JavaScript. Reload the console after repairs. **Finish adding** runs a fresh browser check. Installation still requires a pass.
+
 1. In **Admin → Shop → Plugins**, select **Add plugin** and search the marketplace.
 2. Choose a plugin and a release. The review shows its requested permissions, any outside costs the developer disclosed, the plugins it needs and its license.
 3. Choose **Free** or **In plan**. In plan requires hosted OR3 Cloud billing, an upgrade destination and a license that allows charging. Some licenses also ask you to choose an alternative or confirm that you have read them.
-4. If the release is not installed, choose a workspace to check it in. The plugin stays off in that workspace.
-5. Select **Add to Shop**. OR3 approves the release, installs and checks it, then lists it.
+4. If the release is not installed, choose a workspace to check it in. The plugin stays off in that workspace. If asked to choose, you can remember the test workspace on this browser. OR3 checks that it still exists before using it again.
+5. Select **Add to Shop**. Follow verification, download, browser startup and listing in the dialog. Keep the tab open until the checks finish.
 
-The plugin appears in the Shop only after every step succeeds for the release you reviewed. If a step fails, the dialog says why, and selecting **Add to Shop** again continues the matching Shop installation. If an installation is already in progress elsewhere, finish or cancel it in **Admin → Plugins** first. When a plugin needs settings before it can be checked, use **Open setup**, then return to the dialog. Required plugins must be added first.
+The plugin appears in the Shop only after every step succeeds for the release you reviewed. If a step fails, the dialog says why, and **Retry installation** resumes the matching Shop installation. Use **Check again** after fixing a prerequisite. If an installation is already in progress elsewhere, finish or cancel it in **Admin → Plugins** first. When a plugin needs settings before it can be checked, use **Open setup**, then return to the dialog. Required plugins must be added first.
+
+Trusted plugins run with site-level access. Review the publisher, permissions and outside costs even when the Shop listing is free. The AI provider permission can expose the configured key in local mode. On Cloud the provider service handles requests on the server.
+
+### Add several plugins
+
+Select up to eight public plugins and choose **Review selected**. Review each release and choose a shared access level. **In plan** is available only when billing and all the licenses allow it without separate decisions. The button counts the plugins ready to add. OR3 checks up to two releases at a time and installs each approved plugin in order. **Retry failed** skips saved listings. Open a plugin separately for setup, a changed release, or a decision about existing members.
+
+### Check the result
+
+**Live** means the open Shop includes the plugin in its catalog. Access rules still apply and each workspace decides whether to enable it. **View in Shop** opens the listing. If the Shop is closed, open it under **Features** when ready.
+
+Filter by **Needs attention** to finish an interrupted installation or resolve a listing problem. **Manage** shows permissions and recent installations, with a diagnostic report for each recorded operation and a link to plugin settings, rollback and removal. Select **Check for updates** to review available releases in the **Updates** view. Use **Hidden** to find listings you have taken off display.
 
 ### Add a prompt or connector
 

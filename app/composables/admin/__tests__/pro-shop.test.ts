@@ -8,7 +8,8 @@ import AddPluginDialog from '~/components/admin/shop/AddPluginDialog.vue';
 import { readShopReview, useAddToShop } from '../useAddToShop';
 
 const mocks = vi.hoisted(() => ({
-    canaryStatus: { value: null },
+    status: { value: null },
+    canaryStatus: { value: null as string | null },
     canCancel: { value: false },
     request: vi.fn(),
     listOperations: vi.fn(),
@@ -76,6 +77,7 @@ const access = {
     reviewProof: 'proof',
 };
 const review = {
+    hostBlockers: [],
     ...row,
     name: 'Sample',
     access,
@@ -292,6 +294,20 @@ describe('Site Pro in Shop', () => {
             dialog.unmount();
         }
     );
+
+    it.each([
+        { trusted: true },
+        { installIssue: 'Storage full' },
+        { requires: [{ installed: false, name: 'Dependency' }] },
+        { hostBlockers: [{ message: 'Update Chat' }] },
+    ])('rechecks readiness before approval or installation %o', async patch => {
+        mocks.request.mockResolvedValueOnce(review).mockResolvedValueOnce({ ...review, ...patch });
+        const initial = await readShopReview(row.pluginId, row.version, saved);
+        expect((await useAddToShop().run(initial, choice)).status).toBe('changed');
+        expect(mocks.request).toHaveBeenCalledTimes(2);
+        expect(mocks.listOperations).not.toHaveBeenCalled();
+        expect(mocks.start).not.toHaveBeenCalled();
+    });
 
     it('requires re-review after unlisting or a proof change before hidden restoration', async () => {
         const offer = { listed: true, revision: 1, terms: { kind: 'free' } };
@@ -650,5 +666,81 @@ describe('Owner upgrade check', () => {
         expect(panel.text()).toContain('Could not confirm');
         expect(panel.text()).not.toContain('Untested');
         panel.unmount();
+    });
+});
+
+describe('Shop installation recovery', () => {
+    const hostBlockers = [{
+        code: 'unsupported-required-feature',
+        subject: 'features.required.or3-openrouter-image-v1',
+        message: 'The host does not support required feature or3-openrouter-image-v1',
+    }];
+    it('explains requirements before approval and rechecks the exact version without writing', async () => {
+        mocks.request.mockResolvedValueOnce({ ...review, hostBlockers });
+        const dialog = mount(AddPluginDialog, {
+            props: { open: true, pluginId: row.pluginId, saved: query, plugins: [], siteLabel: 'Team' },
+            global: { stubs },
+        });
+        await flushPromises();
+        expect(dialog.text()).toContain('or3-openrouter-image-v1');
+        expect(dialog.text()).toContain('Copy diagnostics');
+        expect(dialog.get('pre').text()).not.toContain('proof');
+        expect(dialog.findAll('button').some(button => button.text() === 'Add to Shop')).toBe(false);
+        await dialog.findAll('button').find(button => button.text() === 'Check again')!.trigger('click');
+        await flushPromises();
+        expect(dialog.text()).not.toContain('or3-openrouter-image-v1');
+        expect(mocks.start).not.toHaveBeenCalled();
+        dialog.unmount();
+    });
+    it.each([{ offer: { listed: false, revision: 2 } }, { policyRevision: 1 }])(
+        'preserves a concurrent public Shop decision before approving a batch item (%o)', async change => {
+            const publicReview = { ...review, access: undefined };
+            mocks.request.mockResolvedValueOnce(publicReview).mockResolvedValueOnce({ ...publicReview, ...change });
+            const initial = await readShopReview(row.pluginId, row.version);
+            expect((await useAddToShop().run(initial, choice)).status).toBe('changed');
+            expect(mocks.request).toHaveBeenCalledTimes(2);
+            expect(mocks.listOperations).not.toHaveBeenCalled();
+        },
+    );
+    it('blocks an incompatible release found on the final read before any mutation', async () => {
+        const initial = await readShopReview(row.pluginId, row.version, saved);
+        mocks.request.mockResolvedValueOnce({ ...review, hostBlockers });
+        expect((await useAddToShop().run(initial, choice)).status).toBe('changed');
+        expect(mocks.request).toHaveBeenCalledTimes(2);
+        expect(mocks.listOperations).not.toHaveBeenCalled();
+    });
+    it('names the missing runtime checks without sharing raw browser errors', async () => {
+        const initial = await readShopReview(row.pluginId, row.version, saved);
+        mocks.start.mockResolvedValueOnce({
+            ...operation, stage: 'candidate-recorded', status: 'failed', retryable: true,
+            release: { ...review, archiveSha256: 'archive', manifestSha256: 'manifest' },
+            failure: { code: 'client-canary-pending', message: 'private-detail' },
+        });
+        mocks.canaryStatus.value = 'trusted-host-ui-abi-unproven';
+        try {
+            const result = await useAddToShop().run(initial, choice);
+            expect(result).toMatchObject({
+                status: 'failed', message: expect.stringContaining('host-render-proof.mjs'),
+                report: expect.stringContaining('trusted-host-ui-abi-unproven'),
+            });
+            expect(JSON.stringify(result)).not.toContain('private-detail');
+        } finally {
+            mocks.canaryStatus.value = null;
+        }
+    });
+    it('offers sanitized diagnostics even for an old blocked installation', async () => {
+        const initial = await readShopReview(row.pluginId, row.version, saved);
+        mocks.start.mockResolvedValueOnce({
+            ...operation, stage: 'verified', status: 'blocked', retryable: false,
+            release: { ...review, archiveSha256: 'archive', manifestSha256: 'manifest' },
+            failure: { code: 'package-policy-mismatch', message: 'unsupported-required-feature private-detail' },
+        });
+        const result = await useAddToShop().run(initial, choice);
+        expect(result.status).toBe('failed');
+        if (result.status !== 'failed') return;
+        expect(result.message).toContain('Update OR3 Chat');
+        expect(result.report).toContain('package-policy-mismatch');
+        expect(result.report).not.toMatch(/proof|private-detail/);
+        expect(result.recheck).toBe(true);
     });
 });

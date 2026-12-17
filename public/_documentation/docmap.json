@@ -944,7 +944,7 @@
                     "category": "Using plugins",
                     "categoryOrder": 1,
                     "order": 2,
-                    "summary": "Learn when Open appears and where to use chat tools. Understand member access after Pro coverage ends, browse shelves, use private Pro tools without Marketplace, set up plugins, restore hidden plugins, add connectors and prompts, and manage the storefront. Learn when listing media is reused and access is checked again."
+                    "summary": "Learn when Open appears, retry a stalled pane and find chat tools. Browse shelves, use private Pro tools, understand access after coverage ends, restore hidden plugins, and add connectors and prompts. Check compatibility, install several plugins, use diagnostics, retry interrupted installs, verify listings and review updates."
                 },
                 {
                     "name": "pro.md",

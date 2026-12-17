@@ -1,9 +1,10 @@
+import { resolvePilot, reviewIssue } from '~/utils/admin/shop-install';
 import type { ProAcquireResponse } from '~~/shared/pro/releases';
 import { computed, ref } from 'vue';
 import type { AdminShopReview } from '~~/server/api/admin/shop/marketplace/[pluginId].get';
 import type { ShopTerms } from '~~/shared/shop/contracts';
 import { isActiveAcquisitionStatus, type AcquisitionStatusView } from '~~/shared/plugins/acquisition/contracts';
-import { acquisitionFailureHelp } from '~~/shared/plugins/acquisition/failure-presentation';
+import { browserCheckHelp, acquisitionDiagnosticReport, acquisitionFailureHelp } from '~~/shared/plugins/acquisition/failure-presentation';
 import { ADMIN_HEADERS } from '~/composables/admin/useAdminExtensions';
 import { useMarketplaceInstall } from '~/composables/marketplace/useMarketplace';
 import { shopAdminError } from '~/utils/admin/shop-offers';
@@ -25,7 +26,7 @@ export type AddOutcome =
     | { status: 'keep'; count: number }
     | { status: 'setup'; workspaceId: string }
     | { status: 'stopped' }
-    | { status: 'failed'; message: string };
+    | { status: 'failed'; message: string; report?: string; recheck?: boolean };
 
 export async function readShopReview(pluginId: string, version?: string, saved?: ProAcquireResponse) {
     // The proof is for mutations only. Re-open the exact receipt without putting proof in the URL.
@@ -96,9 +97,24 @@ export function useAddToShop() {
         }
         if (view?.status === 'completed') return null;
         if (view?.needsSetup) return { status: 'setup', workspaceId: view.workspaceId };
-        if (!view) return { status: 'failed', message: install.error.value ?? 'The installation could not be followed. Try again to continue it.' };
+        if (!view) {
+            const last = install.status.value;
+            return { status: 'failed', message: install.canaryStatus.value === 'checking'
+                ? 'The browser check was interrupted. Keep this tab open and retry the check. The plugin is still off.'
+                : install.error.value ?? 'The installation could not be followed. Try again to continue it.',
+                report: last && matchesInstall(last, review, workspaceId) ? acquisitionDiagnosticReport(last) : undefined };
+        }
+        const code = install.canaryStatus.value;
+        if (view.failure?.code === 'client-canary-pending' && code && Object.hasOwn(browserCheckHelp, code)) {
+            const browserCheck = code as keyof typeof browserCheckHelp;
+            return {
+                status: 'failed', message: browserCheckHelp[browserCheck],
+                report: acquisitionDiagnosticReport(view, { browserCheck }),
+                recheck: !view.retryable,
+            };
+        }
         const help = acquisitionFailureHelp(view);
-        return { status: 'failed', message: `${help.title}. ${help.message}` };
+        return { status: 'failed', message: `${help.title}. ${help.message}`, report: acquisitionDiagnosticReport(view), recheck: !view.retryable };
     }
 
     async function list(review: AdminShopReview, choice: AddChoice): Promise<AddOutcome> {
@@ -122,6 +138,10 @@ export function useAddToShop() {
         step.value = 'approve';
         try {
             const review = await readShopReview(reviewed.pluginId, reviewed.version, reviewed.access);
+            // Recheck before approval, grants or installation.
+            if (review.hostBlockers.length || reviewIssue(review) || review.requires.some(dep => !dep.installed)) return { status: 'changed', review };
+            if (!(review.access && review.offer?.listed === false) && choice.terms === 'plan' && (!review.planAvailable || review.license.rule === 'must-be-free'))
+                return { status: 'changed', review };
             if (review.access?.reviewProof !== reviewed.access?.reviewProof ||
                 review.access?.envelopeDigest !== reviewed.access?.envelopeDigest ||
                 review.releaseId !== reviewed.releaseId || review.packageTreeSha256 !== reviewed.packageTreeSha256 ||
@@ -135,6 +155,13 @@ export function useAddToShop() {
             // An earlier try reached the server and only its answer was lost.
             if (review.offer?.listed && (!review.access || (review.installed && review.approved))) return review.offer.terms.kind === choice.terms ? { status: 'added', kept: 0 }
                 : { status: 'failed', message: `${review.name} is already in the Shop. Close this and change its access in the list.` };
+            // Another administrator may have hidden the public listing or withdrawn
+            // approval while this review was open. Do not overwrite that decision.
+            if (!review.access && (review.offer?.revision !== reviewed.offer?.revision ||
+                review.offer?.listed !== reviewed.offer?.listed ||
+                (!review.approved && review.policyRevision !== reviewed.policyRevision))) {
+                return { status: 'changed', review };
+            }
             let resumed: AcquisitionStatusView | undefined;
             if (!review.installed) {
                 const operations = await install.listOperations(review.pluginId);
@@ -144,6 +171,11 @@ export function useAddToShop() {
                     return { status: 'failed', message: `Version ${active.version} already has an installation in progress. Finish or cancel it in Plugins first.` };
                 }
                 resumed = active ?? operations.find((operation) => operation.retryable && matches(operation));
+            }
+            if (!review.installed && (review.workspaceId
+                ? review.workspaceId !== choice.workspaceId
+                : !await resolvePilot(choice.workspaceId))) {
+                return { status: 'failed', message: 'The test workspace is unavailable. Choose an active workspace before continuing.' };
             }
             if (!review.approved) {
                 await policy({
@@ -177,5 +209,14 @@ export function useAddToShop() {
         await cancellation;
     }
 
-    return { step, stopping, canStop, checking: install.canaryStatus, run, stop };
+    const phase = computed(() => {
+        if (step.value === 'list') return 4;
+        if (step.value !== 'install') return 0;
+        const stage = install.status.value?.stage;
+        if (stage === 'promoted' || stage === 'receipt-recorded') return 4;
+        if (stage === 'health-checked') return 3;
+        if (stage === 'candidate-recorded' || stage === 'verified') return 2;
+        return 1;
+    });
+    return { phase, step, stopping, canStop, checking: install.canaryStatus, run, stop };
 }

@@ -69,7 +69,7 @@ async function choose(name: string) {
     await expect(page.getByTestId('shop-add-review')).toBeVisible({ timeout: 30_000 });
 }
 const addToShop = () => dialog().getByRole('button', { name: 'Add to Shop' });
-const proceed = () => dialog().getByRole('button', { name: 'Continue' });
+const proceed = () => dialog().getByRole('button', { name: /^(Continue|Retry installation)$/ });
 async function addedAs(name: string) {
     await said(new RegExp(`${name} is in the Shop`));
     await expect(dialog()).toBeHidden();
@@ -132,6 +132,11 @@ test('Shop admin adds plugins from the marketplace', async ({}, info) => {
     await expect(dialog().getByRole('status')).toBeVisible();
     await shot('installing');
     await addedAs('Color Cards');
+    await expect(page.getByRole('link', { name: 'View in Shop' })).toHaveAttribute('href', /shop\/shop.color-cards$/);
+    await page.getByRole('button', { name: 'Manage plugin', exact: true }).click();
+    await expect(row(COLORS)).toContainText('Recent installations');
+    await expect(row(COLORS)).toContainText('completed');
+    await row(COLORS).getByRole('button', { name: 'Manage Color Cards' }).click();
     expect((await saved(COLORS)).offer).toMatchObject({ listed: true, revision: 1, terms: { kind: 'free' } });
     expect(await operations(COLORS)).toHaveLength(1);
     // M8: installed for the site, and off in the workspace that checked it.
@@ -218,7 +223,11 @@ test('Shop admin adds plugins from the marketplace', async ({}, info) => {
     await page.route(`**/api/admin/plugins/packages/${NOTES}/canary`, (route) => route.abort(), { times: 1 });
     await addToShop().click();
     await expect(dialog().getByRole('alert')).toContainText('Not added to the Shop', { timeout: 60_000 });
+    await expect(dialog().getByRole('button', { name: 'Copy diagnostics' })).toBeInViewport({ ratio: 0.95 });
+    await expect(dialog().getByText('View diagnostics')).toBeInViewport({ ratio: 0.95 });
     await shot('install-interrupted');
+    await dialog().getByText('View diagnostics').click();
+    await expect(dialog().locator('details[open] pre')).toContainText('candidate-recorded');
     expect((await saved(NOTES)).offer).toBeNull();
     // Closing and coming back later continues the same installation.
     await dialog().getByRole('button', { name: 'Back' }).click();
@@ -226,7 +235,7 @@ test('Shop admin adds plugins from the marketplace', async ({}, info) => {
     await expect(dialog()).toBeHidden();
     await page.reload();
     await row(NOTES).getByRole('button', { name: 'Finish adding' }).click();
-    await pick(dialog().getByRole('combobox', { name: 'Version' }), '1.0.0');
+    // A resumed install must stay on the release the admin approved.
     await expect(dialog().getByRole('combobox', { name: 'Version' })).toContainText('1.0.0');
     await addToShop().click();
     await addedAs('Quick Notes');
@@ -239,6 +248,8 @@ test('Shop admin adds plugins from the marketplace', async ({}, info) => {
     await expect(dialog().getByRole('alert')).toContainText('Project Labels needs setup first', { timeout: 60_000 });
     await shot('needs-setup');
     expect((await saved(LABELS)).offer).toBeNull();
+    const setupHref = await dialog().getByRole('link', { name: 'Open setup' }).getAttribute('href');
+    expect(new URL(setupHref!, page.url()).origin).toBe(new URL(page.url()).origin);
     const [setup] = await Promise.all([page.context().waitForEvent('page'), dialog().getByRole('link', { name: 'Open setup' }).click()]);
     await setup.getByLabel('Workspace label').fill('Site catalog', { timeout: 90_000 });
     await setup.screenshot({ path: info.outputPath('setup-page.png') });
@@ -279,7 +290,7 @@ test('Shop admin changes access and visibility from the list', async ({}, info) 
     await expect(access('Quick Notes')).toContainText('Free');
     await pick(access('Quick Notes'), 'In plan');
     await dialog().getByRole('button', { name: 'Confirm and list' }).click();
-    await said('1 person keeps it. New users need the plan.');
+    await said('1 person keeps it. New users need Cloud access.');
     await expect(access('Quick Notes')).toContainText('In plan');
 
     // Either license: charging needs a recorded choice that allows it.
@@ -1228,4 +1239,38 @@ test('Shop admin settings are protected and survive damage', async ({}, info) =>
     await page.getByRole('button', { name: 'Save changes' }).click();
     await said('Saved. People see it when the Shop opens.');
     expect((await visitor.request.get('/api/shop/catalog')).status()).toBe(404);
+});
+
+// Separate disposable site, run with --grep "Shop batch".
+test('Shop batch retries only interrupted releases', async ({}, info) => {
+    await page.goto('/admin/shop/plugins');
+    await page.getByRole('button', { name: 'Add plugin' }).click({ timeout: 90_000 });
+    for (const name of ['Color Cards', 'Quick Notes'])
+        await dialog().getByRole('checkbox', { name: 'Select ' + name }).click();
+    await dialog().getByRole('button', { name: 'Review selected (2)' }).click();
+    await page.route(`**/api/admin/plugins/packages/${NOTES}/canary`, route => route.abort(), { times: 1 });
+    // A second install cannot race the first release’s signed security checkpoint.
+    const order: string[] = [];
+    page.on('request', request => {
+        if (request.method() !== 'POST') return;
+        const path = new URL(request.url()).pathname;
+        if (path === '/api/admin/plugins/acquisitions') order.push(request.postDataJSON().pluginId);
+        if (path === '/api/admin/shop/offers') order.push('listed');
+    });
+    await dialog().getByRole('button', { name: 'Add to Shop (2)' }).click();
+    const retry = dialog().getByRole('button', { name: 'Retry failed (1)' });
+    await expect(retry).toBeEnabled({ timeout: 60_000 });
+    await expect(dialog()).toContainText('Listing saved');
+    expect(order).toEqual([COLORS, 'listed', NOTES]);
+    await page.screenshot({ path: info.outputPath('batch-recovery.png') });
+    await retry.click();
+    await expect(dialog().getByText('Listing saved')).toHaveCount(2, { timeout: 60_000 });
+    await dialog().getByRole('button', { name: 'Done' }).click();
+    for (const id of [NOTES, COLORS]) {
+        await expect(row(id)).toContainText('Live');
+        expect(await operations(id)).toHaveLength(1);
+        expect((await saved(id)).inCatalog).toBe(true);
+    }
+    await page.getByRole('button', { name: 'Needs attention', exact: true }).click();
+    await expect(page.locator('[data-shop-plugin]')).toHaveCount(0);
 });

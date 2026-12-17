@@ -25,22 +25,33 @@ export function acquisitionRequestError(error: unknown): string {
     const status = response?.statusCode ?? response?.status;
     if (status === 401) return 'Your session expired. Sign in again, then reopen this plugin before retrying.';
     if (status === 403) return 'This action needs administrator access. Sign in to system administration and check the target workspace.';
+    if (status === 422) return 'The server could not verify this installation. Reopen the plugin to check the latest Marketplace release and safety information. If it still fails, check the server logs before continuing.';
     if (status === 429) return 'Too many installation requests. Wait a moment before retrying.';
-    return 'The server could not complete this request. Check Installed before retrying; ask the administrator to check the server logs if it continues.';
+    return 'The server did not confirm this step. Reopen the plugin to check its status. If it happens again, check the server logs for the request time.';
 }
 
 /** User copy is derived from codes, never from arbitrary exception text. */
 export function acquisitionFailureHelp(view: AcquisitionStatusView) {
     const code = view.failure?.code;
     switch (code) {
+        case 'package-policy-mismatch':
+            if (view.failure?.message.includes('unsupported-required-feature')) {
+                return { title: 'This server lacks a required plugin feature', message: 'Update OR3 Chat to a build that supports this plugin, then reopen its installation.' };
+            }
+            if (view.failure?.message.includes('(compatibility)')) {
+                return { title: 'This plugin version is incompatible with this site', message: 'Choose a compatible version or update OR3 Chat before trying again.' };
+            }
+            return { title: 'This site blocked the installation', message: 'Check the plugin’s permissions and site policy before trying again.' };
         case 'already-installed':
             return { title: 'This version is already installed', message: 'A second copy is not needed. Open Installed to manage activation in your workspace.' };
         case 'grant-review-required':
             return { title: 'Permission approval is needed', message: 'Review this release’s permissions in the target workspace, then start the installation again.' };
         case 'setup-required':
             return { title: 'Finish plugin setup', message: 'Save the required settings or connections, then continue this installation.' };
+        case 'advisory-stale':
+            return { title: 'Marketplace safety information changed', message: 'Finish other installations, then check this release again. The older safety information was rejected.' };
         case 'client-canary-pending':
-            return { title: 'Browser verification is pending', message: 'Continue in Chrome to check that the plugin can start safely.' };
+            return { title: 'Browser verification is pending', message: 'Keep this tab open and retry the browser check. If it still fails, reload the page in a supported browser.' };
         case 'registry-unreachable':
         case 'download-failed':
         case 'download-url-expired':
@@ -48,7 +59,7 @@ export function acquisitionFailureHelp(view: AcquisitionStatusView) {
             return { title: 'The download could not finish', message: 'Check your connection and the marketplace service, then retry when available.' };
         case 'storage-unavailable':
         case 'download-over-limit':
-            return { title: 'The server cannot store this package', message: 'Ask the instance administrator to check available disk space and package size limits.' };
+            return { title: 'The server cannot store this package', message: 'Check free space, write access to plugin storage and the package size limit.' };
         case 'link-expired':
         case 'coverage-required':
         case 'coverage-denied':
@@ -71,9 +82,19 @@ export function acquisitionFailureHelp(view: AcquisitionStatusView) {
         case 'health-check-failed':
             return { title: 'The plugin could not start safely', message: 'Share the diagnostic report with the publisher. Check Installed for the currently active version.' };
         default:
-            return { title: 'Installation needs attention', message: 'Check Installed before trying again. Share the diagnostic report with the instance administrator to investigate this failure.' };
+            return { title: 'Installation needs attention', message: 'Reopen this plugin to check which steps finished. If it stops again, use the operation ID in diagnostics to find the failed step in server logs.' };
     }
 }
+
+export const browserCheckHelp = {
+    'trusted-host-ui-abi-unproven': 'The admin console could not verify its plugin runtime. Check that the proxy serves host-vue.mjs, host-sdk.mjs and host-render-proof.mjs under /_plugins/. Reload the page and choose Finish adding.',
+    'bootstrap-failed': 'The browser could not start the plugin runtime. Reload this page and resume the installation.',
+    'client-import-failed': 'The browser could not load the plugin code. Check that the console serves plugin modules as JavaScript, then reload.',
+    'client-setup-failed': 'The plugin failed during startup. Check its settings and share the diagnostics with its publisher if this continues.',
+    'client-definition-invalid': 'The plugin did not register correctly. Choose a different release or contact the publisher.',
+    'client-entry-digest-mismatch': 'The browser received different code from the verified release. Check proxy caching before retrying.',
+    unavailable: 'The server could not issue a browser check. Reload the console and resume the installation.',
+} as const;
 
 /** Explicit allowlist: no exception message, URLs, tokens, user content or settings. */
 export function acquisitionDiagnosticReport(
@@ -87,6 +108,7 @@ export function acquisitionDiagnosticReport(
             readonly degradedContributions?: readonly string[];
         };
         readonly activationTimedOut?: boolean;
+        readonly browserCheck?: keyof typeof browserCheckHelp;
     } = {}
 ) {
     return JSON.stringify({
@@ -98,6 +120,7 @@ export function acquisitionDiagnosticReport(
         status: view.status,
         stage: view.stage,
         failureCode: view.failure?.code ?? null,
+        browserCheck: extra.browserCheck,
         retryable: view.retryable,
         needsSetup: view.needsSetup,
         release: {
