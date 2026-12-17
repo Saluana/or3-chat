@@ -10,7 +10,8 @@ import { readLimitedJsonBody, MODEL_REQUEST_BODY_LIMIT_BYTES } from '../../utils
 import { isSsrAuthEnabled } from '../../utils/auth/is-ssr-auth-enabled';
 import { readWorkspaceModels, requireWorkspaceModel } from '../../utils/chat/workspace-models';
 import { isModelHidden } from '~~/shared/ai/workspace-models';
-import { publicCatalog, selectModel, checkCapabilities } from '~~/shared/or-media/catalog';
+import { prepareMediaArgs } from '~~/shared/or-media/tools';
+import { publicCatalog, selectModel } from '~~/shared/or-media/catalog';
 import { chargeMediaRequest } from '../../utils/or-media/limits';
 import { openVideo, videoProof, verifyVideoProof } from '../../utils/or-media-receipt';
 import { images } from '~~/shared/or-media/images';
@@ -70,11 +71,15 @@ export default defineEventHandler(async event => {
         throw createError({ statusCode: 403 });
     let body;
     try {
-        body = receipt ? { model: receipt.model ?? VIDEO_MODEL } : buildRequest(kind === 'image' ? images : videos, args, refs);
-        if (catalog) {
-            const selected = selectModel(catalog, body.model);
-            body.model = selected.id;
-            checkCapabilities(selected, args);
+        if (receipt) {
+            body = { model: receipt.model ?? VIDEO_MODEL };
+        } else {
+            if (!catalog) throw new Error('Missing model catalog');
+            const plugin = kind === 'image' ? images : videos;
+            const id = args.model === undefined ? plugin.defaultModel : args.model;
+            if (typeof id !== 'string') throw new Error('Invalid model');
+            const selected = selectModel(catalog, id);
+            body = buildRequest(plugin, prepareMediaArgs(kind, selected, args), refs);
         }
     } catch { throw createError({ statusCode: 400, statusMessage: 'Invalid media request.' }); }
     if (cloud) await requireWorkspaceModel(event, workspaceId, body.model);

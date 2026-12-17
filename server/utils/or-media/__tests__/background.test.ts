@@ -44,7 +44,7 @@ vi.mock('../../../api/storage/presign-upload.post', () => ({ default: env.presig
 vi.mock('../../../api/storage/commit.post', () => ({ default: env.commit }));
 vi.mock('~~/shared/or-media/catalog', async load => ({
     ...await load<Record<string, unknown>>(), publicCatalog: async (kind: string) => [{
-        id: 'fixture/' + kind, parameters: env.parameters, inputs: ['image', 'text'], frames: ['first_frame'], required: [],
+        id: 'fixture/' + kind, audio: 'automatic', parameters: env.parameters, inputs: ['image', 'text'], frames: ['first_frame'], required: [],
     }],
 }));
 
@@ -455,4 +455,13 @@ it('stops on a terminal provider failure without offering retrieval or resubmitt
     expect(await run(calls)).toEqual(result);
     expect(requests('/videos')).toHaveLength(1);
     expect(requests('/abc')).toHaveLength(1);
+});
+
+it('submits once with automatic audio and preserves the result on replay', async () => {
+    const calls = [call('movie', 'video', { generateAudio: false })];
+    const result = await run(calls);
+    expect(result.get('movie')?.result).toContain('includes sound automatically');
+    expect(await run(calls)).toEqual(result);
+    expect(requests('/videos')).toHaveLength(1);
+    expect(JSON.parse(requests('/videos')[0]![1].body)).not.toHaveProperty('generate_audio');
 });

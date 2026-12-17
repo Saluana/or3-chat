@@ -11,6 +11,7 @@ export interface MediaModel {
     required: string[];
     frames: string[];
     inlineVideo: boolean;
+    audio?: 'automatic' | 'optional' | 'unavailable';
     parameters: Parameters;
 }
 interface CatalogRow {
@@ -62,11 +63,13 @@ export function normalizeCatalog(kind: MediaKind, rows: (CatalogRow | null)[]): 
                 values: parameters.resolution.values.filter(value => value !== '1K') };
         }
         if (row.supported_tasks?.length) parameters.task = { type: 'enum', values: row.supported_tasks };
-        if (row.generate_audio && !parameters.generate_audio) parameters.generate_audio = { type: 'boolean' };
+        // A capability flag alone does not mean the provider accepts a switch.
+        // For example, Muse Video 2 generates sound but rejects generate_audio=false.
+        const audio = parameters.generate_audio ? 'optional' : row.generate_audio ? 'automatic' : 'unavailable';
         models.push({ id: row.id, canonicalSlug: row.canonical_slug, name: row.name || row.id, created: row.created || 0, parameters,
             // The catalog lists video inputs but not their transport. OpenRouter's
             // Reference URLs contract permits inline clips only for Gemini Omni.
-            inlineVideo,
+            inlineVideo, ...(kind === 'video' && { audio }),
             inputs: row.input_modalities?.map(input => input.type) ?? [],
             required, frames: row.supported_frame_images ?? [] });
     }
@@ -161,11 +164,14 @@ export function modelRules(kind: MediaKind, model: MediaModel) {
     const actions = required.includes('audio') || (required.includes('video') && !inlineVideo) ? []
         : kind === 'image' && max > 0 ? ['generate', 'edit']
         : inlineVideo && parameters.task?.values ? parameters.task.values : ['generate'];
+    const guidance = frames.includes('first_frame')
+        ? 'Animate with firstFrame. Use lastFrame only if listed. Use references separately for subject or style.'
+        : max ? 'Use references for image guidance. Exact opening frames are unavailable.' : 'Image guidance is unavailable.';
     return { kind, model: id, name, inputs, required, options: toolOptions(parameters), actions,
         references: { ...refs, min: refs?.min ?? 0, max, providerMax: refs?.max ?? null },
         maxCombinedReferenceMiB: 20,
-        ...(kind === 'video' ? { frames, inlineVideo, requiresHostedVideo: inputs.includes('video') && !inlineVideo,
-            note: 'Animate an image with firstFrame and optional lastFrame. For style or subject guidance use references instead. max is the OR3 limit. A null providerMax means the provider limit is unknown. Edit and extend require a single inline source MP4. Hosted clips and audio inputs are unavailable.' }
+        ...(kind === 'video' ? { frames, inlineVideo, audio: model.audio, requiresHostedVideo: inputs.includes('video') && !inlineVideo,
+            note: guidance + ' Omit generateAudio unless audio is optional and the user specifies sound. max is the OR3 limit. A null providerMax means the provider limit is unknown. Edit and extend require a single inline source MP4. Hosted clips and audio inputs are unavailable.' }
             : { note: 'Omit resolution unless requested. For editing use the first reference as source. One raster image per call.' }),
     };
 }

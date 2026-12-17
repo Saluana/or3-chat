@@ -1,3 +1,4 @@
+import { prepareMediaArgs } from '../tools';
 import { expect, it, vi } from 'vitest';
 import { cachedCatalog, checkCapabilities, checkReferenceSize, modelRules, normalizeCatalog, searchModels, selectModel } from '../catalog';
 import { videos } from '../videos';
@@ -77,7 +78,7 @@ it('uses video output descriptors and avoids injecting defaults from another mod
             duration: { type: 'enum', values: [4, 6, 8] }, generate_audio: { type: 'boolean' },
         } }] }]);
     const args = { model: model!.id, prompt: 'snow', duration: 6, generateAudio: false };
-    checkCapabilities(model!, args);
+    expect(prepareMediaArgs('video', model!, args)).toEqual(args);
     expect(videos.build(args, vi.fn())).toEqual({ model: args.model, prompt: 'snow', duration: 6, generate_audio: false });
     expect(() => checkCapabilities(model!, { duration: 5 })).toThrow('duration');
     expect(() => checkCapabilities(model!, { lastFrame: 'a' })).toThrow('last frame');
@@ -113,4 +114,43 @@ it('coalesces requests, partitions cache keys, expires after five minutes and re
     try { vi.advanceTimersByTime(301000); await cached('a', load); }
     finally { vi.useRealTimers(); }
     expect(load).toHaveBeenCalledTimes(4);
+});
+
+const muse = normalizeCatalog('video', [{
+    id: 'meta/muse-video-2', canonical_slug: 'meta/muse-video-2-20261216', name: 'Muse Video 2', created: 1,
+    generate_audio: true, input_modalities: [{ type: 'image' }, { type: 'text' }], supported_frame_images: [],
+    output_modalities: [{ type: 'video', supported_parameters: {
+        duration: { type: 'enum', values: [4, 5, 6] }, aspect_ratio: { type: 'enum', values: ['3:4'] },
+    } }],
+}])[0]!;
+
+it('shows automatic audio and image guidance without advertising an audio switch', () => {
+    const rules = modelRules('video', muse);
+    expect(rules.options).not.toHaveProperty('generateAudio');
+    expect(rules).toMatchObject({ audio: 'automatic', frames: [] });
+    expect(rules.note).not.toContain('use firstFrame');
+    const match = searchModels('video', [muse], 'muse').providers.meta![0];
+    expect(match).toMatchObject({ audio: 'automatic' });
+    expect(match).not.toHaveProperty('parameters.generateAudio');
+});
+
+it.each([false, true, undefined])('leaves automatic audio to Muse for generateAudio=%s', generateAudio => {
+    const args = { prompt: 'animate', duration: 6, aspectRatio: '3:4', generateAudio, references: ['latest:image'] };
+    const input = prepareMediaArgs('video', muse, args);
+    expect(videos.build(input, () => 'image')).toEqual({
+        prompt: 'animate', model: muse.id, duration: 6, aspect_ratio: '3:4',
+        input_references: [{ type: 'image_url', image_url: { url: 'image' } }],
+    });
+    expect(args.generateAudio).toBe(generateAudio);
+});
+
+it('uses a single image as guidance on reference-only models without dropping any other inputs', () => {
+    for (const input of [{ source: 'attachment:1' }, { firstFrame: 'attachment:1' }]) {
+        expect(prepareMediaArgs('video', muse, input)).toEqual({ model: muse.id, references: ['attachment:1'] });
+    }
+    for (const extra of [{ lastFrame: 'attachment:2' }, { references: ['attachment:2'] }, { videoReference: 'attachment:2' }]) {
+        expect(() => prepareMediaArgs('video', muse, { firstFrame: 'attachment:1', ...extra })).toThrow();
+    }
+    expect(() => prepareMediaArgs('video', muse, { duration: 3 })).toThrow('duration');
+    expect(() => prepareMediaArgs('video', { ...muse, inputs: ['text'] }, { firstFrame: 'attachment:1' })).toThrow();
 });

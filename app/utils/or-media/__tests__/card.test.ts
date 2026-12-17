@@ -35,3 +35,20 @@ it('restores the saved video from card state even when the result still contains
     expect(wrapper.text()).toContain('Retrieve existing video');
     wrapper.unmount();
 });
+
+it('separates assistant instructions and provider diagnostics from the user’s next step', async () => {
+    const card = {
+        tool: 'generate_video', status: 'error', messageId: 'message', callId: 'call',
+        signal: new AbortController().signal,
+        error: 'meta/muse-video-2 — OpenRouter HTTP 400: generate_audio cannot be set to false for this model because it always generates audio. Do not retry automatically.',
+    } as unknown as ToolCardContext;
+    const wrapper = mount(MediaCard, { props: { card } });
+    expect(wrapper.get('[role="alert"] > p:nth-child(2)').text()).toContain('always includes sound');
+    expect(wrapper.get('details').attributes('open')).toBeUndefined();
+    expect(wrapper.get('details').text()).toContain('HTTP 400');
+    expect(wrapper.text()).not.toContain('Do not retry');
+    await wrapper.setProps({ card: { ...card, error: 'Duplicate generation, previous failure or reply limit. Do not retry.' } });
+    expect(wrapper.get('[role="status"]').text()).toBe('No second video request was sent.');
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false);
+    wrapper.unmount();
+});

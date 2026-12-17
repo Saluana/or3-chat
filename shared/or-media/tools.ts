@@ -14,8 +14,33 @@ export function prepareMediaArgs(kind: MediaKind, model: MediaModel, args: Recor
         input.firstFrame = input.source;
         delete input.source;
     }
+    if (kind === 'video') {
+        if (typeof input.generateAudio === 'boolean' && (model.audio === 'automatic' ||
+            (model.audio === 'unavailable' && !input.generateAudio))) delete input.generateAudio;
+
+        // Keep the original image and model. Never discard a requested end
+        // frame or merge a frame with another input to make a request fit.
+        if ((input.action === undefined || input.action === 'generate') &&
+            typeof input.firstFrame === 'string' && input.lastFrame === undefined &&
+            input.references === undefined && input.videoReference === undefined &&
+            !model.frames.includes('first_frame') && model.inputs.includes('image')) {
+            input.references = [input.firstFrame];
+            delete input.firstFrame;
+        }
+    }
     checkCapabilities(model, input);
     return input;
+}
+
+export const savedMediaSummary = 'Saved to Files and displayed in chat. Use fileId for follow-up edits.';
+
+export function mediaResultSummary(original: Record<string, unknown>, input: Record<string, unknown>, model: MediaModel) {
+    const notes = [savedMediaSummary];
+    if ((original.firstFrame || original.source) && !original.references && input.references)
+        notes.push('The image guided the video. The opening frame may differ.');
+    if (original.generateAudio === false && model.audio === 'automatic')
+        notes.push('This model includes sound automatically.');
+    return notes.join(' ');
 }
 
 export function independentMedia(kind: MediaKind, args: Record<string, unknown>) {

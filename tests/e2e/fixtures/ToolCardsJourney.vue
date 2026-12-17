@@ -152,6 +152,18 @@ async function completeCall() {
 onMounted(async () => {
   window.addEventListener("or3:trusted-card-cleanup", recordTrustedCleanup);
   const registry = useToolRegistry();
+  // The isolated harness has no installed packages. Exercise the host's real
+  // media runners and cards with the network intercepted by the media specs.
+  if (scenario === "media" || scenario.startsWith("media-")) {
+    const { registerMediaPlugin } = await import("~/utils/or-media/runtime");
+    const { images } = await import("~~/shared/or-media/images");
+    const { videos } = await import("~~/shared/or-media/videos");
+    for (const plugin of [images, videos]) {
+      if (!registry.getTool(plugin.tool.name)) {
+        handles.push({ dispose: registerMediaPlugin({ plugin, execute: args => args }) });
+      }
+    }
+  }
   if (!registry.getTool("quiz_ask")) handles.push(registerQuizExample());
   if (!registry.getTool("weather_show")) handles.push(registerWeatherExample());
   if (!registry.getTool("map_show")) handles.push(registerMapExample());

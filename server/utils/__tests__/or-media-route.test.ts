@@ -12,7 +12,7 @@ vi.mock('~~/shared/or-media/catalog', async load => ({
     ...await load<Record<string, unknown>>(),
     publicCatalog: async (kind: string) => (kind === 'video' ? ['google/gemini-omni-1.2-flash', 'other/video']
         : ['bytedance-seed/seedream-4.5', 'google/gemini-nano-banana-3']).map(id => ({
-            id, parameters: {}, required: [], inputs: ['text'], frames: [],
+            id, parameters: {}, required: [], inputs: ['text'], frames: [], audio: 'automatic',
         })),
 }));
 vi.mock('../security/limited-json-body', () => ({ MODEL_REQUEST_BODY_LIMIT_BYTES: 10000, readLimitedJsonBody: async () => state.body }));
@@ -165,4 +165,13 @@ it('opens only a current user-bound background handle and never posts a generati
     expect(await route(event)).toMatchObject({ poll, model: 'other/video' });
     expect(state.model).toHaveBeenCalledWith(event, 'space', 'other/video');
     expect(state.fetch).toHaveBeenCalledExactlyOnceWith(poll, expect.objectContaining({ method: 'GET' }));
+});
+
+it('normalizes stale video audio flags before the hosted route makes its only submission', async () => {
+    state.body.kind = 'video';
+    state.body.args = { model: 'other/video', prompt: 'snow', generateAudio: false };
+    state.fetch.mockResolvedValue(Response.json({ polling_url: 'https://openrouter.ai/api/v1/videos/clip' }));
+    await expect(route(event)).resolves.toMatchObject({ model: 'other/video' });
+    expect(state.fetch).toHaveBeenCalledOnce();
+    expect(JSON.parse(state.fetch.mock.calls[0]![1].body)).toEqual({ model: 'other/video', prompt: 'snow' });
 });

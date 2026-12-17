@@ -15,7 +15,7 @@ import { isModelHidden } from '~~/shared/ai/workspace-models';
 import { images, MAX_IMAGES_PER_REPLY } from '~~/shared/or-media/images';
 import { videos } from '~~/shared/or-media/videos';
 import { publicCatalog, modelRules, selectModel, searchModels } from '~~/shared/or-media/catalog';
-import { independentMedia, prepareMediaArgs, searchDefinition, rulesDefinition } from '~~/shared/or-media/tools';
+import { independentMedia, mediaResultSummary, savedMediaSummary, prepareMediaArgs, searchDefinition, rulesDefinition } from '~~/shared/or-media/tools';
 import { requestMedia, buildRequest, mediaType, routerBase, MediaFailure } from '~~/shared/or-media/provider';
 import type { MediaKind, MediaPlugin } from '~~/shared/or-media/types';
 import { sealVideo } from '../or-media-receipt';
@@ -83,6 +83,7 @@ export function backgroundMediaTools(job: BackgroundJob, assertLease: () => Prom
         let model = String(state.model ?? step.args.model ?? media.defaults[kind]);
         let parents = state.parents as string[] | undefined;
         let index = state.imageIndex;
+        let summary = typeof state.summary === 'string' ? state.summary : savedMediaSummary;
         let phase = 'preparing';
         async function check() {
             const { event } = await authorize(signal);
@@ -121,9 +122,10 @@ export function backgroundMediaTools(job: BackgroundJob, assertLease: () => Prom
                     parents = inputs.parents;
                     const body = buildRequest(plugin, args, inputs.refs);
                     const limit = Math.min(MAX_IMAGES_PER_REPLY, execution.chatLimits?.generatedImages ?? MAX_IMAGES_PER_REPLY);
+                    summary = mediaResultSummary(step.args, args, chosen);
                     const reserved = await step.reserve(rows => {
                         const slot = mediaSlot(kind, args, rows, limit);
-                        return slot && { ...slot, model, parents };
+                        return slot && { ...slot, model, parents, ...(summary !== savedMediaSummary && { summary }) };
                     });
                     if (!reserved) return { error: 'Duplicate generation, previous failure or reply limit. Do not retry.' };
                     index = reserved.imageIndex;
@@ -167,8 +169,7 @@ export function backgroundMediaTools(job: BackgroundJob, assertLease: () => Prom
                 });
                 if (!fileId) throw new Error('Missing media file.');
             }
-            return { result: JSON.stringify({ kind, imageIndex: index, fileId, model, parents, workspaceId,
-                summary: 'Saved to Files and displayed in chat. Use fileId for follow-up edits.' }) };
+            return { result: JSON.stringify({ kind, imageIndex: index, fileId, model, parents, workspaceId, summary }) };
         } catch (error) {
             signal.throwIfAborted();
             const status = Number((error as { statusCode?: number }).statusCode);

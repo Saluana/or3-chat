@@ -18,6 +18,29 @@ import { generate, receiptKey } from './transport';
 const props = defineProps<{ card: ToolCardContext }>();
 const bridge = useToolCardChatBridge();
 const kind = computed(() => props.card.tool === 'generate_video' ? 'video' : 'image');
+// Tool failures also contain instructions for the assistant. Keep those out of the card.
+const failure = computed(() => {
+    const raw = props.card.error || '';
+    if (kind.value === 'video' && /^(Duplicate generation,|Generation already attempted)/.test(raw))
+        return { blocked: true, message: 'No second video request was sent.' };
+
+    const detail = raw.replace(/^\S+\/\S+ — /, '')
+        .replace(/\s*Do not retry(?: automatically)?\..*$/i, '')
+        .replace(/\s*Check get_media_model_rules\./g, '').trim();
+    let message = detail;
+    if (/generate_audio.*always generates audio/i.test(detail))
+        message = 'This model always includes sound. Ask for the video again using its default audio.';
+    else if (/OpenRouter HTTP (400|422)|Invalid media request/i.test(detail))
+        message = 'This model couldn’t use those settings. Try its defaults or choose another model.';
+    else if (/OpenRouter HTTP 402/i.test(detail))
+        message = 'Check your OpenRouter credits before trying again.';
+    else if (/HTTP 429|request limit/i.test(detail))
+        message = 'The request limit was reached. Wait a moment before trying again.';
+    else if (/OpenRouter HTTP|outcome (is|may be) unknown/i.test(detail))
+        message = 'Check Files before trying again. The request may have gone through.';
+    return { blocked: false, message: message || 'Check Files before trying again.',
+        details: message !== detail ? detail : '' };
+});
 const preview = shallowRef<{ blob: Blob; filename: string }>();
 const error = ref('');
 const recovering = ref(false);
@@ -157,9 +180,17 @@ async function recover() {
         <p v-else-if="!error && !fileId && resultRecord(card.result).recovery" role="status" class="text-muted">
             Video recovery expired. Check Files before generating again.
         </p>
-        <p v-else-if="!fileId && card.status === 'error' && !error" role="alert" class="text-error">
-            {{ card.error || 'Media generation failed.' }}
-        </p>
+        <template v-else-if="!fileId && card.status === 'error' && !error">
+            <p v-if="failure.blocked" role="status" class="w-full text-muted">{{ failure.message }}</p>
+            <div v-else role="alert" class="w-full rounded-xl border border-default bg-elevated p-3 text-default">
+                <p class="font-medium">{{ kind === 'video' ? 'Video' : 'Image' }} unavailable</p>
+                <p class="mt-1 text-muted">{{ failure.message }}</p>
+                <details v-if="failure.details" class="mt-2 text-xs text-muted">
+                    <summary class="cursor-pointer">Details</summary>
+                    <p class="mt-1 wrap-anywhere">{{ failure.details }}</p>
+                </details>
+            </div>
+        </template>
         <template v-else-if="!error">
             <MediaLoading v-if="!ready && !delayed" :kind="kind" :running="card.status === 'running' && !fileId"
                 :model="model" :aspect-ratio="args.aspectRatio" />

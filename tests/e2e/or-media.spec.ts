@@ -262,7 +262,8 @@ test('five mockups use the original image, reject a duplicate and persist in one
         }
         turn++;
         const calls = turn === 3 ? [{ id: 'guided', name: 'generate_video',
-            args: JSON.stringify({ prompt: 'same style', references: guidance }) }]
+            args: JSON.stringify({ prompt: 'same style', model: 'meta/muse-video-2',
+                duration: 6, aspectRatio: '3:4', generateAudio: false, references: guidance }) }]
             : turn === 1 ? [{ id: 'base', name: 'generate_image', args: JSON.stringify({ prompt: 'base' }) }]
             : [1, 2, 3, 4, 5, 3].map((imageIndex, i) => ({
                 id: 'mockup-' + i, name: 'generate_image', args: JSON.stringify({
@@ -273,8 +274,15 @@ test('five mockups use the original image, reject a duplicate and persist in one
     });
     await page.route('**/api/openrouter/media', async route => {
         const { catalog: list, args, refs, kind } = route.request().postDataJSON();
+        if (list && kind === 'video') return route.fulfill({ json: { models: [{
+            id: 'meta/muse-video-2', name: 'Muse Video 2', inputs: ['text', 'image'], required: ['text'],
+            frames: [], audio: 'automatic', inlineVideo: false, created: 123,
+            parameters: { duration: { type: 'enum', values: [6] }, aspect_ratio: { type: 'enum', values: ['3:4'] } },
+        }] } });
         if (list) return route.fulfill({ json: catalog(kind) });
         if (kind === 'video') {
+            expect(args).toMatchObject({ model: 'meta/muse-video-2', duration: 6, aspectRatio: '3:4' });
+            expect(args).not.toHaveProperty('generateAudio');
             expect(args.firstFrame).toBeUndefined();
             expect(args.references).toEqual(guidance);
             expect(guidance.map(id => refs[id])).toEqual(output.slice(1, 5));
@@ -365,7 +373,11 @@ test('independent image and video calls overlap, preserving model order', async 
     await input.fill('Make an image and an unrelated video');
     await page.getByRole('button', { name: 'Send message', exact: true }).click();
     await expect(page.getByText('Finished mixed batch').first()).toBeVisible({ timeout: 20000 });
-    await expect(page.getByText(/Insufficient credits/).first()).toBeVisible();
+    const failure = page.locator('[data-tool-card="generate_video"] [role="alert"]');
+    await expect(failure.getByText(/Check your OpenRouter credits/)).toBeVisible();
+    await expect(failure.getByText(/Insufficient credits/)).toBeHidden();
+    await failure.locator('summary').click();
+    await expect(failure.getByText(/Insufficient credits/)).toBeVisible();
     await page.reload();
     await expect(page.locator('[data-tool-card="generate_image"] img')).toBeVisible({ timeout: 20000 });
     expect(posts.sort()).toEqual(['image', 'video']);
@@ -436,7 +448,7 @@ test('search, save defaults, reload, override and refuse paid retries', async ({
         await input.fill(text);
         await page.getByRole('button', { name: 'Send message', exact: true }).click();
         await expect(page.getByText('Done turn ' + (index + 1), { exact: false }).first()).toBeVisible({ timeout: 15000 });
-        if (index === 3) await expect(page.getByText(/OpenRouter HTTP 402: Insufficient credits/).first()).toBeVisible();
+        if (index === 3) await expect(page.getByText(/Check your OpenRouter credits/).first()).toBeVisible();
     }
     expect(posts).toEqual([banana, veo, 'bytedance-seed/seedream-4.5']);
 });

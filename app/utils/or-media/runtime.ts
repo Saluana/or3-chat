@@ -1,4 +1,4 @@
-import { independentMedia, prepareMediaArgs } from '~~/shared/or-media/tools';
+import { independentMedia, mediaResultSummary, prepareMediaArgs } from '~~/shared/or-media/tools';
 import { defineAsyncComponent } from 'vue';
 import { defineTool, useToolRegistry } from '~/utils/chat/tools-public';
 import { registerToolCardBinding } from '~/composables/chat/tool-cards';
@@ -51,7 +51,7 @@ export function registerMediaPlugin({ plugin, execute }: MediaRegistration, asse
                 const fileId = await saveMedia(scope, blob, key);
                 clearReceipt(key);
                 return JSON.stringify({ kind, imageIndex, fileId, model, parents, workspaceId: scope.workspaceId,
-                    summary: 'Saved to Files and displayed in chat. Use fileId for follow-up edits.' });
+                    summary: mediaResultSummary(args, input, chosen) });
             } catch (error) {
                 const detail = error instanceof Error ? error.message : 'Unknown generation error.';
                 throw new Error(model + ' — ' + detail + ' Do not retry automatically.');
