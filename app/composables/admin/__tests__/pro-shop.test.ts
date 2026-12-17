@@ -692,6 +692,16 @@ describe('Shop installation recovery', () => {
         expect(mocks.start).not.toHaveBeenCalled();
         dialog.unmount();
     });
+    it.each([{ offer: { listed: false, revision: 2 } }, { policyRevision: 1 }])(
+        'preserves a concurrent public Shop decision before approving a batch item (%o)', async change => {
+            const publicReview = { ...review, access: undefined };
+            mocks.request.mockResolvedValueOnce(publicReview).mockResolvedValueOnce({ ...publicReview, ...change });
+            const initial = await readShopReview(row.pluginId, row.version);
+            expect((await useAddToShop().run(initial, choice)).status).toBe('changed');
+            expect(mocks.request).toHaveBeenCalledTimes(2);
+            expect(mocks.listOperations).not.toHaveBeenCalled();
+        },
+    );
     it('blocks an incompatible release found on the final read before any mutation', async () => {
         const initial = await readShopReview(row.pluginId, row.version, saved);
         mocks.request.mockResolvedValueOnce({ ...review, hostBlockers });

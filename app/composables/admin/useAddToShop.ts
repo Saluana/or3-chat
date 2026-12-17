@@ -155,6 +155,13 @@ export function useAddToShop() {
             // An earlier try reached the server and only its answer was lost.
             if (review.offer?.listed && (!review.access || (review.installed && review.approved))) return review.offer.terms.kind === choice.terms ? { status: 'added', kept: 0 }
                 : { status: 'failed', message: `${review.name} is already in the Shop. Close this and change its access in the list.` };
+            // Another administrator may have hidden the public listing or withdrawn
+            // approval while this review was open. Do not overwrite that decision.
+            if (!review.access && (review.offer?.revision !== reviewed.offer?.revision ||
+                review.offer?.listed !== reviewed.offer?.listed ||
+                (!review.approved && review.policyRevision !== reviewed.policyRevision))) {
+                return { status: 'changed', review };
+            }
             let resumed: AcquisitionStatusView | undefined;
             if (!review.installed) {
                 const operations = await install.listOperations(review.pluginId);
