@@ -13,9 +13,12 @@ type Review = ConnectorRequestCard & {
 
 export const showConnectorApproval = Symbol('showConnectorApproval');
 export const onConnectorWriteDispatched = Symbol('onConnectorWriteDispatched');
+export const afterConnectorExecution = Symbol('afterConnectorExecution');
 export type ConnectorReviewContext = ToolExecutionContext & {
     [showConnectorApproval]?: (preview: string) => Promise<void>;
     [onConnectorWriteDispatched]?: () => void;
+    /** Refresh host registrations only after the registry has checked the completed result. */
+    [afterConnectorExecution]?: (refresh: () => Promise<void>) => void;
 };
 
 const reviews = shallowReactive(new Map<string, Review>());

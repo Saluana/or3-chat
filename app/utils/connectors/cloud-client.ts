@@ -19,7 +19,7 @@ import { CONNECTOR_APPROVAL_WAIT_MS, cloudConnectorChangedText, connectorApprova
 import { CONNECTOR_GRANT_PREFIX } from '~~/shared/chat/connector-tool-names';
 import { claimInterruptedConnectorRead, interruptedConnectorReads, interruptedReadKey, onConnectorReadInterrupted,
     resumeConnectorReadBinding, saveConnectorReadSignIn, type ConnectorReadContext, type PendingConnectorRead } from './read-recovery';
-import { onConnectorWriteDispatched, showConnectorApproval, withConnectorReview, type ConnectorReviewContext } from './action-review';
+import { afterConnectorExecution, onConnectorWriteDispatched, showConnectorApproval, withConnectorReview, type ConnectorReviewContext } from './action-review';
 import { CLOUD_MUTATION_INTENT } from '~~/shared/sync/types';
 import { readChatFile, saveConnectorImages } from './chat-files';
 import type { ConnectorImage } from './connector-result';
@@ -183,6 +183,14 @@ function synchronizeTools() {
             const resumeRead = readContext[resumeConnectorReadBinding];
             try {
                 const foreground = context as ConnectorReviewContext;
+                const refreshCatalog = () => {
+                    const refresh = async () => {
+                        if (owner === current) await reload();
+                    };
+                    const defer = foreground[afterConnectorExecution];
+                    if (defer) defer(refresh);
+                    else void refresh();
+                };
                 const write = action.calendar !== 'calendar-invitation' && !isConnectorRead(action);
                 const onDispatch = write ? foreground[onConnectorWriteDispatched] : undefined;
                 assertCurrent();
@@ -211,7 +219,7 @@ function synchronizeTools() {
                         updateLastUse(row.id, reply.lastUsedAt);
                         void observeAcceptedJob(reply.result, current, context, name).catch(() => {});
                         await saveConnectorImages(reply.images, assertCurrent);
-                        if (decision === 'always' || reply.catalogChanged) await reload();
+                        if (decision === 'always' || reply.catalogChanged) refreshCatalog();
                         return reply.result;
                     }, async () => {
                         // Stop aborts the tool's signal. Use the originating account's signal for cleanup.
@@ -223,7 +231,7 @@ function synchronizeTools() {
                 if (owner === current) updateLastUse(row.id, lastUsedAt);
                 await saveConnectorImages(images, assertCurrent);
                 // The service changed its tools and the server saved the new list. Pick it up for the next request.
-                if (catalogChanged && owner === current) void reload();
+                if (catalogChanged) refreshCatalog();
                 if (lastCloudConnectorFailure.value?.connectorId === row.id) lastCloudConnectorFailure.value = null;
                 return result;
             } catch (failure) {

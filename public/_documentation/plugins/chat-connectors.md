@@ -181,6 +181,12 @@ exceeds it gets an error rather than a partial list. On the Configure page,
 they were rejected, such as a schema over 32 KiB or MCP task execution being
 required. A tool that needs approval is still available to chat when enabled.
 
+When a Cloud action returns a new tool catalog or you choose to always
+allow it, OR3 checks the completed result before refreshing the available
+tools. The confirmed response keeps its job ID, if any. Refreshing the
+catalog does not repeat the action. A later call using an outdated tool
+definition still requires a new request.
+
 ### Model descriptions
 
 Each action's model description starts with the connector's name, for example

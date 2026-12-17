@@ -59,7 +59,7 @@ import {
 } from '~~/shared/chat/tool-limits';
 import type { ChatToolPreferences } from './tool-preferences';
 import { cloudConnectorBindingEquals, cloudConnectorChangedText, connectorUncertainResult } from '~~/shared/chat/cloud-connectors';
-import { onConnectorWriteDispatched } from '~/utils/connectors/action-review';
+import { afterConnectorExecution, onConnectorWriteDispatched } from '~/utils/connectors/action-review';
 import { isConnectorToolName } from '~/utils/connectors/connector-result';
 import type { WorkflowToolRegistrationPolicy } from '~~/shared/chat/workflow-tool-policy';
 import { getContributionSurfaceSelection } from '~/composables/plugins/contribution-surface-selection';
@@ -585,11 +585,15 @@ export function useToolRegistry() {
         const timeoutMs = tool.timeoutMs ?? DEFAULT_TIMEOUT_MS;
         const connectorHandler = connectorHandlers.get(tool);
         const dispatch = { connectorWriteDispatched: false };
+        let refreshCatalog: (() => Promise<void>) | undefined;
         const execution = await withTimeout(
             (abortSignal) => (connectorHandler ?? tool.handler)(
                 parsed.value,
                 { ...baseContext, ...(context?.threadId ? { projectId: projectOwner } : {}), abortSignal,
-                    ...(connectorHandler && { [onConnectorWriteDispatched]: () => { dispatch.connectorWriteDispatched = true; } }),
+                    ...(connectorHandler && {
+                        [onConnectorWriteDispatched]: () => { dispatch.connectorWriteDispatched = true; },
+                        [afterConnectorExecution]: (refresh: () => Promise<void>) => { refreshCatalog = refresh; },
+                    }),
                     assertToolAuthorized: async () => {
                         // The timeout cancels this child signal, not the caller's.
                         abortSignal.throwIfAborted();
@@ -612,19 +616,21 @@ export function useToolRegistry() {
 
         // The abort race stops waiting for the handler, so it may never deliver this result itself.
         const uncertain = () => ({ result: connectorUncertainResult(), toolName, timedOut: false });
-        if (dispatch.connectorWriteDispatched && (baseContext.abortSignal.aborted || execution.timedOut)) return uncertain();
-
-        if (!execution.error && context?.threadId) {
-            try {
+        try {
+            if (dispatch.connectorWriteDispatched && (baseContext.abortSignal.aborted || execution.timedOut)) return uncertain();
+            if (!execution.error && context?.threadId) {
                 await assertToolAuthorized();
                 if (projectScope && projectOwner && execution.result) {
                     const { filterProjectToolResult } = await import('~/utils/projects/context');
                     execution.result = await filterProjectToolResult(projectScope, context.threadId, projectOwner, toolName, execution.result);
                 }
-            } catch (error) {
-                if (dispatch.connectorWriteDispatched) return uncertain();
-                return { result: null, toolName, error: toolExecutionErrorMessage(error), timedOut: false };
             }
+        } catch (error) {
+            if (dispatch.connectorWriteDispatched) return uncertain();
+            return { result: null, toolName, error: toolExecutionErrorMessage(error), timedOut: false };
+        } finally {
+            // Refreshing earlier can invalidate the very binding that produced this result.
+            void refreshCatalog?.();
         }
 
         if (execution.error) {
