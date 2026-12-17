@@ -10,6 +10,8 @@ Workspace owners can publish a shared start screen for empty chats in signed-in 
 4. On a phone, tap a widget to choose its width. Open **Edit shortcut** to change a shortcut or **Layout and style** for height and appearance. On desktop, select a widget and open **Resize** to change its size. Expand **Appearance** for spacing, background and alignment. Under **Backdrop**, choose a tint or separate light and dark images.
 5. Check your layout in **Preview**. On desktop, choose **Wide**, **Split** or **Narrow**, or drag the width slider. Previewing another width leaves both saved layouts unchanged. Undo and Redo work there too. **Done** closes the editor with your private draft saved in this browser. **Publish** asks for confirmation before sharing the layout with everyone in the workspace.
 
+On older layouts without a saved grid, each tile displays its row’s panel styling separately, as in the editor.
+
 Automatic phone layouts skip hidden artwork and fill its space with the next visible tile. On phones the editing controls replace the chat header. Swipe up or down to scroll the grid above the composer. Hold a widget to drag it across columns or between rows. Moving it into an empty cell leaves its old cell open. Tap an empty cell to add a widget there. **Done** and a successful **Publish** bring back the chat header. When you focus the chat input, Home hides its widgets until you leave the input.
 
 ## Make a widget in chat

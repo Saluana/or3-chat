@@ -83,8 +83,11 @@ onBeforeUnmount(cancelHold);
 const { width: measuredWidth } = useElementSize(root, { width: desktopCanvasWidth, height: 0 });
 // Observe only the available track. A hidden live pane retains its last size.
 const paneWidth = ref(desktopCanvasWidth);
-watch(measuredWidth, next => {
-    if (next) paneWidth.value = next;
+watch(measuredWidth, (next, _, cleanup) => {
+    if (!next || next === paneWidth.value) return;
+    // Reflow outside ResizeObserver delivery. The editor's explicit width stays immediate.
+    const frame = requestAnimationFrame(() => { paneWidth.value = next; });
+    cleanup(() => cancelAnimationFrame(frame));
 });
 // Switch the layout and its geometry together, before the first preview frame.
 const width = computed(() => props.canvasWidth ?? paneWidth.value);

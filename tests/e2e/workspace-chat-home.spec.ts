@@ -110,6 +110,9 @@ async function screenshot(page: Page, info: TestInfo, name: string) {
     await info.attach(name, { path, contentType: 'image/png' });
 }
 
+// Exercise the same layout constraints as desktops with non-overlay scrollbars.
+test.use({ launchOptions: { ignoreDefaultArgs: ['--hide-scrollbars'] } });
+
 test.describe('Workspace chat home', () => {
     test.skip(process.env.OR3_WORKSPACE_CHAT_HOME_E2E !== 'true', 'Use the disposable workspace cloud runner with --chat-home.');
     test.describe.configure({ timeout: 120_000 });
@@ -142,6 +145,31 @@ test.describe('Workspace chat home', () => {
         await expect(editor.getByRole('button', { name: 'Add widget', exact: true })).toBeVisible();
         await editor.getByRole('button', { name: 'Done' }).click();
         await expect(page.getByRole('heading', { name: 'Custom theme welcome' })).toBeVisible();
+    });
+
+    test('Home settles at the shortcut stacking threshold', async ({ page }, info) => {
+        await openShortcutWorkspace(page, info);
+        const errors: string[] = [];
+        page.on('pageerror', error => {
+            if (error.message.includes('ResizeObserver loop')) errors.push(error.message);
+        });
+        await page.addStyleTag({ content: `
+            .home-desktop-scroll { width: 450px !important; flex: 0 0 500px !important; scrollbar-width: auto !important; }
+            .home-desktop-scroll::-webkit-scrollbar { width: 8px !important; }
+        ` });
+        const pane = page.locator('.home-desktop-scroll:visible').first();
+        const widths = await pane.evaluate(async node => {
+            const grid = node.querySelector('.home-grid')!;
+            const samples = [];
+            for (let i = 0; i < 20; i++) {
+                await new Promise(requestAnimationFrame);
+                samples.push(grid.getBoundingClientRect().width);
+            }
+            return samples.slice(-10);
+        });
+        expect(new Set(widths).size).toBe(1);
+        expect(widths[0]).toBeGreaterThan(0);
+        expect(errors).toEqual([]);
     });
 
     test('desktop split panes and preview reflow the same shortcuts without changing layouts', async ({ page }, info) => {

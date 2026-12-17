@@ -2472,6 +2472,8 @@ html[data-or3-tab-restore] .chat-container--empty > * { visibility: hidden; }
     width: calc(100% + 32px);
     padding: 52px 16px 10px;
     overflow: auto;
+    /* Stacking can remove overflow. Keep the measured width stable either way. */
+    scrollbar-gutter: stable both-edges;
     overscroll-behavior: contain;
 }
 .home-desktop-scroll:has(.workspace-chat-home--widgets) {
