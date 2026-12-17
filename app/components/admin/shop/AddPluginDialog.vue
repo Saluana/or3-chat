@@ -74,6 +74,13 @@
                 </div>
                 <USelect v-else :model-value="review.version" :items="review.versions" aria-labelledby="shop-add-version" class="w-40" :disabled="Boolean(step)" @update:model-value="choose(review.pluginId, $event)" />
             </div>
+            <div v-if="blocked" role="alert" class="space-y-2 py-4">
+                <h4 class="font-semibold">This site can’t run {{ review.name }} {{ review.version }}</h4>
+                <ul class="list-disc ps-5 text-sm">
+                    <li v-for="issue in review.hostBlockers" :key="issue.code + issue.subject">{{ issue.message }}</li>
+                </ul>
+                <p class="text-sm">Choose a compatible plugin version or update OR3 Chat, then check again. No changes were made.</p>
+            </div>
             <div v-if="review.access" class="review-row">
                 <h4>Compatibility</h4>
                 <ProReport :report="compatibility?.envelopeDigest === review.access.envelopeDigest ? compatibility : undefined" :chat-version="currentChat" :supported="!!supported" />
@@ -147,13 +154,22 @@
             <p v-else role="status" class="text-sm font-medium">{{ notice }}</p>
         </div>
 
+        <div v-if="report && !step" class="mt-3 space-y-2">
+            <UButton color="neutral" variant="outline" icon="i-lucide-copy" @click="copyReport">Copy diagnostics</UButton>
+            <p v-if="copyStatus" role="status" class="text-sm">{{ copyStatus }}</p>
+            <details :open="copyFailed">
+                <summary class="cursor-pointer text-sm">View diagnostics</summary>
+                <pre class="mt-2 max-h-48 overflow-auto whitespace-pre-wrap break-all select-text text-xs">{{ report }}</pre>
+            </details>
+        </div>
         <template #footer>
-            <p v-if="review && !existingListing && keepCount === null" class="me-auto min-w-0 wrap-anywhere text-sm max-sm:w-full">{{ summary }}</p>
+            <p v-if="review && !existingListing && keepCount === null && !failure && !blocked" class="me-auto min-w-0 wrap-anywhere text-sm max-sm:w-full">{{ summary }}</p>
             <UButton v-if="step" color="neutral" variant="soft" size="modal" :disabled="!canStop" @click="stop()">{{ stopping ? 'Stopping…' : 'Stop' }}</UButton>
             <UButton v-else-if="keepCount !== null" color="neutral" variant="soft" size="modal" @click="keepCount = null">Back</UButton>
             <UButton v-else-if="selected && !pluginId" color="neutral" variant="soft" size="modal" @click="back">Back</UButton>
             <UButton v-else color="neutral" variant="soft" size="modal" @click="emit('update:open', false)">Cancel</UButton>
-            <UButton v-if="review && !existingListing" color="neutral" size="modal" :loading="Boolean(step)" :disabled="Boolean(step) || !ready" @click="submit">{{ keepCount !== null ? 'Confirm and add' : setup || failure ? 'Continue' : hiddenOffer ? 'Install and keep hidden' : 'Add to Shop' }}</UButton>
+            <UButton v-if="review && (blocked || recheck)" color="neutral" size="modal" :disabled="reviewing || Boolean(step)" @click="choose(review.pluginId, review.version)">Check again</UButton>
+            <UButton v-else-if="review && !existingListing" color="neutral" size="modal" :loading="Boolean(step)" :disabled="Boolean(step) || !ready" @click="submit">{{ keepCount !== null ? 'Confirm and add' : setup || failure ? 'Continue' : hiddenOffer ? 'Install and keep hidden' : 'Add to Shop' }}</UButton>
         </template>
     </AppModal>
     <WorkspaceSelector v-model="workspaceOpen" description="Choose where to test this plugin before it is added" @select="workspace = $event" />
@@ -246,6 +262,29 @@ const keepCount = ref<number | null>(null);
 /** The workspace holding a plugin that waits for its settings. */
 const setup = ref<string | null>(null);
 const failure = ref('');
+const blocked = computed(() => Boolean(review.value?.hostBlockers?.length));
+const recheck = ref(false);
+const operationReport = ref('');
+const copyStatus = ref('');
+const copyFailed = ref(false);
+const report = computed(() => {
+    const item = review.value;
+    if (!item || !blocked.value) return operationReport.value;
+    return JSON.stringify({
+        pluginId: item.pluginId, version: item.version, chatVersion: currentChat,
+        stage: 'compatibility', releaseId: item.releaseId, issues: item.hostBlockers,
+    }, null, 2);
+});
+watch(report, () => { copyStatus.value = ''; copyFailed.value = false; });
+async function copyReport() {
+    try {
+        await navigator.clipboard.writeText(report.value);
+        copyStatus.value = 'Diagnostics copied';
+    } catch {
+        copyFailed.value = true;
+        copyStatus.value = 'Select the report below and copy it manually.';
+    }
+}
 const paid = ref(false);
 const notice = ref('');
 const message = useTemplateRef<HTMLElement>('message');
@@ -282,6 +321,8 @@ async function choose(pluginId: string, version?: string) {
 }
 function show(next: AdminShopReview | null) {
     review.value = next;
+    operationReport.value = '';
+    recheck.value = false;
     approved.value = false;
     if (next?.access) terms.value = next.offer?.terms.kind ?? 'free';
     alternative.value = undefined;
@@ -313,7 +354,7 @@ const missing = computed(() => review.value?.requires.filter(({ installed }) => 
 const workspaceId = computed(() => review.value?.workspaceId ?? workspace.value?.id ?? '');
 const existingListing = computed(() => review.value?.access && review.value.offer &&
     review.value.installed && review.value.approved);
-const ready = computed(() => review.value && !existingListing.value && (!review.value.access || approved.value) && !missing.value.length && (review.value.installed || workspaceId.value) &&
+const ready = computed(() => review.value && !blocked.value && !recheck.value && !existingListing.value && (!review.value.access || approved.value) && !missing.value.length && (review.value.installed || workspaceId.value) &&
     (!licenseDecision.value || ((alternatives.value.length < 2 || alternative.value) && (rule.value === 'allowed' || confirmed.value))));
 const summary = computed(() => {
     const { installed, installedVersion, name, version } = review.value!;
@@ -333,6 +374,7 @@ async function submit() {
     setup.value = null;
     failure.value = '';
     notice.value = '';
+    operationReport.value = '';
     const outcome = await run(review.value, {
         terms: terms.value, selectedAlternative: alternatives.value.length > 1 ? alternative.value : undefined,
         licenseConfirmed: confirmed.value, workspaceId: workspaceId.value, keepConfirmed,
@@ -351,11 +393,15 @@ async function submit() {
             return;
         case 'changed':
             show(outcome.review);
-            failure.value = 'This plugin changed since you opened it. Review it again before continuing.';
+            if (!blocked.value) failure.value = 'This plugin changed since you opened it. Review it again before continuing.';
             break;
         case 'setup': setup.value = outcome.workspaceId; break;
         case 'stopped': notice.value = 'Stopped. Nothing was added to the Shop.'; break;
-        case 'failed': failure.value = outcome.message; break;
+        case 'failed':
+            failure.value = outcome.message;
+            operationReport.value = outcome.report ?? '';
+            recheck.value = !!outcome.recheck;
+            break;
     }
     await nextTick();
     statusArea.value?.focus();

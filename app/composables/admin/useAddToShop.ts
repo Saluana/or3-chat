@@ -3,7 +3,7 @@ import { computed, ref } from 'vue';
 import type { AdminShopReview } from '~~/server/api/admin/shop/marketplace/[pluginId].get';
 import type { ShopTerms } from '~~/shared/shop/contracts';
 import { isActiveAcquisitionStatus, type AcquisitionStatusView } from '~~/shared/plugins/acquisition/contracts';
-import { acquisitionFailureHelp } from '~~/shared/plugins/acquisition/failure-presentation';
+import { acquisitionDiagnosticReport, acquisitionFailureHelp } from '~~/shared/plugins/acquisition/failure-presentation';
 import { ADMIN_HEADERS } from '~/composables/admin/useAdminExtensions';
 import { useMarketplaceInstall } from '~/composables/marketplace/useMarketplace';
 import { shopAdminError } from '~/utils/admin/shop-offers';
@@ -25,7 +25,7 @@ export type AddOutcome =
     | { status: 'keep'; count: number }
     | { status: 'setup'; workspaceId: string }
     | { status: 'stopped' }
-    | { status: 'failed'; message: string };
+    | { status: 'failed'; message: string; report?: string; recheck?: boolean };
 
 export async function readShopReview(pluginId: string, version?: string, saved?: ProAcquireResponse) {
     // The proof is for mutations only. Re-open the exact receipt without putting proof in the URL.
@@ -98,7 +98,7 @@ export function useAddToShop() {
         if (view?.needsSetup) return { status: 'setup', workspaceId: view.workspaceId };
         if (!view) return { status: 'failed', message: install.error.value ?? 'The installation could not be followed. Try again to continue it.' };
         const help = acquisitionFailureHelp(view);
-        return { status: 'failed', message: `${help.title}. ${help.message}` };
+        return { status: 'failed', message: `${help.title}. ${help.message}`, report: acquisitionDiagnosticReport(view), recheck: !view.retryable };
     }
 
     async function list(review: AdminShopReview, choice: AddChoice): Promise<AddOutcome> {
@@ -122,6 +122,8 @@ export function useAddToShop() {
         step.value = 'approve';
         try {
             const review = await readShopReview(reviewed.pluginId, reviewed.version, reviewed.access);
+            // Recheck before approval, grants or installation.
+            if (review.hostBlockers?.length) return { status: 'changed', review };
             if (review.access?.reviewProof !== reviewed.access?.reviewProof ||
                 review.access?.envelopeDigest !== reviewed.access?.envelopeDigest ||
                 review.releaseId !== reviewed.releaseId || review.packageTreeSha256 !== reviewed.packageTreeSha256 ||

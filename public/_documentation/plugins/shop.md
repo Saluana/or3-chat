@@ -45,6 +45,10 @@ Enable the storefront under **Admin → Features → Shop**. Site admins prepare
 
 ### Add a plugin
 
+Shop checks the signed plugin’s requirements against the running Chat server before approval. If a feature is missing, choose another version or update Chat and select **Check again**. A Marketplace release can require features added after your site’s last update.
+
+If installation stops, use **View diagnostics** or **Copy diagnostics** in the same dialog. The report identifies the plugin, release and failed check. After an update, reopen **Finish adding** for an approved plugin. You can keep the original submission.
+
 1. In **Admin → Shop → Plugins**, select **Add plugin** and search the marketplace.
 2. Choose a plugin and a release. The review shows its requested permissions, any outside costs the developer disclosed, the plugins it needs and its license.
 3. Choose **Free** or **In plan**. In plan requires hosted OR3 Cloud billing, an upgrade destination and a license that allows charging. Some licenses also ask you to choose an alternative or confirm that you have read them.

@@ -1,6 +1,7 @@
 import type { H3Event } from 'h3';
 import type { ProReviewQuery } from '~~/shared/pro/releases';
 import { savedForReview, siteAccessFor } from '../admin/pro/releases';
+import { shopHostBlockers } from './host-compatibility';
 import { packageGrantCandidate } from '../admin/plugins/package-operation-support';
 import { verifyPackageTree } from '../admin/plugins/package-tree';
 import { packageCosts } from './package-costs';
@@ -117,6 +118,7 @@ export async function reviewMarketplacePlugin(pluginId: string, requestedVersion
         releaseId: document.releaseId,
         packageTreeSha256: document.packageTreeSha256,
         authoritySha256: document.authoritySha256,
+        hostBlockers: shopHostBlockers(manifest),
         permissions: [...manifest.requestedGrants],
         /** Outside addresses the plugin may contact. */
         hosts: [...new Set((document.authority?.destinations ?? []).map(({ host }) => host))],

@@ -652,3 +652,50 @@ describe('Owner upgrade check', () => {
         panel.unmount();
     });
 });
+
+describe('Shop installation recovery', () => {
+    const hostBlockers = [{
+        code: 'unsupported-required-feature',
+        subject: 'features.required.or3-openrouter-image-v1',
+        message: 'The host does not support required feature or3-openrouter-image-v1',
+    }];
+    it('explains requirements before approval and rechecks the exact version without writing', async () => {
+        mocks.request.mockResolvedValueOnce({ ...review, hostBlockers });
+        const dialog = mount(AddPluginDialog, {
+            props: { open: true, pluginId: row.pluginId, saved: query, plugins: [], siteLabel: 'Team' },
+            global: { stubs },
+        });
+        await flushPromises();
+        expect(dialog.text()).toContain('or3-openrouter-image-v1');
+        expect(dialog.text()).toContain('Copy diagnostics');
+        expect(dialog.get('pre').text()).not.toContain('proof');
+        expect(dialog.findAll('button').some(button => button.text() === 'Add to Shop')).toBe(false);
+        await dialog.findAll('button').find(button => button.text() === 'Check again')!.trigger('click');
+        await flushPromises();
+        expect(dialog.text()).not.toContain('or3-openrouter-image-v1');
+        expect(mocks.start).not.toHaveBeenCalled();
+        dialog.unmount();
+    });
+    it('blocks an incompatible release found on the final read before any mutation', async () => {
+        const initial = await readShopReview(row.pluginId, row.version, saved);
+        mocks.request.mockResolvedValueOnce({ ...review, hostBlockers });
+        expect((await useAddToShop().run(initial, choice)).status).toBe('changed');
+        expect(mocks.request).toHaveBeenCalledTimes(2);
+        expect(mocks.listOperations).not.toHaveBeenCalled();
+    });
+    it('offers sanitized diagnostics even for an old blocked installation', async () => {
+        const initial = await readShopReview(row.pluginId, row.version, saved);
+        mocks.start.mockResolvedValueOnce({
+            ...operation, stage: 'verified', status: 'blocked', retryable: false,
+            release: { ...review, archiveSha256: 'archive', manifestSha256: 'manifest' },
+            failure: { code: 'package-policy-mismatch', message: 'unsupported-required-feature private-detail' },
+        });
+        const result = await useAddToShop().run(initial, choice);
+        expect(result.status).toBe('failed');
+        if (result.status !== 'failed') return;
+        expect(result.message).toContain('Update OR3 Chat');
+        expect(result.report).toContain('package-policy-mismatch');
+        expect(result.report).not.toMatch(/proof|private-detail/);
+        expect(result.recheck).toBe(true);
+    });
+});
