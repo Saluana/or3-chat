@@ -2354,6 +2354,47 @@ html[data-theme='material'] .chat-empty-description {
     letter-spacing: var(--md-sys-typescale-body-large-tracking);
 }
 
+/* Home widget picker. The content tools use a tonal surface, while the
+   larger shortcut and saved widget cards share a neutral fill. */
+html[data-theme='material'] .home-gallery-title {
+    font-size: var(--md-sys-typescale-title-large-size);
+    line-height: var(--md-sys-typescale-title-large-line-height);
+    font-weight: var(--md-sys-typescale-emphasized-weight);
+}
+
+html[data-theme='material'] .home-gallery h4 {
+    color: var(--md-sys-color-on-surface-variant);
+    font-size: var(--md-sys-typescale-title-small-size);
+    line-height: var(--md-sys-typescale-title-small-line-height);
+    font-weight: var(--md-sys-typescale-title-small-weight);
+    letter-spacing: var(--md-sys-typescale-title-small-tracking);
+}
+
+html[data-theme='material'] .home-gallery .gallery-item {
+    position: relative;
+    border: 0;
+    border-radius: var(--md-sys-shape-corner-medium);
+    background: var(--md-sys-color-surface-container-highest);
+    color: var(--md-sys-color-on-surface);
+    font-size: var(--md-sys-typescale-label-large-size);
+    font-weight: var(--md-sys-typescale-label-large-weight);
+    line-height: var(--md-sys-typescale-label-large-line-height);
+    letter-spacing: var(--md-sys-typescale-label-large-tracking);
+}
+
+html[data-theme='material'] .home-gallery .gallery-item > :first-child {
+    color: var(--md-sys-color-primary);
+}
+
+html[data-theme='material'] .home-gallery-content .gallery-item {
+    background: var(--md-sys-color-secondary-container);
+    color: var(--md-sys-color-on-secondary-container);
+}
+
+html[data-theme='material'] .home-gallery-content .gallery-item > :first-child {
+    color: inherit;
+}
+
 html[data-theme='material'] .chat-empty-action {
     position: relative;
     isolation: isolate;
@@ -3255,7 +3296,8 @@ html[data-theme='material'] :is(
     .page-link-btn,
     .unified-sb-item > button:first-child,
     .workspace-tab,
-    .chat-empty-action
+    .chat-empty-action,
+    :where(.home-gallery) .gallery-item
 )::after {
     content: '';
     position: absolute;
@@ -3272,7 +3314,8 @@ html[data-theme='material'] :is(
     .page-link-btn,
     .unified-sb-item > button:first-child,
     .workspace-tab,
-    .chat-empty-action
+    .chat-empty-action,
+    :where(.home-gallery) .gallery-item
 ):is(:active, [data-m3-pressed], [data-m3-rippling]):not(:disabled, [aria-disabled='true'])::after {
     background-image: radial-gradient(
         circle farthest-corner at var(--m3-ripple-x, 50%) var(--m3-ripple-y, 50%),
@@ -3289,14 +3332,16 @@ html[data-theme='material'] :is(
 /* Unified rows paint their own hover/active fill; only the ripple is added. */
 html[data-theme='material'] :is(
     [data-slot='base']:is(button, a),
-    .workspace-tab
+    .workspace-tab,
+    :where(.home-gallery) .gallery-item
 ):hover:not(:disabled, [aria-disabled='true'], :active, [data-m3-pressed])::after {
     background-color: color-mix(in srgb, currentColor var(--md-sys-state-hover-state-layer-opacity), transparent);
 }
 
 html[data-theme='material'] :is(
     [data-slot='base']:is(button, a),
-    .workspace-tab
+    .workspace-tab,
+    :where(.home-gallery) .gallery-item
 ):focus-visible:not(:active, [data-m3-pressed])::after {
     background-color: color-mix(in srgb, currentColor var(--md-sys-state-focus-state-layer-opacity), transparent);
 }
@@ -3306,7 +3351,8 @@ html[data-theme='material'] :is(
     .page-link-btn,
     .unified-sb-item > button:first-child,
     .workspace-tab,
-    .chat-empty-action
+    .chat-empty-action,
+    :where(.home-gallery) .gallery-item
 ):is(:active:not([data-m3-rippling]), [data-m3-pressed]):not(:disabled, [aria-disabled='true'])::after {
     --m3-ripple-alpha: var(--md-sys-state-pressed-state-layer-opacity);
     --m3-ripple-extent: 100%;

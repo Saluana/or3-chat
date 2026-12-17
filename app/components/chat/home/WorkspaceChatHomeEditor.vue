@@ -2,6 +2,8 @@
 import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
 import { createReusableTemplate, useEventListener, useManualRefHistory, useResizeObserver, useTimeoutFn } from '@vueuse/core';
 import { useNuxtApp } from '#imports';
+import { useIcon } from '~/composables/useIcon';
+import { useThemeOverrides } from '~/composables/useThemeResolver';
 import { NEUTRAL_SURFACES } from '~/theme/_shared/neutral-theme';
 import { contrastRatio } from '~/utils/theme-colors';
 import { isMobile as mobileShell } from '~/state/global';
@@ -119,6 +121,16 @@ const projection = shallowRef<HomeTile[]>([]);
 const selectedTile = computed(() => projection.value.find(tile => tile.id === selected.value));
 const selectedBand = computed(() => gridBands(projection.value).findIndex(b => b.ids.includes(selected.value)));
 const query = ref('');
+const searchIcon = useIcon('ui.search');
+const closeIcon = useIcon('ui.close');
+const searchField = ref<{ inputRef?: HTMLInputElement }>();
+const widgetSearch = useThemeOverrides({
+    component: 'input', context: 'chat', identifier: 'chat.widget-search', isNuxtUI: true,
+});
+const pickerTitle = computed(() => target.value?.replace ? 'Replace widget' : 'Add widget');
+const pickerDescription = 'Choose a saved widget, a shortcut or an app.';
+const [DefineGallery, ReuseGallery] = createReusableTemplate();
+const [DefineCreateWidget, ReuseCreateWidget] = createReusableTemplate();
 const [DefineTextColor, ReuseTextColor] = createReusableTemplate();
 const [DefinePhoneWidth, ReusePhoneWidth] = createReusableTemplate();
 const [DefineWidth, ReuseWidth] = createReusableTemplate();
@@ -825,7 +837,9 @@ function duplicateBlock() {
     focusBlock(duplicate.id);
 }
 function replaceWidget() {
-    if (selected.value) target.value = { replace: selected.value };
+    if (!selected.value) return;
+    if (isMobile.value) panel.value = undefined;
+    target.value = { replace: selected.value };
 }
 
 function updateCopy(id: string, text: string, field: CopyField = 'text') {
@@ -1149,10 +1163,12 @@ function showPicker(x?: number, y?: number) {
     target.value = { x, y };
 }
 function closePicker() {
-    const id = target.value?.replace;
+    const place = target.value;
     target.value = undefined;
-    if (id) focusBlock(id);
-    else focusControl('.grid-add');
+    if (place?.replace) focusBlock(place.replace);
+    else if (isMobile.value && place?.x == null) {
+        void nextTick(() => toolbar.value?.querySelector<HTMLElement>('[aria-label="Open widget gallery"]')?.focus());
+    } else focusControl('.grid-add');
 }
 const fieldValue = (event: Event) => (event.target as HTMLInputElement).value;
 const isText = (block: WorkspaceHomeBlock) => block.kind === 'heading' || block.kind === 'text';
@@ -1732,20 +1748,24 @@ onMounted(() => { announce('Editing the start screen. Select anything to change 
             </template>
         </ResponsiveSettingsSurface>
 
-        <!-- Keep search stationary when the result list shrinks. -->
-        <UModal :ui="{ content: 'h-[min(680px,85dvh)]' }" :open="!!target" :title="target?.replace ? 'Replace widget' : 'Add widget'"
-            :content="{ onCloseAutoFocus: restorePickerFocus }" description="Choose a saved widget, a shortcut or an app." @update:open="(value: boolean) => { if (!value) closePicker(); }">
-            <template #body>
-                <div class="home-gallery">
-                    <UInput v-model="query" icon="i-lucide-search" placeholder="Search widgets" aria-label="Search widgets"
-                        :autofocus="!isMobile" maxlength="120" class="w-full" @keydown.enter.prevent="pickerGroups[0]?.items[0]?.onSelect()" />
+        <DefineGallery>
+            <div class="home-gallery" :class="{ 'home-gallery--phone': isMobile }">
+                <UInput ref="searchField" v-model="query" v-bind="widgetSearch" :icon="searchIcon"
+                    placeholder="Search widgets" aria-label="Search widgets" autocomplete="off"
+                    :autofocus="!isMobile" maxlength="120" class="w-full shrink-0" @keydown.enter.prevent="pickerGroups[0]?.items[0]?.onSelect()">
+                    <template v-if="query" #trailing>
+                        <UButton type="button" color="neutral" variant="ghost" :icon="closeIcon"
+                            aria-label="Clear search" @pointerdown.prevent @click="query = ''; searchField?.inputRef?.focus()" />
+                    </template>
+                </UInput>
+                <div class="home-gallery-results">
                     <p v-if="libraryError" class="text-sm text-error" role="alert">{{ libraryError }}</p>
                     <div v-if="!pickerGroups.length" role="status" class="text-sm text-muted">
-                        No saved widgets or shortcuts found. <UButton variant="link" @click="query = ''">Clear search</UButton>
+                        No saved widgets or shortcuts found.
                     </div>
                     <section v-for="group in pickerGroups" :key="group.label">
                         <h4>{{ group.label }}</h4>
-                        <div class="home-gallery-grid">
+                        <div class="home-gallery-grid" :class="{ 'home-gallery-content': group.label === 'Content' }">
                             <div v-for="(item, i) in group.items" :key="i" class="relative">
                                 <button type="button" class="gallery-item" @click="item.onSelect()">
                                     <UIcon :name="item.icon" aria-hidden="true" />{{ item.label }}
@@ -1759,11 +1779,33 @@ onMounted(() => { announce('Editing the start screen. Select anything to change 
                         </div>
                     </section>
                 </div>
+            </div>
+        </DefineGallery>
+        <DefineCreateWidget>
+            <UButton type="button" block color="primary" variant="solid" icon="i-lucide-sparkles"
+                class="max-md:min-h-[48px]!" title="Opens a draft in chat for you to review before sending" @click="done(true)">
+                Create widget
+            </UButton>
+        </DefineCreateWidget>
+        <ResponsiveSettingsSurface v-if="isMobile" mobile manual-focus-return :open="!!target"
+            :title="pickerTitle" :description="pickerDescription" @update:open="value => { if (!value) closePicker(); }">
+            <template #content>
+                <header class="home-sheet-header shrink-0">
+                    <h3 class="home-sheet-title home-gallery-title flex-1">{{ pickerTitle }}</h3>
+                    <UButton type="button" color="neutral" variant="ghost" :icon="closeIcon"
+                        aria-label="Close widget gallery" @click="closePicker" />
+                </header>
+                <ReuseGallery />
+                <footer class="shrink-0 px-4 py-3">
+                    <ReuseCreateWidget />
+                </footer>
             </template>
-            <template #footer>
-                <UButton color="primary" variant="soft" icon="i-lucide-sparkles" @click="done(true)">Create widget in chat</UButton>
-                <span class="text-xs text-muted">Opens a draft for you to send.</span>
-            </template>
+        </ResponsiveSettingsSurface>
+        <UModal v-else :ui="{ content: 'h-[min(680px,85dvh)]' }" :open="!!target" :title="pickerTitle"
+            :content="{ onCloseAutoFocus: restorePickerFocus }" :description="pickerDescription"
+            @update:open="(value: boolean) => { if (!value) closePicker(); }">
+            <template #body><ReuseGallery /></template>
+            <template #footer><ReuseCreateWidget /></template>
         </UModal>
         <UModal v-model:open="confirm" title="Publish start screen?" description="Everyone in this workspace sees it the next time they start a new chat." :dismissible="!saving">
             <template #body>
@@ -1915,7 +1957,18 @@ onMounted(() => { announce('Editing the start screen. Select anything to change 
     color: var(--md-on-surface-variant);
     margin-bottom: 16px;
 }
-.home-gallery { display: grid; gap: 18px; }
+.home-gallery, .home-gallery-results { display: grid; gap: 18px; }
+.home-gallery--phone {
+    display: flex; flex-direction: column; flex: 1; min-height: 0;
+    gap: 12px; padding-inline: 16px;
+}
+.home-gallery--phone .home-gallery-results {
+    overflow-y: auto; overscroll-behavior: contain; align-content: start;
+    padding: 4px; margin-inline: -4px;
+}
+.home-gallery--phone .home-gallery-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.home-gallery--phone .home-gallery-content { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.home-gallery--phone .home-gallery-content .gallery-item { min-height: 76px; padding-inline: 4px; }
 .home-gallery h4 { font-weight: 600; font-size: 13px; margin-bottom: 8px; }
 .home-gallery-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 10px; }
 .gallery-remove { position: absolute; inset: 2px 2px auto auto; width: 30px; height: 30px; display: grid; place-items: center; }

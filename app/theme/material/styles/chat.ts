@@ -8,6 +8,16 @@ const chatInputButtonConfig = {
 };
 
 export const chatOverrides = {
+    'input#chat.widget-search': {
+        variant: 'soft' as const,
+        color: 'neutral' as const,
+        size: 'lg' as const,
+        ui: {
+            leading: 'ps-4',
+            leadingIcon: 'size-6 text-[var(--md-sys-color-on-surface)]!',
+            base: 'ps-14! rounded-[var(--md-sys-shape-corner-full)]! bg-[var(--md-sys-color-surface-container-high)]! border-0! ring-0! text-[var(--md-sys-color-on-surface)]! placeholder:text-[var(--md-sys-color-on-surface-variant)]! caret-[var(--md-sys-color-primary)] shadow-none! focus:shadow-[var(--md-sys-elevation-level1)]!',
+        },
+    },
     'button#shell.pane-close': {
         class: 'flex items-center justify-center border-0',
     },

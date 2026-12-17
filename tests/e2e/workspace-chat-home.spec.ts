@@ -809,6 +809,35 @@ test.describe('Workspace chat home', () => {
     test.describe('on a phone', () => {
         test.use({ viewport: { width: 390, height: 844 }, hasTouch: true });
 
+        test('Material widget search and tiles follow the active palette', async ({ page }, info) => {
+            await page.addInitScript(() => localStorage.setItem('activeTheme', 'material'));
+            await openFreshWorkspace(page, info);
+            await page.getByRole('button', { name: configureButton, exact: true }).click();
+            await page.getByRole('button', { name: 'Open widget gallery' }).click();
+            const picker = page.getByRole('dialog', { name: 'Add widget', exact: true });
+            const search = picker.getByRole('textbox', { name: 'Search widgets' });
+            const heading = picker.getByRole('button', { name: 'Heading', exact: true });
+            const shortcut = picker.getByRole('button', { name: 'Start a chat', exact: true });
+            await expect(search).toHaveCSS('border-top-width', '0px');
+            await expect(search).toHaveCSS('height', '56px');
+            // Change the roles in place to catch hard-coded fills, even if they match the default palette.
+            await picker.evaluate(el => {
+                el.style.setProperty('--md-sys-color-surface-container-high', '#123456');
+                el.style.setProperty('--md-sys-color-secondary-container', '#234567');
+                el.style.setProperty('--md-sys-color-surface-container-highest', '#345678');
+                el.style.setProperty('--md-sys-shape-corner-medium', '17px');
+            });
+            await expect(search).toHaveCSS('background-color', 'rgb(18, 52, 86)');
+            await expect(heading).toHaveCSS('background-color', 'rgb(35, 69, 103)');
+            await expect(shortcut).toHaveCSS('background-color', 'rgb(52, 86, 120)');
+            await expect(shortcut).toHaveCSS('border-radius', '17px');
+            await search.fill('Heading');
+            await expect(shortcut).toBeHidden();
+            await picker.getByRole('button', { name: 'Clear search' }).click();
+            await expect(search).toBeFocused();
+            await expect(shortcut).toBeVisible();
+        });
+
         test('an owner customizes and publishes the start screen on a phone', async ({ page }, info) => {
             await openFreshWorkspace(page, info);
             const canvas = page.locator('.home-mobile-scroll:visible').first();
@@ -848,6 +877,18 @@ test.describe('Workspace chat home', () => {
 
             await editor.getByRole('button', { name: 'Add widget', exact: true }).click();
             const picker = page.getByRole('dialog', { name: 'Add widget', exact: true });
+            await expect(picker.locator('.chat-settings-sheet-handle')).toBeVisible();
+            const search = picker.getByRole('textbox', { name: 'Search widgets' });
+            const create = picker.getByRole('button', { name: 'Create widget', exact: true });
+            await expect(search).not.toBeFocused();
+            const searchTop = (await restingBox(search)).y;
+            const createTop = (await restingBox(create)).y;
+            const results = picker.locator('.home-gallery-results');
+            await results.evaluate(el => { el.scrollTop = el.scrollHeight; });
+            await expect(create).toBeInViewport({ ratio: 1 });
+            expect((await restingBox(search)).y).toBeCloseTo(searchTop, 0);
+            expect((await restingBox(create)).y).toBeCloseTo(createTop, 0);
+            await results.evaluate(el => { el.scrollTop = 0; });
             await expect(picker.getByRole('button', { name: /^Heading/ })).toBeVisible();
             await screenshot(page, info, 'm04-phone-widget-picker');
             await picker.getByRole('button', { name: /^Heading/ }).click();

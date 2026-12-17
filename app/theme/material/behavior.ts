@@ -21,6 +21,7 @@ export const RIPPLE_TARGETS = [
     '.unified-sb-item > button:first-child',
     '.workspace-tab',
     '.chat-empty-action',
+    '.home-gallery .gallery-item',
 ].join(', ');
 
 /** Reads a duration token (`225ms`, `0.3s`) from the root, so timers follow styles.css. */

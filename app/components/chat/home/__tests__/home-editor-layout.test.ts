@@ -134,7 +134,7 @@ it('finds shortcut aliases, and opens a draft in chat for a new design without p
             expect(wrapper.findAll('.home-gallery-grid button')).toHaveLength(1);
         }
         await input.setValue('lunar calendar');
-        await wrapper.findAll('button').find(btn => btn.text() === 'Create widget in chat')!.trigger('click');
+        await wrapper.findAll('button').find(btn => btn.text() === 'Create widget')!.trigger('click');
         await flushPromises();
         expect(wrapper.emitted('create')).toEqual([['Create a home widget for lunar calendar']]);
         expect(wrapper.emitted('published')).toBeUndefined();
