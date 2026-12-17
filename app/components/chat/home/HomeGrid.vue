@@ -47,7 +47,9 @@ const tiles = computed(() => {
     for (const t of visible) {
         const kind = blocks.value.get(t.id)?.kind;
         const height = pixels.value.get(t.id);
-        if (props.compact && (kind === 'action' || kind === 'artwork')) {
+        if (projection.value.stacked.has(t.id)) {
+            sizes.set(t.id, 1);
+        } else if (props.compact && (kind === 'action' || kind === 'artwork')) {
             sizes.set(t.id, kind === 'action' ? 1 : 2);
         } else if (height && kind !== 'artwork') {
             const rows = Math.ceil((height + gridGap) / step.value);
@@ -55,6 +57,18 @@ const tiles = computed(() => {
         }
     }
     return measureTiles(visible, sizes);
+});
+// Stacked shortcuts occupy a full row on their own. Let CSS fit that row
+// exactly, including wrapped labels and fractional borders, without rounding
+// up to another whole track. Keep fixed tiles and intentional gaps on-grid.
+const desktopRows = computed(() => {
+    const { stacked } = projection.value;
+    if (!stacked.size) return;
+    const rows = Array<string>(gridBottom(tiles.value)).fill((gridStep - gridGap) + 'px');
+    for (const tile of tiles.value) {
+        if (!tile.fixed && stacked.has(tile.id)) rows[tile.y] = 'max-content';
+    }
+    return rows.join(' ');
 });
 const boxes = computed(() => phoneBoxes(tiles.value, step.value));
 watch([tiles, () => props.compact, () => props.editing], ([items, compact, editing]) => {
@@ -69,7 +83,8 @@ const observer = typeof ResizeObserver === 'undefined' ? undefined : new ResizeO
     for (const entry of entries) {
         const id = (entry.target as HTMLElement).dataset.measure!;
         const height = entry.borderBoxSize?.[0]?.blockSize ?? entry.contentRect.height;
-        if (height <= 0) continue;
+        // Keep the wide measurement for when the pane expands again.
+        if (height <= 0 || projection.value.stacked.has(id)) continue;
         pending.set(id, height);
     }
     if (!measurementFrame && pending.size) measurementFrame = requestAnimationFrame(() => {
@@ -341,6 +356,7 @@ function vacant(event: MouseEvent) {
 <template>
     <div ref="root" class="home-grid" :class="{ arranging: editing, moving: preview, phone: compact }"
         :style="{ '--step': gridStep + 'px', '--gap': gridGap + 'px', '--tracks': columns,
+            gridTemplateRows: desktopRows,
             minHeight: Math.max(0, bottomPx + (editing ? gridStep : 0) - gridGap) + 'px' }"
         @pointerdown.capture="suppressClick = false" @keydown.capture="suppressClick = false"
         @click.capture="swallowDrop" @click.self="vacant" @pointermove="track" @pointerup="finish"

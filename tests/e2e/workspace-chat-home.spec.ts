@@ -13,12 +13,12 @@ async function openFreshWorkspace(page: Page, info: TestInfo) {
     await expect(composer(page)).toBeVisible({ timeout: 60_000 });
 }
 
-async function openShortcutWorkspace(page: Page, info: TestInfo) {
+async function openShortcutWorkspace(page: Page, info: TestInfo, label?: string) {
     const origin = new URL(info.project.use.baseURL!).origin;
     await registerAccount(page.request, origin);
     const { session: { workspace: { id: workspaceId } } } = await (await page.request.get('/api/auth/session')).json();
     const blocks = ['open-image-library', 'open-system-prompts', 'open-dashboard', 'start-chat', 'create-document', 'start-project']
-        .map((actionId, i) => ({ id: 'action-' + i, kind: 'action', actionId }));
+        .map((actionId, i) => ({ id: 'action-' + i, kind: 'action', actionId, label: i === 1 ? label : undefined }));
     const layout = {
         version: 1,
         rows: [{ id: 'row', columns: 1, cells: [{ id: 'cell', span: 1, blocks }] }],
@@ -74,6 +74,18 @@ async function expectEveryToolbarAtBlock(page: Page, editor: Locator) {
 }
 
 /** Where an element rests once scrolling and layout have finished moving it. */
+async function expectStackSpacing(container: Locator, count: number) {
+    const buttons = container.locator('.home-grid-tile[data-stacked] .workspace-chat-home-action');
+    await expect(buttons).toHaveCount(count);
+    // Measure the visible buttons, since an extra grid track can be empty.
+    await expect.poll(() => buttons.evaluateAll(nodes => {
+        const grid = nodes[0]!.closest<HTMLElement>('.home-grid')!;
+        const scale = grid.getBoundingClientRect().width / grid.offsetWidth;
+        const boxes = nodes.map(node => node.getBoundingClientRect()).sort((a, b) => a.top - b.top);
+        return boxes.slice(1).map((box, i) => Math.round((box.top - boxes[i]!.bottom) / scale));
+    })).toEqual(Array(count - 1).fill(12));
+}
+
 async function restingBox(locator: Locator) {
     let last = '';
     await expect.poll(async () => last === (last = JSON.stringify(await locator.boundingBox()))).toBe(true);
@@ -151,7 +163,7 @@ test.describe('Workspace chat home', () => {
         await expect(home.locator('[data-stacked]')).toHaveCount(0);
         await page.mouse.move(bounds.x - 175, y, { steps: 16 });
         await page.mouse.up();
-        await expect(home.locator('[data-stacked]')).toHaveCount(3);
+        await expectStackSpacing(home, 3);
         await expect(home.locator('.home-grid.phone')).toHaveCount(0);
         expect(await original!.evaluate(node => node.isConnected)).toBe(true);
         const split = await restingBox(divider);
@@ -231,7 +243,7 @@ test.describe('Workspace chat home', () => {
 
     test('short desktop and simulated phone previews use the same card layout as the corresponding pane', async ({ page }, info) => {
         await page.setViewportSize({ width: 1512, height: 400 });
-        await openShortcutWorkspace(page, info);
+        await openShortcutWorkspace(page, info, 'Browse and manage all the saved system prompts for this workspace');
         const grid = page.locator('.home-grid:visible');
         const metrics = () => grid.evaluate(el => {
             const card = el.querySelector<HTMLElement>('.chat-empty-action')!;
@@ -247,6 +259,10 @@ test.describe('Workspace chat home', () => {
         await studio.getByRole('button', { name: 'Preview', exact: true }).click();
         await studio.getByRole('button', { name: 'Wide', exact: true }).click();
         await expect.poll(metrics).toEqual(desktop);
+        await studio.getByRole('button', { name: 'Narrow', exact: true }).click();
+        await expectStackSpacing(grid, 6);
+        const heights = await grid.locator('.workspace-chat-home-action').evaluateAll(nodes => nodes.map(el => el.clientHeight));
+        expect(heights[1]).toBeGreaterThan(heights[0]!);
         await studio.getByRole('button', { name: 'Phone', exact: true }).click();
         await expect(grid).toHaveClass(/simulated-phone/);
         await expect.poll(() => grid.evaluate(el => el.clientWidth)).toBe(370);
