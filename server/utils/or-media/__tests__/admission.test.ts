@@ -7,6 +7,7 @@ import { admitMedia, mediaCredential, supportsBackgroundMedia } from '../admissi
 const state = vi.hoisted(() => ({
     key: 'personal-test-key', source: 'personal', jobs: 'sqlite', workspaceItems: 'v1',
 }));
+vi.mock('../packages', () => ({ authorizeMediaPackages: async () => ({ image: 'images@1', video: 'videos@1' }) }));
 vi.mock('#imports', () => ({ useRuntimeConfig: () => ({ openrouterBaseUrl: 'https://router.example' }) }));
 vi.mock('../../storage/is-storage-enabled', () => ({ isStorageEnabled: () => true }));
 vi.mock('../../sync/is-sync-enabled', () => ({ isSyncEnabled: () => true }));

@@ -18,6 +18,7 @@ import { independentMedia, prepareMediaArgs, searchDefinition, rulesDefinition }
 import { requestMedia, buildRequest, mediaType, routerBase, MediaFailure } from '~~/shared/or-media/provider';
 import type { MediaKind, MediaPlugin } from '~~/shared/or-media/types';
 import { sealVideo } from '../or-media-receipt';
+import { authorizeMediaPackages } from './packages';
 import { mediaCredential } from './admission';
 import { resolveMediaInputs } from './references';
 import { mediaSlot } from './slots';
@@ -53,6 +54,7 @@ export function backgroundMediaTools(job: BackgroundJob, assertLease: () => Prom
             try {
                 const { event } = await authorize(signal);
                 const kind = args.kind as MediaKind;
+                if (!media.packages?.[kind]) throw new Error('Media tool unavailable.');
                 const policy = await readWorkspaceModels(event, workspaceId);
                 const rows = (await publicCatalog(kind, base)).filter(row => !isModelHidden(policy, row.id));
                 const defaultModel = media.defaults[kind];
@@ -64,6 +66,7 @@ export function backgroundMediaTools(job: BackgroundJob, assertLease: () => Prom
         } });
     }
     for (const plugin of [images, videos]) {
+        if (!media.packages?.[plugin.kind]) continue;
         tools.set(plugin.tool.name, { definition: { type: 'function', function: plugin.tool },
             parallel: args => independentMedia(plugin.kind, args),
             execute: step => generate(plugin, step),
@@ -87,6 +90,7 @@ export function backgroundMediaTools(job: BackgroundJob, assertLease: () => Prom
         }
         async function key(poll: boolean) {
             const event = await check();
+            await authorizeMediaPackages(event, workspaceId, [kind], media.packages);
             const { resolveSessionContext } = await import('../../auth/session');
             const live = await mediaCredential(event, await resolveSessionContext(event));
             if (live.credential !== credential) throw new MediaFailure('OpenRouter connection changed.', 403);

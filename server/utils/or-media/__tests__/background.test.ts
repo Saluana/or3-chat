@@ -14,6 +14,8 @@ const env = vi.hoisted(() => ({
     snapshot: vi.fn(), parameters: {} as Record<string, unknown>, push: vi.fn(), reference: vi.fn(), lookup: vi.fn(), prior: [] as unknown[],
     presign: vi.fn(), commit: vi.fn(), fetch: vi.fn(), download: vi.fn(), signedReads: false,
 }));
+const authorizePackages = vi.hoisted(() => vi.fn());
+vi.mock('../packages', () => ({ authorizeMediaPackages: authorizePackages }));
 vi.mock('#imports', () => ({ useRuntimeConfig: () => ({ security: { allowedOrigins: [], proxy: {} }, auth: { provider: 'auth' }, public: { sync: { provider: 'sync' } } }) }));
 vi.mock('node:timers/promises', () => ({ setTimeout: async () => {} }));
 vi.mock('../../../auth/store/registry', () => ({ getAuthWorkspaceStore: () => ({
@@ -59,7 +61,7 @@ const snapshot = (trashed = false) => ({
 const poll = 'https://openrouter.ai/api/v1/videos/abc';
 const proofs: { message: string; call: string; result: string }[] = [];
 const job = { id: 'job', threadId: 'thread', messageId: 'msg', userId: 'alice', syncProviderId: 'sync',
-    execution: { workspaceId: 'space', history: { generationId: 'generation' }, media: { defaults: {
+    execution: { workspaceId: 'space', history: { generationId: 'generation' }, media: { packages: { image: 'images@1', video: 'videos@1' }, defaults: {
         image: 'fixture/image', video: 'fixture/video', prior: proofs,
     }, credential: 'account', provider: 'auth', providerUserId: 'external', incarnation: 'current', storage: 'disk' } },
 } as unknown as BackgroundJob;
@@ -78,6 +80,7 @@ async function run(calls = [call('a')], interrupt?: (rows: Receipt[]) => boolean
 
 beforeEach(async () => {
     vi.resetAllMocks();
+    authorizePackages.mockResolvedValue({ image: 'images@1', video: 'videos@1' });
     journal = []; proofs.length = 0; env.prior = []; env.signedReads = false;
     env.credential = 'account'; env.member = true; env.generation = 'generation';
     env.parameters = {};
@@ -278,7 +281,16 @@ it('does not retry an ambiguous submission when no poll handle was saved', async
     expect(env.fetch).toHaveBeenCalledTimes(1);
 });
 
-it.each(['membership', 'credential', 'superseded'])('blocks dispatch on changed %s', async change => {
+it('only registers durable generators admitted for the job', async () => {
+    const imageOnly = structuredClone(job);
+    getChatJobExecution(imageOnly)!.media!.packages = { image: 'images@1' };
+    const tools = await createDurableTools(imageOnly, async () => {});
+    expect(tools.has('generate_image')).toBe(true);
+    expect(tools.has('generate_video')).toBe(false);
+});
+
+it.each(['membership', 'credential', 'superseded', 'package'])('blocks dispatch on changed %s', async change => {
+    if (change === 'package') authorizePackages.mockRejectedValue(new Error('Disabled'));
     if (change === 'membership') env.member = false;
     if (change === 'credential') env.credential = 'other';
     if (change === 'superseded') env.generation = 'replacement';
