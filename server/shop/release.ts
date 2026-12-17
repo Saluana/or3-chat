@@ -82,16 +82,22 @@ async function readLicense(packagePath: string): Promise<Buffer | null> {
 }
 
 /** These plugins and everything they need in turn. One that is not installed has no known needs. */
-export async function withRequirements(pluginIds: readonly string[]): Promise<{ pluginId: string; installed: boolean }[]> {
+export async function withRequirements(pluginIds: readonly string[]) {
     const catalog = new PluginPackageRouteCatalog();
-    const installed = new Map(pluginIds.map((id) => [id, false]));
+    const installed = new Map<string, Or3ExtensionManifestV2 | null>(pluginIds.map(id => [id, null]));
     for (const id of installed.keys()) {
         const selected = await catalog.readSelected(id);
         if (selected.status !== 'ready') continue;
-        installed.set(id, true);
-        for (const { id: required } of selected.manifest.dependencies.required) if (!installed.has(required)) installed.set(required, false);
+        installed.set(id, selected.manifest);
+        for (const { id: required } of selected.manifest.dependencies.required) if (!installed.has(required)) installed.set(required, null);
     }
-    return Array.from(installed, ([pluginId, ready]) => ({ pluginId, installed: ready }));
+    return Array.from(installed, ([pluginId, manifest]) => ({
+        pluginId, installed: !!manifest,
+        available: manifest ? {
+            id: pluginId, version: manifest.version,
+            features: [...manifest.features.required, ...manifest.features.optional],
+        } : null,
+    }));
 }
 
 /** Why an existing review no longer covers the installed release, or null when it does. */

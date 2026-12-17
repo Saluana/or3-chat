@@ -1,4 +1,4 @@
-import { defineEventHandler, getQuery, setResponseHeader, type H3Event } from 'h3';
+import { defineEventHandler, getQuery, getRequestURL, setResponseHeader, type H3Event } from 'h3';
 import { chargeRule, licenseAlternatives } from '~~/shared/shop/license';
 import { normalizePluginLibraryCategory, PLUGIN_LIBRARY_CATEGORY_LABELS } from '~~/shared/plugins/library-categories';
 import { pluginGroups } from '~~/shared/shop/storefront';
@@ -11,7 +11,7 @@ import { mapShopFiles } from '../../../../shop/files';
 import { adminListing, listListings } from '../../../../shop/listings';
 import { listOffers } from '../../../../shop/offers';
 import { browseRelease, installedRelease, reviewProblem, withRequirements } from '../../../../shop/release';
-import { shopOpen } from '../../../../shop/service';
+import { listedItems, shopOpen } from '../../../../shop/service';
 
 export type AdminShop = Awaited<ReturnType<typeof readAdminShop>>;
 export type AdminShopPlugin = AdminShop['plugins'][number];
@@ -27,6 +27,14 @@ async function readAdminShop(event: H3Event) {
         listingsOnly ? { offers: [], damaged: [] } : listOffers(),
         taxonomyFor(event), listListings(),
     ]);
+    // A local site may have a public domain configured for other services.
+    // Only the configured origin may be used for cross-origin navigation.
+    const local = ['localhost', '127.0.0.1', '[::1]'].includes(getRequestURL(event).hostname);
+    const domain = local ? undefined : process.env.OR3_PUBLIC_DOMAIN;
+    const url = domain && URL.canParse('https://' + domain) ? new URL('https://' + domain) : null;
+    const publicOrigin = url && url.host === domain && url.hostname !== 'localhost' ? url.origin : null;
+    const catalog = new Set(full && shopOpen(event)
+        ? (await listedItems(event)).filter(item => item.kind === 'plugin').map(item => item.pluginId) : []);
     const damagedIds = new Set<string>(damaged);
     const byId = new Map(policies.map(policy => [policy.pluginId, policy]));
     const offersById = new Map(offers.map(offer => [offer.pluginId, offer]));
@@ -47,6 +55,8 @@ async function readAdminShop(event: H3Event) {
         const developerCategory = normalizePluginLibraryCategory(display?.category) ?? 'other';
         return {
             pluginId,
+            inCatalog: catalog.has(pluginId),
+            approvedVersion: policy?.approvedRelease.version,
             name: display?.name ?? pluginId,
             publisherName: display?.publisherName ?? '',
             summary: display?.summary ?? '',
@@ -54,7 +64,7 @@ async function readAdminShop(event: H3Event) {
             ...pluginGroups(taxonomy, pluginId, developerCategory),
             icon: { name: display?.iconName, url: display?.iconUrl, glyph: display?.iconGlyph },
             problem: damagedIds.has(pluginId) ? 'damaged' as const : typeof release === 'string' ? release
-                : view === 'storefront' && (!preview || pointer?.current?.packageDigest !== policy?.approvedRelease.packageTreeSha256)
+                : view === 'storefront' && (!preview || pointer?.current?.packageDigest !== policy.approvedRelease.packageTreeSha256)
                     ? 'not-installed' as const : null,
             /** Required plugins, and whether their own listing keeps some people out. */
             requires: requires.map(({ pluginId: id }) => ({
@@ -70,7 +80,7 @@ async function readAdminShop(event: H3Event) {
                 reviewedLicense: { expression: offer.license.expression, textSha256: offer.license.textSha256 },
                 selectedAlternative: offer.license.selectedAlternative,
                 review: release && typeof release !== 'string' ? reviewProblem(offer, release)
-                    : preview && offer.approval?.authoritySha256 !== policy?.approvedRelease.authoritySha256 ? 'permissions' as const : null,
+                    : preview && offer.approval?.authoritySha256 !== policy.approvedRelease.authoritySha256 ? 'permissions' as const : null,
             },
             release: !release || typeof release === 'string' ? null : {
                 version: release.approved.version,
@@ -88,6 +98,7 @@ async function readAdminShop(event: H3Event) {
         };
     });
     return {
+        publicOrigin,
         shopOpen: shopOpen(event),
         planAvailable: personalPlanReader() !== null,
         plugins,

@@ -1400,10 +1400,14 @@ export class PluginAcquisitionService {
             clientHiddenPrepare: (context) => this.#clientCanary(record, context),
         });
         if (canary.status !== 'passed') {
-            // A pending browser check is its own code: the marketplace UI runs
-            // the hidden activation and retries the same operation.
+            // A cached browser failure must still require a pass, but the next
+            // attempt needs a fresh ticket to prove that the host was repaired.
             const code =
-                canary.stage === 'client-canary' && canary.code === 'client-canary-pending'
+                canary.stage === 'client-canary' && (
+                    canary.code === 'client-canary-pending' ||
+                    canary.code === 'trusted-host-ui-abi-unproven' ||
+                    canary.code === 'bootstrap-failed'
+                )
                     ? 'client-canary-pending'
                     : 'health-check-failed';
             return await this.#fail(

@@ -4,6 +4,12 @@
 target the custom GCP stack. Managed Cloud releases continue to use the published
 CLI. No command here publishes npm packages or pushes Git refs.
 
+## Qualify Shop changes
+
+Run `bun run test:e2e:shop:install` with the locked application and hosted billing dependencies and Playwright Chromium installed. The Cloud candidate workflow also runs this check. It uses separate disposable sites for the normal and batch journeys. Verify that the browser can resume an interrupted installation, only failed items retry, and the resulting listings appear in the member catalog without activating a workspace. Evidence is in `output/shop-admin/test-results`.
+
+For a split admin origin, verify the console serves `/_plugins/host-vue.mjs`, `/_plugins/host-sdk.mjs` and `/_plugins/host-render-proof.mjs` as JavaScript. Confirm the admin browser can verify the trusted runtime and that **View in Shop** opens the public origin. Local tests cannot verify the production proxy.
+
 ## After activation
 
 Use Node 24, Python 3, the pinned Bun version, Docker Buildx and the trusted SSH alias

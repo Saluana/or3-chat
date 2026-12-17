@@ -693,6 +693,7 @@ export function useMarketplaceInstall() {
         const workspaceId = status.value?.workspaceId;
         const owns = () => generation === operationGeneration && operationId.value === id;
         if (!id) return null;
+        let checkedBrowser = false;
         for (let attempt = 0; attempt < 240; attempt++) {
             if (!owns()) return null;
             const view = await poll(id);
@@ -707,6 +708,10 @@ export function useMarketplaceInstall() {
             }
             if (view.status === 'paused' || (view.status === 'failed' && !view.retryable)) return view;
             if (view.failure?.code === 'client-canary-pending') {
+                // At most one hidden startup per user action, even if the
+                // server cannot observe the new report after a successful POST.
+                if (checkedBrowser) return view;
+                checkedBrowser = true;
                 canaryStatus.value = 'pending';
                 const passed = await completeCanary(pluginId, view.workspaceId, owns);
                 if (!owns()) return null;
