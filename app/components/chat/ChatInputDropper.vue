@@ -47,12 +47,6 @@
             <p v-if="unavailableModelMessage" role="status" class="text-xs text-muted">{{ unavailableModelMessage }}
                 <UButton size="xs" color="neutral" variant="link" @click="showModelCatalog = true">Choose model</UButton>
             </p>
-            <div v-if="mediaReferences.length && !streaming && !viewOnly" class="flex flex-wrap items-center gap-2 text-xs text-muted">
-                <UButton size="xs" color="neutral" variant="outline" :loading="savingReferences" @click="useReferences">
-                    Save as tool references
-                </UButton>
-                Saves media to Files and sends only file IDs to the chat model.
-            </div>
             <p v-if="failedAttachmentNames.length" role="alert" class="text-sm text-(--md-error)">
                 Attachments could not be saved: {{ failedAttachmentNames.join(', ') }}.
                 Remove and attach those files again.
@@ -552,8 +546,8 @@ import {
     type ComposerActionContext,
 } from '#imports';
 import { useHooks } from '~/core/hooks/useHooks';
-import { captureWorkspaceOperation } from '~/utils/chat/workspace-access';
-import { useMediaReferences } from '~/utils/or-media/composer';
+import { captureWorkspaceOperation, workspaceFilesAvailable } from '~/utils/chat/workspace-access';
+import { mediaReferenceKind } from '~/utils/or-media/composer';
 import { getActiveWorkspaceId } from '~/db/client';
 import { createRuntimeUuid } from '~~/shared/runtime-id';
 import { trustedEditorRevision } from '~/composables/plugins/trusted-editor';
@@ -1276,7 +1270,7 @@ const {
     ownerKey: () => props.tabId ?? props.threadId,
     onImageAdd: (attachment) => {
         emit('image-add', attachment);
-        if (unsupportedAttachment(attachment.kind)) {
+        if (unsupportedAttachment(attachment)) {
             toast.add({ id: 'attachment-compatibility', title: 'Attachment needs another model', description: attachmentWarningMessage.value, color: 'warning' });
         }
     },
@@ -1924,16 +1918,18 @@ const toolsAcknowledged = ref(false);
 const compatibilityModel = computed(() => previewModels.resolveKnownModel(selectedModel.value).model);
 const hasImageAttachments = computed(() => attachments.value.some(file => file.kind === 'image'));
 const hasAudioAttachments = computed(() => attachments.value.some(file => file.kind === 'audio'));
-function unsupportedAttachment(kind: string) {
-    return kind === 'audio' && !acceptsAudioInput(compatibilityModel.value)
-        || kind === 'video' && !acceptsVideoInput(compatibilityModel.value)
-        || kind === 'image' && !acceptsImageInput(compatibilityModel.value);
+function unsupportedAttachment(file: UploadedImage) {
+    const model = compatibilityModel.value;
+    if (file.kind === 'audio') return !acceptsAudioInput(model);
+    if (file.kind === 'pdf' || (file.kind === 'image' ? acceptsImageInput(model) : acceptsVideoInput(model))) return false;
+    return !model || openRouterToolCapability(model) === 'unsupported' ||
+        mediaReferenceKind(file.file?.type || file.mime, effectiveToolsFor(model.id)) !== file.kind || !workspaceFilesAvailable();
 }
-const modelCannotReadAttachments = computed(() => attachments.value.some(file => unsupportedAttachment(file.kind)));
+const modelCannotReadAttachments = computed(() => attachments.value.some(unsupportedAttachment));
 const attachmentWarningTitle = computed(() => {
     const labels = { image: 'images', video: 'video', audio: 'audio' } as const;
     const kinds = Object.keys(labels) as (keyof typeof labels)[];
-    const blocked = kinds.filter(kind => attachments.value.some(file => file.kind === kind) && unsupportedAttachment(kind));
+    const blocked = kinds.filter(kind => attachments.value.some(file => file.kind === kind && unsupportedAttachment(file)));
     const media = new Intl.ListFormat('en', { type: 'disjunction' }).format(blocked.map(kind => labels[kind]));
     return `This model can’t read ${media}`;
 });
@@ -1945,13 +1941,6 @@ const selectedToolDefinitions = computed(() => contextTools.getEnabledDefinition
     { workspaceId: getActiveWorkspaceId(), threadId: props.threadId ?? null },
     compatibilityConnectors.preferences.value,
 ));
-const { mediaReferences, savingReferences, useReferences } = useMediaReferences({
-    attachments: () => attachments.value, tools: () => selectedToolDefinitions.value,
-    tab: () => props.tabId, thread: () => props.threadId, disposed: () => componentDisposed,
-    initialize: ensureEditorInitialized, remove: removeImage,
-    insert: text => editor.value?.commands.insertContent({ type: 'text', text }) ?? false,
-    failed: () => toast.add({ title: 'Could not insert media references. Check Files and your draft.', color: 'error' }),
-});
 const needsToolCompatibility = computed(() => openRouterToolCapability(compatibilityModel.value) !== 'supported');
 const needsProjectToolPolicy = computed(() => Boolean(props.threadId) && composerTools.ready.value
     && (selectedToolDefinitions.value.length > 0 || hasConnectorGrant(composerTools.preferences.value)));
@@ -1967,7 +1956,7 @@ const toolPolicyPending = computed(() => needsToolCompatibility.value && !toolPo
     && (!composerTools.ready.value || (needsProjectToolPolicy.value && projectToolSettings.value === undefined)));
 const toolPolicyBlocksSend = computed(() => toolPolicyPending.value || Boolean(toolPolicyError.value));
 // Like `loading`, busy states start after mount so the server and client render the same button.
-const sendBusy = computed(() => composerMounted.value && (savingReferences.value || props.historyLoading || loading.value || toolPolicyPending.value || getPendingAttachmentCount(attachments.value) > 0));
+const sendBusy = computed(() => composerMounted.value && (props.historyLoading || loading.value || toolPolicyPending.value || getPendingAttachmentCount(attachments.value) > 0));
 const canRunBackgroundTools = computed(() => {
     const config = runtimeConfig.public;
     if (config.ssrAuthEnabled !== true || config.sync?.enabled !== true

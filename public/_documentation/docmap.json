@@ -1070,7 +1070,7 @@
                     "category": "Using plugins",
                     "categoryOrder": 1,
                     "order": 9,
-                    "summary": "Install independent ORImages and ORVideos packages, find OpenRouter models and settings, set defaults, check image and video limits, generate mockups and videos in parallel or in the background, track elapsed generation time, animate a saved image, reload previews without generating again, recover interrupted uploads, retry video retrieval without another generation, reopen recovered clips and download unsaved results."
+                    "summary": "Install independent ORImages and ORVideos packages, find OpenRouter models and settings, set defaults, check image and video limits, generate mockups and videos in parallel or in the background, track elapsed generation time, use attached pictures and clips automatically with text-only tool models, animate a saved image, reload previews without generating again, recover interrupted uploads, retry video retrieval without another generation, reopen recovered clips and download unsaved results."
                 },
                 {
                     "name": "tool-cards.md",
