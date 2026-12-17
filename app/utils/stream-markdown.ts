@@ -7,7 +7,7 @@ import { useAppConfig } from '#imports';
 import { resolveName } from '@nuxt/icon/runtime/components/resolve-name.js';
 import type { RuntimeOptions } from '@nuxt/icon/module';
 import { WorkerCodeBlock } from './markdown/worker-code-block';
-import { cloneVNode, computed, createStaticVNode, defineComponent, h, inject, onBeforeUnmount, shallowRef, watch, type PropType, type VNode } from 'vue';
+import { cloneVNode, computed, createStaticVNode, defineComponent, h, inject, onBeforeUnmount, shallowRef, watch, type Component, type PropType, type VNode } from 'vue';
 import { GLOBAL_CODE_BLOCK_ACTIONS, MermaidBlock, StreamMarkdown as LibraryStreamMarkdown, type ShikiThemeConfig } from 'streamdown-vue';
 import { useIcon } from '~/composables/useIcon';
 import { prepareLocalMermaid, renderLocalMermaid } from './markdown/local-mermaid.mjs';
@@ -278,7 +278,7 @@ export const StreamMarkdown = defineComponent({
                 return cloneVNode(createStaticVNode(segment.html, segment.count), { key: segment.key });
             }
             if (segment.kind === 'code' || segment.kind === 'mermaid') return renderFence(segment.code, segment.language, key);
-            const custom = props.components[segment.tag];
+            const custom = (props.components as Record<string, Component | string | undefined>)[segment.tag];
             const attributes = dynamicElementProps(segment, !!custom);
             const children = segment.children.map(child => renderSegment(child));
             if (!custom || typeof custom === 'string') return h(custom || segment.tag, attributes, children);

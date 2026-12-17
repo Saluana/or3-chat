@@ -9,13 +9,24 @@ import { DELEGATE_CHAT_TOOL } from '~~/shared/chat/delegation';
 import { matchesToolResultStorage, parseToolResultArtifact, readToolResultStorage } from '~~/shared/chat/tool-result-artifact';
 
 // Keep child answers out of reactive display state. Only the parent model needs them.
-function summary(name: string, value: string) {
-    const data = JSON.parse(value);
-    if (name === 'search_models' && Array.isArray(data?.models))
-        return data.models.map(({ id }: { id: string }) => id).join('\n') || 'No matching models available.';
-    if (!Array.isArray(data?.results)) return;
-    return JSON.stringify({ results: data.results.map(({ index, status, error, code, executionUncertain }: Record<string, unknown>) =>
-        ({ index, status, code: code === 'workspace_model_unavailable' ? code : undefined, error: typeof error === 'string' ? 'failed' : undefined, executionUncertain })) });
+function summary(name: string, value: string): string | undefined {
+    const data: unknown = JSON.parse(value);
+    if (!data || typeof data !== 'object') return;
+    if (name === 'search_models' && 'models' in data && Array.isArray(data.models)) {
+        const models: unknown[] = data.models;
+        return models.flatMap(model =>
+            model && typeof model === 'object' && 'id' in model && typeof model.id === 'string' ? [model.id] : [],
+        ).join('\n') || 'No matching models available.';
+    }
+    if (!('results' in data) || !Array.isArray(data.results)) return;
+    const results: unknown[] = data.results;
+    return JSON.stringify({
+        results: results.flatMap(result => {
+            if (!result || typeof result !== 'object') return [];
+            const { index, status, error, code, executionUncertain } = result as Record<string, unknown>;
+            return [{ index, status, code: code === 'workspace_model_unavailable' ? code : undefined, error: typeof error === 'string' ? 'failed' : undefined, executionUncertain }];
+        }),
+    });
 }
 
 export function useDelegationResults(message: () => ToolCardMessage, calls: () => ToolCallInfo[]) {
