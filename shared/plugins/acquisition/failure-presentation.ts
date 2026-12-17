@@ -33,6 +33,14 @@ export function acquisitionRequestError(error: unknown): string {
 export function acquisitionFailureHelp(view: AcquisitionStatusView) {
     const code = view.failure?.code;
     switch (code) {
+        case 'package-policy-mismatch':
+            if (view.failure?.message?.includes('unsupported-required-feature')) {
+                return { title: 'This server lacks a required plugin feature', message: 'Update OR3 Chat to a build that supports this plugin, then reopen its installation.' };
+            }
+            if (view.failure?.message?.includes('(compatibility)')) {
+                return { title: 'This plugin version is incompatible with this site', message: 'Choose a compatible version or update OR3 Chat before trying again.' };
+            }
+            return { title: 'This site blocked the installation', message: 'Check the plugin’s permissions and site policy before trying again.' };
         case 'already-installed':
             return { title: 'This version is already installed', message: 'A second copy is not needed. Open Installed to manage activation in your workspace.' };
         case 'grant-review-required':
