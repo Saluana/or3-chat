@@ -2,6 +2,7 @@
 name: or3-plugin-development
 description: Build, debug, validate, and package OR3 Chat plugins or source contributions such as panes, commands, tools, editor extensions, and integrations.
 license: GPL-3.0
+compatibility: Local browser development requires an OR3 Chat checkout and Bun. Installable packages use the current @or3/plugin-sdk contract.
 metadata:
   author: OR3
   version: 0.1.0
@@ -10,8 +11,6 @@ metadata:
 ---
 
 # OR3 plugin development
-
-Local browser development requires an OR3 Chat checkout and Bun. Installable packages use the current @or3/plugin-sdk contract.
 
 Use existing registries or public SDK contracts for the requested behavior.
 Consult the checkout's plugin overview, SDK support table, and defining types through [repository navigation](../../shared/repository-navigation.md).
