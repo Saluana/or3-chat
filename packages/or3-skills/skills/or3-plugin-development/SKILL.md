@@ -2,7 +2,6 @@
 name: or3-plugin-development
 description: Build, debug, validate, and package OR3 Chat plugins or source contributions such as panes, commands, tools, editor extensions, and integrations.
 license: GPL-3.0
-compatibility: Local browser development requires an OR3 Chat checkout and Bun. Installable packages use the current @or3/plugin-sdk contract.
 metadata:
   author: OR3
   version: 0.1.0
@@ -11,6 +10,8 @@ metadata:
 ---
 
 # OR3 plugin development
+
+Local browser development requires an OR3 Chat checkout and Bun. Installable packages use the current @or3/plugin-sdk contract.
 
 Use existing registries or public SDK contracts for the requested behavior.
 Consult the checkout's plugin overview, SDK support table, and defining types through [repository navigation](../../shared/repository-navigation.md).
@@ -31,6 +32,15 @@ Do not target `isolated-server` on this host. A server-only package cannot enter
 For a standalone package, keep the manifest, client entry, tests, license, notices and frozen lockfile with the package. Use public `@or3/plugin-sdk` contracts without private app aliases or Nuxt auto-imports. A trusted client can request a supported operation through `context.contributions.register`. Confirm that both the browser canary and the live runtime implement it. For paid or durable work, verify server admission, credential ownership, cancellation and recovery independently.
 
 Test install, workspace enablement, disable, re-enable and removal. For related packages, run each alone and both together. Verify a disabled package cannot charge the user, registrations disappear, and shared tools survive until the last owner leaves. Use the marketplace submission skill for authorized uploads. Distinguish private drafts, review, approval and publication.
+
+## Prepare a Marketplace build
+
+- Confirm the target origin and publisher namespace before generating archives. Keep the manifest ID and version identical across source, built entry, and listing. Freeze again after any edit, including a screenshot or icon.
+- For portable packages, qualify the candidate with its policy, setup descriptor, source and receipt. For trusted host, use the SDK build and pack commands and a ZIP of the exact buildable source. Put the manifest at each archive root. Omit credentials, local state, dependency directories and cached build output from source.
+- Rebuild from a clean source extraction with the pinned SDK and Bun. Compare the **package tree digest** to the uploaded package. The automatic trusted runner uses an offline SDK build without installing publisher dependencies or running lifecycle scripts. If your build relies on either, document the dependency and coordinate validation before submission.
+- Test the sealed entry in Chat. Check feature negotiation, registration, cleanup and any declared routes. The Marketplace Chromium canary exercises setup with limited host services. It does not verify live provider calls, billing or persistence.
+
+After browser confirmation the Marketplace schedules validation automatically. Check the original submission on the same origin. Follow the submission skill for status handling.
 
 ## Boundaries
 
