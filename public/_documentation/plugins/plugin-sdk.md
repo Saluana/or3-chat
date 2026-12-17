@@ -260,6 +260,19 @@ These integrations do not themselves grant message writes or model calls.
 Custom trusted components import `vue` as the host singleton; no app aliases,
 Nuxt auto-imports, or second bundled Vue instance are allowed.
 
+### Trusted OpenRouter media operations
+
+On Cloud a reviewed trusted client can register a `chat.tool.client` contribution for a host operation. Require `or3-trusted-host-v2` and the matching feature in the manifest. Request `tools.register.client`, `chat.tool.card`, `ai.provider` and `jobs.background`. Only one approved package per operation may be active in a workspace.
+
+| Required feature | Operation | Contribution ID |
+| --- | --- | --- |
+| `or3-openrouter-image-v1` | `openrouter.image` | `generate_image` |
+| `or3-openrouter-video-v1` | `openrouter.video` | `generate_video` |
+
+Supply `definition.operation`, the versioned `definition.function` schema, a label, a Lucide icon and a synchronous `execute(args)` that returns normalized arguments. The host checks the schema against the operation contract in `shared/or-media/images.ts` or `videos.ts`. The canary checks registration without sending a request. Register cleanup with `context.onCleanup`.
+
+The host resolves authorized references, applies model policy, submits to OpenRouter, saves files and renders the result card. The operation passes no credentials or file bytes to the handler. Background execution uses the corresponding host implementation and checks the approved package digest again before contacting the provider. Restrict foreground changes to normalization supported by that operation. See [media usage and limits](/documentation/plugins/or-media).
+
 ## Exports and development-only helpers
 
 | Import | Purpose |

@@ -1,5 +1,9 @@
 # ORImages and ORVideos
 
+On Cloud, install **ORImages** or **ORVideos** through the [plugin manager](/documentation/plugins/install-and-manage), approve its permissions and enable it for your workspace. Each works on its own. Install both to generate an image and animate it in the same chat. Hosts upgrading from the bundled tools need the packages enabled before starting new generations. Keep the old host running until outstanding jobs finish.
+
+For local builds without the Cloud installer, an operator can unpack a reviewed, self-contained trusted tool ZIP under `extensions/local-tools/<package-name>/` before starting or building Chat. The folder must contain `client.mjs`. This runs trusted code with the privileges of the page. Only use packages you have verified. Remove its folder and rebuild to remove a local tool. Cloud ignores this directory.
+
 Use a chat model with tool calling. In **Chat settings → Plugins & Connectors**, enable tools and open **Media**. Switch on ORImages or ORVideos for the conversation. Each tool starts off. An enabled tool can make a paid OpenRouter request when the chat model calls it. Charges use the environment’s existing OpenRouter credential policy. Static builds need a personal key. You can still chat with a direct OpenAI model without an OpenRouter key. If a media tool needs a missing key, connect OpenRouter before requesting generation again.
 
 ## Find a model or change a default
@@ -61,6 +65,6 @@ If foreground generation is interrupted, **Retrieve existing video** on an eligi
 
 For a batch, call `generate_image` once per requested image with `imageIndex` numbered from 1. Without an index, distinct prompts are accepted and repeated prompts are blocked. The index stays in OR3. Each provider call requests one image, including on models without native batch support.
 
-The source plugins register `generate_image` and `generate_video`. Model arguments use `attachment:1`, `latest:image`, `latest:video` or explicit workspace file IDs. OR3 validates references and sends inline bytes to OpenRouter. The internal server route `POST /api/openrouter/media` accepts only the supported plugin arguments and inline references or a signed polling receipt. It checks workspace access, model availability and request limits. Static builds call OpenRouter directly. The source plugins require no separate SDK key or public media host.
+The trusted packages register `generate_image` and `generate_video`. Model arguments use `attachment:1`, `latest:image`, `latest:video` or explicit workspace file IDs. OR3 validates references and sends inline bytes to OpenRouter. The internal server route `POST /api/openrouter/media` accepts only the supported plugin arguments and inline references or a signed polling receipt. It checks workspace access, model availability and request limits. Static builds call OpenRouter directly. The packages require no separate SDK key or public media host.
 
 [Image API](https://openrouter.ai/docs/guides/overview/multimodal/image-generation) · [Video API](https://openrouter.ai/docs/guides/overview/multimodal/video-generation)

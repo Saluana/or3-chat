@@ -113,6 +113,9 @@ async function validateTrustedSetup(
         return { dispose() {} };
     };
     const features = new Set<string>(TRUSTED_HOST_FEATURES);
+    const operations = definition.manifest.features.required.some(feature => feature.startsWith('or3-openrouter-'))
+        ? await import('~~/shared/or-media/contribution') : null;
+    const registered = new Set<string>();
     const context = createHostPluginContext({
         identity: { pluginId: ticket.pluginId, version: definition.manifest.version,
             workspaceId: ticket.workspaceId, generation: 0, trust: 'trusted-host' },
@@ -124,7 +127,17 @@ async function validateTrustedSetup(
             require(feature) { if (!features.has(feature)) block(); }, available: features,
         },
         hooks: { onAction: block, onFilter: block, emitAction: block },
-        contributions: { register: block },
+        contributions: {
+            register(contribution) {
+                if (!operations || controller.signal.aborted || registered.has(contribution.id)) return block();
+                try {
+                    operations.readMediaContribution(contribution, definition.manifest.features.required,
+                        grant => evaluateReviewedPluginGrant(ticket.grants, grant).allowed);
+                } catch { return block(); }
+                registered.add(contribution.id);
+                return { dispose() { registered.delete(contribution.id); } };
+            },
+        },
         clients: {
             createClients: () => ({ ...clients, commands: { ...clients.commands, register } }),
             createSettingsClient: () => ({ get: block, set: block, delete: block, list: block }),

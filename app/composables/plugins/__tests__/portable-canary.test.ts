@@ -1,6 +1,9 @@
 import { readFileSync } from 'node:fs';
 import ts from 'typescript';
 import { describe, expect, it, vi } from 'vitest';
+import { images } from '~~/shared/or-media/images';
+import { videos } from '~~/shared/or-media/videos';
+import * as operations from '~~/shared/or-media/contribution';
 import * as sdk from '@or3/plugin-sdk/host';
 import * as registry from '~/core/search/command-palette/registry';
 import * as grants from '~~/shared/plugins/grant-review';
@@ -11,7 +14,7 @@ import type { CanaryTicketPayload, runCandidateClientCanary } from '../portable-
 
 // Exercise the real browser-check entry, replacing only browser module delivery.
 // Node cannot import the authenticated browser route; its contents are supplied here.
-async function check(setup: (context: PluginContext) => unknown, approved = ['commands.register'], definitionVersion = '1.0.0') {
+async function check(setup: (context: PluginContext) => unknown, approved = ['commands.register'], definitionVersion = '1.0.0', required: string[] = []) {
     const bytes = new TextEncoder().encode('reviewed synthetic candidate');
     const digest = `sha256-${await sha256Hex(bytes)}` as const;
     const ticket: CanaryTicketPayload = {
@@ -24,6 +27,7 @@ async function check(setup: (context: PluginContext) => unknown, approved = ['co
     };
     const modules: Record<string, unknown> = {
         '@or3/plugin-sdk/host': sdk,
+        '~~/shared/or-media/contribution': operations,
         '~/core/search/command-palette/registry': registry,
         '~~/shared/plugins/grant-review': grants,
         '~~/shared/runtime-crypto': { sha256Hex },
@@ -32,7 +36,7 @@ async function check(setup: (context: PluginContext) => unknown, approved = ['co
         '~~/shared/plugins/isolation/containment-policy': {},
         '~~/shared/plugins/isolation/portable-frame-transport': {},
         '/api/admin/plugins/packages/fixture.canary/canary/entry?ticketId=ticket': {
-            default: { manifest: { id: 'fixture.canary', version: definitionVersion, trust: 'trusted-host', manifestVersion: 2, features: { required: [] } }, setup },
+            default: { manifest: { id: 'fixture.canary', version: definitionVersion, trust: 'trusted-host', manifestVersion: 2, features: { required } }, setup },
         },
     };
     const compiled = ts.transpileModule(readFileSync('app/composables/plugins/portable-canary.ts', 'utf8'), {
@@ -48,6 +52,19 @@ async function check(setup: (context: PluginContext) => unknown, approved = ['co
 }
 
 describe('trusted candidate browser check', () => {
+    for (const plugin of [images, videos]) {
+        it('checks ' + plugin.kind + ' setup with and without paid operation approval', async () => {
+            const setup = (context: PluginContext) => {
+                context.contributions.register({ kind: 'chat.tool.client', id: plugin.tool.name,
+                    definition: { operation: 'openrouter.' + plugin.kind, function: plugin.tool,
+                        label: plugin.label, icon: plugin.icon, execute: vi.fn() } });
+            };
+            const run = (grants: string[]) => check(setup, grants, '1.0.0', [operations.mediaFeatures[plugin.kind]]);
+            expect((await run([...operations.mediaGrants])).outcome.status).toBe('passed');
+            expect((await run(operations.mediaGrants.filter(g => g !== 'ai.provider'))).outcome.status).toBe('blocked');
+        });
+    }
+
     it('blocks a definition whose version differs from the reviewed package', async () => {
         const { outcome } = await check(() => {}, [], '9.9.9');
         expect(outcome).toMatchObject({ status: 'blocked', code: 'client-definition-invalid' });

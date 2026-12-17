@@ -43,6 +43,10 @@ export default defineEventHandler(async event => {
         throw createError({ statusCode: 400 });
     if (cloud && (!session.authenticated || !session.user?.id || session.workspace?.id !== workspaceId))
         throw createError({ statusCode: 403 });
+    if (cloud) {
+        const { authorizeMediaPackages } = await import('../../utils/or-media/packages');
+        await authorizeMediaPackages(event, workspaceId, [kind]);
+    }
     const config = useRuntimeConfig(event);
     const base = (config.openrouterBaseUrl || routerBase).replace(/\/+$/, '');
     const fail = (status: number, mediaError: string) => {

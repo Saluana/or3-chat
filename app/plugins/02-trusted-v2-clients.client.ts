@@ -127,6 +127,10 @@ export default defineNuxtPlugin(async (nuxtApp) => {
                     if (property.default !== undefined) manifestDefaults[key] = property.default;
                 }
             }
+            const operations = definition.manifest.features.required.some(feature => feature.startsWith('or3-openrouter-'))
+                ? await import('~/utils/or-media/trusted')
+                : null;
+            if (!isCurrent()) throw new Error('Plugin activation cancelled');
             let activationId: string | undefined;
             let revokeActivation = async () => {};
             if (session.data.value?.secretStoreEnabled === true) {
@@ -149,6 +153,7 @@ export default defineNuxtPlugin(async (nuxtApp) => {
                 generation, signal,
                 features: TRUSTED_HOST_FEATURES,
                 requestedFeatures: definition.manifest.features.required,
+                registerOperation: operations?.trustedToolRegistrar(definition.manifest.features.required, descriptor.effectiveGrants),
                 runtimeServices: createTrustedRuntimeServices,
                 settingDefaults: manifestDefaults,
                 emitHook: (name, payload) => (hostHooks.doAction as unknown as (name: string, payload: unknown) => Promise<void>)(name, payload),

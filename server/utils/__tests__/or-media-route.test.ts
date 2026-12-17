@@ -5,6 +5,7 @@ const state = vi.hoisted(() => ({
     body: {} as Record<string, unknown>, key: 'personal' as string | undefined, allowed: true,
     user: 'alice', access: vi.fn(), model: vi.fn(), mutation: vi.fn(), fetch: vi.fn(), rate: vi.fn(),
 }));
+vi.mock('../or-media/packages', () => ({ authorizeMediaPackages: async () => ({ image: 'images@1', video: 'videos@1' }) }));
 vi.mock('#imports', () => ({ useRuntimeConfig: () => ({ limits: { enabled: true, requestsPerMinute: 5, maxMessagesPerDay: 50 } }) }));
 vi.mock('h3', async load => ({ ...await load<Record<string, unknown>>(), defineEventHandler: (h: unknown) => h, setResponseHeader: vi.fn(), setResponseStatus: vi.fn() }));
 vi.mock('~~/shared/or-media/catalog', async load => ({
