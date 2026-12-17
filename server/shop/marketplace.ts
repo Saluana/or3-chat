@@ -1,7 +1,8 @@
 import type { H3Event } from 'h3';
 import type { ProReviewQuery } from '~~/shared/pro/releases';
 import { savedForReview, siteAccessFor } from '../admin/pro/releases';
-import { shopHostBlockers } from './host-compatibility';
+import { shopInstallIssue } from './install-readiness';
+import { compatibleShopRelease, shopHostBlockers } from './host-compatibility';
 import { packageGrantCandidate } from '../admin/plugins/package-operation-support';
 import { verifyPackageTree } from '../admin/plugins/package-tree';
 import { packageCosts } from './package-costs';
@@ -68,7 +69,7 @@ async function readSignedPackage(pluginId: string, version: string, site?: SiteR
             await packageGrantCandidate({ packagePath, packageDigest: document.packageTreeSha256, release: document })
                 .catch(() => refuse('authority-mismatch', 'The package requests different permissions from its signed release.'));
         }
-        return { document, manifest, license,
+        return { document, manifest, license, bytes: (await fs.stat(archive)).size,
             costs: site ? await packageCosts(packagePath) : null,
             ...('access' in signed ? { access: signed.access } : {}) };
     } finally {
@@ -94,10 +95,17 @@ export async function reviewMarketplacePlugin(pluginId: string, requestedVersion
     const installedVersion = selected.status === 'ready' ? selected.manifest.version : null;
     const versions = site ? [site.query.version] : installedVersion ? [installedVersion]
         : (entry.releases ?? []).flatMap((release) => typeof release.version === 'string' ? release.version : []).slice(0, 50);
-    const version = requestedVersion ?? versions[0];
-    if (!version || !versions.includes(version)) refuse('release-not-found', 'This plugin has no such release. Choose another one.', 404);
-
-    const { document, manifest, license, access, costs } = await readSignedPackage(pluginId, version, site);
+    // Resume the approved release. Never switch an installed, explicitly chosen
+    // or purchased package. Only compatibility can trigger a fallback, never
+    // failed verification, network failures or withdrawn releases.
+    const resume = policy?.catalogVisible && versions.includes(policy.approvedRelease.version)
+        ? policy.approvedRelease.version : undefined;
+    const pinned = site?.query.version ?? requestedVersion ?? installedVersion ?? resume;
+    const preferred = pinned ?? versions[0];
+    if (!preferred || !versions.includes(preferred)) refuse('release-not-found', 'This plugin has no such release. Choose another one.', 404);
+    const { version, checked } = await compatibleShopRelease(preferred, pinned ? [] : versions.slice(1),
+        candidate => readSignedPackage(pluginId, candidate, site));
+    const { document, manifest, license, access, costs } = checked;
     if (!site && selected.status === 'ready' && selected.packageDigest !== document.packageTreeSha256) {
         refuse('installed_copy', 'A different copy of this plugin is installed. Remove or update it in Plugins first.');
     }
@@ -118,7 +126,9 @@ export async function reviewMarketplacePlugin(pluginId: string, requestedVersion
         releaseId: document.releaseId,
         packageTreeSha256: document.packageTreeSha256,
         authoritySha256: document.authoritySha256,
-        hostBlockers: shopHostBlockers(manifest),
+        hostBlockers: shopHostBlockers(manifest, requires.flatMap(item => item.available ?? [])),
+        installIssue: selected.status === 'ready' && selected.packageDigest === document.packageTreeSha256
+            ? null : await shopInstallIssue(checked.bytes),
         permissions: [...manifest.requestedGrants],
         /** Outside addresses the plugin may contact. */
         hosts: [...new Set((document.authority?.destinations ?? []).map(({ host }) => host))],
@@ -127,7 +137,7 @@ export async function reviewMarketplacePlugin(pluginId: string, requestedVersion
         license: { ...license, alternatives: licenseAlternatives(license.expression), rule: chargeRule(license.expression) },
         externalCostNote: site ? costs : text(entry.listing?.externalCostNote, 500) || null,
         requires: await Promise.all(requires.map(async (item) => ({
-            ...item,
+            pluginId: item.pluginId, installed: item.installed,
             name: allPolicies.find((other) => other.pluginId === item.pluginId)?.approvedRelease.display.name ??
                 (site ? item.pluginId : text(((await readCatalogEntry(item.pluginId).catch(() => null)) as CatalogEntry | null)?.name, 160, item.pluginId)),
             locked: damaged.includes(item.pluginId) ? 'damaged' as const

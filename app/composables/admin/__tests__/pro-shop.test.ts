@@ -8,6 +8,7 @@ import AddPluginDialog from '~/components/admin/shop/AddPluginDialog.vue';
 import { readShopReview, useAddToShop } from '../useAddToShop';
 
 const mocks = vi.hoisted(() => ({
+    status: { value: null },
     canaryStatus: { value: null as string | null },
     canCancel: { value: false },
     request: vi.fn(),
@@ -76,6 +77,7 @@ const access = {
     reviewProof: 'proof',
 };
 const review = {
+    hostBlockers: [],
     ...row,
     name: 'Sample',
     access,
@@ -292,6 +294,20 @@ describe('Site Pro in Shop', () => {
             dialog.unmount();
         }
     );
+
+    it.each([
+        { trusted: true },
+        { installIssue: 'Storage full' },
+        { requires: [{ installed: false, name: 'Dependency' }] },
+        { hostBlockers: [{ message: 'Update Chat' }] },
+    ])('rechecks readiness before approval or installation %o', async patch => {
+        mocks.request.mockResolvedValueOnce(review).mockResolvedValueOnce({ ...review, ...patch });
+        const initial = await readShopReview(row.pluginId, row.version, saved);
+        expect((await useAddToShop().run(initial, choice)).status).toBe('changed');
+        expect(mocks.request).toHaveBeenCalledTimes(2);
+        expect(mocks.listOperations).not.toHaveBeenCalled();
+        expect(mocks.start).not.toHaveBeenCalled();
+    });
 
     it('requires re-review after unlisting or a proof change before hidden restoration', async () => {
         const offer = { listed: true, revision: 1, terms: { kind: 'free' } };
