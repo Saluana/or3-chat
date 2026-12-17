@@ -11,7 +11,8 @@
         }"
     >
         <button type="button" class="flex flex-1 min-w-0 -my-2.5 items-center gap-2.5 py-2.5 pr-7 sm:pr-0 text-left rounded-[var(--md-border-radius-small)] focus-visible:outline-2 focus-visible:outline-(--md-focus-ring)" :aria-label="`Open ${item.title || 'Untitled'}`"
-            @auxclick.middle="openModified" :aria-description="description || undefined"
+            @auxclick.middle="openModified" :aria-current="active ? 'true' : undefined"
+            :aria-description="description || undefined"
             @click="openModified($event) || emit('select', item.id)">
         <!-- Icon -->
         <slot name="icon"><UIcon
@@ -40,8 +41,8 @@
         <slot name="subtitle" />
         </span>
 
-        <SidebarActivityMark v-if="status !== 'idle' && !(active && status === 'open')"
-            :status="status" :description="description" class="sm:me-7" />
+        <SidebarActivityMark v-if="status !== 'idle'"
+            :active="active" :status="status" :description="description" class="transition-opacity sm:group-hover:opacity-0 sm:group-focus-within:opacity-0" />
         <!-- Time Label (desktop only - hide on hover, show action button instead) -->
         <span
             v-else class="hidden sm:inline-block min-w-7 shrink-0 text-end text-[10px] opacity-40 font-medium transition-[opacity,color] group-hover:opacity-0! group-focus-within:opacity-0! sb-item-time"

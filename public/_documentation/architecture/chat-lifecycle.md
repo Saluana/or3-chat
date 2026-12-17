@@ -372,13 +372,16 @@ With workspace tabs enabled, click a chat or document in the sidebar to focus it
 Command-click on macOS, Ctrl-click on Windows or Linux, or middle-click to open
 another tab. The project explorer keeps its multi-selection shortcuts.
 In recent lists, hovering holds the order steady when only recency changes.
-A small tab icon identifies work already open elsewhere.
+A hollow dot marks another open tab and a filled neutral dot marks the active
+tab. On desktop, these dots and activity indicators replace the timestamp.
+Hover over the row or focus it with the keyboard to reveal the **…** menu in the same spot.
 
 Open tabs share a workspace-scoped subscription to chat and document titles.
 Renaming a record updates its tab label. Reordering tabs reuses the same data.
 
-The sidebar shows a spinner during generation. In both the sidebar and tabs,
-a solid dot means a new response, an amber diamond means a connector needs
+The sidebar shows a spinner during generation and a blue dot for an unread
+response. Tabs use a solid dot for unread responses. In both places, an
+amber diamond means a connector needs
 approval, and red indicates an error. Opening the conversation clears its
 new-response or error marker. Approval markers remain until the request is
 resolved. Unseen results survive reloads in the same browser tab, scoped to

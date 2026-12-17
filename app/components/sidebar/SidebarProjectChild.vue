@@ -11,7 +11,8 @@
                 'bg-[color:var(--md-primary)]/12 text-[color:var(--md-primary)]': active,
                 'hover:bg-[var(--md-surface-hover)] text-[color:var(--md-on-surface-variant)] hover:text-[color:var(--md-on-surface)]': !active
             }"
-            @auxclick.middle="openModified" :aria-description="description || undefined"
+            @auxclick.middle="openModified" :aria-current="active ? 'true' : undefined"
+            :aria-description="description || undefined"
             @click="openModified($event) || emit('select')"
             @keydown.enter.self.prevent="openModified($event) || emit('select')"
             @keydown.space.self.prevent="emit('select')"
@@ -29,8 +30,8 @@
                 class="project-child-label truncate text-start flex-1 min-w-0 text-sm font-normal"
                 >{{ child.name || 'Untitled' }}</span
             >
-            <SidebarActivityMark v-if="status !== 'idle' && !(active && status === 'open')"
-                :status="status" :description="description" />
+            <SidebarActivityMark v-if="status !== 'idle'"
+                :active="active" :status="status" :description="description" class="sm:w-6 sm:group-hover:hidden sm:group-focus-within:hidden" />
             <span
                 @auxclick.stop
                 class="project-child-actions-container ms-auto inline-flex gap-1 items-center sm:hidden sm:group-hover:inline-flex sm:group-focus-within:inline-flex"
