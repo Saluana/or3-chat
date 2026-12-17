@@ -1,5 +1,6 @@
 import { filterTurnCatalog } from '~/core/hooks/workspace-actions';
 import { workspaceFilesAvailable } from '~/utils/chat/workspace-access';
+import { mediaAttachmentPlan, retryMediaFiles } from '~/utils/or-media/composer';
 import { hasMediaGeneration } from '~~/shared/or-media/types';
 import { maxChatModelImages } from '~~/shared/chat/attachment-limits';
 import type { Ref } from 'vue';
@@ -321,7 +322,9 @@ export function createTurnPreparation(ports: {
 
         ports.flushForSend();
 
-        const prevAssistantRaw = [...rawMessages.value]
+        // A retry already carries the original message's ordered hashes. The
+        // superseded assistant's generated files are not inputs to that message.
+        const prevAssistantRaw = sendMessagesParams.retryReplacement ? undefined : [...rawMessages.value]
             .reverse()
             .find((m) => m.role === 'assistant');
         const prevAssistant = prevAssistantRaw
@@ -455,16 +458,7 @@ export function createTurnPreparation(ports: {
             ? resolveReasoningConfig({ model: budgetModelMeta, enabled: true, effort: reasoningEffort })
             : undefined;
         const imageInput = acceptsImageInput(budgetModelMeta);
-        // Refuse before any write: silently dropping an image the user just
-        // attached would answer a question about content the model never saw.
-        if (!imageInput && parts.some((part) => part.type === 'image'))
-            return early({ status: 'rejected', requestId, reason: 'unsupported_input',
-                error: unsupportedImageInputMessage(budgetModelMeta.name) });
         const videoInput = acceptsVideoInput(budgetModelMeta);
-        if (!videoInput && parts.some(part => part.type === 'file' && part.mediaType.startsWith('video/'))) {
-            return early({ status: 'rejected', requestId, reason: 'unsupported_input',
-                error: `${budgetModelMeta.name} cannot read video. Choose a video-input model or remove the video.` });
-        }
         const audioInput = acceptsAudioInput(budgetModelMeta);
         if (!audioInput && parts.some(part => part.type === 'file' && part.mediaType.startsWith('audio/'))) {
             return early({ status: 'rejected', requestId, reason: 'unsupported_input',
@@ -584,6 +578,28 @@ export function createTurnPreparation(ports: {
         enabledToolDefs = placeServerModelSearch(enabledToolDefs, allowBackgroundStreaming && browserToolCapability?.serverModelSearch === true);
         const foregroundToolDefs = filterTurnTools(enabledToolDefs, readiness.modelId, { foreground: true });
         const executionTools = allowBackgroundStreaming ? enabledToolDefs : foregroundToolDefs;
+        // Check the final execution set after model, project, retry and plugin filters.
+        // The request builder already omits bytes the chat model cannot read.
+        const referenceTools = !prepared.delegation && hasMediaGeneration(executionTools) && workspaceFilesAvailable()
+            ? executionTools : [];
+        let referenceFiles = hydratedFiles;
+        if (sendMessagesParams.retryReplacement && !referenceFiles.length && file_hashes.length) {
+            // Retry only carries hashes. Check the originals even when tools were disabled.
+            const metadata = await requestScope.originDb.file_meta.bulkGet(file_hashes);
+            if (!ownsPreparation()) return early({ status: 'aborted', requestId, reason: 'aborted' });
+            const originals = retryMediaFiles(file_hashes, metadata);
+            if (!originals) return early({ status: 'rejected', requestId, reason: 'unavailable',
+                error: 'An original attachment is unavailable. Restore it before retrying this message.' });
+            referenceFiles = originals;
+        }
+        const media = mediaAttachmentPlan(referenceFiles, file_hashes, referenceTools, { image: imageInput, video: videoInput });
+        if (media.blocked) return early({ status: 'rejected', requestId, reason: 'unsupported_input',
+            error: media.blocked === 'image' ? unsupportedImageInputMessage(budgetModelMeta.name)
+                : `${budgetModelMeta.name} cannot read video. Choose a video-input model or remove the video.` });
+        if (media.hint) {
+            const user = orMessages.findLast(message => message.role === 'user');
+            if (user?.role === 'user') user.content.push({ type: 'text', text: media.hint });
+        }
         const providerTools = capturedPreference.experimentalToolRouting ? toolsWithToolRouting(executionTools) : executionTools;
         const providerPreparation = { projectContext: requestScope.projectContext, model: modelId, orMessages, modalities, reasoning,
             tools: providerTools.length ? providerTools : undefined,

@@ -25,7 +25,7 @@ test('media plugins create, edit, animate and reuse Files across reloads', async
         } });
     });
     const calls: { name: string; args: { prompt: string; references?: string[]; [key: string]: unknown } }[] = [
-        { name: 'generate_image', args: { prompt: 'cabin' } },
+        { name: 'generate_image', args: { prompt: 'cabin', references: ['attachment:1'] } },
         { name: 'generate_image', args: { prompt: 'snow', action: 'edit', references: ['latest:image'] } },
         { name: 'generate_video', args: { prompt: 'animate', source: 'latest:image' } },
         { name: 'generate_video', args: { prompt: 'continue', action: 'extend', source: 'latest:video' } },
@@ -39,8 +39,13 @@ test('media plugins create, edit, animate and reuse Files across reloads', async
         const call = calls[round];
         if (last.role !== 'tool' && call) {
             if (round === 0) {
+                expect(JSON.stringify(last.content)).not.toContain('workspace-file-');
                 expect(JSON.stringify(last.content)).not.toContain('data:image');
                 expect(JSON.stringify(last.content)).toContain(call.args.references![0]);
+            }
+            if (call.args.videoReference) {
+                expect(JSON.stringify(last.content)).toContain('video attachment:1');
+                expect(JSON.stringify(last.content)).not.toMatch(/data:video|workspace-file-/);
             }
             expect(tools.map((t: { function: { name: string } }) => t.function.name)).toContain(call.name);
             round++;
@@ -68,6 +73,7 @@ test('media plugins create, edit, animate and reuse Files across reloads', async
                 expect(route.request().postDataJSON().args.firstFrame).toBe('latest:image');
                 expect(route.request().postDataJSON().args.source).toBeUndefined();
             }
+            if (submits === 5) expect(refs['attachment:1']).toBe('data:video/mp4;base64,' + mp4.toString('base64'));
             await holds.get(submits)?.promise;
             if (submits <= 4) expect(Object.values(refs)[0]).toMatch(submits === 4 ? /^data:video\/mp4/ : /^data:image\/png/);
         }
@@ -113,9 +119,15 @@ test('media plugins create, edit, animate and reuse Files across reloads', async
             const chooser = page.waitForEvent('filechooser');
             await page.getByRole('button', { name: 'Add attachments', exact: true }).click();
             await (await chooser).setFiles({ name: 'source.png', mimeType: 'image/png', buffer: png });
-            await page.getByRole('button', { name: 'Save as tool references' }).click();
-            await expect(input).toContainText('workspace-file-');
-            call.args.references = [(await input.innerText()).match(/workspace-file-[a-z0-9-]+/)![0]];
+            await expect(page.getByRole('button', { name: 'Send message', exact: true })).toBeEnabled();
+            await expect(page.getByText('Save as tool references')).toHaveCount(0);
+            await expect(page.getByText('Attachment needs another model')).toHaveCount(0);
+            await expect(input).toHaveText(call.args.prompt);
+            await page.setViewportSize({ width: 390, height: 844 });
+            await expect(input).toHaveText(call.args.prompt);
+            await expect(page.getByRole('button', { name: 'Send message', exact: true })).toBeInViewport();
+            await page.screenshot({ path: info.outputPath('automatic-reference.png') });
+            await page.setViewportSize({ width: 1280, height: 2300 });
         }
         await page.getByRole('button', { name: 'Send message', exact: true }).click();
         const hold = holds.get(index + 1);
@@ -144,6 +156,7 @@ test('media plugins create, edit, animate and reuse Files across reloads', async
     await expect.poll(() => page.locator('video').last().evaluate(video => video.videoWidth)).toBe(160);
     await expect(page.locator('.media-loading')).toHaveCount(0);
     await expect(page.locator('html')).not.toHaveAttribute('data-media-flash', 'true');
+    await expect(page.getByText(/Media tool references for this message|workspace-file-sha256-/)).toHaveCount(0);
     expect(submits).toBe(4);
     await page.screenshot({ path: info.outputPath('media-reload.png') });
     const photo = page.locator('[data-tool-card="generate_image"]').first();
@@ -185,8 +198,14 @@ test('media plugins create, edit, animate and reuse Files across reloads', async
     await page.screenshot({ path: info.outputPath('media-mobile.png') });
 
     // A submitted job survives reload even when the transcript still says running.
-    calls.push({ name: 'generate_video', args: { prompt: 'recover' } });
+    calls.push({ name: 'generate_video', args: { prompt: 'recover', videoReference: 'attachment:1' } });
     await input.fill('recover');
+    const clipChooser = page.waitForEvent('filechooser');
+    await page.getByRole('button', { name: 'Add attachments', exact: true }).click();
+    await (await clipChooser).setFiles({ name: 'guide.mp4', mimeType: 'video/mp4', buffer: mp4 });
+    await expect(page.getByRole('button', { name: 'Send message', exact: true })).toBeEnabled();
+    await expect(input).toHaveText('recover');
+    await expect(page.getByText('Save as tool references')).toHaveCount(0);
     await page.getByRole('button', { name: 'Send message', exact: true }).click();
     await page.waitForFunction(() => Object.keys(sessionStorage).some(k =>
         k.startsWith('or-media:') && sessionStorage.getItem(k)?.includes('"poll":"fixture"')));
