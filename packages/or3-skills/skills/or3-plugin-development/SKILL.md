@@ -32,6 +32,15 @@ For a standalone package, keep the manifest, client entry, tests, license, notic
 
 Test install, workspace enablement, disable, re-enable and removal. For related packages, run each alone and both together. Verify a disabled package cannot charge the user, registrations disappear, and shared tools survive until the last owner leaves. Use the marketplace submission skill for authorized uploads. Distinguish private drafts, review, approval and publication.
 
+## Prepare a Marketplace build
+
+- Confirm the target origin and publisher namespace before generating archives. Keep the manifest ID and version identical across source, built entry, and listing. Freeze again after any edit, including a screenshot or icon.
+- For portable packages, qualify the candidate with its policy, setup descriptor, source and receipt. For trusted host, use the SDK build and pack commands and a ZIP of the exact buildable source. Put the manifest at each archive root. Omit credentials, local state, dependency directories and cached build output from source.
+- Rebuild from a clean source extraction with the pinned SDK and Bun. Compare the **package tree digest** to the uploaded package. The automatic trusted runner uses an offline SDK build without installing publisher dependencies or running lifecycle scripts. If your build relies on either, document the dependency and coordinate validation before submission.
+- Test the sealed entry in Chat. Check feature negotiation, registration, cleanup and any declared routes. The Marketplace Chromium canary exercises setup with limited host services. It does not verify live provider calls, billing or persistence.
+
+After browser confirmation the Marketplace schedules validation automatically. Check the original submission on the same origin. Follow the submission skill for status handling.
+
 ## Boundaries
 
 - Use stable IDs that satisfy the target registry's schema and retain owned cleanup for registrations and resources.

@@ -25,3 +25,19 @@ or3-marketplace apply --resume <id> --revision <listingRevision> --listing <file
 ```
 
 Report the server-confirmed status, draft link, blockers and next action. Final submission requires the developer to review and confirm in their browser. Check status without changing a draft. Never report a saved draft as submitted.
+
+## Follow automatic validation
+
+After **Submit for review**, keep the original submission ID and origin. Check the detail page or use the status command above. The browser checklist is a preflight. It cannot establish that server validation passed.
+
+| Status | Next action |
+| --- | --- |
+| `draft` | Check listing blockers and final confirmation. Drafts stay private and do not enter the queue. |
+| `uploaded` | Queued for the scheduled validator. Both portable and trusted-host submissions are picked up automatically. |
+| `validating` | A runner claimed this revision. Temporary infrastructure failures can retry automatically. |
+| `changes_requested` | Read the validator findings or reviewer feedback for this revision. Fix the reported failures and recheck affected archives before submitting a revision. |
+| `in_review` | Validation passed. Report the review URL. Approval, signing and publication are separate. |
+
+The automatic runner accepts package and source archives up to 8 MiB each. Packages expanding beyond 8 MiB also need manual validation. Contact the operator for larger submissions.
+
+If progress stalls across several minute ticks, retain the ID, revision, profile, origin, archive hashes and last status time. Ask the operator to check the private runner schedule, deferred stage and container availability in the Marketplace runner guide. Never create a duplicate submission, change review state or supply evidence by hand to clear a queue.
