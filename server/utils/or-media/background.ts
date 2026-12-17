@@ -8,6 +8,7 @@ import { getActiveSyncGatewayAdapter } from '../../sync/gateway/registry';
 import { assertServerProjectExecutionSupported } from '../chat/project-policy';
 import { readWorkspaceModels, requireWorkspaceModel } from '../chat/workspace-models';
 import { getChatJobExecution, type BackgroundJob } from '../background-jobs/types';
+import { logBackgroundEvent } from '../background-jobs/logging';
 import { saveToolFile } from '../background-jobs/tool-files';
 import type { DurableStep, DurableTool, Outcome } from '../background-jobs/durable-tools';
 import { isModelHidden } from '~~/shared/ai/workspace-models';
@@ -171,8 +172,17 @@ export function backgroundMediaTools(job: BackgroundJob, assertLease: () => Prom
         } catch (error) {
             signal.throwIfAborted();
             const status = Number((error as { statusCode?: number }).statusCode);
+            if (phase === 'saving') {
+                // The original receipt predates this attempt's checkpoints.
+                const upload = step.records().find(row => row.id === step.receipt.id)?.state.upload;
+                const stage = (upload as { stage?: string } | undefined)?.stage;
+                logBackgroundEvent('warn', 'background.media.save.failed', {
+                    jobId: job.id, kind, statusCode: Number.isInteger(status) ? status : undefined,
+                    stage: stage === 'uploaded' || stage === 'committed' || stage === 'pending' ? stage : 'preparing',
+                });
+            }
             const detail = error instanceof MediaFailure ? error.message
-                : status === 429 ? 'Request limit reached.' : phase === 'saving' ? 'Generated media could not be saved to Files.'
+                : status === 429 ? 'Request limit reached.' : phase === 'saving' ? 'Generated media could not be saved to Files. Check Files before generating again to avoid a second charge.'
                 : phase === 'preparing' ? 'Check your model, workspace access and synced reference files.'
                 : 'Generation interrupted. The provider outcome may be unknown.';
             return { error: redactErrorText(model, 180) + ' — ' + detail + ' Do not retry automatically.' };

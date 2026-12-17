@@ -146,6 +146,27 @@ const atStage = (stage: string) => (rows: Receipt[]) =>
     (rows[0]?.state.upload as { stage?: string } | undefined)?.stage === stage;
 const requests = (suffix: string) => env.fetch.mock.calls.filter(([url]) => url.endsWith(suffix));
 
+it.each(['Content-Type', 'content-type', 'CONTENT-TYPE', undefined])(
+    'sends one WebP media type with signed upload header %s', async header => {
+        const webp = Buffer.from('RIFF0000WEBPVP8 ');
+        const checksum = createHash('sha256').update(webp).digest('base64');
+        env.fetch.mockResolvedValueOnce(Response.json({ data: [{ b64_json: webp.toString('base64') }] }));
+        env.presign.mockResolvedValue({
+            url: 'https://storage.example/put', method: 'PUT', storageId: 'object', intentId: 'intent',
+            headers: { ...(header ? { [header]: 'image/webp' } : {}), 'x-amz-checksum-sha256': checksum },
+        });
+        const result = await run();
+        expect(requests('/put')).toHaveLength(1);
+        const [url, init] = requests('/put')[0]!;
+        const request = new Request(url, init);
+        expect(request.headers.get('content-type')).toBe('image/webp');
+        expect(request.headers.get('x-amz-checksum-sha256')).toBe(checksum);
+        expect((await request.arrayBuffer()).byteLength).toBe(webp.length);
+        expect(result.get('a')?.result).toContain('workspace-file-sha256-');
+        expect(requests('/images')).toHaveLength(1);
+    }
+);
+
 it.each(['uploaded', 'committed', 'outcome'])('recovers an image after losing the %s checkpoint', async stage => {
     await expect(run(undefined, stage === 'outcome' ? rows => !!rows[0]?.outcome : atStage(stage))).rejects.toThrow('lease lost');
     if (stage !== 'outcome') expect(env.push).not.toHaveBeenCalled();
@@ -240,9 +261,16 @@ it('refuses to publish a changed storage binding during recovery', async () => {
 });
 
 it('stops on a denied commit and never registers the missing file', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     env.commit.mockRejectedValue(Object.assign(new Error('denied'), { statusCode: 403 }));
     expect((await run()).get('a')?.error).toContain('could not be saved');
     expect((await run()).get('a')?.error).toContain('could not be saved');
+    expect(warn).toHaveBeenCalledOnce();
+    expect(JSON.parse(warn.mock.calls[0]![0])).toEqual({
+        level: 'warn', timestamp: expect.any(String), event: 'background.media.save.failed',
+        jobId: 'job', kind: 'image', statusCode: 403, stage: 'uploaded',
+    });
+    warn.mockRestore();
     expect(env.commit).toHaveBeenCalledOnce();
     expect(env.push).not.toHaveBeenCalled();
     expect(requests('/images')).toHaveLength(1);

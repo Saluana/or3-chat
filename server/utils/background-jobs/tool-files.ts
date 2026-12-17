@@ -103,8 +103,12 @@ async function uploadBytes(job: BackgroundJob, signed: { url: string; storageId?
         return signed.storageId;
     }
     if (new URL(signed.url).protocol !== 'https:') throw new Error('Insecure storage endpoint.');
+    // Fetch joins differently cased object keys into one comma-separated
+    // value. Storage verifies the uploaded Content-Type against the intent.
+    const headers = new Headers(signed.headers);
+    if (!headers.has('content-type')) headers.set('content-type', type);
     const response = await fetch(signed.url, { method: signed.method ?? 'POST', body: new Uint8Array(bytes),
-        headers: { 'content-type': type, ...signed.headers }, signal: AbortSignal.any([signal, AbortSignal.timeout(120000)]), redirect: 'error', credentials: 'omit' });
+        headers, signal: AbortSignal.any([signal, AbortSignal.timeout(120000)]), redirect: 'error', credentials: 'omit' });
     if (!response.ok) throw Object.assign(new Error('Workspace upload failed.'), { statusCode: response.status });
     const id = signed.storageId ?? (await response.json() as { storageId?: string }).storageId;
     if (!id) throw new Error('Storage did not identify the upload.');
