@@ -1403,7 +1403,7 @@ export * from './notifications/useNotifications';
 
 // ---- app/composables/plugins/trusted-host-context.ts ----
 import { type PluginGrant, type PluginJsonValue, type PluginRegistrationHandle, type PluginWorkspaceChange } from '@or3/plugin-sdk';
-import type { PluginContext } from '@or3/plugin-sdk';
+import type { PluginContext, PluginContribution } from '@or3/plugin-sdk';
 import { getDb } from '~/db/client';
 import type { createTrustedRuntimeServices } from './trusted-runtime-services';
 import type { ExtendedToolDefinition, ToolHandler } from '~/utils/chat/tool-registry';
@@ -1444,6 +1444,7 @@ export interface CreateTrustedHostContextInput {
         readonly signal?: AbortSignal;
     }) => () => void;
     readonly settingDefaults?: Readonly<Record<string, PluginJsonValue>>;
+    readonly registerOperation?: (contribution: PluginContribution, assertActive: () => void) => () => void;
     readonly requestedFeatures?: readonly string[];
     readonly activationId?: string;
     readonly runtimeServices?: (authority: {
