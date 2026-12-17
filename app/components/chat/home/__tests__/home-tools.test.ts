@@ -105,8 +105,16 @@ it('requires personal consent, clears on revocation and never executes preview a
     expect(view.emitted('values')).toBeUndefined();
     await view.get('button').trigger('click');
     await vi.waitFor(() => expect(view.emitted('values')?.at(-1)).toEqual([{ ':mode': ['light'] }]));
-    expect(JSON.stringify(localStorage)).not.toContain('get_appearance');
+    // The registry independently persists tool names in or3.tools.enabled on a timer.
+    // Widget consent must store only a digest, even after that write completes.
+    const consentKey = 'or3:widget-tool:' + JSON.stringify([
+        props.userId, props.workspaceId, props.blockId, props.assetId,
+    ]);
+    expect(localStorage.getItem(consentKey)).toMatch(/^\d{1,3}(?:-\d{1,3}){31}$/);
+    const { ['or3.tools.enabled']: _preferences, ...otherStorage } = localStorage;
+    expect(JSON.stringify(otherStorage)).not.toContain(read.tool);
     await view.get('button').trigger('click');
+    expect(localStorage.getItem(consentKey)).toBeNull();
     expect(view.emitted('values')?.at(-1)).toEqual([undefined]);
     await view.setProps({ preview: true });
     expect(view.findAll('button').at(-1)?.attributes('disabled')).toBeDefined();
