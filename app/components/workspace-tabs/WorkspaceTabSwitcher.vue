@@ -580,7 +580,10 @@ function onNewTab(): void {
     color: var(--md-on-surface-variant);
 }
 .workspace-tab-switcher-close {
-    position: static;
+    /* Contain Material's absolutely positioned press layer within this button. */
+    position: relative;
+    inset: auto;
+    isolation: isolate;
     flex: none;
     margin: 0 0.45rem 0 0;
     transform: none;

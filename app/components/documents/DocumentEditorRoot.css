@@ -196,6 +196,13 @@
 
 .document-content { width: 100%; }
 .document-content :deep(.ProseMirror) { min-height: 55vh; outline: none; caret-color: var(--md-primary); }
+/* The prose wrapper already cancels shell zoom. Keep the editable text
+   large enough before focus so iOS need not magnify the viewport. */
+@media (pointer: coarse), (max-width: 767px) {
+    .document-content :deep(.ProseMirror[contenteditable="true"]) {
+        font-size: max(1em, 16px);
+    }
+}
 .document-content :deep(.document-ai-hunk) { box-sizing: border-box; width: 100%; max-width: 100%; }
 .document-content :deep(.document-ai-hunk .document-ai-hunk-rich-text) { white-space: normal; font-weight: 400; line-height: 1.5; }
 .document-content :deep(.document-ai-hunk-rich-text > :first-child) { margin-top: 0; }

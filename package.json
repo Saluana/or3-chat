@@ -250,6 +250,8 @@
         "zod": "^4.6.7"
     },
     "devDependencies": {
+        "postcss": "8.5.33",
+        "postcss-selector-parser": "7.1.7",
         "react": "^19.3.1",
         "react-dom": "^19.3.1",
         "@types/react": "^19.3.0",

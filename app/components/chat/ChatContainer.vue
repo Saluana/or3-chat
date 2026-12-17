@@ -44,6 +44,7 @@
             :padding-bottom="bottomPad"
             :padding-top="28"
             class="chat-message-list"
+            :data-scrolled="hasScrolledPastTop || undefined"
             :aria-busy="historyLoading || undefined"
             :style="scrollParentStyle"
             @wheel.passive="historyNavigation = true"
@@ -262,33 +263,19 @@
                     @resize="onInputResize"
                     class="chat-input pointer-events-auto w-full max-w-[780px] mx-auto mb-1 sm:mb-2"
                 />
-                <nav
+                <MobilePaneNavigation
                     v-if="showMobileNavigation && mobileNav"
                     ref="navigationBar"
-                    v-theme="{ identifier: 'chat.mobile-navigation', context: 'chat' }"
-                    class="chat-mobile-nav pointer-events-auto"
-                    aria-label="Chat navigation"
-                >
-                    <button type="button" :aria-current="emptyChatEligible ? 'page' : undefined"
-                        @click="!emptyChatEligible && mobileNav.home()">
-                        <UIcon :name="homeIcon" />Home
-                    </button>
-                    <button type="button" @click="mobileNav.search()">
-                        <UIcon :name="searchIcon" />Search
-                    </button>
-                    <button v-if="mobileNav.pluginsAvailable.value" type="button" @click="mobileNav.plugins()">
-                        <UIcon name="i-lucide-box" />Plugins
-                    </button>
-                    <button v-if="mobileNav.dashboardEnabled.value" type="button" @click="mobileNav.dashboard()">
-                        <UIcon :name="dashboardIcon" />Dashboard
-                    </button>
-                </nav>
+                    :mobile-nav="mobileNav"
+                    :at-start="emptyChatEligible"
+                />
             </div>
         </div>
     </main>
 </template>
 
 <script setup lang="ts">
+import MobilePaneNavigation from './MobilePaneNavigation.vue';
 import { mobileChatNavigationKey } from './mobile-navigation';
 import { presentError } from '~~/shared/errors';
 import { disclosureMotionDuration } from '~/utils/motion';
@@ -424,11 +411,8 @@ const containerRoot: Ref<HTMLElement | null> = ref(null);
 const { width: containerWidth } = useElementSize(containerRoot);
 // Live height emitted directly from component for more precise padding (especially during dynamic editor growth)
 const mobileNav = inject(mobileChatNavigationKey, null);
-const navigationBar = ref<HTMLElement | null>(null);
+const navigationBar = ref<InstanceType<typeof MobilePaneNavigation> | null>(null);
 const { height: navigationHeight } = useElementSize(navigationBar, undefined, { box: 'border-box' });
-const homeIcon = useIcon('sidebar.page.home');
-const searchIcon = useIcon('sidebar.search');
-const dashboardIcon = useIcon('dashboard.home');
 const emittedInputHeight = ref<number | null>(null);
 // CLS fix: use a stable default height that matches typical input to prevent shift during initial render
 // Conservative estimate for chat input (single line + padding + controls)
@@ -464,7 +448,7 @@ const inputWrapperStyle = computed<CSSProperties>(() => ({
     contain: 'layout' as const,
 }));
 const innerInputContainerClass =
-    'pointer-events-none flex justify-center sm:pr-[11px] px-1 pb-2 max-md:pb-[calc(env(safe-area-inset-bottom)+6px)]';
+    'pointer-events-none flex justify-center md:pr-[11px] px-1 pb-2 max-md:pb-[calc(env(safe-area-inset-bottom)+6px)]';
 function onInputResize(e: { height: number }) {
     emittedInputHeight.value = e?.height || null;
 }
@@ -1298,6 +1282,7 @@ const atBottom = ref(true);
 const historyNavigation = ref(false);
 const distanceFromBottom = ref(0);
 const isScrollable = ref(false);
+const hasScrolledPastTop = ref(false);
 let lastScrollTop = 0;
 let lastScrollActivityAt = 0;
 const iconScrollToBottom = useIcon('chat.scrollToBottom');
@@ -1346,6 +1331,7 @@ function onScroll(payload: {
     if (!(scroller.value as { $el?: HTMLElement } | null)?.$el?.isConnected) return;
     lastScrollActivityAt = Date.now();
     lastScrollTop = payload.scrollTop;
+    hasScrolledPastTop.value = payload.scrollTop > 0 && payload.scrollHeight > payload.clientHeight;
     atBottom.value = payload.isAtBottom;
     const nextDistance = payload.scrollHeight - payload.scrollTop - payload.clientHeight;
     if (atBottom.value || distanceFromBottom.value <= 200 || nextDistance <= 200) {
@@ -2312,44 +2298,6 @@ defineExpose({ visibleThreadId, captureViewState, restoreViewState, scrollToMess
 </script>
 
 <style>
-.chat-mobile-nav {
-    display: flex;
-    width: min(100%, 440px);
-    margin-inline: auto;
-    gap: 2px;
-    height: 68px;
-    padding-top: 14px;
-    flex-shrink: 0;
-}
-.chat-mobile-nav button {
-    display: flex;
-    flex: 1 1 0;
-    min-width: 0;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    gap: 3px;
-    border-radius: 999px;
-    font-size: 12px;
-    line-height: 15px;
-    font-weight: 500;
-    color: var(--md-on-surface-variant);
-}
-.chat-mobile-nav button > span { font-size: 23px; }
-.chat-mobile-nav button:is([aria-current], :active) {
-    position: relative;
-    isolation: isolate;
-    color: var(--md-on-surface);
-    font-weight: 600;
-}
-.chat-mobile-nav button:is([aria-current], :active)::before {
-    content: '';
-    position: absolute;
-    inset: 0 5%;
-    z-index: -1;
-    border-radius: inherit;
-    background: color-mix(in srgb, var(--md-on-surface) 7%, transparent);
-}
 .chat-inner-input-container:has(:is([contenteditable="true"], textarea, input):focus) > .chat-mobile-nav {
     display: none;
 }
@@ -2368,6 +2316,7 @@ html[data-or3-tab-restore] .chat-container--empty > * { visibility: hidden; }
 /* Mask the scrolling content so the pane's image stays visible behind the composer. */
 .chat-message-list {
     --or3-composer-fade: linear-gradient(to bottom,
+        var(--or3-chat-top-stops, black 0px),
         black calc(100% - var(--composer-height, 0px) - 12px),
         transparent calc(100% - var(--composer-height, 0px)));
     mask-image: var(--app-chat-list-mask, none);

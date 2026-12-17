@@ -180,6 +180,7 @@
 import { disclosureMotionDuration, makeLeavingInert } from '~/utils/motion';
 import { ref, computed, onMounted, onBeforeUnmount, watch, nextTick, provide, type CSSProperties } from 'vue';
 import { useResizeObserver, useEventListener, useMediaQuery } from '@vueuse/core';
+import { standalonePhoneHeight } from '~/utils/standalone-phone-height';
 import SidebarHeader from './sidebar/SidebarHeader.vue';
 import ResizeHandle from './sidebar/ResizeHandle.vue';
 import { useIcon } from '~/composables/useIcon';
@@ -257,11 +258,8 @@ onMounted(() => {
             // Home Screen WebKit can exclude the status bar from both reported
             // heights despite drawing at y=0. Only correct full-width iPhones.
             const height = Math.max(window.innerHeight, viewport.height);
-            const fullPhone = standalone && /iPhone/.test(navigator.userAgent) &&
-                window.innerWidth === screen.width && screen.height > height &&
-                screen.height - height < 100;
             visualViewportStyle.value = standalone
-                ? { '--or3-viewport-height': `${fullPhone ? screen.height : height}px` }
+                ? { '--or3-viewport-height': `${standalonePhoneHeight(height)}px` }
                 : {};
             // Safari can leave the layout viewport scrolled after Done or after
             // focusing with a hardware keyboard. Inner scrollers own navigation.

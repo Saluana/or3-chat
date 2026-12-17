@@ -839,6 +839,8 @@ describe('ChatContainer', () => {
         await nextTick();
         expect(wrapper.find('.absolute.bottom-full').isVisible()).toBe(false);
 
+        expect(scroller.attributes('data-scrolled')).toBeUndefined();
+
         // Initial state: at bottom
         scroller.vm.$emit('scroll', {
             scrollTop: 1000,
@@ -847,6 +849,8 @@ describe('ChatContainer', () => {
             isAtBottom: true,
         });
         await nextTick();
+
+        expect(scroller.attributes('data-scrolled')).toBe('true');
 
         // Button should be hidden (distanceFromBottom = 0)
         let buttonContainer = wrapper.find('.absolute.bottom-full');
@@ -874,6 +878,8 @@ describe('ChatContainer', () => {
         });
         await nextTick();
         expect(buttonContainer.isVisible()).toBe(false);
+
+        expect(scroller.attributes('data-scrolled')).toBeUndefined();
 
         // Scroll up
         await scroller.trigger('wheel', { deltaY: -500 });

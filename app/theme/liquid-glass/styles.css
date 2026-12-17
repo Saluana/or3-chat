@@ -501,6 +501,11 @@ html[data-theme="liquid-glass"] {
 
     /* Fade the messages while keeping the pane background visible. */
     .chat-message-list { --app-chat-list-mask: var(--or3-composer-fade); }
+    @media (max-width: 767px) {
+        .chat-message-list[data-scrolled] {
+            --or3-chat-top-stops: transparent 0px, black 22px;
+        }
+    }
 
     .chat-input {
         margin-bottom: 0 !important;
@@ -1273,23 +1278,6 @@ html[data-theme='liquid-glass']
         .workspace-chrome-active-title {
         min-height: var(--liquid-glass-mobile-control-min) !important;
         font-size: var(--liquid-glass-mobile-label-text) !important;
-    }
-
-    /*
-     * New-tab control: paint the compact desktop-sized square and let the
-     * pseudo-element extend the hit region (same pattern as the composer).
-     */
-    html[data-theme="liquid-glass"] .workspace-chrome.workspace-chrome--mobile
-        .workspace-chrome-new-tab .workspace-tab-new {
-        position: relative;
-        min-height: 32px !important;
-    }
-
-    html[data-theme="liquid-glass"] .workspace-chrome.workspace-chrome--mobile
-        .workspace-chrome-new-tab .workspace-tab-new::before {
-        content: '';
-        position: absolute;
-        inset: -0.375rem;
     }
 
     html[data-theme="liquid-glass"] .workspace-tab-switcher-option {
@@ -3074,5 +3062,73 @@ html[data-theme='liquid-glass'] .liquid-glass2-chat-dropper.chat-input-main--mul
     html[data-theme='liquid-glass'] .liquid-glass2-chat-dropper .ProseMirror p.is-editor-empty:first-child::before {
         position: absolute;
         margin: 0;
+    }
+}
+
+/* The mobile toolbar floats over the same backdrop as the conversation. */
+html[data-theme='liquid-glass'] .workspace-chrome--mobile .workspace-chrome-mobile-row {
+    padding-inline: 8px;
+    gap: 8px;
+}
+html[data-theme='liquid-glass'] .workspace-chrome--mobile .workspace-chrome-mobile-leading {
+    gap: 8px;
+}
+html[data-theme='liquid-glass'] .workspace-chrome--mobile :is(
+    .workspace-chrome-mobile-leading > button, .workspace-chrome-actions
+) {
+    background: var(--lg-clear) !important;
+    border: 0 !important;
+    border-radius: 999px !important;
+    box-shadow: var(--lg-rim), var(--lg-hairline), var(--lg-lift-sm) !important;
+    -webkit-backdrop-filter: var(--lg-frost-card);
+    backdrop-filter: var(--lg-frost-card);
+    min-height: 40px;
+}
+html[data-theme='liquid-glass'] .workspace-chrome--mobile .workspace-chrome-active-title {
+    padding-inline: 12px;
+    max-width: none;
+}
+html[data-theme='liquid-glass'] .workspace-chrome--mobile .workspace-chrome-actions {
+    gap: 0;
+    padding-inline: 2px;
+}
+html[data-theme='liquid-glass'] .workspace-chrome--mobile :is(
+    .workspace-chrome-mobile-leading > button:not(.workspace-chrome-active-title),
+    .workspace-chrome-actions .workspace-tab-new, .workspace-chrome-actions .workspace-chrome-action
+) {
+    width: 40px !important;
+    min-width: 40px !important;
+    height: 40px !important;
+    padding: 0 !important;
+    justify-content: center;
+    border-radius: 50% !important;
+}
+html[data-theme='liquid-glass'] .workspace-chrome--mobile .workspace-chrome-actions :is(.workspace-tab-new, .workspace-chrome-action) {
+    background: transparent !important;
+    border: 0 !important;
+    box-shadow: none !important;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+}
+html[data-theme='liquid-glass'] .workspace-chrome--mobile .workspace-chrome-mobile-row button:active {
+    background: var(--lg-ink-soft) !important;
+}
+@media (max-width: 767px) {
+    html[data-theme='liquid-glass'] [role='dialog'].fixed[data-mobile-fullscreen] {
+        border-radius: 0 !important;
+    }
+    html[data-theme='liquid-glass'] [role='dialog'].fixed.more-sheet-dialog {
+        background: transparent !important;
+        box-shadow: none !important;
+        -webkit-backdrop-filter: none;
+        backdrop-filter: none;
+    }
+    /* Keep the grab handle and header on one quiet surface. */
+    html[data-theme='liquid-glass'] [role='dialog'].fixed:is(
+        [data-vaul-drawer], .chat-settings-sheet, .or3-palette-mobile-preview
+    ), html[data-theme='liquid-glass'] .more-sheet-panel {
+        --lg-sheen: none;
+        background: color-mix(in srgb, var(--md-surface) 85%, var(--lg-pane)) !important;
+        box-shadow: var(--lg-hairline), var(--lg-lift-lg) !important;
     }
 }
