@@ -1,7 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { mount } from '@vue/test-utils';
 import MarketplaceInstalled from '../MarketplaceInstalled.vue';
-import type { Ref } from 'vue';
+import { nextTick, type Ref } from 'vue';
+import { usePaneApps } from '~/composables/core/usePaneApps';
 
 vi.mock('~/composables/auth/useSessionContext', async () => {
     const { ref } = await import('vue');
@@ -17,7 +18,7 @@ vi.mock('~/composables/auth/useSessionContext', async () => {
 /**
  * Pointer slots hold digests, never versions. The UI renders the server's
  * display DTO (version read from the stored manifest of the selected slot), so a
- * promoted package shows its version and gets an Open action instead of the
+ * promoted package shows its version instead of the
  * "no version selected" a guessed `pointer.selected.version` produced.
  */
 const fetchMock = vi.fn();
@@ -163,7 +164,7 @@ describe('MarketplaceInstalled', () => {
         await new Promise((resolve) => setTimeout(resolve, 0));
         expect(wrapper.text()).toContain('3.0.0');
     });
-    it('shows the selected version and an Open action from the display DTO', async () => {
+    it('shows the selected version but only offers Open with a registered pane', async () => {
         fetchMock.mockResolvedValue(
             pageResponse({
                 version: '2.1.0',
@@ -178,10 +179,15 @@ describe('MarketplaceInstalled', () => {
 
         expect(wrapper.text()).toContain('2.1.0');
         expect(wrapper.text()).not.toContain('no version selected');
+        expect(wrapper.text()).not.toContain('Open');
+        expect(wrapper.text()).toContain('Configure');
+        const pane = usePaneApps().registerPaneApp({ id: 'sample', label: 'Sample', pluginId: 'sample.plugin', component: {} });
+        await nextTick();
         expect(wrapper.text()).toContain('Open');
         const open = wrapper.findAll('button').find((button) => button.text() === 'Open')!;
         await open.trigger('click');
         expect(openPageMock).toHaveBeenCalledWith('sample.plugin');
+        pane.dispose();
     });
 
     it('hides Open and the version when no slot has a readable selection', async () => {

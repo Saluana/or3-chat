@@ -11,8 +11,7 @@ import AppModal from '~/components/ui/AppModal.vue';
 import PluginSetupPage from '~/components/plugins/PluginSetupPage.vue';
 import { useSessionContext } from '~/composables/auth/useSessionContext';
 import { useShopChanges, useShopMutationVersion, useShopSessionVersion } from '~/composables/shop/useShopNavigation';
-import { usePaneApps } from '~/composables/core/usePaneApps';
-import { getPortableClientSource } from '~/composables/plugins/portable-client-runtime';
+import { usePluginPaneLookup } from '~/composables/plugins/plugin-pane-lookup';
 import { openInstalledPluginPane } from '~/composables/plugins/portable-pane';
 import { requestWorkspacePluginReconcile } from '~/composables/plugins/workspace-plugin-coordinator';
 import { shopError } from './shop-ui';
@@ -30,14 +29,13 @@ const emit = defineEmits<{
     refresh: [];
 }>();
 
-const OPEN_WAIT_MS = 10_000;
 const session = useSessionContext();
 const changes = useShopChanges();
 const mutationVersion = useShopMutationVersion();
 const sessionVersion = useShopSessionVersion();
 const userId = computed(() => session.data.value?.session?.user?.id);
 const workspaceId = computed(() => session.data.value?.session?.workspace?.id ?? null);
-const { listPaneApps } = usePaneApps();
+const findPluginPane = usePluginPaneLookup();
 const closeDashboard = inject<() => void>('or3:dashboard:close', () => {});
 const qualifiedBrowser = ref(true);
 onMounted(() => { qualifiedBrowser.value = browserEngineQualified(detectBrowserEngine()); });
@@ -68,8 +66,28 @@ watch([() => props.plugin.pluginId, userId, workspaceId], () => {
 
 const adding = computed(() => props.plugin.action === 'get-free' || props.plugin.action === 'add-to-library');
 const blockedByBrowser = computed(() => adding.value && !browserSupported.value);
+const waitingForPane = computed(() => props.plugin.action === 'open' && !props.compact &&
+    browserSupported.value && (props.plugin.portableClient || props.plugin.permissions.includes('ui.pane.register')) &&
+    !findPluginPane(props.plugin.pluginId));
+const retryPane = ref(false);
+const attempt = ref(0);
+onMounted(() => {
+    watch([waitingForPane, () => props.plugin.pluginId, workspaceId, userId, attempt], ([waiting], _, cleanup) => {
+        retryPane.value = false;
+        if (!waiting) return;
+        const timer = setTimeout(() => { retryPane.value = true; }, 10_000);
+        cleanup(() => clearTimeout(timer));
+    }, { immediate: true });
+});
+function retryStartup() {
+    if (!waitingForPane.value || !retryPane.value) return;
+    attempt.value++;
+    requestWorkspacePluginReconcile();
+}
 const label = computed(() => {
     if (blockedByBrowser.value) return null;
+    // The server knows the plugin is enabled. Only the browser knows if it has a pane.
+    if (props.plugin.action === 'open' && !findPluginPane(props.plugin.pluginId)) return null;
     const labels: Partial<Record<ShopAction, string>> = {
         'get-free': 'Get',
         'add-to-library': 'Add to My plugins',
@@ -105,11 +123,18 @@ const explanation = computed(() => {
     if (adding.value) return props.plugin.canManage
         ? 'Saves to My plugins, then starts setup in this workspace.'
         : 'Saves to My plugins. Only a workspace owner can enable it.';
+    if (props.plugin.action === 'open' && !label.value && !props.compact) {
+        if (!browserSupported.value) return 'This browser can’t run this plugin. Open this site in Safari, Chrome or Edge.';
+        if (waitingForPane.value) return retryPane.value ? 'The plugin pane hasn’t started.' : 'Starting the plugin pane…';
+        if (props.plugin.permissions.includes('tools.register.client'))
+            return 'Manage this tool in Chat settings → Plugins & Connectors.';
+        return 'Enabled in this workspace.';
+    }
     return actionExplanation(props.plugin);
 });
 
 const RESULT_MESSAGES: Record<ShopSetupResult['setup'], string> = {
-    enabled: 'Ready to use in this workspace.',
+    enabled: '', // The live pane or chat tool directions take over after setup.
     'needs-setup': 'Saved to My plugins. Finish setup to turn it on.',
     'needs-approval': 'Saved to My plugins. An administrator needs to approve it before it can be turned on.',
     retry: 'Saved to My plugins, but it isn’t on yet. Continue setup to try again.',
@@ -162,7 +187,7 @@ async function change(step: 'get' | 'enable'): Promise<ShopSetupResult['setup'] 
         interrupted.value = result.setup === 'retry';
         message.value = result.setup === 'enabled' && result.plugin.action !== 'open'
             ? actionExplanation(result.plugin) || 'Saved to My plugins. Check the current access requirements before opening it.'
-            : props.compact && result.setup === 'enabled' ? '' : RESULT_MESSAGES[result.setup];
+            : RESULT_MESSAGES[result.setup];
         return result.setup;
     } catch (error) {
         if (!current()) return null;
@@ -175,27 +200,11 @@ async function change(step: 'get' | 'enable'): Promise<ShopSetupResult['setup'] 
     }
 }
 
-const isRunning = (pluginId: string) =>
-    Boolean(getPortableClientSource(pluginId)) || listPaneApps.value.some((app) => app.pluginId === pluginId);
-
 async function open(): Promise<void> {
     const { pluginId, name } = props.plugin;
-    const workspace = workspaceId.value;
+    if (!findPluginPane(pluginId)) return;
     if (!browserSupported.value) {
         message.value = `This browser can’t run ${name}. Open this site in Safari, Chrome or Edge.`;
-        return;
-    }
-    // A plugin that was just turned on starts a moment after the server's answer.
-    if (!isRunning(pluginId)) {
-        requestWorkspacePluginReconcile();
-        const deadline = Date.now() + OPEN_WAIT_MS;
-        while (!isRunning(pluginId) && Date.now() < deadline) {
-            await new Promise((done) => setTimeout(done, 200));
-            if (disposed || props.plugin.pluginId !== pluginId || workspaceId.value !== workspace) return;
-        }
-    }
-    if (!isRunning(pluginId)) {
-        message.value = `${name} hasn’t started in this workspace. Try again in a moment.`;
         return;
     }
     try {
@@ -273,6 +282,9 @@ onBeforeUnmount(() => {
         </UButton>
         <UButton v-else-if="label" :size="size" :block="block" :loading="busy || ((plugin.action === 'cannot-check' || plugin.action === 'update-pending') && (checking || refreshing))" :color="plugin.action === 'cannot-check' ? 'neutral' : 'primary'" :aria-label="`${label}: ${plugin.name}`" @click="run">
             {{ label }}
+        </UButton>
+        <UButton v-else-if="waitingForPane && retryPane" :size="size" :block="block" color="neutral" @click="retryStartup">
+            Try again
         </UButton>
         <p role="status" class="text-sm text-(--ui-text-muted) empty:hidden wrap-anywhere" data-testid="shop-action-message">{{ explanation }}</p>
 

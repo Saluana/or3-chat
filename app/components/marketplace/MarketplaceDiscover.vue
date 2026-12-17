@@ -54,6 +54,7 @@ import {
 } from '~/composables/marketplace/useMarketplace';
 import { useDashboardNavigation } from '~/composables/dashboard/useDashboardPlugins';
 import { setMarketplaceSetupPlugin } from '~/composables/marketplace/useMarketplaceSetup';
+import { usePluginPaneLookup } from '~/composables/plugins/plugin-pane-lookup';
 import { openInstalledPluginPane } from '~/composables/plugins/portable-pane';
 
 const toast = useToast();
@@ -123,6 +124,7 @@ onBeforeUnmount(() => {
     catalog.dispose(); detail.clear(); preflight.clear(); install.reset();
 });
 const navigation = useDashboardNavigation();
+const findPluginPane = usePluginPaneLookup();
 const closeDashboard = inject<() => void>('or3:dashboard:close', () => {
         // Restoring is a convenience: a refused list must not break discovery.
     });
@@ -1117,7 +1119,7 @@ function blockActionLabel(block: { action: string }): string | null {
                 <div class="flex flex-wrap gap-2">
                     <UButton color="neutral" variant="outline" @click="navigation.openPage('marketplace', 'installed')">Manage in Installed</UButton>
                     <UButton
-                        v-if="selectedInstalledEntry?.display?.canOpen"
+                        v-if="selectedInstalledEntry?.display?.canOpen && findPluginPane(selectedInstalledEntry.pluginId)"
                         color="primary"
                         variant="soft"
                         icon="i-lucide-play"
