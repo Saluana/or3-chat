@@ -14,7 +14,7 @@ import {
     describePluginStatus,
 } from '~~/shared/plugins/lifecycle/lifecycle-view';
 import { pluginLifecycleView } from '~/composables/plugins/plugin-lifecycle-view';
-import { usePaneApps } from '~/composables/core/usePaneApps';
+import { usePluginPaneLookup } from '~/composables/plugins/plugin-pane-lookup';
 import { openInstalledPluginPane } from '~/composables/plugins/portable-pane';
 import { useTrustedV2Activations } from '~/composables/plugins/trusted-v2-manager';
 import { requestWorkspacePluginReconcile } from '~/composables/plugins/workspace-plugin-coordinator';
@@ -44,7 +44,7 @@ function requestUninstall(pluginId: string): void {
 }
 const activations = usePortableActivations();
 const trustedActivations = useTrustedV2Activations();
-const { findPluginPane } = usePaneApps();
+const findPluginPane = usePluginPaneLookup();
 const closeDashboard = inject<() => void>('or3:dashboard:close', () => {});
 const busyPluginId = ref<string | null>(null);
 type HealthResult = {

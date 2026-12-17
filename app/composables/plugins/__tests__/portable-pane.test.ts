@@ -8,7 +8,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock('../portable-client-runtime', () => ({ getPortableClientSource: () => mocks.source }));
 vi.mock('~/utils/workspaceResourceNavigation', () => ({ getWorkspaceResourceNavigationApi: () => mocks.navigation }));
 vi.mock('~/utils/multiPaneApi', () => ({ getGlobalMultiPaneApi: mocks.split }));
-vi.mock('~/composables/core/usePaneApps', () => ({ usePaneApps: () => ({ findPluginPane: (id: string) => mocks.paneApps.find(app => app.pluginId === id) }) }));
+vi.mock('~/composables/core/usePaneApps', () => ({ usePaneApps: () => ({ listPaneApps: { value: mocks.paneApps } }) }));
 import { openInstalledPluginPane, openPortablePane, portablePaneId } from '../portable-pane';
 beforeEach(() => { vi.clearAllMocks(); mocks.source = {}; mocks.navigation.openResource.mockResolvedValue({ status: 'activated' }); });
 it('opens a real workspace tab through the resource registry without creating a split', async () => {

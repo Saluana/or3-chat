@@ -52,6 +52,29 @@ it('points chat tools to chat settings without offering a pane or retrying start
     wrapper.unmount();
 });
 
+it('can restart a delayed pane even when the plugin also provides chat tools', async () => {
+    vi.useFakeTimers();
+    const wrapper = render({ ...plugin, action: 'open', permissions: ['tools.register.client', 'ui.pane.register'] });
+    try {
+        expect(wrapper.text()).toContain('Starting the plugin pane');
+        expect(wrapper.text()).not.toContain('Chat settings');
+        expect(wrapper.find('button').exists()).toBe(false);
+        await vi.advanceTimersByTimeAsync(10_000);
+        expect(wrapper.get('button').text()).toBe('Try again');
+        await wrapper.get('button').trigger('click');
+        expect(requestWorkspacePluginReconcile).toHaveBeenCalledOnce();
+        expect(wrapper.find('button').exists()).toBe(false);
+        const pane = usePaneApps().registerPaneApp({ id: 'recovered', label: plugin.name, pluginId: plugin.pluginId, component: {} });
+        try {
+            await vi.advanceTimersByTimeAsync(10_000);
+            expect(wrapper.get('button').text()).toBe('Open');
+        } finally { pane.dispose(); }
+    } finally {
+        wrapper.unmount();
+        vi.useRealTimers();
+    }
+});
+
 it('offers Open only while this plugin has a registered pane', async () => {
     const { registerPaneApp } = usePaneApps();
     const unrelated = registerPaneApp({ id: 'other', label: 'Other', pluginId: 'other', component: {} });

@@ -19,7 +19,7 @@ export async function openInstalledPluginPane(pluginId: string): Promise<boolean
     if (getPortableClientSource(pluginId)) {
         return openPaneApp(portablePaneId(pluginId), pluginId);
     }
-    const pane = usePaneApps().findPluginPane(pluginId);
+    const pane = usePaneApps().listPaneApps.value.find((app) => app.pluginId === pluginId);
     if (!pane) throw new Error('This plugin interface is not running in the current workspace.');
     return openPaneApp(pane.id, pluginId);
 }

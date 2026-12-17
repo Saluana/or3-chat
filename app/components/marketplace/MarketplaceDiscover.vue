@@ -54,7 +54,7 @@ import {
 } from '~/composables/marketplace/useMarketplace';
 import { useDashboardNavigation } from '~/composables/dashboard/useDashboardPlugins';
 import { setMarketplaceSetupPlugin } from '~/composables/marketplace/useMarketplaceSetup';
-import { usePaneApps } from '~/composables/core/usePaneApps';
+import { usePluginPaneLookup } from '~/composables/plugins/plugin-pane-lookup';
 import { openInstalledPluginPane } from '~/composables/plugins/portable-pane';
 
 const toast = useToast();
@@ -124,7 +124,7 @@ onBeforeUnmount(() => {
     catalog.dispose(); detail.clear(); preflight.clear(); install.reset();
 });
 const navigation = useDashboardNavigation();
-const { findPluginPane } = usePaneApps();
+const findPluginPane = usePluginPaneLookup();
 const closeDashboard = inject<() => void>('or3:dashboard:close', () => {
         // Restoring is a convenience: a refused list must not break discovery.
     });
