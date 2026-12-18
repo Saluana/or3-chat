@@ -3,7 +3,7 @@ import { useIcon } from '~/composables/useIcon';
 import { disclosureMotionDuration } from '~/utils/motion';
 import { downloadBlob } from '~/utils/download-blob';
 import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
-import { liveQuery } from 'dexie';
+import { retryLiveQuery, SHORT_RETRY_DELAYS_MS } from '~/utils/db/live-query-retry';
 import { shallowRef } from 'vue';
 import { useVirtualizer } from '@tanstack/vue-virtual';
 import { useLocalStorage } from '@vueuse/core';
@@ -782,7 +782,8 @@ async function refresh() {
         if (disposed || current !== generation) return;
         // Observe the bounded result itself. Changes to unrelated transfers or
         // file metadata cannot trigger a full catalog refresh.
-        subscription = liveQuery(async () => {
+        const currentRead = () => !disposed && current === generation && origin === scope;
+        subscription = retryLiveQuery(async () => {
             origin.assertCurrent();
             const [currentProjects, items, foldersResult] = await Promise.all([
                 origin.db.projects.filter(project => !project.deleted).toArray(),
@@ -851,8 +852,7 @@ async function refresh() {
             return { foldersResult, projects: currentProjects, missingProject,
                 rows: candidates.slice(0, pageSize),
                 metadata: Object.fromEntries(metadata), more: candidates.length > pageSize };
-        }).subscribe({ next: snapshot => {
-            if (disposed || current !== generation || origin !== scope) return;
+        }, origin.db, currentRead, SHORT_RETRY_DELAYS_MS).subscribe({ next: snapshot => {
             clearTimeout(resultTimer);
             const applySnapshot = () => {
                 if (disposed || current !== generation || origin !== scope) return;
@@ -882,7 +882,6 @@ async function refresh() {
             if (loading.value) applySnapshot();
             else resultTimer = setTimeout(applySnapshot, 40);
         }, error: caught => {
-            if (disposed || current !== generation || origin !== scope) return;
             clearTimeout(resultTimer);
             error.value = fileErrorMessage(caught, 'Files could not be loaded. Try again.');
             loading.value = false;
@@ -907,9 +906,18 @@ watch([
         && selected.value?.id === id && parseFileHashes(selected.value.file_hashes)[0] === hash;
     const keys = [['posts', id]];
     if (hash) keys.push(['file_meta', hash]);
-    const sub = liveQuery(async () => {
+    const pendingOperations = async () => {
+        try {
+            return await origin.db.pending_ops.where('[tableName+pk]').anyOf(keys).toArray();
+        } catch {
+            const parts = await Promise.all(keys.map(key =>
+                origin.db.pending_ops.where('[tableName+pk]').equals(key).toArray()));
+            return parts.flat();
+        }
+    };
+    const sub = retryLiveQuery(async () => {
         const [operations, uploads, meta, local] = await Promise.all([
-            cloudEnabled ? origin.db.pending_ops.where('[tableName+pk]').anyOf(keys).toArray() : [],
+            cloudEnabled ? pendingOperations() : [],
             cloudEnabled && hash ? origin.db.file_transfers.where('[hash+direction]').equals([hash, 'upload'])
                 .filter(transfer => transfer.workspace_id === origin.workspaceId).toArray() : [],
             hash ? origin.db.file_meta.get(hash) : undefined,
@@ -928,7 +936,7 @@ watch([
         }
         if (!hash || meta?.storage_id) return 'Synced';
         return local ? 'Saved locally' : 'Original unavailable';
-    }).subscribe({
+    }, origin.db, current, SHORT_RETRY_DELAYS_MS).subscribe({
         next: status => { if (current()) previewSyncStatus.value = status; },
         error: () => { if (current()) previewSyncStatus.value = undefined; },
     });
@@ -939,7 +947,7 @@ watch(() => switchingPreview.value ? undefined : selected.value?.id, (id, _, onC
     if (!id || !origin) return;
     const request = previewGeneration;
     const current = () => !disposed && request === previewGeneration && origin === scope && selected.value?.id === id;
-    const sub = liveQuery(async () => {
+    const sub = retryLiveQuery(async () => {
         const row = await origin.db.posts.get(id);
         const hash = row?.postType === FILE_CATALOG_POST_TYPE ? parseFileHashes(row.file_hashes)[0] : undefined;
         const meta = hash ? await origin.db.file_meta.get(hash) : undefined;
@@ -957,7 +965,7 @@ watch(() => switchingPreview.value ? undefined : selected.value?.id, (id, _, onC
             }
         }
         return { row, locations };
-    }).subscribe({ next: result => {
+    }, origin.db, current, SHORT_RETRY_DELAYS_MS).subscribe({ next: result => {
         if (!current()) return;
         if (!result) { clearPreview(); return; }
         const { row, locations } = result;

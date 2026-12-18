@@ -295,6 +295,11 @@
                 <UButton variant="ghost" size="sm" @click="reset">Try again</UButton>
             </div>
 
+        <div v-if="pinsFailed" class="px-3 py-2 text-sm" role="status">
+            Couldn’t refresh pinned items.
+            <UButton variant="ghost" size="sm" @click="retryPins">Try again</UButton>
+        </div>
+
         <!-- Footer Actions -->
         <div
             v-if="sidebarFooterActions.length > 0"
@@ -418,6 +423,7 @@ const props = defineProps<
             docs: boolean;
         };
         displayProjects: SidebarProject[];
+        sidebarReadFailed?: boolean;
         sidebarQuery: string;
         activeDocumentIds: string[];
         activeThreadIds: string[];
@@ -472,7 +478,7 @@ const documentsEnabled = computed(() => or3Config.features.documents.enabled);
 
 // Paginated items
 const sidebarQuery = computed(() => props.sidebarQuery.trim());
-const { items: pinnedItems } = usePinnedItems();
+const { items: pinnedItems, readFailed: pinsFailed, retry: retryPins } = usePinnedItems();
 const pinnedIds = computed(() => {
     const ids = { thread: new Set<string>(), document: new Set<string>() };
     for (const item of pinnedItems.value) ids[item.type].add(item.id);
@@ -535,7 +541,7 @@ const groupedItems = computed(() => {
 });
 
 const showEmptyState = computed(
-    () => !loading.value && !readFailed.value && groupedItems.value.size === 0 && visiblePinnedItems.value.length === 0
+    () => !loading.value && !readFailed.value && !props.sidebarReadFailed && !pinsFailed?.value && groupedItems.value.size === 0 && visiblePinnedItems.value.length === 0
 );
 const isCompletelyEmpty = computed(
     () => showEmptyState.value && props.displayProjects.length === 0

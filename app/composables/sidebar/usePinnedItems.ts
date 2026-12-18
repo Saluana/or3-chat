@@ -1,5 +1,5 @@
 import { computed, shallowRef } from 'vue';
-import { liveQuery, type Subscription } from 'dexie';
+import { retryLiveQuery } from '~/utils/db/live-query-retry';
 import { getDb, getWorkspaceGeneration, subscribeActiveWorkspaceDb } from '~/db/client';
 import type { UnifiedSidebarItem } from '~/types/sidebar';
 import {
@@ -15,31 +15,35 @@ import {
 const entries = shallowRef<readonly PinEntry[]>([]);
 const items = shallowRef<readonly UnifiedSidebarItem[]>([]);
 const pinnedKeys = computed(() => new Set(entries.value.map((entry) => pinKey(entry.kind, entry.id))));
-let subscription: Subscription | undefined;
+let subscription: { unsubscribe(): void } | undefined;
+const readFailed = shallowRef(false);
 let started = false;
 let token = 0;
 
 function subscribe(): void {
+    readFailed.value = false;
     subscription?.unsubscribe();
     const mine = ++token;
     const db = getDb();
     const generation = getWorkspaceGeneration();
-    subscription = liveQuery(async () => {
+    subscription = retryLiveQuery(async () => {
         const live = await readPinEntries(db);
         return { live, resolved: live.length ? await resolvePinnedItems(db, live) : [] };
-    }).subscribe({
+    }, db, () => mine === token && db === getDb() && generation === getWorkspaceGeneration()).subscribe({
         next: ({ live, resolved }) => {
-            if (mine !== token || db !== getDb() || generation !== getWorkspaceGeneration()) return;
             if (!live.length && !entries.value.length) return;
             entries.value = live;
             items.value = resolved;
         },
-        error: () => {},
+        error: err => {
+            readFailed.value = true;
+            console.warn('[sidebar] Pinned items read failed', err instanceof Error ? err.name : undefined);
+        },
     });
 }
 
 function start(): void {
-    if (started || !import.meta.client) return;
+    if (started || typeof window === 'undefined') return;
     started = true;
     subscribe();
     subscribeActiveWorkspaceDb(() => {
@@ -63,7 +67,7 @@ export function usePinnedItems() {
 
     return {
         /** Pinned rows that still exist, most recently pinned first. */
-        items,
+        items, readFailed, retry: subscribe,
         isPinned: (kind: PinKind, id: string) => pinnedKeys.value.has(pinKey(kind, id)),
         toggle,
     };

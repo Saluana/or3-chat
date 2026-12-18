@@ -29,6 +29,7 @@ const pluginCompatibilityTests = [
 const releasePolicyTests = [
     'tests/unit/assets-size.test.ts',
     'tests/unit/dev-wrapper.test.ts',
+    'tests/unit/indexeddb-resilience-guard.test.ts',
     'tests/unit/nuxt-config-cache.test.ts',
     'tests/unit/nuxt-config-static-provider-boundary.test.ts',
     'tests/unit/provider-compatibility-matrix.test.ts',

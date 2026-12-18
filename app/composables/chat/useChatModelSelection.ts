@@ -164,7 +164,7 @@ export function useChatModelSelection(options: {
                 modelInherited.value = true;
                 inheritedProjectModel = projectModel;
                 applySelection(projectModel ?? chatDefault.value, defaultVariant());
-            }, error() { /* Invalid project policy is surfaced by request admission. */ } });
+            }, error() { /* indexeddb-resilience: Invalid project policy is surfaced by request admission. */ } });
         } catch {
             /* Invalid project state is surfaced by request admission. */
         }

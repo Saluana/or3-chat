@@ -13,7 +13,7 @@ import {
     watch,
     toRaw,
 } from 'vue';
-import { liveQuery } from 'dexie';
+import { retryLiveQuery, SHORT_RETRY_DELAYS_MS } from '~/utils/db/live-query-retry';
 import { Or3Scroll } from 'or3-scroll';
 import { subscribeActiveWorkspaceDb } from '~/db/client';
 import { createThreadInDb } from '~/db/threads';
@@ -197,6 +197,7 @@ const query = ref('');
 const projects = ref<Array<{ project: Project; pinned: boolean }>>([]);
 // Hold the empty state until the first read, so "No projects yet" never flashes.
 const projectsLoaded = ref(false);
+const readError = ref('');
 const state = ref<Awaited<ReturnType<typeof readProjectWorkspace>> | null>(
     null,
 );
@@ -465,6 +466,7 @@ async function retryConnection() {
     if (active && !disposed && !scope) connect();
 }
 function connect() {
+    readError.value = '';
     subscription?.unsubscribe();
     controller.abort();
     controller = new AbortController();
@@ -509,6 +511,8 @@ function connect() {
     subscribePage();
 }
 function subscribePage() {
+    if (readError.value) projectsLoaded.value = false;
+    readError.value = '';
     clearTimeout(intakeRefresh);
     subscription?.unsubscribe();
     const revision = ++readRevision;
@@ -518,7 +522,8 @@ function subscribePage() {
     const section = tab.value;
     const picker = sourceInput.value;
     const manage = manageChatsOpen.value;
-    subscription = liveQuery(async () => {
+    const currentRead = () => active && !disposed && captured === scope && revision === readRevision;
+    subscription = retryLiveQuery(async () => {
         const rows = projectId
             ? []
             : (await captured.db.projects.toArray()).filter((p) => !p.deleted);
@@ -593,15 +598,8 @@ function subscribePage() {
                 : [];
         captured.assertCurrent();
         return { list, current, threads, docs, all, files };
-    }).subscribe({
+    }, captured.db, currentRead, SHORT_RETRY_DELAYS_MS).subscribe({
         next(value) {
-            if (
-                disposed ||
-                !active ||
-                captured !== scope ||
-                revision !== readRevision
-            )
-                return;
             clearTimeout(intakeRefresh);
             allChats.value = value.all;
             projects.value = value.list;
@@ -634,9 +632,8 @@ function subscribePage() {
             }
         },
         error(cause) {
-            if (!active || captured !== scope || revision !== readRevision)
-                return;
-            error.value =
+            clearTimeout(intakeRefresh);
+            readError.value =
                 presentError(cause, { fallbackMessage: 'Could not load projects.' }).message;
         },
     });
@@ -1127,6 +1124,10 @@ function toolMode(name: string, mode: 'enabled' | 'disabled' | 'ask') {
                 Try again
             </UButton>
         </div>
+        <div v-else-if="readError" class="px-3 py-2 text-sm">
+            <p role="alert">{{ readError }}</p>
+            <UButton size="sm" variant="ghost" color="neutral" @click="subscribePage()">Try again</UButton>
+        </div>
         <template v-else-if="!id">
             <h1 class="sr-only">Projects</h1>
             <label
@@ -1209,7 +1210,7 @@ function toolMode(name: string, mode: 'enabled' | 'disabled' | 'ask') {
                 </template>
             </Or3Scroll>
             <SidebarEmptyState
-                v-else-if="projectsLoaded"
+                v-else-if="projectsLoaded && !error"
                 class="flex-1 min-h-0"
                 :icon="projectIcon"
                 :title="

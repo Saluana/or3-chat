@@ -268,7 +268,7 @@ export default defineNuxtPlugin(async () => {
                             releaseOfflineWorkspaceDb(workspaceId, userId);
                         }
                     },
-                    error() { /* Keep ownership if the local state cannot be read. */ },
+                    error() { /* indexeddb-resilience: Keep ownership if the local state cannot be read. */ },
                 });
                 onCleanup(() => pending.unsubscribe());
             },

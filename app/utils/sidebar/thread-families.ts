@@ -1,8 +1,8 @@
-import Dexie from 'dexie';
+import Dexie, { cmp } from 'dexie';
 import { matchesSidebarTitle } from './title-match';
 import { chatOwnerIn } from '~/db/project-workspace';
 import type { Or3DB } from '~/db/client';
-import type { Thread, Post, ExplorerItemKey } from '~/db/schema';
+import type { Thread, Post, Project, ExplorerItemKey } from '~/db/schema';
 import type { UnifiedSidebarItem } from '~/types/sidebar';
 import { getKvByName, tombstoneKvByName } from '~/db/kv';
 import { normalizeProjectData } from '~/utils/projects/normalizeProjectData';
@@ -21,13 +21,15 @@ export interface FamilyFilter {
 type Root = { id: string; damaged?: boolean; cyclic?: boolean; original?: Thread };
 const compare = (a: { updated_at: number; created_at: number; id: string }, b: typeof a) =>
     b.updated_at - a.updated_at || b.created_at - a.created_at || b.id.localeCompare(a.id);
+const hasActivityKey = (row: Thread) => Number.isFinite(row.updated_at) && Number.isFinite(row.created_at);
 export function threadToSidebar(thread: Thread): UnifiedSidebarItem {
     return { id: thread.id, type: 'thread', title: thread.title || 'Untitled Chat', updatedAt: thread.updated_at,
         createdAt: thread.created_at, lastMessageAt: thread.last_message_at, forked: thread.forked,
         parentThreadId: thread.parent_thread_id, rootThreadId: thread.root_thread_id, branchMode: thread.branch_mode,
         anchorIndex: thread.anchor_index, forkReason: thread.fork_reason };
 }
-export function documentToSidebar(post: Post): UnifiedSidebarItem {
+type SidebarDocument = Pick<Post, 'id' | 'title' | 'updated_at' | 'created_at' | 'postType'>;
+export function documentToSidebar(post: SidebarDocument): UnifiedSidebarItem {
     return { id: post.id, type: 'document', title: post.title || 'Untitled Document', updatedAt: post.updated_at,
         createdAt: post.created_at, postType: post.postType };
 }
@@ -86,9 +88,27 @@ export async function pruneRetiredFamilyPreference(db: Or3DB, rootId: string): P
 async function* threadPages(db: Or3DB) {
     let before: [number, number, string] | undefined;
     for (;;) {
-        const query = before ? db.threads.where('[updated_at+created_at+id]').below(before)
-            : db.threads.orderBy('[updated_at+created_at+id]');
-        const page = await query.reverse().limit(100).toArray();
+        let page: Thread[];
+        try {
+            const query = before ? db.threads.where('[updated_at+created_at+id]').below(before)
+                : db.threads.orderBy('[updated_at+created_at+id]');
+            page = await query.reverse().limit(100).toArray();
+        } catch {
+            // A later range can fail after earlier pages have already been yielded.
+            // Mirror IndexedDB ordering (including mixed-case IDs) and retain only
+            // sort keys. Hydrate one batch at a time as the consumer requests it.
+            const keys: [number, number, string][] = [];
+            await db.threads.each(row => {
+                const key: [number, number, string] = [row.updated_at, row.created_at, row.id];
+                if (hasActivityKey(row) && (!before || cmp(key, before) < 0)) keys.push(key);
+            });
+            keys.sort((a, b) => cmp(b, a));
+            for (let offset = 0; offset < keys.length; offset += 100) {
+                const rows = await db.threads.bulkGet(keys.slice(offset, offset + 100).map(key => key[2]));
+                yield rows.filter((row): row is Thread => !!row);
+            }
+            return;
+        }
         if (!page.length) return;
         yield page;
         const last = page.at(-1)!; before = [last.updated_at, last.created_at, last.id];
@@ -105,10 +125,14 @@ async function legacyProjectMembers(db: Or3DB, projectId?: string) {
     if (!project || project.deleted) return legacy;
     const ids = normalizeProjectData(project.data).flatMap(entry => entry.kind === 'chat' ? [entry.id] : []);
     if (!ids.length) return legacy;
-    const [threads, owners] = await Promise.all([
-        db.threads.bulkGet(ids),
-        db.projects.where('chat_ids').anyOf(ids).distinct().toArray(),
-    ]);
+    const threadRows = db.threads.bulkGet(ids);
+    let threads: (Thread | undefined)[];
+    let owners: Project[];
+    try {
+        [threads, owners] = await Promise.all([threadRows, db.projects.where('chat_ids').anyOf(ids).distinct().toArray()]);
+    } catch {
+        [threads, owners] = await Promise.all([threadRows, db.projects.toArray()]);
+    }
     for (const thread of threads) {
         if (thread && !thread.deleted && !thread.project_id && chatOwnerIn(thread, owners) === projectId) legacy.add(thread.id);
     }
@@ -148,6 +172,7 @@ async function recentDocumentIds(db: Or3DB, { limit, filter }: PageOptions) {
     let before: ExplorerItemKey | undefined;
     let boundary: number | undefined;
     for (;;) {
+        // indexeddb-resilience: readDocuments retries the entire selection on the postType index.
         const keys = await db.posts.where('explorer_item_key')
             .between(['active', 'document'], before ?? ['active', 'document', Dexie.maxKey], true, false)
             .reverse().limit(100).keys() as unknown as ExplorerItemKey[];
@@ -165,7 +190,7 @@ async function recentDocumentIds(db: Or3DB, { limit, filter }: PageOptions) {
 
 async function readDocuments(db: Or3DB, options: PageOptions) {
     if (options.type === 'thread' || options.filter.pinned === true) return [];
-    const documents: Post[] = [];
+    const documents: SidebarDocument[] = [];
     const projectId = options.filter.projectId;
     if (projectId !== undefined) {
         const project = await db.projects.get(projectId);
@@ -187,9 +212,25 @@ async function readDocuments(db: Or3DB, options: PageOptions) {
         const docs = db.posts.where('postType').equals('doc');
         const count = await docs.count();
         if (!count) return [];
-        const rows = count <= 100
-            ? await docs.toArray()
-            : await db.posts.bulkGet(await recentDocumentIds(db, options));
+        let rows: (Post | undefined)[];
+        if (count <= 100) rows = await docs.toArray();
+        else {
+            try {
+                rows = await db.posts.bulkGet(await recentDocumentIds(db, options));
+            } catch {
+                // Keep only the most recent page, even on a large document catalog.
+                await docs.each(row => {
+                    if (!documentMatches(row, options.filter)) return;
+                    const { id, title, updated_at, created_at, postType } = row;
+                    documents.push({ id, title, updated_at, created_at, postType });
+                    if (documents.length >= 2 * (options.limit + 1)) {
+                        documents.sort(compare);
+                        documents.length = options.limit + 1;
+                    }
+                });
+                rows = [];
+            }
+        }
         for (const row of rows) if (row && documentMatches(row, options.filter)) documents.push(row);
     }
     return documents.sort(compare).slice(0, options.limit + 1);
@@ -256,7 +297,6 @@ async function legacyFamilyRows(db: Or3DB, rootId: string) {
         const original = await db.threads.get(rootId);
         // Historical rows can lack an activity-index key. Let the same index
         // used by family paging decide membership when we encounter one.
-        const hasActivityKey = (row: Thread) => Number.isFinite(row.updated_at) && Number.isFinite(row.created_at);
         if (original && !hasActivityKey(original)) return undefined;
         if (original?.parent_thread_id) {
             // A cycle (including a path into one) leaves each row standalone.
@@ -266,7 +306,13 @@ async function legacyFamilyRows(db: Or3DB, rootId: string) {
 
         // Parent links, including links through tombstones or to a missing
         // root, define membership. Read keys until a row needs the fallback.
-        const indexed = new Set(await db.threads.where('root_thread_id').equals(rootId).primaryKeys());
+        let indexed: Set<string>;
+        try {
+            // indexeddb-resilience: undefined selects the shared family scan in createFamilyFallback.
+            indexed = new Set(await db.threads.where('root_thread_id').equals(rootId).primaryKeys());
+        } catch {
+            return undefined;
+        }
         const queue = [rootId];
         const legacy: Thread[] = [];
         let narrowReads = 0;
@@ -285,8 +331,14 @@ async function legacyFamilyRows(db: Or3DB, rootId: string) {
             // An empty parent ID is treated as absent by the lineage resolver.
             const parents = batch.filter(Boolean);
             if (!parents.length) continue;
-            const children = db.threads.where('parent_thread_id');
-            const keys = await (parents.length === 1 ? children.equals(parents[0]!) : children.anyOf(parents)).primaryKeys();
+            let keys: string[];
+            try {
+                const children = db.threads.where('parent_thread_id');
+                // indexeddb-resilience: undefined selects the shared family scan in createFamilyFallback.
+                keys = await (parents.length === 1 ? children.equals(parents[0]!) : children.anyOf(parents)).primaryKeys();
+            } catch {
+                return undefined;
+            }
             for (const id of keys) queue.push(id);
             // A long chain can require one serial read per member. Switch to
             // the shared metadata scan once that costs a workspace page per hop.
@@ -336,15 +388,38 @@ export function createFamilyFallback(db: Or3DB, filter: FamilyFilter = {}) {
 }
 type FamilyFallback = ReturnType<typeof createFamilyFallback>;
 
+// The shared legacy snapshot deliberately omits rows with the correct root
+// index. Recover that partition separately if a compound range is rejected.
+async function indexedRootRows(db: Or3DB, rootId: string) {
+    try {
+        return await db.threads.where('root_thread_id').equals(rootId).toArray();
+    } catch {
+        const rows: Thread[] = [];
+        for await (const page of activityThreadPages(db, {}, new Set())) {
+            for (const row of page) if (row.root_thread_id === rootId) rows.push(row);
+        }
+        return rows;
+    }
+}
+
 /** Indexed new members plus lazy legacy discovery, retained only one member page. */
 export async function readFamilyMembers(db: Or3DB, rootId: string, limit: number, filter: FamilyFilter, fallback: FamilyFallback = createFamilyFallback(db, filter)) {
     const resolver = rootResolver(db); const members = new Map<string, Thread>();
     const projectMembers = await legacyProjectMembers(db, filter.projectId);
     let before: [string, number, number, string] | undefined;
     while (filter.projectId === undefined && members.size <= limit) {
-        const indexed = await db.threads.where('[root_thread_id+updated_at+created_at+id]')
-            .between([rootId], before ?? [rootId, Dexie.maxKey], true, !before)
-            .reverse().limit(50).toArray();
+        let indexed: Thread[];
+        try {
+            indexed = await db.threads.where('[root_thread_id+updated_at+created_at+id]')
+                .between([rootId], before ?? [rootId, Dexie.maxKey], true, !before)
+                .reverse().limit(50).toArray();
+        } catch {
+            const rows = await indexedRootRows(db, rootId);
+            resolver.seed(rows);
+            for (const row of rows) if (hasActivityKey(row) && allowed(row, filter, projectMembers)
+                && (await resolver.resolve(row)).id === rootId) members.set(row.id, row);
+            break;
+        }
         if (!indexed.length) break;
         resolver.seed(indexed);
         for (const row of indexed) if (allowed(row, filter, projectMembers) && (await resolver.resolve(row)).id === rootId) members.set(row.id, row);
@@ -373,9 +448,19 @@ export async function latestFamilyCompaction(db: Or3DB, rootId: string, filter: 
     };
     let before: [string, string, number, string] | undefined;
     if (filter.projectId === undefined) for (;;) {
-        const page = await db.threads.where('[root_thread_id+branch_mode+created_at+id]')
-            .between([rootId, 'compacted'], before ?? [rootId, 'compacted', Dexie.maxKey], true, !before)
-            .reverse().limit(50).toArray();
+        let page: Thread[];
+        try {
+            page = await db.threads.where('[root_thread_id+branch_mode+created_at+id]')
+                .between([rootId, 'compacted'], before ?? [rootId, 'compacted', Dexie.maxKey], true, !before)
+                .reverse().limit(50).toArray();
+        } catch {
+            const rows = await indexedRootRows(db, rootId);
+            resolver.seed(rows);
+            for (const row of rows) if (row.branch_mode === 'compacted' && Number.isFinite(row.created_at)
+                && allowed(row, { ...filter, query: undefined }, projectMembers)
+                && (await resolver.resolve(row)).id === rootId) accept(row);
+            break;
+        }
         resolver.seed(page);
         for (const row of page) if (allowed(row, { ...filter, query: undefined }, projectMembers) && (await resolver.resolve(row)).id === rootId) { accept(row); break; }
         if (latest || page.length < 50) break;

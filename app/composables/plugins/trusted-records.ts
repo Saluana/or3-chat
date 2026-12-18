@@ -1,4 +1,4 @@
-import { liveQuery } from 'dexie';
+import { retryLiveQuery } from '~/utils/db/live-query-retry';
 import { pluginError, pluginOk, type PluginPostsClient, type PluginMessagesClient, type PluginStoredMessage } from '@or3/plugin-sdk';
 import { getActiveWorkspaceId, getDb, type Or3DB } from '~/db/client';
 import type { Message } from '~/db/schema';
@@ -64,7 +64,10 @@ export function createTrustedRecords(input: {
         }),
         onChange(listener) {
             live(); input.allow('posts.read');
-            const subscription = liveQuery(() => input.db.posts.toArray()).subscribe(() => { if (input.current()) listener(); });
+            const subscription = retryLiveQuery(() => input.db.posts.toArray(), input.db, () => input.current()).subscribe({
+                next: () => listener(),
+                error: (cause) => { console.warn('[plugins] Post change watch stopped after storage errors:', cause); },
+            });
             const dispose = () => subscription.unsubscribe(); input.cleanup(dispose); return { dispose };
         },
     };

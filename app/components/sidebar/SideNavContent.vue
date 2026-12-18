@@ -26,6 +26,10 @@
                 id="nav-scroll-area"
                 class="flex-1 min-h-0 flex flex-col overflow-hidden"
             >
+                <div v-if="readError" role="status" class="px-3 py-2 text-sm">
+                    {{ readError }}
+                    <UButton variant="ghost" size="sm" @click="retryReads?.()">Try again</UButton>
+                </div>
                 <!-- Dynamic page renderer -->
                 <Suspense>
                     <template #default>
@@ -148,6 +152,8 @@ type SidebarProject = Omit<Project, 'data'> & { data: ProjectEntry[] };
 const props = defineProps<{
     activeThread?: string;
     items: Thread[];
+    readError?: string;
+    retryReads?: () => void;
     observeSearchRows?: (kind: 'threads' | 'documents') => void;
     projects: Project[];
     expandedProjects: string[];
@@ -338,6 +344,7 @@ const activePageProps = computed(() => {
             expandedProjects: props.expandedProjects,
             activeSections: props.activeSections,
             displayProjects: props.displayProjects,
+            sidebarReadFailed: !!props.readError,
             sidebarQuery: props.sidebarQuery,
             activeDocumentIds: props.activeDocumentIds,
             activeThreadIds: props.activeThreadIds,

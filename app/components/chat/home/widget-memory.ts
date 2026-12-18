@@ -19,6 +19,30 @@ function store() {
     return table;
 }
 
+// WebKit can close or drop this connection while the page is backgrounded or
+// its storage process restarts. Dexie only reopens after some of these, and a
+// dropped handle otherwise stays broken until reload. Replace the handle and
+// retry once, from the failure path only: healthy reads do no extra work.
+const RECOVERABLE = new Set(['DatabaseClosedError', 'InvalidStateError', 'UnknownError', 'AbortError']);
+function recoverable(error: unknown, records: Table<WidgetMemory, string>) {
+    const { name, inner } = (error ?? {}) as { name?: unknown; inner?: { name?: unknown } };
+    return RECOVERABLE.has(String(name)) || RECOVERABLE.has(String(inner?.name)) || !records.db.isOpen();
+}
+async function withStore<T>(run: (records: Table<WidgetMemory, string>) => Promise<T>): Promise<T> {
+    const records = store();
+    try {
+        return await run(records);
+    } catch (error) {
+        if (!recoverable(error, records)) throw error;
+        // A concurrent failure may already have replaced the handle.
+        if (table === records) {
+            table = undefined;
+            try { records.db.close(); } catch { /* The dropped connection is unusable either way. */ }
+        }
+        return run(store());
+    }
+}
+
 // Only admitted designs with controls request progress. Collect their scopes
 // until the current render finishes, then issue one read for the whole batch.
 const pending = new Map<string, Promise<WidgetMemory | undefined>>();
@@ -32,7 +56,7 @@ export function prefetchWidgetMemories(scopes: string[]) {
             const keys: string[] = [];
             const rows = Promise.resolve().then(() => {
                 if (batch?.scopes === keys) batch = undefined;
-                return store().bulkGet(keys);
+                return withStore(records => records.bulkGet(keys));
             });
             batch = { epoch, scopes: keys, rows };
         }
@@ -53,9 +77,9 @@ export async function initialWidgetMemory(scope: string) {
 // restores its value, without counting stale controls against the live limit.
 function prefix(scope: string) { return scope + ':control:'; }
 export const controlKeys = z.array(widgetKey).max(50);
-async function selectedMemory(scope: string, current: WidgetMemory, keys: string[]) {
+async function selectedMemory(records: Table<WidgetMemory, string>, scope: string, current: WidgetMemory, keys: string[]) {
     const missing = keys.filter(key => !Object.hasOwn(current, key));
-    const saved = missing.length ? await store().bulkGet(missing.map(key => prefix(scope) + key)) : [];
+    const saved = missing.length ? await records.bulkGet(missing.map(key => prefix(scope) + key)) : [];
     const selected = Object.fromEntries(Object.entries(current).filter(([key]) => keys.includes(key)));
     missing.forEach((key, i) => {
         const item = saved[i]?.[key];
@@ -63,21 +87,24 @@ async function selectedMemory(scope: string, current: WidgetMemory, keys: string
     });
     return memory.parse(selected);
 }
+// Reads inside a transaction use its handle; only the outermost call retries.
+async function readRow(records: Table<WidgetMemory, string>, scope: string) {
+    return memory.parse(await records.get(scope) ?? {});
+}
 export async function readMemory(scope: string, keys?: string[]): Promise<WidgetMemory> {
-    const records = store();
-    if (!keys) return memory.parse(await records.get(scope) ?? {});
-    return records.db.transaction('r', records, async () =>
-        selectedMemory(scope, await readMemory(scope), controlKeys.parse(keys)));
+    if (!keys) return withStore(records => readRow(records, scope));
+    const selected = controlKeys.parse(keys);
+    return withStore(records => records.db.transaction('r', records, async () =>
+        selectedMemory(records, scope, await readRow(records, scope), selected)));
 }
 export function updateMemory(scope: string, change: z.infer<typeof widgetChange> | null, keys?: string[]) {
-    const records = store();
-    return records.db.transaction('rw', records, async () => {
+    return withStore(records => records.db.transaction('rw', records, async () => {
         if (!change) {
             await records.delete(scope);
             await records.where(':id').startsWith(prefix(scope)).delete();
             return {};
         }
-        let current = await readMemory(scope);
+        let current = await readRow(records, scope);
         if (keys) {
             controlKeys.parse(keys);
             if (!keys.includes(change.key)) throw Error('Unknown control');
@@ -86,11 +113,11 @@ export function updateMemory(scope: string, change: z.infer<typeof widgetChange>
                 retired.map(([key, item]) => ({ [key]: item })),
                 retired.map(([key]) => prefix(scope) + key),
             );
-            current = await selectedMemory(scope, current, keys);
+            current = await selectedMemory(records, scope, current, keys);
         }
         const next = memory.parse({ ...current, [change.key]: change.value });
         await records.put(next, scope);
         if (keys) await records.bulkDelete(keys.map(key => prefix(scope) + key));
         return next;
-    });
+    }));
 }

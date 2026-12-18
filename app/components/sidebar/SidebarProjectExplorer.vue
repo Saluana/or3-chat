@@ -3,7 +3,7 @@ import { disclosureMotionDuration } from '~/utils/motion';
 import { computed, nextTick, onScopeDispose, ref, shallowRef, useId, watch } from 'vue';
 import { useVirtualizer } from '@tanstack/vue-virtual';
 import { useEventListener, useLocalStorage, useMediaQuery, useResizeObserver } from '@vueuse/core';
-import { liveQuery } from 'dexie';
+import { retryLiveQuery, SHORT_RETRY_DELAYS_MS } from '~/utils/db/live-query-retry';
 import { TreeItem, TreeRoot } from 'reka-ui';
 import AppModal from '~/components/ui/AppModal.vue';
 import ExplorerMoveDialog from '~/components/files/ExplorerMoveDialog.vue';
@@ -58,13 +58,16 @@ const view = useLocalStorage<'automatic' | 'recent' | 'explorer'>(
 const expanded = useLocalStorage<string[]>('or3:project-explorer:expanded:' + deviceKey, []);
 const organization = shallowRef<Awaited<ReturnType<typeof readExplorerOrganization>>>();
 const items = shallowRef<Node[]>();
-const loadingTree = computed(() => !error.value && (!organization.value || !items.value));
+const loadingTree = computed(() => !error.value && !readError.value && (!organization.value || !items.value));
 const viewport = ref<HTMLElement | null>(null);
 const revealRequest = useProjectExplorerReveal();
 const filesReveal = useFilesExplorerReveal();
 const activeQuery = computed(() => props.query);
 const removalStatus = shallowRef<{ message: string; incomplete: boolean }>();
 const error = ref('');
+const folderError = ref('');
+const contentError = ref('');
+const readError = computed(() => folderError.value || contentError.value);
 const busy = ref(false);
 const undo = useExplorerUndo(scope, () => origin, () => busy.value, action => run(() => action(origin)));
 const folderDialog = ref(false);
@@ -126,22 +129,35 @@ async function projectContent() {
     }
     return content;
 }
-watch(() => explorer.value || (!props.compact && revealRequest.value?.projectId === props.projectId
-    && revealRequest.value.generation === origin.generation), (active, _, onCleanup) => {
+const readRetry = ref(0);
+watch([() => explorer.value || (!props.compact && revealRequest.value?.projectId === props.projectId
+    && revealRequest.value.generation === origin.generation), readRetry], ([active], _, onCleanup) => {
     if (!active) {
         items.value = undefined;
         organization.value = undefined;
         return;
     }
-    const onError = (cause: unknown) => {
-        if (!controller.signal.aborted) error.value = cause instanceof Error ? cause.message : 'Project Explorer could not load.';
-    };
-    void importPreviewExplorerRecords(origin, scope).catch(onError);
-    const folders = liveQuery(async () => readExplorerOrganization(origin, scope)).subscribe({
-        next: value => { organization.value = value; }, error: onError,
+    let watching = true;
+    const current = () => watching && !controller.signal.aborted;
+    const message = (cause: unknown) => cause instanceof Error ? cause.message : 'Project Explorer could not load.';
+    void importPreviewExplorerRecords(origin, scope).catch(cause => {
+        if (current()) error.value = message(cause);
     });
-    const content = liveQuery(projectContent).subscribe({ next: value => { items.value = value; }, error: onError });
-    onCleanup(() => { folders.unsubscribe(); content.unsubscribe(); });
+    const folders = retryLiveQuery(() => readExplorerOrganization(origin, scope), origin.db, current, SHORT_RETRY_DELAYS_MS).subscribe({
+        next: value => { organization.value = value; folderError.value = ''; },
+        error: cause => { folderError.value = message(cause); },
+    });
+    const content = retryLiveQuery(projectContent, origin.db, current, SHORT_RETRY_DELAYS_MS).subscribe({
+        next: value => { items.value = value; contentError.value = ''; },
+        error: cause => { contentError.value = message(cause); },
+    });
+    onCleanup(() => {
+        watching = false;
+        folders.unsubscribe();
+        content.unsubscribe();
+        folderError.value = '';
+        contentError.value = '';
+    });
 }, { immediate: true });
 onScopeDispose(() => controller.abort());
 
@@ -733,7 +749,8 @@ function recoveredLocation(node: Node) {
         <p role="status" aria-live="polite" aria-atomic="true" :class="removalStatus?.incomplete ? 'explorer-note' : 'sr-only'">
             {{ removalStatus?.message }}
         </p>
-        <UAlert v-if="error && !folderDialog && !titleDialog && !removal" role="alert" :description="error" color="error" variant="soft" class="mb-1" />
+        <UButton v-if="readError && !folderDialog && !titleDialog && !removal" size="sm" variant="ghost" @click="readRetry++">Try again</UButton>
+        <UAlert v-if="(error || readError) && !folderDialog && !titleDialog && !removal" role="alert" :description="error || readError" color="error" variant="soft" class="mb-1" />
         <div ref="viewport" v-explorer-drag="{ destination: null, label: projectName }" class="explorer-viewport"
             :class="{ 'min-h-0 flex-1 overflow-auto sidebar-scroll': !compact }">
             <TreeRoot v-if="tree.length" v-model:expanded="expanded" :items="tree" :get-key="item => item.key"
@@ -795,7 +812,7 @@ function recoveredLocation(node: Node) {
                     </div>
                 </TreeItem>
             </TreeRoot>
-            <p v-else-if="!loadingTree && !error" class="explorer-empty">{{ activeQuery ? 'No matches in this project' : 'Nothing in this project yet' }}</p>
+            <p v-else-if="!loadingTree && !error && !readError" class="explorer-empty">{{ activeQuery ? 'No matches in this project' : 'Nothing in this project yet' }}</p>
         </div>
         </template>
         <ExplorerMoveDialog v-model="moveDialog" :label="scopeLabel" :folders="destinations" :busy="busy" :error="error" :create-folder="(name, parent) => createExplorerFolder(origin, scope, parent, name)" @move="move" />

@@ -1,8 +1,9 @@
 import { ref, shallowRef, type Ref, onUnmounted, onActivated, onDeactivated, watch } from 'vue';
 import { useHooks } from '~/core/hooks/useHooks';
-import { liveQuery, type Subscription } from 'dexie';
+import { retryLiveQuery } from '~/utils/db/live-query-retry';
 import { getDb, getWorkspaceGeneration, subscribeActiveWorkspaceDb } from '~/db/client';
 import { getKvByName, setKvByName } from '~/db/kv';
+import type { KvEntry } from '~/core/hooks/hook-types';
 import type { UnifiedSidebarItem } from '~/types/sidebar';
 import { readFamilyPage, createFamilyFallback, readFamilyMembers, latestFamilyCompaction, resolveSidebarFamilyId, threadToSidebar, documentToSidebar, familyExpansionPreferenceName, FAMILY_PAGE_SIZE, type FamilyFilter } from '~/utils/sidebar/thread-families';
 
@@ -17,12 +18,11 @@ export function usePaginatedSidebarItems(options: { type?: 'all' | 'thread' | 'd
     const items = shallowRef<UnifiedSidebarItem[]>([]); const hasMore = ref(true); const loading = ref(false);
     const activeFamilyIds = shallowRef(new Set<string>());
     const targetCount = ref(FAMILY_PAGE_SIZE); const memberLimits = new Map<string, number>();
-    let subscription: Subscription | undefined; let subscriptionToken = 0; let mounted = false;
+    let subscription: { unsubscribe(): void } | undefined; let subscriptionToken = 0; let mounted = false;
     // `loading` controls the empty-view overlay. Existing rows stay visible
     // while paging, but bottom events must still wait for that page to settle.
     let pageRequestPending = false;
     const readFailed = ref(false);
-    let retry: ReturnType<typeof setTimeout> | undefined;
     const filter = (): FamilyFilter => ({ query: options.query?.value.trim(), projectId: options.projectId?.value, pinned: options.pinned?.value });
     async function fetchItems() {
         const db = getDb(); const generation = getWorkspaceGeneration();
@@ -32,8 +32,17 @@ export function usePaginatedSidebarItems(options: { type?: 'all' | 'thread' | 'd
             limit: targetCount.value, type: options.type ?? 'all', filter: currentFilter,
         });
         const names = page.items.flatMap(item => item.family ? [preferenceName(item.family.rootId)] : []);
-        const preferences = names.length ? await db.kv.where('name').anyOf(names).toArray() : [];
-        const hooks = names.length ? useHooks() : undefined;
+        let preferences: KvEntry[];
+        let filtered = false;
+        try {
+            preferences = names.length ? await db.kv.where('name').anyOf(names).toArray() : [];
+        } catch {
+            // Individual reads already apply the KV output hook.
+            filtered = true;
+            const results = await Promise.all(names.map(name => getKvByName(name, db).catch(() => undefined)));
+            preferences = results.filter(row => row !== undefined);
+        }
+        const hooks = names.length && !filtered ? useHooks() : undefined;
         const filterPreferences = hooks?.hasFilter('db.kv.getByName:filter:output');
         const byName = new Map(preferences.map(row => [row.name, row]));
         const rows: UnifiedSidebarItem[] = []; const fallback = createFamilyFallback(db, currentFilter);
@@ -65,9 +74,7 @@ export function usePaginatedSidebarItems(options: { type?: 'all' | 'thread' | 'd
         if (getDb() !== db || getWorkspaceGeneration() !== generation) throw new Error('Sidebar workspace changed.');
         return { rows, hasMore: page.hasMore };
     }
-    function startSubscription() { subscribe(false); }
-    function subscribe(retried: boolean) {
-        clearTimeout(retry);
+    function startSubscription() {
         readFailed.value = false;
         if (!mounted) return;
         const token = ++subscriptionToken;
@@ -81,18 +88,11 @@ export function usePaginatedSidebarItems(options: { type?: 'all' | 'thread' | 'd
         pageRequestPending = true;
         loading.value = items.value.length === 0;
         const current = () => mounted && token === subscriptionToken && getDb() === db && generation === getWorkspaceGeneration();
-        subscription = liveQuery(fetchItems).subscribe({ next: (result) => {
-            if (!current()) return;
-            retried = false;
+        subscription = retryLiveQuery(fetchItems, db, current).subscribe({ next: (result) => {
             pageRequestPending = false;
             items.value = result.rows; hasMore.value = result.hasMore; loading.value = false;
         }, error: (error) => {
-            if (!current()) return;
-            if (!retried) {
-                retry = setTimeout(() => { if (current()) subscribe(true); }, 180);
-                return;
-            }
-            console.warn('[sidebar] History read failed', error?.name);
+            console.warn('[sidebar] History read failed', error instanceof Error ? error.name : undefined);
             pageRequestPending = false;
             loading.value = false;
             readFailed.value = true;
@@ -114,26 +114,22 @@ export function usePaginatedSidebarItems(options: { type?: 'all' | 'thread' | 'd
     }
     // Pane activation only changes highlighting. Do not restart pagination or
     // wait for ancestor lookups before showing the first page.
-    let activeSubscription: Subscription | undefined;
+    let activeSubscription: { unsubscribe(): void } | undefined;
     let activeToken = 0;
     function observeActiveFamilies() {
         const token = ++activeToken;
         activeSubscription?.unsubscribe();
-        const ids = options.activeIds?.value?.slice() ?? [];
+        const ids = options.activeIds?.value.slice() ?? [];
         activeFamilyIds.value = new Set();
         if (!mounted || !ids.length || options.enabled?.value === false) return;
         const db = getDb();
         const generation = getWorkspaceGeneration();
-        activeSubscription = liveQuery(async () => {
+        activeSubscription = retryLiveQuery(async () => {
             const threads = await db.threads.bulkGet(ids);
             return Promise.all(threads.flatMap(thread => thread ? [resolveSidebarFamilyId(db, thread)] : []));
-        }).subscribe({
-            next(roots) {
-                if (token === activeToken && db === getDb() && generation === getWorkspaceGeneration()) {
-                    activeFamilyIds.value = new Set(roots);
-                }
-            },
-            error() { /* Missing highlights must not hide the list. */ },
+        }, db, () => mounted && token === activeToken && db === getDb() && generation === getWorkspaceGeneration(), [250]).subscribe({
+            next(roots) { activeFamilyIds.value = new Set(roots); },
+            error() { /* indexeddb-resilience: Missing highlights must not hide the list. */ },
         });
     }
     const stopWorkspace = subscribeActiveWorkspaceDb(() => {
@@ -144,7 +140,7 @@ export function usePaginatedSidebarItems(options: { type?: 'all' | 'thread' | 'd
     watch(() => [options.query?.value, options.projectId?.value, options.pinned?.value, options.enabled?.value], reset);
     watch(() => options.excludedIds?.value, startSubscription);
     watch(() => options.enabled?.value, observeActiveFamilies);
-    watch(() => options.activeIds?.value?.slice(), (ids, previous) => {
+    watch(() => options.activeIds?.value.slice(), (ids, previous) => {
         if (ids?.length !== previous?.length || ids?.some((id, index) => id !== previous?.[index])) observeActiveFamilies();
     });
     function activate() {
@@ -154,7 +150,6 @@ export function usePaginatedSidebarItems(options: { type?: 'all' | 'thread' | 'd
         observeActiveFamilies();
     }
     function deactivate() {
-        clearTimeout(retry);
         mounted = false;
         subscriptionToken++;
         activeToken++;

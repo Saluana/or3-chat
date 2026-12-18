@@ -1,3 +1,4 @@
+import { cmp } from 'dexie';
 import { getActiveWorkspaceId, type ImagePreviewRow, type Or3DB } from './client';
 import { isTrustedRasterMeta } from './derived-indexes';
 import type { FileMeta } from './schema';
@@ -36,6 +37,18 @@ function eligible(created: number, size: number, expiry: number, version: number
 type PreviewKey = [string, number];
 type IndexKey = [number, number, number, number, string, number];
 
+async function previewKeysFromRows(db: Or3DB) {
+    const keys: IndexKey[] = [];
+    await db.image_previews.each(row => {
+        // Rows missing a secondary key must not count toward reclaimable bytes.
+        const { created_at, bytes, expires_at, version, hash, width } = row;
+        if ([created_at, bytes, expires_at, version].every(value => typeof value === 'number' && !Number.isNaN(value))) {
+            keys.push([created_at, bytes, expires_at, version, hash, width]);
+        }
+    });
+    return keys.sort(cmp);
+}
+
 async function trim(db: Or3DB, policy: FilePolicy, incoming?: ImagePreviewRow) {
     const budget = limits(policy);
     if (!budget.item || !budget.total) return db.image_previews.clear();
@@ -43,8 +56,13 @@ async function trim(db: Or3DB, policy: FilePolicy, incoming?: ImagePreviewRow) {
     let remaining = budget.total - (incoming?.bytes ?? 0);
     let slots = MAX_ENTRIES - (incoming ? 1 : 0);
     const remove: PreviewKey[] = [];
-    // Read only the bounded secondary keys. Never materialize 256 Blob values.
-    const keys = await db.image_previews.orderBy(INDEX).reverse().keys() as unknown as IndexKey[];
+    // Avoid materializing preview blobs unless the browser rejects the cursor.
+    let keys: IndexKey[];
+    try {
+        keys = await db.image_previews.orderBy(INDEX).reverse().keys() as unknown as IndexKey[];
+    } catch {
+        keys = (await previewKeysFromRows(db)).reverse();
+    }
     for (const [created, size, expiry, version, hash, width] of keys) {
         if (incoming?.hash === hash && incoming.width === width) continue;
         if (!eligible(created, size, expiry, version, now, budget) || size > remaining || !slots) {
@@ -66,7 +84,12 @@ export async function trimImagePreviews(db: Or3DB, policy: FilePolicy) {
 export async function reclaimImagePreviewBytes(db: Or3DB, needed: number, assertCurrent: () => void) {
     if (!db.image_previews || !Number.isFinite(needed) || needed <= 0 || needed > 16 * MIB) return 0;
     return db.transaction('rw', db.image_previews, async () => {
-        const keys = await db.image_previews.orderBy(INDEX).keys() as unknown as IndexKey[];
+        let keys: IndexKey[];
+        try {
+            keys = await db.image_previews.orderBy(INDEX).keys() as unknown as IndexKey[];
+        } catch {
+            keys = await previewKeysFromRows(db);
+        }
         const discard: PreviewKey[] = [];
         let bytes = 0;
         for (const [, size, , , hash, width] of keys) {

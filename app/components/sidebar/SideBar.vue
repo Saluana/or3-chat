@@ -21,6 +21,8 @@
             :active-thread="props.activeThread"
             :items="items"
             :observe-search-rows="observeSearchRows"
+            :read-error="searchFailed ? 'Couldn’t refresh search results.' : projectsFailed ? 'Couldn’t refresh projects.' : ''"
+            :retry-reads="retrySidebarReads"
             :projects="projects"
             :expanded-projects="expandedProjects"
             :docs="docs"
@@ -158,7 +160,7 @@ import {
     type Ref,
 } from 'vue';
 import { useHooks } from '~/core/hooks/useHooks';
-import { liveQuery } from 'dexie';
+import { retryLiveQuery, SHORT_RETRY_DELAYS_MS } from '~/utils/db/live-query-retry';
 import { getDb, getWorkspaceGeneration, subscribeActiveWorkspaceDb } from '~/db/client';
 import { ThreadHasDescendantsError } from '~/db/threads';
 import { isVisibleWorkspaceItem } from '~~/shared/posts/workspace-item';
@@ -356,15 +358,24 @@ const displayDocuments = computed(() => documentsEnabled.value && sidebarQuery.v
 let sub: { unsubscribe: () => void } | null = null;
 let subProjects: { unsubscribe: () => void } | null = null;
 let stopWorkspaceSubscription: (() => void) | null = null;
+const searchFailed = ref(false);
+const projectsFailed = ref(false);
+function retrySidebarReads() {
+    if (searchFailed.value) bindSearchQueries(true);
+    if (projectsFailed.value) bindProjectQuery();
+}
+let projectBinding = 0;
 let searchBinding = 0;
 let workspaceQueriesMounted = false;
 let sidebarDisposed = false;
 
 function bindProjectQuery() {
+    projectsFailed.value = false;
+    const binding = ++projectBinding;
     subProjects?.unsubscribe();
     const workspaceDb = getDb(); const generation = getWorkspaceGeneration();
     const fullCatalog = Boolean(sidebarQuery.value.trim() || addTarget.value);
-    subProjects = liveQuery(async () => {
+    subProjects = retryLiveQuery(async () => {
         const recent = workspaceDb.projects.orderBy('updated_at').reverse().filter(project => !project.deleted);
         const [settings, projects] = await Promise.all([
             workspaceDb.posts.where('postType').equals(PROJECT_POST_TYPES.settings).toArray(),
@@ -382,48 +393,44 @@ function bindProjectQuery() {
         const ordered = projects.map(project => ({ ...project, pinned: pinnedIds.has(project.id) }));
         ordered.sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.updated_at - a.updated_at);
         return fullCatalog ? ordered : ordered.slice(0, Math.max(6, policyNumber('workspaceDefaults.navigation.recentProjects', 5)));
-    }).subscribe({
-        next: rows => { if (generation === getWorkspaceGeneration()) projects.value = rows; },
-        error: err => console.error("projects liveQuery error", err),
+    }, workspaceDb, () => !sidebarDisposed && binding === projectBinding && generation === getWorkspaceGeneration()).subscribe({
+        next: rows => { projects.value = rows; },
+        error: () => { projectsFailed.value = true; },
     });
 }
 
-function bindSearchQueries() {
+function bindSearchQueries(keepRows = false) {
+    searchFailed.value = false;
     const binding = ++searchBinding;
     sub?.unsubscribe();
     subDocs?.unsubscribe();
-    items.value = [];
-    docs.value = [];
+    if (!keepRows) { items.value = []; docs.value = []; }
     if (!sidebarQuery.value.trim()) return;
     const workspaceDb = getDb();
     const generation = getWorkspaceGeneration();
+    const current = () => !sidebarDisposed && binding === searchBinding && generation === getWorkspaceGeneration();
     // Threads subscription (sorted by last opened, excluding deleted)
-    if (readers.threads.value) sub = liveQuery(() =>
+    if (readers.threads.value) sub = retryLiveQuery(() =>
         workspaceDb.threads
             .orderBy('updated_at')
             .reverse()
             .filter((t) => !t.deleted)
-            .toArray()
-    ).subscribe({
-        next: (results) => {
-            if (binding === searchBinding && generation === getWorkspaceGeneration()) items.value = results;
-        },
-        error: (err) => console.error('liveQuery error', err),
+            .toArray(), workspaceDb,
+        current, SHORT_RETRY_DELAYS_MS).subscribe({
+        next: results => { items.value = results; },
+        error: () => { searchFailed.value = true; },
     });
     if (readers.documents.value && documentsEnabled.value) {
         // Documents subscription (docs only, excluding deleted)
-        subDocs = liveQuery(() =>
+        subDocs = retryLiveQuery(() =>
             workspaceDb.posts
                 .where('postType')
                 .equals('doc')
                 .and(isVisibleWorkspaceItem)
-                .toArray()
-        ).subscribe({
-            next: (res) => {
-                if (binding !== searchBinding || generation !== getWorkspaceGeneration()) return;
-                docs.value = res;
-            },
-            error: (err) => console.error('documents liveQuery error', err),
+                .toArray(), workspaceDb,
+            current, SHORT_RETRY_DELAYS_MS).subscribe({
+            next: res => { docs.value = res; },
+            error: () => { searchFailed.value = true; },
         });
     } else {
         docs.value = [];

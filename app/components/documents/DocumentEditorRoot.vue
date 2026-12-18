@@ -6,6 +6,10 @@
             <UButton color="neutral" variant="soft" label="Retry document save" :disabled="restoring" @click="retryLocalSave" />
             <UButton color="neutral" variant="soft" label="Save local copy and reload" :loading="restoring" @click="recoverLocalCopy" />
         </div>
+        <div v-if="availabilityFailed" class="document-status-banner" role="alert">
+            <p>Couldn’t check this document. Editing is paused.</p>
+            <UButton color="neutral" variant="soft" label="Try again" @click="availabilityRetry++" />
+        </div>
         <div v-if="documentLoaded && checkpointError" class="document-status-banner" role="alert">
             <p>Saved version could not be created. Retry to save this version.</p>
             <UButton color="neutral" variant="soft" label="Retry saved version" :loading="checkpointBusy" @click="retryAutomaticRevision" />
@@ -360,7 +364,7 @@ import AutocompleteState from '~/plugins/EditorAutocomplete/state';
 import { acceptCommittedDocument, discardDocumentDraft, flush, loadDocument, refreshDocument, registerDocumentIntake, retainDocumentEditor, saveDocumentRecoveryCopy, setDocumentContent, setDocumentEditorConflict, setDocumentTitle, useDocumentState } from '~/composables/documents/useDocumentsStore';
 import { getDb, getWorkspaceGeneration, subscribeActiveWorkspaceDb } from '~/db/client';
 import { getLocalWorkspaceSession } from '~/composables/auth/useLocalWorkspaceSession';
-import { liveQuery } from 'dexie';
+import { retryLiveQuery } from '~/utils/db/live-query-retry';
 import { isVisibleWorkspaceItem, workspaceItemMetadata } from '~~/shared/posts/workspace-item';
 import {
     registerDocumentEditorSession,
@@ -556,12 +560,16 @@ const availabilityMessage = computed(() => {
     return 'This document is unavailable in this workspace.';
 });
 let itemSubscription: { unsubscribe(): void } | undefined;
-watch([documentId, editorDb], ([id, db]) => {
+const availabilityFailed = ref(false);
+const availabilityRetry = ref(0);
+watch([documentId, editorDb, availabilityRetry], ([id, db]) => {
+    availabilityFailed.value = false;
     itemSubscription?.unsubscribe();
     availability.value = 'loading';
     tooLargeToSync.value = false;
-    itemSubscription = liveQuery(() => db.posts.get(id)).subscribe({ next: row => {
-        if (didUnmount || editorDb.value !== db || props.documentId !== id) return;
+    const current = () => !didUnmount && editorDb.value === db && getDb() === db && props.documentId === id;
+    itemSubscription = retryLiveQuery(() => db.posts.get(id), db, current).subscribe({ next: row => {
+        if (!current()) return;
         tooLargeToSync.value = !!row && isSyncPayloadTooLarge(JSON.stringify(sanitizePayloadForSync('posts', row, 'put')), MAX_SYNC_PAYLOAD_BYTES);
         const previous = availability.value;
         availability.value = row?.postType === 'doc' && isVisibleWorkspaceItem(row) ? 'active'
@@ -575,6 +583,11 @@ watch([documentId, editorDb], ([id, db]) => {
             void refreshDocument(id, db);
         }
         if (itemReadOnly.value) ai.abort();
+    }, error: () => {
+        // Keep the draft mounted until we can verify the document again.
+        availability.value = 'loading';
+        availabilityFailed.value = true;
+        ai.abort();
     } });
 }, { immediate: true });
 

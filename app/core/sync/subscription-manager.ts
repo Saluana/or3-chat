@@ -1,4 +1,4 @@
-import { liveQuery } from 'dexie';
+import { retryLiveQuery } from '~/utils/db/live-query-retry';
 import { readHistory, sameHistory, assertHistory, requestHistoryReset, changedHistoryFromError, isHistoryProtocolBoundary, pauseHistoryProtocol, protocolPauseId, releaseHistoryProtocol, type HistoryGuard, StaleHistoryError } from './history-incarnation';
 import { assertIncomingIdentity } from '~~/shared/sync/incoming-records';
 import { isStorageQuotaError } from './incoming-evidence';
@@ -206,25 +206,30 @@ export class SubscriptionManager {
         this.setStatus('connecting');
 
         const pauseKey = protocolPauseId(this.provider.id, this.scope);
-        const paused = await this.db.sync_state.get(pauseKey);
         try {
+            const paused = await this.db.sync_state.get(pauseKey);
+            if (!this.isCurrentGeneration(generation)) return;
             if (this.provider.capabilities?.historyIncarnation === 'v1') {
-                this.history = await readHistory(this.db);
-                this.cursorManager.bindHistory(this.history);
+                const history = await readHistory(this.db);
+                if (!this.isCurrentGeneration(generation)) return;
+                this.history = history;
+                this.cursorManager.bindHistory(history);
                 // Snapshot installation can reload the document before its ACK.
                 // Reconstruct that obligation from committed, same-history coverage;
                 // the terminal catch-up page sends it through the normal retry path.
                 this.pendingCursorAcknowledgement = null;
                 if (this.history.phase === 'ready') {
                     const state = await this.db.sync_state.get(getSyncStateId(this.scope));
+                    if (!this.isCurrentGeneration(generation)) return;
                     if (state && state.historyIncarnation === this.history.historyIncarnation && state.cursor > 0) {
                         this.pendingCursorAcknowledgement = state.cursor;
                     }
                 }
                 // Only the subscription owner starts this manager. A follower's
                 // durable CAS wakes that owner without bypassing its Web Lock.
-                const watch = liveQuery(async () => ({ guard: await readHistory(this.db),
-                    pause: await this.db.sync_state.get(protocolPauseId(this.provider.id, this.scope)) })).subscribe(({ guard, pause }) => {
+                const watch = retryLiveQuery(async () => ({ guard: await readHistory(this.db),
+                    pause: await this.db.sync_state.get(protocolPauseId(this.provider.id, this.scope)) }), this.db,
+                    () => this.isCurrentGeneration(generation), []).subscribe({ next: ({ guard, pause }) => {
                     if (!this.isCurrentGeneration(generation)) return;
                     // Rediscovery may release its captured pause, but a newer
                     // follower refusal fences even an in-flight connection.
@@ -234,7 +239,19 @@ export class SubscriptionManager {
                         this.unsubscribe?.(); this.unsubscribe = null;
                         this.clearReconnectTimeout(); this.setStatus('error');
                     } else if (this.status === 'connected' && this.history && !sameHistory(guard, this.history)) this.scheduleReconnect(generation);
-                });
+                }, error: (error) => {
+                    if (!this.isCurrentGeneration(generation)) return;
+                    // Without this watch a follower's protocol pause goes unseen.
+                    // Reconnecting re-binds it, with the usual capped backoff.
+                    console.warn('[SubscriptionManager] History watch failed; reconnecting:', error);
+                    // Fence in-flight startup before releasing its provider. Otherwise
+                    // start() can mark a detached subscription connected and skip retry.
+                    const retryGeneration = ++this.lifecycleGeneration;
+                    this.requestController.abort();
+                    this.stopHistoryWatch?.();
+                    this.stopHistoryWatch = undefined;
+                    this.scheduleReconnect(retryGeneration);
+                } });
                 this.stopHistoryWatch = () => watch.unsubscribe();
             }
             const circuitBreaker = getSyncCircuitBreaker(this.circuitBreakerKey);
@@ -303,7 +320,7 @@ export class SubscriptionManager {
                 }
             }
         } catch (error) {
-            if (!this.isCurrentGeneration(generation) || isAbortLikeError(error) && !(error instanceof StaleHistoryError)) {
+            if (!this.isCurrentGeneration(generation) || this.requestController.signal.aborted) {
                 return;
             }
             if (isHistoryProtocolBoundary(error)) await pauseHistoryProtocol(this.db, this.provider.id, this.scope, error, this.history);

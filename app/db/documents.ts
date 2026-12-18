@@ -13,7 +13,9 @@
  * - Rich-text editor state management
  * - Server-side document synchronization
  */
+import { cmp } from 'dexie';
 import { getDb, type Or3DB } from './client';
+import { computeDocumentReferenceKey } from './derived-indexes';
 import { dbTry, dbRequired } from './dbTry';
 import { newId, nowSec, nextClock } from './util';
 import { changeFileRefRows, notifyFileRefChanges, type FileRefNotification } from './files';
@@ -492,9 +494,8 @@ export async function listDocuments(limit = 100): Promise<DocumentRecord[]> {
  * List the unique file hashes referenced by persisted, active documents.
  *
  * Behavior:
- * Enumerates sparse `document_reference_key` index keys only; no post values
- * are fetched and no document content is parsed or filtered through the
- * full-document output hooks.
+ * Reads sparse `document_reference_key` keys, falling back to document rows
+ * only if the index fails. Neither path parses document content.
  *
  * Constraints:
  * - Missing, deleted, non-doc, and empty `file_hashes` rows are excluded.
@@ -507,16 +508,28 @@ export async function listDocumentFileHashes(): Promise<string[]> {
     const hashes = new Set<string>();
     await dbRequired(
         async () => {
-            await getDb()
-                .posts.orderBy('document_reference_key')
-                .eachKey((key) => {
-                    if (!Array.isArray(key) || typeof key[0] !== 'string') {
-                        return;
-                    }
-                    for (const hash of parseDocumentFileHashes(key[0])) {
-                        hashes.add(hash);
-                    }
+            const { posts } = getDb();
+            try {
+                await posts.orderBy('document_reference_key')
+                    .eachKey((key) => {
+                        if (!Array.isArray(key) || typeof key[0] !== 'string') {
+                            return;
+                        }
+                        for (const hash of parseDocumentFileHashes(key[0])) {
+                            hashes.add(hash);
+                        }
+                    });
+            } catch {
+                hashes.clear();
+                const keys: NonNullable<ReturnType<typeof computeDocumentReferenceKey>>[] = [];
+                await posts.where('postType').equals('doc').each(row => {
+                    const key = computeDocumentReferenceKey(row);
+                    if (key) keys.push(key);
                 });
+                for (const [serialized] of keys.sort(cmp)) {
+                    for (const hash of parseDocumentFileHashes(serialized)) hashes.add(hash);
+                }
+            }
         },
         { op: 'read', entity: 'posts', action: 'listDocumentFileHashes' }
     );

@@ -324,7 +324,7 @@ describe('mounted sidebar workspace isolation', () => {
         await db.open();
         await createThreadInDb(db, { title: 'Existing chat' });
         const read = vi.spyOn(db.threads, 'count');
-        const failure = new Error('Temporary read failure');
+        const failure = new DOMException('Temporary read failure', persistent ? 'DatabaseClosedError' : 'AbortError');
         if (persistent) read.mockRejectedValue(failure);
         else read.mockRejectedValueOnce(failure);
         try {
@@ -334,14 +334,16 @@ describe('mounted sidebar workspace isolation', () => {
                     UButton: { template: '<button><slot /></button>' },
                 } } });
             if (persistent) {
-                await vi.waitFor(() => expect(wrapper!.text()).toContain('Try again'));
+                await vi.waitFor(() => expect(wrapper!.text()).toContain('Try again'), { timeout: 4000 });
                 expect(wrapper.text()).not.toContain('Nothing here yet');
-                expect(read).toHaveBeenCalledTimes(2);
+                expect(read).toHaveBeenCalledTimes(4);
                 read.mockRestore();
                 await wrapper.get('button').trigger('click');
             }
             await vi.waitFor(() => expect(wrapper!.find('[data-history-row]').exists()).toBe(true));
             expect(wrapper.text()).not.toContain('Try again');
+            await createThreadInDb(db, { title: 'Created after recovery' });
+            await vi.waitFor(() => expect(wrapper!.findAll('[data-history-row]')).toHaveLength(2));
         } finally { read.mockRestore(); }
     });
 

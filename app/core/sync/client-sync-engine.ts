@@ -1,5 +1,5 @@
 import { isHistoryProtocolBoundary, protocolPauseId } from './history-incarnation';
-import { liveQuery } from 'dexie';
+import { retryLiveQuery } from '~/utils/db/live-query-retry';
 /**
  * Sync Engine Plugin
  *
@@ -165,13 +165,18 @@ function requestEngine(scope: SyncScope | null, force = false, authorizationRevi
         if (generation !== lifecycleGeneration) return;
         const hookBridge = getHookBridge(db);
         hookBridge.start();
-        const refreshHistory = liveQuery(() => db.sync_state.get('sync_history')).subscribe(guard => {
+        const refreshHistory = retryLiveQuery(() => db.sync_state.get('sync_history'), db,
+            () => generation === lifecycleGeneration).subscribe({ next: guard => {
             if (generation !== lifecycleGeneration || guard?.phase !== 'ready' || guard.historyIncarnation === db.syncHistoryAtOpen) return;
             refreshHistory.unsubscribe();
             void requestEngine(scope, true, authorizationRevision, snapshotAuthorization).catch(error => {
                 console.error('[sync-engine] History rebind failed:', error);
             });
-        });
+        }, error: error => {
+            // Page applies still assert the history and reconnect on a stale
+            // one; this watch only starts the database rebind sooner.
+            if (generation === lifecycleGeneration) console.warn('[sync-engine] History watch failed:', error);
+        } });
         const subscriptionManager = createSubscriptionManager(db, provider, scope, { snapshotAuthorization });
         const cancel = () => subscriptionManager.stop();
         cancelStartup = cancel;
