@@ -27,6 +27,9 @@
                 color="neutral"
                 variant="ghost"
                 icon="i-lucide-shopping-bag"
+                @pointerenter="prefetchPaneApp(SHOP_PANE_ID)"
+                @focus="prefetchPaneApp(SHOP_PANE_ID)"
+                @pointerdown="prefetchPaneApp(SHOP_PANE_ID)"
                 @click="openShopPane(SHOP_PANE_ID)"
             >
                 Shop
@@ -37,6 +40,9 @@
                 color="neutral"
                 variant="ghost"
                 icon="i-lucide-blocks"
+                @pointerenter="prefetchPaneApp(MY_PLUGINS_PANE_ID)"
+                @focus="prefetchPaneApp(MY_PLUGINS_PANE_ID)"
+                @pointerdown="prefetchPaneApp(MY_PLUGINS_PANE_ID)"
                 @click="openShopPane(MY_PLUGINS_PANE_ID)"
             >
                 My plugins
@@ -49,6 +55,8 @@
                 :class="{ 'is-current': activePageId === page.id }"
                 :data-plugin-page="page.id"
                 :data-library-category="pageCategory"
+                @pointerenter="prefetchSidebarPage(page.id)"
+                @focusin="prefetchSidebarPage(page.id)"
                 @pointerdown="onRowPointerDown($event, page)"
                 @dragstart.prevent
             >
@@ -93,7 +101,8 @@ import PluginLibraryBrowser from '~/components/plugins/PluginLibraryBrowser.vue'
 import { isPaneShortcut } from '~/composables/plugins/portable-navigation';
 import type { PortableUiNode } from '~~/shared/plugins/isolation/ui-primitives';
 import SidebarSearchField from '~/components/sidebar/SidebarSearchField.vue';
-import type { RegisteredSidebarPage } from '~/composables/sidebar/useSidebarPages';
+import { usePaneApps } from '~/composables/core/usePaneApps';
+import { useSidebarPages, type RegisteredSidebarPage } from '~/composables/sidebar/useSidebarPages';
 import { openSidebarPlugin, sidebarPluginPages, useActiveSidebarPage } from '~/composables/sidebar/useActiveSidebarPage';
 import { railPageKey, useRailLayout } from '~/composables/sidebar/useRailLayout';
 import { startLibraryRailDrag } from '~/composables/sidebar/useRailDrag';
@@ -110,6 +119,8 @@ const session = useRuntimeConfig().public.ssrAuthEnabled
     ? useSessionContext({ autoLoad: false }).data
     : null;
 
+const { prefetchSidebarPage } = useSidebarPages();
+const { prefetchPaneApp } = usePaneApps();
 const { activePageId } = useActiveSidebarPage();
 const rail = useRailLayout();
 const toast = useToast();
@@ -152,6 +163,7 @@ async function launch(page: RegisteredSidebarPage): Promise<void> {
 }
 
 function onRowPointerDown(event: PointerEvent, page: RegisteredSidebarPage): void {
+    void prefetchSidebarPage(page.id);
     if (isMobile.value || (event.target instanceof Element && event.target.closest('.plugin-library-pin'))) return;
     const row = event.currentTarget as HTMLElement;
     const art = row.querySelector<HTMLElement>('[data-library-art]');

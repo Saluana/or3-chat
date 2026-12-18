@@ -3,6 +3,7 @@ import { useWorkspaceModels } from '~/composables/chat/useWorkspaceModels';
 import { useSessionContext } from '~/composables/auth/useSessionContext';
 import { requestWorkspacePluginReconcile } from '~/composables/plugins/workspace-plugin-coordinator';
 import { TEMPLATE_ENTERED_KEY, TEMPLATE_READY_KEY } from '~/utils/template-ready';
+import { deferBootTask } from '~/utils/boot-session';
 
 const headers = { 'x-or3-cloud-intent': 'mutation' };
 
@@ -47,7 +48,8 @@ export default defineNuxtPlugin(app => {
         };
         app.vueApp.onUnmount(() => channel.close());
     }
-    app.hook('app:mounted', () => {
+    // Resuming an interrupted setup waits until the first paint is done.
+    app.hook('app:mounted', () => void deferBootTask(app, 'workspace template recovery', () => {
         const stop = watch([userId, enabled, setupRetryRevision], async ([account, canResume], _, invalidate) => {
             if (!account || !canResume) return;
             let current = true;
@@ -104,5 +106,5 @@ export default defineNuxtPlugin(app => {
             }
         }, { immediate: true });
         app.vueApp.onUnmount(stop);
-    });
+    }));
 });

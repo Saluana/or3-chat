@@ -2,14 +2,14 @@
  * Workspace-aware session context composable.
  * Fetches the full session context including workspace info from the server.
  */
-import { computed, ref, watchEffect } from 'vue';
+import { computed, ref, watch } from 'vue';
 import { useFetch, useRuntimeConfig, useState } from 'nuxt/app';
 import type { ComputedRef, Ref } from 'vue';
 import type { SessionContext } from '~/core/hooks/hook-types';
 import type { CloudAccess } from '~~/shared/cloud/access';
 import type { WorkspaceHomeSettings } from '~~/shared/workspace-chat-home/settings';
 import { fetchClientSession, noteClientSessionRateLimit } from '~/composables/auth/client-session-request';
-import { SESSION_CHECK_TIMEOUT_MS, takeBootSession } from '~/utils/boot-session';
+import { discardBootSession, SESSION_CHECK_TIMEOUT_MS, takeBootSession, useSsrSessionValidatedMarker } from '~/utils/boot-session';
 import {
     invalidateOfflineWorkspace,
     readOfflineWorkspaceRecord,
@@ -70,6 +70,34 @@ function isAuthDisabled(): boolean {
         // runtimeConfig unavailable (e.g. outside Nuxt lifecycle) — assume disabled
         return true;
     }
+}
+
+/**
+ * Server only: copy a successful session check into the rendered payload and
+ * mark it validated, so hydration reuses it instead of checking again.
+ *
+ * Never rely on a deferred watcher here. Vue runs a non-sync watcher created
+ * during server component setup once and then stops it, so a check that
+ * resolves afterwards would never reach the payload. Commit what is cached now,
+ * synchronously on every change, and once the check settles. Returns the
+ * commit for callers that refresh the check.
+ */
+export function syncSsrSessionPayload(
+    source: Ref<SessionPayload | null | undefined>,
+    settled: PromiseLike<unknown>,
+    state: Ref<SessionPayload | null>,
+    validated: Ref<boolean>,
+): () => void {
+    const commit = () => {
+        const payload = source.value;
+        if (!payload) return;
+        state.value = payload;
+        validated.value = true;
+    };
+    commit();
+    watch(source, commit, { flush: 'sync' });
+    void Promise.resolve(settled).then(commit, () => undefined);
+    return commit;
 }
 
 /**
@@ -138,8 +166,11 @@ export function useSessionContext(
                 }, SESSION_CHECK_TIMEOUT_MS);
             });
             const checkSession = async () => {
-                const bootSession = shouldCommit || revalidateOfflineWorkspace
-                    ? null : await takeBootSession(controller.signal);
+                if (shouldCommit || revalidateOfflineWorkspace) {
+                    discardBootSession();
+                    return fetchClientSession(null, controller.signal);
+                }
+                const bootSession = await takeBootSession(controller.signal);
                 controller.signal.throwIfAborted();
                 return fetchClientSession(bootSession, controller.signal);
             };
@@ -223,17 +254,17 @@ export function useSessionContext(
             timeout: SESSION_CHECK_TIMEOUT_MS,
         });
 
-        watchEffect(() => {
-            if (asyncData.data.value) {
-                state.value = asyncData.data.value;
-            }
-        });
+        // Hydration can reuse this check instead of repeating it.
+        const commit = syncSsrSessionPayload(asyncData.data, asyncData, state, useSsrSessionValidatedMarker());
 
         return {
             data: computed(() => asyncData.data.value ?? state.value),
             pending: asyncData.pending,
             error: asyncData.error,
-            refresh: asyncData.refresh,
+            refresh: async ({ dedupe } = {}) => {
+                await asyncData.refresh(dedupe ? { dedupe } : undefined);
+                commit();
+            },
             applyWorkspaceHome,
         };
     }
@@ -281,6 +312,7 @@ export async function refreshCachedSessionContext(): Promise<void> {
 
 /** Fence network requests started before entering offline mode or changing identity. */
 export function clearClientWorkspaceSession(): void {
+    discardBootSession();
     ++latestRefreshGeneration;
     latestRequest = undefined;
     clientPending.value = false;

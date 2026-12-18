@@ -15,12 +15,13 @@
  */
 import {
     computed,
-    defineAsyncComponent,
     markRaw,
     reactive,
     type Component,
     type ComputedRef,
 } from 'vue';
+import { lazyNavigationView, prefetchNavigationView } from '~/utils/sidebar/prefetch-view';
+import { usePaneApps } from '~/composables/core/usePaneApps';
 import { z } from 'zod';
 import type { UseMultiPaneApi } from '~/composables/core/useMultiPane';
 import type { PanePluginApi } from '~/plugins/pane-plugin-api.client';
@@ -28,6 +29,11 @@ import type { PluginGatePolicy } from '~~/shared/plugins/access-policy';
 import { getPluginGateDecision } from '~/utils/plugins/access-gate';
 import { getContributionSurfaceSelection } from '~/composables/plugins/contribution-surface-selection';
 import { getContributionSurfaceKernel } from '~/composables/plugins/contribution-surface-kernel';
+
+// Portable pages register synchronous wrappers. Warm only the shared host
+// view, never the plugin worker, its admission guard or its activation hooks.
+const portableView = Object.values(import.meta.glob('../../components/plugins/PortableClientView.vue'))[0] as
+    (() => Promise<unknown>) | undefined;
 
 /**
  * `SidebarPageDef`
@@ -262,15 +268,7 @@ function normalizeSidebarPageDef(def: SidebarPageDef): RegisteredSidebarPage {
         ...def,
         component: markRaw(
             isAsyncComponentLoader(def.component)
-                ? defineAsyncComponent({
-                      loader: def.component,
-                      timeout: 15000,
-                      suspensible: true,
-                      onError(error, retry, fail, attempts) {
-                          if (attempts <= 2) retry();
-                          else fail();
-                      },
-                  })
+                ? lazyNavigationView(def.component, true)
                 : markRaw(def.component)
         ),
         order: def.order ?? DEFAULT_ORDER,
@@ -467,7 +465,24 @@ export function useSidebarPages() {
         }
     );
 
+    const { prefetchPaneApp } = usePaneApps();
+    async function prefetchSidebarPage(id: string) {
+        try {
+            const page = getSidebarPage(id);
+            if (!page || !isSidebarPageAllowed(page)) return;
+            // Vue shares pending and resolved loads with subsequent renders.
+            await Promise.all([
+                prefetchNavigationView(page.component),
+                id === 'sidebar-files' ? prefetchPaneApp('or3-files') : page.pluginId ? prefetchPaneApp(id) : undefined,
+                page.pluginId && id.startsWith('portable-') ? portableView?.() : undefined,
+            ]);
+        } catch {
+            // Navigation still loads on demand if a speculative fetch failed.
+        }
+    }
+
     return {
+        prefetchSidebarPage,
         /** Register a new sidebar page */
         registerSidebarPage,
         /** Unregister a sidebar page by ID */

@@ -9,7 +9,7 @@ ${frameMarkdown}
     const liveSelector = '[data-src],[data-href],[data-classes],[data-bind],[data-if],[data-class-if],[data-progress]';
     const templates = [];
     let singles = [];
-    function prepareBindings() {
+    function prepareBindings(values) {
         for (const el of root.querySelectorAll(liveSelector + ',[data-repeat]')) {
             if (el.localName === 'style' || el.parentElement?.closest('[data-bind]')) throw Error();
         }
@@ -23,7 +23,7 @@ ${frameMarkdown}
             templates.push({ anchor, el, size, copies: [] });
         }
         singles = Array.from(root.querySelectorAll(liveSelector));
-        renderValues({});
+        renderValues(values ?? {});
     }
     function numeric(value) {
         if (typeof value !== 'number' && !(typeof value === 'string' && value.trim())) return NaN;

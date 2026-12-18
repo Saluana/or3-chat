@@ -19,6 +19,35 @@ describe('useSidebarPages', () => {
         (global as any).process = { ...originalProcess, client: true };
     });
 
+    it('shares speculative loads without activating a page or retaining a replaced loader', async () => {
+        const { registerSidebarPage, prefetchSidebarPage } = useSidebarPages();
+        const canActivate = vi.fn(() => true);
+        const page = { id: 'warm-page', label: 'Warm', icon: 'test', canActivate };
+        const first = vi.fn(async () => ({ name: 'FirstView' }));
+        const dispose = registerSidebarPage({ ...page, component: first });
+        await Promise.all([prefetchSidebarPage(page.id), prefetchSidebarPage(page.id)]);
+        await prefetchSidebarPage(page.id);
+        expect(first).toHaveBeenCalledOnce();
+        dispose();
+        const second = vi.fn(async () => ({ name: 'ReplacementView' }));
+        const remove = registerSidebarPage({ ...page, component: second });
+        await prefetchSidebarPage(page.id);
+        expect(second).toHaveBeenCalledOnce();
+        expect(canActivate).not.toHaveBeenCalled();
+        remove();
+    });
+
+    it('retries after an offline prefetch without consuming render retries', async () => {
+        const { registerSidebarPage, prefetchSidebarPage } = useSidebarPages();
+        const component = vi.fn(async () => ({ name: 'Online' })).mockRejectedValueOnce(new Error('offline'));
+        const dispose = registerSidebarPage({ id: 'offline', label: 'Offline', icon: 'test', component });
+        await prefetchSidebarPage('offline');
+        expect(component).toHaveBeenCalledOnce();
+        await prefetchSidebarPage('offline');
+        expect(component).toHaveBeenCalledTimes(2);
+        dispose();
+    });
+
     it('registers a sidebar page', () => {
         const { registerSidebarPage, getSidebarPage } = useSidebarPages();
 

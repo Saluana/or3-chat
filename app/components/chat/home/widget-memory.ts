@@ -1,6 +1,7 @@
 import Dexie, { type Table } from 'dexie';
 import { z } from 'zod';
 import { widgetKey } from '~~/shared/workspace-chat-home/generated';
+import { privateCacheEpoch } from '~/utils/private-cache-reset';
 
 // Deliberately outside the workspace sync outbox, like private home drafts.
 const value = z.union([z.boolean(), z.number(), z.string().max(1024)]);
@@ -17,13 +18,44 @@ function store() {
     }
     return table;
 }
+
+// Only admitted designs with controls request progress. Collect their scopes
+// until the current render finishes, then issue one read for the whole batch.
+const pending = new Map<string, Promise<WidgetMemory | undefined>>();
+let batch: { epoch: number; scopes: string[]; rows: Promise<(WidgetMemory | undefined)[]> } | undefined;
+export function prefetchWidgetMemories(scopes: string[]) {
+    const epoch = privateCacheEpoch();
+    for (const scope of scopes) {
+        const key = epoch + ':' + scope;
+        if (pending.has(key)) continue;
+        if (!batch || batch.epoch !== epoch) {
+            const keys: string[] = [];
+            const rows = Promise.resolve().then(() => {
+                if (batch?.scopes === keys) batch = undefined;
+                return store().bulkGet(keys);
+            });
+            batch = { epoch, scopes: keys, rows };
+        }
+        const index = batch.scopes.push(scope) - 1;
+        const initial = batch.rows.then(rows => memory.parse(rows[index] ?? {}))
+            .catch(() => undefined)
+            .finally(() => pending.delete(key));
+        pending.set(key, initial);
+    }
+}
+
+export async function initialWidgetMemory(scope: string) {
+    prefetchWidgetMemories([scope]);
+    const initial = pending.get(privateCacheEpoch() + ':' + scope);
+    return (initial && await initial) ?? readMemory(scope);
+}
 // Archive controls removed by a redesign separately. Reusing a control key
 // restores its value, without counting stale controls against the live limit.
 function prefix(scope: string) { return scope + ':control:'; }
 export const controlKeys = z.array(widgetKey).max(50);
 async function selectedMemory(scope: string, current: WidgetMemory, keys: string[]) {
     const missing = keys.filter(key => !Object.hasOwn(current, key));
-    const saved = await store().bulkGet(missing.map(key => prefix(scope) + key));
+    const saved = missing.length ? await store().bulkGet(missing.map(key => prefix(scope) + key)) : [];
     const selected = Object.fromEntries(Object.entries(current).filter(([key]) => keys.includes(key)));
     missing.forEach((key, i) => {
         const item = saved[i]?.[key];

@@ -1,7 +1,7 @@
 import { effectScope, ref } from 'vue';
 import { expect, it, vi } from 'vitest';
 
-const session = ref({ session: {
+const session = ref({ appAccessAllowed: true, session: {
     user: { id: 'person' }, workspace: { id: 'space' }, authenticated: true,
     role: 'admin', entitlements: ['a'], authorizationRevision: 1,
 } });

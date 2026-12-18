@@ -14,6 +14,14 @@ On older layouts without a saved grid, each tile displays its row’s panel styl
 
 Automatic phone layouts skip hidden artwork and fill its space with the next visible tile. On phones the editing controls replace the chat header. Swipe up or down to scroll the grid above the composer. Hold a widget to drag it across columns or between rows. Moving it into an empty cell leaves its old cell open. Tap an empty cell to add a widget there. **Done** and a successful **Publish** bring back the chat header. When you focus the chat input, Home hides its widgets until you leave the input.
 
+## When Home opens
+
+Placeholder bars reserve space for loading widgets. A portable plugin can show a dimmed, noninteractive sample until its live view arrives. Generated widgets appear once the renderer reports their height. Live data may arrive later or need your approval.
+
+OR3 opens each generated widget in a sandbox using a renderer bundled with the app. It sends the design separately through a private channel. If the signed-in session lacks a valid design for your account, workspace and layout revision, OR3 requests it from workspace storage. If loading fails, check your connection and choose **Retry**.
+
+Offline workspace mode does not restore the published Home layout or its designs. Reconnect to load Home and refresh live sources. Locally saved checklist and timer progress stays on this browser.
+
 ## Make a widget in chat
 
 In a signed-in workspace with private media storage, owners can enable chat tools and ask a model that supports tools to “Make a home widget with a daily launch checklist and a Plan my day button.” Try the preview, ask for adjustments, then hover or focus the widget, open the pin and choose **Add to home**. On a touchscreen the pin is always visible. You can pin several new widgets from the same reply in any order. If Home changed after you requested an edit to an existing widget, ask for a fresh preview before replacing it. Check the text and the chat prompt before sharing. Everyone in the workspace can see the design, settings and prompt. Publishing starts from the current published layout or your theme. Finish any private layout draft first to avoid a revision conflict.
@@ -30,7 +38,7 @@ In a signed-in workspace with private media storage, owners can enable chat tool
 - **Alerts** — Ask for a change alert or a numeric threshold. On Home, choose **Always allow** and enable the alert. The first reading sets a baseline. OR3 checks the source in the background and adds a notification to the bell on a change or threshold crossing. You can also enable desktop notifications. Checks require the signed-in app to stay open and may be delayed by browser sleep. Changing options resets the baseline and preserves your alert settings. Alerts pause until you choose **Always allow** for the new address. Disable the alert or disconnect to stop checks.
 - For live weather, ask for a weather widget and enter a city in the preview or on Home. Ask for animated weather to show a moving symbol for current conditions. With reduced motion enabled the symbol stays still. OR3 sends the city to Open-Meteo for location matching and requests the forecast for those coordinates. Each person chooses their own city. A choice made in the preview is saved locally when you pin it. Select the city to change it or choose **Forget city**. Forgetting a city in a replacement preview takes effect on Home when you publish the update. Hidden views pause weather requests. The chat, generated HTML and shared layout never receive the city you enter here.
 - Generated designs support styled text, CSS art, local dates, clocks, countdowns, timers and checklists. OR3 runs the controls in a sandbox, strips scripts, raw URLs in src or href attributes and input fields, and blocks direct network access. OR3 can fill in text, conditions and progress bars from approved sources. Source permissions stay outside the design. Each design is limited to 64 KiB and eight editable settings. Each design supports up to 50 distinct checklist and timer keys with 64 KiB of active progress. Timers accept 1–1,440 minutes.
-- When all 12 frames are in use, choose **Activate** on a waiting widget to give it a slot.
+- Visible widgets take priority over offscreen ones. If visible cards already occupy all 12 frame slots in the chat, choose **Activate** on a waiting widget to give it a slot.
 
 For a tall chat preview, choose **Expand widget** to read more. If a live widget fails, check whether the source requested a slower refresh, requires access, exceeded the size limit or returned different fields. Retry after fixing the cause.
 

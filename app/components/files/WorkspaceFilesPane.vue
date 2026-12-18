@@ -2,12 +2,11 @@
 import { useIcon } from '~/composables/useIcon';
 import { disclosureMotionDuration } from '~/utils/motion';
 import { downloadBlob } from '~/utils/download-blob';
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { liveQuery } from 'dexie';
 import { shallowRef } from 'vue';
 import { useVirtualizer } from '@tanstack/vue-virtual';
 import { useLocalStorage } from '@vueuse/core';
-import ExplorerMoveDialog from './ExplorerMoveDialog.vue';
 import { useExplorerAvailable } from '~/composables/explorer/explorer-availability';
 import { useExplorerSelection } from '~/composables/explorer/useExplorerSelection';
 import { useExplorerDrag } from '~/composables/explorer/useExplorerDrag';
@@ -24,7 +23,7 @@ import { EXPLORER_MAX_WRITES, explorerItemKey, explorerPlacementId } from '~~/sh
 import type { ExplorerItemRef } from '~~/shared/explorer/records';
 import { explorerRecoveryLabel, type ExplorerFolderRow } from '~~/shared/explorer/tree';
 import AppModal from '~/components/ui/AppModal.vue';
-import WorkspaceFilePreview from './WorkspaceFilePreview.vue';
+import FileRowMenu from './FileRowMenu.vue';
 import PaletteImageThumb from '~/components/search/PaletteImageThumb.vue';
 import { getActiveWorkspaceId, subscribeActiveWorkspaceDb } from '~/db/client';
 import type { Post, Project, FileMeta } from '~/db/schema';
@@ -43,6 +42,9 @@ import type { WorkspaceFileAction } from '~/composables/files/useWorkspaceFileAc
 import { reportError } from '~/utils/errors';
 import { isCloudFileStorageEnabled, isCloudFileStorageConfigured } from '~/core/storage/file-policy';
 import type { StoredAttachment } from '~/components/chat/file-upload-utils';
+
+const ExplorerMoveDialog = defineAsyncComponent(() => import('./ExplorerMoveDialog.vue'));
+const WorkspaceFilePreview = defineAsyncComponent(() => import('./WorkspaceFilePreview.vue'));
 
 const chevronDownIcon = useIcon('ui.chevron.down');
 const chevronRightIcon = useIcon('ui.chevron.right');
@@ -109,7 +111,7 @@ const removeFolderDialog = ref(false);
 const bulkTrash = ref(false);
 const listViewport = ref<HTMLElement | null>(null);
 const rowHeight = 64;
-const fileDetails = ref<Record<string, FileMeta>>({});
+const fileDetails = shallowRef<Record<string, FileMeta>>({});
 const previewSyncStatus = ref<string>();
 const cloudEnabled = useRuntimeConfig().public.ssrAuthEnabled === true;
 const icons = {
@@ -158,16 +160,36 @@ let uploadResultTimer: ReturnType<typeof setTimeout> | undefined;
 const readOnly = ref(false);
 const typeFilter = ref('all');
 const projectFilter = ref('all');
-const projects = ref<Project[]>([]);
+const projects = shallowRef<Project[]>([]);
 const existingCursor = ref('');
 const existingComplete = ref(false);
 const associate = ref(false);
 const remove = ref(false);
+const removeMounted = mountOnOpen(remove);
+const associateMounted = mountOnOpen(associate);
+const renameMounted = mountOnOpen(rename);
+const folderDialogMounted = mountOnOpen(folderDialog);
+const bulkTrashMounted = mountOnOpen(bulkTrash);
+const removeFolderDialogMounted = mountOnOpen(removeFolderDialog);
+// Keep each dialog mounted after first use so closing animations and focus
+// restoration finish normally without mounting six hidden dialogs on entry.
+function mountOnOpen(open: typeof remove) {
+    const mounted = ref(false);
+    watch(open, () => { mounted.value = true; }, { once: true });
+    return mounted;
+}
 const associationProject = ref('');
 let scope: WorkspaceOperationScope | null = null;
+// refresh() installs the live query before it returns. Wait for the first
+// result (including errors) before competing with it for IndexedDB reads.
+const pendingBackfill = shallowRef<WorkspaceOperationScope | null>(null);
+watch([loading, pendingBackfill], ([isLoading, origin]) => {
+    if (isLoading || !origin) return;
+    pendingBackfill.value = null;
+    if (!disposed && origin === scope) void backfillFiles(origin, explorerEnabled.value);
+}, { flush: 'post' });
 let stop: (() => void) | undefined;
 let subscription: { unsubscribe(): void } | undefined;
-let organizationSubscription: { unsubscribe(): void } | undefined;
 let resultTimer: ReturnType<typeof setTimeout> | undefined;
 let generation = 0;
 let timer: ReturnType<typeof setTimeout> | undefined;
@@ -236,15 +258,15 @@ const contentRef = (row: FileListRow): ExplorerItemRef => ({
 function location(row: FileListRow, tree = organization.value?.tree) {
     return tree?.placements.get(explorerItemKey(contentRef(row)))?.parentId ?? null;
 }
-const searchFolders = computed(() => {
+function foldersForSearch(tree: NonNullable<typeof organization.value>['tree'] | undefined) {
     if (!filterActive.value || searchAll.value || folderId.value === null) return;
     const descendants = new Set([folderId.value]);
-    const tree = organization.value?.tree;
     for (const id of descendants) {
         for (const child of tree?.children.get(id) ?? []) descendants.add(child.id);
     }
     return descendants;
-});
+}
+const searchFolders = computed(() => foldersForSearch(organization.value?.tree));
 function compareRows(a: { title: string; updatedAt: number; id: string; type?: string }, b: typeof a) {
     return (sort.value === 'recent' ? b.updatedAt - a.updatedAt : 0)
         || (sort.value === 'type' ? (a.type ?? '').localeCompare(b.type ?? '', undefined, { sensitivity: 'base' }) : 0)
@@ -297,20 +319,32 @@ const virtualizer = useVirtualizer(computed(() => ({
     estimateSize: () => rowHeight,
     getScrollElement: () => listViewport.value,
     getItemKey: index => listRows.value[index]?.key ?? index,
-    overscan: 8,
+    overscan: 4,
 })));
-const renderedRows = computed(() => explorerEnabled.value
-    ? virtualizer.value.getVirtualItems().flatMap(item => {
+const renderedRows = computed(() => {
+    if (!explorerEnabled.value) return listRows.value.map((row, index) => ({ ...row, start: 0, index }));
+    const range = virtualizer.value.getVirtualItems();
+    // The viewport mounts with the first result and can initially measure 0.
+    // Render one bounded range until the virtualizer has a usable rectangle.
+    if (!range.length) return listRows.value.slice(0, 12).map((row, index) => ({
+        ...row, start: index * rowHeight, index,
+    }));
+    return range.flatMap(item => {
         const row = listRows.value[item.index];
         return row ? [{ ...row, start: item.start, index: item.index }] : [];
-    })
-    : listRows.value.map((row, index) => ({ ...row, start: 0, index })));
+    });
+});
 const toolbarBeforeDrag = ref(false);
+// Hold the upload status height during a drag: its timed dismissal would
+// otherwise shift every row under a stationary pointer before the drop.
+const statusRegion = ref<HTMLElement | null>(null);
+const statusHeightBeforeDrag = ref(0);
 const { directive: vExplorerDrag, announcement: dragAnnouncement, dragging } = useExplorerDrag({
     enabled: computed(() => activeExplorer.value && !readOnly.value && !busy.value),
     viewport: listViewport,
     start: id => {
         toolbarBeforeDrag.value = selectedRows.value.size > 0;
+        statusHeightBeforeDrag.value = statusRegion.value?.offsetHeight ?? 0;
         if (!selectedRows.value.has(id)) { clearSelection(); choose(id); }
     },
     move: destination => { void moveSelection(destination); },
@@ -510,7 +544,7 @@ async function focusListRow(index: number, select: boolean) {
     }
 }
 function listKey(event: KeyboardEvent) {
-    if (!activeExplorer.value || event.isComposing || !(event.target instanceof HTMLElement)
+    if (event.defaultPrevented || !activeExplorer.value || event.isComposing || !(event.target instanceof HTMLElement)
         || event.target.closest('input:not([type="checkbox"]),textarea,[contenteditable="true"]')) return;
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'a') {
         event.preventDefault();
@@ -653,14 +687,17 @@ function formatSize(row: FileListRow) {
     if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + ' KB';
     return (bytes / (1024 * 1024)).toFixed(1) + ' MB';
 }
+const timeFormat = new Intl.DateTimeFormat([], { hour: 'numeric', minute: '2-digit' });
+const dateFormat = new Intl.DateTimeFormat([], { month: 'short', day: 'numeric' });
+const fullDateFormat = new Intl.DateTimeFormat([], { month: 'short', day: 'numeric', year: 'numeric' });
 function modifiedDate(row: FileListRow) {
     // Dexie timestamps use Unix seconds.
     const date = new Date(row.updated_at * 1000);
     if (Number.isNaN(date.getTime())) return '—';
     const today = new Date();
     return date.toDateString() === today.toDateString()
-        ? 'Today, ' + date.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
-        : date.toLocaleDateString([], { month: 'short', day: 'numeric', year: date.getFullYear() === today.getFullYear() ? undefined : 'numeric' });
+        ? 'Today, ' + timeFormat.format(date)
+        : (date.getFullYear() === today.getFullYear() ? dateFormat : fullDateFormat).format(date);
 }
 function textCoverage(row: Post) {
     if (row.postType === 'doc') return 'Document text is searchable';
@@ -734,23 +771,33 @@ async function refresh() {
         origin.assertCurrent(); readOnly.value = !origin.writable;
         const term = query.value.trim(); const inTrash = trash.value;
         const type = typeFilter.value; const projectId = projectFilter.value; const pageSize = limit.value;
-        const palette = term && !inTrash ? (await import('~/composables/search/useCommandPalette')).useCommandPalette() : null;
+        // The first Files search can beat the shell's idle registration of
+        // document and file sources. Wait for them before warming the index.
+        const search = term && !inTrash ? await import('~/composables/search/useCommandPalette') : null;
+        if (search) await search.ensurePaletteHostContext();
+        const palette = search?.useCommandPalette();
         if (palette && !palette.getCoordinator()) await palette.warm();
         if (disposed || current !== generation) return;
         // Observe the bounded result itself. Changes to unrelated transfers or
         // file metadata cannot trigger a full catalog refresh.
         subscription = liveQuery(async () => {
             origin.assertCurrent();
-            const currentProjects = await origin.db.projects.filter(project => !project.deleted).toArray();
+            const [currentProjects, items, foldersResult] = await Promise.all([
+                origin.db.projects.filter(project => !project.deleted).toArray(),
+                explorerEnabled.value ? listExplorerItems(origin.db, inTrash ? 'trash' : 'active') : null,
+                explorerEnabled.value ? readExplorerOrganization(origin, filesScope).then(
+                    state => ({ state, message: '' }),
+                    cause => ({ state: undefined, message: fileErrorMessage(cause, 'Folders could not be loaded.') }),
+                ) : null,
+            ]);
             const project = projectId === 'all' ? undefined : currentProjects.find(row => row.id === projectId);
             const missingProject = projectId !== 'all' && (!project || project.deleted);
             const members = project && !project.deleted ? new Set(normalizeProjectData(project.data)
                 .filter(item => item.kind === 'doc' || item.kind === 'file').map(item => item.id)) : null;
-            const items = explorerEnabled.value ? await listExplorerItems(origin.db, inTrash ? 'trash' : 'active') : null;
             let ids: Set<string> | undefined;
             if (palette) {
-                const tree = organization.value?.tree;
-                const folders = searchFolders.value;
+                const tree = foldersResult?.state?.tree ?? organization.value?.tree;
+                const folders = foldersForSearch(tree);
                 const eligible = items ? new Set(items.filter(item => {
                     if (type === 'image' && !item.file?.mime_type.startsWith('image/')) return false;
                     if (!folders) return true;
@@ -775,7 +822,7 @@ async function refresh() {
                         updated_at: item.updatedAt, clock: item.clock, coverage: item.textCoverage }];
                 });
                 origin.assertCurrent();
-                return { projects: currentProjects, missingProject, rows, metadata, more: false };
+                return { foldersResult, projects: currentProjects, missingProject, rows, metadata, more: false };
             }
             const collection = origin.db.posts.orderBy('updated_at').reverse().filter(row =>
                 ['doc', FILE_CATALOG_POST_TYPE].includes(row.postType) && !row.deleted
@@ -799,13 +846,23 @@ async function refresh() {
                 if (batch.length < count) break;
             }
             origin.assertCurrent();
-            return { projects: currentProjects, missingProject,
+            return { foldersResult, projects: currentProjects, missingProject,
                 rows: candidates.slice(0, pageSize),
                 metadata: Object.fromEntries(metadata), more: candidates.length > pageSize };
         }).subscribe({ next: snapshot => {
+            if (disposed || current !== generation || origin !== scope) return;
             clearTimeout(resultTimer);
-            resultTimer = setTimeout(() => {
+            const applySnapshot = () => {
                 if (disposed || current !== generation || origin !== scope) return;
+                const folders = snapshot.foldersResult;
+                if (folders?.message) organizationError.value = folders.message;
+                if (folders?.state) {
+                    organization.value = folders.state;
+                    const folder = folderId.value;
+                    if (folder && folders.state.tree.folders.get(folder)?.deleted !== false) {
+                        navigateFolder(folders.state.tree.folderLocations.get(folder)?.parentId ?? null);
+                    }
+                }
                 projects.value = snapshot.projects; rows.value = snapshot.rows;
                 fileDetails.value = snapshot.metadata; more.value = snapshot.more;
                 error.value = ''; loading.value = false;
@@ -819,9 +876,12 @@ async function refresh() {
                     }
                 }
                 if (snapshot.missingProject) projectFilter.value = 'all';
-            }, 40);
+            };
+            if (loading.value) applySnapshot();
+            else resultTimer = setTimeout(applySnapshot, 40);
         }, error: caught => {
             if (disposed || current !== generation || origin !== scope) return;
+            clearTimeout(resultTimer);
             error.value = fileErrorMessage(caught, 'Files could not be loaded. Try again.');
             loading.value = false;
         } });
@@ -1310,13 +1370,13 @@ watch(() => props.recordId, id => {
 function resetScope(resumePreviewId?: string) {
     if (disposed) return;
     undo.clear();
-    generation++; scope = null; organization.value = undefined;
+    generation++; scope = null; pendingBackfill.value = null; organization.value = undefined;
     filesWorkspace.value = getActiveWorkspaceId() ?? 'local';
     clearSelection(); revealId = undefined; rows.value = []; fileDetails.value = {}; clearPreview(); rename.value = false;
     folderDialog.value = false; moveDialog.value = false; removeFolderDialog.value = false; bulkTrash.value = false;
     associate.value = false; remove.value = false; existingCursor.value = ''; existingComplete.value = false;
     failures.value = []; uploadResult.value = ''; clearTimeout(uploadResultTimer); projects.value = []; readOnly.value = true; projectFilter.value = 'all'; actionTarget.value = null;
-    organizationSubscription?.unsubscribe(); clearTimeout(resultTimer);
+    clearTimeout(resultTimer);
     subscription?.unsubscribe(); subscription = undefined; void initialize(resumePreviewId);
 }
 watch([
@@ -1350,7 +1410,7 @@ function softenLayoutChange(page: HTMLElement) {
     if (changed && disclosureMotionDuration())
         page.querySelector('.files-content')?.animate([{ opacity: 0.35 }, { opacity: 1 }], { duration: 220, easing: 'ease-out' });
 }
-onMounted(async () => {
+onMounted(() => {
     if (pageElement.value) {
         const page = pageElement.value;
         // Match DocumentEditorRoot.css: full-pane inspector below 720px.
@@ -1360,26 +1420,10 @@ onMounted(async () => {
         });
         resizeObserver.observe(pageElement.value);
     }
-    stop = subscribeActiveWorkspaceDb(() => resetScope());
-    await initialize();
 });
-function observeOrganization(origin: WorkspaceOperationScope) {
-    organizationSubscription?.unsubscribe();
-    organizationSubscription = liveQuery(async () => readExplorerOrganization(origin, filesScope)).subscribe({
-        next: state => {
-            if (disposed || origin !== scope) return;
-            organization.value = state;
-            const folder = folderId.value;
-            if (folder && state.tree.folders.get(folder)?.deleted !== false) {
-                navigateFolder(state.tree.folderLocations.get(folder)?.parentId ?? null);
-            } else if (folder && !searchAll.value && !trash.value && query.value.trim()) {
-                scheduleFilesRefresh();
-            }
-        },
-        error: cause => {
-            if (!disposed && origin === scope) organizationError.value = fileErrorMessage(cause, 'Folders could not be loaded.');
-        },
-    });
+if (typeof window !== 'undefined') {
+    stop = subscribeActiveWorkspaceDb(() => resetScope());
+    void initialize();
 }
 async function initialize(resumePreviewId?: string) {
     const initialPreview = previewGeneration;
@@ -1389,10 +1433,9 @@ async function initialize(resumePreviewId?: string) {
         origin = scope;
         origin.assertCurrent();
         if (disposed || origin !== scope) return;
-        if (explorerEnabled.value) observeOrganization(origin);
+        pendingBackfill.value = origin.writable ? origin : null;
         await refresh();
         if (disposed || origin !== scope) return;
-        if (origin.writable) void backfillFiles(origin, explorerEnabled.value);
         const recordId = resumePreviewId ?? props.recordId;
         if (recordId && initialPreview === previewGeneration) await open(recordId);
     } catch (caught) {
@@ -1445,7 +1488,7 @@ async function catalogExistingImages(origin: WorkspaceOperationScope) {
         cursor = batch[batch.length - 1]!.hash;
     }
 }
-onBeforeUnmount(() => { resizeObserver?.disconnect(); disposed = true; generation++; clearTimeout(typeaheadTimer); clearPreview(); clearTimeout(timer); clearTimeout(uploadResultTimer); stop?.(); subscription?.unsubscribe(); organizationSubscription?.unsubscribe(); clearTimeout(resultTimer); });
+onBeforeUnmount(() => { resizeObserver?.disconnect(); disposed = true; generation++; clearTimeout(typeaheadTimer); clearPreview(); clearTimeout(timer); clearTimeout(uploadResultTimer); stop?.(); subscription?.unsubscribe(); clearTimeout(resultTimer); });
 </script>
 
 <template>
@@ -1524,7 +1567,7 @@ onBeforeUnmount(() => { resizeObserver?.disconnect(); disposed = true; generatio
                     <template #actions><UButton size="workspace" label="Refresh files" color="neutral" variant="ghost" @click="refresh" /></template>
                 </UAlert>
             </div>
-            <div role="status">
+            <div ref="statusRegion" role="status" :style="dragging && statusHeightBeforeDrag ? { minHeight: statusHeightBeforeDrag + 'px' } : undefined">
                 <Transition name="or3-fade" mode="out-in">
                     <div v-if="uploadStatus" key="uploading" class="files-upload">
                         <div class="files-upload-line">
@@ -1622,9 +1665,11 @@ onBeforeUnmount(() => { resizeObserver?.disconnect(); disposed = true; generatio
                             </div>
                             <span class="files-type-column">Folder</span><span class="files-project-column" /><span class="files-date-column" /><span class="files-size-column" />
                             <div class="files-row-actions">
-                                <UDropdownMenu :ui="menuUi" :items="folderActions(entry.folder)" @update:open="open => { if (open) selectRowMenu(entry.key); }">
-                                    <UButton size="workspace" :icon="icons.more.value" :aria-label="'More actions for ' + entry.folder.payload.name" color="neutral" variant="ghost" square />
-                                </UDropdownMenu>
+                                <FileRowMenu :icon="icons.more.value" :label="'More actions for ' + entry.folder.payload.name" @activate="selectRowMenu(entry.key)">
+                                    <UDropdownMenu default-open :ui="menuUi" :items="folderActions(entry.folder)" @update:open="open => { if (open) selectRowMenu(entry.key); }">
+                                        <UButton size="workspace" :icon="icons.more.value" :aria-label="'More actions for ' + entry.folder.payload.name" color="neutral" variant="ghost" square />
+                                    </UDropdownMenu>
+                                </FileRowMenu>
                             </div>
                         </template>
                         <template v-else>
@@ -1658,14 +1703,18 @@ onBeforeUnmount(() => { resizeObserver?.disconnect(); disposed = true; generatio
                         <div class="files-row-actions">
                             <template v-if="trash">
                                 <UButton size="workspace" label="Restore" color="neutral" variant="ghost" :disabled="busy || readOnly" @click="withFileRow(row, current => change(current, { trashed: false }))" />
-                                <UDropdownMenu :ui="menuUi" :content="{ align: 'end', sideOffset: 6 }" :items="[{ label: 'Remove entry', color: 'error', disabled: busy || readOnly, onSelect: () => withFileRow(row, current => { error = ''; actionTarget = current; remove = true; }) }]">
+                                <FileRowMenu :icon="icons.more.value" :label="'More actions for ' + row.title">
+                                    <UDropdownMenu default-open :ui="menuUi" :content="{ align: 'end', sideOffset: 6 }" :items="[{ label: 'Remove entry', color: 'error', disabled: busy || readOnly, onSelect: () => withFileRow(row, current => { error = ''; actionTarget = current; remove = true; }) }]">
+                                        <UButton size="workspace" :icon="icons.more.value" :aria-label="'More actions for ' + row.title" color="neutral" variant="ghost" square />
+                                    </UDropdownMenu>
+                                </FileRowMenu>
+                            </template>
+                            <FileRowMenu v-else :icon="icons.more.value" :label="'More actions for ' + row.title" @activate="selectRowMenu(entry.key)">
+                                <UDropdownMenu default-open :ui="menuUi" :content="{ align: 'end', sideOffset: 6 }" :items="rowActions(row)"
+                                    @update:open="open => { if (open) selectRowMenu(entry.key); }">
                                     <UButton size="workspace" :icon="icons.more.value" :aria-label="'More actions for ' + row.title" color="neutral" variant="ghost" square />
                                 </UDropdownMenu>
-                            </template>
-                            <UDropdownMenu v-else :ui="menuUi" :content="{ align: 'end', sideOffset: 6 }" :items="rowActions(row)"
-                                @update:open="open => { if (open) selectRowMenu(entry.key); }">
-                                <UButton size="workspace" :icon="icons.more.value" :aria-label="'More actions for ' + row.title" color="neutral" variant="ghost" square />
-                            </UDropdownMenu>
+                            </FileRowMenu>
                         </div>
                         </template>
                         </template>
@@ -1689,8 +1738,8 @@ onBeforeUnmount(() => { resizeObserver?.disconnect(); disposed = true; generatio
             </div>
         </aside>
         </Transition>
-        <ExplorerMoveDialog v-if="activeExplorer" v-model="moveDialog" label="Files" :folders="destinations" :busy="busy" :error="organizationError" :create-folder="createMoveDestination" @move="moveSelection" />
-        <AppModal v-model:open="removeFolderDialog" title="Remove folder, keep contents">
+        <ExplorerMoveDialog v-if="activeExplorer && moveDialog" v-model="moveDialog" label="Files" :folders="destinations" :busy="busy" :error="organizationError" :create-folder="createMoveDestination" @move="moveSelection" />
+        <AppModal v-if="removeFolderDialogMounted" v-model:open="removeFolderDialog" title="Remove folder, keep contents">
             <p v-if="folderRemoval">
                 {{ folderRemoval.counts.file }} {{ folderRemoval.counts.file === 1 ? 'file' : 'files' }},
                 {{ folderRemoval.counts.document }} {{ folderRemoval.counts.document === 1 ? 'document' : 'documents' }} and
@@ -1704,14 +1753,14 @@ onBeforeUnmount(() => { resizeObserver?.disconnect(); disposed = true; generatio
                 <UButton size="workspace" label="Remove folder" :loading="busy" @click="finishRemoveFolder" />
             </template>
         </AppModal>
-        <AppModal v-model:open="bulkTrash" :title="bulkTrashLabel">
+        <AppModal v-if="bulkTrashMounted" v-model:open="bulkTrash" :title="bulkTrashLabel">
             <p>You can restore these items from Files Trash.</p>
             <template #footer>
                 <UButton size="workspace" label="Cancel" color="neutral" variant="ghost" @click="bulkTrash = false" />
                 <UButton size="workspace" color="error" label="Move to Trash" :loading="busy" @click="executeBulkTrash" />
             </template>
         </AppModal>
-        <AppModal v-model:open="folderDialog" :title="editingFolder ? 'Rename folder in Files' : 'New folder in ' + folderLabel">
+        <AppModal v-if="folderDialogMounted" v-model:open="folderDialog" :title="editingFolder ? 'Rename folder in Files' : 'New folder in ' + folderLabel">
             <form id="files-folder-form" @submit.prevent="saveFolder">
                 <UInput v-model="folderName" aria-label="Folder name" class="w-full" size="workspace" />
                 <UAlert v-if="folderFormError" role="alert" :description="folderFormError" color="error" variant="soft" class="mt-3" />
@@ -1721,13 +1770,13 @@ onBeforeUnmount(() => { resizeObserver?.disconnect(); disposed = true; generatio
                 <UButton size="workspace" :label="editingFolder ? 'Save name' : 'Create folder'" form="files-folder-form" type="submit" :loading="busy" :disabled="!folderName.trim()" />
             </template>
         </AppModal>
-        <AppModal v-model:open="rename" title="Rename item" close-label="Close">
+        <AppModal v-if="renameMounted" v-model:open="rename" title="Rename item" close-label="Close">
             <p class="mb-3 text-sm text-muted">This changes the shared title in Files and projects.</p>
             <UInput v-model="newTitle" aria-label="Item title" class="w-full" size="workspace" @keydown.enter="renameOnEnter" />
             <UAlert v-if="error" role="alert" color="error" variant="soft" title="Could not rename item" :description="error" class="mt-4" />
             <template #footer><UButton size="workspace" label="Save title" :loading="busy" :disabled="readOnly || !newTitle.trim()" @click="submitRename" /></template>
         </AppModal>
-        <AppModal v-model:open="associate" title="Add to project" close-label="Close">
+        <AppModal v-if="associateMounted" v-model:open="associate" title="Add to project" close-label="Close">
             <USelect v-model="associationProject" aria-label="Project" class="w-full" size="workspace" :ui="{ content: 'min-w-[240px] max-w-[calc(100vw-2rem)]' }" :items="projects.map(project => ({ label: project.name, value: project.id }))" />
             <UAlert v-if="error" role="alert" color="error" variant="soft" title="Could not update project" :description="error" class="mt-4" />
             <template #footer>
@@ -1735,7 +1784,7 @@ onBeforeUnmount(() => { resizeObserver?.disconnect(); disposed = true; generatio
                 <UButton size="workspace" label="Add to project" :disabled="busy || readOnly || !associationProject" @click="associateItem()" />
             </template>
         </AppModal>
-        <AppModal v-model:open="remove" :title="actionTarget?.postType === 'doc' ? 'Remove document?' : 'Remove from Files?'" close-label="Cancel">
+        <AppModal v-if="removeMounted" v-model:open="remove" :title="actionTarget?.postType === 'doc' ? 'Remove document?' : 'Remove from Files?'" close-label="Cancel">
             <p>{{ actionTarget?.title }} will be removed from Files. Copies used by chats and other saved work will remain available.</p>
             <UAlert v-if="error" role="alert" color="error" variant="soft" title="Could not remove item" :description="error" class="mt-4" />
             <template #footer><UButton size="workspace" :label="actionTarget?.postType === 'doc' ? 'Remove document' : 'Remove catalog entry'" color="error" :disabled="busy || readOnly" @click="removeCatalog" /></template>
@@ -1785,6 +1834,8 @@ onBeforeUnmount(() => { resizeObserver?.disconnect(); disposed = true; generatio
 .files-inspector-enter-active, .files-inspector-leave-active { transition: flex-basis var(--app-motion-duration-medium, 200ms) var(--app-motion-easing-standard, cubic-bezier(0, 0, 0.2, 1)), min-width var(--app-motion-duration-medium, 200ms) var(--app-motion-easing-standard, cubic-bezier(0, 0, 0.2, 1)), width var(--app-motion-duration-medium, 200ms) var(--app-motion-easing-standard, cubic-bezier(0, 0, 0.2, 1)), opacity var(--app-motion-duration-medium, 200ms) var(--app-motion-easing-standard, cubic-bezier(0, 0, 0.2, 1)), transform var(--app-motion-duration-medium, 200ms) var(--app-motion-easing-standard, cubic-bezier(0, 0, 0.2, 1)); }
 .files-inspector-enter-from, .files-inspector-leave-to { flex-basis: 0; min-width: 0; width: 0; opacity: 0; transform: translateX(1rem); }
 .files-inspector-compact.files-inspector-enter-from, .files-inspector-compact.files-inspector-leave-to { width: 100%; transform: translateX(100%); }
+/* A closed inspector still slides over the list; let presses reach the rows beneath it. */
+.files-inspector-leave-active { pointer-events: none; }
 @container (min-width: 720px) and (max-width: 1119px) {
     .files-inspector { flex-basis: 300px; width: 300px; min-width: 300px; }
     .files-inspector-enter-from, .files-inspector-leave-to { flex-basis: 0; width: 0; min-width: 0; }

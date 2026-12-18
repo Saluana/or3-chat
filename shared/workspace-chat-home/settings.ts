@@ -9,4 +9,7 @@ export interface WorkspaceHomeSettings {
     canEdit: boolean;
     canUploadArtwork: boolean;
     readFailed?: true;
+    /** Transient delivery alongside the authenticated snapshot, never stored in the layout. */
+    designs?: Record<string, string>;
+    designScope?: { userId: string; workspaceId: string; revision: number };
 }

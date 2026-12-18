@@ -93,6 +93,9 @@
                                 :aria-label="item.label"
                                 aria-describedby="rail-reorder-hint"
                                 aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown"
+                                @pointerenter="item.kind === 'page' && prefetchSidebarPage(item.page.id)"
+                                @focus="item.kind === 'page' && prefetchSidebarPage(item.page.id)"
+                                @pointerdown="item.kind === 'page' && prefetchSidebarPage(item.page.id)"
                                 @click="() => activateItem(item)"
                             >
                                 <AppIcon
@@ -190,6 +193,9 @@
                                 :aria-label="item.label"
                                 aria-describedby="rail-reorder-hint"
                                 aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown"
+                                @pointerenter="item.kind === 'page' && prefetchSidebarPage(item.page.id)"
+                                @focus="item.kind === 'page' && prefetchSidebarPage(item.page.id)"
+                                @pointerdown="item.kind === 'page' && prefetchSidebarPage(item.page.id)"
                                 @click="() => activateItem(item)"
                             >
                                 <AppIcon
@@ -408,7 +414,7 @@ function createCollapsedPageButtonProps(state?: 'active') {
 const pageButtonProps = createCollapsedPageButtonProps();
 const pageButtonActiveProps = createCollapsedPageButtonProps('active');
 
-const { listSidebarPages } = useSidebarPages();
+const { listSidebarPages, prefetchSidebarPage } = useSidebarPages();
 const { activePageId, setActivePage } = useActiveSidebarPage();
 const activeRailItem = computed(() =>
     dashboardOpen.value ? DASHBOARD_RAIL_ID : activePageId.value

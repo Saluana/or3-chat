@@ -43,12 +43,12 @@ import {
     PORTABLE_PROFILE_NAME,
     defaultHostAbi,
     detectBrowserEngine,
+    preparePortableWorker,
     startPortableWorker,
 } from '~~/shared/plugins/isolation/portable-bootstrap';
 import { PORTABLE_FRAME_CSP } from '~~/shared/plugins/isolation/containment-policy';
 import {
     PORTABLE_FRAME_SANDBOX,
-    PORTABLE_FRAME_URL,
     type HostFrameElementPort,
 } from '~~/shared/plugins/isolation/portable-frame-transport';
 import {
@@ -59,10 +59,12 @@ import {
 } from '~~/shared/plugins/isolation/capability-bridge';
 import { preparePortableImageResponse } from './portable-image-response';
 import { clientSources, type PortableClientSource } from './portable-client-sources';
-export type { PortableClientSource } from './portable-client-sources';
+// Keep direct type imports compatible. Only the declaration in sources is auto-imported.
+export { type PortableClientSource } from './portable-client-sources';
 import { requestWorkspacePluginReconcile } from './workspace-plugin-coordinator';
 import { isPluginPauseReason, type PluginPauseReason } from '~~/shared/plugins/access-policy';
 import { resolvePackageDescriptor } from '~~/shared/plugins/descriptor-resolver';
+import { buildPluginPackageAssetUrl } from '~~/shared/plugins/module-v2-loader';
 import { getKvByName, getKvRecordByName, setKvByName, tombstoneKvByName } from '~/db/kv';
 import { getCachedSessionContext, refreshCachedSessionContext } from '~/composables/auth/useSessionContext';
 import { getActiveWorkspaceId, getDb, getWorkspaceGeneration } from '~/db/client';
@@ -163,12 +165,16 @@ const pendingStarts = new Map<string, {
     workspaceId: string;
     descriptorKey: string;
     promise: Promise<PortableActivation>;
+    controller: AbortController;
 }>();
 
 function claimActivationEpoch(pluginId: string): number {
+    const pending = pendingStarts.get(pluginId);
     pendingStarts.delete(pluginId);
     const next = (activationEpochs.get(pluginId) ?? 0) + 1;
     activationEpochs.set(pluginId, next);
+    // Cleanup can synchronously withdraw contributions. Fence those callbacks first.
+    pending?.controller.abort();
     return next;
 }
 
@@ -180,7 +186,7 @@ function createHiddenFrame(): HostFrameElementPort {
     const frame = document.createElement('iframe');
     // No `allow-same-origin`: the worker inherits the frame's opaque origin.
     frame.setAttribute('sandbox', PORTABLE_FRAME_SANDBOX);
-    frame.setAttribute('src', PORTABLE_FRAME_URL);
+    // The transport sets src once, after installing its message listener.
     frame.setAttribute('aria-hidden', 'true');
     frame.setAttribute('tabindex', '-1');
     frame.style.position = 'fixed';
@@ -745,19 +751,22 @@ export async function activatePortableClient(
 ): Promise<PortableActivation> {
     const { id, descriptorKey } = input.descriptor;
     const epoch = claimActivationEpoch(id);
-    const promise = startPortableClient(input, epoch);
+    const controller = new AbortController();
+    const promise = startPortableClient(input, epoch, controller.signal);
     if (holdsActivationEpoch(id, epoch)) {
-        pendingStarts.set(id, { workspaceId: input.workspaceId, descriptorKey, promise });
-    }
+        pendingStarts.set(id, { workspaceId: input.workspaceId, descriptorKey, promise, controller });
+    } else controller.abort();
     try {
         return await promise;
     } finally {
+        if (activations.get(id)?.epoch !== epoch || activations.get(id)?.status !== 'active') controller.abort();
         if (pendingStarts.get(id)?.promise === promise) pendingStarts.delete(id);
     }
 }
 
-async function startPortableClient(input: ActivatePortableInput, epoch: number): Promise<PortableActivation> {
-    const { descriptor, workspaceId } = input;
+async function startPortableClient(input: ActivatePortableInput, epoch: number, signal: AbortSignal): Promise<PortableActivation> {
+    const { workspaceId } = input;
+    let descriptor = input.descriptor;
     const pluginId = descriptor.id;
     function emptyActivation(): InternalActivation {
         return {
@@ -824,6 +833,11 @@ async function startPortableClient(input: ActivatePortableInput, epoch: number):
         if (resolution.status === 'blocked') {
             return blocked(resolution.failure.code, resolution.failure.message);
         }
+        if (resolution.descriptor.descriptorKey !== descriptor.descriptorKey || resolution.descriptor.trust !== 'isolated-client') {
+            return blocked('descriptor-key-mismatch', 'The isolated plugin selection changed.');
+        }
+        // Only the descriptor that was actually re-hashed may select bytes.
+        descriptor = resolution.descriptor;
     }
 
     const clientEntry = descriptor.artifact.client;
@@ -834,13 +848,46 @@ async function startPortableClient(input: ActivatePortableInput, epoch: number):
 
     if (!holdsActivationEpoch(pluginId, epoch)) return superseded();
 
-    /**
-     * The server mints the activation before any sandbox starts: it seals the
-     * plugin, workspace, acting user, generation, selected package digest and
-     * approved grants into an opaque handle. The sandbox never sees or names
-     * those fields, and the capability route resolves the handle on every call.
-     */
-    const minted = await mintHostActivation(pluginId, workspaceId, () => holdsActivationEpoch(pluginId, epoch));
+    let moduleUrl: string;
+    try {
+        moduleUrl = buildPluginPackageAssetUrl({ pluginId, packageDigest: descriptor.artifact.packageDigest, entryPath: clientEntry.entry });
+    } catch {
+        return blocked('catalog-artifact-mismatch', 'The selected package has an invalid client entry');
+    }
+    const launch = {
+        release: {
+            releaseId: descriptor.artifact.packageDigest,
+            pluginId,
+            packageTreeSha256: descriptor.artifact.packageDigest,
+            clientEntryDigest: clientEntry.digest,
+            moduleUrl,
+        },
+        profile: {
+            profile: PORTABLE_PROFILE_NAME,
+            minHostAbiVersion: 1,
+            requiredFeatures: [PORTABLE_CLIENT_FEATURE],
+        },
+        abi: defaultHostAbi(),
+        engine: detectBrowserEngine(),
+        workspaceId,
+        loadServedBytes: async (url: string) => {
+            const response = await fetch(url, { credentials: 'same-origin', signal });
+            if (!response.ok) throw new Error(`Package entry request failed (${response.status})`);
+            return { bytes: await response.arrayBuffer(), contentType: response.headers.get('content-type') ?? undefined };
+        },
+        createFrame: createHiddenFrame,
+        addWindowMessageListener,
+        hostOrigin: window.location.origin,
+        csp: PORTABLE_FRAME_CSP,
+    };
+    // Only a verified, digest-addressed manifest can speculate. Legacy
+    // callers still authorize first. Neither path sends bytes until the
+    // minted package and every grant have matched the selected descriptor.
+    const mint = mintHostActivation(pluginId, workspaceId, () => holdsActivationEpoch(pluginId, epoch));
+    const preparation = input.runtimeEntry !== undefined && descriptor.artifact.clientEntry === clientEntry.entry
+        ? preparePortableWorker(launch) : undefined;
+    if (preparation) signal.addEventListener('abort', preparation.cancel, { once: true });
+    const minted = await mint;
     if (!holdsActivationEpoch(pluginId, epoch)) {
         if (minted.ok) void revokeHostActivationHandle(minted.activationId);
         return superseded();
@@ -878,28 +925,14 @@ async function startPortableClient(input: ActivatePortableInput, epoch: number):
     activations.set(pluginId, base);
 
     const grants = readGrants(descriptor);
-    const moduleUrl = `/api/plugins/packages/${encodeURIComponent(pluginId)}/${descriptor.artifact.packageDigest}/${clientEntry.entry}`;
     const postCapability = createHttpCapabilityTransport();
     // The activation handle is host-minted and page-side only; the sandbox
     // cannot name a plugin, generation or grant list of its own.
     const activationId = minted.activationId;
 
-    const started = await startPortableWorker({
-        release: {
-            releaseId: descriptor.artifact.packageDigest,
-            pluginId,
-            packageTreeSha256: descriptor.artifact.packageDigest,
-            clientEntryDigest: clientEntry.digest,
-            moduleUrl,
-        },
-        profile: {
-            profile: PORTABLE_PROFILE_NAME,
-            minHostAbiVersion: 1,
-            requiredFeatures: [PORTABLE_CLIENT_FEATURE],
-        },
-        abi: defaultHostAbi(),
-        engine: detectBrowserEngine(),
-        workspaceId,
+    const start: typeof startPortableWorker = preparation?.start ?? startPortableWorker;
+    const started = await start({
+        ...launch,
         generation,
         grants,
         ...(descriptor.effectiveGrants.includes('ai.images.generate') ? {
@@ -962,17 +995,6 @@ async function startPortableClient(input: ActivatePortableInput, epoch: number):
                 markPortableClientActivationStale(pluginId, epoch, generation, refusal.code);
             },
         }),
-        loadServedBytes: async (url) => {
-            const response = await fetch(url, { credentials: 'same-origin' });
-            if (!response.ok) {
-                throw new Error(`Package entry request failed (${response.status})`);
-            }
-            return { bytes: await response.arrayBuffer(), contentType: response.headers.get('content-type') ?? undefined };
-        },
-        createFrame: createHiddenFrame,
-        addWindowMessageListener,
-        hostOrigin: window.location.origin,
-        csp: PORTABLE_FRAME_CSP,
         // Session identity is captured for the capability echo below; the
         // sandbox stamps its own copy on every request.
         onEvent: (event) => recordEvent(pluginId, epoch, event),

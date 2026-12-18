@@ -268,7 +268,7 @@
                             @click="toggleTheme"
                         />
                     </UTooltip>
-                    <NotificationsNotificationBell
+                    <LazyNotificationsNotificationBell
                         v-if="showNotificationBell"
                         :button-props="notificationButtonProps"
                         button-class="pointer-events-auto backdrop-blur"
@@ -611,7 +611,8 @@ import type { ThemePlugin } from '~/plugins/90.theme.client';
 import type { PanePluginApi } from '~/plugins/pane-plugin-api.client';
 import { usePageShellTheme } from '~/composables/core/usePageShellTheme';
 import { CORE_APP_COMPONENT_DEFAULTS } from '~/theme/_shared/theme-components-registry';
-import { loadAsyncComponent } from '~/utils/prefetch-when-idle';
+import { useSidebarPages } from '~/composables/sidebar/useSidebarPages';
+import { loadAsyncComponent, prefetchWhenIdle } from '~/utils/prefetch-when-idle';
 import {
     validateDbRecordWithRetry,
     type ValidationStatus,
@@ -641,7 +642,7 @@ import {
 import { useCommandPaletteShortcut } from '~/composables/search/useCommandPaletteShortcut';
 import MobilePaneNavigation from './chat/MobilePaneNavigation.vue';
 import { mobileChatNavigationKey, type MobileNavigation } from './chat/mobile-navigation';
-import { LIBRARY_PANE_ID, useRailLayout } from '~/composables/sidebar/useRailLayout';
+import { LIBRARY_PAGE_ID, LIBRARY_PANE_ID, useRailLayout } from '~/composables/sidebar/useRailLayout';
 import { pluginLibraryAvailable, sidebarPluginPages } from '~/composables/sidebar/useActiveSidebarPage';
 import {
     useSystemPromptsModal,
@@ -716,7 +717,15 @@ const dashboardEnabled = computed(() => or3Config.features.dashboard.enabled);
 const workspaceTabsEnabled = computed(
     () => or3Config.features.workspaceTabs.enabled
 );
-const { getPaneApp, listPaneApps } = usePaneApps();
+const { getPaneApp, listPaneApps, prefetchPaneApp } = usePaneApps();
+const { prefetchSidebarPage } = useSidebarPages();
+onMounted(() => {
+    // One shared queue for expanded and collapsed navigation, including the Files pane.
+    prefetchWhenIdle([() => Promise.all([
+        ...['sidebar-files', LIBRARY_PAGE_ID, 'sidebar-chats', 'sidebar-docs'].map(prefetchSidebarPage),
+        ...(isMobile.value ? [prefetchPaneApp(LIBRARY_PANE_ID)] : []),
+    ]), () => prefetchSidebarPage('sidebar-projects-home')]);
+});
 const pluginNewTabItems = computed(() =>
     listPaneApps.value.flatMap((app) =>
         app.newTab && (app.newTab.isAvailable?.() ?? true)

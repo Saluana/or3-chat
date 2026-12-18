@@ -1,9 +1,10 @@
-import { useState } from '#imports';
+import { useNuxtApp, useState } from '#imports';
 import { normalizeError } from '~~/shared/errors';
 import type { SessionContext } from '~/core/hooks/hook-types';
 import { useSessionContext } from '~/composables/auth/useSessionContext';
 import { canUseOfflineWorkspaceDb, useOfflineWorkspace } from '~/composables/auth/offline-workspace';
 import { useLocalWorkspaceSession } from '~/composables/auth/useLocalWorkspaceSession';
+import { isHydratingSsrSession } from '~/utils/boot-session';
 import {
     type LockPageRuntimeConfig,
     useLockPageRuntimeConfig,
@@ -31,6 +32,14 @@ export interface LockPageAccessResult {
 function getSessionValidationState() {
     const validatedAt = useState<number>('lock-page-session-validated-at', () => 0);
     return { validatedAt };
+}
+
+function useNuxtAppSafe(): Parameters<typeof isHydratingSsrSession>[0] {
+    try {
+        return useNuxtApp() as Parameters<typeof isHydratingSsrSession>[0];
+    } catch {
+        return null;
+    }
 }
 
 function extractErrorMessage(error: unknown): string | undefined {
@@ -123,6 +132,25 @@ export function evaluateLockPageAccess(input: {
     };
 }
 
+/**
+ * Evaluate the session payload already in memory, without a network check.
+ * Used after background boot validation commits a newer payload.
+ */
+export function evaluateCachedLockPageAccess(requireSignIn = false): LockPageAccessResult {
+    const runtime = useLockPageRuntimeConfig();
+    const config = requireSignIn ? { ...runtime, enabled: true, guestAccessEnabled: false } : runtime;
+    const sessionState = useSessionContext({ autoLoad: false });
+    const payload = sessionState.data.value;
+    const session = payload?.session ?? null;
+    return evaluateLockPageAccess({
+        config,
+        session,
+        appAccessAllowed: session?.workspace && !canUseOfflineWorkspaceDb(session.workspace.id, session.user?.id)
+            ? false : payload?.appAccessAllowed,
+        hadSessionError: Boolean(sessionState.error.value),
+    });
+}
+
 export async function resolveLockPageAccess(requireSignIn = false): Promise<LockPageAccessResult> {
     const runtime = useLockPageRuntimeConfig();
     const config = requireSignIn ? { ...runtime, enabled: true, guestAccessEnabled: false } : runtime;
@@ -146,10 +174,15 @@ export async function resolveLockPageAccess(requireSignIn = false): Promise<Lock
     }
 
     const now = Date.now();
-    const shouldRefresh =
+    // During hydration the payload is the server's check for this navigation
+    // (or a newer client check), so the first render never waits on a repeat.
+    // Background boot validation updates it afterwards.
+    const hydratingSsrSession = Boolean(cachedPayload) && !sessionState.error.value &&
+        isHydratingSsrSession(useNuxtAppSafe());
+    const shouldRefresh = !hydratingSsrSession && (
         sessionState.pending.value ||
         !sessionState.data.value ||
-        now - validatedAt.value > LOCK_PAGE_SESSION_TTL_MS;
+        now - validatedAt.value > LOCK_PAGE_SESSION_TTL_MS);
 
     let hadSessionError = Boolean(sessionState.error.value);
     let sessionError: unknown = sessionState.error.value;

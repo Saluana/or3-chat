@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import type { PortableUiEvent } from '~~/shared/plugins/isolation/ui-primitives';
 import { isHostAction } from '~/utils/plugins/portable-host-actions';
 import { chatHomeWidgetSettings, useChatHomeWidgets } from '~/composables/plugins/useChatHomeWidgets';
@@ -35,7 +35,6 @@ const definition = computed(() => {
 const activations = usePortableActivations();
 const activation = computed(() => activations.get(props.pluginId));
 const mounted = ref<PortableChatHomeWidgetMount | null>(null);
-const ready = ref(false);
 const busy = ref(false);
 const error = ref<string | null>(null);
 const tree = ref<{ replaceValues: (values: Record<string, string | boolean>) => void } | null>(null);
@@ -56,16 +55,15 @@ function release() {
     busy.value = false;
 }
 
-onMounted(() => { ready.value = true; });
 onBeforeUnmount(release);
 
 watch(
-    () => [ready.value, props.preview, props.pluginId, props.widgetId, props.placementId,
-        getPortableClientSource(props.pluginId)?.descriptor.descriptorKey,
-        activation.value?.status, activation.value?.generation] as const,
+    [() => props.preview, () => props.pluginId, () => props.widgetId, () => props.placementId,
+        () => getPortableClientSource(props.pluginId)?.descriptor.descriptorKey,
+        () => activation.value?.status, () => activation.value?.generation],
     () => {
         release();
-        if (!ready.value || props.preview || !definition.value) return;
+        if (typeof window === 'undefined' || props.preview || !definition.value) return;
         const current = activation.value;
         if (!current) {
             const attempt = mountAttempt;
@@ -182,6 +180,7 @@ async function invoke(event?: PortableUiEvent) {
             @ui-event="invoke"
         />
         <div v-else class="chat-home-widget-body" inert :aria-busy="preview ? undefined : true"
+            :data-widget-loading="preview ? undefined : true"
             :class="{ 'chat-home-widget-loading': !preview }">
             <PortableUiTree :nodes="definition.preview.nodes" disabled />
         </div>

@@ -1,4 +1,4 @@
-import { computed, getCurrentInstance, onMounted, shallowRef } from 'vue';
+import { computed, shallowRef } from 'vue';
 import { liveQuery, type Subscription } from 'dexie';
 import { getDb, getWorkspaceGeneration, subscribeActiveWorkspaceDb } from '~/db/client';
 import type { UnifiedSidebarItem } from '~/types/sidebar';
@@ -26,10 +26,11 @@ function subscribe(): void {
     const generation = getWorkspaceGeneration();
     subscription = liveQuery(async () => {
         const live = await readPinEntries(db);
-        return { live, resolved: await resolvePinnedItems(db, live) };
+        return { live, resolved: live.length ? await resolvePinnedItems(db, live) : [] };
     }).subscribe({
         next: ({ live, resolved }) => {
             if (mine !== token || db !== getDb() || generation !== getWorkspaceGeneration()) return;
+            if (!live.length && !entries.value.length) return;
             entries.value = live;
             items.value = resolved;
         },
@@ -50,8 +51,7 @@ function start(): void {
 
 /** Pinned chats and documents of the active workspace, and the pin/unpin action. */
 export function usePinnedItems() {
-    if (getCurrentInstance()) onMounted(start);
-    else start();
+    start();
 
     async function toggle(kind: PinKind, id: string, pinned = !pinnedKeys.value.has(pinKey(kind, id))): Promise<void> {
         const db = getDb();

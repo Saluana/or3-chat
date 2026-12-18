@@ -61,13 +61,15 @@ export class TrustedV2ClientManager {
         return this.#observations;
     }
 
-    reconcile(manifest: PluginRuntimeManifestResponse, workspaceId: string): Promise<void> {
+    reconcile(manifest: PluginRuntimeManifestResponse, workspaceId: string, manifestIsCurrent = () => true): Promise<void> {
         const wanted = desiredDescriptors(manifest, workspaceId);
         const generation = ++this.#generation;
         this.#controller.abort('manifest-replaced');
         const controller = new AbortController();
         this.#controller = controller;
-        const isCurrent = () => generation === this.#generation && !controller.signal.aborted;
+        // A policy refresh supersedes pending setup before the coordinator
+        // can deliver its next manifest. Keep retained activation signals live.
+        const isCurrent = () => generation === this.#generation && !controller.signal.aborted && manifestIsCurrent();
         this.readyWorkspaceId.value = null;
         for (const [id, current] of this.#active) {
             const next = wanted.get(id);
@@ -110,20 +112,25 @@ export class TrustedV2ClientManager {
             }
         }
         if (cleanupErrors.length) throw cleanupErrors[0];
-        for (const [id, descriptor] of wanted) {
-            if (!isCurrent()) return;
-            if (this.#active.has(id)) continue;
+        const failedKeys = new Set<string>();
+        const activate = async (descriptor: PackageV2PluginDescriptor) => {
+            const { id } = descriptor;
+            if (!isCurrent() || this.#active.has(id)) return;
             // A manifest generation owns pending setup, not the lifetime of
             // an activation retained by the next manifest.
             const activationController = new AbortController();
             const abortActivation = () => activationController.abort(controller.signal.reason);
             controller.signal.addEventListener('abort', abortActivation, { once: true });
             try {
+                if (descriptor.resolvedDependencyKeys.some(key => failedKeys.has(key))) {
+                    throw new Error('A required trusted plugin failed to start');
+                }
                 const activation = await this.#options.activate(
                     descriptor, generation, activationController.signal,
                     isCurrent
                 );
                 if (!isCurrent()) {
+                    activationController.abort('manifest-superseded');
                     await activation.dispose();
                     return;
                 }
@@ -136,11 +143,24 @@ export class TrustedV2ClientManager {
                     observedAt: new Date().toISOString(),
                 });
             } catch (error) {
+                failedKeys.add(descriptor.descriptorKey);
                 activationController.abort(error);
-                if (isCurrent()) this.#options.onError?.(id, error);
+                if (isCurrent()) {
+                    try { this.#options.onError?.(id, error); } catch { /* Finish sibling activations. */ }
+                }
             } finally {
                 controller.signal.removeEventListener('abort', abortActivation);
             }
+        };
+        // Only independent packages can start together. Keep the manifest
+        // barrier until every in-flight setup or stale disposal has settled.
+        const pending = new Set([...wanted.values()].filter(item => !this.#active.has(item.id)));
+        while (pending.size && isCurrent()) {
+            const keys = new Set<string>([...pending].map(item => item.descriptorKey));
+            const ready = [...pending].filter(item => !item.resolvedDependencyKeys.some(key => keys.has(key)));
+            if (!ready.length) throw new Error('Cyclic trusted plugin dependencies');
+            for (const item of ready) pending.delete(item);
+            await Promise.allSettled(ready.map(activate));
         }
     }
 
