@@ -34,11 +34,14 @@ async function openComposer(page: Page) {
     return composer;
 }
 
-async function typeAndSend(page: Page, composer: ReturnType<Page['getByLabel']>, text: string) {
+async function typeAndSend(page: Page, composer: ReturnType<Page['getByLabel']>, text: string, mobile: boolean) {
     await composer.click();
     await page.keyboard.type(text);
-    // Mobile never sends on Enter, so use the visible Send button on both.
-    await page.getByRole('button', { name: 'Send message', exact: true }).click();
+    // The mobile bar returns when the editor blurs, moving Send before a
+    // synthetic mouse click lands. Exercise the phone's touch release handler.
+    const send = page.getByRole('button', { name: 'Send message', exact: true });
+    if (mobile) await send.tap();
+    else await send.click();
 }
 
 // Providers that sign people up in their own UI (Clerk) never see the token,
@@ -81,6 +84,8 @@ async function holdScripts(page: Page): Promise<() => void> {
 // The welcome page renders the Basic Auth form on the server. A tap or Enter
 // made before the app hydrates must act once the provider form takes over.
 test('the welcome form acts on input made before the app loads', async ({ page, browser }, info) => {
+    // Three independently gated page loads, including a cold dev build.
+    test.setTimeout(90_000);
     const welcome = `/welcome?next=${encodeURIComponent('/shop/early-sign-in')}`;
     const address = `early-${crypto.randomUUID()}@example.test`;
 
@@ -169,7 +174,8 @@ for (const [label, viewport] of [
     ['mobile', { width: 390, height: 844 }],
 ] as const) {
     test.describe(label, () => {
-        test.use({ viewport });
+        const mobile = label === 'mobile';
+        test.use({ viewport, hasTouch: mobile });
 
         if (label === 'desktop') for (const action of ['Create a project', 'Create a document']) {
             test(`signed-out sidebar ${action} opens sign-in`, async ({ page }) => {
@@ -235,7 +241,7 @@ for (const [label, viewport] of [
             await expect(page.locator('.ProseMirror p.is-editor-empty')).toHaveAttribute('data-placeholder', SIGN_IN_PROMPT);
 
             const urlBeforeSend = page.url();
-            await typeAndSend(page, composer, 'hello from a signed-out visitor');
+            await typeAndSend(page, composer, 'hello from a signed-out visitor', mobile);
 
             await expect(page.getByRole('dialog', { name: 'Welcome back', exact: true })).toBeVisible();
             await expect(page.getByText(SIGN_IN_PROMPT, { exact: true })).toHaveCount(0);
@@ -407,7 +413,7 @@ for (const [label, viewport] of [
             const composer = await openComposer(page);
             await expect(page.locator('.ProseMirror p.is-editor-empty')).not.toHaveAttribute('data-placeholder', SIGN_IN_PROMPT);
 
-            await typeAndSend(page, composer, 'hello from a signed-in user');
+            await typeAndSend(page, composer, 'hello from a signed-in user', mobile);
 
             await expect(page.getByText('Connect to OpenRouter', { exact: true }).last()).toBeVisible();
             await expect(page.getByText(SIGN_IN_PROMPT)).toHaveCount(0);
