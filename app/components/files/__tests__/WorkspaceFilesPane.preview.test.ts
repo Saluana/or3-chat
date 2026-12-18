@@ -237,8 +237,8 @@ it('swaps decoded images together with their titles and discards late frames', a
     const revoke = vi.fn();
     let index = 0;
     class PreviewURL extends URL {
-        static createObjectURL() { return 'blob:' + ++index; }
-        static revokeObjectURL = revoke;
+        static override createObjectURL() { return 'blob:' + ++index; }
+        static override revokeObjectURL = revoke;
     }
     vi.stubGlobal('URL', PreviewURL);
     let finish!: () => void;
