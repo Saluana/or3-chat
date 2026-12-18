@@ -543,6 +543,39 @@ test.describe('Workspace chat home', () => {
         await screenshot(page, info, '11-row-style-published');
     });
 
+    test('Home paints all six shortcuts together and handles an early click', async ({ page }, info) => {
+        type TimedWindow = Window & { homeTiming: { first: number; all: number; count: number } };
+        await page.addInitScript(() => {
+            const seen = { first: 0, all: 0, count: 0 };
+            Object.assign(window, { homeTiming: seen });
+            function measure() {
+                const actions = document.querySelectorAll('.workspace-chat-home [data-empty-chat-action]');
+                const frame = Math.round(performance.now());
+                if (!seen.first && actions.length) {
+                    seen.first = frame;
+                    seen.count = actions.length;
+                }
+                if (actions.length === 6) seen.all = frame;
+                else requestAnimationFrame(measure);
+            }
+            requestAnimationFrame(measure);
+        });
+        await openShortcutWorkspace(page, info);
+        for (let attempt = 0; attempt < 3; attempt++) {
+            if (attempt) await page.reload({ waitUntil: 'domcontentloaded' });
+            await page.waitForFunction(() => (window as TimedWindow).homeTiming?.all);
+            const timing = await page.evaluate(() => ({
+                ...(window as TimedWindow).homeTiming,
+                fcp: Math.round(performance.getEntriesByName('first-contentful-paint')[0]?.startTime ?? 0),
+            }));
+            console.log('Home timing', JSON.stringify(timing));
+            expect(timing.count).toBe(6);
+            expect(timing.all).toBe(timing.first);
+        }
+        await page.locator('[data-empty-chat-action="open-dashboard"]').click();
+        await expect(page.getByRole('button', { name: 'Close dashboard', exact: true })).toBeVisible();
+    });
+
     test('command palette shortcuts run their command from the published start screen', async ({ page }, info) => {
         await openFreshWorkspace(page, info);
         await page.getByRole('button', { name: configureButton, exact: true }).click();

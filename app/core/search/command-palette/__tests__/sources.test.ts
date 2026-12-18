@@ -4,6 +4,7 @@ import { createDocumentPaletteSource, postToDocumentResource } from '../sources/
 import { projectToResource } from '../sources/project-source';
 import { createImagePaletteSource, fileMetaToResource, isImageFileMeta } from '../sources/image-source';
 import { postToPluginResource } from '../sources/plugin-post-source';
+import { EMPTY_CHAT_COMMAND_IDS, homeCommandEnabled } from '~/theme/_shared/chat-empty-state';
 import { createDefaultCoreCommandSpecs } from '../sources/command-source';
 import { postToPromptResource } from '../sources/prompt-source';
 import type { PaletteLoadContext } from '../types';
@@ -16,6 +17,17 @@ const context: PaletteLoadContext = {
 };
 
 describe('palette source adapters', () => {
+    it.each([true, false])('matches initial Home shortcuts with dashboard enabled = %s', dashboard => {
+        const specs = createDefaultCoreCommandSpecs({
+            isFeatureEnabled: feature => feature !== 'dashboard' || dashboard,
+        });
+        for (const id of EMPTY_CHAT_COMMAND_IDS) {
+            const command = specs.find(spec => spec.id === id);
+            expect(command).toBeDefined();
+            expect(homeCommandEnabled(id, dashboard)).toBe(command?.enabled !== false);
+        }
+    });
+
     it('loads complete chat history in bounded reads and stops reading after cancellation', async () => {
         const { Or3DB } = await import('~/db/client');
         const db = new Or3DB(`palette-pages-${crypto.randomUUID()}`);

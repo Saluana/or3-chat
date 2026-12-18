@@ -63,6 +63,7 @@ const { isMobile } = useResponsiveState();
 const useOpen = ref(false);
 const moreOpen = ref(false);
 const drafting = ref(false);
+const folder = useIcon('sidebar.folder');
 const more = useIcon('ui.more');
 const sparkles = useIcon('ui.sparkles');
 const chevron = useIcon('ui.chevron.down');
@@ -132,6 +133,40 @@ async function showFile() {
     } catch { notify('Couldn’t open Files.'); }
     finally { working.value = false; }
 }
+const rename = ref<{ original: string; stem: string; extension: string; error: string }>();
+function beginRename() {
+    const original = props.filename;
+    const extension = original.match(/\.[a-z0-9]{1,10}$/i)?.[0] ?? '';
+    rename.value = { original, stem: original.slice(0, original.length - extension.length), extension, error: '' };
+}
+watch(moreOpen, open => { if (open) rename.value = undefined; });
+watch([() => props.fileId, () => props.scope], () => { moreOpen.value = false; rename.value = undefined; });
+async function saveName() {
+    const draft = rename.value;
+    if (!draft || working.value || !draft.stem.trim()) return;
+    const { scope, fileId } = props;
+    const stem = draft.stem.trim();
+    const title = stem.toLowerCase().endsWith(draft.extension.toLowerCase()) ? stem : stem + draft.extension;
+    if (title === draft.original) { moreOpen.value = false; return; }
+    working.value = true;
+    try {
+        scope.assertCurrent('write');
+        const [{ readWorkspaceItem }, { updateWorkspaceFile }] = await Promise.all([
+            import('~/utils/chat/workspace-items'), import('~/db/workspace-files'),
+        ]);
+        const { source } = await readWorkspaceItem(scope, { kind: 'file', id: fileId });
+        if (draft !== rename.value || !moreOpen.value) return;
+        if (source.title !== draft.original) {
+            draft.error = 'The name changed. Reopen Rename to try again.';
+            return;
+        }
+        await updateWorkspaceFile(scope, fileId, source.revision, { title });
+        if (draft === rename.value) moreOpen.value = false;
+    } catch {
+        draft.error = 'Couldn’t rename this file. Try again in Files.';
+    } finally { working.value = false; }
+}
+
 const shareFile = computed(() => {
     try {
         if (typeof navigator.share !== 'function' || !navigator.canShare) return;
@@ -185,7 +220,7 @@ function transferPlayback(from?: HTMLVideoElement, to?: HTMLVideoElement) {
             <UButton v-bind="button" :icon="feedback === 'Image copied' ? check : copy" color="neutral"
                 variant="ghost" square aria-label="Copy image" @click="copyImage" />
         </UTooltip>
-        <UTooltip v-if="shareFile && (kind === 'video' || viewer)" text="Share">
+        <UTooltip v-if="shareFile && viewer" text="Share">
             <UButton v-bind="button" icon="i-lucide-share-2" color="neutral" variant="ghost" square
                 :aria-label="'Share ' + kind" @click="share" />
         </UTooltip>
@@ -206,21 +241,12 @@ function transferPlayback(from?: HTMLVideoElement, to?: HTMLVideoElement) {
         </button>
         <span v-if="unavailable" role="alert" class="text-sm text-muted">Preview unavailable. Try downloading the original.</span>
         <figcaption class="media-footer flex w-0 min-w-full items-center justify-between gap-1">
-            <div class="min-w-0 text-xs text-muted">
-                <span v-if="feedback" role="status" class="break-words">{{ feedback }}</span>
-                <button v-else type="button" aria-label="Saved in Files" class="flex max-w-full items-center gap-1 rounded text-default hover:underline"
-                    :disabled="working" @click="showFile">
-                    <UIcon :name="check" class="size-4 shrink-0 text-primary" />
-                    <span class="saved-label truncate">Saved<span class="files-label"> in Files</span></span>
-                </button>
-                <span v-if="kind === 'video' && model" class="block truncate" :title="model">{{ model }}</span>
-            </div>
-            <div class="flex shrink-0 items-center gap-0.5">
+            <div class="flex min-w-0 items-center gap-1">
                 <ResponsiveSettingsSurface v-if="availableActions.length" v-model:open="useOpen" :mobile="isMobile"
-                    fit-content :manual-focus-return="drafting" title="Use image" description="Prepare a draft with this image."
+                    fit-content :manual-focus-return="drafting" title="Modify" description="Prepare a draft with this image."
                     @update:open="open => { if (open) drafting = false; }">
                     <UButton v-bind="button" :icon="sparkles" :trailing-icon="chevron" color="neutral"
-                        variant="soft" size="sm" class="use-image rounded-full" :disabled="working">Use image</UButton>
+                        variant="ghost" size="sm" class="use-image rounded-full" :disabled="working">Modify</UButton>
                     <template #content>
                         <div class="or3-action-menu flex min-w-48 flex-col overflow-y-auto p-1.5">
                             <UButton v-for="action in availableActions" :key="action.label" v-bind="button" color="neutral" variant="ghost"
@@ -229,24 +255,46 @@ function transferPlayback(from?: HTMLVideoElement, to?: HTMLVideoElement) {
                         </div>
                     </template>
                 </ResponsiveSettingsSurface>
+                <span v-if="feedback" role="status" class="text-xs text-muted break-words">{{ feedback }}</span>
+            </div>
+            <div class="flex shrink-0 items-center gap-0.5">
                 <Actions :viewer="false" />
-                <ResponsiveSettingsSurface v-if="kind === 'image'" v-model:open="moreOpen" :mobile="isMobile"
-                    fit-content title="Image options" description="Actions and image details.">
-                    <UButton v-bind="button" :icon="more" color="neutral" square variant="ghost" aria-label="Image options" />
+                <UTooltip v-if="kind === 'video'" text="Full screen">
+                    <UButton v-bind="button" :icon="fullscreen" color="neutral" square variant="ghost"
+                        :aria-label="'View ' + kind + ' full screen'" @click="expanded = true" />
+                </UTooltip>
+                <ResponsiveSettingsSurface v-model:open="moreOpen" :mobile="isMobile" fit-content
+                    :title="kind === 'image' ? 'Image options' : 'Video options'" description="File actions and model details.">
+                    <UButton v-bind="button" :icon="more" color="neutral" square variant="ghost"
+                        :aria-label="kind === 'image' ? 'Image options' : 'Video options'" />
                     <template #content>
-                        <div class="or3-action-menu flex min-w-48 max-w-[min(20rem,90vw)] flex-col overflow-y-auto p-1.5 max-md:max-w-full">
-                            <UButton v-bind="button" :icon="copy" color="neutral" variant="ghost"
+                        <form v-if="rename" class="flex w-80 max-w-full flex-col gap-3 p-3" @submit.prevent="saveName">
+                            <label class="text-sm font-medium">Rename {{ kind }}
+                                <UInput v-model="rename.stem" class="mt-2 w-full" size="workspace" autofocus
+                                    :maxlength="500 - rename.extension.length" :disabled="working" aria-label="File name"
+                                    @focus="($event.target as HTMLInputElement).select()">
+                                    <template #trailing><span class="text-muted">{{ rename.extension }}</span></template>
+                                </UInput>
+                            </label>
+                            <p v-if="rename.error" role="alert" class="text-sm text-error">{{ rename.error }}</p>
+                            <div class="flex justify-end gap-2">
+                                <UButton type="button" color="neutral" variant="ghost" :disabled="working" @click="moreOpen = false">Cancel</UButton>
+                                <UButton type="submit" :disabled="!rename.stem.trim()" :loading="working">Save</UButton>
+                            </div>
+                        </form>
+                        <div v-else class="or3-action-menu flex min-w-48 max-w-[min(20rem,90vw)] flex-col overflow-y-auto p-1.5 max-md:max-w-full">
+                            <UButton v-bind="button" :icon="folder" color="neutral" variant="ghost" :disabled="working"
+                                @click="moreOpen = false; showFile()">Show in Files</UButton>
+                            <UButton v-if="scope.writable" v-bind="button" :icon="edit" color="neutral" variant="ghost"
+                                :disabled="working" @click="beginRename">Rename</UButton>
+                            <UButton v-if="kind === 'image'" v-bind="button" :icon="copy" color="neutral" variant="ghost"
                                 @click="moreOpen = false; copyImage()">Copy image</UButton>
                             <UButton v-if="shareFile" v-bind="button" icon="i-lucide-share-2" color="neutral" variant="ghost"
-                                @click="moreOpen = false; share()">Share image</UButton>
+                                @click="moreOpen = false; share()">Share {{ kind }}</UButton>
                             <p v-if="model" class="mt-1 border-t border-default px-3 py-2 text-xs break-all text-muted">{{ model }}</p>
                         </div>
                     </template>
                 </ResponsiveSettingsSurface>
-                <UTooltip v-else text="Full screen">
-                    <UButton v-bind="button" :icon="fullscreen" color="neutral" square variant="ghost"
-                        :aria-label="'View ' + kind + ' full screen'" @click="expanded = true" />
-                </UTooltip>
             </div>
         </figcaption>
     </figure>
@@ -277,14 +325,11 @@ function transferPlayback(from?: HTMLVideoElement, to?: HTMLVideoElement) {
 figure { min-width: min(100%, 17rem); }
 .media-footer { container-type: inline-size; }
 @container (width < 21rem) {
-    .files-label, .use-image :deep([data-slot='leadingIcon']) { display: none; }
+    .use-image :deep([data-slot='leadingIcon']) { display: none; }
 }
 @container (width < 19rem) {
     .use-image { padding-inline: 0.625rem; }
     .use-image :deep([data-slot='trailingIcon']) { display: none; }
-}
-@container (width < 16rem) {
-    .saved-label { display: none; }
 }
 @media (max-width: 767px) {
     .media-footer :deep(button), .media-footer :deep(a) { min-height: 44px; min-width: 44px; }

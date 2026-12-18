@@ -22,7 +22,9 @@ Defaults are separate for each user and workspace. Naming a model for one genera
 
 ## Create, edit and animate
 
-Under a generated image, open **Use image** and choose **Edit image**, **Animate** or **Create variation** to attach that image and add a suggestion to your draft. Adjust the text and send when ready. The action itself uses no credits. Enable a video tool to animate an image. Select **Saved in Files** to find the original. Open **Image options** for the model name, **Copy image** and, on compatible devices, **Share image**.
+Under a generated image, open **Modify** and choose **Edit image**, **Animate** or **Create variation** to attach that image and add a suggestion to your draft. Adjust the text and send when ready. The action itself uses no credits. Enable a video tool to animate an image. Open **Image options** for **Copy image** or, on compatible devices, **Share image**.
+
+For an image or video, open **⋯** to see the model or choose **Show in Files**. If you can edit the workspace, choose **Rename**, enter a name and select **Save**. The file keeps its extension. Renaming uses no generation credits.
 
 If you forgot to enable Media, turn it on and say “try again” in the same chat. You can also use **Retry** on the original message. If there are several uploads, say which one to use.
 

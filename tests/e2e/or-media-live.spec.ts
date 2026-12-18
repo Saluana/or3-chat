@@ -78,7 +78,7 @@ for (const kind of ['image', 'video'] as const) {
             await expect(page.getByRole('button', { name: 'Send message', exact: true })).toBeVisible({ timeout: 25000 });
             await page.reload();
             await expect(output).toBeVisible({ timeout: 25000 });
-            await expect(page.getByText('Saved in Files', { exact: true })).toBeVisible();
+            await expect(page.getByLabel('Download ' + kind)).toBeVisible();
             await expect(page.getByText(prompt, { exact: false }).first()).toBeVisible();
             if (image) await expect.poll(() => output.evaluate(el => (el as HTMLImageElement).naturalWidth)).toBeGreaterThan(100);
             else {
@@ -160,7 +160,7 @@ test('Muse 2 live image to video with empty guidance and automatic audio', async
         await page.getByRole('button', { name: 'Send message', exact: true }).click();
         await expect(page.getByText('Finished turn ' + (i + 1)).first()).toBeVisible({ timeout: 225000 });
         const card = page.locator(`[data-tool-card="${step.tool}"]`);
-        await expect(card).toContainText('Saved in Files', { timeout: 20000 });
+        await expect(card.getByLabel('Download ' + step.kind)).toBeVisible({ timeout: 20000 });
     }
     await page.reload();
     const photo = page.locator(`[data-tool-card="${picture.name}"] img`).first();

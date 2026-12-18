@@ -540,7 +540,7 @@ import { useWorkspaceTabs } from '~/composables/core/useWorkspaceTabs';
 import { getWorkspaceTabsStorageKey } from '~/composables/core/useWorkspaceTabPersistence';
 import { useEmptyChatActions } from '~/composables/chat/useEmptyChatActions';
 import { useProjectSidebar } from '~/composables/sidebar/useProjectSidebar';
-import { EMPTY_CHAT_COMMAND_IDS, type EmptyChatActionId } from '~/theme/_shared/chat-empty-state';
+import { EMPTY_CHAT_COMMAND_IDS, homeCommandEnabled, type EmptyChatActionId } from '~/theme/_shared/chat-empty-state';
 import { getPaletteCommand } from '~/core/search/command-palette/registry';
 import { useLocalWorkspaceSession } from '~/composables/auth/useLocalWorkspaceSession';
 import { useSessionContext } from '~/composables/auth/useSessionContext';
@@ -2365,6 +2365,7 @@ if (import.meta.server && workspaceTabsEnabled.value && !props.initialThreadId &
         }catch{}})();`,
     }] });
 }
+const paletteSourcesLoaded = ref(false);
 const emptyAvailable = computed<readonly EmptyChatActionId[]>(() => {
     const role = emptySession.value?.session?.role;
     const showCreation = runtimeConfig.public.ssrAuthEnabled !== true
@@ -2373,8 +2374,11 @@ const emptyAvailable = computed<readonly EmptyChatActionId[]>(() => {
     const creation: EmptyChatActionId[] = showCreation
         ? ['start-chat', 'start-project', ...(documentsEnabled.value ? ['create-document' as const] : [])]
         : ['start-chat'];
-    // Command shortcuts follow the command palette, which hides commands that are switched off.
-    return [...creation, ...EMPTY_CHAT_COMMAND_IDS.filter(id => getPaletteCommand(id))];
+    // Home renders before the palette's idle boot. Mirror the built-in feature
+    // gates until registration, then let the live registry govern visibility.
+    return [...creation, ...EMPTY_CHAT_COMMAND_IDS.filter(id => paletteSourcesLoaded.value
+        ? !!getPaletteCommand(id)
+        : homeCommandEnabled(id, dashboardEnabled.value))];
 });
 const { openProjectSidebar: openEmptyProject } = useProjectSidebar();
 const emptyProjectIcon = useIcon('sidebar.folder');
@@ -2829,10 +2833,9 @@ let disposeDeferredPaletteTask: (() => void) | null = null;
 let paletteHostActive = false;
 let openingShopLink = false;
 let paletteSourcesEpoch = 0;
-let paletteSourcesLoaded = false;
 
 watch(sidebarPluginPages, () => {
-    if (paletteHostActive && paletteSourcesLoaded) {
+    if (paletteHostActive && paletteSourcesLoaded.value) {
         void getPaletteCoordinator()?.refreshSources(['sidebar-plugin']);
     }
 });
@@ -2937,7 +2940,7 @@ async function openNewProjectModal() {
 }
 
 async function ensurePaletteSourcesRegistered(): Promise<void> {
-    if (!paletteHostActive || paletteSourcesLoaded) return;
+    if (!paletteHostActive || paletteSourcesLoaded.value) return;
     const epoch = paletteSourcesEpoch;
     const [
         { createPaletteHostContext },
@@ -2950,7 +2953,6 @@ async function ensurePaletteSourcesRegistered(): Promise<void> {
         ensureCoreDashboardRegistered(),
     ]);
     if (!paletteHostActive || epoch !== paletteSourcesEpoch) return;
-    paletteSourcesLoaded = true;
     disposeWorkspaceTabPaletteProvider?.();
     disposeWorkspaceTabPaletteProvider = setWorkspaceTabPaletteProvider(
         () => workspaceTabsReady.value && !workspaceTabsTransitioning.value
@@ -3029,13 +3031,14 @@ async function ensurePaletteSourcesRegistered(): Promise<void> {
                 openSystemPromptsFromPalette({ mode: 'new' }),
         },
     });
+    paletteSourcesLoaded.value = true;
 }
 
 function activatePaletteHost(consumeDeepLink = true) {
     if (paletteHostActive) return;
     paletteHostActive = true;
     paletteSourcesEpoch++;
-    paletteSourcesLoaded = false;
+    paletteSourcesLoaded.value = false;
     disposeSidebarLayout = setGlobalSidebarLayoutApi({
         close: () => layoutRef.value?.close(),
         open: () => layoutRef.value?.expand(),
@@ -3072,7 +3075,7 @@ function deactivatePaletteHost() {
     if (!paletteHostActive) return;
     paletteHostActive = false;
     paletteSourcesEpoch++;
-    paletteSourcesLoaded = false;
+    paletteSourcesLoaded.value = false;
     disposeDeferredPaletteTask?.();
     disposeDeferredPaletteTask = null;
     disposeSidebarLayout?.();

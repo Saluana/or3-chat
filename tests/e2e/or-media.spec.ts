@@ -157,7 +157,7 @@ test('media plugins create, edit, animate and reuse Files across reloads', async
             } finally { hold.resolve(); }
         }
         await expect(page.getByText('Saved result ' + (index + 1), { exact: false }).first()).toBeVisible({ timeout: 20000 });
-        await expect(page.getByRole('button', { name: 'Saved in Files', exact: true })).toHaveCount(index + 1);
+        await expect(page.locator('[data-tool-card] .media-footer')).toHaveCount(index + 1);
     }
     await expect(page.locator('.media-loading')).toHaveCount(0);
     await expect(page.locator('html')).not.toHaveAttribute('data-media-flash', 'true');
@@ -178,15 +178,30 @@ test('media plugins create, edit, animate and reuse Files across reloads', async
     await expect(clip).toHaveAttribute('data-card-chrome', 'none');
     await expect(page.getByText(/Copy file reference/)).toHaveCount(0);
     await expect(clip.getByRole('button', { name: 'Copy image' })).toHaveCount(0);
-    await expect(photo.getByRole('button', { name: 'Use image', exact: true })).toBeVisible();
+    await expect(photo.getByRole('button', { name: 'Modify', exact: true })).toBeVisible();
     await photo.locator('figure').screenshot({ path: info.outputPath('actions-desktop.png') });
     await photo.getByRole('button', { name: 'Image options' }).click();
     await page.getByRole('button', { name: 'Share image' }).click();
     await expect(page.locator('html')).toHaveAttribute('data-shared-file', String(output.length));
-    await photo.getByRole('button', { name: 'Saved in Files' }).waitFor();
+    await expect(photo.getByRole('button', { name: 'Modify' })).toBeVisible();
     await photo.getByRole('button', { name: 'Image options' }).click();
     await page.getByRole('button', { name: 'Copy image' }).click();
     await expect(page.locator('html')).toHaveAttribute('data-copied-image-bytes', String(output.length));
+    const rename = async (kind: 'image' | 'video') => {
+        const card = kind === 'image' ? photo : clip;
+        const original = await card.locator(kind === 'image' ? 'img' : 'video').getAttribute('src');
+        await card.getByRole('button', { name: /^(Image|Video) options$/ }).click();
+        await page.getByRole('button', { name: 'Rename', exact: true }).click();
+        const field = page.getByRole('textbox', { name: 'File name' });
+        await field.fill('  ');
+        await expect(page.getByRole('button', { name: 'Save', exact: true })).toBeDisabled();
+        await field.fill('Studio ' + kind);
+        await page.getByRole('button', { name: 'Save', exact: true }).click();
+        await expect(field).toBeHidden();
+        await expect(card.getByLabel('Download ' + kind)).toHaveAttribute('download', kind === 'image' ? 'Studio image.png' : 'Studio video.mp4');
+        await expect(card.locator(kind === 'image' ? 'img' : 'video')).toHaveAttribute('src', original!);
+    };
+    await rename('image');
     const download = page.waitForEvent('download', { timeout: 6000 });
     await photo.getByLabel('Download image').click();
     expect((await download).suggestedFilename()).toMatch(/\.png$/);
@@ -217,6 +232,7 @@ test('media plugins create, edit, animate and reuse Files across reloads', async
     await page.locator(`[data-tool-card="${picture.name}"] figure`).nth(1)
         .screenshot({ path: info.outputPath('actions-mobile.png') });
 
+    await rename('video');
     // A submitted job survives reload even when the transcript still says running.
     calls.push({ name: clipTool.name, args: { prompt: 'recover', videoReference: 'attachment:1' } });
     await input.fill('recover');
@@ -235,6 +251,8 @@ test('media plugins create, edit, animate and reuse Files across reloads', async
     await expect(page.locator(`[data-tool-card="${clipTool.name}"] video`)).toHaveCount(3, { timeout: 20000 });
     expect(submits).toBe(5);
 
+    await expect(photo.getByLabel('Download image')).toHaveAttribute('download', 'Studio image.png');
+    await expect(clip.getByLabel('Download video')).toHaveAttribute('download', 'Studio video.mp4');
     // Force actual virtual row teardown and return at phone width. The same
     // URLs must survive both directions, including a still for the video.
     const list = page.locator('.chat-message-list.or3-scroll');
@@ -270,7 +288,7 @@ test('media plugins create, edit, animate and reuse Files across reloads', async
     await page.reload();
     await expect(photo.locator('img')).toBeVisible({ timeout: 20000 });
     await input.fill('Keep this draft');
-    await photo.getByRole('button', { name: 'Use image' }).click();
+    await photo.getByRole('button', { name: 'Modify' }).click();
     await page.getByRole('button', { name: 'Animate', exact: true }).click();
     await expect(input).toContainText('Animate the attached image');
     await expect(input).toContainText('Keep this draft');
@@ -594,10 +612,11 @@ for (const [action, text] of [['Edit image', 'Edit the attached image'], ['Anima
         });
         await page.goto('/__or3-tool-cards-test?scenario=media-actions');
         const photo = page.locator(`[data-tool-card="${picture.name}"]`);
-        const button = photo.getByRole('button', { name: 'Use image', exact: true });
+        const button = photo.getByRole('button', { name: 'Modify', exact: true });
         await expect(photo.locator('img')).toBeVisible({ timeout: 30000 });
         await expect(button).toBeVisible();
-        await photo.getByRole('button', { name: 'Saved in Files' }).click();
+        await photo.getByRole('button', { name: 'Image options' }).click();
+        await page.getByRole('button', { name: 'Show in Files' }).click();
         await expect(page.locator('[data-reveal]')).toHaveText(/^workspace-file-/);
         await page.getByRole('button', { name: 'Settings', exact: true }).click();
         const settings = page.locator('.chat-settings-popover');

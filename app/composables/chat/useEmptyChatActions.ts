@@ -17,6 +17,7 @@ import {
 import { captureProjectOperation } from '~/utils/projects/operation';
 import type { WorkspaceOperationScope } from '~/utils/chat/workspace-access';
 import { EMPTY_CHAT_COMMAND_IDS, type EmptyChatActionId } from '~/theme/_shared/chat-empty-state';
+import { ensureDeferredBootGroup } from '~/utils/deferred-boot';
 import { getPaletteCommand } from '~/core/search/command-palette/registry';
 
 export interface EmptyChatOrigin {
@@ -61,13 +62,30 @@ export function useEmptyChatActions(options: {
     function close() {
         if (!form.pending) request.value = null;
     }
+    let disposed = false;
     let opening = false;
     provide(key, {
         available: options.available,
         async request(id, origin) {
             if ((EMPTY_CHAT_COMMAND_IDS as readonly string[]).includes(id)) {
                 if (!options.available.value.includes(id)) return;
-                const result = await getPaletteCommand(id)?.handler();
+                let command = getPaletteCommand(id);
+                if (!command) {
+                    if (opening) return;
+                    opening = true;
+                    const generation = getWorkspaceGeneration();
+                    try {
+                        await ensureDeferredBootGroup('palette');
+                        if (disposed || generation !== getWorkspaceGeneration() || !options.isCurrent(origin)
+                            || !options.available.value.includes(id)) return;
+                        command = getPaletteCommand(id);
+                    } finally { opening = false; }
+                }
+                if (!command) {
+                    toast.add({ title: 'That shortcut is unavailable', color: 'error' });
+                    return;
+                }
+                const result = await command.handler();
                 if (result && !result.ok)
                     toast.add({ title: 'That shortcut didn’t work', description: result.error.message, color: 'error' });
                 return;
@@ -143,6 +161,7 @@ export function useEmptyChatActions(options: {
           })
         : undefined;
     onScopeDispose(() => {
+        disposed = true;
         unsubscribe?.();
         request.value = null;
     });

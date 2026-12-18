@@ -10,6 +10,11 @@ export const EMPTY_CHAT_COMMAND_IDS = [
     'open-ai-settings',
     'toggle-theme',
 ] as const;
+/** Feature gates available during server rendering, before palette registration. */
+export function homeCommandEnabled(id: (typeof EMPTY_CHAT_COMMAND_IDS)[number], dashboard: boolean) {
+    return dashboard || id === 'new-system-prompt' || id === 'open-system-prompts' || id === 'toggle-theme';
+}
+
 export const EMPTY_CHAT_ACTION_IDS = [
     'start-chat',
     'start-project',
