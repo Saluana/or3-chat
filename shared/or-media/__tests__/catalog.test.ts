@@ -1,8 +1,8 @@
 import { prepareMediaArgs } from '../tools';
 import { expect, it, vi } from 'vitest';
 import { cachedCatalog, checkCapabilities, checkReferenceSize, modelRules, normalizeCatalog, searchModels, selectModel } from '../catalog';
-import { videos } from '../videos';
-import { images } from '../images';
+import { videos } from './fixtures';
+import { images } from './fixtures';
 
 const models = normalizeCatalog('image', [
     { id: 'google/older', name: 'Nano Banana 2', created: 1 },
@@ -146,6 +146,7 @@ it.each([false, true, undefined])('leaves automatic audio to Muse for generateAu
 
 it('uses a single image as guidance on reference-only models without dropping any other inputs', () => {
     for (const input of [{ source: 'attachment:1' }, { firstFrame: 'attachment:1' }]) {
+        expect(prepareMediaArgs('video', muse, { ...input, references: [] })).toEqual({ model: muse.id, references: ['attachment:1'] });
         expect(prepareMediaArgs('video', muse, input)).toEqual({ model: muse.id, references: ['attachment:1'] });
     }
     for (const extra of [{ lastFrame: 'attachment:2' }, { references: ['attachment:2'] }, { videoReference: 'attachment:2' }]) {
@@ -153,4 +154,36 @@ it('uses a single image as guidance on reference-only models without dropping an
     }
     expect(() => prepareMediaArgs('video', muse, { duration: 3 })).toThrow('duration');
     expect(() => prepareMediaArgs('video', { ...muse, inputs: ['text'] }, { firstFrame: 'attachment:1' })).toThrow();
+});
+
+it('normalizes equivalent options without increasing duration or changing the requested shape', () => {
+    const [model] = normalizeCatalog('video', [{ id: 'test/clip', name: 'Clip', created: 1, supported_parameters: {
+        aspect_ratio: { type: 'enum', values: ['16:9', '1:1'] }, duration: { type: 'enum', values: ['4', '6'] },
+        resolution: { type: 'enum', values: ['2K'] },
+    } }]);
+    const args = { aspectRatio: '32:18', duration: 4, quality: 'auto' };
+    expect(prepareMediaArgs('video', model!, { ...args, resolution: '2k' })).toEqual({
+        model: 'test/clip', aspectRatio: '16:9', duration: 4, resolution: '2K',
+    });
+    expect(() => prepareMediaArgs('video', model!, { duration: 5 })).toThrow('duration');
+    expect(() => prepareMediaArgs('video', model!, { aspectRatio: '4:3' })).toThrow('aspectRatio');
+});
+
+it('refreshes a warm catalog once and never serves expired limits while refreshing', async () => {
+    vi.useFakeTimers();
+    try {
+        const cached = cachedCatalog();
+        await cached('models', async () => models);
+        const refresh = Promise.withResolvers<typeof models>();
+        const load = vi.fn(() => refresh.promise);
+        vi.advanceTimersByTime(280000);
+        expect(await cached('models', load)).toBe(models);
+        expect(await cached('models', load)).toBe(models);
+        vi.advanceTimersByTime(21000);
+        const expired = cached('models', load);
+        refresh.reject(new Error('offline'));
+        await expect(expired).rejects.toThrow('offline');
+        expect(load).toHaveBeenCalledOnce();
+        expect(await cached('models', async () => [])).toEqual([]);
+    } finally { vi.useRealTimers(); }
 });

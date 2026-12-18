@@ -44,6 +44,8 @@ export interface RegisteredTool {
     ownerPluginId?: string;
     chatOptInKey?: string;
     requiresChatOptIn?: boolean;
+    /** Seed a positive selection in new chats only. Does not enable non-chat use. */
+    defaultForNewChats?: boolean;
     /** Related host tools can follow an explicit tool selection until separately toggled. */
     enabledWith?: readonly string[];
     workflowPolicy?: WorkflowToolRegistrationPolicy;

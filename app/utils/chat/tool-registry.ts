@@ -80,7 +80,9 @@ export interface RegisterOptions {
     available?: (context: ToolAvailabilityContext) => boolean;
     /** Host-owned tools that require a positive chat grant independent of the master switch. */
     chatOptInKey?: string;
-    /** Requires this tool to be enabled explicitly in each chat. */
+    /** Seed a chat selection for a host-provided plugin, such as Media. */
+    defaultForNewChats?: boolean;
+    /** Requires a positive selection in the chat's preferences. */
     requiresChatOptIn?: boolean;
     enabledWith?: readonly string[];
     workflowPolicy?: WorkflowToolRegistrationPolicy;
@@ -303,7 +305,8 @@ export function useToolRegistry() {
             ownerPluginId: opts.ownerPluginId,
             chatOptInKey: opts.ownerPluginId ? undefined : opts.chatOptInKey,
             requiresChatOptIn: opts.requiresChatOptIn,
-            enabledWith: opts.ownerPluginId ? undefined : opts.enabledWith,
+            defaultForNewChats: opts.defaultForNewChats === true,
+            get enabledWith() { return opts.ownerPluginId ? undefined : opts.enabledWith; },
             workflowPolicy: opts.workflowPolicy,
             supportsParallel: opts.ownerPluginId || isConnector ? undefined : opts.supportsParallel,
             timeoutMs: opts.ownerPluginId ? DEFAULT_TIMEOUT_MS : (opts.timeoutMs ?? DEFAULT_TIMEOUT_MS),

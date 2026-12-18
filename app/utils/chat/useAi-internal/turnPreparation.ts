@@ -1,5 +1,6 @@
 import { filterTurnCatalog } from '~/core/hooks/workspace-actions';
 import { workspaceFilesAvailable } from '~/utils/chat/workspace-access';
+import { prepareUploadHints } from '~/utils/chat/upload-hints';
 import { mediaAttachmentPlan, retryMediaFiles } from '~/utils/or-media/composer';
 import { hasMediaGeneration } from '~~/shared/or-media/types';
 import { maxChatModelImages } from '~~/shared/chat/attachment-limits';
@@ -399,6 +400,7 @@ export function createTurnPreparation(ports: {
                 (t): t is string => typeof t === 'string' && t.trim() !== ''
             )
             .join('\n\n');
+        let uploadHistory: import('~/db').Message[] = [];
         let canonicalHistory = sendMessagesParams.historyOverride ?? rawMessages.value.slice();
         let measuredUsage: unknown;
         let sourceFingerprint: string | undefined;
@@ -417,6 +419,7 @@ export function createTurnPreparation(ports: {
                     projection = await resolveThreadProjection(preparationThreadId, requestScope.originDb);
                 }
                 sourceFingerprint = requestHistoryFingerprint(projection);
+                uploadHistory = projection.messages;
                 const segment = projection.segments.at(-1);
                 // Use only this thread's raw rows, matching the routing query even on reference branches.
                 if (capturedPreference.experimentalToolRouting)
@@ -502,45 +505,7 @@ export function createTurnPreparation(ports: {
         recordPreparationFilter('ai.chat.messages:filter:input');
         const effectiveMessages = await hooks.applyFilters('ai.chat.messages:filter:input', messagesWithSystemRaw);
         const sanitizedEffectiveMessages = (Array.isArray(effectiveMessages) ? effectiveMessages : []).filter(shouldKeepAssistantMessage);
-        let orMessages = await buildOpenRouterMessagesForSend({ effectiveMessages: sanitizedEffectiveMessages,
-            cloudStorage: ports.cloudStorage,
-            assistantHashes, prevAssistantId: prevAssistant?.id, contextHashes: context_hashes,
-            fileHashes: Array.isArray(file_hashes) ? file_hashes : [], maxImageInputs: maxChatModelImages, imageInclusionPolicy: 'all',
-            acceptsImageInput: imageInput, acceptsAudioInput: audioInput, acceptsVideoInput: videoInput, signal: preparationSignal,
-            toolRouting: capturedPreference.experimentalToolRouting });
-        // Only the composer text passed through the outgoing filter. Model
-        // messages may also contain merged project context and pasted blocks.
-        const composerPart = Array.isArray(candidateUser.content) ? candidateUser.content[0] : undefined;
-        const routingSource = capturedPreference.experimentalToolRouting && !sendMessagesParams.retryReplacement
-            && typeof outgoing === 'string' && outgoing.trim()
-            && sanitizedEffectiveMessages.findLast(message => message.role === 'user') === candidateUser
-            && composerPart?.type === 'text' && composerPart.text === outgoing
-            ? { excerpt: outgoing.trim().slice(0, 1600), message: orMessages.findLast(message => message.role === 'user') }
-            : undefined;
-        const preparation: ChatSendPreparation = { requestId, workspaceId: requestScope.workspaceId,
-            workspaceGeneration, model: modelId, messages: JSON.parse(JSON.stringify(orMessages)) as ChatSendPreparation['messages'],
-            editorDoc: sendMessagesParams.editorDoc, signal: preparationSignal };
-        // A read-only retry never hands off. It clears claims its own callbacks make, before any early
-        // return, but leaves one that was already waiting for another send.
-        const claimedBefore = isChatSendHandled();
-        const clearRetryClaim = () => { if (sendMessagesParams.retryReadOnly === true && !claimedBefore) consumeChatSendHandled(); };
-        recordPreparationFilter('ai.chat.send:filter:prepare');
-        const prepared = await hooks.applyFilters('ai.chat.send:filter:prepare', preparation).finally(clearRetryClaim);
-        if (!ownsPreparation()) return early({ status: 'aborted', requestId, reason: 'aborted' });
-        if (!ownsFilterChain() || preparationHookNames.some((name, index) => (hooks._diagnostics.errors[name] ?? 0) > preparationErrors[index]!))
-            return early({ status: 'rejected', requestId, reason: 'unavailable', error: 'Request filters changed or failed during preparation. Retry the request.' });
         const readOnlyRetry = sendMessagesParams.retryReadOnly === true;
-        if (prepared.delegation && readOnlyRetry) return early({ status: 'rejected', requestId, reason: 'unavailable',
-            error: 'A retry of an interrupted lookup can only use read-only tools.' });
-        if (prepared.delegation && requestScope.projectContext) return early({ status: 'rejected', requestId, reason: 'unavailable', error: 'This workflow has not declared a project context boundary. Use a normal project chat.' });
-        if (prepared.error) return early({ status: 'rejected', requestId, reason: 'unavailable', error: prepared.error.message });
-        if (prepared.requestId !== requestId || prepared.workspaceId !== requestScope.workspaceId
-            || prepared.workspaceGeneration !== workspaceGeneration || prepared.model !== modelId
-            || prepared.signal !== preparationSignal || !Array.isArray(prepared.messages))
-            return early({ status: 'rejected', requestId, reason: 'unavailable', error: 'Request preparation changed ownership. Retry the request.' });
-        orMessages = JSON.parse(JSON.stringify(prepared.messages)) as OpenRouterMessage[];
-        if (!prepared.delegation && !orMessages.length)
-            return early({ status: 'rejected', requestId, reason: 'empty_context', error: 'No model input remained after preparation.' });
         const modalities = getChatModalities(readiness.metadata);
         const toolRegistry = useToolRegistry();
         const modelSupportsTools = openRouterToolCapability(budgetModelMeta) !== 'unsupported';
@@ -578,6 +543,52 @@ export function createTurnPreparation(ports: {
         enabledToolDefs = placeServerModelSearch(enabledToolDefs, allowBackgroundStreaming && browserToolCapability?.serverModelSearch === true);
         const foregroundToolDefs = filterTurnTools(enabledToolDefs, readiness.modelId, { foreground: true });
         const executionTools = allowBackgroundStreaming ? enabledToolDefs : foregroundToolDefs;
+        const includeHints = executionTools.length > 0;
+        const excludedRows = sendMessagesParams.retryExcludedMessageIds;
+        if (includeHints && excludedRows?.length) uploadHistory = uploadHistory.filter(row => !excludedRows.includes(row.id));
+        const uploads = await prepareUploadHints(admissionThreadId, requestScope.originDb, uploadHistory, file_hashes, includeHints);
+        if (!ownsPreparation()) return early({ status: 'aborted', requestId, reason: 'aborted' });
+        let orMessages = await buildOpenRouterMessagesForSend({ effectiveMessages: sanitizedEffectiveMessages,
+            uploadHint: !includeHints ? undefined : message => message.id ? uploads.hints.get(message.id)
+                : message.file_hashes === candidateUser.file_hashes && message === sanitizedEffectiveMessages.at(-1)
+                    ? uploads.hint : undefined,
+            cloudStorage: ports.cloudStorage,
+            assistantHashes, prevAssistantId: prevAssistant?.id, contextHashes: context_hashes,
+            fileHashes: Array.isArray(file_hashes) ? file_hashes : [], maxImageInputs: maxChatModelImages, imageInclusionPolicy: 'all',
+            acceptsImageInput: imageInput, acceptsAudioInput: audioInput, acceptsVideoInput: videoInput, signal: preparationSignal,
+            toolRouting: capturedPreference.experimentalToolRouting });
+        // Only the composer text passed through the outgoing filter. Model
+        // messages may also contain merged project context and pasted blocks.
+        const composerPart = Array.isArray(candidateUser.content) ? candidateUser.content[0] : undefined;
+        const routingSource = capturedPreference.experimentalToolRouting && !sendMessagesParams.retryReplacement
+            && typeof outgoing === 'string' && outgoing.trim()
+            && sanitizedEffectiveMessages.findLast(message => message.role === 'user') === candidateUser
+            && composerPart?.type === 'text' && composerPart.text === outgoing
+            ? { excerpt: outgoing.trim().slice(0, 1600), message: orMessages.findLast(message => message.role === 'user') }
+            : undefined;
+        const preparation: ChatSendPreparation = { requestId, workspaceId: requestScope.workspaceId,
+            workspaceGeneration, model: modelId, messages: JSON.parse(JSON.stringify(orMessages)) as ChatSendPreparation['messages'],
+            editorDoc: sendMessagesParams.editorDoc, signal: preparationSignal };
+        // A read-only retry never hands off. It clears claims its own callbacks make, before any early
+        // return, but leaves one that was already waiting for another send.
+        const claimedBefore = isChatSendHandled();
+        const clearRetryClaim = () => { if (sendMessagesParams.retryReadOnly === true && !claimedBefore) consumeChatSendHandled(); };
+        recordPreparationFilter('ai.chat.send:filter:prepare');
+        const prepared = await hooks.applyFilters('ai.chat.send:filter:prepare', preparation).finally(clearRetryClaim);
+        if (!ownsPreparation()) return early({ status: 'aborted', requestId, reason: 'aborted' });
+        if (!ownsFilterChain() || preparationHookNames.some((name, index) => (hooks._diagnostics.errors[name] ?? 0) > preparationErrors[index]!))
+            return early({ status: 'rejected', requestId, reason: 'unavailable', error: 'Request filters changed or failed during preparation. Retry the request.' });
+        if (prepared.delegation && readOnlyRetry) return early({ status: 'rejected', requestId, reason: 'unavailable',
+            error: 'A retry of an interrupted lookup can only use read-only tools.' });
+        if (prepared.delegation && requestScope.projectContext) return early({ status: 'rejected', requestId, reason: 'unavailable', error: 'This workflow has not declared a project context boundary. Use a normal project chat.' });
+        if (prepared.error) return early({ status: 'rejected', requestId, reason: 'unavailable', error: prepared.error.message });
+        if (prepared.requestId !== requestId || prepared.workspaceId !== requestScope.workspaceId
+            || prepared.workspaceGeneration !== workspaceGeneration || prepared.model !== modelId
+            || prepared.signal !== preparationSignal || !Array.isArray(prepared.messages))
+            return early({ status: 'rejected', requestId, reason: 'unavailable', error: 'Request preparation changed ownership. Retry the request.' });
+        orMessages = JSON.parse(JSON.stringify(prepared.messages)) as OpenRouterMessage[];
+        if (!prepared.delegation && !orMessages.length)
+            return early({ status: 'rejected', requestId, reason: 'empty_context', error: 'No model input remained after preparation.' });
         // Check the final execution set after model, project, retry and plugin filters.
         // The request builder already omits bytes the chat model cannot read.
         const referenceTools = !prepared.delegation && hasMediaGeneration(executionTools) && workspaceFilesAvailable()
@@ -596,10 +607,6 @@ export function createTurnPreparation(ports: {
         if (media.blocked) return early({ status: 'rejected', requestId, reason: 'unsupported_input',
             error: media.blocked === 'image' ? unsupportedImageInputMessage(budgetModelMeta.name)
                 : `${budgetModelMeta.name} cannot read video. Choose a video-input model or remove the video.` });
-        if (media.hint) {
-            const user = orMessages.findLast(message => message.role === 'user');
-            if (user?.role === 'user') user.content.push({ type: 'text', text: media.hint });
-        }
         const providerTools = capturedPreference.experimentalToolRouting ? toolsWithToolRouting(executionTools) : executionTools;
         const providerPreparation = { projectContext: requestScope.projectContext, model: modelId, orMessages, modalities, reasoning,
             tools: providerTools.length ? providerTools : undefined,
@@ -689,7 +696,7 @@ export function createTurnPreparation(ports: {
             const result = { done: false as const,
                 turn: { requestId, content, sendMessagesParams, workspaceGeneration, toolDraftId, reviewedToolRevision, preparationSignal,
                     ownsPreparation, newPromptSelection, firstTurnPromptId, outgoing, admissionThreadId, files, file_hashes, parts,
-                    persistedUserText, contextOmission },
+                    persistedUserText, contextOmission, uploadInfo: uploads.current },
                 project: { resolveChatProject, initialProjectId, projectAttachmentScope, projectExtractionScope },
                 hookState: { preparationHookNames, ownsFilterChain, preparationErrors, recordPreparationFilter,
                     captureAction: () => { hadPreparationAction ||= typeof hooks.hasAction === 'function' && Boolean(hooks.hasAction('ai.chat.send:action:before')); },

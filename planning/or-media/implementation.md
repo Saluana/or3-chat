@@ -1,21 +1,12 @@
-# ORImages and ORVideos implementation plan
+# Managed media implementation
 
-## Deliverable and boundaries
+Start with the [SDK guide](../../public/_documentation/plugins/plugin-sdk.md#trusted-openrouter-media-operations) and [SDK README](../../packages/plugin-sdk/README.md). The previous source-plugin design is superseded. Product definitions live in separately reviewed marketplace archives. Do not add new provider proxies or branch on plugin names.
 
-Two first-party Nuxt source plugins register independently at deferred tool boot. Each owns its schema, model, supported combinations and upstream payload. Both are explicitly opt-in per chat. Use the existing registry, card renderer, file catalog and workspace access checks. Do not add SDK grants, arbitrary provider HTTP, a second credential store, a new database schema or a new chat mode. These are source plugins shipped with the host. Packaging them for third-party installation would require a reviewed media API in the SDK.
-
-## Implementation sequence
-
-**Update after first testing.** Seedream and Omni below are reset defaults. Both plugins share a cached catalog, search and per-user default tools. Explicit model IDs override the stored choice for one call. Validate the ID and options before sending and repeat the check on the server. Carry the actual model in signed video receipts. Redact provider errors and prevent a failed generation from triggering additional submissions in the same reply. Transient video reads may retry twice.
-
-1. ORImages registers generate_image with Seedream 4.5 as the initial default. Limit each call to one image at a supported resolution and up to four raster references. Require the source first for edits. Decode the Images API base64 response.
-2. ORVideos registers generate_video with Gemini Omni 1.2 Flash as the initial default. Validate text, references, first/last frames, editing and extension against the selected model. Send saved MP4 bytes only to models accepting inline clips. Reject requests needing a publicly hosted clip.
-3. Shared first-party plugin code resolves attachment:N against the originating turn, explicit Files IDs against user text and latest:image / latest:video or earlier result IDs against completed tools in visible thread history. Validate content signatures and size. No model-provided URLs. Use the existing file catalog for all new outputs, retain parents and return only metadata to chat.
-4. Keep normal chat attachment validation intact. Offer an explicit composer action when the relevant tools are selected to save media attachments to Files and insert text references. A text-only model can direct a tool without receiving the binary. Preserve drafts and verify the active workspace and tab before mutation.
-5. Static builds use the existing local key directly. On server builds add one guarded POST handler. Resolve the current personal or site credential, enforce authentication, permissions, workspace model restrictions, request limits and same-origin intent. Rebuild the request from approved fields. Bind polling to the issuing user, workspace and credential. Bound the response size and validate provider URLs before forwarding authorization.
-6. Use the host's bounded long-running source-tool option and cancellation signal. Submit a paid generation once, poll video jobs with a delay, and only fetch completed content. Keep a per-tab pending video receipt for recovery without automatic resubmission. Never run paid actions from a card mount. A disconnected synchronous image request may be unrecoverable.
-7. Render running, error and ready states inside replies. Load saved files by workspace and ID, revoke object URLs on teardown and workspace changes. Provide playback, download and a way to reuse a reference. An edit creates a separate result. Identical bytes can deduplicate in Files.
-8. Document defaults, billing, supported references, deployment differences, privacy and recovery. Validate plugin payloads, admission failures, references, cross-account isolation, provider error paths, cancellation, polling and persistence with mocked providers. Typecheck Nuxt and inspect the diff. Use the named paid journey only with explicit authorization.
+- Browser activation uses the SDK contribution registry and disposes on unload. See `app/utils/or-media/trusted.ts`.
+- The host owns provider constraints, shared model catalog, session checks, reference resolution, budgets, file persistence and rendering.
+- Cloud admission reads the two bounded JSON files from the approved archive in `server/utils/or-media/packages.ts`. The worker uses the pinned declaration. The browser registry is never a source of server authorization.
+- For release, stage the matching v2 archives, finish outstanding v1 jobs on the old host and switch packages and host together. Roll back together. A legacy job without a verified binding cannot safely start a generation.
+- To test actual bundles, set `OR3_MEDIA_PACKAGE_FIXTURES` to a directory containing the unpacked `image/` and `video/` roots and run the trusted-client and server package suites. Test other publishers with distinct names. Benchmark with `OR3_MEDIA_BENCH=1` and run the mock browser journeys before release.
 
 ## Background recovery
 
@@ -23,7 +14,7 @@ For compatible Cloud jobs, reserve each paid call in durable job state. Upload g
 
 ## Acceptance journeys
 
-- New chat with a tool-capable model, explicitly enable ORImages and ORVideos. Generate a photo, change it to winter, animate the second image, extend the clip, then return to the original photo. Verify independent Files entries and inline previews after refresh.
+- New chat with a tool-capable model, enable both managed tools. Generate a photo, change it to winter, animate the second image, extend the clip, then return to the original photo. Verify independent Files entries and inline previews after refresh.
 - Attach a photo and a motion clip. Use the tool-only conversion on a text-only model. Confirm the chat payload has IDs and no binary content. Confirm the video payload has ordered data URLs. Try a different workspace or an unrelated file ID and expect refusal before generation.
 - Exercise local BYOK, server BYOK, required-key failure and site billing. Disable a generation model, change workspace during a job and try another user's receipt. Confirm refusal, no key exposure and no second paid POST after cancellation or an ambiguous network error.
 - Confirm ordinary attachments and chat without these tools still work. Test a missing or trashed result, malformed bytes, an oversized input, expired provider output and failed storage.

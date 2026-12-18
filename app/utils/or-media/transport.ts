@@ -8,7 +8,7 @@ export function receiptKey(scope: WorkspaceOperationScope, message: string, call
     return 'or-media:' + JSON.stringify([scope.workspaceId, scope.subject, message, call]);
 }
 
-function delay(signal: AbortSignal, ms = 5000) {
+function delay(signal: AbortSignal, ms: number) {
     signal.throwIfAborted();
     return new Promise<void>((resolve, reject) => {
         const abort = () => { clearTimeout(timer); reject(signal.reason); };
@@ -32,7 +32,7 @@ export async function generate(plugin: MediaPlugin, args: Record<string, unknown
         receipt = readReceipt(storageKey);
         if (!receipt || kind !== 'video') throw new Error('No unexpired video job in this tab.');
     }
-    const request = async (): Promise<Partial<Receipt> & { bytes?: Uint8Array<ArrayBuffer> }> => {
+    const request = async (): Promise<Partial<Receipt> & { ready?: boolean; bytes?: Uint8Array<ArrayBuffer> }> => {
         if (import.meta.env.OR3_STATIC_BUILD) {
             if (!key) throw new Error('Connect OpenRouter to generate media.');
             return requestMedia(key, routerBase, signal, receipt ? { poll: receipt.poll } : { kind, body: buildRequest(plugin, args, refs) });
@@ -41,11 +41,16 @@ export async function generate(plugin: MediaPlugin, args: Record<string, unknown
             method: 'POST', signal, redirect: 'error',
             headers: { 'Content-Type': 'application/json', 'x-or3-cloud-intent': 'mutation',
                 ...(key && { 'x-or3-openrouter-key': key }) },
-            body: JSON.stringify({ workspaceId: scope.workspaceId, kind,
+            body: JSON.stringify({ workspaceId: scope.workspaceId, kind, tool: plugin.tool.name,
                 args: receipt || recovery ? {} : args, refs: receipt || recovery ? {} : refs, receipt, recovery }),
         });
         if (!response.ok) {
             const payload = await response.json().catch(() => null) as { mediaError?: string } | null;
+            // A sealed handle may be valid for another credential. Only
+            // provider errors carry mediaError. Never mark a shared card as
+            // expired solely because the current connection cannot open it.
+            if (recovery && response.status === 410 && !payload?.mediaError)
+                throw new MediaFailure('Use the original OpenRouter connection to retrieve this video.', 403);
             const title: Record<number, string> = { 400: 'Invalid media request', 401: 'Connect OpenRouter',
                 403: 'Workspace or model access denied', 413: 'References too large', 429: 'OR3 request limit reached' };
             throw new MediaFailure(payload?.mediaError || (title[response.status] ?? 'Media service unavailable') +
@@ -56,6 +61,8 @@ export async function generate(plugin: MediaPlugin, args: Record<string, unknown
         return { bytes: await boundedBytes(response, MAX_RESULT_BYTES) };
     };
     let failures = 0;
+    let polls = 0;
+    let immediate = false;
     for (;;) {
         scope.assertCurrent('write');
         if (generation !== getUserApiKeyGeneration()) throw new Error('OpenRouter connection changed.');
@@ -82,6 +89,8 @@ export async function generate(plugin: MediaPlugin, args: Record<string, unknown
         receipt = { poll: result.poll, proof: result.proof, expires: result.expires ?? receipt?.expires ?? Date.now() + 86_400_000,
             model: result.model ?? receipt?.model ?? (typeof args.model === 'string' ? args.model : undefined) };
         try { sessionStorage.setItem(storageKey, JSON.stringify(receipt)); } catch { /* Polling can continue without tab recovery. */ }
-        await delay(signal);
+        // A repeated ready response must not create an unbounded request loop.
+        if (result.ready === true && !immediate) { immediate = true; continue; }
+        await delay(signal, [1000, 1000, 1500, 1500][polls++] ?? 2000);
     }
 }

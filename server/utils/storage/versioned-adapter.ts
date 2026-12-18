@@ -233,8 +233,10 @@ async function backup(pair: Pair, event: H3Event, input: { workspaceId: string; 
 }
 
 export function createVersionedStorageAdapter(pair: Pair): StorageGatewayAdapter {
+    // Check the runtime provider contract even when the paired types agree.
+    const quotaVersion: unknown = pair.coordinator.retainedGenerationQuotaVersion;
     if (pair.legacy.id !== 's3' || pair.gateway.adapter.id !== 's3' || pair.sync.id !== 'sqlite' ||
-        pair.coordinator.storageProviderId !== 's3' || pair.coordinator.retainedGenerationQuotaVersion !== 1 ||
+        pair.coordinator.storageProviderId !== 's3' || quotaVersion !== 1 ||
         pair.store.namespaceId !== pair.namespaceId || !pair.gateway.adapter.commit) {
         fail(503, 'Versioned storage pair unavailable');
     }
@@ -257,9 +259,19 @@ export function createVersionedStorageAdapter(pair: Pair): StorageGatewayAdapter
             const body = input as Record<string, unknown>;
             if (typeof body.storage_id !== 'string' || !managedId(body.storage_id) ||
                 typeof body.mime_type !== 'string' || typeof body.hash !== 'string') conflict();
-            await pair.gateway.adapter.commit!(event, {
-                ...body, hash: 'sha256:' + digest(body.hash), mime_type: mime(body.mime_type),
-            });
+            try {
+                await pair.gateway.adapter.commit!(event, {
+                    ...body, hash: 'sha256:' + digest(body.hash), mime_type: mime(body.mime_type),
+                });
+            } catch (error) {
+                // An interrupted PUT can leave a valid intent with no object.
+                // Only this explicit provider signal permits re-fetching bytes.
+                if ((error as { code?: unknown } | null)?.code === 'ERR_GENERATION_BYTES_MISSING' ||
+                    // Older S3 providers expose only the message.
+                    (error instanceof Error && error.message === 'Generation bytes are missing'))
+                    fail(404, 'Upload content missing');
+                throw error;
+            }
         }),
     };
 }

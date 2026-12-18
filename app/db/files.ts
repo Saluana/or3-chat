@@ -297,6 +297,7 @@ export async function createOrRefFile(
     owner?: {
         assertCurrent(): void;
         onDirectUpload?(): void;
+        generatedMedia?: boolean;
         onVerifiedFile?(hash: string, file: Blob): void;
     }
 ): Promise<FileMeta> {
@@ -340,13 +341,18 @@ export async function createOrRefFileWithStatus(
     const policy = offlineWorkspaceId ? getVerifiedFilePolicy(offlineWorkspaceId)
         : cloud && workspaceId ? await loadFilePolicy(workspaceId) : undefined;
     assertCurrentDb();
-    const maxUploadBytes = offline ? Math.min(policy?.maxUploadBytes ?? Infinity, getMaxFileSizeBytes())
-        : policy?.maxUploadBytes ?? getMaxFileSizeBytes();
+    const localLimit = owner?.generatedMedia ? STATIC_FILE_CEILING : getMaxFileSizeBytes();
+    const maxUploadBytes = offline ? Math.min(policy?.maxUploadBytes ?? Infinity, localLimit)
+        : policy?.maxUploadBytes ?? localLimit;
     if (file.size > maxUploadBytes) throw err('ERR_FILE_TOO_LARGE', 'File exceeds the upload size limit.', { source: 'storage' });
     const direct = Boolean(!offline && policy && file.size > policy.maxCachedFileBytes);
     const queueContext = workspaceId && (cloud || offlineWorkspaceId)
         ? { db, workspaceId, assertLocalUpload: offlineWorkspaceId ? assertCurrentDb : undefined } : null;
-    if (direct && !(typeof File !== 'undefined' && file instanceof File)) {
+    // Only direct Cloud uploads require a File. Keep the original Blob for
+    // local storage, hashing and the verified preview handoff.
+    const upload = direct && owner?.generatedMedia && typeof File !== 'undefined' && !(file instanceof File)
+        ? new File([file], name, { type: file.type }) : file;
+    if (direct && !(typeof File !== 'undefined' && upload instanceof File)) {
         throw new Error('Save this large generated file to disk, then select it for Cloud upload.');
     }
     const browserStorage = typeof navigator === 'undefined'
@@ -415,7 +421,7 @@ export async function createOrRefFileWithStatus(
                 await requireDeleteSynced(existing.hash, db);
                 assertCurrentDb();
             }
-            uploaded = await queue!.uploadDirect(existing, file, { db, workspaceId: workspaceId! }, assertCurrentDb);
+            uploaded = await queue!.uploadDirect(existing, upload, { db, workspaceId: workspaceId! }, assertCurrentDb);
             assertCurrentDb();
         } else if (existing.deleted && isGenerationStorageId(existing.storage_id)) {
             await reserveFileRestore(existing, db, assertCurrentDb);
@@ -511,7 +517,7 @@ export async function createOrRefFileWithStatus(
     let mergedMeta = parseOrThrow(FileMetaSchema, applyFileEntityToMeta(seededMeta, actionPayload.entity));
     if (direct) {
         owner?.onDirectUpload?.();
-        mergedMeta = await queue!.uploadDirect(mergedMeta, file, { db, workspaceId: workspaceId! }, assertCurrentDb);
+        mergedMeta = await queue!.uploadDirect(mergedMeta, upload, { db, workspaceId: workspaceId! }, assertCurrentDb);
     }
     assertCurrentDb();
     await db.transaction(
@@ -612,10 +618,10 @@ export async function getFileMeta(hash: string, db = getDb()): Promise<FileMeta 
  * Non-Goals:
  * - Does not guarantee a remote download.
  */
-export async function getFileBlob(hash: string, db = getDb(), options?: { localOnly?: boolean }): Promise<Blob | undefined> {
+export async function getFileBlob(hash: string, db = getDb(), options?: { localOnly?: boolean; returnBeforeCache?: boolean }): Promise<Blob | undefined> {
     return options?.localOnly
         ? usableFileBlob(await db.file_blobs.get(hash), db)
-        : ensureFileBlob(hash, db);
+        : ensureFileBlob(hash, db, options);
 }
 
 /**
@@ -623,7 +629,8 @@ export async function getFileBlob(hash: string, db = getDb(), options?: { localO
  */
 export async function ensureFileBlob(
     hash: string,
-    db = getDb()
+    db = getDb(),
+    options?: { returnBeforeCache?: boolean }
 ): Promise<Blob | undefined> {
     const row = await db.file_blobs.get(hash);
     const local = await usableFileBlob(row, db);
@@ -638,7 +645,7 @@ export async function ensureFileBlob(
         if (!queue) return undefined;
         const workspaceId = queue.getWorkspaceId();
         if (!workspaceId || getDb() !== db) return undefined;
-        return await queue.ensureDownloadedBlob(hash, { db, workspaceId });
+        return await queue.ensureDownloadedBlob(hash, { db, workspaceId }, options);
     } catch (error) {
         const { isRecoverableTransferError } = await import(
             '~/core/storage/transfer-queue-support'

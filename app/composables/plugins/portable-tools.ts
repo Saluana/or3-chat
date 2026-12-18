@@ -89,7 +89,7 @@ export async function registerPortableTools(pluginId: string): Promise<() => voi
                 ...parameters,
                 properties: { ...parameters.properties, fileIds: {
                     type: 'array',
-                    description: 'Files in processing order. Use attachment:1, attachment:2, etc. for attachments in the current user message, or a saved file ID explicitly provided in that message.',
+                    description: 'Files in processing order. Use attachment:1 etc. for current attachments, or a saved file ID explicitly provided in that message.',
                     minItems: 1, maxItems: fileOperation.multiple ? PORTABLE_FILE_COUNT : 1,
                     items: { type: 'string', minLength: 1, maxLength: 200 },
                 } },

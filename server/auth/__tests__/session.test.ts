@@ -161,16 +161,27 @@ describe('resolveSessionContext provisioning and caching', () => {
     });
 
     it('initializes Nitro and the authorized session for direct worker calls', async () => {
-        const { event, session } = await backgroundWorkspaceEvent({
+        const job = {
             id: 'job-1', userId: 'user-1', syncProviderId: 'convex',
             execution: {
                 workspaceId: 'ws-1',
                 media: { provider: PROVIDER_ID, providerUserId: 'user-1' },
             },
-        } as import('../../utils/background-jobs/types').BackgroundJob);
+        } as import('../../utils/background-jobs/types').BackgroundJob;
+        const { event, session } = await backgroundWorkspaceEvent(job);
 
         expect(event.context.nitro).toMatchObject({ errors: [] });
         expect(await resolveSessionContext(event)).toBe(session);
+        const start = vi.fn((_: H3Event, current: typeof session) => current.workspace?.name);
+        const next = await backgroundWorkspaceEvent(job, undefined, { previous: session, start });
+        expect(start).toHaveBeenCalledOnce();
+        expect(await resolveSessionContext(next.event)).toBe(next.session);
+        authWorkspaceStoreMock.listUserWorkspaces.mockResolvedValueOnce([{ id: 'ws-1', name: 'Renamed', role: 'owner' }]);
+        const renamed = await backgroundWorkspaceEvent(job, undefined, { previous: session, start });
+        expect(renamed.reads).toBe('Renamed');
+        expect(start).toHaveBeenCalledTimes(3);
+        authWorkspaceStoreMock.listUserWorkspaces.mockResolvedValueOnce([]);
+        await expect(backgroundWorkspaceEvent(job, undefined, { previous: session, start })).rejects.toMatchObject({ statusCode: 403 });
         expect(providerGetSessionMock).not.toHaveBeenCalled();
     });
 

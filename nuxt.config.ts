@@ -256,7 +256,9 @@ export default defineNuxtConfig({
             ? { buildDir: resolve(__dirname, '.nuxt-e2e-journeys') }
             : isScrollTestHarnessEnabled
                 ? { buildDir: resolve(__dirname, '.nuxt-e2e-scroll') }
-                : {}),
+                : process.env.OR3_TOOL_CARDS_TEST_HARNESS === 'true'
+                    ? { buildDir: resolve(__dirname, '.nuxt-e2e-tool-cards') }
+                    : {}),
     app: {
         head: {
             // Establish Tailwind's cascade before theme utilities or icon CSS

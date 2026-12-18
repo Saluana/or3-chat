@@ -37,6 +37,7 @@ export const REMOTE_CAPABILITY_METHODS = {
     /** The approved model allowlist and its disclosed prices/limits. */
     aiModels: 'ai.models',
     aiComplete: 'ai.complete',
+    imageGenerate: 'ai.images.generate',
     connectionsDispatch: 'connections.dispatch',
 } as const;
 
@@ -102,6 +103,7 @@ export const REMOTE_CAPABILITY_GRANTS: Readonly<
 > = Object.freeze({
         [REMOTE_CAPABILITY_METHODS.aiModels]: 'network.http',
         [REMOTE_CAPABILITY_METHODS.aiComplete]: 'network.http',
+        [REMOTE_CAPABILITY_METHODS.imageGenerate]: 'ai.images.generate',
         [REMOTE_CAPABILITY_METHODS.connectionsDispatch]: 'network.http',
     });
 

@@ -1,3 +1,6 @@
+import { fixtures } from '~~/shared/or-media/__tests__/fixtures';
+import { openVideo } from '../../or-media-receipt';
+import { uploadRef } from '~~/shared/chat/upload-references';
 import { createHash } from 'node:crypto';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { H3Event } from 'h3';
@@ -9,6 +12,9 @@ import { readLimitedJsonBody } from '../../security/limited-json-body';
 import { requireCloudMutation } from '../../security/cloud-mutation';
 import { resolveSessionContext } from '../../../auth/session';
 
+const historyRead = vi.hoisted(() => vi.fn());
+type PushOp = { tableName: string; stamp: { opId: string } };
+const rpc = vi.hoisted(() => vi.fn(async () => {}));
 const env = vi.hoisted(() => ({
     credential: 'account', member: true, generation: 'generation',
     snapshot: vi.fn(), parameters: {} as Record<string, unknown>, push: vi.fn(), reference: vi.fn(), lookup: vi.fn(), prior: [] as unknown[],
@@ -16,10 +22,13 @@ const env = vi.hoisted(() => ({
 }));
 const authorizePackages = vi.hoisted(() => vi.fn());
 vi.mock('../packages', () => ({ authorizeMediaPackages: authorizePackages }));
-vi.mock('#imports', () => ({ useRuntimeConfig: () => ({ security: { allowedOrigins: [], proxy: {} }, auth: { provider: 'auth' }, public: { sync: { provider: 'sync' } } }) }));
-vi.mock('node:timers/promises', () => ({ setTimeout: async () => {} }));
+vi.mock('#imports', () => ({ useRuntimeConfig: () => ({ storage: { enabled: true }, security: { allowedOrigins: [], proxy: {} }, auth: { provider: 'auth' }, public: { sync: { provider: 'sync' } } }) }));
+const wait = vi.hoisted(() => vi.fn());
+const checkPause = vi.hoisted(() => vi.fn());
+vi.mock('node:timers/promises', () => ({ setTimeout: wait }));
+vi.mock('../../../admin/pauses', () => ({ requireNotPaused: checkPause }));
 vi.mock('../../../auth/store/registry', () => ({ getAuthWorkspaceStore: () => ({
-    listUserWorkspaces: async () => env.member ? [{ id: 'space', role: 'owner' }] : [],
+    listUserWorkspaces: async () => (await rpc(), env.member) ? [{ id: 'space', role: 'owner' }] : [],
 }) }));
 vi.mock('../../account-deletion/registry', () => ({ assertAccountOpen: vi.fn() }));
 vi.mock('../../../cloud/access', () => ({ requireCloudAccess: vi.fn() }));
@@ -30,8 +39,8 @@ vi.mock('../admission', () => ({
     mediaCredential: async () => ({ apiKey: 'test-secret', credential: env.credential }),
 }));
 vi.mock('../../../sync/gateway/registry', () => ({ getActiveSyncGatewayAdapter: () => ({
-    getHistoryIncarnation: async () => 'current', push: env.push, snapshot: env.snapshot, queryCanonicalStorage: env.lookup,
-    readChatHistory: async () => ({ status: 'ok', messages: [{ id: 'msg', thread_id: 'thread', role: 'assistant',
+    getHistoryIncarnation: async () => (await rpc(), 'current'), push: env.push, snapshot: env.snapshot, queryCanonicalStorage: env.lookup,
+    readChatHistory: async (_context: unknown, query: unknown) => (historyRead(query), await rpc(), { status: 'ok', messages: [{ id: 'msg', thread_id: 'thread', role: 'assistant',
         pending: true, data: { generation_id: env.generation } }, ...env.prior] }),
 }) }));
 vi.mock('../../../storage/gateway/registry', () => ({ getActiveStorageGatewayAdapter: () => ({
@@ -61,21 +70,22 @@ const snapshot = (trashed = false) => ({
 const poll = 'https://openrouter.ai/api/v1/videos/abc';
 const proofs: { message: string; call: string; result: string }[] = [];
 const job = { id: 'job', threadId: 'thread', messageId: 'msg', userId: 'alice', syncProviderId: 'sync',
-    execution: { workspaceId: 'space', history: { generationId: 'generation' }, media: { packages: { image: 'images@1', video: 'videos@1' }, defaults: {
+    execution: { workspaceId: 'space', history: { generationId: 'generation' }, media: { bindings: fixtures.map(({ build: _build, ...binding }) => ({ ...binding, identity: binding.kind + 's@1' })), defaults: {
         image: 'fixture/image', video: 'fixture/video', prior: proofs,
     }, credential: 'account', provider: 'auth', providerUserId: 'external', incarnation: 'current', storage: 'disk' } },
 } as unknown as BackgroundJob;
 const call = (id: string, kind = 'image', args = {}) => ({ type: 'function' as const, id,
-    function: { name: 'generate_' + kind, arguments: JSON.stringify({ prompt: id, ...args }) } });
+    function: { name: kind === 'image' ? 'paint_picture' : 'render_clip', arguments: JSON.stringify({ prompt: id, ...args }) } });
 let journal: Receipt[] = [];
 async function run(calls = [call('a')], interrupt?: (rows: Receipt[]) => boolean) {
-    const tools = await createDurableTools(job, async () => {});
+    const tools = await createDurableTools(job, rpc);
     const batch = planDurableBatch(calls, tools, new Map([...tools].map(([k, t]) => [k, t.definition])), undefined, () => true);
     expect(batch).toHaveLength(calls.length);
     return runDurableBatch(batch, new AbortController().signal, journal, async rows => {
+        await rpc();
         if (interrupt?.(rows)) throw new Error('lease lost');
         journal = structuredClone(rows);
-    }, async () => {});
+    }, rpc);
 }
 
 beforeEach(async () => {
@@ -86,7 +96,7 @@ beforeEach(async () => {
     env.parameters = {};
     env.snapshot.mockResolvedValue({ ...snapshot(), items: [] });
     env.lookup.mockResolvedValue({ items: [] });
-    env.push.mockImplementation(async (_, { ops }) => ({ results: [{ success: true, applied: true, opId: ops[0].stamp.opId }] }));
+    env.push.mockImplementation(async (_, { ops }: { ops: PushOp[] }) => ({ results: ops.map(op => ({ success: true, applied: true, opId: op.stamp.opId })) }));
     env.presign.mockImplementation(async (event: H3Event) => {
         requireCloudMutation(event);
         expect((await resolveSessionContext(event)).user?.id).toBe('alice');
@@ -100,7 +110,7 @@ beforeEach(async () => {
         if (url.endsWith('/images')) return Response.json({ data: [{ b64_json: png }] });
         if (url.endsWith('/videos')) return Response.json({ polling_url: poll });
         if (url === poll) return Response.json({ status: 'completed' });
-        if (url === poll + '/content?index=0') return new Response('0000ftypisom');
+        if (url === poll + '/content?index=0') return new Response('\0\0\0\x10ftypisom\0\0\0\0\0\0\0\x09moovx\0\0\0\x09mdatx');
         if (url === 'https://storage.example/put') return new Response();
         throw new Error('unexpected network request');
     });
@@ -108,6 +118,78 @@ beforeEach(async () => {
 });
 afterEach(async () => {
     vi.unstubAllGlobals();
+});
+
+it.each(['image', 'video'])('checks paused uploads before reserving a paid %s', async kind => {
+    checkPause.mockRejectedValueOnce(new Error('paused'));
+    expect((await run([call('p', kind)])).get('p')?.error).toContain('No generation was submitted');
+    expect(journal[0]?.state.submitted).toBeUndefined();
+    expect(env.fetch).not.toHaveBeenCalled();
+});
+
+it('does not presign after membership is revoked during generation', async () => {
+    env.fetch.mockImplementationOnce(async () => {
+        env.member = false;
+        return Response.json({ data: [{ b64_json: png }] });
+    });
+    expect((await run()).get('a')?.error).toContain('could not be saved');
+    expect(env.presign).not.toHaveBeenCalled();
+    expect(env.push).not.toHaveBeenCalled();
+});
+
+it('keeps rate-limit errors ahead of a concurrent lease failure and never submits', async () => {
+    const { chargeMediaRequest } = await import('../limits');
+    vi.mocked(chargeMediaRequest).mockRejectedValueOnce(Object.assign(new Error(), { statusCode: 429 }));
+    const lease = vi.fn().mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error('lease lost'));
+    const tools = await createDurableTools(job, lease);
+    const tool = tools.get('paint_picture')!;
+    const outcome = await tool.execute({
+        signal: new AbortController().signal, args: { prompt: 'test' }, records: () => [],
+        receipt: { id: 'test', fingerprint: 'test', name: 'paint_picture', startedAt: Date.now(), state: {} },
+        reserve: async claim => claim([]), checkpoint: async () => {},
+    });
+    expect(lease).toHaveBeenCalledTimes(2);
+    expect(outcome.error).toContain('Request limit reached');
+    expect(env.fetch).not.toHaveBeenCalled();
+});
+
+it('waits for storage throttling without repeating the image generation', async () => {
+    env.commit.mockImplementationOnce(async (event: H3Event) => {
+        event.node.res.setHeader('Retry-After', '12');
+        throw Object.assign(new Error('busy'), { statusCode: 429 });
+    });
+    expect((await run()).get('a')?.result).toContain('workspace-file-');
+    expect(wait.mock.calls[0]?.[0]).toBe(12000);
+    expect(env.commit).toHaveBeenCalledTimes(2);
+    expect(requests('/images')).toHaveLength(1);
+});
+
+it('honors throttling on the signed PUT and preserves the original upload', async () => {
+    const send = env.fetch.getMockImplementation()!;
+    let first = true;
+    env.fetch.mockImplementation(async (url: string) => {
+        if (url === 'https://storage.example/put' && first) {
+            first = false;
+            return new Response(null, { status: 429, headers: { 'retry-after': '6' } });
+        }
+        return send(url);
+    });
+    expect((await run()).get('a')?.result).toContain('workspace-file-');
+    expect(wait.mock.calls[0]?.[0]).toBe(6000);
+    expect(env.presign).toHaveBeenCalledOnce();
+    expect(requests('/images')).toHaveLength(1);
+});
+
+it.each([413, 503])('seals the original video on storage failure %s', async statusCode => {
+    const calls = [call('movie', 'video')];
+    env.commit.mockRejectedValue(Object.assign(new Error('storage error'), { statusCode }));
+    const result = (await run(calls)).get('movie')!;
+    expect(JSON.parse(result.result!).recovery).toMatch(/^v1[.]/);
+    expect(result.modelResult).toContain('Retrieve existing video');
+    expect(result.result).not.toContain(poll);
+    expect((await run(calls)).get('movie')).toEqual(result);
+    expect(requests('/videos')).toHaveLength(1);
+    expect(requests('/abc')).toHaveLength(1);
 });
 
 it('overlaps five independent generations and returns results in call order', async () => {
@@ -157,7 +239,7 @@ it.each(['Content-Type', 'content-type', 'CONTENT-TYPE', undefined])(
         });
         const result = await run();
         expect(requests('/put')).toHaveLength(1);
-        const [url, init] = requests('/put')[0]!;
+        const [url, init] = requests('/put')[0]! as [string, RequestInit];
         const request = new Request(url, init);
         expect(request.headers.get('content-type')).toBe('image/webp');
         expect(request.headers.get('x-amz-checksum-sha256')).toBe(checksum);
@@ -170,8 +252,8 @@ it.each(['Content-Type', 'content-type', 'CONTENT-TYPE', undefined])(
 it.each(['uploaded', 'committed', 'outcome'])('recovers an image after losing the %s checkpoint', async stage => {
     await expect(run(undefined, stage === 'outcome' ? rows => !!rows[0]?.outcome : atStage(stage))).rejects.toThrow('lease lost');
     if (stage !== 'outcome') expect(env.push).not.toHaveBeenCalled();
-    const firstOps = env.push.mock.calls.map(([, batch]) => batch.ops[0]);
-    journal = JSON.parse(JSON.stringify(journal));
+    const firstOps = env.push.mock.calls.flatMap(([, batch]) => batch.ops);
+    journal = JSON.parse(JSON.stringify(journal)) as Receipt[];
     const result = await run();
     expect(result.get('a')?.result).toContain('workspace-file-sha256-');
     expect(await run()).toEqual(result);
@@ -179,7 +261,7 @@ it.each(['uploaded', 'committed', 'outcome'])('recovers an image after losing th
     expect(requests('/put')).toHaveLength(1);
     expect(env.presign).toHaveBeenCalledOnce();
     expect(env.commit).toHaveBeenCalledTimes(stage === 'committed' ? 2 : 1);
-    if (stage === 'outcome') expect(env.push.mock.calls.slice(2).map(([, batch]) => batch.ops[0])).toEqual(firstOps);
+    if (stage === 'outcome') expect(env.push.mock.calls.slice(1).flatMap(([, batch]) => batch.ops)).toEqual(firstOps);
     expect(JSON.stringify(journal)).not.toMatch(/test-secret|storage\.example|iVBOR/);
 });
 
@@ -267,7 +349,7 @@ it('stops on a denied commit and never registers the missing file', async () => 
     expect((await run()).get('a')?.error).toContain('could not be saved');
     expect(warn).toHaveBeenCalledOnce();
     expect(JSON.parse(warn.mock.calls[0]![0])).toEqual({
-        level: 'warn', timestamp: expect.any(String), event: 'background.media.save.failed',
+        level: 'warn', timestamp: expect.any(String) as unknown, event: 'background.media.save.failed',
         jobId: 'job', kind: 'image', statusCode: 403, stage: 'uploaded',
     });
     warn.mockRestore();
@@ -309,12 +391,20 @@ it('does not retry an ambiguous submission when no poll handle was saved', async
     expect(env.fetch).toHaveBeenCalledTimes(1);
 });
 
+it('does not dispatch an older job with no verified bindings', async () => {
+    const legacy = structuredClone(job);
+    Reflect.deleteProperty(getChatJobExecution(legacy)!.media!, 'bindings');
+    const tools = await createDurableTools(legacy, async () => {});
+    expect(tools.has('paint_picture')).toBe(false);
+    expect(tools.has('render_clip')).toBe(false);
+});
+
 it('only registers durable generators admitted for the job', async () => {
     const imageOnly = structuredClone(job);
-    getChatJobExecution(imageOnly)!.media!.packages = { image: 'images@1' };
+    getChatJobExecution(imageOnly)!.media!.bindings.splice(1);
     const tools = await createDurableTools(imageOnly, async () => {});
-    expect(tools.has('generate_image')).toBe(true);
-    expect(tools.has('generate_video')).toBe(false);
+    expect(tools.has('paint_picture')).toBe(true);
+    expect(tools.has('render_clip')).toBe(false);
 });
 
 it.each(['membership', 'credential', 'superseded', 'package'])('blocks dispatch on changed %s', async change => {
@@ -332,7 +422,7 @@ it.each([true, false])('verifies same-chat references and rejects a different pa
     proofs.push({ message: 'old', call: 'original', result });
     const stored = await prepareToolResultStorage(result, { threadId: 'thread', parentAssistantId: 'old', callId: 'original' });
     const parent = { id: 'old', role: 'assistant', thread_id: 'elsewhere', data: { tool_calls: [
-        { id: 'original', name: 'generate_image', status: 'complete', result: stored.result },
+        { id: 'original', name: 'paint_picture', status: 'complete', result: stored.result },
     ] } };
     env.prior.push(parent);
     env.signedReads = signed;
@@ -368,7 +458,7 @@ it.each([true, false])('verifies same-chat references and rejects a different pa
     const animate = call('animate', 'video', { source: fileId });
     await run([animate]);
     expect(requests('/videos')).toHaveLength(1);
-    const body = JSON.parse(requests('/videos')[0]![1].body as string);
+    const body = JSON.parse(requests('/videos')[0]![1].body as string) as Record<string, unknown>;
     expect(body.frame_images).toEqual([{ frame_type: 'first_frame', type: 'image_url',
         image_url: { url: 'data:image/png;base64,' + png } }]);
     expect(body.input_references).toBeUndefined();
@@ -386,13 +476,39 @@ it.each([false, true])('preserves existing Files metadata and Trash on duplicate
     expect(env.presign).not.toHaveBeenCalled();
 });
 
+it('allows an approved package digest change only after paying for the video', async () => {
+    authorizePackages.mockResolvedValueOnce({ video: 'videos@1' })
+        .mockImplementation(async (_event, _workspace, _kinds, expected, options) => {
+            if (expected.video !== 'videos@1' || options.pinDigest !== false) throw new Error('Digest mismatch');
+            return { video: 'videos@2' };
+        });
+    const outcome = (await run([call('movie', 'video')])).get('movie')!;
+    expect(authorizePackages.mock.calls[0]?.[4]?.pinDigest).not.toBe(false);
+    expect(authorizePackages).toHaveBeenCalledTimes(2);
+    expect(outcome.result).toContain('workspace-file-');
+    expect(requests('/videos')).toHaveLength(1);
+});
+
+it.each([401, 403])('seals the paid job when polling loses access (%i)', async status => {
+    if (status === 403) wait.mockImplementationOnce(() => { env.credential = 'changed'; });
+    else authorizePackages.mockResolvedValueOnce({ video: 'videos@1' }).mockRejectedValueOnce({ statusCode: status });
+    const calls = [call('movie', 'video')];
+    const outcome = (await run(calls)).get('movie')!;
+    const { recovery } = JSON.parse(outcome.result!) as { recovery: string };
+    expect(openVideo('account', 'alice', 'space', recovery)).toMatchObject({ poll, model: 'fixture/video' });
+    expect(outcome.result).not.toContain(poll);
+    expect(outcome.modelResult).not.toContain(recovery);
+    expect((await run(calls)).get('movie')).toEqual(outcome);
+    expect(requests('/videos')).toHaveLength(1);
+});
+
 it('returns a private retrieval handle after failed polls and cannot re-submit on replay', async () => {
     const calls = [call('movie', 'video')];
     const send = env.fetch.getMockImplementation()!;
     env.fetch.mockImplementation(async (url: string) => url === poll ? new Response(null, { status: 503 }) : send(url));
     const outcome = (await run(calls)).get('movie')!;
     expect(outcome.modelResult).toContain('Retrieve existing video');
-    const result = JSON.parse(outcome.result!);
+    const result = JSON.parse(outcome.result!) as { recovery: string };
     expect(result.recovery).toMatch(/^v1[.]/);
     expect(outcome.result).not.toContain(poll);
     expect(outcome.modelResult).not.toContain(result.recovery);
@@ -464,4 +580,174 @@ it('submits once with automatic audio and preserves the result on replay', async
     expect(await run(calls)).toEqual(result);
     expect(requests('/videos')).toHaveLength(1);
     expect(JSON.parse(requests('/videos')[0]![1].body)).not.toHaveProperty('generate_audio');
+});
+
+it('shares one upload history read and skips missing or deleted messages', async () => {
+    const files = [0, 1].map(i => Buffer.concat([image, Buffer.from([i])]));
+    const hashes = files.map(file => 'sha256:' + createHash('sha256').update(file).digest('hex'));
+    const references = await Promise.all(hashes.map(value => uploadRef('thread', value)));
+    const parent = { id: 'live', role: 'user', thread_id: 'thread', file_hashes: hashes };
+    env.prior.push(parent, { ...parent, id: 'deleted', deleted: true });
+    const defaults = getChatJobExecution(job)!.media!.defaults;
+    defaults.uploads = ['missing', 'deleted', 'live'];
+    try {
+        env.lookup.mockImplementation(async (_, { hash }: { hash: string }) => ({
+            items: hashes.includes(hash) ? [{ hash, storageId: hash, kind: 'metadata', sizeBytes: files[0]!.length }] : [],
+        }));
+        env.reference.mockImplementation(async (_, { hash }: { hash: string }) => new Response(new Uint8Array(files[hashes.indexOf(hash)]!)));
+        const result = await run([call('edit', 'image', { action: 'edit', references })]);
+        expect(result.get('edit')?.result).toContain('fixture/image');
+        expect(env.reference).toHaveBeenCalledTimes(2);
+        // Lease checks also read the pending assistant message.
+        expect(historyRead.mock.calls.filter(([query]) => query.message_ids.includes('live'))).toEqual([
+            [{ kind: 'messages', message_ids: defaults.uploads }],
+        ]);
+    } finally { delete defaults.uploads; }
+});
+
+it('checks the original uploaded file against the live user message before a background edit', async () => {
+    const hash = 'sha256:' + createHash('sha256').update(image).digest('hex');
+    const label = await uploadRef('thread', hash);
+    const parent = { id: 'upload', role: 'user', thread_id: 'elsewhere', file_hashes: [hash], deleted: false };
+    env.prior.push(parent);
+    const defaults = getChatJobExecution(job)!.media!.defaults;
+    defaults.uploads = [parent.id];
+    try {
+        const edit = (id: string) => call(id, 'image', { action: 'edit', references: [label] });
+        expect((await run([edit('foreign')])).get('foreign')?.error).toBeTruthy();
+        journal = [];
+        parent.thread_id = 'thread';
+        parent.deleted = true;
+        expect((await run([edit('deleted')])).get('deleted')?.error).toBeTruthy();
+        expect(env.reference).not.toHaveBeenCalled();
+        expect(requests('/images')).toHaveLength(0);
+        journal = [];
+        parent.deleted = false;
+        env.reference.mockImplementation(async () => new Response(new Uint8Array(image)));
+        env.lookup.mockResolvedValue({ items: [{ hash, storageId: 'old-object', kind: 'metadata', sizeBytes: image.length }] });
+        expect((await run([edit('valid')])).get('valid')?.result).toContain('fixture/image');
+        expect(requests('/images')).toHaveLength(1);
+        expect(requests('/images')[0]?.[1].body).toContain(png);
+    } finally {
+        delete defaults.uploads;
+    }
+});
+
+// Opt in to wall-clock measurements. Model one remote round trip per gateway,
+// journal write and final publication. Provider generation itself takes zero time.
+it.runIf(process.env.OR3_MEDIA_BENCH === '1').each(['edit', 'video'])(
+    'measures media latency with 50ms operations (%s)', async scenario => {
+        const { requireCloudAccess } = await import('../../../cloud/access');
+        const { assertServerProjectExecutionSupported } = await import('../../chat/project-policy');
+        const { requireWorkspaceModel } = await import('../../chat/workspace-models');
+        const { chargeMediaRequest } = await import('../limits');
+        rpc.mockImplementation(() => new Promise(resolve => setTimeout(resolve, 50)));
+        for (const mock of [requireCloudAccess, assertServerProjectExecutionSupported, requireWorkspaceModel,
+            chargeMediaRequest, checkPause, authorizePackages]) vi.mocked(mock).mockImplementation(rpc);
+        const history = getChatJobExecution(job)!.history!;
+        const original = history.userMessage;
+        const files = Array.from({ length: 4 }, (_, i) => Buffer.concat([image, Buffer.from([i])]));
+        const hashes = files.map(file => 'sha256:' + createHash('sha256').update(file).digest('hex'));
+        history.userMessage = { ...original, file_hashes: JSON.stringify(hashes) } as typeof original;
+        env.lookup.mockImplementation(async (_, { hash }: { hash: string }) => {
+            await rpc();
+            return { items: hashes.includes(hash) ? [{ hash, storageId: hash, kind: 'metadata', sizeBytes: files[0]!.length }] : [] };
+        });
+        env.reference.mockImplementation(async (_, { hash }: { hash: string }) => {
+            await rpc();
+            return new Response(new Uint8Array(files[hashes.indexOf(hash)]!));
+        });
+        for (const mock of [env.presign, env.commit, env.push]) {
+            const operation = mock.getMockImplementation()!;
+            mock.mockImplementation(async (...args) => { await rpc(); return operation(...args); });
+        }
+        let submitted = 0;
+        const send = env.fetch.getMockImplementation()!;
+        env.fetch.mockImplementation(async (url: string) => {
+            if (url.endsWith('/videos') || url.endsWith('/images')) submitted = performance.now();
+            if (url.endsWith('/videos')) return Response.json({ status: 'completed', polling_url: poll });
+            if (url.endsWith('/put')) await rpc();
+            return send(url);
+        });
+        wait.mockImplementation((ms: number) => new Promise(resolve => setTimeout(resolve, ms)));
+        const start = performance.now();
+        try {
+            const result = await run([scenario === 'video' ? call('bench', 'video') : call('bench', 'image',
+                { action: 'edit', references: hashes.map((_, i) => 'attachment:' + (i + 1)) })]);
+            expect(result.get('bench')?.result).toContain('workspace-file-');
+            const beforeMs = Math.round(submitted - start);
+            const afterMs = Math.round(performance.now() - submitted);
+            console.info(scenario, { beforeMs, afterMs });
+            // Measured with this fixture before overlapping work, in ms.
+            expect(beforeMs).toBeLessThan((scenario === 'edit' ? 5012 : 1412) * 0.2);
+            expect(afterMs).toBeLessThan((scenario === 'edit' ? 2885 : 8461) * 0.2);
+        } finally { history.userMessage = original; }
+    }, 20000);
+
+it('journals an immediately completed video before polling with no delay', async () => {
+    const send = env.fetch.getMockImplementation()!;
+    env.fetch.mockImplementation(async (url: string) => {
+        if (url.endsWith('/videos')) return Response.json({ status: 'completed', polling_url: poll });
+        if (url === poll) expect(journal[0]?.state.poll).toBe(poll);
+        return send(url);
+    });
+    expect((await run([call('movie', 'video')])).get('movie')?.result).toContain('workspace-file-');
+    expect(wait).not.toHaveBeenCalled();
+    expect(requests('/videos')).toHaveLength(1);
+});
+
+it('backs off video polling to two seconds', async () => {
+    const send = env.fetch.getMockImplementation()!;
+    let pending = 5;
+    env.fetch.mockImplementation(async (url: string) => url === poll && pending-- > 0
+        ? Response.json({ status: 'pending' }) : send(url));
+    expect((await run([call('movie', 'video')])).get('movie')?.result).toContain('workspace-file-');
+    expect(wait.mock.calls.map(([ms]) => ms)).toEqual([1000, 1000, 1500, 1500, 2000, 2000]);
+});
+
+it.each(['missing', 'mismatched', 'conflict', 'replayed'])('validates the second operation of a file batch (%s)', async mode => {
+    env.push.mockImplementation(async (_, { ops }: { ops: PushOp[] }) => {
+        expect(ops.map(op => op.tableName)).toEqual(['file_meta', 'posts']);
+        const first = { success: true, opId: ops[0]!.stamp.opId };
+        const last = { success: true, applied: false, replayed: mode === 'replayed',
+            opId: mode === 'mismatched' ? 'wrong' : ops[1]!.stamp.opId };
+        return { results: mode === 'missing' ? [first] : [first, last] };
+    });
+    const outcome = (await run()).get('a');
+    if (mode === 'replayed') expect(outcome?.result).toContain(fileId);
+    else expect(outcome?.error).toContain('could not be saved');
+    expect(requests('/images')).toHaveLength(1);
+});
+
+it('rejects an over-budget set before downloading any attached file', async () => {
+    const history = getChatJobExecution(job)!.history!;
+    const original = history.userMessage;
+    const hashes = [hash, 'sha256:' + 'b'.repeat(64)];
+    history.userMessage = { ...original, file_hashes: JSON.stringify(hashes) } as typeof original;
+    env.lookup.mockImplementation(async (_, { hash }: { hash: string }) => ({
+        items: [{ hash, storageId: hash, kind: 'metadata', sizeBytes: 11 * 1024 * 1024 }],
+    }));
+    try {
+        const edit = call('large', 'image', { action: 'edit', references: ['attachment:1', 'attachment:2'] });
+        expect((await run([edit])).get('large')?.error).toContain('20 MiB');
+        expect(env.lookup).toHaveBeenCalledTimes(2);
+        expect(env.reference).not.toHaveBeenCalled();
+        expect(env.fetch).not.toHaveBeenCalled();
+    } finally { history.userMessage = original; }
+});
+
+it('rejects a reference whose storage identity changes during download', async () => {
+    const history = getChatJobExecution(job)!.history!;
+    const original = history.userMessage;
+    history.userMessage = { ...original, file_hashes: JSON.stringify([hash]) } as typeof original;
+    const metadata = (storageId: string) => ({ items: [{ hash, storageId, kind: 'metadata', sizeBytes: image.length }] });
+    env.lookup.mockResolvedValueOnce(metadata('original')).mockResolvedValueOnce(metadata('replacement'));
+    env.reference.mockImplementation(async () => new Response(new Uint8Array(image)));
+    try {
+        const edit = call('changed', 'image', { action: 'edit', references: ['attachment:1'] });
+        expect((await run([edit])).get('changed')?.error).toContain('synced reference files');
+        expect(env.reference).toHaveBeenCalledOnce();
+        expect(env.fetch).not.toHaveBeenCalled();
+        expect(journal[0]?.state.submitted).toBeUndefined();
+    } finally { history.userMessage = original; }
 });

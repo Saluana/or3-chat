@@ -8,13 +8,17 @@ function canonicalize(value: unknown): unknown {
     );
 }
 
+export function toolSchemaEquals(left: unknown, right: unknown): boolean {
+    return JSON.stringify(canonicalize(left)) === JSON.stringify(canonicalize(right));
+}
+
 export function toolDefinitionEquals(left: unknown, right: unknown): boolean {
     const providerVisible = (value: unknown): unknown => {
         if (!value || typeof value !== 'object') return value;
         const definition = value as Record<string, unknown>;
         return { type: definition.type, function: definition.function };
     };
-    return JSON.stringify(canonicalize(providerVisible(left))) === JSON.stringify(canonicalize(providerVisible(right)));
+    return toolSchemaEquals(providerVisible(left), providerVisible(right));
 }
 
 export function snapshotToolDefinitions<T>(definitions: T[] | undefined): T[] | undefined {

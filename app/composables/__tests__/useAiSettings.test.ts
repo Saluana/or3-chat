@@ -1,6 +1,8 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 
 import { getDb, getWorkspaceGeneration, setActiveWorkspaceDb, evictWorkspaceDb, Or3DB } from '~/db/client';
+import { readChatToolPreferences, chatToolPreferenceKey } from '~/utils/chat/tool-preferences';
+import { useToolRegistry } from '~/utils/chat/tool-registry';
 import { getKvByName, setKvByName } from '~/db/kv';
 import { useHooks, setHookEngine } from '~/core/hooks/useHooks';
 import { createHookEngine } from '~/core/hooks/hooks';
@@ -37,7 +39,7 @@ describe('useAiSettings', () => {
     });
 
     it('sanitizes invalid input and fills defaults (minimal schema)', () => {
-        const dirty: any = {
+        const dirty = {
             version: 999,
             masterSystemPrompt: 123,
             defaultModelMode: 'weird',
@@ -48,6 +50,38 @@ describe('useAiSettings', () => {
         expect(typeof s.masterSystemPrompt).toBe('string');
         expect(s.defaultModelMode).toBe('lastSelected');
         expect(s.fixedModelId).toBeNull();
+    });
+
+    it('starts explicitly defaulted media tools in new chats and keeps saved chats, template exclusions and grants independent', async () => {
+        const registry = useToolRegistry();
+        const name = 'paint_picture';
+        const tool = registry.registerTool({ type: 'function', function: { name,
+            description: 'Plugin fixture', parameters: { type: 'object', properties: {} } } },
+            async () => 'ok', { defaultForNewChats: true, requiresChatOptIn: true, enabled: false });
+        dispose = () => { tool.dispose(); };
+        const db = getDb();
+        const api = useAiSettings();
+        await api.ensureLoaded();
+        const draft = await readChatToolPreferences(db);
+        const selected = (prefs: typeof draft) => registry.getEnabledDefinitions(
+            { workspaceId: workspace, threadId: null }, prefs).some(t => t.function.name === name);
+        expect(selected(draft)).toBe(true);
+        expect(tool.enabled.value).toBe(false);
+        await setKvByName(chatToolPreferenceKey('old'), JSON.stringify(draft), db);
+        await setKvByName(chatToolPreferenceKey('legacy'), JSON.stringify({ enabled: true, tools: {} }), db);
+        await setKvByName('template-tools', JSON.stringify([name]), db);
+        expect(selected(await readChatToolPreferences(db))).toBe(false);
+        await api.setToolDefaults({ [name]: true });
+        expect(selected(await readChatToolPreferences(db))).toBe(true);
+        await Promise.all([api.setToolDefaults({ [name]: false }),
+            api.setToolDefaults({ example_other: false, or3_connector_grant_fake: true })]);
+        await api.set({ masterSystemPrompt: 'unchanged choices' });
+        const next = await readChatToolPreferences(db);
+        expect(next.tools).toEqual({ [name]: false, example_other: false });
+        expect(selected(await readChatToolPreferences(db, 'old'))).toBe(true);
+        expect(selected(await readChatToolPreferences(db, 'legacy'))).toBe(false);
+        await api.reset();
+        expect((await readChatToolPreferences(db)).tools).toEqual({ [name]: false });
     });
 
     it('migrates missing keys to defaults', () => {
@@ -177,7 +211,7 @@ describe('useAiSettings', () => {
             expect(await staleOutcome).toBeInstanceOf(Error);
             expect(api.load()).toMatchObject({ masterSystemPrompt: 'B', maxContextTokens: 64_000 });
             expect(JSON.parse((await getKvByName('ai_settings', dbB))!.value!)).toMatchObject({ masterSystemPrompt: 'B' });
-            dispose?.(); dispose = undefined;
+            dispose(); dispose = undefined;
             expect(JSON.parse((await getKvByName('ai_settings', dbA))!.value!)).toMatchObject({ masterSystemPrompt: 'A' });
         } finally { release(); setActiveWorkspaceDb(workspace); evictWorkspaceDb(otherId); await Dexie.delete(dbB.name); }
     });

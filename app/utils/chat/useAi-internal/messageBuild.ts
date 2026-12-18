@@ -147,6 +147,7 @@ export async function buildSystemPromptMessage(
  * Parameters for building OpenRouter-compatible messages for send.
  */
 export type BuildOpenRouterMessagesParams = {
+    uploadHint?: (message: ChatMessage) => string | undefined;
     cloudStorage?: import('../attachment-identity').AttachmentStorage;
     deferOriginals?: boolean;
     signal?: AbortSignal;
@@ -284,7 +285,7 @@ export async function buildOpenRouterMessagesForSend(
     // User rows already send their own images; a carried copy would send the
     // same image twice per turn. Assistant-row images still need carrying.
     const historyHashes = new Set(params.effectiveMessages.flatMap((m) => m.role === 'user' ? parseHashes(m.file_hashes) : []));
-    const captured: (ModelInputMessage & { toolRoutingHint?: string })[] = params.effectiveMessages.map(
+    const captured: (ModelInputMessage & { toolRoutingHint?: string; uploadHint?: string })[] = params.effectiveMessages.map(
         (m) => {
             const calls = m.tool_calls ??
                 (Array.isArray(m.data?.tool_calls)
@@ -308,6 +309,7 @@ export async function buildOpenRouterMessagesForSend(
                     })
                     : m.content,
                 id: m.id,
+                uploadHint: m.role === 'user' && m.file_hashes ? params.uploadHint?.(m) : undefined,
                 toolRoutingHint: params.toolRouting && m.role === 'user' ? readToolRouting(m.data)?.hint : undefined,
                 file_hashes: m.file_hashes,
                 name:

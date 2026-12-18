@@ -926,7 +926,7 @@ describe('memory background job admission and lifecycle', () => {
     it.each([true, false])('allows only matching interrupted tool receipts on lease recovery (match=%s)', async matches => {
         const now = Date.now();
         const { toolCallFingerprint } = await import('~~/shared/chat/tool-ledger');
-        const call = { id: 'one', type: 'function' as const, function: { name: 'generate_image', arguments: '{"prompt":"one"}' } };
+        const call = { id: 'one', type: 'function' as const, function: { name: 'paint_picture', arguments: '{"prompt":"one"}' } };
         const fingerprint = toolCallFingerprint(call.function.name, call.function.arguments);
         const id = await createJob({ execution: { ...execution(), modelDispatch: 'ready', pendingToolCalls: [call],
             toolReceipts: [{ id: call.id, name: call.function.name, fingerprint: matches ? fingerprint : 'changed',

@@ -1,8 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import { validateToolDefinition } from '../../chat/tool-schema';
-import { videos } from '../videos';
+import { videos } from './fixtures';
 
-describe('ORVideos', () => {
+describe('Clip studio', () => {
     const prompt = 'Slowly approach the cabin';
     const file = 'workspace-file-sha256-' + 'f'.repeat(64);
     const image = 'data:image/png;base64,aW1hZ2U=';

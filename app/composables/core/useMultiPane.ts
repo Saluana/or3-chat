@@ -43,6 +43,7 @@ export type MultiPaneMessage = {
     content: string;
     file_hashes?: string | null;
     id?: string;
+    thread_id?: string;
     stream_id?: string;
     data?: Record<string, unknown> | null;
     reasoning_text?: string | null;
@@ -222,7 +223,7 @@ async function loadMessagesInDb(id: string, db: Or3DB, preview?: PublishPreview,
     return project(pages.flat());
 }
 
-function projectPaneMessages(id: string, msgs: Message[]): MultiPaneMessage[] {
+export function projectPaneMessages(id: string, msgs: Message[]): MultiPaneMessage[] {
     const validRows: DbMessageRow[] = [];
     let skippedCount = 0;
 
@@ -287,6 +288,7 @@ function projectPaneMessages(id: string, msgs: Message[]): MultiPaneMessage[] {
             content,
             file_hashes: row.file_hashes,
             id: row.id,
+            thread_id: row.thread_id || id,
             stream_id: row.stream_id ?? undefined,
             pending: row.pending === true,
             error: row.error ?? null,

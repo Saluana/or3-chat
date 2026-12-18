@@ -142,7 +142,7 @@ export function rankRoutingActions<T extends Pick<RoutingAction, 'name' | 'label
 
 function signatureType(value: unknown): string {
     if (!value || typeof value !== 'object') return 'unknown';
-    const { type, enum: choices, minimum, maximum } = value as Record<string, unknown>;
+    const { type, enum: choices, minimum, maximum, maxLength } = value as Record<string, unknown>;
     if (Array.isArray(choices) && choices.length > 0 && choices.length <= 5 &&
         choices.every(choice => choice === null || ['boolean', 'number'].includes(typeof choice) ||
             typeof choice === 'string' && choice.length <= 24)) {
@@ -156,6 +156,8 @@ function signatureType(value: unknown): string {
         ];
         return details.length ? `number /* ${details.join(', ')} */` : 'number';
     }
+    if (type === 'string' && typeof maxLength === 'number' && Number.isSafeInteger(maxLength) && maxLength >= 0)
+        return 'string /* max ' + maxLength + ' chars */';
     if (type === 'array') return 'unknown[]';
     return type === 'object' ? 'object' : type === 'string' || type === 'boolean' || type === 'null' ? type : 'unknown';
 }

@@ -126,7 +126,11 @@ export class SubscriptionManager {
     private cursorManager: CursorManager;
     private conflictResolver: ConflictResolver;
 
-    private unsubscribe: (() => void) | null = null;
+    private unsubscribe: ((() => void) & { nudge?(): void }) | null = null;
+
+    nudge(): void {
+        this.unsubscribe?.nudge?.();
+    }
     private status: SubscriptionStatus = 'disconnected';
     private reconnectAttempts = 0;
     private reconnectTimeout: ReturnType<typeof setTimeout> | null = null;

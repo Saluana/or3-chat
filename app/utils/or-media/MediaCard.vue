@@ -1,51 +1,102 @@
 <script setup lang="ts">
-import { computed, onScopeDispose, ref, shallowRef, watch } from 'vue';
+import { computed, inject, onScopeDispose, ref, shallowRef, watch } from 'vue';
 import { useObjectUrl } from '@vueuse/core';
-import { clearReceipt, isActive, readReceipt, unsavedFile, withActiveJob } from './recovery';
+import { nudgeWorkspaceSyncPull } from '~/core/sync/pull-nudge';
+import { takePreview } from './preview-cache';
+import { claimRecovery, isSaving, clearReceipt, isActive, readReceipt, unsavedFile, withActiveJob } from './recovery';
+import ToolCallIndicator from '~/components/chat/ToolCallIndicator.vue';
 import MediaLoading from './MediaLoading.vue';
 import MediaPreview from './MediaPreview.vue';
 import type { ToolCardContext } from '@or3/plugin-sdk/cards';
 import { liveQuery } from 'dexie';
-import { useToolCardChatBridge } from '~/composables/chat/tool-card-chat-bridge';
+import { reloadCardResultKey } from '~/utils/chat/tool-card-context';
+import { mediaPaneKey, useToolCardChatBridge } from '~/composables/chat/tool-card-chat-bridge';
 import { readPortableWorkspaceFile } from '~/composables/plugins/portable-workspace-files';
 import { getActiveWorkspaceId, subscribeActiveWorkspaceDb } from '~/db/client';
+import { ensurePaletteHostContext } from '~/composables/search/useCommandPalette';
+import { openFilesTab } from '~/composables/explorer/useExplorerReveal';
 import { getFileBlob } from '~/db/files';
 import { captureWorkspaceOperation } from '~/utils/chat/workspace-access';
 import { resultRecord } from '~/utils/chat/portable-result-card';
-import { mediaType } from '~~/shared/or-media/provider';
+import { registeredMedia } from '~~/shared/or-media/registry';
+import { mediaType, MediaFailure } from '~~/shared/or-media/provider';
 import { generate, receiptKey } from './transport';
 
 const props = defineProps<{ card: ToolCardContext }>();
 const bridge = useToolCardChatBridge();
-const kind = computed(() => props.card.tool === 'generate_video' ? 'video' : 'image');
+const pane = inject(mediaPaneKey, null);
+const binding = computed(() => registeredMedia().find(plugin => plugin.tool.name === props.card.tool));
+const kind = computed(() => binding.value?.kind ?? (resultRecord(props.card.result).kind === 'video' ? 'video' : 'image'));
 // Tool failures also contain instructions for the assistant. Keep those out of the card.
-const failure = computed(() => {
-    const raw = props.card.error || '';
-    if (kind.value === 'video' && /^(Duplicate generation,|Generation already attempted)/.test(raw))
-        return { blocked: true, message: 'No second video request was sent.' };
-
-    const detail = raw.replace(/^\S+\/\S+ — /, '')
+const failure = computed<{ label: string; message: string; details?: string; openFiles?: boolean; duplicate?: boolean }>(() => {
+    const reason = (props.card.error || '').replace(/^\S+ — /, '')
         .replace(/\s*Do not retry(?: automatically)?\..*$/i, '')
         .replace(/\s*Check get_media_model_rules\./g, '').trim();
-    let message = detail;
-    if (/generate_audio.*always generates audio/i.test(detail))
-        message = 'This model always includes sound. Ask for the video again using its default audio.';
-    else if (/OpenRouter HTTP (400|422)|Invalid media request/i.test(detail))
-        message = 'This model couldn’t use those settings. Try its defaults or choose another model.';
-    else if (/OpenRouter HTTP 402/i.test(detail))
+    const unsent = 'No generation request was sent.';
+    const raw = reason.startsWith(unsent) ? reason.slice(unsent.length).trim() : reason;
+    const name = kind.value === 'video' ? 'Video' : 'Image';
+    // Argument validation runs locally, before any provider request.
+    if (/^(Invalid tool arguments:|Failed to parse JSON arguments:|Arguments must be a JSON object\.)/.test(raw)) {
+        const length = raw.match(/\/prompt String is too long \((\d+) > (\d+)\)/);
+        if (length) {
+            const count = Number(length[1]).toLocaleString('en-US');
+            const limit = Number(length[2]).toLocaleString('en-US');
+            return { label: name + ' · Prompt too long',
+                message: 'The prompt was ' + count + ' characters. The limit is ' + limit + '. No generation request was sent.' };
+        }
+        return { label: name + ' · Invalid settings', message: 'No generation request was sent.', details: raw };
+    }
+    // Missing attachments have a specific recovery action.
+    if (raw === 'Attach the file or include its saved file ID in your message before running this tool.' ||
+        raw === 'Could not verify the ' + kind.value + ' in this chat. Attach the original file from Files.')
+        return { label: name + ' · Missing attachment', message: 'No generation request was sent. Attach the original file or retry the message that included it.' };
+    if (/^(Duplicate generation,|Generation already attempted|Image [0-9]+ was already requested)/.test(raw) && kind.value === 'image')
+        return { duplicate: true, label: 'Image · Duplicate skipped', message: 'No duplicate image request was sent.' };
+    if (kind.value === 'video' && /^(Duplicate generation,|Generation already attempted)/.test(raw))
+        return { duplicate: true, label: 'Video · Duplicate skipped', message: 'No second video request was sent.' };
+
+    // Older transcripts and background jobs can lack the host's submission marker.
+    if (reason.startsWith(unsent) || raw === 'Check your model, workspace access and synced reference files.' ||
+        /^(Media tool unavailable\.|No more images are allowed|This reply allows up to|Could not load OpenRouter (image|video) models|OpenRouter catalog HTTP)/.test(raw) ||
+        /^(Describe the (image|video) or edit\.|Invalid (image|video) request\.|Provide a list of image references\.)/.test(raw) ||
+        /^(Choose (a source |a first|either frame |edit or extend )|Use (just the source clip |videoReference for guidance))/.test(raw) ||
+        /^(Open a chat with Workspace Files enabled\.|Open the originating chat\.|Generation superseded\.|Model unavailable:|The originating user turn is unavailable\.)/.test(raw) ||
+        /^(Select an available reference|Reference is unavailable\.|References must total|Could not read the reference\.|The latest (image|video) cannot be verified)/.test(raw))
+        return { label: name + ' unavailable', message: unsent, details: raw };
+    const detail = raw;
+    let label = name + ' unavailable';
+    let message: string;
+    if (/OpenRouter HTTP 402|insufficient credits/i.test(detail)) {
+        label = name + ' · Insufficient credits';
         message = 'Check your OpenRouter credits before trying again.';
-    else if (/HTTP 429|request limit/i.test(detail))
-        message = 'The request limit was reached. Wait a moment before trying again.';
-    else if (/OpenRouter HTTP|outcome (is|may be) unknown/i.test(detail))
-        message = 'Check Files before trying again. The request may have gone through.';
-    return { blocked: false, message: message || 'Check Files before trying again.',
-        details: message !== detail ? detail : '' };
+    } else if (/HTTP 429|request limit/i.test(detail))
+        message = 'Too many requests. Try again in a moment.';
+    else if (/uploads are unavailable|Files does not accept/i.test(detail))
+        message = detail;
+    else if (/generate_audio.*always generates audio/i.test(detail))
+        message = 'This model always includes sound. Try its default audio setting.';
+    else if (/reference|attachment|source image|input image/i.test(detail))
+        message = 'Try attaching the original file again or choose a different model.';
+    else if (/OpenRouter HTTP (400|422)|Invalid media request|does not support|supports .* values|always generates audio/i.test(detail))
+        message = 'This model couldn’t use those settings. Try its defaults or choose another model.';
+    else if (/connect OpenRouter|connection changed/i.test(detail))
+        message = 'Reconnect OpenRouter before trying again.';
+    else if (/workspace or model access|permission|not authorized/i.test(detail))
+        message = 'Check that you have access to this workspace and model.';
+    else {
+        message = /storage is full|file is too large/i.test(detail)
+            ? 'The temporary download is no longer available. Check Files before trying again.'
+            : 'Check Files before trying again. The request may have gone through.';
+        return { label, message, openFiles: true, details: detail };
+    }
+    return { label, message, details: message !== detail ? detail : '' };
 });
 const preview = shallowRef<{ blob: Blob; filename: string }>();
 const error = ref('');
 const recovering = ref(false);
 const stale = ref(false);
 const recovered = ref('');
+const replySaveFailed = ref(false);
 const controller = new AbortController();
 onScopeDispose(subscribeActiveWorkspaceDb(() => { stale.value = true; controller.abort(); }));
 onScopeDispose(() => controller.abort());
@@ -61,8 +112,19 @@ function cardScope(timeout?: AbortSignal) {
 }
 const origin = computed(() => cardScope());
 const jobKey = computed(() => origin.value && receiptKey(origin.value, props.card.messageId, props.card.callId));
+const saving = computed(() => !!jobKey.value && isSaving(jobKey.value));
 const unsaved = computed(() => origin.value && jobKey.value ? unsavedFile(origin.value, jobKey.value) : undefined);
 const download = useObjectUrl(unsaved);
+// A sealed handle stays in the immutable tool result after the provider
+// reports a terminal job. Stop offering it even when the tab receipt is gone.
+const closedJob = ref('');
+const recoveryEnded = computed(() => {
+    const key = jobKey.value;
+    if (!key) return false;
+    if (closedJob.value === key) return true;
+    const expires = Number(resultRecord(props.card.result).expires);
+    return !!expires && resultRecord(props.card.state).endedRecovery === expires;
+});
 const retryToken = computed(() => {
     const result = resultRecord(props.card.result);
     return result.workspaceId === origin.value?.workspaceId && result.kind === 'video' &&
@@ -80,17 +142,39 @@ const fileId = computed(() => {
     const id = recovered.value || saved || recovery;
     return typeof id === 'string' && id.startsWith('workspace-file-') ? id : '';
 });
-const pending = computed(() => !fileId.value && kind.value === 'video' && jobKey.value && !isActive(jobKey.value) &&
-    (readReceipt(jobKey.value) || retryToken.value));
+const pending = computed(() => {
+    const key = jobKey.value;
+    if (fileId.value || unsaved.value || kind.value !== 'video' || !key || isActive(key) || recoveryEnded.value) return;
+    return readReceipt(key) ?? (retryToken.value ? { expires: Number(resultRecord(props.card.result).expires) } : undefined);
+});
+watch(pending, (job, _, cleanup) => {
+    const key = jobKey.value;
+    if (!key || !job?.expires) return;
+    const timer = setTimeout(() => { closedJob.value = key; }, Math.max(0, job.expires - Date.now()));
+    cleanup(() => clearTimeout(timer));
+}, { immediate: true });
+
+// Only resume an existing, unexpired job on opening an idle chat. Do
+// not start work in cached panes or repeatedly fire after a failed read.
+watch(() => pending.value && binding.value?.kind === 'video' && pane?.() && !bridge?.busy.value && !recovering.value && !error.value
+    && !/cancelled|canceled|aborted/i.test(props.card.error || '') && jobKey.value, key => {
+    if (!key || !origin.value?.writable) return;
+    if (claimRecovery(key)) void recover();
+}, { immediate: true, flush: 'post' });
 
 const args = computed(() => resultRecord(props.card.args));
 const model = computed(() => String(resultRecord(props.card.result).model || resultRecord(props.card.state).model || args.value.model || ''));
 const ready = ref(false);
 const retry = ref(0);
+const reloadResult = inject(reloadCardResultKey, null);
+function reloadPreview() {
+    if (!fileId.value) reloadResult?.();
+    retry.value++;
+}
 const delayed = ref(false);
 watch([() => props.card.status, fileId, ready, retry], ([status, , shown], _, cleanup) => {
     delayed.value = false;
-    if (status !== 'complete' || shown) return;
+    if (status !== 'complete' || shown || (!fileId.value && resultRecord(props.card.result).recovery)) return;
     const timer = setTimeout(() => { delayed.value = true; }, 20000);
     cleanup(() => clearTimeout(timer));
 }, { immediate: true });
@@ -102,26 +186,38 @@ watch([origin, fileId, retry], ([scope, id], _, cleanup) => {
     if (!scope) return;
     if (!id) return;
     let revision = 0;
+    const handoff = jobKey.value && takePreview(scope, jobKey.value, id, kind.value);
+    let loadedHash: string | undefined;
+    if (handoff) {
+        loadedHash = handoff.hash;
+        preview.value = { blob: handoff.blob, filename: handoff.filename };
+    }
+    let requestedSync = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const clear = () => {
         clearTimeout(timer);
         ++revision;
+        loadedHash = undefined;
         ready.value = false;
         preview.value = undefined;
     };
     // The tool result, Files entry and original can arrive separately.
     const load = async (hash: string, name: string, current: number, attempt = 0) => {
         try {
-            const blob = await getFileBlob(hash, scope.db);
+            const blob = await getFileBlob(hash, scope.db, { returnBeforeCache: true });
             if (revision !== current) return;
             if (!blob) {
-                if (attempt < 3) timer = setTimeout(() => void load(hash, name, current, attempt + 1), 1000 * 2 ** attempt);
+                scope.assertCurrent();
+                nudgeWorkspaceSyncPull(scope.workspaceId);
+                const delay = [80, 160, 320, 640, 1200][attempt];
+                if (delay !== undefined) timer = setTimeout(() => void load(hash, name, current, attempt + 1), delay);
                 return;
             }
             const type = mediaType(kind.value, new Uint8Array(await blob.slice(0, 12).arrayBuffer()));
             scope.assertCurrent();
             if (revision !== current) return;
-            preview.value = { filename: name, blob: blob.slice(0, blob.size, type) };
+            loadedHash = hash;
+            preview.value = { filename: name, blob: blob.type === type ? blob : blob.slice(0, blob.size, type) };
             error.value = '';
         } catch {
             if (revision === current) error.value = 'Could not load the saved preview.';
@@ -129,14 +225,40 @@ watch([origin, fileId, retry], ([scope, id], _, cleanup) => {
     };
     const sub = liveQuery(() => readPortableWorkspaceFile(scope, id)).subscribe({
         next(file) {
+            // Attaching a saved file updates its metadata. Keep the same DOM
+            // node and object URL for unchanged bytes, including during playback.
+            if (file && file.hash === loadedHash && preview.value) {
+                if (preview.value.filename !== file.name)
+                    preview.value = { ...preview.value, filename: file.name };
+                return;
+            }
             clear();
             if (file) void load(file.hash, file.name, revision);
+            else if (!requestedSync) {
+                requestedSync = true;
+                nudgeWorkspaceSyncPull(scope.workspaceId);
+            }
         },
         error() { clear(); error.value = 'This file is unavailable.'; },
     });
     cleanup(() => { sub.unsubscribe(); clear(); });
 }, { immediate: true });
 
+const openingFiles = ref(false);
+const filesError = ref('');
+async function openFiles() {
+    if (openingFiles.value) return;
+    openingFiles.value = true;
+    filesError.value = '';
+    try {
+        const host = await ensurePaletteHostContext();
+        const scope = origin.value;
+        if (!scope || !host) throw new Error();
+        scope.assertCurrent();
+        if (!(await openFilesTab(host)).ok) throw new Error();
+    } catch { filesError.value = 'Couldn’t open Files.'; }
+    finally { openingFiles.value = false; }
+}
 async function recover() {
     const scope = cardScope(AbortSignal.timeout(900_000));
     const key = jobKey.value;
@@ -144,23 +266,36 @@ async function recover() {
     recovering.value = true;
     error.value = '';
     try {
+        scope.assertCurrent('write');
         await withActiveJob(key, async () => {
             const receipt = readReceipt(key);
             const model = receipt?.model ?? resultRecord(props.card.result).model;
-            const { videos } = await import('~~/shared/or-media/videos');
             const { saveMedia } = await import('./runtime');
-            const blob = await generate(videos, {}, {}, scope, key, receipt ? true : retryToken.value ?? true);
-            const id = await saveMedia(scope, blob, key);
+            const plugin = binding.value;
+            if (plugin?.kind !== 'video') throw new Error('Video tool unavailable.');
+            const blob = await generate(plugin, {}, {}, scope, key, receipt ? true : retryToken.value ?? true);
+            const id = await saveMedia(scope, blob, key, plugin.label);
             const saved = await props.card.setState({ recoveredFileId: id, model: model ?? '', workspaceId: scope.workspaceId });
             scope.assertCurrent('write');
-            if (!saved.ok) {
-                error.value = 'Video saved in Files. Could not update this reply.';
-                return;
-            }
             recovered.value = id;
-            clearReceipt(key);
+            replySaveFailed.value = !saved.ok;
+            if (saved.ok) clearReceipt(key);
         });
-    } catch {
+    } catch (cause) {
+        if (cause instanceof MediaFailure && [410, 422].includes(cause.status)) {
+            closedJob.value = key;
+            clearReceipt(key);
+            const result = resultRecord(props.card.result);
+            // Persist only the expiry marker, never the sealed credential.
+            if (result.recovery && result.expires && !scope.signal.aborted)
+                await props.card.setState({ workspaceId: scope.workspaceId, endedRecovery: result.expires }).catch(() => {});
+            error.value = 'This video job failed or expired. Check Files before generating again.';
+            return;
+        }
+        if (cause instanceof MediaFailure && cause.status === 403) {
+            error.value = 'Check workspace access and use the original OpenRouter connection.';
+            return;
+        }
         error.value = readReceipt(key) || retryToken.value ? 'Could not retrieve this video. Check your connection and try again.'
             : 'This video job failed or expired.';
     }
@@ -169,47 +304,58 @@ async function recover() {
 </script>
 
 <template>
-    <div class="not-prose relative flex w-full flex-col items-center gap-2 py-3 text-sm">
+    <div class="not-prose relative flex w-full flex-col items-center gap-2 text-sm"
+        :class="{ 'py-3': card.status !== 'error' || fileId || unsaved || pending }">
         <template v-if="unsaved">
+            <video v-if="kind === 'video'" :src="download" controls playsinline preload="metadata"
+                class="w-full max-w-3xl rounded-xl object-contain" style="aspect-ratio: auto 16/9; max-height: min(70dvh, 38rem)"
+                :aria-label="unsaved.name" />
+            <img v-else :src="download" :alt="unsaved.name" class="max-h-[min(62dvh,30rem)] max-w-full rounded-xl object-contain" />
             <p role="alert">Not saved in Files. Download now before leaving this page.</p>
             <UButton :href="download" :download="unsaved.name" size="sm">Download unsaved {{ kind }}</UButton>
         </template>
-        <UButton v-else-if="(!fileId && pending) || recovering" size="sm" variant="outline" color="neutral" :loading="recovering" @click="recover">
+        <p v-else-if="recovering" role="status" class="text-muted">{{ saving ? 'Saving to Files…' : 'Retrieving video…' }}</p>
+        <p v-else-if="!fileId && pending && !binding" role="status" class="text-muted">
+            Enable the original video tool to retrieve this clip.
+        </p>
+        <UButton v-else-if="!fileId && pending" size="sm" variant="outline" color="neutral" @click="recover">
             Retrieve existing video
         </UButton>
-        <p v-else-if="!error && !fileId && resultRecord(card.result).recovery" role="status" class="text-muted">
-            Video recovery expired. Check Files before generating again.
+        <p v-else-if="!error && !fileId && (resultRecord(card.result).recovery || recoveryEnded)" role="status" class="text-muted">
+            This video job failed or expired. Check Files before generating again.
         </p>
-        <template v-else-if="!fileId && card.status === 'error' && !error">
-            <p v-if="failure.blocked" role="status" class="w-full text-muted">{{ failure.message }}</p>
-            <div v-else role="alert" class="w-full rounded-xl border border-default bg-elevated p-3 text-default">
-                <p class="font-medium">{{ kind === 'video' ? 'Video' : 'Image' }} unavailable</p>
-                <p class="mt-1 text-muted">{{ failure.message }}</p>
-                <details v-if="failure.details" class="mt-2 text-xs text-muted">
-                    <summary class="cursor-pointer">Details</summary>
-                    <p class="mt-1 wrap-anywhere">{{ failure.details }}</p>
-                </details>
-            </div>
-        </template>
+        <ToolCallIndicator v-else-if="!fileId && card.status === 'error' && !error"
+            :key="card.callId" class="w-full" :role="failure.duplicate ? 'status' : 'alert'"
+            :class="{ 'text-error': !failure.duplicate }" :tool-calls="[]"
+            :activity="{ label: failure.label, icon: 'i-lucide-circle-alert', expanded: false, running: false }">
+            <p class="wrap-anywhere">{{ failure.message }}</p>
+            <p v-if="failure.details" class="text-xs text-muted wrap-anywhere">{{ failure.details }}</p>
+            <UButton v-if="failure.openFiles" size="sm" color="neutral"
+                variant="outline" :loading="openingFiles" @click="openFiles">Open Files</UButton>
+        </ToolCallIndicator>
         <template v-else-if="!error">
-            <MediaLoading v-if="!ready && !delayed" :kind="kind" :running="card.status === 'running' && !fileId"
+            <MediaLoading v-if="!ready && !delayed" :label="binding?.label" :saving="saving" :kind="kind" :running="card.status === 'running' && !fileId"
                 :model="model" :aspect-ratio="args.aspectRatio" />
             <div v-if="preview && origin" class="media-result flex w-full justify-center"
                 :class="{ waiting: !ready }" :inert="!ready">
-                <MediaPreview v-bind="preview" :kind="kind" :model="model" :scope="origin" @ready="ready = true" />
+                <MediaPreview v-bind="preview" :actions="binding?.actions" :file-id="fileId" :kind="kind" :model="model" :scope="origin" @ready="ready = true" />
             </div>
             <span v-if="delayed" role="status" class="text-muted">Still waiting for the saved preview. Check Files.</span>
         </template>
-        <p v-if="error" role="alert" class="text-error">{{ error }}</p>
-        <UButton v-if="!unsaved && !pending && (delayed || (fileId && error))" size="sm" variant="outline"
-            color="neutral" @click="retry++">Reload preview</UButton>
+        <UButton v-if="!fileId && !unsaved && !recovering && recoveryEnded" size="sm" color="neutral"
+            variant="outline" :loading="openingFiles" @click="openFiles">Open Files</UButton>
+        <p v-if="replySaveFailed" role="alert" class="text-error">Video saved in Files. Could not update this reply.</p>
+        <p v-if="filesError" role="status" class="text-muted">{{ filesError }}</p>
+        <p v-if="error && !unsaved" role="alert" class="text-muted">{{ error }}</p>
+        <UButton v-if="!unsaved && !pending && !recoveryEnded && (delayed || (fileId && error))" size="sm" variant="outline"
+            color="neutral" @click="reloadPreview">Reload preview</UButton>
     </div>
 </template>
 
 <style scoped>
 .waiting { position: absolute; opacity: 0; pointer-events: none; }
 @media (prefers-reduced-motion: no-preference) {
-    .media-result:not(.waiting) { animation: reveal .3s ease-out; }
+    .media-result:not(.waiting) { animation: reveal 80ms ease-out; }
 }
 @keyframes reveal { from { opacity: 0; } }
 </style>

@@ -78,6 +78,7 @@ import type { StoredAttachmentSource } from '~/components/chat/file-upload-utils
 interface ChatInputImperativeApi {
     tabId?: string;
     setText(t: string): void;
+    canUseMediaTool?: (name: string) => boolean;
     appendWidgetPrompt?: (text: string) => Promise<void>;
     focus(): void;
     triggerSend(): Promise<SendResult>; // send current text/attachments
@@ -173,6 +174,11 @@ export async function programmaticSend(
     }
 }
 
+export function paneHasMediaTool(paneId: string, tabId: string | undefined, name: string) {
+    const input = find(paneId)?.api;
+    return !!input && input.tabId === tabId && !!input.canUseMediaTool?.(name);
+}
+
 /** Append plain text only to the tab that displayed the widget. */
 export function appendHomePrompt(paneId: string, tabId: string | undefined, text: string) {
     const input = find(paneId)?.api;
@@ -226,12 +232,16 @@ export async function programmaticAttachFile(paneId: string, file: File): Promis
 }
 
 /** Attach a saved original through native intake without hashing unchanged bytes again. */
-export async function programmaticAttachStoredFile(paneId: string, reference: StoredAttachmentSource): Promise<{ status: 'ready' } | { status: 'unavailable' }> {
+export async function programmaticAttachStoredFile(
+    paneId: string,
+    reference: StoredAttachmentSource,
+    { focus = true } = {},
+): Promise<{ status: 'ready' } | { status: 'unavailable' }> {
     const registered = find(paneId);
     if (!registered?.api.attachStoredFile) return { status: 'unavailable' };
     try {
         if (!await registered.api.attachStoredFile(reference) || find(paneId) !== registered) return { status: 'unavailable' };
-        registered.api.focus();
+        if (focus) registered.api.focus();
         return { status: 'ready' };
     } catch {
         return { status: 'unavailable' };

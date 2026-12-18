@@ -1,10 +1,11 @@
-import { shallowReactive } from 'vue';
+import { shallowReactive, type InjectionKey } from 'vue';
 import type { ToolCardContext, ToolCardTheme } from '@or3/plugin-sdk/cards';
 import type { PluginResult } from '@or3/plugin-sdk';
 import { jsonCardValue, assertCardStateLimits } from '~~/shared/chat/tool-card-data';
 import { pluginError } from '@or3/plugin-sdk';
 import type { ToolCallInfo, UiChatMessage } from './uiMessages';
 import { MAX_TOOL_UI_RESULT_BYTES, utf8Bytes } from '~~/shared/chat/tool-limits';
+export const reloadCardResultKey: InjectionKey<() => void> = Symbol('reloadCardResult');
 export type ToolCardMessage = Pick<UiChatMessage, 'id' | 'sourceThreadId' | 'toolCards'>;
 export function parseCardData(value?: string): unknown {
     if (value === undefined) return null;

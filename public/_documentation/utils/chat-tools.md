@@ -10,23 +10,11 @@ and thread, then reject calls if that context no longer matches the active
 workspace. A workspace switch cannot redirect an in-flight search or write to
 the newly focused database.
 
-## Enable tools for a chat
+## Choose default tools
 
-Tools start **off**. Open the chat input's **Settings** and turn on the switch
-beside **Plugins & Connectors** to enable all available tools. Select the
-**Plugins & Connectors** row to choose categories and individual tools. Connectors
-listed there have their own per-chat switch; see
-[Chat connectors](/documentation/plugins/chat-connectors). Turning the main switch off suspends tools
-without changing that selection; turning it back on restores the same setup.
-Each chat remembers its switch and selection after reopening or reloading.
+Installed, enabled plugins start on in new chats. Open **Dashboard → Settings → AI Settings → Default tools** to search by tool or category, switch individual tools on or off, or change a whole category. **Reset tool choices** restores the workspace defaults. The **Plugins** switch in AI Settings pauses all plugin tools for new chats while keeping your choices.
 
-In **Dashboard → AI → Tools**, use **Enable all tools by default** to choose
-whether chats start with all tools on or off. This workspace preference applies
-until a chat saves its own choice. Sending a message captures that chat's current
-preference; later changes to the dashboard default leave saved choices intact.
-Unsent drafts keep their tool choices and pass them to the chat when sent.
-Tools still require a compatible model and the applicable project permissions.
-Document AI has its own tool settings.
+In the composer, open **Settings → Plugins & Connectors** to change tools for one chat. Once you send a message or change a tool in a draft, that conversation keeps its own choices. [Chat connectors](/documentation/plugins/chat-connectors) have separate controls. Tools still require a compatible model and the applicable workspace and project permissions. Document AI has its own tool settings.
 
 ## Appearance tools
 

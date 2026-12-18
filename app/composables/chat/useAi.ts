@@ -935,6 +935,7 @@ export function useChat(
         const cloud = cloudMode.value;
         requestScope.diagnosticCheckpoint = 'save_message';
         const accepted = await pipeline.acceptUserTurn({ requestScope, content, outgoing, sendMessagesParams,
+            uploadInfo: preparation.turn.uploadInfo,
             admissionThreadId, newPromptSelection, firstTurnPromptId, toolDraftId, reviewedToolRevision, chatToolPreferences, workspaceGeneration, preparationSignal,
             cloud, hasSavedThreadToolPreferences: preparation.model.hasSavedThreadToolPreferences,
             persistedUserText, parts, files, file_hashes, contextOmission, initialProjectId, composerMessageId,

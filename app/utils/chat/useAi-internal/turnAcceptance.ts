@@ -43,6 +43,7 @@ export async function acceptUserTurn(input: {
     cloud: boolean;
     workspaceGeneration: number;
     preparationSignal: AbortSignal;
+    uploadInfo?: Awaited<ReturnType<typeof import('~/utils/chat/upload-hints').prepareUploadHints>>['current'];
     persistedUserText: string;
     parts: ContentPart[];
     files: SendMessageParams['files'];
@@ -166,6 +167,7 @@ export async function acceptUserTurn(input: {
             ...(sendMessagesParams.cardOrigin ? { card_origin: sendMessagesParams.cardOrigin } : {}),
             content: persistedUserText,
             attachments: files ?? [],
+            ...(input.uploadInfo?.length ? { upload_info: input.uploadInfo } : {}),
             ...(contextOmission ? { context_omission: contextOmission } : {}),
         },
         file_hashes: file_hashes.length

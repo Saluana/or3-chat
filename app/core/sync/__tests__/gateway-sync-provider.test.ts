@@ -151,6 +151,35 @@ describe('GatewaySyncProvider', () => {
         (globalThis as unknown as { fetch?: unknown }).fetch = originalFetch;
     });
 
+    it('coalesces nudges during an active poll and honors retry backoff and disposal', async () => {
+        const first = Promise.withResolvers<Response>();
+        const fetchMock = vi.fn().mockReturnValueOnce(first.promise)
+            .mockResolvedValueOnce(makeErrorResponse(429, 'rate limited', { 'Retry-After': '4' }))
+            .mockResolvedValue(makeOkResponse({ changes: [], nextCursor: 0, hasMore: false }));
+        vi.stubGlobal('fetch', fetchMock);
+        const provider = createGatewaySyncProvider({ pollIntervalMs: 2000 });
+        const stop = await provider.subscribe({ workspaceId: 'ws-1' }, ['kv'], () => {}, { cursor: 0 });
+        const wake = (stop as typeof stop & { nudge(): void }).nudge;
+        wake();
+        wake();
+        wake();
+        await vi.advanceTimersByTimeAsync(1);
+        expect(fetchMock).toHaveBeenCalledOnce();
+        first.resolve(makeOkResponse({ changes: [], nextCursor: 0, hasMore: false }));
+        await vi.advanceTimersByTimeAsync(2);
+        expect(fetchMock).toHaveBeenCalledTimes(2);
+        wake();
+        await vi.advanceTimersByTimeAsync(3997);
+        expect(fetchMock).toHaveBeenCalledTimes(2);
+        await vi.advanceTimersByTimeAsync(3);
+        expect(fetchMock).toHaveBeenCalledTimes(3);
+        stop();
+        wake();
+        await vi.advanceTimersByTimeAsync(5000);
+        expect(fetchMock).toHaveBeenCalledTimes(3);
+        await provider.dispose();
+    });
+
     // A live version channel should eliminate idle HTTP pulls, retain cursor
     // ordering, and fall back promptly if the channel disconnects.
     it('pulls on version notifications and resumes polling on channel failure', async () => {

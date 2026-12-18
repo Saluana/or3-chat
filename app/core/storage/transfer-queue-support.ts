@@ -33,6 +33,7 @@ export interface FileTransferQueueConfig {
 }
 
 export type TransferWaiter = {
+    verified?: (blob: Blob) => void;
     resolve: () => void;
     reject: (error: Error) => void;
     timeout: ReturnType<typeof setTimeout>;

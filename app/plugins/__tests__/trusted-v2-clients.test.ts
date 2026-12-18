@@ -116,8 +116,13 @@ it.runIf(root)('activates reviewed media packages independently and releases the
                 client: { entry: 'client.mjs', isolation: 'host', digest: 'sha256-client' }, serverRoutes: [] },
         };
     }
-    const image = descriptor('orimages');
-    const video = descriptor('orvideos');
+    const registered = (kind: string) => {
+        const directory = resolve(root!, kind);
+        const schema = JSON.parse(readFileSync(resolve(directory, 'tool.json'), 'utf8'));
+        return { descriptor: descriptor(kind), name: schema.name as string };
+    };
+    const { descriptor: image, name: imageName } = registered('image');
+    const { descriptor: video, name: videoName } = registered('video');
     const load = (...items: typeof image[]) => manager.reconcile({
         workspaceId: 'one', revision: String(items.length),
         installedPluginIds: [image.id, video.id], enabledPluginIds: items.map(item => item.id),
@@ -126,19 +131,19 @@ it.runIf(root)('activates reviewed media packages independently and releases the
     }, 'one');
     try {
         await load(image);
-        expect(tools.getTool('generate_image')?.requiresChatOptIn).toBe(true);
-        expect(tools.getTool('generate_video')).toBeFalsy();
+        expect(tools.getTool(imageName)?.requiresChatOptIn).toBe(true);
+        expect(tools.getTool(videoName)).toBeFalsy();
         await load(image, video);
-        expect(resolveToolCard('generate_image')).toBeTruthy();
-        expect(resolveToolCard('generate_video')).toBeTruthy();
+        expect(resolveToolCard(imageName)).toBeTruthy();
+        expect(resolveToolCard(videoName)).toBeTruthy();
         await load(video);
-        expect(tools.getTool('generate_image')).toBeFalsy();
-        expect(tools.getTool('generate_video')?.timeoutMs).toBe(900000);
+        expect(tools.getTool(imageName)).toBeFalsy();
+        expect(tools.getTool(videoName)?.timeoutMs).toBe(900000);
         expect(tools.getTool('search_media_models')).toBeTruthy();
         await load();
-        expect(tools.getTool('generate_video')).toBeFalsy();
+        expect(tools.getTool(videoName)).toBeFalsy();
         expect(tools.getTool('search_media_models')).toBeFalsy();
-        expect(resolveToolCard('generate_video')).toBeNull();
+        expect(resolveToolCard(videoName)).toBeNull();
     } finally {
         await manager.stopAll();
         hotDisposers[0]!();

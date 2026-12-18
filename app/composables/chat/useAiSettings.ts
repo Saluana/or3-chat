@@ -58,7 +58,7 @@ import { DEFAULT_OPENROUTER_DECISION_MODEL, OpenRouterDecisionModelSchema } from
  * Includes migration from legacy localStorage storage.
  */
 import { ref, computed } from 'vue';
-import { DEFAULT_CHAT_TOOL_PREFERENCES } from '~/utils/chat/tool-preferences';
+import { DEFAULT_CHAT_TOOL_PREFERENCES, sanitizeToolOverrides } from '~/utils/chat/tool-preferences';
 import { getDb, getWorkspaceGeneration, subscribeActiveWorkspaceDb, type Or3DB } from '~/db/client';
 import { setKvByName, getKvRecordByName } from '~/db/kv';
 import {
@@ -81,6 +81,7 @@ export interface AiSettingsV1 {
     maxContextTokens: number | null;
     maxToolRounds: number | null;
     defaultToolsEnabled: boolean;
+    defaultToolOverrides: Record<string, boolean>;
     defaultConnectorsEnabled: boolean;
     experimentalToolRouting: boolean;
     experimentalPromptSelection: boolean;
@@ -118,6 +119,7 @@ export const DEFAULT_AI_SETTINGS: AiSettingsV1 = {
     maxContextTokens: null,
     maxToolRounds: null,
     defaultToolsEnabled: DEFAULT_CHAT_TOOL_PREFERENCES.enabled,
+    defaultToolOverrides: {},
     defaultConnectorsEnabled: DEFAULT_CHAT_TOOL_PREFERENCES.connectorsEnabled,
     experimentalToolRouting: true,
     experimentalPromptSelection: false,
@@ -178,6 +180,7 @@ export function sanitizeAiSettings(
         maxToolRounds: toolRounds.success ? toolRounds.data : defaults.maxToolRounds,
         autoCompactThresholdPercent: isAutoCompactThreshold(inObj.autoCompactThresholdPercent)
             ? inObj.autoCompactThresholdPercent : defaults.autoCompactThresholdPercent,
+        defaultToolOverrides: sanitizeToolOverrides(inObj.defaultToolOverrides),
         defaultToolsEnabled: typeof inObj.defaultToolsEnabled === 'boolean' ? inObj.defaultToolsEnabled : defaults.defaultToolsEnabled,
         defaultConnectorsEnabled: typeof inObj.defaultConnectorsEnabled === 'boolean'
             ? inObj.defaultConnectorsEnabled : defaults.defaultConnectorsEnabled,
@@ -284,7 +287,7 @@ async function captureContextPreference(): Promise<CapturedContextPreference> {
 }
 
 /** Serialize calls within a navigation origin; a new workspace generation never waits on an old hook. */
-function persistSettings(patch: Partial<AiSettingsV1> | null): Promise<void> {
+function persistSettings(patch: Partial<AiSettingsV1> | null, toolChanges?: Record<string, boolean>): Promise<void> {
     const targetDb = getDb();
     const generation = getWorkspaceGeneration();
     const current = () => getDb() === targetDb && getWorkspaceGeneration() === generation
@@ -306,6 +309,7 @@ function persistSettings(patch: Partial<AiSettingsV1> | null): Promise<void> {
             catch { /* A new explicit save can repair a malformed preferences row. */ }
         }
         const next = patch === null ? { ...DEFAULT_AI_SETTINGS } : sanitizeAiSettings({ ...base, ...patch });
+        if (toolChanges) next.defaultToolOverrides = { ...base.defaultToolOverrides, ...sanitizeToolOverrides(toolChanges) };
         await setKvByName(AI_SETTINGS_KV_KEY, JSON.stringify(next), targetDb,
             { isValid: current, ifClock: existing?.clock ?? null });
         assertSettingsOrigin(targetDb, generation);
@@ -349,6 +353,7 @@ export function useAiSettings() {
     return {
         settings,
         set,
+        setToolDefaults: (changes: Record<string, boolean>) => persistSettings({}, { ...changes }),
         reset,
         load,
         ensureLoaded: loadSettings,

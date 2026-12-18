@@ -28,3 +28,19 @@ export function resolveAllowedModels(config: unknown): string[] {
 export function resolveHostModelPrices(config: unknown): ModelPriceTable {
     return parseModelPrices(adminConfig(config).pluginModelPrices);
 }
+
+/** A token price alone does not bound an image request. Require an operator
+ * supplied worst-case cost for the permitted sizes, quality and references.
+ * This value never comes from a plugin, and cannot authorize a hidden model. */
+export function resolveImageBudget(config: unknown, model: string) {
+    if (!resolveAllowedModels(config).includes(model)) return null;
+    const price = resolveHostModelPrices(config)[model];
+    if (!price || !(price.promptPerMillion > 0 && price.completionPerMillion > 0)) return null;
+    let raw = adminConfig(config).pluginModelPrices;
+    if (typeof raw === 'string') {
+        try { raw = JSON.parse(raw); } catch { return null; }
+    }
+    const amount = (raw as Record<string, { maxImageUsd?: unknown }> | null)?.[model]?.maxImageUsd;
+    if (typeof amount !== 'number' || !Number.isFinite(amount) || amount <= 0) return null;
+    return { ...price, maxImageUsd: amount };
+}

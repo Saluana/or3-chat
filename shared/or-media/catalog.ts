@@ -79,16 +79,33 @@ export function normalizeCatalog(kind: MediaKind, rows: (CatalogRow | null)[]): 
 
 // Public metadata only. A failed fetch must never poison later searches.
 export function cachedCatalog() {
-    const cache = new Map<string, { until: number; value: Promise<MediaModel[]> }>();
+    type Entry = { until: number; value: Promise<MediaModel[]>; refresh?: Promise<MediaModel[]> };
+    const cache = new Map<string, Entry>();
     return (key: string, load: () => Promise<MediaModel[]>) => {
         const hit = cache.get(key);
-        if (hit && hit.until > Date.now()) return hit.value;
-        const value = load().catch(error => {
-            if (cache.get(key)?.value === value) cache.delete(key);
+        const now = Date.now();
+        // Refresh during the last 30s of freshness. Paid submissions must
+        // never use expired model limits, even when the refresh fails.
+        if (hit && hit.until > now + 30_000) return hit.value;
+        if (hit?.refresh) return hit.until > now ? hit.value : hit.refresh;
+        const value = load().then(rows => {
+            if (cache.get(key)?.refresh === value)
+                cache.set(key, { until: Date.now() + 5 * 60_000, value });
+            return rows;
+        }, error => {
+            if (cache.get(key)?.refresh === value) {
+                if (hit && hit.until > Date.now()) delete hit.refresh;
+                else cache.delete(key);
+            }
             throw error;
         });
-        if (cache.size >= 16) cache.delete(cache.keys().next().value!);
-        cache.set(key, { until: Date.now() + 5 * 60_000, value });
+        if (hit && hit.until > now) {
+            hit.refresh = value;
+            void value.catch(() => {});
+            return hit.value;
+        }
+        if (!hit && cache.size >= 16) cache.delete(cache.keys().next().value!);
+        cache.set(key, { until: 0, value, refresh: value });
         return value;
     };
 }
@@ -140,13 +157,13 @@ const optionFields = {
 };
 
 // Report the same tool argument names and limits that admission will check.
-function toolOptions(parameters: Parameters) {
+export function toolOptions(parameters: Parameters) {
     const options: Parameters = {};
     for (const [key, field] of Object.entries(optionFields)) {
         const param = parameters[field];
         if (!param) continue;
         if (key === 'duration') options[key] = param.values
-            ? { ...param, values: param.values.filter(v => +v >= 1 && +v <= 20) }
+            ? { ...param, values: param.values.map(Number).filter(v => Number.isInteger(v) && v >= 1 && v <= 20) }
             : { ...param, min: Math.max(1, param.min ?? 1), max: Math.min(20, param.max ?? 20) };
         else if (key === 'seed') options[key] = { ...param, min: Math.max(0, param.min ?? 0),
             max: Math.min(param.max ?? Infinity, commonOptions.seed.maximum) };

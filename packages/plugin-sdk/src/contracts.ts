@@ -1,3 +1,4 @@
+import type { PluginProviderClients } from './providers';
 import type { PluginGrant, PluginManifestV2, PluginTrustMode } from './manifest';
 import type { PluginSettingsClient, PluginStorageClient } from './clients';
 import type { PluginFileLifecycle } from './workspace-files';
@@ -191,7 +192,7 @@ export interface PluginHooks {
 export const hostCreatedPluginContext = Symbol('or3.host-created-plugin-context');
 
 /** Context identity and authority are created by the host, never supplied by plugin input. */
-export interface PluginContext {
+export interface PluginContext extends PluginProviderClients {
     readonly [hostCreatedPluginContext]: true;
     readonly pluginId: string;
     readonly version: string;

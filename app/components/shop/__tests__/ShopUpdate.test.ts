@@ -37,7 +37,7 @@ function render(item: ShopPlugin) {
     } } });
 }
 it('points chat tools to chat settings without offering a pane or retrying startup', async () => {
-    const tool = { ...plugin, pluginId: 'or3sal.orvideos', name: 'ORVideos', action: 'open' as const,
+    const tool = { ...plugin, pluginId: 'or3sal.clip-studio', name: 'Clip studio', action: 'open' as const,
         portableClient: false, permissions: ['tools.register.client', 'chat.tool.card', 'ai.provider', 'jobs.background'] };
     const wrapper = render(tool);
     expect(wrapper.find('button').exists()).toBe(false);

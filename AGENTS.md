@@ -4,6 +4,10 @@ Use Bun and the repository scripts, which select Node for SQLite. Start with `bu
 
 Find guides in `public/_documentation/docmap.json` and feature owners in `public/_documentation/start/source-map.md`. Verify APIs against current types and callers. Update docs and docmap for public changes.
 
+## Plugin provider integration
+
+Before adding an AI route or plugin-specific branch, read `packages/plugin-sdk/README.md` and `public/_documentation/plugins/plugin-sdk.md`. Check the existing provider clients, the capability bridge and sibling worktrees. Use the reviewed operation registry for managed generation. Keep tool names, model defaults, schemas and product actions in the external package. Extend the existing host adapter and its tests for missing capabilities. Never add a duplicate proxy or put credentials in plugin code.
+
 ## Runtime and trust
 
 - Keep static builds independent of server SDKs. Gate SSR modules and register provider implementations through Nitro. Keep server credentials server-only and secrets out of logs and localStorage.

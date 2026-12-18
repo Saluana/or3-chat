@@ -1,3 +1,4 @@
+import { mediaKindForTool } from '~~/shared/or-media/registry';
 import { readPortableWorkspaceFile, portableChatFileAccess } from '~/composables/plugins/portable-workspace-files';
 import { getFileBlob } from '~/db/files';
 import { matchesToolResultStorage, readToolResultStorage } from '~~/shared/chat/tool-result-artifact';
@@ -43,7 +44,7 @@ export async function priorOutputs(rows: { id: string; role: string; thread_id: 
             if (!call?.id) continue;
             const routed = call.name === TOOL_ROUTING_TOOL ? parseToolRoutingCall(call.args) : undefined;
             const name = routed?.action === 'call' ? routed.name : call.name;
-            const kind = name === 'generate_image' ? 'image' : name === 'generate_video' ? 'video' : null;
+            const kind = mediaKindForTool(name);
             if (!kind || (remaining && ![...remaining.values()].includes(kind))) continue;
             const latest = 'latest:' + kind;
             if (call.status !== 'complete') {
@@ -74,8 +75,17 @@ function inline(blob: Blob): Promise<string> {
     });
 }
 
+// Resolve authorized labels without fetching originals here. The model-specific builder below
+// remains authoritative for which originals may be downloaded and encoded.
+export function prepareReferenceAccess(scope: WorkspaceOperationScope, context: ToolExecutionContext, args: Record<string, unknown>) {
+    const refs = [args.source, args.videoReference, args.firstFrame, args.lastFrame,
+        ...(Array.isArray(args.references) ? args.references as unknown[] : [])].filter(ref => typeof ref === 'string');
+    return refs.length ? portableChatFileAccess(scope, context, refs, { allowThreadUploads: true }) : undefined;
+}
+
 export async function collectReferences(plugin: MediaPlugin, args: Record<string, unknown>,
-    scope: WorkspaceOperationScope, context: ToolExecutionContext, selected: MediaModel) {
+    scope: WorkspaceOperationScope, context: ToolExecutionContext, selected: MediaModel,
+    prepared?: Awaited<ReturnType<typeof portableChatFileAccess>>) {
     const requested = new Map<string, MediaKind>();
     const { model } = plugin.build(args, (id, kind) => { requested.set(id, kind); return ''; });
     const refs: Record<string, string> = {};
@@ -83,7 +93,7 @@ export async function collectReferences(plugin: MediaPlugin, args: Record<string
     if (!requested.size) return { refs, parents, model };
     const { threadId, messageId } = context;
     if (!threadId || !messageId) throw new Error('Open the originating chat.');
-    const access = await portableChatFileAccess(scope, context);
+    const access = prepared ?? await portableChatFileAccess(scope, context, [...requested.keys()], { allowThreadUploads: true });
     const historical = new Map([...requested].filter(([ref]) => !access.resolve(ref)));
     let previous: GeneratedFile[] = [];
     if (historical.size) {
@@ -101,8 +111,13 @@ export async function collectReferences(plugin: MediaPlugin, args: Record<string
         const id = prior?.fileId ?? access.resolve(ref);
         if (!id) throw new Error('Attach the file or include its saved file ID in your message before running this tool.');
         // Attachments may belong to the message without a Files catalog entry.
-        const hash = access.attachments.get(id) ?? (await readPortableWorkspaceFile(scope, id))?.hash;
-        if (!hash) throw new Error('Select an available reference from this chat or Files.');
+        const hash = access.attachments.get(id);
+        if (!hash) {
+            const file = await readPortableWorkspaceFile(scope, id);
+            if (!file) throw new Error('Select an available reference from this chat or Files.');
+            if (kind === 'image') checkReferenceSize(selected, file.width, file.height);
+            return { id, hash: file.hash, ref, kind, size: file.size };
+        }
         const meta = await scope.db.file_meta.get(hash);
         if (!meta || meta.deleted) throw new Error('Reference is unavailable.');
         if (kind === 'image') checkReferenceSize(selected, meta.width, meta.height);
@@ -112,11 +127,11 @@ export async function collectReferences(plugin: MediaPlugin, args: Record<string
         throw new Error('References must total at most 20 MiB.');
     const encoded = await Promise.all(files.map(async ({ hash, kind, size }) => {
         scope.assertCurrent('write');
-        const blob = await getFileBlob(hash, scope.db);
+        const blob = await getFileBlob(hash, scope.db, { returnBeforeCache: true });
         scope.assertCurrent('write');
         if (!blob || blob.size !== size) throw new Error('Reference is unavailable.');
         const mime = mediaType(kind, new Uint8Array(await blob.slice(0, 12).arrayBuffer()));
-        return inline(blob.slice(0, blob.size, mime));
+        return inline(blob.type === mime ? blob : blob.slice(0, blob.size, mime));
     }));
     files.forEach(({ id, ref }, i) => {
         refs[ref] = encoded[i]!;
@@ -131,22 +146,23 @@ export async function priorMediaProofs(messages: { id: string; thread_id: string
     // Supply small proofs for previously generated outputs. The worker verifies
     // every digest against the authoritative message before reading a file.
     const prior: { message: string; call: string; result: string }[] = [];
-    const blocked = new Set<string>();
+    const blocked = new Set<MediaKind>();
     for (const row of [...messages].reverse()) {
         if (prior.length === 12) break;
         if (row.role !== 'assistant' || row.deleted || row.thread_id !== threadId || row.id === messageId) continue;
-        const calls = (row.data as { tool_calls?: unknown })?.tool_calls;
+        const calls = (row.data as { tool_calls?: unknown } | null)?.tool_calls;
         if (!Array.isArray(calls)) continue;
         for (let i = calls.length - 1; i >= 0 && prior.length < 12; i--) {
             const call = calls[i] as Record<string, unknown> | null;
             if (typeof call?.id !== 'string' || !call.id || typeof call.name !== 'string') continue;
             const route = call.name === TOOL_ROUTING_TOOL && typeof call.args === 'string' ? parseToolRoutingCall(call.args) : undefined;
             const name = route?.action === 'call' ? route.name : call.name;
-            if (!['generate_image', 'generate_video'].includes(name) || blocked.has(name)) continue;
+            const kind = mediaKindForTool(name);
+            if (!kind || blocked.has(kind)) continue;
             if (call.status !== 'complete') {
                 // A retrieved clip is newer than the last complete call, but
                 // mutable card state cannot authorize sending it to a provider.
-                if (recoveredClip(row.data, call.id)) blocked.add(name);
+                if (recoveredClip(row.data, call.id)) blocked.add(kind);
                 continue;
             }
             const result = typeof call.result === 'string'
@@ -154,7 +170,7 @@ export async function priorMediaProofs(messages: { id: string; thread_id: string
             if (typeof call.result === 'string' && result && result.length <= 2600 && matchesToolResultStorage(call.result, result,
                 { threadId, parentAssistantId: row.id, callId: call.id })) prior.push({ message: row.id, call: call.id, result });
             // A missing newer result must never silently retarget latest to an older file.
-            else blocked.add(name);
+            else blocked.add(kind);
         }
     }
     return prior;

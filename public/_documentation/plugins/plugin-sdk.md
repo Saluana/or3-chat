@@ -260,18 +260,38 @@ These integrations do not themselves grant message writes or model calls.
 Custom trusted components import `vue` as the host singleton; no app aliases,
 Nuxt auto-imports, or second bundled Vue instance are allowed.
 
+### Provider clients
+
+Check the SDK README and provider clients in `packages/plugin-sdk/src` first. Both `ctx.openrouter` and `ctx.openai` expose `models.list()` and `chat.completions.create()` for an approved model and one user text message. A provider name chooses a route. A missing capability fails on that route. Chat keeps its own selected model. The host owns billing, credentials, model policy and outbound transport. There is no generic HTTP pass-through.
+
+Direct OpenAI image requests use `ctx.openai.images.generate()`. They require `ai.images.generate`, an allowed model and configured prices including an upper bound per request. The SDK README lists the limits. Direct OpenAI has no managed video registration. Portable plugins can use supported operations through the existing capability bridge. Never request host trust as a fallback when a grant is missing.
+
 ### Trusted OpenRouter media operations
 
-On Cloud a reviewed trusted client can register a `chat.tool.client` contribution for a host operation. Require `or3-trusted-host-v2` and the matching feature in the manifest. Request `tools.register.client`, `chat.tool.card`, `ai.provider` and `jobs.background`. Only one approved package per operation may be active in a workspace.
+A reviewed trusted client can register a managed chat tool. Require `or3-trusted-host-v2` and the matching feature, with `tools.register.client`, `chat.tool.card`, `ai.provider` and `jobs.background`. Include two JSON files at the archive root. Use the same contents in the bundled client.
 
-| Required feature | Operation | Contribution ID |
+| SDK registration | Feature | provider-tool.json operation |
 | --- | --- | --- |
-| `or3-openrouter-image-v1` | `openrouter.image` | `generate_image` |
-| `or3-openrouter-video-v1` | `openrouter.video` | `generate_video` |
+| `ctx.openrouter.images.registerTool` | `or3-openrouter-image-v2` | `openrouter.image` |
+| `ctx.openrouter.videos.registerTool` | `or3-openrouter-video-v2` | `openrouter.video` |
 
-Supply `definition.operation`, the versioned `definition.function` schema, a label, a Lucide icon and a synchronous `execute(args)` that returns normalized arguments. The host checks the schema against the operation contract in `shared/or-media/images.ts` or `videos.ts`. The canary checks registration without sending a request. Register cleanup with `context.onCleanup`.
+`tool.json` contains a unique function name, description and strict object parameters with required `prompt`. Choose optional fields from `operationParameters` in `shared/or-media/operations.ts`. Each field must retain its constraints. Supply your own descriptions. `provider-tool.json` contains the operation, defaultModel, label, Lucide icon and an actions array. Each action declares its label, icon, draft prompt and target kind. Use an empty array for no actions.
 
-The host resolves authorized references, applies model policy, submits to OpenRouter, saves files and renders the result card. The operation passes no credentials or file bytes to the handler. Background execution uses the corresponding host implementation and checks the approved package digest again before contacting the provider. Restrict foreground changes to normalization supported by that operation. See [media usage and limits](/documentation/plugins/or-media).
+```js
+// Bundle tool.json as tool and provider-tool.json as provider.
+const handle = ctx.openrouter.images.registerTool({
+    kind: 'chat.tool.client',
+    id: tool.name,
+    definition: {
+        ...provider,
+        function: tool,
+        execute: args => ({ ...args, prompt: args.prompt.trim() })
+    }
+})
+ctx.onCleanup(() => handle.dispose())
+```
+
+The host runs shared normalization in both execution modes. Keep the client hook synchronous and free of side effects. Background execution reads only the declaration from the selected, reviewed package. It never evaluates the package's JavaScript on the server. The host checks grants, package identity and workspace access, resolves references and handles file saves, cards and recovery. See [media usage and limits](/documentation/plugins/or-media).
 
 ## Exports and development-only helpers
 

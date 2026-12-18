@@ -3,7 +3,7 @@ import { createRuntimeUuid } from '~~/shared/runtime-id';
 import { buildPluginSettingDefaults } from '~~/server/admin/config/plugin-setting-defaults';
 import { watch } from 'vue';
 import { useAppConfig, useRuntimeConfig, useToast } from '#imports';
-import { pluginError, pluginOk, type PluginHostClients, type PluginGrant, type PluginJsonValue, type PluginCompletion } from '@or3/plugin-sdk';
+import { pluginError, pluginOk, type PluginHostClients, type PluginGrant, type PluginJsonValue, type PluginCompletion, type PluginModelCatalog } from '@or3/plugin-sdk';
 import { createTrustedUiKit } from './trusted-ui-kit';
 import { useOr3Config } from '~/composables/useOr3Config';
 import { useSessionContext } from '~/composables/auth/useSessionContext';
@@ -70,6 +70,20 @@ export function createTrustedRuntimeServices(input: {
         }),
         manage: async () => pluginError('unsupported', 'Use connections.remove'),
     };
+    async function invokeAi<T>(method: string, params: object): Promise<T> {
+        if (runtime.public.ssrAuthEnabled !== true) throw Object.assign(new Error('Provider operations require an authenticated server.'), { code: 'unsupported' });
+        if (!input.activationId || !input.current()) throw Object.assign(new Error('Plugin activation ended'), { code: 'stale-context' });
+        const response = await fetch('/api/plugins/isolation/capability', {
+            method: 'POST', credentials: 'same-origin', cache: 'no-store', redirect: 'error', signal,
+            headers: { 'content-type': 'application/json', 'x-or3-plugin-intent': 'plugin' },
+            body: JSON.stringify({ activationId: input.activationId, method, params, requestId: createRuntimeUuid() }),
+        });
+        if (!input.current()) throw Object.assign(new Error('Plugin activation ended'), { code: 'stale-context' });
+        if (!response.ok) throw Object.assign(new Error('Plugin AI call was refused. Check the connection, approved models and grants.'), { code: 'host-unavailable' });
+        const payload = await response.json() as { ok?: boolean; result?: T };
+        if (payload.ok !== true || !payload.result) throw new Error('Invalid AI response');
+        return payload.result;
+    }
     const ai: PluginHostClients['ai'] = {
         models: () => run('ai.models', async () => {
             await models.ensureCompleteCatalog({ ttlMs: 60 * 60 * 1000 });
@@ -121,20 +135,9 @@ export function createTrustedRuntimeServices(input: {
         }),
         requestSignIn() { input.allow('ai.provider'); window.dispatchEvent(new CustomEvent('openrouter:login')); return pluginOk(undefined); },
         onModelsChange(listener) { input.allow('ai.models'); const stop = watch([models.favoriteModels, models.catalog], () => { if (input.current()) listener(); }, { deep: true }); input.cleanup(stop); return { dispose: stop }; },
-        complete: value => run('ai.provider', async () => {
-            if (runtime.public.ssrAuthEnabled !== true) throw Object.assign(new Error('Use ai.provider() in local deployments.'), { code: 'unsupported' });
-            if (!input.activationId || !input.current()) throw Object.assign(new Error('Plugin activation ended'), { code: 'stale-context' });
-            const response = await fetch('/api/plugins/isolation/capability', {
-                method: 'POST', credentials: 'same-origin', cache: 'no-store', redirect: 'error', signal,
-                headers: { 'content-type': 'application/json', 'x-or3-plugin-intent': 'plugin' },
-                body: JSON.stringify({ activationId: input.activationId, method: 'ai.complete', params: value, requestId: createRuntimeUuid() }),
-            });
-            if (!input.current()) throw Object.assign(new Error('Plugin activation ended'), { code: 'stale-context' });
-            if (!response.ok) throw Object.assign(new Error('Plugin AI call was refused. Check the connection, approved models and grants.'), { code: 'host-unavailable' });
-            const payload = await response.json() as { ok?: boolean; result?: PluginCompletion };
-            if (payload.ok !== true || !payload.result) throw new Error('Invalid AI response');
-            return payload.result;
-        }),
+        complete: value => run('ai.provider', () => invokeAi<PluginCompletion>('ai.complete', value)),
+        approvedModels: () => run('ai.models', () => invokeAi<PluginModelCatalog>('ai.models', {})),
+        generateImage: value => run('ai.images.generate', () => invokeAi<{ jpeg: string }>('ai.images.generate', value)),
     };
     const tools: PluginHostClients['tools'] = {
         list: () => run('tools.use', async () => registry.listTools.value.filter(tool => !tool.chatOptInKey).map(tool => ({ definition: tool.definition, enabled: tool.enabled.value, workflowPolicy: tool.workflowPolicy }))),

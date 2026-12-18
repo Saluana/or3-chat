@@ -282,6 +282,7 @@ import { disclosureMotionDuration } from '~/utils/motion';
 import { delegatedChatController } from '~/utils/chat/delegated-chat-runtime';
 import { provideToolCardFrameBudget } from '~/composables/chat/tool-card-frame-budget';
 import {
+    mediaPaneKey,
     createToolCardChatBridge,
     provideToolCardChatBridge,
 } from '~/composables/chat/tool-card-chat-bridge';
@@ -1487,7 +1488,7 @@ const cardComposer = ref<{ captureDraft?: () => void; getSendOptions?: () => {
     reasoningEffort: string | null;
 } }>();
 const cardBridge = createToolCardChatBridge({
-    threadId: computed(() => currentThreadId.value ?? null),
+    threadId: computed(() => historyLoading.value ? props.threadId || null : currentThreadId.value || null),
     busy: computed(
         () => historyLoading.value || loading.value || retryPending.value || compaction.active.value
     ),
@@ -1519,6 +1520,8 @@ const cardBridge = createToolCardChatBridge({
     },
 });
 provideToolCardChatBridge(cardBridge);
+provide(mediaPaneKey, () => viewActive.value && props.paneId
+    ? { paneId: props.paneId, tabId: props.tabId } : null);
 provideToolCardFrameBudget();
 const flushCardState = () => {
     void cardBridge.flush();

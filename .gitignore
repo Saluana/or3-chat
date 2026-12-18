@@ -7,6 +7,7 @@
 .nuxt
 .nuxt-e2e-journeys
 .nuxt-e2e-scroll
+.nuxt-e2e-tool-cards
 .nitro
 .cache
 dist

@@ -147,6 +147,8 @@ normalized plugin prefix, contain letters/digits/underscores, and are at most
 64 characters. Disable, update, and workspace teardown remove the registrations.
 This recipe counts supplied text; it does not grant access to arbitrary documents.
 
+For trusted host `chat.tool.client` contributions, the host reserves `definition.operation` for supported integrations such as [managed media tools](/documentation/plugins/or-media#integration). Omit this field for ordinary chat tools.
+
 ### Offer a tool to Home
 
 An eligible `runtime.tools` entry can include a top-level `widget` policy. For example, the counter above can declare `widget: { mode: 'read', outputSchema: { words: 'number' } }`. Portable tools still need an enabled host registration and the current workspace grant. Selecting a tool for one chat alone does not enable a disabled registration on Home. File transfers, recording metadata and tools requiring explicit chat opt-in are excluded. Portable reads and actions require individual confirmation on published Home by an owner or editor. A portable read never runs on a timer. See [Home tool registration](/documentation/utils/tool-runtime#home-tool-registration).

@@ -86,6 +86,34 @@ afterEach(async () => {
 });
 
 describe('durable storage recovery contracts', () => {
+    it('hands verified bytes to the preview while durable readers wait for cache admission', async () => {
+        policy.cloud = true;
+        const gate = deferred<void>();
+        const db = await database();
+        await db.file_meta.put({ ...meta(), storage_id: 'original', storage_provider_id: 'recovery-provider' });
+        const executor = queue(db);
+        const body = deferred<Response>();
+        vi.stubGlobal('fetch', vi.fn(() => body.promise));
+        vi.stubGlobal('navigator', { onLine: true, locks: { request: async (_: string, run: () => unknown) => {
+            await gate.promise;
+            return run();
+        } } });
+        executor.setWorkspaceId('ws');
+        try {
+            const preview = executor.ensureDownloadedBlob(hash, undefined, { returnBeforeCache: true });
+            let done = false;
+            const durable = executor.ensureDownloadedBlob(hash).then(blob => { done = true; return blob; });
+            await until(() => vi.mocked(fetch).mock.calls.length === 1);
+            body.resolve(new Response('hello'));
+            expect(await (await preview)?.text()).toBe('hello');
+            expect(done).toBe(false);
+            expect(await db.file_blobs.get(hash)).toBeUndefined();
+            gate.resolve();
+            expect(await (await durable)?.text()).toBe('hello');
+            expect(fetch).toHaveBeenCalledOnce();
+        } finally { gate.resolve(); }
+    });
+
     it.each(['fs', 's3', 'convex'])('replays only the exact %s commit after a lost response', async id => {
         const db = await database();
         const executor = queue(db, createGatewayStorageProvider({ id }), { concurrency: 0 });

@@ -10,16 +10,17 @@ import { getBackgroundJobEncryptionKey, getJobProvider } from '../background-job
 import { supportsClientToolHandoff, supportsDurableBackgroundJobs } from '../background-jobs/capabilities';
 import { isStorageEnabled } from '../storage/is-storage-enabled';
 import { isSyncEnabled } from '../sync/is-sync-enabled';
-import { hasMediaGeneration } from '~~/shared/or-media/types';
 import { toolDefinitionEquals } from '~~/shared/chat/tool-policy';
-import { images } from '~~/shared/or-media/images';
-import { authorizeMediaPackages, type MediaPackages } from './packages';
-import { videos } from '~~/shared/or-media/videos';
+import { publicCatalog } from '~~/shared/or-media/catalog';
+import { routerBase } from '~~/shared/or-media/provider';
+import { pendingRead } from './parallel';
+import { selectedMedia, type BoundMedia } from './packages';
 
 const modelId = z.string().max(180).regex(/^[a-zA-Z0-9_.-]+\/[a-zA-Z0-9_.:-]+$/);
 const defaults = z.object({
-    image: modelId,
-    video: modelId,
+    image: modelId.optional(),
+    video: modelId.optional(),
+    uploads: z.array(z.string().min(1).max(256)).max(100).optional(),
     prior: z.array(z.object({
         message: z.string().min(1).max(256),
         call: z.string().min(1).max(512),
@@ -27,7 +28,8 @@ const defaults = z.object({
     })).max(12).optional(),
 }).strict();
 export type MediaAdmission = {
-    packages: MediaPackages;
+    bindings: BoundMedia[];
+    sources?: { kind: BoundMedia['kind']; name: string }[];
     defaults: z.infer<typeof defaults>;
     provider: string;
     providerUserId: string;
@@ -44,7 +46,7 @@ export async function supportsBackgroundMedia() {
         if (!isStorageEnabled() || !isSyncEnabled() || jobs.name === 'memory' || !supportsDurableBackgroundJobs(jobs) ||
             !supportsClientToolHandoff(jobs) || sync?.capabilities?.canonicalChatHistory !== 'v1' ||
             sync.capabilities.backgroundGenerationHistory !== 'v1' || sync.capabilities.workspaceItems !== 'v1' ||
-            !sync.admitChatGeneration || !sync.finalizeChatGeneration || !sync.getHistoryIncarnation || !sync.snapshot || !sync.push ||
+            !sync.admitChatGeneration || !sync.finalizeChatGeneration || !sync.getHistoryIncarnation || !sync.snapshot || typeof sync.push !== 'function' ||
             !sync.queryCanonicalStorage || !sync.readChatHistory || !sync.readChatToolResult || !sync.retainChatToolResult ||
             !getBackgroundJobEncryptionKey() || !storage?.presignUpload ||
             (storage.externalStorageGenerations && !storage.commit)) return false;
@@ -72,17 +74,28 @@ export async function admitMedia(event: H3Event, session: SessionContext | null,
     const parsed = defaults.safeParse(choices);
     const workspaceId = session?.workspace?.id;
     if (!parsed.success || !session?.authenticated || !session.user?.id || !session.provider || !session.providerUserId || !workspaceId ||
-        !Array.isArray(tools) || !hasMediaGeneration(tools) ||
-        [images, videos].some(plugin => tools.some(def => def.function?.name === plugin.tool.name &&
-            !toolDefinitionEquals(def, { type: 'function', function: plugin.tool }))) ||
-        !await supportsBackgroundMedia()) throw createError({ statusCode: 409, statusMessage: 'Background media unavailable.' });
-    const kinds = [images, videos].filter(plugin => tools.some(def => def.function?.name === plugin.tool.name))
-        .map(plugin => plugin.kind);
-    const packages = await authorizeMediaPackages(event, workspaceId, kinds);
+        !Array.isArray(tools) || !await supportsBackgroundMedia())
+        throw createError({ statusCode: 409, statusMessage: 'Background media unavailable.' });
+    const history = pendingRead(getActiveSyncGatewayAdapter()!.getHistoryIncarnation!(event, { workspaceId }));
+    const installed = await selectedMedia(event, workspaceId);
+    const bindings = installed.filter(item => tools.some(def => def?.function?.name === item.tool.name));
+    const names = new Set(bindings.map(b => b.tool.name));
+    if (!bindings.length || bindings.length > 16 || names.size !== bindings.length ||
+        bindings.some(item => {
+            const matching = tools.filter(def => def?.function?.name === item.tool.name);
+            return matching.length !== 1 || !toolDefinitionEquals(matching[0], { type: 'function', function: item.tool });
+        })) throw createError({ statusCode: 409, statusMessage: 'Background media unavailable.' });
+    const kinds = new Set(bindings.map(item => item.kind));
+    // A prior output can be referenced without enabling its generator this turn.
+    const sources = installed.filter(item => !names.has(item.tool.name))
+        .map(({ kind, tool }) => ({ kind, name: tool.name }));
+    const base = (useRuntimeConfig().openrouterBaseUrl || routerBase).replace(/\/+$/, '');
+    for (const kind of kinds) void publicCatalog(kind, base).catch(() => {});
+    // Credential lookup consumes a per-account limit. Only start it after authorization.
     // Text turns can use another router. An unbound turn must never pick up
     // a newly connected account or fall back to instance billing mid-turn.
     const credential = (await resolveMediaCredential(event, session))?.credential ?? null;
-    const incarnation = await getActiveSyncGatewayAdapter()!.getHistoryIncarnation!(event, { workspaceId });
-    return { packages, provider: session.provider, providerUserId: session.providerUserId, defaults: parsed.data, credential,
+    const incarnation = await history;
+    return { bindings, sources, provider: session.provider, providerUserId: session.providerUserId, defaults: parsed.data, credential,
         storage: getActiveStorageGatewayAdapter()!.id, incarnation };
 }

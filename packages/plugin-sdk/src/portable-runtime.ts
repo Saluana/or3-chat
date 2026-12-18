@@ -29,6 +29,7 @@
  */
 
 import type { PortableMediaClient, PortableCaptureQuery, PortableAudioCaptureMetadata } from './portable-media';
+import { providerClients } from './providers';
 import { notifyPluginListener, readonlySet } from './context-utils';
 import { STORE_METHOD_GRANTS, type StoreMethod } from './portable-store-grants';
 import type {
@@ -123,6 +124,7 @@ export interface PortableChatHomeWidgetMount {
  */
 export interface PortablePluginContext extends PluginContext {
     readonly media: PortableMediaClient;
+    readonly images: { generate: NonNullable<PluginHostClients['ai']['generateImage']> };
     /** Omit the view ID for the main pane, or use the ID of a mounted chat-home widget. */
     render(view: PortableUiView, viewId?: string): void;
     /**
@@ -437,6 +439,11 @@ export function createPortablePlugin<const TManifest extends PluginManifestV2>(
             ...base,
             ai: {
                 ...base.ai,
+                generateImage: async input => {
+                    const denied = grantGuard(grants, 'ai.images.generate');
+                    if (denied) return { ok: false, error: denied };
+                    return call(client, 'ai.images.generate', { ...input }, { deadlineMs: 105_000 });
+                },
                 models: async () => {
                     const denied = allowedAi('ai.models') ? null : refusedGrant('ai.models');
                     if (denied) return { ok: false, error: denied };
@@ -487,6 +494,7 @@ export function createPortablePlugin<const TManifest extends PluginManifestV2>(
                 throw new Error('The portable profile does not support host hooks yet');
             },
         };
+        const clients = createClients(grants, bootstrap);
         const built = {
             [hostCreatedPluginContext]: true as const,
             pluginId: bootstrap.pluginId ?? definition.manifest.id,
@@ -500,7 +508,9 @@ export function createPortablePlugin<const TManifest extends PluginManifestV2>(
             hooks,
             contributions: createContributions(grants),
             ...createStoreClients(grants),
-            ...createClients(grants, bootstrap),
+            ...clients,
+            ...providerClients(clients.ai),
+            images: { generate: clients.ai.generateImage! },
             media: {
                 async listCaptures(query: PortableCaptureQuery = {}) {
                     const denied = grantGuard(grants, 'media.captures.metadata.read');

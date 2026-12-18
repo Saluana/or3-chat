@@ -1,5 +1,5 @@
 import { toolCallFingerprint } from '~~/shared/chat/tool-ledger';
-import { MAX_IMAGES_PER_REPLY } from '~~/shared/or-media/images';
+import { DEFAULT_CHAT_LIMITS } from '~~/shared/chat/chat-limits';
 
 // One entry per reply and media type. A closed entry blocks videos and any
 // further charges after an uncertain outcome. Never persist raw prompts.
@@ -37,12 +37,15 @@ export async function guardSubmission<T>(key: string, work: (index?: number) => 
         return work();
     }
     const slots = previous ?? {};
-    const limit = Math.min(MAX_IMAGES_PER_REPLY, image.limit ?? MAX_IMAGES_PER_REPLY);
+    const limit = Math.min(DEFAULT_CHAT_LIMITS.generatedImages, image.limit ?? DEFAULT_CHAT_LIMITS.generatedImages);
     if (limit <= 0) throw new Error('No more images are allowed in this reply. Do not retry.');
-    const fingerprint = toolCallFingerprint('generate_image', JSON.stringify(image.prompt.trim().replace(/\s+/g, ' ')));
+    const fingerprint = 'v2:' + toolCallFingerprint('image', JSON.stringify(image.prompt.trim().replace(/\s+/g, ' ')));
     // Some models omit numbering. Accept distinct prompts, but require an
     // explicit new index for another variation of exactly the same prompt.
-    if (image.index === undefined && Object.values(slots).includes(fingerprint)) throw new Error(blocked);
+    // Older hashes depended on tool names. Only a numbered slot can
+    // safely distinguish a new request from a replay of an older one.
+    if (image.index === undefined && Object.values(slots).some(hash =>
+        typeof hash !== 'string' || !hash.startsWith('v2:') || hash === fingerprint)) throw new Error(blocked);
     let index = image.index ?? 1;
     if (image.index === undefined) while (index <= limit && slots[index]) index++;
     if (!Number.isInteger(index) || index < 1 || index > limit || Object.keys(slots).length >= limit)

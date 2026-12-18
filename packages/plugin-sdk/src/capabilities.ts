@@ -1,3 +1,4 @@
+import type { PluginImageRequest } from './providers';
 import type { PluginToolCardDefinition } from './cards';
 import type { Component, Ref, ComputedRef } from 'vue';
 import type {
@@ -284,6 +285,10 @@ export interface PluginAiOrigin {
 }
 
 export interface PluginAiClient {
+    /** Host-governed provider SDK methods. */
+    approvedModels?(): Promise<PluginResult<PluginModelCatalog>>;
+    generateImage?(input: PluginImageRequest): Promise<PluginResult<{ readonly jpeg: string }>>;
+
     provider(origin?: PluginAiOrigin): Promise<PluginResult<{ readonly client: unknown; readonly apiKey: string; readonly headers: Readonly<Record<string, string>> }>>;
     requestSignIn(): PluginResult<void>;
     onModelsChange(listener: () => void): PluginRegistrationHandle;

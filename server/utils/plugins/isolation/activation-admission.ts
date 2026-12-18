@@ -67,7 +67,7 @@ const MAX_ADMISSION_ACTIVATIONS = 1024;
  * consume the fail-closed side-effect history.
  */
 export function isSideEffectingCapabilityMethod(method: string): boolean {
-    return method === 'ai.complete' || method === 'connections.dispatch';
+    return method === 'ai.complete' || method === 'ai.images.generate' || method === 'connections.dispatch';
 }
 
 interface InFlightCall {

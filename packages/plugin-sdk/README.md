@@ -40,6 +40,61 @@ attachments apply the same project fences. Plugins without project context
 support use ordinary chats; project chats are refused. `PluginAiOrigin` is
 exported from the SDK root.
 
+## Provider clients
+
+Use the existing host capability bridge for provider calls. Keep credentials,
+base URLs, workspace policy, pricing and spend reservations on the server.
+These clients expose only the methods listed below. They never accept a key,
+custom headers, a transport, or a fallback provider.
+
+```ts
+const catalog = await ctx.openai.models.list()
+if (catalog.ok) {
+    const model = catalog.value.models.find(m => m.priced)
+    if (model) {
+        const result = await ctx.openai.chat.completions.create({
+            model: model.id,
+            messages: [{ role: 'user', content: 'Give this photo a title.' }],
+            max_completion_tokens: 40,
+        })
+        if (result.ok) ctx.logger.info(result.value.choices[0]?.message.content ?? '')
+    }
+}
+```
+
+- `ctx.openrouter` and `ctx.openai` both provide `models.list()` and
+  `chat.completions.create()`. Each lists approved text models for its own
+  route. Direct OpenAI IDs omit the host's `@openai/` prefix. A routed model
+  such as `openai/…` stays on OpenRouter. Supply one user text message. Both
+  calls return `PluginResult`. Trusted hosts require `ai.models` and
+  `ai.provider` respectively. Portable hosts use the existing `network.http`
+  grant. Calls require an authenticated server and a live activation.
+- `ctx.openai.images.generate({ prompt, size, quality, references })` requires
+  the separate `ai.images.generate` grant. Only `prompt` is required. The
+  result contains `value.data[0].b64_json`, a JPEG. Use
+  `PORTABLE_IMAGE_SIZES` and `PORTABLE_IMAGE_QUALITIES` for supported
+  options. Up to three base64 JPEG references are accepted, each at most
+  1024 pixels per edge and 72,000 encoded characters. Portable output may
+  be recompressed to fit the sandbox message limit. The operator must list
+  `@openai/gpt-image-2.6-flare` in `OR3_PLUGIN_ALLOWED_MODELS` and configure
+  its positive `promptPerMillion`, `completionPerMillion` and `maxImageUsd`
+  in `OR3_PLUGIN_MODEL_PRICES`. Set the latter to a conservative upper bound
+  covering every allowed quality, size, prompt and reference combination.
+  Missing prices fail closed. Ambiguous failures retain the reservation.
+- For a managed chat tool, a trusted package uses
+  `ctx.openrouter.images.registerTool(contribution)` or
+  `ctx.openrouter.videos.registerTool(contribution)`. Supply a
+  `PluginProviderTool<'image'>` or `PluginProviderTool<'video'>` with
+  `kind: 'chat.tool.client'` and matching `definition.operation`
+  (`openrouter.image` or `openrouter.video`). Require the corresponding
+  `or3-openrouter-image-v2` or `or3-openrouter-video-v2` feature and request
+  `tools.register.client`, `chat.tool.card`, `ai.provider`, and
+  `jobs.background`. Keep defaults, actions and
+  tool schema in the plugin. These methods use the existing contribution
+  registry and grant checks and return a disposable registration. The host
+  handles execution, reference checks, persistence, and recovery. Do not
+  create another provider endpoint or add a plugin ID to the host.
+
 ## Start building
 
 With Bun 1.3.6 or newer, an OR3 Chat source checkout whose dependencies are

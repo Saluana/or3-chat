@@ -1,12 +1,12 @@
 import { describe, expect, it, vi, afterEach } from 'vitest';
 import { boundedBytes, buildRequest, mediaType, requestMedia, routerBase, videoUrl } from '../provider';
-import { images } from '../images';
-import { videos } from '../videos';
+import { images } from './fixtures';
+import { videos } from './fixtures';
 
 const poll = routerBase + '/videos/job-1';
 const content = poll + '/content?index=0';
 const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAAB';
-const mp4 = Uint8Array.from([0, 0, 0, 24, ...new TextEncoder().encode('ftypisom')]);
+const mp4 = new TextEncoder().encode('\0\0\0\x10ftypisom\0\0\0\0\0\0\0\x09moovx\0\0\0\x09mdatx');
 const signal = new AbortController().signal;
 afterEach(() => vi.unstubAllGlobals());
 
@@ -18,6 +18,15 @@ describe('media provider boundary', () => {
         const read = () => requestMedia('key', routerBase, signal, { kind: 'image', body: {} });
         expect((await read()).bytes?.length).toBe(encoded.length * 3 / 4);
         await expect(read()).rejects.toThrow('malformed');
+    });
+
+    it.each([
+        new Response(mp4.slice(0, 12)), new Response(mp4.slice(0, -1)), new Response(mp4.slice(0, 25)),
+        new Response('<html>bad gateway</html>'), new Response(mp4, { status: 206 }),
+        new Response(mp4, { headers: { 'content-range': 'bytes 0-33/1024' } }),
+    ])('treats incomplete content as a retryable download failure', async response => {
+        vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(Response.json({ status: 'completed' })).mockResolvedValueOnce(response));
+        await expect(requestMedia('key', routerBase, signal, { poll })).rejects.toMatchObject({ status: 502 });
     });
 
     it('uses only the submitted job when URLs are relative, missing or mismatched', async () => {

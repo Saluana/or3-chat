@@ -1,4 +1,6 @@
+import { nudgeWorkspaceSyncPull } from '~/core/sync/pull-nudge';
 import { activeChatRuns } from '~/state/chatActivity';
+import { mediaKindForTool } from '~~/shared/or-media/registry';
 import { emitWorkspaceAction } from '~/core/hooks/workspace-actions';
 import { backgroundClientToolDigest, backgroundClientToolTokenDigest } from '~~/shared/chat/background-client-tool-claim';
 import { parseToolRoutingCall, TOOL_ROUTING_TOOL } from '~~/shared/chat/tool-routing';
@@ -1059,6 +1061,12 @@ async function applyBackgroundStatus(
         usage = persistence.usage;
         nextStatus = { ...nextStatus, usage };
     }
+    const priorCalls = latestTools.get(tracker);
+    if (nextStatus.tool_calls !== priorCalls && nextStatus.tool_calls?.some(call =>
+        call.status === 'complete' && ((typeof call.result === 'string' && call.result.startsWith('or3-tool-result:v1/')) ||
+            mediaKindForTool(call.name)) &&
+        !priorCalls?.some(old => old.id === call.id && old.status === 'complete' && old.result === call.result)))
+        nudgeWorkspaceSyncPull(tracker.workspaceId);
     dispatchPendingClientTools(tracker, nextStatus);
     if (nextStatus.tool_calls || nextStatus.content_reset || (nextStatus.attempt !== undefined && nextStatus.attempt !== tracker.lastAttempt))
         latestTools.set(tracker, nextStatus.tool_calls);

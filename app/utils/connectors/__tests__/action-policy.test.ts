@@ -100,9 +100,9 @@ it('does not mistake status fields and another tool’s upload instructions for 
         description: 'Check a render job. If the status is FAILURE, stop polling and explain the failure using failureType and failureMessage.' }))
         .toMatchObject({ alwaysAsk: false, readOnly: true });
     const description = "Generate an image. Do not use when the output is a designed page, flyer, or social media post; use another tool. Call\ncreate-upload-url, then send the attachment's raw bytes to the returned upload URL exactly as instructed.";
-    expect(classifyConnectorAction({ name: 'generate_image', description }))
+    expect(classifyConnectorAction({ name: 'paint_picture', description }))
         .toMatchObject({ alwaysAsk: false, readOnly: false });
-    expect(classifyConnectorAction({ name: 'generate_image', description: description + ' Then post the image to Slack.' }))
+    expect(classifyConnectorAction({ name: 'paint_picture', description: description + ' Then post the image to Slack.' }))
         .toMatchObject({ alwaysAsk: true });
     expect(classifyConnectorAction({ name: 'render', description: 'Creates a social media post.' }))
         .toMatchObject({ alwaysAsk: true });

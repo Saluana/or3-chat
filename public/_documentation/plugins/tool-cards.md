@@ -80,9 +80,9 @@ plugins only; packaged plugins use the SDK and contribution APIs below.
 
 `icon` and `category` configure the tool picker; an absent category appears under
 Other. `defaultEnabled` sets the registry's global preference and defaults to
-`false`. Chat has its own master switch (off by default) and saved tool selection;
-turning it on initially selects all available tools. The dashboard can change
-that starting default. [Chat connectors](/documentation/plugins/chat-connectors)
+`false`. Chat has its own master switch and saved tool selection. Installed
+plugins start enabled for new chats. Choose individual defaults in
+**Dashboard → Settings → AI Settings → Default tools**. [Chat connectors](/documentation/plugins/chat-connectors)
 require explicit per-chat grants. Document AI keeps its separate tool selection.
 For display-only tools, a handler can return a note telling the model that the
 card already shows the content and it should wait for user input.

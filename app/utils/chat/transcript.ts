@@ -371,6 +371,7 @@ export function projectTranscriptForOpenRouter(
               }))
             : undefined;
         const message: ChatMessage = {
+            thread_id: record.threadId,
             id: record.id,
             ...(record.answerVersions ? { answerVersions: record.answerVersions } : {}),
             role: record.role,
@@ -412,7 +413,7 @@ export function projectTranscriptForOpenRouter(
         // rows or duplicate a result already present in the durable transcript.
         const embeddedResults: ChatMessage[] = record.kind === 'assistant'
             ? record.toolCalls.filter((call) => !durableResultByCall.has(toolResultKey(record.threadId, record.id, call.callId)))
-                .map((call) => ({ id: `${record.id}:tool-result:${call.callId}`, role: 'tool',
+                .map((call) => ({ id: `${record.id}:tool-result:${call.callId}`, role: 'tool', thread_id: record.threadId,
                     // This is provider context only, never a successful save or
                     // permission to replay an operation with an unknown outcome.
                     content: call.outcome !== 'unresolved' && call.executionReceipt?.state !== 'running'
@@ -448,7 +449,7 @@ export function associateUiToolResultMessages(messages: UiChatMessage[], input: 
         if ('kind' in row) return [row];
         if (!row.id) return [];
         const data = asObject(row.data);
-        return [{ id: row.id, role: row.role, threadId: undefined,
+        return [{ id: row.id, role: row.role, threadId: row.thread_id,
             parentAssistantId: readParentAssistantId(data, row.role === 'tool'),
             callId: row.tool_call_id ?? (typeof data.tool_call_id === 'string' ? data.tool_call_id : undefined),
             toolCalls: normalizeStreamingMessage({ data: { tool_calls: data.tool_calls } }).toolCalls.map(call => ({ callId: call.id })) }];

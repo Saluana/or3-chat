@@ -57,6 +57,7 @@ import {
     createHttpCapabilityTransport,
     createRemoteCapabilityMethods,
 } from '~~/shared/plugins/isolation/capability-bridge';
+import { preparePortableImageResponse } from './portable-image-response';
 import { clientSources, type PortableClientSource } from './portable-client-sources';
 export type { PortableClientSource } from './portable-client-sources';
 import { requestWorkspacePluginReconcile } from './workspace-plugin-coordinator';
@@ -878,7 +879,7 @@ async function startPortableClient(input: ActivatePortableInput, epoch: number):
 
     const grants = readGrants(descriptor);
     const moduleUrl = `/api/plugins/packages/${encodeURIComponent(pluginId)}/${descriptor.artifact.packageDigest}/${clientEntry.entry}`;
-    const transport = createHttpCapabilityTransport();
+    const postCapability = createHttpCapabilityTransport();
     // The activation handle is host-minted and page-side only; the sandbox
     // cannot name a plugin, generation or grant list of its own.
     const activationId = minted.activationId;
@@ -901,6 +902,9 @@ async function startPortableClient(input: ActivatePortableInput, epoch: number):
         workspaceId,
         generation,
         grants,
+        ...(descriptor.effectiveGrants.includes('ai.images.generate') ? {
+            defaultDeadlineMs: 105_000,
+        } : {}),
         services: {
             ...createPortableSettingsServices(
                 pluginId,
@@ -938,7 +942,12 @@ async function startPortableClient(input: ActivatePortableInput, epoch: number):
             },
         },
         methods: createRemoteCapabilityMethods({
-            transport,
+            async transport(call) {
+                const response = await postCapability(call);
+                return call.method === REMOTE_CAPABILITY_METHODS.imageGenerate
+                    ? preparePortableImageResponse(response)
+                    : response;
+            },
             session: () => {
                 assertNotPaused(pluginId);
                 return { activationId };

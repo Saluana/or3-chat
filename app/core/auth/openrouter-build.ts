@@ -483,6 +483,7 @@ interface ChatMessageLike {
     tool_call_id?: string;
     name?: string;
     toolRoutingHint?: string;
+    uploadHint?: string;
 }
 
 /** Incoming message content part (from Vercel AI SDK / DB format) */
@@ -932,6 +933,7 @@ export async function buildOpenRouterMessages(
             }
         }
 
+        if (m.uploadHint) parts.push({ type: 'text', text: m.uploadHint });
         if (m.toolRoutingHint) parts.push({ type: 'text', text: m.toolRoutingHint });
 
         // A failed or stopped-empty reply is not replayed, so its question can

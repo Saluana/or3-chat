@@ -1,12 +1,21 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import type { H3Event } from 'h3';
+import { setResponseStatus, type H3Event } from 'h3';
 
 const state = vi.hoisted(() => ({
     body: {} as Record<string, unknown>, key: 'personal' as string | undefined, allowed: true,
-    user: 'alice', access: vi.fn(), model: vi.fn(), mutation: vi.fn(), fetch: vi.fn(), rate: vi.fn(),
+    narrow: false, user: 'alice', access: vi.fn(), model: vi.fn(), mutation: vi.fn(), fetch: vi.fn(), rate: vi.fn(),
 }));
-vi.mock('../or-media/packages', () => ({ authorizeMediaPackages: async () => ({ image: 'images@1', video: 'videos@1' }) }));
-vi.mock('#imports', () => ({ useRuntimeConfig: () => ({ limits: { enabled: true, requestsPerMinute: 5, maxMessagesPerDay: 50 } }) }));
+vi.mock('../or-media/packages', () => ({ selectedMedia: async (_event: unknown, _workspace: string, kind?: string) => {
+    const { fixtures } = await import('~~/shared/or-media/__tests__/fixtures');
+    return fixtures.filter(b => !kind || b.kind === kind).map(({ build: _build, ...binding }) =>
+        ({ ...binding, ...(state.narrow && { tool: { ...binding.tool, parameters: {
+            ...binding.tool.parameters, properties: { prompt: { type: 'string' } },
+        } } }), identity: binding.kind + 's@1' }));
+} }));
+const pause = vi.hoisted(() => vi.fn());
+const storage = vi.hoisted(() => ({ enabled: true, allowedMimeTypes: [] as string[] }));
+vi.mock('../../admin/pauses', () => ({ requireNotPaused: pause }));
+vi.mock('#imports', () => ({ useRuntimeConfig: () => ({ storage, limits: { enabled: true, requestsPerMinute: 5, maxMessagesPerDay: 50 } }) }));
 vi.mock('h3', async load => ({ ...await load<Record<string, unknown>>(), defineEventHandler: (h: unknown) => h, setResponseHeader: vi.fn(), setResponseStatus: vi.fn() }));
 vi.mock('~~/shared/or-media/catalog', async load => ({
     ...await load<Record<string, unknown>>(),
@@ -37,6 +46,7 @@ import route from '../../api/openrouter/media.post';
 const event = {} as H3Event;
 beforeEach(() => {
     state.body = { workspaceId: 'space', args: { prompt: 'snow' }, kind: 'image', refs: {} };
+    state.narrow = false;
     state.user = 'alice';
     state.allowed = true;
     state.rate.mockImplementation(async () => ({ allowed: state.allowed }));
@@ -45,6 +55,24 @@ beforeEach(() => {
     vi.stubGlobal('fetch', state.fetch);
 });
 afterEach(() => { vi.unstubAllGlobals(); vi.clearAllMocks(); });
+
+it('blocks new work during upload pauses or known format bans but still retrieves existing jobs', async () => {
+    pause.mockRejectedValueOnce(new Error('paused'));
+    await expect(route(event)).resolves.toMatchObject({ mediaError: expect.stringContaining('No generation') as unknown });
+    state.body.kind = 'video';
+    storage.allowedMimeTypes.push('image/jpeg');
+    try {
+        await expect(route(event)).resolves.toMatchObject({ mediaError: expect.stringContaining('format') as unknown });
+        expect(state.fetch).not.toHaveBeenCalled();
+        expect(state.rate).not.toHaveBeenCalled();
+        state.body.args = {};
+        state.body.recovery = sealVideo('bound-personal', 'alice', 'space', 'https://openrouter.ai/api/v1/videos/job',
+            'other/video', Date.now() + 60000);
+        state.fetch.mockResolvedValueOnce(Response.json({ status: 'pending' }));
+        await expect(route(event)).resolves.toMatchObject({ poll: expect.stringContaining('/videos/job') as unknown });
+        expect(state.fetch.mock.calls[0]?.[1].method).toBe('GET');
+    } finally { storage.allowedMimeTypes.length = 0; }
+});
 
 it('keeps the image and video submission limits independent for mixed batches', async () => {
     const { chargeMediaRequest } = await import('../or-media/limits');
@@ -124,7 +152,7 @@ it('prevents cross-user polling on the site credential without exposing it', asy
 
 it('does not automatically replay a paid submission on upstream failure', async () => {
     state.fetch.mockRejectedValue(new Error('secret'));
-    await expect(route(event)).resolves.toMatchObject({ mediaError: expect.stringContaining('outcome is unknown') });
+    await expect(route(event)).resolves.toMatchObject({ mediaError: expect.stringContaining('outcome is unknown') as unknown });
     expect(state.fetch).toHaveBeenCalledOnce();
 });
 
@@ -154,11 +182,15 @@ it('opens only a current user-bound background handle and never posts a generati
     const token = (user = 'alice', key = 'personal', space = 'space', ms = 10000) =>
         sealVideo('bound-' + key, user, space, poll, 'other/video', Date.now() + ms);
     state.body.kind = 'video';
-    for (const recovery of ['broken', token('bob'), token('alice', 'rotated'), token('alice', 'personal', 'wrong'),
-        token('alice', 'personal', 'space', -100)]) {
+    for (const recovery of ['broken', token('bob'), token('alice', 'rotated'), token('alice', 'personal', 'wrong')]) {
         state.body.recovery = recovery;
         await expect(route(event)).rejects.toMatchObject({ statusCode: 410 });
     }
+    expect(state.fetch).not.toHaveBeenCalled();
+    expect(setResponseStatus).not.toHaveBeenCalled();
+    state.body.recovery = token('alice', 'personal', 'space', -100);
+    await expect(route(event)).resolves.toEqual({ mediaError: 'This video job expired.' });
+    expect(setResponseStatus).toHaveBeenCalledWith(event, 410);
     expect(state.fetch).not.toHaveBeenCalled();
     state.body.recovery = token();
     state.fetch.mockResolvedValue(Response.json({ status: 'pending' }));
@@ -174,4 +206,27 @@ it('normalizes stale video audio flags before the hosted route makes its only su
     await expect(route(event)).resolves.toMatchObject({ model: 'other/video' });
     expect(state.fetch).toHaveBeenCalledOnce();
     expect(JSON.parse(state.fetch.mock.calls[0]![1].body)).toEqual({ model: 'other/video', prompt: 'snow' });
+});
+
+it('round-trips the immediate completion hint without bypassing video proof verification', async () => {
+    const poll = 'https://openrouter.ai/api/v1/videos/clip';
+    state.body.kind = 'video';
+    state.fetch.mockResolvedValueOnce(Response.json({ status: 'completed', polling_url: poll }))
+        .mockResolvedValueOnce(Response.json({ status: 'pending' }));
+    const receipt = await route(event);
+    expect(receipt).toMatchObject({ ready: true, poll });
+    state.body.receipt = { ...receipt, proof: 'wrong' };
+    await expect(route(event)).rejects.toMatchObject({ statusCode: 403 });
+    state.body.receipt = receipt;
+    await expect(route(event)).resolves.toMatchObject({ poll });
+    expect(state.fetch.mock.calls.map(([, init]) => init.method)).toEqual(['POST', 'GET']);
+});
+
+it('rejects undeclared options and mixed polling modes before contacting the provider', async () => {
+    state.narrow = true;
+    state.body.args = { prompt: 'snow', seed: 5 };
+    await expect(route(event)).rejects.toMatchObject({ statusCode: 400 });
+    Object.assign(state.body, { kind: 'video', catalog: true, receipt: { poll: 'job', expires: 42, proof: 'handle' } });
+    await expect(route(event)).rejects.toMatchObject({ statusCode: 400 });
+    expect(state.fetch).not.toHaveBeenCalled();
 });
