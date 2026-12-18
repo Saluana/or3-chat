@@ -2,7 +2,8 @@
 import { useIcon } from '~/composables/useIcon';
 import { disclosureMotionDuration } from '~/utils/motion';
 import { downloadBlob } from '~/utils/download-blob';
-import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { renewExpiredSessionKey } from '~/composables/auth/session-renewal';
+import { computed, defineAsyncComponent, inject, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { retryLiveQuery, SHORT_RETRY_DELAYS_MS } from '~/utils/db/live-query-retry';
 import { shallowRef } from 'vue';
 import { useVirtualizer } from '@tanstack/vue-virtual';
@@ -88,6 +89,8 @@ const widePreview = computed(() => paneWidth.value >= (explorerEnabled.value ? 1
 const organization = shallowRef<Awaited<ReturnType<typeof readExplorerOrganization>>>();
 const filesWorkspace = ref(getActiveWorkspaceId() ?? 'local');
 const sessionData = useLocalWorkspaceSession();
+const renewExpiredSession = inject(renewExpiredSessionKey, null);
+let listReadFailed = false;
 const offlineWorkspace = useOfflineWorkspace();
 const filesPreferenceScope = computed(() => JSON.stringify([sessionData.value?.session?.user?.id ?? 'local', filesWorkspace.value]));
 const storedFolder = useLocalStorage(computed(() => 'or3:files-explorer:folder:v1:' + filesPreferenceScope.value), '');
@@ -767,7 +770,11 @@ async function refresh() {
     const current = ++generation;
     subscription?.unsubscribe(); clearTimeout(resultTimer);
     loading.value = true;
+    listReadFailed = false;
     try {
+        const renewal = !offlineWorkspace.value && renewExpiredSession?.();
+        if (renewal) await renewal;
+        if (disposed || current !== generation) return;
         if (!scope) scope = capture();
         const origin = scope;
         origin.assertCurrent(); readOnly.value = !origin.writable;
@@ -883,12 +890,14 @@ async function refresh() {
             else resultTimer = setTimeout(applySnapshot, 40);
         }, error: caught => {
             clearTimeout(resultTimer);
+            listReadFailed = true;
             error.value = fileErrorMessage(caught, 'Files could not be loaded. Try again.');
             loading.value = false;
         } });
     } catch (caught) {
         if (disposed || current !== generation) return;
         rows.value = []; fileDetails.value = {}; clearPreview();
+        listReadFailed = true;
         error.value = fileErrorMessage(caught, 'Files could not be loaded. Try again.');
         loading.value = false;
     }
@@ -1435,6 +1444,15 @@ watch([
     const sameMembership = workspace && user && workspace === previousWorkspace && user === previousUser && role === previousRole;
     resetScope(offline !== wasOffline && sameMembership && preview.value ? selected.value?.id : undefined);
 });
+function retryFiles() {
+    // Retry an established list in place without reopening the original preview.
+    return scope ? refresh() : initialize();
+}
+// A renewal can finish after a failed initial capture or the last read retry.
+// Healthy lists keep their subscription, selection and preview across renewals.
+watch(() => sessionData.value?.session?.expiresAt, expiresAt => {
+    if (listReadFailed && expiresAt && Date.parse(expiresAt) > Date.now()) void retryFiles();
+});
 // The container query widths in the styles below (page and list).
 const LAYOUT_BREAKPOINTS = [600, 800, 1050];
 const layoutTier = (width: number) => LAYOUT_BREAKPOINTS.filter(breakpoint => width > breakpoint).length;
@@ -1470,8 +1488,13 @@ if (typeof window !== 'undefined') {
 }
 async function initialize(resumePreviewId?: string) {
     const initialPreview = previewGeneration;
+    const current = generation;
+    listReadFailed = false;
     let origin: WorkspaceOperationScope | null = null;
     try {
+        const renewal = !offlineWorkspace.value && renewExpiredSession?.();
+        if (renewal) await renewal;
+        if (disposed || current !== generation) return;
         scope = capture(); readOnly.value = !scope.writable;
         origin = scope;
         origin.assertCurrent();
@@ -1484,6 +1507,7 @@ async function initialize(resumePreviewId?: string) {
     } catch (caught) {
         if (disposed || origin !== scope) return;
         if (initialPreview === previewGeneration) clearPreview();
+        listReadFailed = true;
         error.value = fileErrorMessage(caught, 'Files could not be loaded. Try again.'); loading.value = false;
     }
 }
@@ -1607,7 +1631,7 @@ onBeforeUnmount(() => { resizeObserver?.disconnect(); disposed = true; generatio
                 <p v-if="feedback" role="status">{{ feedback }}</p>
                 <UAlert v-if="previewError && !preview" role="alert" color="error" variant="soft" title="Could not open item" :description="previewError" />
                 <UAlert v-if="error && !rename && !associate && !remove" role="alert" color="error" variant="soft" title="Files action failed" :description="error">
-                    <template #actions><UButton size="workspace" label="Refresh files" color="neutral" variant="ghost" @click="refresh" /></template>
+                    <template #actions><UButton size="workspace" label="Refresh files" color="neutral" variant="ghost" @click="retryFiles" /></template>
                 </UAlert>
             </div>
             <div ref="statusRegion" role="status" :style="dragging && statusHeightBeforeDrag ? { minHeight: statusHeightBeforeDrag + 'px' } : undefined">
@@ -1642,7 +1666,7 @@ onBeforeUnmount(() => { resizeObserver?.disconnect(); disposed = true; generatio
                     <span class="sr-only" role="status">{{ dragAnnouncement }}</span>
                     <UButton v-if="navigatorAvailable" size="workspace" color="neutral" variant="ghost" :icon="icons.folder.value"
                         :aria-pressed="showNavigator" :label="showNavigator ? 'Hide folders' : 'Show folders'" @click="showNavigator = !showNavigator" />
-                    <span v-if="compact && !folderPath.length" class="files-count">{{ listRows.length }} {{ listRows.length === 1 ? 'item' : 'items' }}</span>
+                    <span v-if="compact && !folderPath.length && (listRows.length || (!loading && !error))" class="files-count">{{ listRows.length }} {{ listRows.length === 1 ? 'item' : 'items' }}</span>
                     <nav aria-label="Files location" class="files-breadcrumbs" :class="{ 'sr-only': compact && !folderPath.length }">
                         <UButton v-explorer-drag="{ destination: null, label: 'Files root' }" color="neutral" variant="ghost" label="Files" size="workspace" @dragover="dropFiles($event, null)" @drop="dropFiles($event, null)" :aria-current="folderId === null ? 'location' : undefined" :tabindex="compact && !folderPath.length ? -1 : undefined" @click="navigateFolder(null)" />
                         <template v-for="folder in folderPath" :key="folder.id">

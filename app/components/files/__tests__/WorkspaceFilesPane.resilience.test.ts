@@ -1,10 +1,13 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils';
 import { nextTick, ref } from 'vue';
+import { renewExpiredSessionKey } from '~/composables/auth/session-renewal';
 import WorkspaceFilesPane from '../WorkspaceFilesPane.vue';
 
 type Observer = { query(): Promise<unknown>; next(value: unknown): void; error(error: Error): void; unsubscribe: () => void };
 const observers: Observer[] = [];
+const session = ref<{ session: { expiresAt: string } } | null>(null);
+const renew = vi.fn<() => Promise<void> | undefined>();
 const explorer = ref(false);
 const writable = ref(false);
 const backfill = vi.fn();
@@ -29,9 +32,13 @@ vi.mock('dexie', async importOriginal => ({
     }),
 }));
 vi.mock('~/utils/chat/workspace-access', () => ({
-    captureWorkspaceOperation: () => ({
-        writable: writable.value, assertCurrent: vi.fn(), db: { pending_ops, posts: { get: lookup }, file_meta: { get: async () => ({ kind: 'image', mime_type: 'image/webp' }) } },
-    }),
+    captureWorkspaceOperation: () => {
+        if (session.value && Date.parse(session.value.session.expiresAt) <= Date.now()) throw new Error('Expired');
+        return {
+            writable: writable.value, assertCurrent: vi.fn(),
+            db: { pending_ops, posts: { get: lookup }, file_meta: { get: async () => ({ kind: 'image', mime_type: 'image/webp' }) } },
+        };
+    },
 }));
 vi.mock('~/utils/chat/workspace-items', () => ({
     readWorkspaceItem: (...args: unknown[]) => read(...args),
@@ -47,7 +54,7 @@ vi.mock('~/db/explorer-items', () => ({}));
 vi.mock('~/db/explorer-admission', () => ({}));
 vi.mock('~/utils/errors', () => ({ reportError: (_: unknown, options: { message: string }) => options }));
 vi.mock('~/composables/useIcon', () => ({ useIcon: () => ref('icon') }));
-vi.mock('~/composables/auth/useLocalWorkspaceSession', () => ({ useLocalWorkspaceSession: () => ref(null) }));
+vi.mock('~/composables/auth/useLocalWorkspaceSession', () => ({ useLocalWorkspaceSession: () => session }));
 vi.mock('~/composables/auth/offline-workspace', () => ({ useOfflineWorkspace: () => ref(null) }));
 vi.mock('~/composables/files/useWorkspaceFileActions', () => ({ useWorkspaceFileActions: () => ref([]) }));
 vi.mock('~/composables/explorer/explorer-availability', () => ({ useExplorerAvailable: () => explorer }));
@@ -63,6 +70,8 @@ let pane: VueWrapper;
 beforeEach(() => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     observers.length = 0;
+    session.value = null;
+    renew.mockReset();
     explorer.value = false;
     writable.value = false;
     backfill.mockReset();
@@ -80,7 +89,7 @@ afterEach(() => {
 async function mountPane(recordId: string | null) {
     pane = mount(WorkspaceFilesPane, {
         attachTo: document.body, props: { recordId },
-        global: { stubs: {
+        global: { provide: { [renewExpiredSessionKey]: renew }, stubs: {
             WorkspaceFilePreview: { props: ['title', 'imageUrl'], template: '<p>{{ title }} {{ imageUrl }}</p>' },
             UButton: { props: ['label'], template: '<button>{{ label }}</button>' },
             UAlert: { props: ['description'], template: '<p role="alert">{{ description }}</p>' },
@@ -115,6 +124,47 @@ it('holds the loading state through both retries and retains rows on a later tra
     await nextTick();
     expect(observers).toHaveLength(4);
     expect(pane.text()).toContain('Existing');
+});
+
+it('waits for a pending session renewal before opening Files', async () => {
+    session.value = { session: { expiresAt: new Date(Date.now() - 1000).toISOString() } };
+    const renewal = Promise.withResolvers<void>();
+    renew.mockReturnValueOnce(renewal.promise);
+    await mountPane(null);
+    expect(observers).toHaveLength(0);
+    expect(pane.find('[role=alert]').exists()).toBe(false);
+    session.value.session.expiresAt = new Date(Date.now() + 60_000).toISOString();
+    renewal.resolve();
+    await flushPromises();
+    expect(observers).toHaveLength(1);
+    observers[0]!.next(snapshot);
+    await nextTick();
+    expect(pane.text()).toContain('Existing');
+});
+
+it('reconnects after a late renewal without restarting healthy subscriptions', async () => {
+    session.value = { session: { expiresAt: new Date(Date.now() - 1000).toISOString() } };
+    await mountPane(null);
+    expect(pane.find('[role=alert]').exists()).toBe(true);
+    session.value.session.expiresAt = new Date(Date.now() + 60_000).toISOString();
+    await flushPromises();
+    expect(observers).toHaveLength(1);
+    observers[0]!.next(snapshot);
+    session.value.session.expiresAt = new Date(Date.now() + 120_000).toISOString();
+    await nextTick();
+    expect(pane.find('[role=alert]').exists()).toBe(false);
+    expect(pane.text()).toContain('Existing');
+    expect(observers).toHaveLength(1);
+});
+
+it('ignores a late renewal after the Files pane is closed', async () => {
+    const renewal = Promise.withResolvers<void>();
+    renew.mockReturnValueOnce(renewal.promise);
+    await mountPane(null);
+    pane.unmount();
+    renewal.resolve();
+    await flushPromises();
+    expect(observers).toHaveLength(0);
 });
 
 it('cancels retries on workspace replacement and teardown', async () => {

@@ -10,6 +10,7 @@ import {
 } from "vue";
 import type { ToolCardTheme } from "@or3/plugin-sdk/cards";
 import { liveQuery, type Subscription } from "dexie";
+import { retryLiveQuery } from "~/utils/db/live-query-retry";
 import { mediaKindForTool } from "~~/shared/or-media/registry";
 import { nudgeWorkspaceSyncPull } from "~/core/sync/pull-nudge";
 import { getActiveWorkspaceId, getDb, getWorkspaceGeneration, subscribeActiveWorkspaceDb } from "~/db/client";
@@ -286,7 +287,20 @@ watch([near, readSavedResult, sourceThreadId, reload, () => props.call.result, (
     }
   };
   // Storage may synchronize after the assistant row that references it.
-  const subscription = liveQuery(() => readToolResultStorage(reference, id => scope.db.kv.get(id)).catch(() => undefined))
+  const subscription = retryLiveQuery(async () => {
+    // A failed storage read must not invalidate a previously verified result.
+    // Missing, deleted or corrupt chunks still clear it and stay observable.
+    let interrupted = false;
+    try {
+      return await readToolResultStorage(reference, async id => {
+        try { return await scope.db.kv.get(id); }
+        catch (cause) { interrupted = true; throw cause; }
+      });
+    } catch (cause) {
+      if (interrupted) throw cause;
+      return undefined;
+    }
+  }, scope.db, () => workspaceCurrent() && !live.card.signal.aborted)
     .subscribe({
       next(value) {
         if (!workspaceCurrent() || live.card.signal.aborted) return;

@@ -1,14 +1,16 @@
 <script setup lang="ts">
 import { computed, inject, onScopeDispose, ref, shallowRef, watch } from 'vue';
+import { renewExpiredSessionKey } from '~/composables/auth/session-renewal';
 import { useObjectUrl } from '@vueuse/core';
 import { nudgeWorkspaceSyncPull } from '~/core/sync/pull-nudge';
 import { takePreview } from './preview-cache';
 import { claimRecovery, isSaving, clearReceipt, isActive, readReceipt, unsavedFile, withActiveJob } from './recovery';
 import ToolCallIndicator from '~/components/chat/ToolCallIndicator.vue';
 import MediaLoading from './MediaLoading.vue';
+import { chatPreviewKey, type CachedPreview } from './chat-preview-cache';
 import MediaPreview from './MediaPreview.vue';
 import type { ToolCardContext } from '@or3/plugin-sdk/cards';
-import { liveQuery } from 'dexie';
+import { retryLiveQuery } from '~/utils/db/live-query-retry';
 import { reloadCardResultKey } from '~/utils/chat/tool-card-context';
 import { mediaPaneKey, useToolCardChatBridge } from '~/composables/chat/tool-card-chat-bridge';
 import { readPortableWorkspaceFile } from '~/composables/plugins/portable-workspace-files';
@@ -16,7 +18,7 @@ import { getActiveWorkspaceId, subscribeActiveWorkspaceDb } from '~/db/client';
 import { ensurePaletteHostContext } from '~/composables/search/useCommandPalette';
 import { openFilesTab } from '~/composables/explorer/useExplorerReveal';
 import { getFileBlob } from '~/db/files';
-import { captureWorkspaceOperation } from '~/utils/chat/workspace-access';
+import { captureWorkspaceOperation, workspaceFilesAvailable, type WorkspaceOperationScope } from '~/utils/chat/workspace-access';
 import { resultRecord } from '~/utils/chat/portable-result-card';
 import { registeredMedia } from '~~/shared/or-media/registry';
 import { mediaType, MediaFailure } from '~~/shared/or-media/provider';
@@ -91,7 +93,8 @@ const failure = computed<{ label: string; message: string; details?: string; ope
     }
     return { label, message, details: message !== detail ? detail : '' };
 });
-const preview = shallowRef<{ blob: Blob; filename: string }>();
+const cache = inject(chatPreviewKey, null);
+const preview = shallowRef<{ blob: Blob; filename: string } & Partial<Omit<CachedPreview, 'release'>>>();
 const error = ref('');
 const recovering = ref(false);
 const stale = ref(false);
@@ -110,7 +113,27 @@ function cardScope(timeout?: AbortSignal) {
             abortSignal: AbortSignal.any(timeout ? [controller.signal, signal, timeout] : [controller.signal, signal]) });
     } catch { return null; }
 }
-const origin = computed(() => cardScope());
+// Session refreshes replace the payload even when access hasn't changed.
+// Keep the live subscription and decoded media in that case. Recheck the
+// original authorization revision, role, account and database before reuse.
+const captured = computed<{
+    scope: WorkspaceOperationScope; card: ToolCardContext; threadId: string;
+} | null>(previous => {
+    const card = props.card;
+    const threadId = bridge?.threadId.value;
+    if (!threadId || stale.value || !workspaceFilesAvailable()) return null;
+    if (previous?.card === card && previous.threadId === threadId) {
+        try {
+            previous.scope.assertCurrent();
+            return previous;
+        } catch {
+            // Recapture under current access or drop the preview.
+        }
+    }
+    const scope = cardScope();
+    return scope ? { scope, card, threadId } : null;
+});
+const origin = computed(() => captured.value?.scope ?? null);
 const jobKey = computed(() => origin.value && receiptKey(origin.value, props.card.messageId, props.card.callId));
 const saving = computed(() => !!jobKey.value && isSaving(jobKey.value));
 const unsaved = computed(() => origin.value && jobKey.value ? unsavedFile(origin.value, jobKey.value) : undefined);
@@ -167,7 +190,9 @@ const model = computed(() => String(resultRecord(props.card.result).model || res
 const ready = ref(false);
 const retry = ref(0);
 const reloadResult = inject(reloadCardResultKey, null);
+const renewExpiredSession = inject(renewExpiredSessionKey, null);
 function reloadPreview() {
+    void renewExpiredSession?.();
     if (!fileId.value) reloadResult?.();
     retry.value++;
 }
@@ -183,20 +208,46 @@ watch([origin, fileId, retry], ([scope, id], _, cleanup) => {
     ready.value = false;
     preview.value = undefined;
     error.value = '';
-    if (!scope) return;
+    if (!scope) {
+        // Renewal changes the reactive session and re-evaluates the card scope.
+        if (!stale.value && props.card.status === 'complete') void renewExpiredSession?.();
+        return;
+    }
     if (!id) return;
     let revision = 0;
     const handoff = jobKey.value && takePreview(scope, jobKey.value, id, kind.value);
     let loadedHash: string | undefined;
-    if (handoff) {
-        loadedHash = handoff.hash;
-        preview.value = { blob: handoff.blob, filename: handoff.filename };
-    }
+    let release: (() => void) | undefined;
+    const show = (hash: string, filename: string, current: number, blob?: Blob) => {
+        const display = (entry?: CachedPreview) => {
+            if (current !== revision || origin.value !== scope || fileId.value !== id) {
+                entry?.release();
+                return;
+            }
+            if (entry) {
+                const { release: free, ...media } = entry;
+                release = free;
+                preview.value = { ...media, filename };
+                if (entry.warm && entry.poster?.src) ready.value = true;
+            } else if (blob) {
+                preview.value = { blob, filename };
+            } else {
+                void load(hash, filename, current);
+                return;
+            }
+            loadedHash = hash;
+            error.value = '';
+        };
+        if (cache) void cache.acquire(hash, kind.value, blob).then(display, () => display());
+        else display();
+    };
     let requestedSync = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const clear = () => {
         clearTimeout(timer);
         ++revision;
+        release?.();
+        release = undefined;
         loadedHash = undefined;
         ready.value = false;
         preview.value = undefined;
@@ -216,24 +267,26 @@ watch([origin, fileId, retry], ([scope, id], _, cleanup) => {
             const type = mediaType(kind.value, new Uint8Array(await blob.slice(0, 12).arrayBuffer()));
             scope.assertCurrent();
             if (revision !== current) return;
-            loadedHash = hash;
-            preview.value = { filename: name, blob: blob.type === type ? blob : blob.slice(0, blob.size, type) };
-            error.value = '';
+            show(hash, name, current, blob.type === type ? blob : blob.slice(0, blob.size, type));
         } catch {
             if (revision === current) error.value = 'Could not load the saved preview.';
         }
     };
-    const sub = liveQuery(() => readPortableWorkspaceFile(scope, id)).subscribe({
+    if (handoff) show(handoff.hash, handoff.filename, revision, handoff.blob);
+    const sub = retryLiveQuery(() => readPortableWorkspaceFile(scope, id), scope.db,
+        () => origin.value === scope && fileId.value === id).subscribe({
         next(file) {
             // Attaching a saved file updates its metadata. Keep the same DOM
             // node and object URL for unchanged bytes, including during playback.
-            if (file && file.hash === loadedHash && preview.value) {
+            if (file && file.hash === loadedHash && preview.value &&
+                (!preview.value.cachedUrl || cache?.peek(file.hash) === preview.value.cachedUrl)) {
                 if (preview.value.filename !== file.name)
                     preview.value = { ...preview.value, filename: file.name };
                 return;
             }
+            if (loadedHash) cache?.drop(loadedHash);
             clear();
-            if (file) void load(file.hash, file.name, revision);
+            if (file) show(file.hash, file.name, revision);
             else if (!requestedSync) {
                 requestedSync = true;
                 nudgeWorkspaceSyncPull(scope.workspaceId);
@@ -334,11 +387,12 @@ async function recover() {
                 variant="outline" :loading="openingFiles" @click="openFiles">Open Files</UButton>
         </ToolCallIndicator>
         <template v-else-if="!error">
-            <MediaLoading v-if="!ready && !delayed" :label="binding?.label" :saving="saving" :kind="kind" :running="card.status === 'running' && !fileId"
+            <MediaLoading v-if="!ready && !delayed" :class="{ restoring: card.status === 'complete' && cache }" :label="binding?.label" :saving="saving" :kind="kind" :running="card.status === 'running' && !fileId"
                 :model="model" :aspect-ratio="args.aspectRatio" />
             <div v-if="preview && origin" class="media-result flex w-full justify-center"
-                :class="{ waiting: !ready }" :inert="!ready">
-                <MediaPreview v-bind="preview" :actions="binding?.actions" :file-id="fileId" :kind="kind" :model="model" :scope="origin" @ready="ready = true" />
+                :class="{ waiting: !ready, warm: preview.warm }" :inert="!ready">
+                <MediaPreview :blob="preview.blob" :filename="preview.filename" :cached-url="preview.cachedUrl"
+                    :poster="preview.poster" :actions="binding?.actions" :file-id="fileId" :kind="kind" :model="model" :scope="origin" @ready="ready = true" />
             </div>
             <span v-if="delayed" role="status" class="text-muted">Still waiting for the saved preview. Check Files.</span>
         </template>
@@ -353,9 +407,11 @@ async function recover() {
 </template>
 
 <style scoped>
+.restoring { animation: show-placeholder 120ms step-end; }
+@keyframes show-placeholder { from { visibility: hidden; } }
 .waiting { position: absolute; opacity: 0; pointer-events: none; }
 @media (prefers-reduced-motion: no-preference) {
-    .media-result:not(.waiting) { animation: reveal 80ms ease-out; }
+    .media-result:not(.waiting, .warm) { animation: reveal 80ms ease-out; }
 }
 @keyframes reveal { from { opacity: 0; } }
 </style>

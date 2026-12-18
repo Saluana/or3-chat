@@ -377,6 +377,7 @@ import { resolveOpenRouterKeyAvailability } from '~/core/auth/openRouterKeyAvail
 import ChatWelcomeCard from '~/components/chat/ChatWelcomeCard.vue';
 import { CHAT_MESSAGE_ROW_CLASS } from '~/components/chat/message-layout';
 import { guardPendingAttachmentSend } from '~/composables/chat/pendingAttachmentGuard';
+import { provideChatPreviews } from '~/utils/or-media/chat-preview-cache';
 import { createMessageMediaPrefetchController } from '~/composables/chat/useMessageMediaPrefetch';
 import type {
     ChatInstance,
@@ -1520,6 +1521,7 @@ const cardBridge = createToolCardChatBridge({
     },
 });
 provideToolCardChatBridge(cardBridge);
+provideChatPreviews(cardBridge.threadId);
 provide(mediaPaneKey, () => viewActive.value && props.paneId
     ? { paneId: props.paneId, tabId: props.tabId } : null);
 provideToolCardFrameBudget();

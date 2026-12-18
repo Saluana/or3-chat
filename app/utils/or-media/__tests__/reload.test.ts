@@ -2,7 +2,7 @@ import { images, videos, registerFixtures } from '~~/shared/or-media/__tests__/f
 import { Blob as NativeBlob, File as NativeFile } from 'node:buffer';
 import Dexie from 'dexie';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { defineComponent, h, ref, shallowRef } from 'vue';
+import { defineComponent, h, nextTick, ref, shallowRef } from 'vue';
 import { mount } from '@vue/test-utils';
 import { testRuntimeConfig } from '~~/tests/setup';
 import { createHookEngine } from '~/core/hooks/hooks';
@@ -29,6 +29,9 @@ import { saveMedia } from '../runtime';
 import { clearReceipt, unsavedFile } from '../recovery';
 import { receiptKey } from '../transport';
 import { takePreview } from '../preview-cache';
+import { createChatPreviewCache, provideChatPreviews } from '../chat-preview-cache';
+import * as files from '~/db/files';
+import { clearPrivateCaches } from '~/utils/private-cache-reset';
 import MediaCard from '../MediaCard.vue';
 import MediaPreview from '../MediaPreview.vue';
 
@@ -126,6 +129,15 @@ it.each(['image', 'video'] as const)('restores a generated %s from Files and the
         expect(await restored.slice(0, 12).arrayBuffer()).toEqual(await blob.slice(0, 12).arrayBuffer());
         await wrapper.get(kind === 'video' ? 'video' : 'img').trigger(kind === 'video' ? 'loadedmetadata' : 'load');
         expect(wrapper.find('.waiting').exists()).toBe(false);
+        // A failed refresh of an immutable result must not tear down the image
+        // or restart video playback. Make Dexie re-read the same artifact.
+        const entry = (await db.kv.toArray()).find(row => row.id.startsWith('tool-result:'))!;
+        const reread = vi.spyOn(db.kv, 'get').mockRejectedValueOnce(new DOMException('interrupted', 'AbortError'));
+        await db.kv.update(entry.id, { updated_at: entry.updated_at + 1 });
+        await vi.waitFor(() => expect(reread.mock.calls.length).toBeGreaterThanOrEqual(2));
+        expect(wrapper.getComponent(MediaPreview).element).toBe(preview.element);
+        expect(wrapper.find('.waiting').exists()).toBe(false);
+        reread.mockRestore();
         if (kind === 'image') vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
         message.value = { ...settled, sourceThreadId: 'unrelated' };
         await wrapper.vm.$nextTick();
@@ -134,13 +146,14 @@ it.each(['image', 'video'] as const)('restores a generated %s from Files and the
         await wrapper.vm.$nextTick();
         expect(wrapper.findComponent(MediaPreview).exists()).toBe(false);
         if (kind === 'image') {
-            // A transient KV read failure leaves no file ID to retry. In that
-            // case the button must restart the artifact subscription itself.
-            const read = vi.spyOn(db.kv, 'get').mockRejectedValueOnce(new Error('temporary read failure'));
+            // If storage stays unavailable, the button must restart the
+            // artifact subscription after the automatic retries run out.
+            const read = vi.spyOn(db.kv, 'get').mockRejectedValue(new Error('persistent read failure'));
             threadId.value = id;
             await wrapper.vm.$nextTick();
             await vi.advanceTimersByTimeAsync(20001);
-            expect(read).toHaveBeenCalled();
+            expect(read).toHaveBeenCalledTimes(4);
+            read.mockRestore();
             vi.useRealTimers();
             const retry = wrapper.get('button');
             expect(retry.text()).toBe('Reload preview');
@@ -148,6 +161,127 @@ it.each(['image', 'video'] as const)('restores a generated %s from Files and the
         } else threadId.value = id;
         await vi.waitFor(() => expect(wrapper.findComponent(MediaPreview).exists()).toBe(true));
     } finally { wrapper.unmount(); }
+});
+
+it.each(['image', 'video'] as const)('keeps the same %s element on session refresh and drops it on access loss', async kind => {
+    const db = getDb();
+    const blob = kind === 'video' ? video(64)
+        : new Blob([new Uint8Array([255, 216, 255, 224, 0, 16, 74, 70, 73, 70, 0, 1])], { type: 'image/jpeg' });
+    const scope = operation();
+    const fileId = await saveMedia(scope, blob, 'refresh-' + kind);
+    takePreview(scope, 'refresh-' + kind, fileId, kind);
+    const session = shallowRef<offline.OfflineWorkspace | null>({ workspaceId: workspace, workspaceName: 'Local',
+        userId: 'owner', role: 'owner', workspaceItemCapability: 'v1' });
+    vi.spyOn(offline, 'getOfflineWorkspace').mockImplementation(() => session.value);
+    testRuntimeConfig.value.public.ssrAuthEnabled = true;
+    const bridge = createToolCardChatBridge({ threadId: ref('thread'), busy: ref(false), send: vi.fn() });
+    const card = { messageId: 'message', callId: 'call', tool: (kind === 'image' ? images : videos).tool.name,
+        status: 'complete', signal: scope.signal, result: { workspaceId: workspace, kind, fileId } };
+    const read = vi.spyOn(db.posts, 'get').mockRejectedValueOnce(new DOMException('interrupted', 'AbortError'));
+    const wrapper = mount(defineComponent({ setup() {
+        provideToolCardChatBridge(bridge);
+        return () => h(MediaCard, { card: card as import('@or3/plugin-sdk/cards').ToolCardContext });
+    } }), { global: globalOptions });
+    try {
+        const selector = kind === 'image' ? 'img' : 'video';
+        await vi.waitFor(() => expect(wrapper.find(selector).exists()).toBe(true));
+        expect(read.mock.calls.length).toBeGreaterThanOrEqual(2);
+        const media = wrapper.get(selector);
+        const src = media.attributes('src');
+        await media.trigger(kind === 'image' ? 'load' : 'loadedmetadata');
+        read.mockClear();
+        session.value = { ...session.value!, workspaceName: 'Renamed' };
+        await wrapper.vm.$nextTick();
+        expect(wrapper.get(selector).element).toBe(media.element);
+        expect(wrapper.get(selector).attributes('src')).toBe(src);
+        expect(wrapper.find('.waiting').exists()).toBe(false);
+        expect(read).not.toHaveBeenCalled();
+        // A real deletion must still invalidate the mounted preview.
+        await db.posts.update(fileId, { deleted: true });
+        await vi.waitFor(() => expect(wrapper.find(selector).exists()).toBe(false));
+        await db.posts.update(fileId, { deleted: false });
+        await vi.waitFor(() => expect(wrapper.find(selector).exists()).toBe(true));
+        session.value = null;
+        await wrapper.vm.$nextTick();
+        expect(wrapper.find(selector).exists()).toBe(false);
+    } finally { wrapper.unmount(); }
+});
+
+it.each(['image', 'video'] as const)('reuses %s pixels on virtual remount but checks visibility and thread identity', async kind => {
+    const scope = operation();
+    const blob = kind === 'video' ? video(64)
+        : new Blob([new Uint8Array([255, 216, 255, 224, 0, 16, 74, 70, 73, 70, 0, 1])], { type: 'image/jpeg' });
+    const fileId = await saveMedia(scope, blob, 'scroll-' + kind);
+    takePreview(scope, 'scroll-' + kind, fileId, kind);
+    const load = vi.spyOn(files, 'getFileBlob');
+    const revoke = vi.spyOn(URL, 'revokeObjectURL');
+    const threadId = ref('thread');
+    const visible = ref(true);
+    const bridge = createToolCardChatBridge({ threadId, busy: ref(false), send: vi.fn() });
+    const card = { messageId: 'message', callId: 'call', tool: (kind === 'image' ? images : videos).tool.name,
+        status: 'complete', signal: scope.signal, result: { workspaceId: workspace, kind, fileId } };
+    const wrapper = mount(defineComponent({ setup() {
+        provideToolCardChatBridge(bridge);
+        provideChatPreviews(threadId);
+        return () => visible.value ? h(MediaCard, { card: card as import('@or3/plugin-sdk/cards').ToolCardContext }) : null;
+    } }), { global: globalOptions });
+    try {
+        const selector = kind === 'image' ? 'img' : 'video';
+        await vi.waitFor(() => expect(wrapper.find(selector).exists()).toBe(true));
+        const src = wrapper.get(selector).attributes('src');
+        expect(src).toMatch(/^blob:/);
+        expect(load).toHaveBeenCalledTimes(1);
+        for (let i = 0; i < 3; i++) {
+            visible.value = false;
+            await nextTick();
+            expect(revoke).not.toHaveBeenCalledWith(src);
+            visible.value = true;
+            await vi.waitFor(() => expect(wrapper.find(selector).attributes('src')).toBe(src));
+            expect(wrapper.find('.warm').exists()).toBe(true);
+        }
+        expect(load).toHaveBeenCalledTimes(1);
+        visible.value = false;
+        await nextTick();
+        await scope.db.posts.update(fileId, { deleted: true });
+        visible.value = true;
+        await nextTick();
+        await scope.db.posts.get(fileId);
+        await nextTick();
+        expect(wrapper.find(selector).exists()).toBe(false);
+        await scope.db.posts.update(fileId, { deleted: false });
+        await vi.waitFor(() => expect(wrapper.find(selector).exists()).toBe(true));
+        visible.value = false;
+        await nextTick();
+        threadId.value = 'other';
+        expect(revoke).toHaveBeenCalledWith(src);
+        visible.value = true;
+        await vi.waitFor(() => expect(wrapper.find(selector).exists()).toBe(true));
+        const other = wrapper.get(selector).attributes('src');
+        expect(other).not.toBe(src);
+        clearPrivateCaches();
+        expect(revoke).toHaveBeenCalledWith(other);
+    } finally { wrapper.unmount(); }
+});
+
+it('evicts least recently used idle URLs, accounts for bytes and skips oversized files', async () => {
+    const cache = createChatPreviewCache();
+    try {
+        const item = new Blob(['x'], { type: 'image/png' });
+        for (let i = 0; i < 8; i++) (await cache.acquire(String(i), 'image', item))!.release();
+        (await cache.acquire('0', 'image'))!.release();
+        (await cache.acquire('8', 'image', item))!.release();
+        expect(await cache.acquire('1', 'image')).toBeUndefined();
+        const active = await cache.acquire('0', 'image');
+        expect(active?.warm).toBe(true);
+        expect(await cache.acquire('0', 'video')).toBeUndefined();
+        const large = video(17 * 1024 * 1024);
+        (await cache.acquire('a', 'video', large))!.release();
+        (await cache.acquire('b', 'video', large))!.release();
+        expect(await cache.acquire('a', 'video')).toBeUndefined();
+        expect(await cache.acquire('big', 'video', new Blob([large, large], { type: large.type }))).toBeUndefined();
+        expect((await cache.acquire('0', 'image'))?.cachedUrl).toBe(active?.cachedUrl);
+        active!.release();
+    } finally { cache.clear(); }
 });
 
 it('keeps an oversized video playable and downloadable until the unsaved copy is discarded', async () => {

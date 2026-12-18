@@ -13,7 +13,7 @@ vi.mock('~/composables/chat/tool-card-chat-bridge', () => ({
     useToolCardChatBridge: () => ({ threadId: { value: 'thread' } }),
 }));
 vi.mock('~/composables/plugins/portable-workspace-files', () => ({ readPortableWorkspaceFile: read }));
-vi.mock('~/utils/chat/workspace-access', () => ({ captureWorkspaceOperation: () => ({ workspaceId: 'space', assertCurrent() {} }) }));
+vi.mock('~/utils/chat/workspace-access', () => ({ workspaceFilesAvailable: () => true, captureWorkspaceOperation: () => ({ workspaceId: 'space', assertCurrent() {} }) }));
 vi.mock('~/db/client', () => ({ getActiveWorkspaceId: () => 'space', subscribeActiveWorkspaceDb: () => () => {} }));
 vi.mock('~/composables/chat/useWorkspaceToolReceipts', () => ({ useWorkspaceToolReceipts: () => ({ value: [] }) }));
 vi.mock('~/db/files', () => ({ getFileBlob: vi.fn() }));

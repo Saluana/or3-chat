@@ -2,6 +2,7 @@ import { test, expect } from '@playwright/test';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { picture, clipTool } from '../../shared/or-media/__tests__/fixture-names';
+import { prepareMediaArgs } from '../../shared/or-media/tools';
 import { sseFrame, toolResponse } from './fixtures/chat-tool-script';
 
 test.skip(process.env.OR3_TOOL_CARDS_TEST_HARNESS !== 'true', 'Uses the tool cards journey');
@@ -12,7 +13,7 @@ const veo = 'google/veo-3.1-fast';
 const catalog = (kind: string) => ({ models: (kind === 'image' ? [banana, picture.defaultModel] :
     [veo, clipTool.defaultModel]).map(id => ({ id, name: id, created: 123, required: [],
         inputs: ['text', 'image', 'video'], frames: ['first_frame'], inlineVideo: id === clipTool.defaultModel,
-        parameters: { task: { values: ['generate', 'extend'] } } })) });
+        parameters: { task: { type: 'enum', values: ['generate', 'extend'] } } })) });
 test('media plugins create, edit, animate and reuse Files across reloads', async ({ page }, info) => {
     test.setTimeout(150000);
     // Keep all four replies mounted in the virtualized transcript.
@@ -76,8 +77,13 @@ test('media plugins create, edit, animate and reuse Files across reloads', async
         if (!receipt) {
             submits++;
             if (submits === 3) {
-                expect(route.request().postDataJSON().args.firstFrame).toBe('latest:image');
-                expect(route.request().postDataJSON().args.source).toBeUndefined();
+                // Hosted requests carry the declared fields. The server normalizes them after validation.
+                const raw = route.request().postDataJSON().args;
+                expect(raw.source).toBe('latest:image');
+                const model = catalog('video').models.find(m => m.id === raw.model)!;
+                const normalized = prepareMediaArgs('video', model, raw);
+                expect(normalized.firstFrame).toBe('latest:image');
+                expect(normalized.source).toBeUndefined();
             }
             if (submits === 5) expect(refs['attachment:1']).toBe('data:video/mp4;base64,' + mp4.toString('base64'));
             await holds.get(submits)?.promise;
@@ -229,6 +235,25 @@ test('media plugins create, edit, animate and reuse Files across reloads', async
     await expect(page.locator(`[data-tool-card="${clipTool.name}"] video`)).toHaveCount(3, { timeout: 20000 });
     expect(submits).toBe(5);
 
+    // Force actual virtual row teardown and return at phone width. The same
+    // URLs must survive both directions, including a still for the video.
+    const list = page.locator('.chat-message-list.or3-scroll');
+    const firstImage = photo.locator('img');
+    const lastVideo = page.locator(`[data-tool-card="${clipTool.name}"] video`).last();
+    await expect.poll(() => lastVideo.evaluate(el => el.readyState)).toBeGreaterThanOrEqual(2);
+    const videoSrc = await lastVideo.getAttribute('src');
+    const imageSrc = await firstImage.getAttribute('src');
+    await page.setViewportSize({ width: 390, height: 620 });
+    await list.evaluate(el => { el.scrollTop = el.scrollHeight; });
+    await expect(firstImage).toHaveCount(0);
+    await list.evaluate(el => { el.scrollTop = 0; });
+    await expect(firstImage).toHaveAttribute('src', imageSrc!);
+    await expect(lastVideo).toHaveCount(0);
+    await list.evaluate(el => { el.scrollTop = el.scrollHeight; });
+    await expect(lastVideo).toHaveAttribute('src', videoSrc!);
+    await expect(lastVideo).toHaveAttribute('poster', /^data:image\/jpeg/);
+    await page.setViewportSize({ width: 390, height: 2300 });
+
     // A completed image rejected by Files must be downloadable without another POST.
     await page.evaluate(() => Object.defineProperty(navigator.storage, 'estimate', {
         value: async () => ({ usage: 100, quota: 100 }),
@@ -294,15 +319,15 @@ test('five mockups use the original image, reject a duplicate and persist in one
     });
     await page.route('**/api/openrouter/media', async route => {
         const { catalog: list, args, refs, kind } = route.request().postDataJSON();
-        if (list && kind === 'video') return route.fulfill({ json: { models: [{
+        const muse = {
             id: 'meta/muse-video-2', name: 'Muse Video 2', inputs: ['text', 'image'], required: ['text'],
-            frames: [], audio: 'automatic', inlineVideo: false, created: 123,
+            frames: [], audio: 'automatic' as const, inlineVideo: false, created: 123,
             parameters: { duration: { type: 'enum', values: [6] }, aspect_ratio: { type: 'enum', values: ['3:4'] } },
-        }] } });
-        if (list) return route.fulfill({ json: catalog(kind) });
+        };
+        if (list) return route.fulfill({ json: kind === 'video' ? { models: [muse] } : catalog(kind) });
         if (kind === 'video') {
-            expect(args).toMatchObject({ model: 'meta/muse-video-2', duration: 6, aspectRatio: '3:4' });
-            expect(args).not.toHaveProperty('generateAudio');
+            expect(args).toMatchObject({ model: muse.id, duration: 6, aspectRatio: '3:4', generateAudio: false });
+            expect(prepareMediaArgs('video', muse, args)).not.toHaveProperty('generateAudio');
             expect(args.firstFrame).toBeUndefined();
             expect(args.references).toEqual(guidance);
             expect(guidance.map(id => refs[id])).toEqual(output.slice(1, 5));

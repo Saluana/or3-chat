@@ -27,7 +27,10 @@ refill, same-key
 reconciliation avoidance, unclipped row formatting contexts, and cancellable
 smooth navigation that follows a growing bottom. During touch momentum, anchor
 corrections shift the rendered rows until scroll settles so writing scrollTop
-does not stop the gesture. The intentional non-passive
+does not stop the gesture. Near the bottom, extend the track to the measured
+height minus the active touch offset so a streaming reply stays reachable
+above the composer without moving the viewport. Defer shrinkage until the
+gesture ends. The intentional non-passive
 wheel listener remains to protect browsing intent. Remove after qualifying an
 upstream release with the native browser scroll canary.
 

@@ -1,4 +1,5 @@
 import { watch } from 'vue';
+import { renewExpiredSessionKey } from '~/composables/auth/session-renewal';
 import { noteClientSessionRateLimit } from '~/composables/auth/client-session-request';
 import { useSessionContext } from '~/composables/auth/useSessionContext';
 import { confirmClientSignedOut } from '~/composables/auth/confirmClientSignedOut';
@@ -168,14 +169,15 @@ export default defineNuxtPlugin((nuxtApp) => {
     // Provider cookies can renew independently of the host's cached session.
     // Refresh at expiry, and again on focus after suspended/offline tabs resume.
     let expiryTimer: ReturnType<typeof setTimeout> | undefined;
-    const refreshExpiredSession = (): void => {
+    const refreshExpiredSession = (): Promise<void> | undefined => {
         const session = sessionContext.data.value?.session;
         if (
             !session?.authenticated || !session.expiresAt ||
             Date.parse(session.expiresAt) > Date.now()
         ) return;
-        void handleAuthSessionChanged();
+        return handleAuthSessionChanged();
     };
+    nuxtApp.vueApp.provide(renewExpiredSessionKey, refreshExpiredSession);
     const stopExpiryWatch = watch(
         () => sessionContext.data.value?.session?.expiresAt,
         (expiresAt) => {
@@ -191,6 +193,7 @@ export default defineNuxtPlugin((nuxtApp) => {
     const handleVisibility = (): void => {
         if (document.visibilityState === 'visible') refreshExpiredSession();
     };
+    window.addEventListener('online', refreshExpiredSession);
     window.addEventListener('focus', refreshExpiredSession);
     document.addEventListener('visibilitychange', handleVisibility);
 
@@ -203,6 +206,7 @@ export default defineNuxtPlugin((nuxtApp) => {
         stopExpiryWatch();
         clearTimeout(expiryTimer);
         clearTimeout(retryTimer);
+        window.removeEventListener('online', refreshExpiredSession);
         window.removeEventListener('focus', refreshExpiredSession);
         document.removeEventListener('visibilitychange', handleVisibility);
         window.removeEventListener('or3:auth-session-changed', handleIdentitySignal);

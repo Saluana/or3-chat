@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, inject, ref, watch } from 'vue';
+import { rememberVideoPoster, type VideoPoster } from './chat-preview-cache';
 import { createReusableTemplate, useObjectUrl, useTimeoutFn } from '@vueuse/core';
 import ResponsiveSettingsSurface from '~/components/ui/ResponsiveSettingsSurface.vue';
 import { useResponsiveState } from '~/composables/core/useResponsiveState';
@@ -17,14 +18,15 @@ import type { WorkspaceOperationScope } from '~/utils/chat/workspace-access';
 import type { MediaKind, MediaPlugin } from '~~/shared/or-media/types';
 import { registeredMedia } from '~~/shared/or-media/registry';
 
-const props = defineProps<{ fileId: string; blob: Blob; filename: string; model: string; kind: MediaKind; actions?: MediaPlugin['actions']; scope: WorkspaceOperationScope }>();
+const props = defineProps<{ cachedUrl?: string; poster?: VideoPoster; fileId: string; blob: Blob; filename: string; model: string; kind: MediaKind; actions?: MediaPlugin['actions']; scope: WorkspaceOperationScope }>();
 const emit = defineEmits<{ ready: [] }>();
-const url = useObjectUrl(() => props.blob);
+const ownUrl = useObjectUrl(() => props.cachedUrl ? undefined : props.blob);
+const url = computed(() => props.cachedUrl ?? ownUrl.value);
 const expanded = ref(false);
 const inline = ref<HTMLVideoElement>();
 const image = ref<HTMLImageElement>();
 const player = ref<HTMLVideoElement>();
-const videoRatio = ref(16 / 9);
+const videoRatio = ref(props.poster?.ratio ?? 16 / 9);
 let ready = false;
 function markReady() {
     if (!url.value || ready) return;
@@ -38,6 +40,10 @@ function unavailablePreview() {
 function measureVideo() {
     const video = inline.value;
     if (video?.videoHeight) videoRatio.value = video.videoWidth / video.videoHeight;
+}
+function videoLoaded() {
+    videoReady();
+    if (inline.value && props.poster) rememberVideoPoster(inline.value, props.poster);
 }
 function videoReady() {
     measureVideo();
@@ -191,9 +197,9 @@ function transferPlayback(from?: HTMLVideoElement, to?: HTMLVideoElement) {
 
     <figure class="m-0 flex max-w-full flex-col items-center gap-2"
         :class="{ 'video-preview': kind === 'video' }" :style="{ '--ratio': videoRatio }">
-        <video v-if="kind === 'video'" ref="inline" :src="url" controls playsinline preload="auto"
+        <video v-if="kind === 'video'" ref="inline" :src="url" :poster="poster?.src" controls playsinline preload="auto"
             class="media-inline" :aria-label="filename" @loadedmetadata="videoReady"
-            @loadeddata="videoReady" @canplay="videoReady" @error="unavailablePreview" />
+            @loadeddata="videoLoaded" @canplay="videoReady" @error="unavailablePreview" />
         <button v-else class="block max-w-full cursor-zoom-in rounded-xl focus-visible:outline-offset-4"
             type="button" aria-label="Open image preview" @click="expanded = true">
             <img ref="image" decoding="sync" class="media-inline" :src="url" :alt="filename" @load="markReady" @error="unavailablePreview" />
