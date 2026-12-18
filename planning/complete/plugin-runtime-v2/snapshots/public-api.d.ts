@@ -332,6 +332,7 @@ export type RegisteredPaneApp = PaneAppDef;
  * ```
  */
 export declare function usePaneApps(): {
+    prefetchPaneApp: (id: string) => Promise<void>;
     registerPaneApp: (def: PaneAppDef) => RegistrationHandle;
     unregisterPaneApp: (id: string) => void;
     getPaneApp: (id: string) => RegisteredPaneApp | undefined;
@@ -2565,6 +2566,7 @@ export type RegisteredSidebarPage = SidebarPageDef;
  * - Does not manage the active page selection
  */
 export declare function useSidebarPages(): {
+    prefetchSidebarPage: (id: string) => Promise<void>;
     /** Register a new sidebar page */
     registerSidebarPage: (def: SidebarPageDef) => () => void;
     /** Unregister a sidebar page by ID */
@@ -3549,7 +3551,9 @@ export interface RegisterOptions {
     available?: (context: ToolAvailabilityContext) => boolean;
     /** Host-owned tools that require a positive chat grant independent of the master switch. */
     chatOptInKey?: string;
-    /** Requires this tool to be enabled explicitly in each chat. */
+    /** Seed a chat selection for a host-provided plugin, such as Media. */
+    defaultForNewChats?: boolean;
+    /** Requires a positive selection in the chat's preferences. */
     requiresChatOptIn?: boolean;
     enabledWith?: readonly string[];
     workflowPolicy?: WorkflowToolRegistrationPolicy;
