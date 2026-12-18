@@ -88,16 +88,6 @@ export default defineEventHandler(async (event) => {
         reserve(identity ? subject : clientIP, identity ? 'auth:session:account' : 'auth:session');
         admitted.add(subject);
     });
-    const entitlements = session.authenticated
-        ? await resolveEntitlements(event, session).catch(() => [])
-        : [];
-    const clientSession = session.authenticated
-        ? {
-              ...session,
-              entitlements,
-          }
-        : null;
-
     const appAccessAllowed = session.authenticated && can(session, 'workspace.read', {
         kind: 'workspace', id: session.workspace?.id,
     }).allowed;
@@ -107,7 +97,9 @@ export default defineEventHandler(async (event) => {
     }).allowed;
     const sync = getActiveSyncGatewayAdapter();
     const workspaceItemCapability = appAccessAllowed && sync?.capabilities?.workspaceItems === 'v1' ? 'v1' : undefined;
-    const [explorerCapability, cloudAccess, workspaceHome] = await Promise.all([
+    // Independent lookups share one round of latency, including connector access.
+    const [entitlements, explorerCapability, cloudAccess, workspaceHome, deviceConnectorsAllowed] = await Promise.all([
+        session.authenticated ? resolveEntitlements(event, session).catch(() => []) : [],
         appAccessAllowed && session.workspace && sync
             ? sync.getExplorerCapability
                 ? sync.getExplorerCapability(event, { workspaceId: session.workspace.id }).catch(() => undefined)
@@ -115,7 +107,14 @@ export default defineEventHandler(async (event) => {
             : undefined,
         session.authenticated ? resolveCloudAccess(event, session) : undefined,
         appAccessAllowed && session.workspace ? readWorkspaceHome(event, session, session.workspace.id) : undefined,
+        appAccessAllowed ? canUseDeviceConnectors(event, session) : false,
     ]);
+    const clientSession = session.authenticated
+        ? {
+              ...session,
+              entitlements,
+          }
+        : null;
     return {
         session: clientSession,
         appAccessAllowed,
@@ -124,7 +123,7 @@ export default defineEventHandler(async (event) => {
         ...(appAccessAllowed && templateHostEnabled(event) ? { workspaceTemplatesEnabled: true } : {}),
         ...(appAccessAllowed && config.auth.offlineWorkspaceAccess === true ? { offlineWorkspaceAccess: true } : {}),
         ...(cloudAccess ? { cloudAccess } : {}),
-        ...(appAccessAllowed && await canUseDeviceConnectors(event, session) ? { deviceConnectorsAllowed: true } : {}),
+        ...(deviceConnectorsAllowed ? { deviceConnectorsAllowed: true } : {}),
         ...(secrets?.provider ? { secretStoreEnabled: true } : {}),
         ...(appAccessAllowed && config.sync.enabled === true && typeof sync?.readDocumentPreview === 'function'
             ? { documentPreviewCapability: 'v1' as const } : {}),

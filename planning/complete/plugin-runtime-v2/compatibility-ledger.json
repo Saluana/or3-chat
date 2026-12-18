@@ -12,8 +12,8 @@
   },
   "coverage": {
     "moduleCount": 39,
-    "exportCount": 618,
-    "callableExportCount": 291,
+    "exportCount": 620,
+    "callableExportCount": 293,
     "nuxtAutoImportCount": 310
   },
   "behaviorProfiles": [
@@ -1058,7 +1058,7 @@
     },
     {
       "source": "app/composables/core/usePaneApps.ts",
-      "apiSha256": "0ae9ddf67a98b848ca7413dacc345505a502714d12bc5076bed3e5b0baa2a5e8",
+      "apiSha256": "0c8a4157ab0139d89369a35168823da2b08032becc4abbd2e64c19f565dcdd81",
       "runtime": "client",
       "publicPaths": [
         "~/composables/core/usePaneApps"
@@ -1110,7 +1110,7 @@
               "resolvedReturnType": null,
               "declaration": {
                 "source": "app/composables/core/usePaneApps.ts",
-                "line": 221,
+                "line": 213,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function usePaneApps();"
               }
@@ -1119,7 +1119,7 @@
           "declarations": [
             {
               "source": "app/composables/core/usePaneApps.ts",
-              "line": 221,
+              "line": 213,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function usePaneApps();"
             }
@@ -2836,7 +2836,7 @@
     },
     {
       "source": "app/composables/index.ts",
-      "apiSha256": "f6f3de58a1b68e58c6d8c67e316572dff0685a6e1268d4f8f000ad2ec262e512",
+      "apiSha256": "27aacf6137ab39b67b5c95ede30d9f90c92774e672bbda2ed5a6cb2040b59181",
       "runtime": "client",
       "publicPaths": [
         "~/composables"
@@ -2961,7 +2961,7 @@
           "declarations": [
             {
               "source": "app/composables/chat/useAiSettings.ts",
-              "line": 108,
+              "line": 109,
               "syntaxKind": "VariableDeclaration",
               "text": "AI_SETTINGS_STORAGE_KEY = LEGACY_STORAGE_KEY"
             }
@@ -2977,7 +2977,7 @@
               "source": "app/composables/chat/useAiSettings.ts",
               "line": 71,
               "syntaxKind": "InterfaceDeclaration",
-              "text": "export interface AiSettingsV1 {\n    version: 1;\n    /** The fast model for titles, editor autocomplete and project memory; named for its original use. */\n    titleGenerationModel: string;\n    decisionModel: string;\n    masterSystemPrompt: string;\n    defaultModelMode: 'lastSelected' | 'fixed';\n    fixedModelId: string | null;\n    defaultModelVariant: OpenRouterModelVariant;\n    /** Null means the full advertised model capacity; values remain independent of model selection. */\n    maxContextTokens: number | null;\n    maxToolRounds: number | null;\n    defaultToolsEnabled: boolean;\n    defaultConnectorsEnabled: boolean;\n    experimentalToolRouting: boolean;\n    experimentalPromptSelection: boolean;\n    autoCompactContext: boolean;\n    /** Estimated context usage that triggers automatic compaction, in 10% steps. */\n    autoCompactThresholdPercent: number;\n}"
+              "text": "export interface AiSettingsV1 {\n    version: 1;\n    /** The fast model for titles, editor autocomplete and project memory; named for its original use. */\n    titleGenerationModel: string;\n    decisionModel: string;\n    masterSystemPrompt: string;\n    defaultModelMode: 'lastSelected' | 'fixed';\n    fixedModelId: string | null;\n    defaultModelVariant: OpenRouterModelVariant;\n    /** Null means the full advertised model capacity; values remain independent of model selection. */\n    maxContextTokens: number | null;\n    maxToolRounds: number | null;\n    defaultToolsEnabled: boolean;\n    defaultToolOverrides: Record<string, boolean>;\n    defaultConnectorsEnabled: boolean;\n    experimentalToolRouting: boolean;\n    experimentalPromptSelection: boolean;\n    autoCompactContext: boolean;\n    /** Estimated context usage that triggers automatic compaction, in 10% steps. */\n    autoCompactThresholdPercent: number;\n}"
             }
           ]
         },
@@ -2992,7 +2992,7 @@
               "resolvedReturnType": null,
               "declaration": {
                 "source": "app/composables/chat/useChatInputBridge.ts",
-                "line": 177,
+                "line": 183,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function appendHomePrompt(paneId: string, tabId: string | undefined, text: string);"
               }
@@ -3001,7 +3001,7 @@
           "declarations": [
             {
               "source": "app/composables/chat/useChatInputBridge.ts",
-              "line": 177,
+              "line": 183,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function appendHomePrompt(paneId: string, tabId: string | undefined, text: string);"
             }
@@ -3055,7 +3055,7 @@
           "declarations": [
             {
               "source": "app/composables/chat/useAiSettings.ts",
-              "line": 93,
+              "line": 94,
               "syntaxKind": "InterfaceDeclaration",
               "text": "export interface CapturedContextPreference {\n    readonly db: Or3DB;\n    readonly workspaceGeneration: number;\n    readonly maxContextTokens: number | null;\n    readonly maxToolRounds: number | null;\n    readonly experimentalToolRouting: boolean;\n    readonly experimentalPromptSelection: boolean;\n    readonly decisionModel: string;\n    readonly fastModel: string;\n}"
             }
@@ -3329,9 +3329,9 @@
           "declarations": [
             {
               "source": "app/composables/chat/useAiSettings.ts",
-              "line": 110,
+              "line": 111,
               "syntaxKind": "VariableDeclaration",
-              "text": "DEFAULT_AI_SETTINGS: AiSettingsV1 = {\n    version: 1,\n    titleGenerationModel: DEFAULT_FAST_MODEL,\n    decisionModel: DEFAULT_OPENROUTER_DECISION_MODEL,\n    masterSystemPrompt: '',\n    defaultModelMode: 'lastSelected',\n    fixedModelId: null,\n    defaultModelVariant: DEFAULT_MODEL_VARIANT,\n    maxContextTokens: null,\n    maxToolRounds: null,\n    defaultToolsEnabled: DEFAULT_CHAT_TOOL_PREFERENCES.enabled,\n    defaultConnectorsEnabled: DEFAULT_CHAT_TOOL_PREFERENCES.connectorsEnabled,\n    experimentalToolRouting: true,\n    experimentalPromptSelection: false,\n    autoCompactContext: false,\n    autoCompactThresholdPercent: 80,\n}"
+              "text": "DEFAULT_AI_SETTINGS: AiSettingsV1 = {\n    version: 1,\n    titleGenerationModel: DEFAULT_FAST_MODEL,\n    decisionModel: DEFAULT_OPENROUTER_DECISION_MODEL,\n    masterSystemPrompt: '',\n    defaultModelMode: 'lastSelected',\n    fixedModelId: null,\n    defaultModelVariant: DEFAULT_MODEL_VARIANT,\n    maxContextTokens: null,\n    maxToolRounds: null,\n    defaultToolsEnabled: DEFAULT_CHAT_TOOL_PREFERENCES.enabled,\n    defaultToolOverrides: {},\n    defaultConnectorsEnabled: DEFAULT_CHAT_TOOL_PREFERENCES.connectorsEnabled,\n    experimentalToolRouting: true,\n    experimentalPromptSelection: false,\n    autoCompactContext: false,\n    autoCompactThresholdPercent: 80,\n}"
             }
           ]
         },
@@ -3802,7 +3802,7 @@
               "resolvedReturnType": "boolean",
               "declaration": {
                 "source": "app/composables/chat/useChatInputBridge.ts",
-                "line": 183,
+                "line": 189,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function focusPaneInput(paneId: string): boolean;"
               }
@@ -3811,7 +3811,7 @@
           "declarations": [
             {
               "source": "app/composables/chat/useChatInputBridge.ts",
-              "line": 183,
+              "line": 189,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function focusPaneInput(paneId: string): boolean;"
             }
@@ -3932,7 +3932,7 @@
               "resolvedReturnType": "string | undefined",
               "declaration": {
                 "source": "app/composables/chat/useChatInputBridge.ts",
-                "line": 253,
+                "line": 263,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function getPaneInputTabId(paneId: string): string | undefined;"
               }
@@ -3941,7 +3941,7 @@
           "declarations": [
             {
               "source": "app/composables/chat/useChatInputBridge.ts",
-              "line": 253,
+              "line": 263,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function getPaneInputTabId(paneId: string): string | undefined;"
             }
@@ -4114,7 +4114,7 @@
               "resolvedReturnType": null,
               "declaration": {
                 "source": "app/composables/chat/useChatInputBridge.ts",
-                "line": 247,
+                "line": 257,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function hasPane(paneId: string, tabId?: string);"
               }
@@ -4123,7 +4123,7 @@
           "declarations": [
             {
               "source": "app/composables/chat/useChatInputBridge.ts",
-              "line": 247,
+              "line": 257,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function hasPane(paneId: string, tabId?: string);"
             }
@@ -4245,7 +4245,7 @@
           "declarations": [
             {
               "source": "app/composables/chat/useAiSettings.ts",
-              "line": 106,
+              "line": 107,
               "syntaxKind": "VariableDeclaration",
               "text": "LEGACY_STORAGE_KEY = 'or3.ai.settings.v1'"
             }
@@ -4825,7 +4825,7 @@
               "source": "app/composables/core/useMultiPane.ts",
               "line": 41,
               "syntaxKind": "TypeAliasDeclaration",
-              "text": "export type MultiPaneMessage = {\n    role: 'user' | 'assistant' | 'system' | 'tool';\n    content: string;\n    file_hashes?: string | null;\n    id?: string;\n    stream_id?: string;\n    data?: Record<string, unknown> | null;\n    reasoning_text?: string | null;\n    index?: number | null;\n    order_key?: string | null;\n    created_at?: number | null;\n    pending?: boolean;\n    error?: string | null;\n};"
+              "text": "export type MultiPaneMessage = {\n    role: 'user' | 'assistant' | 'system' | 'tool';\n    content: string;\n    file_hashes?: string | null;\n    id?: string;\n    thread_id?: string;\n    stream_id?: string;\n    data?: Record<string, unknown> | null;\n    reasoning_text?: string | null;\n    index?: number | null;\n    order_key?: string | null;\n    created_at?: number | null;\n    pending?: boolean;\n    error?: string | null;\n};"
             }
           ]
         },
@@ -4837,7 +4837,7 @@
           "declarations": [
             {
               "source": "app/composables/core/useMultiPane.ts",
-              "line": 56,
+              "line": 57,
               "syntaxKind": "InterfaceDeclaration",
               "text": "export interface PaneState {\n    id: string;\n    mode: PaneMode;\n    threadId: string; // '' indicates unsaved/new chat\n    /** Target thread while an async workspace-tab activation is in flight. */\n    pendingThreadId?: string;\n    /** Display only. Never supplied as the controller's history or a cached snapshot. */\n    historyPreview?: { threadId: string; messages: MultiPaneMessage[]; openingPending?: Promise<boolean | undefined> };\n    documentId?: string;\n    messages: MultiPaneMessage[];\n    validating: boolean;\n}"
             }
@@ -4898,6 +4898,32 @@
           ]
         },
         {
+          "name": "paneHasMediaTool",
+          "kind": "value",
+          "nuxtAutoImport": false,
+          "signatures": [
+            {
+              "signature": "export function paneHasMediaTool(paneId: string, tabId: string | undefined, name: string);",
+              "declaredReturnType": null,
+              "resolvedReturnType": null,
+              "declaration": {
+                "source": "app/composables/chat/useChatInputBridge.ts",
+                "line": 177,
+                "syntaxKind": "FunctionDeclaration",
+                "text": "export function paneHasMediaTool(paneId: string, tabId: string | undefined, name: string);"
+              }
+            }
+          ],
+          "declarations": [
+            {
+              "source": "app/composables/chat/useChatInputBridge.ts",
+              "line": 177,
+              "syntaxKind": "FunctionDeclaration",
+              "text": "export function paneHasMediaTool(paneId: string, tabId: string | undefined, name: string);"
+            }
+          ]
+        },
+        {
           "name": "PaneMode",
           "kind": "type",
           "nuxtAutoImport": false,
@@ -4919,7 +4945,7 @@
           "declarations": [
             {
               "source": "app/composables/core/useMultiPane.ts",
-              "line": 56,
+              "line": 57,
               "syntaxKind": "InterfaceDeclaration",
               "text": "export interface PaneState {\n    id: string;\n    mode: PaneMode;\n    threadId: string; // '' indicates unsaved/new chat\n    /** Target thread while an async workspace-tab activation is in flight. */\n    pendingThreadId?: string;\n    /** Display only. Never supplied as the controller's history or a cached snapshot. */\n    historyPreview?: { threadId: string; messages: MultiPaneMessage[]; openingPending?: Promise<boolean | undefined> };\n    documentId?: string;\n    messages: MultiPaneMessage[];\n    validating: boolean;\n}"
             }
@@ -4950,7 +4976,7 @@
               "resolvedReturnType": "Promise<{ status: \"ready\"; } | { status: \"unavailable\"; }>",
               "declaration": {
                 "source": "app/composables/chat/useChatInputBridge.ts",
-                "line": 220,
+                "line": 226,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export async function programmaticAttachFile(paneId: string, file: File): Promise<{ status: 'ready' } | { status: 'unavailable' }>;"
               }
@@ -4959,7 +4985,7 @@
           "declarations": [
             {
               "source": "app/composables/chat/useChatInputBridge.ts",
-              "line": 220,
+              "line": 226,
               "syntaxKind": "FunctionDeclaration",
               "text": "export async function programmaticAttachFile(paneId: string, file: File): Promise<{ status: 'ready' } | { status: 'unavailable' }>;"
             }
@@ -4971,23 +4997,23 @@
           "nuxtAutoImport": false,
           "signatures": [
             {
-              "signature": "(paneId: string, reference: StoredAttachmentSource): Promise<{ status: \"ready\"; } | { status: \"unavailable\"; }>",
+              "signature": "(paneId: string, reference: StoredAttachmentSource, { focus }?: { focus?: boolean | undefined; }): Promise<{ status: \"ready\"; } | { status: \"unavailable\"; }>",
               "declaredReturnType": "Promise<{ status: 'ready' } | { status: 'unavailable' }>",
               "resolvedReturnType": "Promise<{ status: \"ready\"; } | { status: \"unavailable\"; }>",
               "declaration": {
                 "source": "app/composables/chat/useChatInputBridge.ts",
-                "line": 229,
+                "line": 235,
                 "syntaxKind": "FunctionDeclaration",
-                "text": "export async function programmaticAttachStoredFile(paneId: string, reference: StoredAttachmentSource): Promise<{ status: 'ready' } | { status: 'unavailable' }>;"
+                "text": "export async function programmaticAttachStoredFile(\n    paneId: string,\n    reference: StoredAttachmentSource,\n    { focus = true } = {},\n): Promise<{ status: 'ready' } | { status: 'unavailable' }>;"
               }
             }
           ],
           "declarations": [
             {
               "source": "app/composables/chat/useChatInputBridge.ts",
-              "line": 229,
+              "line": 235,
               "syntaxKind": "FunctionDeclaration",
-              "text": "export async function programmaticAttachStoredFile(paneId: string, reference: StoredAttachmentSource): Promise<{ status: 'ready' } | { status: 'unavailable' }>;"
+              "text": "export async function programmaticAttachStoredFile(\n    paneId: string,\n    reference: StoredAttachmentSource,\n    { focus = true } = {},\n): Promise<{ status: 'ready' } | { status: 'unavailable' }>;"
             }
           ]
         },
@@ -5002,7 +5028,7 @@
               "resolvedReturnType": "Promise<{ status: \"ready\"; } | { status: \"unavailable\"; }>",
               "declaration": {
                 "source": "app/composables/chat/useChatInputBridge.ts",
-                "line": 208,
+                "line": 214,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export async function programmaticInsertReference(paneId: string,\n    reference: { id: string; source: 'document' | 'chat' | 'file'; label: string }, afterText?: string):\n    Promise<{ status: 'ready' } | { status: 'unavailable' }>;"
               }
@@ -5011,7 +5037,7 @@
           "declarations": [
             {
               "source": "app/composables/chat/useChatInputBridge.ts",
-              "line": 208,
+              "line": 214,
               "syntaxKind": "FunctionDeclaration",
               "text": "export async function programmaticInsertReference(paneId: string,\n    reference: { id: string; source: 'document' | 'chat' | 'file'; label: string }, afterText?: string):\n    Promise<{ status: 'ready' } | { status: 'unavailable' }>;"
             }
@@ -5028,7 +5054,7 @@
               "resolvedReturnType": "{ status: \"ready\"; } | { status: \"unavailable\"; }",
               "declaration": {
                 "source": "app/composables/chat/useChatInputBridge.ts",
-                "line": 196,
+                "line": 202,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function programmaticPrefill(\n    paneId: string,\n    text: string\n): { status: 'ready' } | { status: 'unavailable' };"
               }
@@ -5037,7 +5063,7 @@
           "declarations": [
             {
               "source": "app/composables/chat/useChatInputBridge.ts",
-              "line": 196,
+              "line": 202,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function programmaticPrefill(\n    paneId: string,\n    text: string\n): { status: 'ready' } | { status: 'unavailable' };"
             }
@@ -5054,7 +5080,7 @@
               "resolvedReturnType": "Promise<SendResult>",
               "declaration": {
                 "source": "app/composables/chat/useChatInputBridge.ts",
-                "line": 156,
+                "line": 157,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export async function programmaticSend(\n    paneId: string,\n    text: string\n): Promise<SendResult>;"
               }
@@ -5063,9 +5089,35 @@
           "declarations": [
             {
               "source": "app/composables/chat/useChatInputBridge.ts",
-              "line": 156,
+              "line": 157,
               "syntaxKind": "FunctionDeclaration",
               "text": "export async function programmaticSend(\n    paneId: string,\n    text: string\n): Promise<SendResult>;"
+            }
+          ]
+        },
+        {
+          "name": "projectPaneMessages",
+          "kind": "value",
+          "nuxtAutoImport": false,
+          "signatures": [
+            {
+              "signature": "(id: string, msgs: Message[]): MultiPaneMessage[]",
+              "declaredReturnType": "MultiPaneMessage[]",
+              "resolvedReturnType": "MultiPaneMessage[]",
+              "declaration": {
+                "source": "app/composables/core/useMultiPane.ts",
+                "line": 226,
+                "syntaxKind": "FunctionDeclaration",
+                "text": "export function projectPaneMessages(id: string, msgs: Message[]): MultiPaneMessage[];"
+              }
+            }
+          ],
+          "declarations": [
+            {
+              "source": "app/composables/core/useMultiPane.ts",
+              "line": 226,
+              "syntaxKind": "FunctionDeclaration",
+              "text": "export function projectPaneMessages(id: string, msgs: Message[]): MultiPaneMessage[];"
             }
           ]
         },
@@ -5591,7 +5643,7 @@
               "resolvedReturnType": null,
               "declaration": {
                 "source": "app/composables/chat/useChatInputBridge.ts",
-                "line": 118,
+                "line": 119,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function registerPaneInput(paneId: string, api: ChatInputImperativeApi);"
               }
@@ -5600,7 +5652,7 @@
           "declarations": [
             {
               "source": "app/composables/chat/useChatInputBridge.ts",
-              "line": 118,
+              "line": 119,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function registerPaneInput(paneId: string, api: ChatInputImperativeApi);"
             }
@@ -5891,7 +5943,7 @@
               "resolvedReturnType": "AiSettingsV1",
               "declaration": {
                 "source": "app/composables/chat/useAiSettings.ts",
-                "line": 152,
+                "line": 154,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function sanitizeAiSettings(\n    input: unknown,\n    defaults: AiSettingsV1 = DEFAULT_AI_SETTINGS\n): AiSettingsV1;"
               }
@@ -5900,7 +5952,7 @@
           "declarations": [
             {
               "source": "app/composables/chat/useAiSettings.ts",
-              "line": 152,
+              "line": 154,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function sanitizeAiSettings(\n    input: unknown,\n    defaults: AiSettingsV1 = DEFAULT_AI_SETTINGS\n): AiSettingsV1;"
             }
@@ -6683,7 +6735,7 @@
               "resolvedReturnType": null,
               "declaration": {
                 "source": "app/composables/chat/useChatInputBridge.ts",
-                "line": 135,
+                "line": 136,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function unregisterPaneInput(paneId: string);"
               }
@@ -6692,7 +6744,7 @@
           "declarations": [
             {
               "source": "app/composables/chat/useChatInputBridge.ts",
-              "line": 135,
+              "line": 136,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function unregisterPaneInput(paneId: string);"
             }
@@ -6839,7 +6891,7 @@
               "resolvedReturnType": null,
               "declaration": {
                 "source": "app/composables/chat/useAiSettings.ts",
-                "line": 322,
+                "line": 326,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function useAiSettings();"
               }
@@ -6848,7 +6900,7 @@
           "declarations": [
             {
               "source": "app/composables/chat/useAiSettings.ts",
-              "line": 322,
+              "line": 326,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function useAiSettings();"
             }
@@ -7451,7 +7503,7 @@
               "resolvedReturnType": "UseMultiPaneApi",
               "declaration": {
                 "source": "app/composables/core/useMultiPane.ts",
-                "line": 348,
+                "line": 350,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function useMultiPane(\n    options: UseMultiPaneOptions = {}\n): UseMultiPaneApi;"
               }
@@ -7460,7 +7512,7 @@
           "declarations": [
             {
               "source": "app/composables/core/useMultiPane.ts",
-              "line": 348,
+              "line": 350,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function useMultiPane(\n    options: UseMultiPaneOptions = {}\n): UseMultiPaneApi;"
             }
@@ -7474,7 +7526,7 @@
           "declarations": [
             {
               "source": "app/composables/core/useMultiPane.ts",
-              "line": 80,
+              "line": 81,
               "syntaxKind": "InterfaceDeclaration",
               "text": "export interface UseMultiPaneApi {\n    panes: Ref<PaneState[]>;\n    activePaneIndex: Ref<number>;\n    activePaneId: ComputedRef<string | null>;\n    canAddPane: ComputedRef<boolean>;\n    newWindowTooltip: ComputedRef<string>;\n    addPane: () => string | null;\n    closePane: (index: number) => Promise<void> | void;\n    swapAdjacentPanes: (leftIndex: number) => void;\n    setActive: (index: number) => void;\n    focusPrev: (current: number) => void;\n    focusNext: (current: number) => void;\n    setPaneThread: (index: number, threadId: string, options?: { isCurrent?: () => boolean }) => Promise<boolean>;\n    loadMessagesFor: (id: string) => Promise<MultiPaneMessage[]>;\n    ensureAtLeastOne: () => void;\n    newPaneForApp: (\n        appId: string,\n        opts?: { initialRecordId?: string }\n    ) => Promise<void>;\n    setPaneApp: (\n        index: number,\n        appId: string,\n        opts?: { recordId?: string; isCurrent?: () => boolean }\n    ) => Promise<void>;\n    updatePane: (index: number, updates: Partial<PaneState>) => void;\n    getPaneIndexById: (paneId: string) => number;\n    getPaneById: (paneId: string) => PaneState | undefined;\n    getPaneWidth: (index: number) => string;\n    handleResize: (\n        paneIndex: number,\n        deltaX: number,\n        persist?: boolean\n    ) => void;\n    persistPaneWidths: () => void;\n    recalculateWidthsForContainer: (newContainerWidth: number) => void;\n    paneWidths: Ref<number[]>;\n}"
             }
@@ -7488,7 +7540,7 @@
           "declarations": [
             {
               "source": "app/composables/core/useMultiPane.ts",
-              "line": 69,
+              "line": 70,
               "syntaxKind": "InterfaceDeclaration",
               "text": "export interface UseMultiPaneOptions {\n    initialThreadId?: string;\n    maxPanes?: MaybeRefOrGetter<number>; // default 3\n    onFlushDocument?: (id: string) => void | Promise<void>;\n    loadMessagesFor?: (id: string) => Promise<MultiPaneMessage[]>; // override for tests\n    minPaneWidth?: number; // minimum width per pane in pixels (default 280)\n    maxPaneWidth?: number; // maximum width per pane in pixels (default 2000)\n    storageKey?: string; // localStorage key for persisting widths (default 'pane-widths')\n    allowMultiplePanes?: MaybeRefOrGetter<boolean>; // responsive or policy-level pane creation guard\n}"
             }
@@ -7531,7 +7583,7 @@
               "resolvedReturnType": null,
               "declaration": {
                 "source": "app/composables/core/usePaneApps.ts",
-                "line": 221,
+                "line": 213,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function usePaneApps();"
               }
@@ -7540,7 +7592,7 @@
           "declarations": [
             {
               "source": "app/composables/core/usePaneApps.ts",
-              "line": 221,
+              "line": 213,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function usePaneApps();"
             }
@@ -7989,7 +8041,7 @@
               "resolvedReturnType": "Promise<boolean>",
               "declaration": {
                 "source": "app/composables/chat/useChatInputBridge.ts",
-                "line": 258,
+                "line": 268,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function waitForPaneInput(paneId: string, signal: AbortSignal, tabId?: string): Promise<boolean>;"
               }
@@ -7998,7 +8050,7 @@
           "declarations": [
             {
               "source": "app/composables/chat/useChatInputBridge.ts",
-              "line": 258,
+              "line": 268,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function waitForPaneInput(paneId: string, signal: AbortSignal, tabId?: string): Promise<boolean>;"
             }
@@ -9665,7 +9717,7 @@
     },
     {
       "source": "app/composables/sidebar/useSidebarPages.ts",
-      "apiSha256": "c71a720b6f4b91ff9773bdbc97043c0ff3495dd0e39eb8ec15bdac2c0aaf8995",
+      "apiSha256": "19ae9aea19c973ef009324b41a227a691e6e16e0908a555dc3c9ba88c7c8f3fb",
       "runtime": "client",
       "publicPaths": [
         "~/composables/sidebar",
@@ -9687,7 +9739,7 @@
           "declarations": [
             {
               "source": "app/composables/sidebar/useSidebarPages.ts",
-              "line": 149,
+              "line": 155,
               "syntaxKind": "TypeAliasDeclaration",
               "text": "export type RegisteredSidebarPage = SidebarPageDef;"
             }
@@ -9701,7 +9753,7 @@
           "declarations": [
             {
               "source": "app/composables/sidebar/useSidebarPages.ts",
-              "line": 119,
+              "line": 125,
               "syntaxKind": "InterfaceDeclaration",
               "text": "export interface SidebarActivateContext {\n    /** Check before starting navigation after an asynchronous guard has waited. */\n    isCurrent: () => boolean;\n    /** The page being activated/deactivated */\n    page: SidebarPageDef;\n    /** The previously active page, or null if this is the first activation */\n    previousPage: SidebarPageDef | null;\n    /** Whether the sidebar is currently collapsed */\n    isCollapsed: boolean;\n    /** API for managing panes in the multi-pane system */\n    multiPane: UseMultiPaneApi;\n    /** API for pane plugin operations */\n    panePluginApi: PanePluginApi;\n}"
             }
@@ -9715,7 +9767,7 @@
           "declarations": [
             {
               "source": "app/composables/sidebar/useSidebarPages.ts",
-              "line": 97,
+              "line": 103,
               "syntaxKind": "InterfaceDeclaration",
               "text": "export interface SidebarPageContext {\n    /** The page definition for this context */\n    page: SidebarPageDef;\n    /** Function to expose APIs to other parts of the application */\n    expose: (api: Record<string, unknown>) => void;\n}"
             }
@@ -9729,7 +9781,7 @@
           "declarations": [
             {
               "source": "app/composables/sidebar/useSidebarPages.ts",
-              "line": 47,
+              "line": 53,
               "syntaxKind": "InterfaceDeclaration",
               "text": "export interface SidebarPageDef {\n    /** Unique identifier for the sidebar page */\n    id: string;\n    /** Display label shown in UI (e.g., tooltips) */\n    label: string;\n    /** Optional description in mobile navigation. */\n    description?: string;\n    /** Iconify icon name */\n    icon: string;\n    /** Optional validated app image URL. The Iconify icon remains the fallback. */\n    image?: string;\n    /** Optional ordering (lower = earlier in sorted lists). Defaults to 200 */\n    order?: number;\n    /** Vue component or async component factory */\n    component: Component | (() => Promise<Component>);\n    /** Opt-in caching for the component */\n    keepAlive?: boolean;\n    /** Whether this page uses the default header. Defaults to true for home page */\n    usesDefaultHeader?: boolean;\n    /** Optional context provider for the page */\n    provideContext?: (ctx: SidebarPageContext) => void;\n    /** False denies activation; handled completes navigation elsewhere without replacing the sidebar. */\n    canActivate?: (ctx: SidebarActivateContext) => boolean | 'handled' | Promise<boolean | 'handled'>;\n    /** Optional activation hook called when page becomes active */\n    onActivate?: (ctx: SidebarActivateContext) => void | Promise<void>;\n    /** Optional deactivation hook called when page becomes inactive */\n    onDeactivate?: (ctx: SidebarActivateContext) => void | Promise<void>;\n    /** Optional plugin id used for workspace policy lookup. Plugin pages live in the plugin library until pinned. */\n    pluginId?: string;\n    /** Plugin library category declared by the plugin's manifest; absent means Other. */\n    libraryCategory?: string;\n    /** Optional access policy for this page. */\n    access?: PluginGatePolicy;\n}"
             }
@@ -9746,7 +9798,7 @@
               "resolvedReturnType": null,
               "declaration": {
                 "source": "app/composables/sidebar/useSidebarPages.ts",
-                "line": 315,
+                "line": 313,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function useSidebarPages();"
               }
@@ -9755,7 +9807,7 @@
           "declarations": [
             {
               "source": "app/composables/sidebar/useSidebarPages.ts",
-              "line": 315,
+              "line": 313,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function useSidebarPages();"
             }
@@ -11998,7 +12050,7 @@
     },
     {
       "source": "app/utils/chat/tool-registry.ts",
-      "apiSha256": "687a51ec7799b8cf578e0c726d43d3c92391d3bb3a7471765a8ce4b31416ae72",
+      "apiSha256": "a52f2435aeca344155c613c4aefb304a3cc239e72b3697daaa7da7c79aa462b1",
       "runtime": "client",
       "publicPaths": [
         "~/utils/chat/tool-registry"
@@ -12050,7 +12102,7 @@
               "resolvedReturnType": "boolean",
               "declaration": {
                 "source": "app/utils/chat/tool-registry-store.ts",
-                "line": 84,
+                "line": 86,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function isChatToolSelected(tool: RegisteredTool, preferences: ChatToolPreferences): boolean;"
               }
@@ -12059,7 +12111,7 @@
           "declarations": [
             {
               "source": "app/utils/chat/tool-registry-store.ts",
-              "line": 84,
+              "line": 86,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function isChatToolSelected(tool: RegisteredTool, preferences: ChatToolPreferences): boolean;"
             }
@@ -12089,7 +12141,7 @@
               "source": "app/utils/chat/tool-registry-store.ts",
               "line": 34,
               "syntaxKind": "InterfaceDeclaration",
-              "text": "export interface RegisteredTool {\n    widget?: WidgetToolPolicy;\n    widgetRevision?: string;\n    manualWidget?: Ref<boolean>;\n    definition: ExtendedToolDefinition;\n    handler: ContextualToolHandler;\n    enabled: Ref<boolean>;\n    lastError: Ref<string | null>;\n    runtime: ToolRuntime;\n    available?: (context: ToolAvailabilityContext) => boolean;\n    ownerPluginId?: string;\n    chatOptInKey?: string;\n    requiresChatOptIn?: boolean;\n    /** Related host tools can follow an explicit tool selection until separately toggled. */\n    enabledWith?: readonly string[];\n    workflowPolicy?: WorkflowToolRegistrationPolicy;\n    /** Foreground opt-in for trusted host tools only. */\n    supportsParallel?: (args: Record<string, unknown>) => boolean;\n    timeoutMs?: number;\n    dispose: () => boolean;\n    _owner: symbol;\n    _stopWatcher: () => void;\n}"
+              "text": "export interface RegisteredTool {\n    widget?: WidgetToolPolicy;\n    widgetRevision?: string;\n    manualWidget?: Ref<boolean>;\n    definition: ExtendedToolDefinition;\n    handler: ContextualToolHandler;\n    enabled: Ref<boolean>;\n    lastError: Ref<string | null>;\n    runtime: ToolRuntime;\n    available?: (context: ToolAvailabilityContext) => boolean;\n    ownerPluginId?: string;\n    chatOptInKey?: string;\n    requiresChatOptIn?: boolean;\n    /** Seed a positive selection in new chats only. Does not enable non-chat use. */\n    defaultForNewChats?: boolean;\n    /** Related host tools can follow an explicit tool selection until separately toggled. */\n    enabledWith?: readonly string[];\n    workflowPolicy?: WorkflowToolRegistrationPolicy;\n    /** Foreground opt-in for trusted host tools only. */\n    supportsParallel?: (args: Record<string, unknown>) => boolean;\n    timeoutMs?: number;\n    dispose: () => boolean;\n    _owner: symbol;\n    _stopWatcher: () => void;\n}"
             }
           ]
         },
@@ -12103,7 +12155,7 @@
               "source": "app/utils/chat/tool-registry.ts",
               "line": 71,
               "syntaxKind": "InterfaceDeclaration",
-              "text": "export interface RegisterOptions {\n    widgetRevision?: string;\n    /** Portable tools require a separate user gesture for every invocation. */\n    manualWidget?: boolean;\n    ownerPluginId?: string;\n    override?: boolean; // allow replacing an existing tool\n    enabled?: boolean; // explicit initial enabled state\n    runtime?: ToolRuntime;\n    /** Optional origin gate, checked both before advertising and before execution. */\n    available?: (context: ToolAvailabilityContext) => boolean;\n    /** Host-owned tools that require a positive chat grant independent of the master switch. */\n    chatOptInKey?: string;\n    /** Requires this tool to be enabled explicitly in each chat. */\n    requiresChatOptIn?: boolean;\n    enabledWith?: readonly string[];\n    workflowPolicy?: WorkflowToolRegistrationPolicy;\n    /** Foreground opt-in for trusted host tools only. */\n    supportsParallel?: (args: Record<string, unknown>) => boolean;\n    /** Host-owned long-running tools may opt into a longer bounded timeout. */\n    timeoutMs?: number;\n}"
+              "text": "export interface RegisterOptions {\n    widgetRevision?: string;\n    /** Portable tools require a separate user gesture for every invocation. */\n    manualWidget?: boolean;\n    ownerPluginId?: string;\n    override?: boolean; // allow replacing an existing tool\n    enabled?: boolean; // explicit initial enabled state\n    runtime?: ToolRuntime;\n    /** Optional origin gate, checked both before advertising and before execution. */\n    available?: (context: ToolAvailabilityContext) => boolean;\n    /** Host-owned tools that require a positive chat grant independent of the master switch. */\n    chatOptInKey?: string;\n    /** Seed a chat selection for a host-provided plugin, such as Media. */\n    defaultForNewChats?: boolean;\n    /** Requires a positive selection in the chat's preferences. */\n    requiresChatOptIn?: boolean;\n    enabledWith?: readonly string[];\n    workflowPolicy?: WorkflowToolRegistrationPolicy;\n    /** Foreground opt-in for trusted host tools only. */\n    supportsParallel?: (args: Record<string, unknown>) => boolean;\n    /** Host-owned long-running tools may opt into a longer bounded timeout. */\n    timeoutMs?: number;\n}"
             }
           ]
         },
@@ -12143,7 +12195,7 @@
           "declarations": [
             {
               "source": "app/utils/chat/tool-registry-store.ts",
-              "line": 58,
+              "line": 60,
               "syntaxKind": "InterfaceDeclaration",
               "text": "export interface ToolRegistryState {\n    tools: Map<string, RegisteredTool>;\n    storageHydrated: boolean;\n    pendingEnabledStates?: Record<string, boolean>;\n    persistDebounceTimer: ReturnType<typeof setTimeout> | null;\n}"
             }
@@ -12174,7 +12226,7 @@
               "resolvedReturnType": null,
               "declaration": {
                 "source": "app/utils/chat/tool-registry.ts",
-                "line": 213,
+                "line": 215,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function useToolRegistry();"
               }
@@ -12183,7 +12235,7 @@
           "declarations": [
             {
               "source": "app/utils/chat/tool-registry.ts",
-              "line": 213,
+              "line": 215,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function useToolRegistry();"
             }
@@ -12193,7 +12245,7 @@
     },
     {
       "source": "app/utils/chat/tools-public.ts",
-      "apiSha256": "e277851ac184acbef7ebc390187afdd64d145b45143259faf142e8b960863d51",
+      "apiSha256": "47dc5bf9f0adead766a9fa9eb091213a1a798240cba53ff0a92ef2b675605898",
       "runtime": "client",
       "publicPaths": [
         "~/utils/chat/tools-public"
@@ -12254,7 +12306,7 @@
               "source": "app/utils/chat/tool-registry-store.ts",
               "line": 34,
               "syntaxKind": "InterfaceDeclaration",
-              "text": "export interface RegisteredTool {\n    widget?: WidgetToolPolicy;\n    widgetRevision?: string;\n    manualWidget?: Ref<boolean>;\n    definition: ExtendedToolDefinition;\n    handler: ContextualToolHandler;\n    enabled: Ref<boolean>;\n    lastError: Ref<string | null>;\n    runtime: ToolRuntime;\n    available?: (context: ToolAvailabilityContext) => boolean;\n    ownerPluginId?: string;\n    chatOptInKey?: string;\n    requiresChatOptIn?: boolean;\n    /** Related host tools can follow an explicit tool selection until separately toggled. */\n    enabledWith?: readonly string[];\n    workflowPolicy?: WorkflowToolRegistrationPolicy;\n    /** Foreground opt-in for trusted host tools only. */\n    supportsParallel?: (args: Record<string, unknown>) => boolean;\n    timeoutMs?: number;\n    dispose: () => boolean;\n    _owner: symbol;\n    _stopWatcher: () => void;\n}"
+              "text": "export interface RegisteredTool {\n    widget?: WidgetToolPolicy;\n    widgetRevision?: string;\n    manualWidget?: Ref<boolean>;\n    definition: ExtendedToolDefinition;\n    handler: ContextualToolHandler;\n    enabled: Ref<boolean>;\n    lastError: Ref<string | null>;\n    runtime: ToolRuntime;\n    available?: (context: ToolAvailabilityContext) => boolean;\n    ownerPluginId?: string;\n    chatOptInKey?: string;\n    requiresChatOptIn?: boolean;\n    /** Seed a positive selection in new chats only. Does not enable non-chat use. */\n    defaultForNewChats?: boolean;\n    /** Related host tools can follow an explicit tool selection until separately toggled. */\n    enabledWith?: readonly string[];\n    workflowPolicy?: WorkflowToolRegistrationPolicy;\n    /** Foreground opt-in for trusted host tools only. */\n    supportsParallel?: (args: Record<string, unknown>) => boolean;\n    timeoutMs?: number;\n    dispose: () => boolean;\n    _owner: symbol;\n    _stopWatcher: () => void;\n}"
             }
           ]
         },
@@ -12280,7 +12332,7 @@
           "declarations": [
             {
               "source": "app/utils/chat/types.ts",
-              "line": 157,
+              "line": 158,
               "syntaxKind": "InterfaceDeclaration",
               "text": "export interface ToolDefinition {\n    type: 'function';\n    function: {\n        name: string;\n        description: string;\n        parameters: import('~~/shared/chat/tool-schema').JsonSchemaObject;\n    };\n    ui?: {\n        label?: string;\n        icon?: string;\n        descriptionHint?: string;\n        defaultEnabled?: boolean;\n        category?: string;\n        /** Host-only connection identity captured with an admitted Cloud connector tool. */\n        cloudConnector?: import('~~/shared/chat/cloud-connectors').CloudConnectorBinding;\n    };\n    runtime?: ToolRuntime;\n}"
             }
@@ -12294,7 +12346,7 @@
           "declarations": [
             {
               "source": "app/utils/chat/types.ts",
-              "line": 118,
+              "line": 119,
               "syntaxKind": "InterfaceDeclaration",
               "text": "export interface ToolExecutionContext {\n    /** Explicit host execution without a chat or a model. */\n    origin?: 'widget';\n    /** Recheck captured registry/project authority inside a host mutation transaction. */\n    assertToolAuthorized?: () => Promise<void>;\n    projectId?: string | null;\n    subject: string | null;\n    workspaceId: string | null;\n    threadId: string | null;\n    messageId: string | null;\n    callId: string;\n    requestId: string;\n    abortSignal: AbortSignal;\n    /** Remaining image allowance for this reply before client tool submissions. */\n    generatedImageLimit?: number;\n    /** Model settings captured from the request that admitted this tool call. */\n    parentModel?: { model: string; thinking: boolean; reasoningEffort?: string | null };\n}"
             }
@@ -12322,7 +12374,7 @@
           "declarations": [
             {
               "source": "app/utils/chat/types.ts",
-              "line": 115,
+              "line": 116,
               "syntaxKind": "TypeAliasDeclaration",
               "text": "export type ToolRuntime = 'hybrid' | 'client' | 'server';"
             }
@@ -12353,7 +12405,7 @@
               "resolvedReturnType": null,
               "declaration": {
                 "source": "app/utils/chat/tool-registry.ts",
-                "line": 213,
+                "line": 215,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function useToolRegistry();"
               }
@@ -12362,7 +12414,7 @@
           "declarations": [
             {
               "source": "app/utils/chat/tool-registry.ts",
-              "line": 213,
+              "line": 215,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function useToolRegistry();"
             }

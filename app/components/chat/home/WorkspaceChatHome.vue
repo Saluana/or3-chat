@@ -13,13 +13,17 @@ import {
 } from '~/theme/_shared/chat-empty-state';
 import { chatHomeWidgetSettings, useChatHomeWidgets, useChatHomeWidgetSourcesReady } from '~/composables/plugins/useChatHomeWidgets';
 import HomeGrid from './HomeGrid.vue';
-import { desktopCanvasWidth, gridGap } from '~~/shared/workspace-chat-home/grid';
+import { blocksOf, desktopCanvasWidth, gridGap } from '~~/shared/workspace-chat-home/grid';
 import { workspaceHomeAssetPath, type HomeTile, type WorkspaceHomeBlock, type WorkspaceHomeLayout } from '~~/shared/workspace-chat-home/schema';
 import { draftWidgetHtml } from './widget-library';
 import ChatEmptyStateColorMedia from '../ChatEmptyStateColorMedia.vue';
 import ChatEmptyStateMedia from '../ChatEmptyStateMedia.vue';
 import GeneratedHomeWidget from './GeneratedHomeWidget.vue';
-const PortableChatHomeWidget = defineAsyncComponent(() => import('~/components/plugins/PortableChatHomeWidget.vue'));
+import WidgetSkeleton from './WidgetSkeleton.vue';
+const PortableChatHomeWidget = defineAsyncComponent({
+    loader: () => import('~/components/plugins/PortableChatHomeWidget.vue'),
+    loadingComponent: WidgetSkeleton, delay: 0,
+});
 
 const props = defineProps<{
     layout: WorkspaceHomeLayout;
@@ -109,8 +113,14 @@ function isVisible(block: WorkspaceHomeBlock) {
     return Boolean(block.text ?? (block.kind === 'heading' ? props.appearance?.heading : props.appearance?.description));
 }
 
-// Widgets load after the composer is usable; ChatContainer anchors it for them.
-const hasWidgets = computed(() => props.layout.rows.some(row => row.cells.some(cell => cell.blocks.some(block => block.kind === 'widget' || block.kind === 'generated'))));
+const widgets = computed(() => blocksOf(props.layout).filter(block => block.kind === 'widget' || block.kind === 'generated'));
+const hasWidgets = computed(() => widgets.value.length > 0);
+if (typeof window !== 'undefined') {
+    watch(widgets, blocks => {
+        if (blocks.some(b => b.kind === 'generated' && b.tools)) void import('./HomeTools.vue').catch(() => {});
+        if (blocks.some(b => b.kind === 'generated' && b.connector)) void import('./HomeConnector.vue').catch(() => {});
+    }, { immediate: true });
+}
 function action(block: Extract<WorkspaceHomeBlock, { kind: 'action' }>) {
     const inherited = props.appearance?.actions.find(item => item.id === block.actionId)
         ?? EMPTY_CHAT_ACTIONS.find(item => item.id === block.actionId)!;
@@ -242,9 +252,7 @@ function variantArt(block: Extract<WorkspaceHomeBlock, { kind: 'artwork' }>, var
                         </div>
                     </template>
                 </NuxtErrorBoundary>
-                <div v-else-if="!widgetSourcesReady" class="workspace-chat-home-placeholder" role="status">
-                    Loading widget…
-                </div>
+                <WidgetSkeleton v-else-if="!widgetSourcesReady" />
                 <div v-else class="workspace-chat-home-placeholder">
                     <UIcon name="i-lucide-puzzle" class="size-6" aria-hidden="true" />
                     <span>This app is no longer available.</span>

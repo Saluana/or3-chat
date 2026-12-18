@@ -1,9 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { registerClientAuthStatusResolver } from '~/composables/auth/useClientAuthStatus.client';
+import { $fetch } from 'ofetch';
+import { testRuntimeConfig } from '../../../../tests/setup';
 import {
     confirmClientSignedOut,
+    confirmSsrSignedOut,
     DEFAULT_SIGNED_OUT_CONFIRM_MS,
 } from '../confirmClientSignedOut';
+
+vi.mock('ofetch', () => ({ $fetch: vi.fn() }));
 
 describe('confirmClientSignedOut', () => {
     beforeEach(() => {
@@ -87,5 +92,36 @@ describe('confirmClientSignedOut', () => {
         authenticated = true;
         await vi.advanceTimersByTimeAsync(400);
         await expect(resultPromise).resolves.toBe(false);
+    });
+});
+
+describe('confirmSsrSignedOut', () => {
+    afterEach(() => {
+        vi.useRealTimers();
+        vi.mocked($fetch).mockReset();
+    });
+
+    it('counts the server render as the first Basic Auth host check', async () => {
+        const previous = testRuntimeConfig.value;
+        testRuntimeConfig.value = { ...previous, public: { ...previous.public, authProvider: 'basic-auth' } };
+        try {
+            await expect(confirmSsrSignedOut()).resolves.toBe(true);
+            expect($fetch).not.toHaveBeenCalled();
+        } finally {
+            testRuntimeConfig.value = previous;
+        }
+    });
+
+    it('still requires sustained SDK status for other providers', async () => {
+        vi.useFakeTimers();
+        registerClientAuthStatusResolver(() => ({ ready: true, authenticated: undefined }));
+        const unknown = confirmSsrSignedOut({ confirmMs: 400 });
+        await vi.runAllTimersAsync();
+        await expect(unknown).resolves.toBe(false);
+
+        registerClientAuthStatusResolver(() => ({ ready: true, authenticated: false }));
+        const signedOut = confirmSsrSignedOut({ confirmMs: 400 });
+        await vi.runAllTimersAsync();
+        await expect(signedOut).resolves.toBe(true);
     });
 });

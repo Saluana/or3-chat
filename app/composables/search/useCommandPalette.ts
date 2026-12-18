@@ -1,3 +1,5 @@
+import { getPaletteHostContext } from '~/utils/search/palette-host-context';
+export { getPaletteHostContext, setPaletteHostContext } from '~/utils/search/palette-host-context';
 /**
  * Global command palette state controller.
  *
@@ -113,40 +115,16 @@ let coordinatorIdleTimer: ReturnType<typeof setTimeout> | null = null;
 let coordinatorLoadGeneration = 0;
 let unsubscribeSnapshot: (() => void) | null = null;
 let unbindLifecycle: (() => void) | null = null;
-let hostContext: PaletteHostContext | null = null;
-let hostContextOwner: symbol | null = null;
 let previousFocus: HTMLElement | null = null;
 let previewGeneration = 0;
 let previewCleanup: (() => void) | null = null;
 let previewAbort: AbortController | null = null;
 
-export function setPaletteHostContext(
-    context: PaletteHostContext | null
-): () => void {
-    if (context === null) {
-        hostContext = null;
-        hostContextOwner = null;
-        return () => undefined;
-    }
-    const owner = Symbol('palette-host-context');
-    hostContext = context;
-    hostContextOwner = owner;
-    return () => {
-        if (hostContextOwner !== owner) return;
-        hostContext = null;
-        hostContextOwner = null;
-    };
-}
-
-export function getPaletteHostContext(): PaletteHostContext | null {
-    return hostContext;
-}
-
 export async function ensurePaletteHostContext(): Promise<PaletteHostContext | null> {
-    if (!hostContext) {
+    if (!getPaletteHostContext()) {
         await ensureDeferredBootGroup('palette');
     }
-    return hostContext;
+    return getPaletteHostContext();
 }
 
 function cancelCoordinatorIdleDispose(): void {
@@ -197,7 +175,7 @@ async function ensureCoordinator(): Promise<PaletteCoordinator> {
         coordinatorPromise = (async () => {
             const module = await loadCommandPaletteSearchModule();
             const created = module.createPaletteCoordinator({
-                canOpenNewPane: () => hostContext?.canOpenNewPane() ?? false,
+                canOpenNewPane: () => getPaletteHostContext()?.canOpenNewPane() ?? false,
             });
             if (loadGeneration !== coordinatorLoadGeneration) {
                 created.dispose();
@@ -296,6 +274,7 @@ const secondaryActions = computed<readonly PaletteAction[]>(() => {
     const result = activeResult.value;
     const actions = result?.secondaryActions ?? [];
     const target = result?.primaryAction.target;
+    const hostContext = getPaletteHostContext();
     if (target?.kind !== 'sidebar-plugin' || !hostContext?.setSidebarPluginPinned) return actions;
     const pinned = hostContext.isSidebarPluginPinned?.(target.pageId) ?? false;
     return [{
@@ -511,6 +490,7 @@ async function runAction(
 ): Promise<void> {
     // Rows from the previous query can still be painted while the next search runs.
     if (loading.value) return;
+    const hostContext = getPaletteHostContext();
     if (!hostContext) {
         errorMessage.value = 'Navigation is unavailable right now.';
         return;

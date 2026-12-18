@@ -12,7 +12,7 @@ export default defineEventHandler(event => {
         'X-Content-Type-Options': 'nosniff',
         // Only the fixed, hash-pinned renderer is cacheable. Each new app
         // build has a different URL. No workspace or widget bytes live here.
-        'Cache-Control': getQuery(event).v ? 'private, max-age=300' : 'no-store',
+        'Cache-Control': getQuery(event).v ? 'public, max-age=31536000, immutable' : 'no-store',
     });
     return homeWidgetDocument;
 });

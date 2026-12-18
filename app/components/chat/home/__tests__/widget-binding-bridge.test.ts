@@ -4,6 +4,7 @@ import { expect, it, vi } from 'vitest';
 import GeneratedHomeWidget from '../GeneratedHomeWidget.vue';
 import { projectedSource } from '~/utils/chat/widget-authoring';
 import { generatedBlock } from '~~/shared/workspace-chat-home/generated';
+import { widgetRendererDocument } from '~~/shared/workspace-chat-home/frame';
 
 vi.mock('#imports', () => ({ useNuxtApp: () => ({ $theme: { current: ref('light') } }) }));
 vi.mock('~/composables/auth/useSessionContext', () => ({
@@ -34,7 +35,13 @@ it('relays approved values into the ready frame and clears them on disconnect', 
         global: { stubs: { UButton: { template: '<button><slot /></button>' }, UPopover: true } },
     });
     try {
-        await vi.waitFor(() => expect(wrapper.get('iframe').attributes('src')).toBe('/or3/home-widget-frame'));
+        const sandbox = wrapper.get('iframe').element;
+        await vi.waitFor(() => expect(sandbox.srcdoc).toBe(widgetRendererDocument()));
+        expect(sandbox.getAttribute('src')).toBeNull();
+        expect(sandbox.getAttribute('sandbox')).toBe('allow-scripts');
+        expect(sandbox.getAttribute('referrerpolicy')).toBe('no-referrer');
+        expect(sandbox.srcdoc).toContain('<head><meta http-equiv="Content-Security-Policy"');
+        expect(sandbox.srcdoc).not.toContain(html);
         await wrapper.get('iframe').trigger('load');
         await vi.waitFor(() => expect(send).toHaveBeenCalledWith(expect.objectContaining({ html })));
         port.onmessage({ data: { keys: [] } });
@@ -78,6 +85,35 @@ it('relays approved values into the ready frame and clears them on disconnect', 
         await vi.waitFor(() => expect(send).toHaveBeenCalledWith({ values: {} }));
     } finally {
         wrapper.unmount();
+        vi.unstubAllGlobals();
+    }
+});
+
+it('connects even when srcdoc finishes loading synchronously and sends only cloned field data', async () => {
+    const send = vi.fn();
+    vi.stubGlobal('MessageChannel', class {
+        port1 = { postMessage: send, close: vi.fn() };
+        port2 = { close: vi.fn() };
+    });
+    const setDocument = vi.spyOn(HTMLIFrameElement.prototype, 'srcdoc', 'set')
+        .mockImplementation(function (this: HTMLIFrameElement, value) {
+            this.setAttribute('srcdoc', value);
+            this.dispatchEvent(new Event('load'));
+        });
+    const block = generatedBlock.parse({
+        kind: 'generated', title: 'Title', assetId: crypto.randomUUID(), id: crypto.randomUUID(),
+        fields: [{ key: 'label', label: 'Label', type: 'text', value: 'Private text' }],
+    });
+    const html = '<span data-field="label"></span>';
+    const wrapper = mount(GeneratedHomeWidget, { props: { block, html, preview: true } });
+    try {
+        expect(send).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ html, fields: block.fields }));
+        expect(send.mock.calls[0]![0].fields).not.toBe(block.fields);
+        expect(setDocument).toHaveBeenCalledExactlyOnceWith(widgetRendererDocument());
+        expect(wrapper.get('iframe').element.srcdoc).not.toContain('Private text');
+    } finally {
+        wrapper.unmount();
+        setDocument.mockRestore();
         vi.unstubAllGlobals();
     }
 });

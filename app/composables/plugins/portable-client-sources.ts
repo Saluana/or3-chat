@@ -15,3 +15,11 @@ export interface PortableClientSource {
 
 export const clientSources = shallowReactive(new Map<string, PortableClientSource>());
 export const clientSourcesReadyWorkspaceId = shallowRef<string | null>(null);
+
+/** Only the host implementation. No package fetch, registration or activation. */
+export function loadPortableClientModules() {
+    return Promise.all([
+        import('~/composables/plugins/portable-client-runtime'),
+        import('~/composables/plugins/portable-pane'),
+    ]);
+}

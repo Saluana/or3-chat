@@ -1,13 +1,12 @@
 <template>
     <div @mouseenter="hovering = true" @mouseleave="hovering = false" class="sidebar-home-page flex flex-col h-full min-h-0">
-        <!-- Single scroll container for all content -->
-        <ClientOnly>
+        <!-- SideNavContent already mounts the page inside ClientOnly. -->
             <Or3Scroll
                 ref="scrollAreaRef"
                 :items="visibleRows"
                 :item-key="(item) => item.key"
                 :estimate-height="40"
-                :overscan="600"
+                :overscan="240"
                 mutation-mode="arbitrary"
                 :maintain-bottom="false"
                 class="flex-1 min-h-0 sidebar-scroll"
@@ -44,6 +43,9 @@
                             compact
                             :label="link.label"
                             :icon="link.icon"
+                            @pointerenter="prefetchSidebarPage(link.pageId)"
+                            @focus="prefetchSidebarPage(link.pageId)"
+                            @pointerdown="prefetchSidebarPage(link.pageId)"
                             :accent="link.accent"
                             @select="
                                 link.pageId === 'sidebar-projects-home'
@@ -292,14 +294,6 @@
                 v-if="loading"
                 class="absolute inset-0 bg-[var(--md-surface)]"
             />
-            <template #fallback>
-                <div class="flex-1 min-h-0 p-3 space-y-3" aria-hidden="true">
-                    <div class="h-9 w-full bg-[var(--md-surface-variant)] animate-pulse" />
-                    <div class="h-9 w-4/5 bg-[var(--md-surface-variant)] animate-pulse" />
-                    <div class="h-9 w-full bg-[var(--md-surface-variant)] animate-pulse" />
-                </div>
-            </template>
-        </ClientOnly>
 
         <!-- Footer Actions -->
         <div
@@ -516,7 +510,7 @@ const iconNewChat = useIcon('sidebar.new_chat');
 const iconNewDocument = useIcon('sidebar.new_note');
 const iconChevronRight = useIcon('ui.chevron.right');
 const { openProjectsSidebar } = useProjectSidebar();
-const { listSidebarPages } = useSidebarPages();
+const { listSidebarPages, prefetchSidebarPage } = useSidebarPages();
 
 // All active IDs for highlighting
 const allActiveIds = computed(() => [

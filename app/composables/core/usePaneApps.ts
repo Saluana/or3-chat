@@ -1,6 +1,6 @@
+import { lazyNavigationView, prefetchNavigationView } from '~/utils/sidebar/prefetch-view';
 import {
     computed,
-    defineAsyncComponent,
     reactive,
     markRaw,
     type Component,
@@ -163,15 +163,7 @@ function normalizePaneApp(def: PaneAppDef): RegisteredPaneApp {
         ...def,
         component: markRaw(
             isAsyncComponentLoader(def.component)
-                ? defineAsyncComponent({
-                      loader: def.component,
-                      timeout: 15000,
-                      suspensible: false,
-                      onError(_error, retry, fail, attempts) {
-                          if (attempts <= 2) retry();
-                          else fail();
-                      },
-                  })
+                ? lazyNavigationView(def.component, false)
                 : markRaw(def.component)
         ),
         order: def.order ?? DEFAULT_ORDER,
@@ -303,7 +295,16 @@ export function usePaneApps() {
             );
     });
 
+    async function prefetchPaneApp(id: string) {
+        try {
+            await prefetchNavigationView(getPaneApp(id)?.component);
+        } catch {
+            // A failed speculative import must not interrupt navigation.
+        }
+    }
+
     return {
+        prefetchPaneApp,
         registerPaneApp,
         unregisterPaneApp,
         getPaneApp,

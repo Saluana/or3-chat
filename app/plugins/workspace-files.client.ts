@@ -1,3 +1,4 @@
+import { getPaletteHostContext } from '~/utils/search/palette-host-context';
 import { openFilesTab } from '~/composables/explorer/useExplorerReveal';
 import { usePaneApps } from '~/composables/core/usePaneApps';
 import { registerSidebarPage } from '~/composables/sidebar/registerSidebarPage';
@@ -16,7 +17,6 @@ export default defineNuxtPlugin(() => {
         const sidebar = registerSidebarPage({ id: 'sidebar-files', label: 'Files', icon: 'i-lucide-files', order: 35,
             component: () => import('~/components/files/WorkspaceFilesPane.vue'), usesDefaultHeader: false,
             canActivate: async () => {
-                const { getPaletteHostContext } = await import('~/composables/search/useCommandPalette');
                 const host = getPaletteHostContext();
                 if (!host) return true;
                 const result = await openFilesTab(host);

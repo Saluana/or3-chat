@@ -2,6 +2,7 @@ import { useSessionContext } from '~/composables/auth/useSessionContext';
 import { isFeatureEnabled } from '~/composables/useOr3Config';
 import { TEMPLATE_READY_KEY } from '~/utils/template-ready';
 import { useShopRecommendations } from '~/components/shop/shop-ui';
+import { deferBootTask } from '~/utils/boot-session';
 
 export default defineNuxtPlugin(() => {
     const runtimeConfig = useRuntimeConfig();
@@ -100,7 +101,8 @@ function registerRecommendedPlugins() {
     const pageId = 'recommended-plugins';
     const open = () => router.push({ path: route.path, query: { ...route.query, dashboard: 'workspaces', page: pageId } });
 
-    app.hook('app:mounted', () => {
+    // Recommendations are fetched once the first paint is done.
+    app.hook('app:mounted', () => void deferBootTask(app, 'recommended plugins', () => {
         const onTemplatePage = computed(() => route.path.startsWith('/s/'));
         let registered = false;
         const stopDiscovery = watch([accessKey, onTemplatePage], ([access, onTemplate], previous) => {
@@ -153,5 +155,5 @@ function registerRecommendedPlugins() {
             stopRegistration();
             window.removeEventListener('focus', retryOnFocus);
         });
-    });
+    }));
 }

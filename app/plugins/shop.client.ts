@@ -1,4 +1,4 @@
-import { defineAsyncComponent, defineComponent, h, watch } from 'vue';
+import { defineComponent, h, watch } from 'vue';
 import { useSessionContext } from '~/composables/auth/useSessionContext';
 import { usePaneApps } from '~/composables/core/usePaneApps';
 import {
@@ -10,16 +10,15 @@ export default defineNuxtPlugin(() => {
 
     const { data } = useSessionContext({ autoLoad: false });
     const panes = usePaneApps();
-    const ShopPane = defineAsyncComponent({
-        loader: () => import('~/components/shop/ShopPane.vue'),
-        // Re-evaluate KeepAlive's name filter when the lazy component resolves.
-        suspensible: false,
-    });
-    const library = defineComponent({
-        name: 'ShopMyPluginsPane',
-        inheritAttrs: false,
-        setup: (_, { attrs }) => () => h(ShopPane, { ...attrs, initialView: 'library' }),
-    });
+    const ShopPane = () => import('~/components/shop/ShopPane.vue');
+    const library = async () => {
+        const { default: View } = await ShopPane();
+        return defineComponent({
+            name: 'ShopMyPluginsPane',
+            inheritAttrs: false,
+            setup: (_, { attrs }) => () => h(View, { ...attrs, initialView: 'library' }),
+        });
+    };
 
     const listingIntent = useShopListingIntent();
     const viewIntent = useShopViewIntent();

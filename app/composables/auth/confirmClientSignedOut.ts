@@ -56,3 +56,18 @@ export async function confirmClientSignedOut(
 
     return checkSignedOut(basicAuth);
 }
+
+/**
+ * Confirm sign-out for a page the server rendered signed out, after the
+ * client's own session check also found no session. Basic Auth requires two
+ * successful host session probes: the server render is the first, and the
+ * caller's client check, made at least `DEFAULT_SIGNED_OUT_CONFIRM_MS` after
+ * the document arrived, is the second. Other providers still confirm through
+ * their client SDK status, which never calls the session endpoint.
+ */
+export async function confirmSsrSignedOut(
+    options: ConfirmClientSignedOutOptions = {}
+): Promise<boolean> {
+    if (useRuntimeConfig().public.authProvider === 'basic-auth') return true;
+    return confirmClientSignedOut(options);
+}

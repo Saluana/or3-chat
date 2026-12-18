@@ -1,4 +1,5 @@
-import { ref, shallowRef, type Ref, onMounted, onUnmounted, onActivated, onDeactivated, watch } from 'vue';
+import { ref, shallowRef, type Ref, onUnmounted, onActivated, onDeactivated, watch } from 'vue';
+import { useHooks } from '~/core/hooks/useHooks';
 import { liveQuery, type Subscription } from 'dexie';
 import { getDb, getWorkspaceGeneration, subscribeActiveWorkspaceDb } from '~/db/client';
 import { getKvByName, setKvByName } from '~/db/kv';
@@ -25,22 +26,29 @@ export function usePaginatedSidebarItems(options: { type?: 'all' | 'thread' | 'd
         const db = getDb(); const generation = getWorkspaceGeneration();
         const familyFilter = filter();
         const currentFilter = { ...familyFilter, excludedIds: options.excludedIds?.value };
-        const activeRoots = new Set<string>();
-        for (const id of options.activeIds?.value ?? []) {
-            const thread = await db.threads.get(id);
-            if (thread) activeRoots.add(await resolveSidebarFamilyId(db, thread));
-        }
-        const page = await readFamilyPage(db, { limit: targetCount.value, type: options.type ?? 'all', filter: currentFilter });
+        const page = await readFamilyPage(db, {
+            limit: targetCount.value, type: options.type ?? 'all', filter: currentFilter,
+        });
+        const names = page.items.flatMap(item => item.family ? [preferenceName(item.family.rootId)] : []);
+        const preferences = names.length ? await db.kv.where('name').anyOf(names).toArray() : [];
+        const hooks = names.length ? useHooks() : undefined;
+        const filterPreferences = hooks?.hasFilter('db.kv.getByName:filter:output');
+        const byName = new Map(preferences.map(row => [row.name, row]));
         const rows: UnifiedSidebarItem[] = []; const fallback = createFamilyFallback(db, currentFilter);
         for (const item of page.items) {
             if (!item.family) { rows.push(item); continue; }
             const rootId = item.family.rootId;
-            const saved = await getKvByName(preferenceName(rootId), db);
+            const preference = byName.get(preferenceName(rootId));
+            const saved = hooks && filterPreferences
+                ? await hooks.applyFilters('db.kv.getByName:filter:output', preference)
+                : preference;
             const expanded = Boolean(currentFilter.query) || saved?.value === 'true';
             item.family.expanded = expanded; item.family.searchExpanded = Boolean(currentFilter.query); rows.push(item);
             if (!expanded) continue;
-            const memberPage = await readFamilyMembers(db, rootId, memberLimits.get(rootId) ?? FAMILY_PAGE_SIZE, currentFilter, fallback);
-            const latestCompactionId = await latestFamilyCompaction(db, rootId, familyFilter, fallback);
+            const [memberPage, latestCompactionId] = await Promise.all([
+                readFamilyMembers(db, rootId, memberLimits.get(rootId) ?? FAMILY_PAGE_SIZE, currentFilter, fallback),
+                latestFamilyCompaction(db, rootId, familyFilter, fallback),
+            ]);
             const members = memberPage.members.sort((a, b) => b.created_at - a.created_at || b.id.localeCompare(a.id));
             for (const [index, member] of members.entries()) rows.push({ ...threadToSidebar(member),
                 family: { kind: 'thread-member', key: 'member:' + rootId + ':' + member.id, rootId, expanded: true,
@@ -53,7 +61,7 @@ export function usePaginatedSidebarItems(options: { type?: 'all' | 'thread' | 'd
             if (memberPage.hasMore) rows.push({ ...item, family: { ...item.family, kind: 'load-more-members', key: 'more-members:' + rootId } });
         }
         if (getDb() !== db || getWorkspaceGeneration() !== generation) throw new Error('Sidebar workspace changed.');
-        return { rows, hasMore: page.hasMore, activeRoots };
+        return { rows, hasMore: page.hasMore };
     }
     function startSubscription() {
         if (!mounted) return;
@@ -70,7 +78,7 @@ export function usePaginatedSidebarItems(options: { type?: 'all' | 'thread' | 'd
         subscription = liveQuery(fetchItems).subscribe({ next: (result) => {
             if (token !== subscriptionToken || getDb() !== db || generation !== getWorkspaceGeneration()) return;
             pageRequestPending = false;
-            items.value = result.rows; activeFamilyIds.value = result.activeRoots; hasMore.value = result.hasMore; loading.value = false;
+            items.value = result.rows; hasMore.value = result.hasMore; loading.value = false;
         }, error: () => { if (token === subscriptionToken) { pageRequestPending = false; loading.value = false; } } });
     }
     function loadMore() { if (pageRequestPending || loading.value || !hasMore.value) return; targetCount.value += FAMILY_PAGE_SIZE; startSubscription(); }
@@ -87,13 +95,59 @@ export function usePaginatedSidebarItems(options: { type?: 'all' | 'thread' | 'd
         const db = getDb(); const generation = getWorkspaceGeneration(); const id = await latestFamilyCompaction(db, rootId, filter());
         return getDb() === db && generation === getWorkspaceGeneration() ? id : undefined;
     }
-    const stopWorkspace = subscribeActiveWorkspaceDb(() => { items.value = []; activeFamilyIds.value = new Set(); reset(); });
+    // Pane activation only changes highlighting. Do not restart pagination or
+    // wait for ancestor lookups before showing the first page.
+    let activeSubscription: Subscription | undefined;
+    let activeToken = 0;
+    function observeActiveFamilies() {
+        const token = ++activeToken;
+        activeSubscription?.unsubscribe();
+        const ids = options.activeIds?.value?.slice() ?? [];
+        activeFamilyIds.value = new Set();
+        if (!mounted || !ids.length || options.enabled?.value === false) return;
+        const db = getDb();
+        const generation = getWorkspaceGeneration();
+        activeSubscription = liveQuery(async () => {
+            const threads = await db.threads.bulkGet(ids);
+            return Promise.all(threads.flatMap(thread => thread ? [resolveSidebarFamilyId(db, thread)] : []));
+        }).subscribe({
+            next(roots) {
+                if (token === activeToken && db === getDb() && generation === getWorkspaceGeneration()) {
+                    activeFamilyIds.value = new Set(roots);
+                }
+            },
+            error() { /* Missing highlights must not hide the list. */ },
+        });
+    }
+    const stopWorkspace = subscribeActiveWorkspaceDb(() => {
+        items.value = [];
+        reset();
+        observeActiveFamilies();
+    });
     watch(() => [options.query?.value, options.projectId?.value, options.pinned?.value, options.enabled?.value], reset);
     watch(() => options.excludedIds?.value, startSubscription);
-    watch(() => options.activeIds?.value, startSubscription, { deep: true });
-    onMounted(() => { mounted = true; startSubscription(); });
-    onActivated(() => { if (!mounted) { mounted = true; startSubscription(); } });
-    onDeactivated(() => { mounted = false; subscriptionToken++; subscription?.unsubscribe(); pageRequestPending = false; loading.value = false; });
-    onUnmounted(() => { mounted = false; subscriptionToken++; subscription?.unsubscribe(); pageRequestPending = false; stopWorkspace(); });
+    watch(() => options.enabled?.value, observeActiveFamilies);
+    watch(() => options.activeIds?.value?.slice(), (ids, previous) => {
+        if (ids?.length !== previous?.length || ids?.some((id, index) => id !== previous?.[index])) observeActiveFamilies();
+    });
+    function activate() {
+        if (mounted) return;
+        mounted = true;
+        startSubscription();
+        observeActiveFamilies();
+    }
+    function deactivate() {
+        mounted = false;
+        subscriptionToken++;
+        activeToken++;
+        subscription?.unsubscribe();
+        activeSubscription?.unsubscribe();
+        pageRequestPending = false;
+        loading.value = false;
+    }
+    if (typeof window !== 'undefined') activate();
+    onActivated(activate);
+    onDeactivated(deactivate);
+    onUnmounted(() => { deactivate(); stopWorkspace(); });
     return { items, activeFamilyIds, hasMore, loading, loadMore, reset, toggleFamily, loadMoreMembers, latestCompaction };
 }

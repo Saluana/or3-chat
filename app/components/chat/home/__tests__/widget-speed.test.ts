@@ -1,6 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import type { WorkspaceHomeSettings } from '~~/shared/workspace-chat-home/settings';
 import { homeForPane, readDesign } from '../widget-assets';
+import { mayHaveWidgetControls, widgetRendererDocument } from '~~/shared/workspace-chat-home/frame';
 import { subscribeSource, discardSourceGrant } from '../widget-source-runtime';
 import { clearPrivateCaches } from '~/utils/private-cache-reset';
 import { previousHeight, rememberHeight } from '../../tool-cards/widget-size';
@@ -54,6 +55,62 @@ it('retries a failed design read and never caches invalid HTML', async () => {
     await expect(read()).rejects.toThrow('offline');
     await expect(read()).rejects.toThrow();
     expect(await read()).toBe('ok');
+});
+
+it('uses inline HTML only for a matching user, workspace, revision and generated asset', async () => {
+    const media = vi.fn().mockResolvedValue('fallback');
+    vi.stubGlobal('$fetch', media);
+    const settings = home();
+    settings.designScope = { userId: 'alice', workspaceId: 'ws', revision: 1 };
+    settings.designs = { [assetId]: '  <p>Private</p>  ' };
+    const read = () => readDesign(settings, 'alice', 'ws', assetId);
+    expect(read()).toBe('<p>Private</p>');
+    expect(read()).toBe('<p>Private</p>');
+    expect(media).not.toHaveBeenCalled();
+    expect(await readDesign(settings, 'bob', 'ws', assetId)).toBe('fallback');
+    expect(await readDesign(settings, 'alice', 'another', assetId)).toBe('fallback');
+    expect(await readDesign(settings, undefined, 'ws', assetId)).toBe('fallback');
+    expect(await readDesign({ ...settings, revision: 2 }, 'alice', 'ws', assetId)).toBe('fallback');
+    expect(await readDesign({ ...settings, layout: null }, 'alice', 'ws', assetId)).toBe('fallback');
+    expect(await readDesign({ ...settings, designs: { [assetId]: ' ' } }, 'alice', 'ws', assetId)).toBe('fallback');
+    clearPrivateCaches();
+    expect(await read()).toBe('fallback');
+});
+
+it.each([
+    '<button data-check="task" data-daily>Done</button>',
+    '<BUTTON title="x > y" DATA-TIMER="focus" data-minutes="length"></BUTTON>',
+    '<button/data-check="task">Done</button>',
+    '<Button\nclass=x\tData-Timer=focus>Start</Button>',
+])('never skips a persisted button parsed by the sandbox in %s', html => {
+    const template = document.createElement('template');
+    template.innerHTML = html;
+    expect(template.content.querySelector('button[data-check],button[data-timer]')).not.toBeNull();
+    expect(mayHaveWidgetControls(html)).toBe(true);
+});
+
+it('ignores nonpersistent clocks, bindings, links, fields and plain buttons', () => {
+    expect(mayHaveWidgetControls('<time data-clock></time><span data-bind="news"></span><a data-href="url"></a>' +
+        '<button data-field="title">No saved state</button>')).toBe(false);
+    expect(mayHaveWidgetControls('<style>button[data-check] { color: red }</style><p>Text</p>')).toBe(false);
+});
+
+it('provides the same fixed offline renderer for nine slots with CSP first in the head', () => {
+    const fetch = vi.fn();
+    vi.stubGlobal('fetch', fetch);
+    const documents = Array.from({ length: 9 }, () => widgetRendererDocument());
+    expect(new Set(documents).size).toBe(1);
+    const parsed = new DOMParser().parseFromString(documents[0]!, 'text/html');
+    const meta = parsed.head.firstElementChild;
+    expect(meta?.getAttribute('http-equiv')).toBe('Content-Security-Policy');
+    const csp = meta?.getAttribute('content');
+    expect(csp).toMatch(/default-src 'none'; script-src 'sha256-[A-Za-z0-9+/]+=*' blob:;/);
+    for (const directive of ['connect-src', 'worker-src', 'frame-src', 'form-action', 'base-uri']) {
+        expect(csp).toContain(directive + " 'none'");
+    }
+    expect(csp).not.toContain('frame-ancestors');
+    expect(parsed.querySelector('[src]')).toBeNull();
+    expect(fetch).not.toHaveBeenCalled();
 });
 
 it('reuses approved snapshots until their original deadline, with separate one-time grants and revocation', async () => {

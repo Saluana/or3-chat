@@ -241,7 +241,7 @@ A trusted widget can look like anything, which means it can also clash with the 
 
 ## What members and owners see
 
-- **Loading:** a "Loading widget…" placeholder shows until the workspace's plugins have started.
+- **Loading** — While OR3 checks widget availability, placeholder bars appear and screen readers announce “Loading widget…”. A portable view then shows its dimmed, inactive manifest preview until the plugin renders the live view.
 - **Errors:** a portable widget that fails to start shows "The widget could not start.", and a Vue component that throws shows "This widget could not load." Both offer **Try again**.
 - **Unavailable:** if the plugin is disabled or removed, members no longer see the tile. Owners see "This app is no longer available." with **Replace** and **Remove**.
 - **Access:** every activation uses the viewing member's permissions, so a widget never shows data that member cannot read.

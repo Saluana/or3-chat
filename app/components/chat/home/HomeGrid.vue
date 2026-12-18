@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, shallowRef, watch, type Directive } from 'vue';
 import { useEventListener } from '@vueuse/core';
+import { initialWidgetHeight } from './widget-layout';
 import {
     homeGridColumns as columns, homeGridMaxHeight, homeGridMinWidth, phoneTileWidth, type HomeTile,
     type WorkspaceHomeBlock, type WorkspaceHomeLayout,
@@ -46,7 +47,11 @@ const tiles = computed(() => {
     const sizes = new Map<string, number>();
     for (const t of visible) {
         const kind = blocks.value.get(t.id)?.kind;
-        const height = pixels.value.get(t.id);
+        // Legacy rows provision four tracks for an unmeasured design. Start
+        // live Home at the skeleton's actual track count on SSR and hydration.
+        // Saved layouts, phone squares and editor projections keep their sizing.
+        const height = pixels.value.get(t.id) ?? (kind === 'generated' && !props.compact &&
+            !props.editing && !props.layout.grid ? initialWidgetHeight : undefined);
         if (projection.value.stacked.has(t.id)) {
             sizes.set(t.id, 1);
         } else if (props.compact && (kind === 'action' || kind === 'artwork')) {

@@ -41,6 +41,17 @@ their token filled in. Safe `next` redirects preserve the destination's query an
 fragment. Accounts that authenticate but lack workspace access see the host's
 access explanation and account controls; session failures offer a retry.
 
+The server renders the email form, so it is usable at first paint. A tap on
+**Continue with email** or **Sign in**, or Enter in the email field, made while
+the app is still loading is acted on once the provider's form takes over: the
+first action runs once, with the typed address and keyboard focus kept. Later
+taps during loading are ignored. The action is held only in page memory; the
+address never reaches the URL or browser storage. If the visitor is typing in the
+form when the app loads, the handoff waits until they act, so a phone keyboard
+stays open. This uses a small inline script in the page head, as the theme and
+session start-up already do. If the Basic Auth provider's form is not installed,
+the page says that sign-in is unavailable.
+
 On mobile, the email field keeps its accessible label while showing an envelope
 icon and placeholder, followed by the primary button and an OR divider. The host
 provides the responsive cloud artwork, curved card, and handwritten captions.

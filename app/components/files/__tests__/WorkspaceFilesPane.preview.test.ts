@@ -1,10 +1,13 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils';
-import { ref } from 'vue';
+import { nextTick, ref } from 'vue';
 import WorkspaceFilesPane from '../WorkspaceFilesPane.vue';
 
 type Observer = { next(value: unknown): void; error(error: Error): void; unsubscribe: () => void };
 const observers: Observer[] = [];
+const explorer = ref(false);
+const writable = ref(false);
+const backfill = vi.fn();
 const lookup = vi.fn();
 const onWorkspaceChange = vi.fn();
 const read = vi.fn();
@@ -24,7 +27,7 @@ vi.mock('dexie', async importOriginal => ({
 }));
 vi.mock('~/utils/chat/workspace-access', () => ({
     captureWorkspaceOperation: () => ({
-        writable: false, assertCurrent: vi.fn(), db: { posts: { get: lookup }, file_meta: { get: async () => ({ kind: 'image', mime_type: 'image/webp' }) } },
+        writable: writable.value, assertCurrent: vi.fn(), db: { posts: { get: lookup }, file_meta: { get: async () => ({ kind: 'image', mime_type: 'image/webp' }) } },
     }),
 }));
 vi.mock('~/utils/chat/workspace-items', () => ({
@@ -36,7 +39,7 @@ vi.mock('~/db/client', () => ({
     getActiveWorkspaceId: () => 'workspace',
     subscribeActiveWorkspaceDb: (callback: () => void) => { onWorkspaceChange.mockImplementation(callback); return vi.fn(); },
 }));
-vi.mock('~/db/explorer', () => ({}));
+vi.mock('~/db/explorer', () => ({ importPreviewExplorerRecords: () => backfill() }));
 vi.mock('~/db/explorer-items', () => ({}));
 vi.mock('~/db/explorer-admission', () => ({}));
 vi.mock('~/utils/errors', () => ({ reportError: (_: unknown, options: { message: string }) => options }));
@@ -44,7 +47,7 @@ vi.mock('~/composables/useIcon', () => ({ useIcon: () => ref('icon') }));
 vi.mock('~/composables/auth/useLocalWorkspaceSession', () => ({ useLocalWorkspaceSession: () => ref(null) }));
 vi.mock('~/composables/auth/offline-workspace', () => ({ useOfflineWorkspace: () => ref(null) }));
 vi.mock('~/composables/files/useWorkspaceFileActions', () => ({ useWorkspaceFileActions: () => ref([]) }));
-vi.mock('~/composables/explorer/explorer-availability', () => ({ useExplorerAvailable: () => ref(false) }));
+vi.mock('~/composables/explorer/explorer-availability', () => ({ useExplorerAvailable: () => explorer }));
 vi.mock('~/composables/explorer/useExplorerReveal', () => ({
     useFilesExplorerReveal: () => ref(null), useProjectExplorerReveal: () => ref(null),
 }));
@@ -56,6 +59,9 @@ vi.mock('~/components/ui/AppModal.vue', () => ({ default: { template: '<div />' 
 let pane: VueWrapper;
 beforeEach(() => {
     observers.length = 0;
+    explorer.value = false;
+    writable.value = false;
+    backfill.mockReset();
     vi.stubGlobal('useRuntimeConfig', () => ({ public: {} }));
     vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
     lookup.mockReset().mockImplementation(async (id: string) => row(id));
@@ -120,7 +126,9 @@ it('keeps a manual selection made while the initial lookup is pending', async ()
 it('keeps the inspector mounted when selecting files and only reopens it after closing', async () => {
     await mountPane(null);
     observers[0]!.next({ projects: [], rows: [row('First'), row('Second')], metadata: {}, more: false });
-    await vi.waitFor(() => expect(pane.find('button[aria-label="Open First"]').exists()).toBe(true));
+    // The first catalog snapshot must render without advancing a debounce timer.
+    await nextTick();
+    expect(pane.find('button[aria-label="Open First"]').exists()).toBe(true);
     const click = async (title: string) => {
         await pane.get(`button[aria-label="Open ${title}"]`).trigger('click');
         await flushPromises();
@@ -251,4 +259,53 @@ it('swaps decoded images together with their titles and discards late frames', a
     await flushPromises();
     expect(pane.get('aside').text()).toContain('Third blob:3');
     expect(revoke.mock.calls).toEqual([['blob:1'], ['blob:2']]);
+});
+
+it('renders the first virtual range from a single snapshot without a resize event', async () => {
+    explorer.value = true;
+    await mountPane(null);
+    expect(observers).toHaveLength(1);
+    const state = { tree: {
+        folders: new Map(), children: new Map(), placements: new Map(), path: () => [],
+    } };
+    observers[0]!.next({
+        projects: [], rows: Array.from({ length: 100 }, (_, i) => row('Document ' + i)),
+        metadata: {}, more: false, foldersResult: { state, message: '' },
+    });
+    await nextTick();
+    expect(pane.find('button[aria-label="Open Document 0"]').exists()).toBe(true);
+    expect(pane.findAll('[data-list-index]')).toHaveLength(12);
+    expect(pane.findAll('.files-row-actions u-dropdown-menu-stub')).toHaveLength(0);
+    const trigger = pane.get('button[aria-label="More actions for Document 0"]');
+    expect(trigger.attributes('aria-haspopup')).toBe('menu');
+    await trigger.trigger('keydown', { key: 'ArrowDown' });
+    expect(pane.findAll('.files-row-actions u-dropdown-menu-stub')).toHaveLength(1);
+    expect(pane.get('[data-list-index="0"]').attributes('data-selected')).toBe('true');
+    await pane.get('button[aria-label="More actions for Document 1"]').trigger('click');
+    expect(pane.get('[data-list-index="1"]').attributes('data-selected')).toBe('true');
+    onWorkspaceChange();
+    observers[0]!.next({ projects: [], rows: [row('Retired')], metadata: {}, more: false });
+    await nextTick();
+    expect(pane.text()).not.toContain('Retired');
+    expect(pane.text()).not.toContain('Document 0');
+});
+
+it('starts catalog backfill once after the current workspace has rendered its first result', async () => {
+    explorer.value = true;
+    writable.value = true;
+    // Hold migration open so no image scan is needed in this fixture.
+    backfill.mockReturnValue(new Promise<void>(() => {}));
+    await mountPane(null);
+    expect(backfill).not.toHaveBeenCalled();
+    onWorkspaceChange();
+    const snapshot = { projects: [], rows: [], metadata: {}, more: false };
+    observers[0]!.next(snapshot);
+    await nextTick();
+    expect(backfill).not.toHaveBeenCalled();
+    observers[1]!.next(snapshot);
+    await nextTick();
+    expect(backfill).toHaveBeenCalledOnce();
+    observers[1]!.next(snapshot);
+    await nextTick();
+    expect(backfill).toHaveBeenCalledOnce();
 });

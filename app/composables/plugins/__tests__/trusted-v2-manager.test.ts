@@ -72,6 +72,28 @@ describe('trusted V2 client lifecycle', () => {
         }
     });
 
+    it('keeps failed dependencies out of later startup batches and retries on refresh', async () => {
+        const started: string[] = [];
+        let available = false;
+        const manager = new TrustedV2ClientManager({
+            async activate(item) {
+                started.push(item.id);
+                if (item.id === 'dependency' && !available) throw new Error('unavailable');
+                return { dispose: async () => {} };
+            },
+        });
+        const dependency = descriptor('dependency', 'sha256-dependency');
+        const child = { ...descriptor('child', 'sha256-child'), resolvedDependencyKeys: [dependency.descriptorKey] };
+        const grandchild = { ...descriptor('grandchild', 'sha256-grandchild'), resolvedDependencyKeys: [child.descriptorKey] };
+        const wanted = manifest(grandchild, child, dependency, descriptor('independent', 'sha256-other'));
+        await manager.reconcile(wanted, 'one');
+        expect(started).toEqual(['dependency', 'independent']);
+        available = true;
+        await manager.reconcile(wanted, 'one');
+        expect(started.slice(2)).toEqual(['dependency', 'child', 'grandchild']);
+        await manager.stopAll();
+    });
+
     it('reactivates a revoked descriptor when disable is immediately superseded by enable', async () => {
         const signals: AbortSignal[] = [];
         let disposed = 0;
