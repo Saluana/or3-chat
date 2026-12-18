@@ -142,7 +142,7 @@ Require browser transfer, backup, restore and restart tests before activation.
 ## Source inventory
 
 Baseline `e1355424c`, OR3 Chat 0.1.148. `package.json` and `bun.lock` pin
-SQLite 0.0.36, S3 0.0.18, `@or3/secrets` 0.1.3, Basic Auth 0.0.23 and
+SQLite 0.0.37, S3 0.0.19, `@or3/secrets` 0.1.3, Basic Auth 0.0.23 and
 Clerk 0.0.14. Provider paths below are relative to each installed package's
 `dist/runtime/server/`. These are source observations. Deployment details
 require independent verification.

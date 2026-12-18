@@ -656,7 +656,7 @@
                     "category": "Providers",
                     "categoryOrder": 2,
                     "order": 7,
-                    "summary": "Choose provider combinations and wire auth tokens; pinned SQLite 0.0.36 and Convex 0.0.31 require matched runtime qualification, deployed templates and initialized history."
+                    "summary": "Choose provider combinations and wire auth tokens; pinned SQLite 0.0.37 and Convex 0.0.32 require matched runtime qualification, deployed templates and initialized history."
                 },
                 {
                     "name": "provider-basic-auth.md",
@@ -690,7 +690,7 @@
                     "category": "Providers",
                     "categoryOrder": 2,
                     "order": 9,
-                    "summary": "Configure SQLite sync, background history, versioned S3 coordination and storage accounting, runtime-reader backup inspection, the exact 0.0.36/039 image profile and supported 032/033 histories, and capability-gated stored-record push holds."
+                    "summary": "Configure SQLite sync, background history, versioned S3 coordination and storage accounting, runtime-reader backup inspection, the exact 0.0.37/039 image profile and supported 032/033 histories, and capability-gated stored-record push holds."
                 },
                 {
                     "name": "provider-fs.md",
@@ -717,7 +717,7 @@
                     "category": "Providers",
                     "categoryOrder": 2,
                     "order": 12,
-                    "summary": "Deploy pinned Convex 0.0.31 templates, initialize stable history, inspect unavailable evidence and stored-record holds, and understand isolated replacement and qualification limits."
+                    "summary": "Deploy pinned Convex 0.0.32 templates, initialize stable history, inspect unavailable evidence and stored-record holds, and understand isolated replacement and qualification limits."
                 },
                 {
                     "name": "provider-s3.md",
@@ -735,7 +735,7 @@
                     "category": "Operations",
                     "categoryOrder": 3,
                     "order": 14,
-                    "summary": "Managed operations with recorded operator handoff recovery and verified receipts, health-only update admission, explicit destructive recovery, qualified published 0.1.116 complete-032 snapshot rollback and exact-image verification warnings, pinned abandoned histories, fresh re-upgrade identity, and exact SQLite 0.0.36 candidate capability with mandatory image/browser qualification before promotion; schema-2 bundled dashboard compatibility, pinned CLI recovery, and optional chat diagnostic reports."
+                    "summary": "Managed operations with recorded operator handoff recovery and verified receipts, health-only update admission, explicit destructive recovery, qualified published 0.1.116 complete-032 snapshot rollback and exact-image verification warnings, pinned abandoned histories, fresh re-upgrade identity, and exact SQLite 0.0.37 candidate capability with mandatory image/browser qualification before promotion; schema-2 bundled dashboard compatibility, pinned CLI recovery, and optional chat diagnostic reports."
                 },
                 {
                     "name": "troubleshooting.md",

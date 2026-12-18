@@ -1,5 +1,5 @@
 {
-  "sha256": "b149c38ad0e48c48e96d335d684a2eed28701df4a1228d41438f251a30266afb",
+  "sha256": "5a402dc2bc9de0b993d73f41d5a7b2b8055217642761b994014e7a8a9a10af83",
   "remove": [
     "node_modules/@emnapi/runtime",
     "node_modules/@tailwindcss/oxide-wasm32-wasi/node_modules/@emnapi/core",
@@ -51,8 +51,8 @@
         "mammoth": "^1.13.0",
         "nuxt": "4.6.4",
         "or3-provider-clerk": "0.0.15",
-        "or3-provider-s3": "0.0.18",
-        "or3-provider-sqlite": "0.0.36",
+        "or3-provider-s3": "0.0.19",
+        "or3-provider-sqlite": "0.0.37",
         "or3-scroll": "0.1.6",
         "pathe": "2.0.3",
         "pdfjs-dist": "^6.5.438",
@@ -775,9 +775,9 @@
         }
       },
       "node_modules/or3-provider-s3": {
-        "version": "0.0.18",
-        "resolved": "https://registry.npmjs.org/or3-provider-s3/-/or3-provider-s3-0.0.18.tgz",
-        "integrity": "sha512-JWguehx3QV41pm5up9wD14GE80hRrImsvHWWlmbcV+w7e4lUOGX6yCpLAeSVKZh9X0Ipl6VA2nP7UouQpuNSGQ==",
+        "version": "0.0.19",
+        "resolved": "https://registry.npmjs.org/or3-provider-s3/-/or3-provider-s3-0.0.19.tgz",
+        "integrity": "sha512-LHbSVk6W7U4Csr9FTLF4uS1sgM6mXOOyCPiaw70Ht6bpYqQARx9UMSKXYxes4/GUcJj3aG7y637aPkbGXml69g==",
         "license": "MIT",
         "dependencies": {
           "@aws-sdk/client-s3": "^3.1156.0",
