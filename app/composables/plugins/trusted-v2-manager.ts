@@ -112,6 +112,7 @@ export class TrustedV2ClientManager {
             }
         }
         if (cleanupErrors.length) throw cleanupErrors[0];
+        const failedKeys = new Set<string>();
         const activate = async (descriptor: PackageV2PluginDescriptor) => {
             const { id } = descriptor;
             if (!isCurrent() || this.#active.has(id)) return;
@@ -121,6 +122,9 @@ export class TrustedV2ClientManager {
             const abortActivation = () => activationController.abort(controller.signal.reason);
             controller.signal.addEventListener('abort', abortActivation, { once: true });
             try {
+                if (descriptor.resolvedDependencyKeys.some(key => failedKeys.has(key))) {
+                    throw new Error('A required trusted plugin failed to start');
+                }
                 const activation = await this.#options.activate(
                     descriptor, generation, activationController.signal,
                     isCurrent
@@ -139,6 +143,7 @@ export class TrustedV2ClientManager {
                     observedAt: new Date().toISOString(),
                 });
             } catch (error) {
+                failedKeys.add(descriptor.descriptorKey);
                 activationController.abort(error);
                 if (isCurrent()) {
                     try { this.#options.onError?.(id, error); } catch { /* Finish sibling activations. */ }

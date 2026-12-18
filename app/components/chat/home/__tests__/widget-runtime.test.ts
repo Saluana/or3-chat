@@ -187,12 +187,16 @@ it('applies initial memory and live values before returning one combined measure
 });
 
 it('refreshes clocks introduced by a later binding even when the initial repeat was empty', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(2026, 11, 18, 23, 59, 59));
     const { port, root } = await sandbox();
     port.onmessage!({ data: {
         html: '<p data-repeat="items"><time data-date></time></p>', fields: [], values: {}, state: {},
     } });
     expect(root.querySelector('time')).toBeNull();
     port.onmessage!({ data: { values: { 'items:value': ['First'] } } });
+    expect(root.querySelector('time')?.textContent).toBe(new Date().toDateString());
+    await vi.advanceTimersByTimeAsync(1000);
     expect(root.querySelector('time')?.textContent).toBe(new Date().toDateString());
 });
 

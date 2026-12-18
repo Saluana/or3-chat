@@ -383,6 +383,11 @@ test('project folder actions create a chat and attach, locate, and remove a save
     const files = page.getByRole('region', { name: 'Workspace Files', exact: true });
     await upload(files, 'source.txt', 'The original project source');
 
+    // Before the tab host is ready, Files opens in the sidebar. Return to
+    // Home to reach the Projects link in that layout.
+    if (await navigation.getByRole('region', { name: 'Workspace Files' }).isVisible()) {
+        await navigation.getByRole('button', { name: 'Home', exact: true }).click();
+    }
     const projects = await createProject(page, 'Library');
     const explorer = projects.getByRole('region', { name: 'Project Explorer' });
     await createFolder(page, explorer, 'Library', 'Reference');

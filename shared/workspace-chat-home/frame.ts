@@ -136,13 +136,14 @@ ${frameBindings}
                         /^[·○◯●◦☐]$/.test(mark.textContent.trim()) &&
                         mark.nextSibling?.nodeType === 3 && mark.nextSibling.textContent.trim()) mark.remove();
                 }
+                // Detect clocks before prepareBindings detaches empty repeat
+                // templates. Their first rows may arrive after the frame is ready.
+                const timed = root.querySelector('[data-date],[data-clock],[data-countdown],[data-daily],[data-timer]');
                 prepareBindings(data.values);
                 const keys = new Set();
                 for (const el of root.querySelectorAll('${controlSelector}'))
                     keys.add(el.dataset.check ?? el.dataset.timer);
-                const timed = root.querySelector('[data-date],[data-clock],[data-countdown],[data-daily],[data-timer]');
-                // Repeated rows may introduce clocks when new values arrive.
-                needsRefresh = !!(timed || keys.size || templates.length);
+                needsRefresh = !!(timed || keys.size);
                 if (timed) setInterval(refresh, 1000);
                 // An older host sends an empty state placeholder and waits
                 // for keys before it supplies the real state and bindings.
@@ -180,7 +181,7 @@ button[data-check]::before{content:'○  '}button[aria-pressed=true]::before{con
 
 // Pin the exact fixed script, like the portable relay. The delivery test
 // recomputes this digest from the script in the actual document.
-const scriptHash = 'sha256-dDDnbN7BhimgfqpQOPZtxgCgzbWo9CUXqtjLCv1vcgw=';
+const scriptHash = 'sha256-dUaDTpBmupfSV3HNpQ8r9bBtrsxg65E6OQv5HZPHa2k=';
 let rendererDocument: string | undefined;
 
 /** Only host-owned bytes belong here. The design travels over a private port.

@@ -4,9 +4,16 @@ import { deferPostPaintBootTask, deferSessionBootTask, isSignedOutSsrBoot } from
 export default defineNuxtPlugin(async () => {
     if (import.meta.server || !useRuntimeConfig().public.sync?.enabled) return;
     const nuxtApp = useNuxtApp();
+    // A deferred import may finish after the app or plugin was replaced.
+    let disposed = false;
+    const cancelStartup = () => { disposed = true; };
+    nuxtApp.vueApp.onUnmount(cancelStartup);
+    import.meta.hot?.dispose(cancelStartup);
     const load = () => import('~/core/sync/client-sync-engine');
     const setup = async () => {
+        if (disposed) return;
         const { setupSyncEngine } = await load();
+        if (disposed) return;
         await nuxtApp.runWithContext(() => setupSyncEngine());
     };
     if (isSignedOutSsrBoot(nuxtApp)) {
@@ -19,5 +26,5 @@ export default defineNuxtPlugin(async () => {
     // for sync from the start. The transport connects right after first paint.
     if (deferPostPaintBootTask(nuxtApp, 'sync engine', setup)) return;
     const { setupSyncEngine } = await load();
-    await setupSyncEngine();
+    if (!disposed) await setupSyncEngine();
 });

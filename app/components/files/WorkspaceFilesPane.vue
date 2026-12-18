@@ -771,7 +771,11 @@ async function refresh() {
         origin.assertCurrent(); readOnly.value = !origin.writable;
         const term = query.value.trim(); const inTrash = trash.value;
         const type = typeFilter.value; const projectId = projectFilter.value; const pageSize = limit.value;
-        const palette = term && !inTrash ? (await import('~/composables/search/useCommandPalette')).useCommandPalette() : null;
+        // The first Files search can beat the shell's idle registration of
+        // document and file sources. Wait for them before warming the index.
+        const search = term && !inTrash ? await import('~/composables/search/useCommandPalette') : null;
+        if (search) await search.ensurePaletteHostContext();
+        const palette = search?.useCommandPalette();
         if (palette && !palette.getCoordinator()) await palette.warm();
         if (disposed || current !== generation) return;
         // Observe the bounded result itself. Changes to unrelated transfers or

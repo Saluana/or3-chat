@@ -8,6 +8,8 @@ import renderer from '../portable-frame.get';
 it.each([
     ['/or3/portable-frame', 'no-store'],
     ['/or3/portable-frame?v=', 'no-store'],
+    ['/or3/portable-frame?v=previous-deployment', 'no-store'],
+    [PORTABLE_FRAME_URL + '&v=other', 'no-store'],
     ['/or3/portable-frame?v=one&v=two', 'no-store'],
     [PORTABLE_FRAME_URL, 'public, max-age=31536000, immutable'],
 ])('keeps the fixed portable relay and its containment headers at %s', async (path, cache) => {

@@ -397,6 +397,9 @@ ${PORTABLE_WIRE_GUARD_SOURCE}
 export const PORTABLE_FRAME_SCRIPT_HASH =
     'sha256-i6N7GbIsglXvcoVsMu62triVcGf3sM+r4g2uZ0Mbsho=';
 
+// Bump the prefix when changing only the surrounding document or response policy.
+export const PORTABLE_FRAME_VERSION = '1-' + PORTABLE_FRAME_SCRIPT_HASH;
+
 /** The frame document: inert markup plus the hash-authorised relay script. */
 export const PORTABLE_FRAME_DOCUMENT = `<!doctype html>
 <html lang="en">

@@ -48,7 +48,7 @@ export default defineNuxtPlugin(async () => {
     }
 
     // This plugin validates the session itself below, so skip the automatic load.
-    const { data, refresh } = useSessionContext({ autoLoad: false });
+    const { data, pending, refresh } = useSessionContext({ autoLoad: false });
     const nuxtApp = useNuxtApp();
 
     // Only an actual logout needs the full teardown graph, which includes
@@ -131,7 +131,10 @@ export default defineNuxtPlugin(async () => {
         // session (committed after they have started and settled) or an
         // offline workspace opens. Signing in otherwise reloads the app.
         // Registered first, so the database binds before the services start.
+        const initialPayload = data.value;
+        let disposed = false;
         void deferSessionBootTask(nuxtApp, 'workspace database', () => {
+            if (disposed) return;
             window.removeEventListener('offline', enterOfflineWorkspace);
             startWorkspaceDb();
         });
@@ -146,6 +149,14 @@ export default defineNuxtPlugin(async () => {
                 startSessionBootTasks(nuxtApp);
             },
         );
+        const disposeBoot = () => {
+            disposed = true;
+            stopRestoreWatch();
+            window.removeEventListener('offline', enterOfflineWorkspace);
+        };
+        nuxtApp.vueApp.onUnmount(disposeBoot);
+        import.meta.hot?.dispose(disposeBoot);
+        const isCurrent = () => !disposed && !offline.value && data.value === initialPayload;
         // Untracked: this check settles the deferred work itself before it
         // commits a restored session.
         void deferBootTask(nuxtApp, 'session validation', async () => {
@@ -154,26 +165,32 @@ export default defineNuxtPlugin(async () => {
             if (runtimeConfig.public.authProvider === 'basic-auth') {
                 await waitForSsrSessionAge(DEFAULT_SIGNED_OUT_CONFIRM_MS);
             }
+            // A newer identity signal owns its commit guard and reload. Starting
+            // another explicit refresh here would supersede that request.
+            if (!isCurrent() || pending.value) return;
             const validated = await refresh({
                 async shouldCommit(payload) {
+                    if (!isCurrent()) return false;
                     if (payload.session?.authenticated) await settleDeferredBootTasks(nuxtApp);
-                    return true;
+                    return isCurrent();
                 },
-            }).catch(() => { enterOfflineWorkspace(); return undefined; });
+            }).catch(() => { if (isCurrent()) enterOfflineWorkspace(); return undefined; });
+            const canCleanUp = () => !disposed && !pending.value && !offline.value && data.value === validated;
             if (
                 validated &&
-                validated === data.value &&
+                canCleanUp() &&
                 !validated.session?.authenticated &&
                 (await confirmSsrSignedOut()) &&
-                data.value === validated
+                canCleanUp()
             ) {
                 // Clearing an earlier visit's leftovers only matters before the
                 // next sign-in. Wait for an idle moment after the sign-in form
                 // has rendered, then load the cleanup.
-                await new Promise<void>(resolve => void deferBootTask(nuxtApp, 'anonymous cleanup', resolve, { tracked: false }));
-                if (data.value !== validated || offline.value) return;
-                const cleanup = await loadLogoutCleanup();
-                if (data.value === validated && !offline.value) await cleanupAnonymousStartup(cleanup);
+                await deferBootTask(nuxtApp, 'anonymous cleanup', async () => {
+                    if (!canCleanUp()) return;
+                    const cleanup = await loadLogoutCleanup();
+                    if (canCleanUp()) await cleanupAnonymousStartup(cleanup);
+                }, { tracked: false });
             }
         }, { tracked: false });
         return;

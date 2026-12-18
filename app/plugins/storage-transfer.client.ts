@@ -22,6 +22,11 @@ export default defineNuxtPlugin(async (nuxtApp) => {
         return;
     }
 
+    // A deferred import may finish after the app or plugin was replaced.
+    let disposed = false;
+    const cancelStartup = () => { disposed = true; };
+    nuxtApp.vueApp.onUnmount(cancelStartup);
+    import.meta.hot?.dispose(cancelStartup);
     // Both modules load together.
     const loadStorageModules = () => Promise.all([
         import('~/core/storage/providers/gateway-storage-provider'),
@@ -34,8 +39,9 @@ export default defineNuxtPlugin(async (nuxtApp) => {
     // Transfers render nothing on the first paint. A signed-out page starts
     // them when idle; a signed-in page right after its first paint.
     const startDeferred = async () => {
+        if (disposed) return;
         const modules = await loadedStorageModules();
-        if (modules) nuxtApp.runWithContext(() => startStorageTransfers(modules));
+        if (!disposed && modules) nuxtApp.runWithContext(() => startStorageTransfers(modules));
     };
     if (isSignedOutSsrBoot(nuxtApp)) {
         void deferSessionBootTask(nuxtApp, 'storage transfers', startDeferred);
@@ -43,7 +49,7 @@ export default defineNuxtPlugin(async (nuxtApp) => {
     }
     if (deferPostPaintBootTask(nuxtApp, 'storage transfers', startDeferred)) return;
     const modules = await loadedStorageModules();
-    if (modules) startStorageTransfers(modules);
+    if (!disposed && modules) startStorageTransfers(modules);
 
     function startStorageTransfers([{ createGatewayStorageProvider }, { getStorageTransferQueue }]:
         Awaited<ReturnType<typeof loadStorageModules>>): void {

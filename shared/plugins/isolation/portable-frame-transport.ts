@@ -27,11 +27,10 @@
  */
 
 import type { IsolatedWorkerMessagePort } from './worker-runtime';
-import { PORTABLE_FRAME_SCRIPT_HASH } from './portable-frame-document';
+import { PORTABLE_FRAME_VERSION } from './portable-frame-document';
 
-/** The relay hash includes the worker shim. Bump the prefix for changes
- * to the surrounding document or containment headers alone. */
-export const PORTABLE_FRAME_URL = '/or3/portable-frame?v=1-' + encodeURIComponent(PORTABLE_FRAME_SCRIPT_HASH);
+/** The relay hash includes the worker shim. */
+export const PORTABLE_FRAME_URL = '/or3/portable-frame?v=' + encodeURIComponent(PORTABLE_FRAME_VERSION);
 
 /** Message kinds the frame and host exchange. */
 export const FRAME_TO_HOST = {

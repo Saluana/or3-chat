@@ -19,6 +19,7 @@ const confirmSsrSignedOut = vi.fn(async () => true);
 const bindWorkspaceDb = vi.fn(() => vi.fn());
 
 type Payload = { session: null | { authenticated: boolean; user?: { id: string } }; appAccessAllowed: boolean };
+const sessionPending = ref(false);
 const sessionState = ref<Payload>({ session: null, appAccessAllowed: false });
 const refreshSession = vi.fn(async (options?: { shouldCommit?: (payload: Payload) => Promise<boolean> }) => {
     const payload = nextPayload;
@@ -55,7 +56,7 @@ vi.mock('~/composables/auth/confirmClientSignedOut', async (importOriginal) => (
     confirmSsrSignedOut,
 }));
 vi.mock('~/composables/auth/useSessionContext', () => ({
-    useSessionContext: () => ({ data: sessionState, refresh: refreshSession }),
+    useSessionContext: () => ({ data: sessionState, pending: sessionPending, refresh: refreshSession }),
     clearClientWorkspaceSession: vi.fn(),
 }));
 vi.mock('~/db/client', () => ({
@@ -97,6 +98,7 @@ describe('workspace DB plugin on a signed-out server render', () => {
         sessionTasks.length = 0;
         [settleDeferredBootTasks, startSessionBootTasks, logoutCleanup, confirmClientSignedOut, confirmSsrSignedOut, refreshSession, bindWorkspaceDb]
             .forEach(mock => mock.mockClear());
+        sessionPending.value = false;
         sessionState.value = { session: null, appAccessAllowed: false };
         nextPayload = { session: null, appAccessAllowed: false };
         vi.stubGlobal('defineNuxtPlugin', (plugin: () => unknown) => plugin());
@@ -150,6 +152,26 @@ describe('workspace DB plugin on a signed-out server render', () => {
         // The workspace binds before the restored session commits.
         expect(bindWorkspaceDb).toHaveBeenCalledOnce();
         expect(sessionState.value).toEqual(nextPayload);
+        expect(logoutCleanup).not.toHaveBeenCalled();
+    });
+
+    it.each(['pending', 'restored', 'unmounted'])('does not supersede a newer session or start after teardown (%s)', async state => {
+        await boot('basic-auth');
+        if (state === 'pending') sessionPending.value = true;
+        if (state === 'restored') sessionState.value = { session: { authenticated: true }, appAccessAllowed: true };
+        if (state === 'unmounted') scope.stop();
+        await deferred.shift()!();
+        expect(refreshSession).not.toHaveBeenCalled();
+        expect(logoutCleanup).not.toHaveBeenCalled();
+    });
+
+    it('skips delayed cleanup while another identity check is pending', async () => {
+        await boot('basic-auth');
+        const check = deferred.shift()!();
+        await vi.waitFor(() => expect(deferred).toHaveLength(1));
+        sessionPending.value = true;
+        await deferred.shift()!();
+        await check;
         expect(logoutCleanup).not.toHaveBeenCalled();
     });
 
