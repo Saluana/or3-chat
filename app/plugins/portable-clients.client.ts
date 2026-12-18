@@ -25,9 +25,10 @@
 
 import { isPaneShortcut } from '~/composables/plugins/portable-navigation';
 import { PORTABLE_FILE_GRANTS } from '@or3/plugin-sdk';
-import { defineAsyncComponent, h, watch } from 'vue';
+import { defineAsyncComponent, h, watch, type Component } from 'vue';
 import { useRuntimeConfig } from '#imports';
 import type { PluginRuntimeManifestResponse } from '~~/shared/plugins/runtime-manifest';
+import type { WorkspacePluginAdapter } from '~~/shared/plugins/workspace-plugin-coordinator';
 import type { PackageV2PluginDescriptor } from '~~/shared/plugins/runtime-descriptor';
 import { isPluginPauseReason } from '~~/shared/plugins/access-policy';
 import { buildPluginPackageAssetUrl } from '~~/shared/plugins/module-v2-loader';
@@ -36,7 +37,7 @@ import {
     type DashboardPluginPage,
 } from '~/composables/dashboard/useDashboardPlugins';
 import { getWorkspacePluginCoordinator } from '~/composables/plugins/workspace-plugin-coordinator';
-import { clientSourcesReadyWorkspaceId } from '~/composables/plugins/portable-client-sources';
+import { clientSourcesReadyWorkspaceId, loadPortableClientModules } from '~/composables/plugins/portable-client-sources';
 
 import { usePaneApps } from "~/composables/core/usePaneApps";
 import { registerSidebarPage } from "~/composables/sidebar/registerSidebarPage";
@@ -69,6 +70,12 @@ export function isPortableClientDescriptor(
         descriptor.artifact?.kind === 'package-v2' &&
         (descriptor.artifact.client?.isolation === 'iframe' || descriptor.artifact.client?.isolation === 'worker')
     );
+}
+
+function readyPortableDescriptor(manifest: PluginRuntimeManifestResponse, id: string) {
+    const entry = manifest.runtime[id];
+    if (entry?.loadAllowed === true && entry.descriptorStatus === 'ready' &&
+        isPortableClientDescriptor(entry.descriptor)) return entry.descriptor;
 }
 
 /**
@@ -112,7 +119,7 @@ export function createSurfacePage(
     };
 }
 
-export default defineNuxtPlugin(async () => {
+export default defineNuxtPlugin(() => {
     if (!process.client) return;
 
     const runtimeConfig = useRuntimeConfig();
@@ -122,8 +129,45 @@ export default defineNuxtPlugin(async () => {
         return;
     }
 
+    // Register in this turn, before the first manifest refresh. Only the
+    // portable adapter waits for its chunks. Nothing can need teardown until
+    // a current reconcile has actually entered the loaded adapter.
+    let adapter: Required<WorkspacePluginAdapter> | undefined;
+    let loading: ReturnType<typeof createPortableAdapter> | undefined;
+    function load() {
+        return loading ??= createPortableAdapter().then(result => adapter = result).catch(error => {
+            loading = undefined;
+            throw error;
+        });
+    }
+    const unregister = getWorkspacePluginCoordinator().register({
+        name: 'portable',
+        async stop() {
+            clientSourcesReadyWorkspaceId.value = null;
+            await adapter?.stop();
+        },
+        async disconnect() { await adapter?.disconnect(); },
+        async pause(manifest) { await adapter?.pause(manifest); },
+        async reconcile(manifest, isCurrent) {
+            if (!isCurrent()) return;
+            // An empty selection is authoritative, too. Once loaded, the
+            // adapter still needs empty manifests to retire prior sources.
+            if (!adapter) {
+                if (!manifest.enabledPluginIds.some(id => readyPortableDescriptor(manifest, id))) {
+                    clientSourcesReadyWorkspaceId.value = manifest.workspaceId ?? null;
+                    return;
+                }
+                clientSourcesReadyWorkspaceId.value = null;
+            }
+            const runtime = adapter ?? await load();
+            if (isCurrent()) await runtime.reconcile(manifest, isCurrent);
+        },
+    });
+    if (import.meta.hot) import.meta.hot.dispose(() => { void unregister(); });
+});
+
+async function createPortableAdapter(): Promise<Required<WorkspacePluginAdapter>> {
     const [
-        { registerPortableToolCards },
         {
             clearPortableSurfaceRegistrations,
             deactivatePortableClient,
@@ -139,14 +183,8 @@ export default defineNuxtPlugin(async () => {
             reportPortableContributionReadiness,
             setPortableClientSource,
         },
-        { registerPortableTools, toolDiscoveryCode },
         { openPortablePane, portablePaneId },
-    ] = await Promise.all([
-        import('~/composables/plugins/portable-tool-cards'),
-        import('~/composables/plugins/portable-client-runtime'),
-        import('~/composables/plugins/portable-tools'),
-        import('~/composables/plugins/portable-pane'),
-    ]);
+    ] = await loadPortableClientModules();
 
     // If startup times out, the pane can show its own loading state.
     const shouldShowSidebar = async (pluginId: string): Promise<boolean | undefined> => {
@@ -188,11 +226,19 @@ export default defineNuxtPlugin(async () => {
             disposed = true;
             disposeTools();
         });
-        void registerPortableTools(pluginId)
-            .then((dispose) => {
+        // View-only clients never need the tool catalog, file transfers or cards.
+        let failureCode: typeof import('~/composables/plugins/portable-tools').toolDiscoveryCode | undefined;
+        void Promise.all([
+            import('~/composables/plugins/portable-tools'),
+            import('~/composables/plugins/portable-tool-cards'),
+        ])
+            .then(async ([tools, cards]) => {
+                if (disposed) return;
+                failureCode = tools.toolDiscoveryCode;
+                const dispose = await tools.registerPortableTools(pluginId);
                 if (disposed) return dispose();
                 try {
-                    const disposeCards = registerPortableToolCards(pluginId);
+                    const disposeCards = cards.registerPortableToolCards(pluginId);
                     disposeTools = () => {
                         disposeCards();
                         dispose();
@@ -204,8 +250,11 @@ export default defineNuxtPlugin(async () => {
                 reportPortableContributionReadiness(pluginId, 'tools', 'ready', { descriptorKey, workspaceId });
             })
             .catch((error) => {
+                if (disposed) return;
                 console.warn('[portable-clients] tool registration failed', pluginId, error);
-                reportPortableContributionReadiness(pluginId, 'tools', 'failed', { descriptorKey, workspaceId, code: toolDiscoveryCode(error) });
+                reportPortableContributionReadiness(pluginId, 'tools', 'failed', {
+                    descriptorKey, workspaceId, code: failureCode?.(error) ?? 'discovery-failed',
+                });
             });
     };
 
@@ -236,10 +285,8 @@ export default defineNuxtPlugin(async () => {
         // Ready isolated-client descriptors, keyed by plugin id.
         const wanted = new Map<string, PackageV2PluginDescriptor>();
         for (const pluginId of manifest.enabledPluginIds) {
-            const entry = manifest.runtime[pluginId];
-            if (!entry?.loadAllowed || entry.descriptorStatus !== 'ready') continue;
-            if (!isPortableClientDescriptor(entry.descriptor)) continue;
-            wanted.set(pluginId, entry.descriptor);
+            const descriptor = readyPortableDescriptor(manifest, pluginId);
+            if (descriptor) wanted.set(pluginId, descriptor);
         }
 
         // A source that is gone, replaced or running on another workspace is
@@ -273,6 +320,7 @@ export default defineNuxtPlugin(async () => {
             if (registeredPages.has(pluginId)) {
                 if (getPortableClientPause(pluginId)) {
                     await resumePortableClient(pluginId);
+                    if (!isCurrent()) return;
                     registerTools(descriptor, workspaceId);
                 }
                 continue;
@@ -342,7 +390,7 @@ export default defineNuxtPlugin(async () => {
         if (isCurrent()) clientSourcesReadyWorkspaceId.value = workspaceId;
     };
 
-    const unregister = getWorkspacePluginCoordinator().register({
+    return {
         name: 'portable',
         async disconnect() {
             const grants = new Set<string>([...Object.values(PORTABLE_FILE_GRANTS), 'tools.register.client']);
@@ -360,7 +408,6 @@ export default defineNuxtPlugin(async () => {
             }));
         },
         async stop() {
-            clientSourcesReadyWorkspaceId.value = null;
             const ids = new Set([
                 ...listPortableClientSources().map((source) => source.descriptor.id),
                 ...listPortableActivations().map((activation) => activation.pluginId),
@@ -376,9 +423,5 @@ export default defineNuxtPlugin(async () => {
                 if (!pauseIfOpen(id, denied)) await stop(id);
             }
         },
-    });
-    if (import.meta.hot)
-        import.meta.hot.dispose(() => {
-            void unregister();
-        });
-});
+    };
+}

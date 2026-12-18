@@ -26,8 +26,10 @@ export async function listExplorerItems(db: Or3DB, state: ExplorerItemKey[0], me
 
     const hashes = [...new Set(keys.map(key => key[5]).filter(Boolean))];
     const fileMeta = new Map<string, FileMeta>();
-    for (let start = 0; start < hashes.length; start += 100) {
-        for (const row of await db.file_meta.bulkGet(hashes.slice(start, start + 100))) {
+    const batches = Array.from({ length: Math.ceil(hashes.length / 100) }, (_, index) =>
+        db.file_meta.bulkGet(hashes.slice(index * 100, (index + 1) * 100)));
+    for (const batch of await Promise.all(batches)) {
+        for (const row of batch) {
             if (row && !row.deleted) fileMeta.set(row.hash, row);
         }
     }

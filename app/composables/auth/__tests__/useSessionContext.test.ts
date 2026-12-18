@@ -187,6 +187,21 @@ describe('useSessionContext refresh generations', () => {
         expect(context.data.value?.session).toBeNull();
     });
 
+    it.each(['explicit check', 'offline transition'])('never replays a head response after an %s', async operation => {
+        const stale = { session: { authenticated: true, workspace: { id: 'old' } }, appAccessAllowed: true };
+        const fresh = { session: { authenticated: true, workspace: { id: 'new' } }, appAccessAllowed: true };
+        const controller = new AbortController();
+        Object.assign(window, { __or3BootSession: { at: Date.now(), response: Promise.resolve(stale), controller } });
+        fetchMock.mockResolvedValue(fresh);
+        const { useSessionContext, clearClientWorkspaceSession } = await import('../useSessionContext');
+        const context = useSessionContext({ autoLoad: false });
+        if (operation === 'explicit check') await context.refresh({ shouldCommit: () => true });
+        else clearClientWorkspaceSession();
+        expect(controller.signal.aborted).toBe(true);
+        await context.refresh({ dedupe: 'defer' });
+        expect(context.data.value).toEqual(fresh);
+    });
+
     it('ignores an older response that completes after a newer workspace refresh', async () => {
         const older = deferred<TestPayload>();
         const newer = deferred<TestPayload>();

@@ -665,7 +665,7 @@
                     "category": "Providers",
                     "categoryOrder": 2,
                     "order": 8,
-                    "summary": "Basic Auth credentials, first-boot account readiness, invitation codes, and session recovery."
+                    "summary": "Configure Basic Auth credentials, first-boot account readiness, invitation codes and session recovery. Learn how the server-rendered email form preserves focus, typed text and the first sign-in action while the app loads."
                 },
                 {
                     "name": "workspace-templates.md",
@@ -681,7 +681,7 @@
                     "title": "Workspace start screen",
                     "category": "Workspaces",
                     "order": 2,
-                    "summary": "Edit desktop and phone layouts in an expanded editor, preview adaptive desktop widths, browse widgets in a mobile sheet, skip hidden artwork in automatic layouts, save widget variants, upload custom icons, resolve draft conflicts without restoring deleted widgets and publish to your workspace. Manage synced progress, live Markdown, images, links, API parameters, alerts, Dashboard connectors, trusted automatic reads and manual plugin actions."
+                    "summary": "Customize and publish desktop and phone layouts, save widgets and resolve draft conflicts. Learn when widgets are ready, how sandboxed designs load, what requires a connection and how to manage local progress, live sources, alerts, connectors and tools."
                 },
                 {
                     "name": "provider-sqlite.md",
@@ -1088,7 +1088,7 @@
                     "category": "Building plugins",
                     "categoryOrder": 2,
                     "order": 4,
-                    "summary": "Add start screen widgets: portable widgets drawn by the theme from a manifest preview and live views, or trusted Vue components with full control of their look."
+                    "summary": "Build portable widgets with static previews and live views or register trusted Vue widgets. Handle loading, errors and unavailable placements."
                 }
             ]
         }

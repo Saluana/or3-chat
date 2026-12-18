@@ -11,12 +11,13 @@ import { subscribeSource } from './widget-source-runtime';
 
 const props = defineProps<{
     userId: string; workspaceId: string; blockId: string; assetId: string;
-    tools: WidgetTools; preview: boolean; visible: boolean;
+    tools: WidgetTools; preview: boolean; visible: boolean; loading?: boolean;
 }>();
 const emit = defineEmits<{ values: [values: BindingValues | undefined] }>();
 const session = useLocalWorkspaceSession();
 const visibility = useDocumentVisibility();
 const active = computed(() => props.visible && visibility.value === 'visible');
+const interactive = computed(() => active.value && !props.loading);
 const booted = ref(false);
 const finishBoot = () => { booted.value = true; };
 void ensureDeferredBootGroup('tools').then(finishBoot, finishBoot);
@@ -125,15 +126,15 @@ function cancel() {
 // Session refreshes replace the payload even when authorization is unchanged.
 watch([storage, () => access.value?.role, () => access.value?.revision, signature,
     () => JSON.stringify(props.tools), () => props.preview], cancel, { flush: 'sync' });
-watch(active, shown => { if (!shown) pending.value = undefined; });
+watch(interactive, shown => { if (!shown) pending.value = undefined; });
 onBeforeUnmount(cancel);
 function review(event: MouseEvent, button: Button) {
-    if (!event.isTrusted || busy.value || props.preview || !active.value || !access.value || access.value.role === 'viewer') return;
+    if (!event.isTrusted || busy.value || props.preview || !interactive.value || !access.value || access.value.role === 'viewer') return;
     if (button.target.widget.mode === 'interactive') void act(event, button);
     else pending.value = button;
 }
 async function act(event: MouseEvent, button: Button) {
-    if (!event.isTrusted || busy.value || props.preview || !active.value || !access.value || access.value.role === 'viewer') return;
+    if (!event.isTrusted || busy.value || props.preview || !interactive.value || !access.value || access.value.role === 'viewer') return;
     const confirmed = pending.value === button;
     pending.value = undefined;
     const reading = button.target.widget.mode === 'read';

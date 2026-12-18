@@ -28,6 +28,9 @@ import type { SessionPayload } from '~/composables/auth/useSessionContext';
 import { stopWorkspacePluginsAndAwait } from '~/composables/plugins/workspace-plugin-coordinator';
 import { stopAllPortableClientsAndAwait } from '~/composables/plugins/portable-client-runtime';
 import { clearPrivateCaches } from './private-cache-reset';
+import { clearDevicePluginSecrets } from './plugins/device-secrets';
+
+export { clearDevicePluginSecrets };
 
 type SyncEngine = { stop?: () => Promise<void> | void };
 
@@ -78,21 +81,6 @@ export function cleanupConfirmedLogout(
     confirmedLogouts.set(payload, cleanup);
     pendingConfirmedLogouts.set(nuxtApp, cleanup);
     return cleanup;
-}
-
-/** Device plugin credentials have no account namespace; clear before teardown awaits. */
-export function clearDevicePluginSecrets(): void {
-    try {
-        if (typeof localStorage === 'undefined') return;
-        for (let index = localStorage.length - 1; index >= 0; index -= 1) {
-            const key = localStorage.key(index);
-            if (key && (/^or3\.plugin\..+\.secret\./u.test(key) || key.startsWith('or3.plugin.secret.'))) {
-                localStorage.removeItem(key);
-            }
-        }
-    } catch {
-        // Best-effort when browser storage is unavailable.
-    }
 }
 
 /**

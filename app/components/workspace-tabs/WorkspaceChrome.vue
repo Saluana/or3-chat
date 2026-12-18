@@ -103,10 +103,9 @@ import WorkspaceNewTabControl, {
     type WorkspaceNewTabCreateKind,
     type WorkspaceNewTabItem,
 } from './WorkspaceNewTabControl.vue';
+import WorkspaceTabBar from './WorkspaceTabBar.vue';
 import AppIcon from '~/components/ui/AppIcon.vue';
 
-// Mobile first paint needs neither the desktop tab strip nor a closed dialog.
-const WorkspaceTabBar = defineAsyncComponent(() => import('./WorkspaceTabBar.vue'));
 const WorkspaceTabSwitcher = defineAsyncComponent(() => import('./WorkspaceTabSwitcher.vue'));
 
 const props = withDefaults(

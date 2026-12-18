@@ -16,53 +16,49 @@
             description="You're signed in, but this account doesn't have permission to open a workspace. Switch accounts below or ask your administrator for access."
         />
 
-        <!-- Auth surface -->
-        <ClientOnly>
-            <div class="or3-view-stack">
+        <!-- Auth surface. The lock page mounts this on the client only, where
+             provider auth UI adapters register. -->
+        <div class="or3-view-stack">
             <Transition name="or3-reveal" @before-leave="makeLeavingInert">
-            <!-- Provider authentication can succeed while OR3 registration
-                 rejects the identity. Keep account switching reachable. -->
-            <div v-if="authUiComponent" class="space-y-3">
-                <component :is="authUiComponent" />
-                <UButton
-                    v-if="showRetry"
-                    block
-                    size="lg"
-                    color="neutral"
-                    variant="outline"
-                    :icon="refreshIcon"
-                    @click="retrySessionCheck"
-                >
-                    {{ accessReason === 'session-error' ? 'Try again' : 'Retry' }}
-                </UButton>
-            </div>
+                <!-- Provider authentication can succeed while OR3 registration
+                     rejects the identity. Keep account switching reachable. -->
+                <div v-if="authUiComponent" class="space-y-3">
+                    <component :is="authUiComponent" />
+                    <UButton
+                        v-if="showRetry"
+                        block
+                        size="lg"
+                        color="neutral"
+                        variant="outline"
+                        :icon="refreshIcon"
+                        @click="retrySessionCheck"
+                    >
+                        {{ accessReason === 'session-error' ? 'Try again' : 'Retry' }}
+                    </UButton>
+                </div>
 
-            <div v-else class="space-y-3">
-                <UAlert
-                    color="warning"
-                    variant="soft"
-                    title="Auth unavailable"
-                    description="Sign-in is unavailable. Ask your administrator for help."
-                />
-                <UButton
-                    v-if="showRetry"
-                    block
-                    size="lg"
-                    color="neutral"
-                    variant="outline"
-                    :icon="refreshIcon"
-                    @click="retrySessionCheck"
-                >
-                    Retry session check
-                </UButton>
-            </div>
+                <div v-else class="space-y-3">
+                    <UAlert
+                        color="warning"
+                        variant="soft"
+                        title="Auth unavailable"
+                        description="Sign-in is unavailable. Ask your administrator for help."
+                    />
+                    <UButton
+                        v-if="showRetry"
+                        block
+                        size="lg"
+                        color="neutral"
+                        variant="outline"
+                        :icon="refreshIcon"
+                        @click="retrySessionCheck"
+                    >
+                        Retry session check
+                    </UButton>
+                </div>
 
             </Transition>
-            </div>
-            <template #fallback>
-                <div class="h-12 rounded-(--md-border-radius) bg-(--md-surface-variant)/40 animate-pulse" />
-            </template>
-        </ClientOnly>
+        </div>
 
         <!-- Redirect hint -->
         <p

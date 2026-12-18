@@ -1,8 +1,8 @@
 import Dexie from 'dexie';
 import { matchesSidebarTitle } from './title-match';
-import { resolveChatProject } from "~/db/project-workspace";
+import { chatOwnerIn } from '~/db/project-workspace';
 import type { Or3DB } from '~/db/client';
-import type { Thread, Post } from '~/db/schema';
+import type { Thread, Post, ExplorerItemKey } from '~/db/schema';
 import type { UnifiedSidebarItem } from '~/types/sidebar';
 import { getKvByName, tombstoneKvByName } from '~/db/kv';
 import { normalizeProjectData } from '~/utils/projects/normalizeProjectData';
@@ -100,18 +100,26 @@ async function* threadPages(db: Or3DB) {
 /** Count families, not member rows. No message table is read. */
 async function legacyProjectMembers(db: Or3DB, projectId?: string) {
     const legacy = new Set<string>();
-    if (projectId !== undefined) {
-        const project = await db.projects.get(projectId);
-        if (project && !project.deleted) for (const entry of normalizeProjectData(project.data)) {
-            if (entry.kind === "chat" && await resolveChatProject(db, entry.id).catch(() => null) === projectId) legacy.add(entry.id);
-        }
+    if (projectId === undefined) return legacy;
+    const project = await db.projects.get(projectId);
+    if (!project || project.deleted) return legacy;
+    const ids = normalizeProjectData(project.data).flatMap(entry => entry.kind === 'chat' ? [entry.id] : []);
+    if (!ids.length) return legacy;
+    const [threads, owners] = await Promise.all([
+        db.threads.bulkGet(ids),
+        db.projects.where('chat_ids').anyOf(ids).distinct().toArray(),
+    ]);
+    for (const thread of threads) {
+        if (thread && !thread.deleted && !thread.project_id && chatOwnerIn(thread, owners) === projectId) legacy.add(thread.id);
     }
     return legacy;
 }
 
 async function projectThreadRows(db: Or3DB, projectId: string, legacy: ReadonlySet<string>) {
-    const explicit = await db.threads.where("project_id").equals(projectId).toArray();
-    const inherited = await db.threads.bulkGet([...legacy]);
+    const [explicit, inherited] = await Promise.all([
+        db.threads.where("project_id").equals(projectId).toArray(),
+        db.threads.bulkGet([...legacy]),
+    ]);
     return [...new Map([...explicit, ...inherited.filter((row): row is Thread => Boolean(row && !row.project_id))]
         .map(row => [row.id, row])).values()].sort(compare);
 }
@@ -121,58 +129,99 @@ async function* activityThreadPages(db: Or3DB, filter: FamilyFilter, legacy: Rea
     else yield await projectThreadRows(db, filter.projectId, legacy);
 }
 
-export async function readFamilyPage(db: Or3DB, options: { limit: number; type: 'all' | 'thread' | 'document'; filter: FamilyFilter }) {
+interface PageOptions { limit: number; type: 'all' | 'thread' | 'document'; filter: FamilyFilter }
+
+export async function readFamilyPage(db: Or3DB, options: PageOptions) {
+    const [threads, documents] = await Promise.all([
+        readThreadHeaders(db, options),
+        readDocuments(db, options),
+    ]);
+    const top = [...threads,
+        ...documents.map((record) => ({ record, item: documentToSidebar(record) }))].sort((a, b) => compare(a.record, b.record));
+    return { items: top.slice(0, options.limit).map((row) => row.item), hasMore: top.length > options.limit };
+}
+
+// The sparse index includes titles but not created_at. Keep ties at the
+// activity boundary so the final sort can use the same ordering as threads.
+async function recentDocumentIds(db: Or3DB, { limit, filter }: PageOptions) {
+    const ids: string[] = [];
+    let before: ExplorerItemKey | undefined;
+    let boundary: number | undefined;
+    for (;;) {
+        const keys = await db.posts.where('explorer_item_key')
+            .between(['active', 'document'], before ?? ['active', 'document', Dexie.maxKey], true, false)
+            .reverse().limit(100).keys() as unknown as ExplorerItemKey[];
+        for (const [, , updated, title, id] of keys) {
+            if (boundary !== undefined && updated < boundary) return ids;
+            if (filter.excludedIds?.document.has(id)
+                || !matchesSidebarTitle(title, filter.query, 'Untitled Document')) continue;
+            ids.push(id);
+            if (ids.length > limit) boundary = updated;
+        }
+        if (keys.length < 100) return ids;
+        before = keys.at(-1);
+    }
+}
+
+async function readDocuments(db: Or3DB, options: PageOptions) {
+    if (options.type === 'thread' || options.filter.pinned === true) return [];
+    const documents: Post[] = [];
+    const projectId = options.filter.projectId;
+    if (projectId !== undefined) {
+        const project = await db.projects.get(projectId);
+        if (!project || project.deleted) return [];
+        const ids = new Set(normalizeProjectData(project.data).filter(entry => entry.kind === 'doc').map(entry => entry.id));
+        const sources = await db.posts.where('[postType+title]')
+            .equals([PROJECT_POST_TYPES.source, project.id]).toArray();
+        for (const row of sources) {
+            if (row.deleted) continue;
+            const source = readPersistedProjectRecord(ProjectSourceSchema, row.content);
+            if (source?.kind === 'document') ids.add(source.item_id);
+        }
+        for (const row of await db.posts.bulkGet([...ids])) {
+            if (row && documentMatches(row, options.filter)) documents.push(row);
+        }
+    } else {
+        // Small catalogs use getAll on the type index. Avoid loading every
+        // document body in large workspaces, especially during title search.
+        const docs = db.posts.where('postType').equals('doc');
+        const count = await docs.count();
+        if (!count) return [];
+        const rows = count <= 100
+            ? await docs.toArray()
+            : await db.posts.bulkGet(await recentDocumentIds(db, options));
+        for (const row of rows) if (row && documentMatches(row, options.filter)) documents.push(row);
+    }
+    return documents.sort(compare).slice(0, options.limit + 1);
+}
+
+async function readThreadHeaders(db: Or3DB, options: PageOptions) {
+    if (options.type === 'document') return [];
     const resolver = rootResolver(db); const roots = new Set<string>();
     const legacy = await legacyProjectMembers(db, options.filter.projectId);
     const families: Array<{ member: Thread; root: Root }> = [];
-    if (options.type !== 'document') for await (const page of activityThreadPages(db, options.filter, legacy)) {
+    for await (const page of activityThreadPages(db, options.filter, legacy)) {
         resolver.seed(page);
         for (const member of page) {
             if (!allowed(member, options.filter, legacy)) continue;
-            const root = await resolver.resolve(member); if (roots.has(root.id)) continue;
+            // A visible root is already its own original. Only branches need
+            // the asynchronous ancestry walk (including damaged-link handling).
+            const root = member.parent_thread_id ? await resolver.resolve(member) : { id: member.id, original: member };
+            if (roots.has(root.id)) continue;
             roots.add(root.id); families.push({ member, root });
             if (families.length > options.limit) break;
         }
         if (families.length > options.limit) break;
     }
-    const documents: Post[] = [];
-    if (options.type !== 'thread' && options.filter.pinned !== true) {
-        const project = options.filter.projectId === undefined ? undefined : await db.projects.get(options.filter.projectId);
-        const projectDocuments = options.filter.projectId === undefined ? undefined : new Set(project && !project.deleted
-            ? normalizeProjectData(project.data).filter((entry) => entry.kind === 'doc').map((entry) => entry.id) : []);
-        if (project && !project.deleted && projectDocuments) {
-            const sources = await db.posts.where('[postType+title]')
-                .equals([PROJECT_POST_TYPES.source, project.id]).toArray();
-            for (const row of sources) {
-                if (row.deleted) continue;
-                const source = readPersistedProjectRecord(ProjectSourceSchema, row.content);
-                if (source?.kind === 'document') projectDocuments.add(source.item_id);
-            }
-        }
-        if (projectDocuments) {
-            for (const row of await db.posts.bulkGet([...projectDocuments])) {
-                if (row && documentMatches(row, options.filter)) documents.push(row);
-            }
-            documents.sort(compare);
-            documents.splice(options.limit + 1);
-        } else {
-            let before: [number, number, string] | undefined;
-            while (documents.length <= options.limit) {
-                const query = before ? db.posts.where('[updated_at+created_at+id]').below(before) : db.posts.orderBy('[updated_at+created_at+id]');
-                const page = await query.reverse().limit(100).toArray(); if (!page.length) break;
-                for (const row of page) if (documentMatches(row, options.filter)) documents.push(row);
-                const last = page.at(-1)!; before = [last.updated_at, last.created_at, last.id];
-                if (page.length < 100) break;
-                await Dexie.waitFor(new Promise<void>((resolve) => setTimeout(resolve, 0)));
-            }
-        }
-    }
+    const isBranch = (row: Thread) => row.parent_thread_id || row.forked || row.branch_mode === 'compacted';
+    const candidates = families.flatMap(({ member }) => isBranch(member) ? [] : [member.id]);
+    const parents = new Set(candidates.length
+        ? await db.threads.where('parent_thread_id').anyOf(candidates).uniqueKeys()
+        : []);
     const threads: Array<{ record: Thread; item: UnifiedSidebarItem }> = [];
     for (const { member, root } of families) {
         const item = threadToSidebar(member);
-        const related = member.parent_thread_id || member.forked || member.branch_mode === 'compacted'
-            || await db.threads.where('parent_thread_id').equals(member.id).first();
-        if (related) {
+        if (isBranch(member) || parents.has(member.id)) {
             const original = root.original && allowed(root.original, { projectId: options.filter.projectId }, legacy)
                 ? root.original : undefined;
             item.title = original ? original.title || 'Untitled Chat' : item.title;
@@ -181,9 +230,7 @@ export async function readFamilyPage(db: Or3DB, options: { limit: number; type: 
         }
         threads.push({ record: member, item });
     }
-    const top = [...threads,
-        ...documents.map((record) => ({ record, item: documentToSidebar(record) }))].sort((a, b) => compare(a.record, b.record));
-    return { items: top.slice(0, options.limit).map((row) => row.item), hasMore: top.length > options.limit };
+    return threads;
 }
 
 async function legacyFamilyRows(db: Or3DB, rootId: string) {

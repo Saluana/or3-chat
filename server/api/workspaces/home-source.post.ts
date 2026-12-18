@@ -49,7 +49,7 @@ export default defineEventHandler(async event => {
     requireCan(session, 'workspace.read', { kind: 'workspace', id: workspaceId });
     enforceRateLimit(event, checkSyncRateLimit(userId, 'workspace:home:source'));
     recordSyncRequest(userId, 'workspace:home:source');
-    const home = await readWorkspaceHome(event, session, workspaceId);
+    const home = await readWorkspaceHome(event, session, workspaceId, { includeDesigns: false });
     // Only an owner can try an unpublished source. Members can refresh exactly
     // the published specification, including the projection of JSON fields.
     const allowed = preview ? home.canEdit && home.canUploadArtwork : home.layout?.rows.some(row =>

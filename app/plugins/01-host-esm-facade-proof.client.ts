@@ -9,6 +9,9 @@ import {
     publishTrustedHostUiEvidence,
     vueCompilerHelpersMatch,
 } from '~~/shared/plugins/host-esm-facade-runtime';
+import { isSameOrChildPath, useLockPageRuntimeConfig } from '~/core/lock-page/runtime';
+import { ensureHostEsmAbi } from '~/plugins/00-host-esm-facade.client';
+import { deferBootTask } from '~/utils/boot-session';
 
 type FacadeModule = Record<string, unknown>;
 
@@ -35,23 +38,51 @@ async function compiledRenderMatchesHost(): Promise<boolean> {
     }
 }
 
-/** Measure the live import map and publish the kill-gate decision for ModuleV2Loader. */
-export default defineNuxtPlugin(async () => {
+/**
+ * Measure the live import map and publish the kill-gate decision for
+ * ModuleV2Loader. The proof fetches the facades and mounts a probe app, so it
+ * runs beside startup instead of before it: once a workspace or admin page
+ * has painted and the browser is idle, or as soon as trusted plugin
+ * activation asks for it through `$or3TrustedHostUiProof`. The sign-in page
+ * never needs it. Until it settles the published decision stays unproven,
+ * which keeps trusted UI gated.
+ */
+export default defineNuxtPlugin((nuxtApp) => {
     const config = useRuntimeConfig();
     // Runtime adapters are disabled in local-only builds. Development previews
     // still need the host proof even without a managed workspace session.
     if (config.public.ssrAuthEnabled !== true && config.public.pluginDevelopment !== true) return;
-    try {
-        publishTrustedHostUiEvidence(await measureHostFacade());
-    } catch {
-        // An incomplete install or stale cache can leave a facade unavailable.
-        // Keep trusted plugin UI gated while the rest of the workspace boots.
-        publishTrustedHostUiEvidence(null);
-    }
+    let proof: Promise<void> | undefined;
+    const prove = (): Promise<void> => proof ??= measureHostFacade().then(
+        (evidence) => { publishTrustedHostUiEvidence(evidence); },
+        () => {
+            // An incomplete install or stale cache can leave a facade unavailable.
+            // Keep trusted plugin UI gated while the rest of the workspace boots.
+            publishTrustedHostUiEvidence(null);
+        },
+    );
+    const lockRoute = useLockPageRuntimeConfig().route;
+    const needsProof = (path: string) => config.public.ssrAuthEnabled !== true || !isSameOrChildPath(path, lockRoute);
+    const router = useRouter();
+    nuxtApp.hook('app:mounted', () => {
+        if (needsProof(router.currentRoute.value.path)) {
+            // Trusted activation asks for the proof directly; otherwise it
+            // waits until the first paint no longer competes for the network.
+            void deferBootTask(nuxtApp, 'host facade proof', prove);
+            return;
+        }
+        const stop = router.afterEach((to) => {
+            if (!needsProof(to.path)) return;
+            stop();
+            void prove();
+        });
+    });
+    return { provide: { or3TrustedHostUiProof: prove } };
 });
 
 async function measureHostFacade(): Promise<HostEsmFacadeEvidence> {
-    const Sdk = await import('@or3/plugin-sdk');
+    // The facades re-export the published host instances.
+    const [Sdk] = await Promise.all([import('@or3/plugin-sdk'), ensureHostEsmAbi()]);
     const html = document.documentElement.innerHTML;
     const [vueFacade, sdkFacade, vueComponentRendering] = await Promise.all([
         import(/* @vite-ignore */ HOST_ESM_FACADE_IMPORTS.vue) as Promise<FacadeModule>,

@@ -106,6 +106,9 @@
             type="button"
             :aria-pressed="activePageId === LIBRARY_PAGE_ID"
             aria-label="Plugins"
+            @pointerenter="prefetchSidebarPage(LIBRARY_PAGE_ID)"
+            @focus="prefetchSidebarPage(LIBRARY_PAGE_ID)"
+            @pointerdown="prefetchSidebarPage(LIBRARY_PAGE_ID)"
             @click="handlePageSelect(LIBRARY_PAGE_ID)"
         >
             <UIcon :name="libraryPage.icon || iconPageDefault" class="mobile-nav-icon" />
@@ -237,6 +240,9 @@
                                         @touchmove.passive="selectMoreTouch.onTouchmove"
                                         @touchcancel="selectMoreTouch.onTouchcancel"
                                         @touchend="selectMoreTouch.onTouchend($event, filesPage.id)"
+                                        @pointerenter="prefetchSidebarPage(filesPage.id)"
+                                        @focus="prefetchSidebarPage(filesPage.id)"
+                                        @pointerdown="prefetchSidebarPage(filesPage.id)"
                                         @click="onMorePageSelect(filesPage.id)"
                                     >
                                         <span class="more-tile-icon" aria-hidden="true">
@@ -612,7 +618,7 @@ watch(moreOpen, (open) => {
     }
 });
 
-const { listSidebarPages } = useSidebarPages();
+const { listSidebarPages, prefetchSidebarPage } = useSidebarPages();
 const { activePageId, setActivePage } = useActiveSidebarPage();
 const availablePages = computed(() => projectProfileItems('navigation', listSidebarPages.value));
 const filesPage = computed(() =>

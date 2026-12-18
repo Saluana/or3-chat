@@ -32,6 +32,7 @@ vi.mock('~/composables/sidebar/useActiveSidebarPage', () => ({
 
 import SideBar from '../SideBar.vue';
 import SidebarEntityModals from '../SidebarEntityModals.vue';
+import SidebarUnifiedItem from '../SidebarUnifiedItem.vue';
 import SidebarFamilyItem from '../SidebarFamilyItem.vue';
 import SidebarTimeGroupedList from '../SidebarTimeGroupedList.vue';
 import SidebarProjectsSection from '../SidebarProjectsSection.vue';
@@ -170,6 +171,75 @@ describe('mounted sidebar workspace isolation', () => {
         expect((await readFamilyPage(db, { type: 'document', limit: 50, filter: { projectId: 'trash-project' } })).items.map(item => item.id)).toEqual([doc.id]);
     });
 
+    it('mounts row actions on keyboard activation and forwards the selected item', async () => {
+        setHookEngine(createTypedHookEngine(createHookEngine()));
+        const id = crypto.randomUUID();
+        const db = setActiveWorkspaceDb(id);
+        workspaces.push({ id, name: db.name });
+        const item = { id: 'doc', type: 'document' as const, title: 'Manual', updatedAt: 1, createdAt: 1 };
+        // The shared test shim returns a plain { value }. Menu dismissal
+        // needs the reactive state Nuxt provides in the app.
+        const state = vi.spyOn(nuxtImports, 'useState').mockReturnValue(ref(null));
+        wrapper = mount(SidebarUnifiedItem, {
+            props: { item, active: false, timeDisplay: '' },
+            global: { stubs: {
+                UIcon: true,
+                UButton: { template: '<button><slot /></button>' },
+                UPopover: { props: ['open'], template: '<div><slot /><slot v-if="open" name="content" /></div>' },
+            } },
+        });
+        state.mockRestore();
+        expect(wrapper.find('.or3-action-menu').exists()).toBe(false);
+        await wrapper.get('.sb-item-action-anchor button').trigger('keydown', { key: 'Enter' });
+        const rename = wrapper.get('.or3-action-menu').findAll('button').find(button => button.text() === 'Rename');
+        await rename!.trigger('click');
+        expect(wrapper.emitted('rename')).toEqual([[item]]);
+        expect(wrapper.find('.or3-action-menu').exists()).toBe(false);
+    });
+
+    it('applies registered family preference filters even for an absent preference', async () => {
+        const hooks = createTypedHookEngine(createHookEngine());
+        setHookEngine(hooks);
+        vi.stubGlobal('useToast', () => ({ add: vi.fn() }));
+        const id = crypto.randomUUID();
+        const db = setActiveWorkspaceDb(id);
+        workspaces.push({ id, name: db.name });
+        const root = await createThreadInDb(db, { title: 'Original' });
+        await createThreadInDb(db, { title: 'Branch', parent_thread_id: root.id });
+        const filter = vi.fn(async () => ({
+            id: 'preference', name: 'expanded', value: 'true', deleted: false, created_at: 1, updated_at: 1, clock: 1,
+        }));
+        hooks.addFilter('db.kv.getByName:filter:output', filter);
+        wrapper = mount(SidebarTimeGroupedList, {
+            props: { type: 'thread', query: '', activeIds: [] },
+            global: { stubs: { SidebarUnifiedItem: true, UButton: true } },
+        });
+        await vi.waitFor(() => expect(wrapper!.findAllComponents(SidebarFamilyItem)).toHaveLength(3));
+        expect(filter).toHaveBeenCalledWith(undefined);
+    });
+
+    it('highlights an active branch without replacing the paginated rows', async () => {
+        setHookEngine(createTypedHookEngine(createHookEngine()));
+        vi.stubGlobal('useToast', () => ({ add: vi.fn() }));
+        const id = crypto.randomUUID();
+        const db = setActiveWorkspaceDb(id);
+        workspaces.push({ id, name: db.name });
+        const root = await createThreadInDb(db, { title: 'Original' });
+        const branch = await createThreadInDb(db, { title: 'Branch', parent_thread_id: root.id });
+        wrapper = mount(SidebarTimeGroupedList, {
+            props: { type: 'thread', query: '', activeIds: [] },
+            global: { stubs: { SidebarUnifiedItem: true, UButton: true } },
+        });
+        const family = () => wrapper!.getComponent(SidebarFamilyItem);
+        await vi.waitFor(() => expect(family().props('active')).toBe(false));
+        const item = family().props('item');
+        await wrapper.setProps({ activeIds: [branch.id] });
+        await vi.waitFor(() => expect(family().props('active')).toBe(true));
+        expect(family().props('item')).toBe(item);
+        await wrapper.setProps({ activeIds: [] });
+        expect(family().props('active')).toBe(false);
+    });
+
     it('pauses kept-alive activity reads and refreshes when shown again', async () => {
         setHookEngine(createTypedHookEngine(createHookEngine()));
         vi.stubGlobal('useToast', () => ({ add: vi.fn() }));
@@ -243,6 +313,34 @@ describe('mounted sidebar workspace isolation', () => {
             await db.threads.update('chat-0', { title: 'Sunflower' });
             await vi.waitFor(() => expect(view.props('displayProjects')).toHaveLength(1));
         } finally { db.threads.hook('reading').unsubscribe(reads); }
+    });
+
+    it('batches child checks and reads only matching recent document bodies across index pages', async () => {
+        const id = `sidebar-index-${crypto.randomUUID()}`;
+        const db = setActiveWorkspaceDb(id); await db.open();
+        workspaces.push({ id, name: db.name });
+        const base = { deleted: false, created_at: 1, updated_at: 1, clock: 1 };
+        await db.threads.bulkPut(Array.from({ length: 60 }, (_, i) => ({
+            ...base, id: 'thread-' + i, title: 'Match', status: 'ready', pinned: false, forked: false,
+        })));
+        await db.posts.bulkPut(Array.from({ length: 130 }, (_, i) => ({
+            ...base, id: 'doc-' + i, title: i < 98 ? 'Other' : 'Match',
+            postType: 'doc', content: '{}', updated_at: i < 103 ? 10 : 2, created_at: i,
+        })));
+        const where = vi.spyOn(db.threads, 'where');
+        const reads: string[] = [];
+        const track = (row: { id: string }) => { reads.push(row.id); return row; };
+        db.posts.hook('reading', track);
+        try {
+            const page = await readFamilyPage(db, { type: 'all', limit: 3, filter: { query: 'Match' } });
+            expect(page.items.map(item => item.id)).toEqual(['doc-102', 'doc-101', 'doc-100']);
+            expect(page.hasMore).toBe(true);
+            expect(where.mock.calls.filter(([index]) => String(index) === 'parent_thread_id')).toHaveLength(1);
+            expect(reads).toHaveLength(5);
+        } finally {
+            where.mockRestore();
+            db.posts.hook('reading').unsubscribe(track);
+        }
     });
 
     it('reads project activity without hydrating unrelated workspace chats and documents', async () => {
@@ -418,6 +516,7 @@ describe('mounted sidebar workspace isolation', () => {
             view.vm.$emit('update:sidebar-query', 'Recoverable');
             await vi.waitFor(() => expect(view.props('docs')).toHaveLength(1));
             view.vm.$emit('delete-document', { id: document.id, title: document.title });
+            await nextTick();
             wrapper.getComponent({ name: 'SidebarEntityModals' }).vm.$emit('confirmDelete');
             await vi.waitFor(async () => {
                 const saved = await db.posts.get(document.id);
@@ -541,8 +640,10 @@ describe('mounted sidebar workspace isolation', () => {
             const view = wrapper.getComponent(Content);
             view.vm.$emit('update:sidebar-query', 'Original');
             await vi.waitFor(() => expect(view.props('docs')).toHaveLength(1));
-            const modals = wrapper.getComponent(Modals);
+            expect(wrapper.findComponent(Modals).exists()).toBe(false);
             view.vm.$emit('rename-document', { id: document.id, title: document.title, postType: 'doc' });
+            await vi.waitFor(() => expect(wrapper?.findComponent(Modals).exists()).toBe(true));
+            const modals = wrapper.getComponent(Modals);
             await vi.waitFor(() => expect(modals.props('showRenameModal')).toBe(true));
             modals.vm.$emit('update:renameTitle', 'Renamed in sidebar');
 

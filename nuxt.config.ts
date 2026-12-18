@@ -1,6 +1,7 @@
 import { operator } from './shared/config/source-env';
 // https://nuxt.com/docs/api/configuration/nuxt-config
 import { useRuntimeConfig as useBuildRuntimeConfig } from '@nuxt/kit';
+import type { Plugin } from 'vite';
 import { writeFileSync, existsSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
 import { brotliCompressSync, gzipSync } from 'node:zlib';
 import { basename, dirname, join, resolve, sep } from 'path';
@@ -87,6 +88,33 @@ const localPackageAliases = [...localPackages.aliases];
 
 // Client asset output, recorded at build so the manifest hook can inspect files.
 let clientAssetsDir: string | undefined;
+
+// Vite waits for CSS before evaluating a dynamic import. Filtering only the
+// SSR manifest leaves an empty stylesheet in the provider and theme imports,
+// which then fetch it after the app entry runs. Remove the dependency before
+// Vite constructs those lists. URL assets and real styles remain untouched.
+const omitEmptyStyleDependencies: Plugin = {
+    name: 'or3:omit-empty-style-dependencies',
+    apply: 'build',
+    applyToEnvironment: environment => environment.config.consumer === 'client',
+    augmentChunkHash: () => 'or3:omit-empty-style-dependencies:v1',
+    generateBundle: {
+        order: 'pre',
+        handler(_output, bundle) {
+            for (const chunk of Object.values(bundle)) {
+                if (chunk.type !== 'chunk' || !chunk.viteMetadata) continue;
+                const { importedCss } = chunk.viteMetadata;
+                for (const file of importedCss) {
+                    const asset = bundle[file];
+                    if (asset?.type !== 'asset' || !file.endsWith('.css')) continue;
+                    const css = typeof asset.source === 'string' ? asset.source : new TextDecoder().decode(asset.source);
+                    if (!css.trim()) importedCss.delete(file);
+                }
+            }
+        },
+    },
+};
+
 const UNHASHED_IMAGE_CACHE = {
     headers: { 'cache-control': 'public,max-age=604800,stale-while-revalidate=86400' },
 };
@@ -839,6 +867,7 @@ export default defineNuxtConfig({
         plugins: [
             stripBrokenOpenRouterSourcemapsPlugin(),
             mermaidFramePlugin(),
+            omitEmptyStyleDependencies,
             compactGeneratedDataPlugin(),
             compactClientChunksPlugin(),
         ],
@@ -948,11 +977,45 @@ export default defineNuxtConfig({
                                     test: /\/app\/utils\/markdown\/mermaid-frame\.mjs$/,
                                     entriesAware: true,
                                 },
-                                { name: 'startup', tags: ['$initial'], maxSize: 500_000 },
+                                // Sizes are measured before minification. Smaller
+                                // limits split startup into many serial requests;
+                                // this keeps the first paint's code in a few
+                                // chunks, far below the per-chunk budget once
+                                // minified. (A group's minSize drops the whole
+                                // group when it is smaller; it does not merge
+                                // small splits, so it is not used here.)
+                                { name: 'startup', tags: ['$initial'], maxSize: 2_000_000 },
+                                // Every theme uses these helpers. In particular,
+                                // defineTheme's validator imports chat-empty-state,
+                                // also used by PageShell. If the shell claims it
+                                // first, even the sign-in theme imports all of chat.
+                                {
+                                    name: 'shared-theme-helpers',
+                                    test: /\/app\/theme\/_shared\/(?:define-theme|selector-styles|control-recipes)\.ts$/,
+                                },
+                                {
+                                    // A group also captures its roots' dependencies.
+                                    // Claim the sign-in page's dependencies before the
+                                    // chat shell does, so signing in never downloads
+                                    // the shell. The shell imports the shared modules
+                                    // from this chunk instead.
+                                    name: 'lock-page',
+                                    test: (id: string) => {
+                                        const path = id.replaceAll('\\', '/');
+                                        return path.includes('/app/pages/welcome.vue') ||
+                                            path.includes('/app/components/lock-page/') ||
+                                            /\/[A-Za-z]+LockPage(?:\.client)?\.vue/.test(path) ||
+                                            // Provider UI plugins import their sidebar
+                                            // button at startup on every page; from
+                                            // here it arrives with the page's code
+                                            // instead of a serial request.
+                                            /\/SidebarAuthButton[A-Za-z]*(?:\.client)?\.vue/.test(path);
+                                    },
+                                },
                                 {
                                     name: 'chat-shell',
                                     test: (id: string) => id.replaceAll('\\', '/').includes('/app/components/PageShell.vue'),
-                                    maxSize: 500_000,
+                                    maxSize: 2_000_000,
                                 },
                                 {
                                     // A theme's definition and icons
@@ -991,20 +1054,27 @@ export default defineNuxtConfig({
             // Dynamic imports still load on navigation and NuxtLink keeps its
             // interaction prefetch. Avoid fetching every possible route from
             // SSR-generated <link rel="prefetch"> tags during initial load.
-            // Manual chunk groups have no component facade in Vite's manifest.
-            // Restore the rendered shell's lookup so its code/CSS can load with
-            // the document instead of after the main entry has executed.
-            const shellChunks = Object.entries(manifest).filter(([, resource]) => resource.name === 'chat-shell');
-            const shell = shellChunks[0];
-            if (shell) {
-                manifest['components/PageShell.vue'] = {
-                    ...shell[1],
-                    imports: [...new Set([
-                        ...(shell[1].imports ?? []),
-                        ...shellChunks.slice(1).map(([key]) => key),
-                    ])],
-                };
+            // Circular imports between split chunks can leave a sibling out
+            // of the renderer's precomputed dependencies. Include the whole
+            // initial group and restore the SSR keys for manual page groups.
+            const groupKeys = (name: string) => Object.keys(manifest).filter(key => manifest[key]?.name === name);
+            const startup = groupKeys('startup');
+            for (const entry of Object.values(manifest)) {
+                if (entry.isEntry && entry.name === 'entry') {
+                    entry.imports = [...new Set([...(entry.imports ?? []), ...startup])];
+                }
             }
+            const registerGroup = (name: string, key: string) => {
+                const [first, ...others] = groupKeys(name);
+                if (!first) return;
+                const resource = manifest[first]!;
+                manifest[key] ??= {
+                    ...resource,
+                    imports: [...new Set([...(resource.imports ?? []), ...others])],
+                };
+            };
+            registerGroup('chat-shell', 'components/PageShell.vue');
+            registerGroup('lock-page', 'pages/welcome.vue');
             // Theme stylesheets are URL assets: the theme plugin links only the
             // active one. A preload here fetches inactive themes too, and its
             // crossorigin mode differs from the theme link, downloading twice.

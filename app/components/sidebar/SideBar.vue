@@ -72,6 +72,7 @@
     </div>
 
     <SidebarEntityModals
+        v-if="entityModalsActivated"
         :rename-modal-props="renameModalProps"
         :show-rename-modal="showRenameModal"
         :rename-title="renameTitle"
@@ -466,8 +467,7 @@ if (sidebarOpen) {
     });
 }
 
-onMounted(async () => {
-    await nextTick();
+onMounted(() => {
     if (sidebarDisposed) return;
     if (isMobile.value && sidebarOpen && !sidebarOpen.value) {
         mobileQueryWarmTimer = setTimeout(() => {
@@ -814,6 +814,10 @@ function handleCreateInProjectFolder(payload: { kind: 'chat' | 'document'; proje
 
 // ---- Project Rename Modal Logic ----
 const showRenameProjectModal = ref(false);
+const entityModalsActivated = ref(false);
+watch([showRenameModal, showRenameProjectModal, deleteTarget], ([rename, project, target]) => {
+    if (rename || project || target) entityModalsActivated.value = true;
+});
 const renameProjectId = ref<string | null>(null);
 const renameProjectName = ref('');
 
@@ -979,7 +983,9 @@ const addToProjectModalProps = createSidebarModalProps(
     }
 );
 
-watch(() => Boolean(sidebarQuery.value.trim() || addTarget.value), bindProjectQuery);
+watch(() => Boolean(sidebarQuery.value.trim() || addTarget.value), () => {
+    if (workspaceQueriesMounted) bindProjectQuery();
+});
 
 const projectSelectOptions = computed(() =>
     projects.value.map((p) => ({ label: p.name, value: p.id }))

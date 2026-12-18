@@ -7,6 +7,7 @@ import {
     FRAME_TO_HOST,
     HOST_TO_FRAME,
     PORTABLE_FRAME_SANDBOX,
+    PORTABLE_FRAME_URL,
     PortableOpaqueSandbox,
     type HostFrameElementPort,
 } from '../portable-frame-transport';
@@ -283,6 +284,7 @@ describe('portable sandbox transport (4.1)', () => {
 
         expect(harness.attributes.get('sandbox')).toBe(PORTABLE_FRAME_SANDBOX);
         expect(harness.attributes.get('sandbox')).not.toContain('allow-same-origin');
+        expect(harness.attributes.get('src')).toBe(PORTABLE_FRAME_URL);
         expect(harness.removed()).toBe(false);
         if (result.status !== 'started') throw new Error('sandbox did not start');
         result.runtime.dispose();

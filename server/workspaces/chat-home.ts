@@ -98,14 +98,65 @@ function parseRecord(raw: string | null): RecordValue {
     throw unavailable();
 }
 
-export async function readWorkspaceHome(event: H3Event, session: SessionContext, workspaceId: string): Promise<WorkspaceHomeSettings> {
+// Layout validation bounds the fan-out to 32 unique assets. A slow or missing
+// object must not hold up sign-in or suppress other widgets. Late reads never
+// mutate the response, and omitted designs still have the authorized media route.
+async function inlineDesigns(current: RecordValue, media: NonNullable<ReturnType<typeof mediaStore>>) {
+    const ids = [...generatedAssetIds(current.layout)];
+    if (!ids.length) return;
+    const available = new Map<string, string>();
+    const reads = ids.map(async id => {
+        const asset = current.assets[id];
+        if (!asset || asset.mime !== 'text/plain' || asset.provider !== media.provider) return;
+        try {
+            const bytes = await media.store.read(asset.id);
+            if (bytes.byteLength > 65536 || !isUtf8(bytes)) return;
+            const html = Buffer.from(bytes).toString('utf8');
+            if (html.trim()) available.set(id, html);
+        } catch { /* Leave this id for the media route. */ }
+    });
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    await Promise.race([Promise.all(reads), new Promise<void>(resolve => { timer = setTimeout(resolve, 250); })]);
+    clearTimeout(timer);
+    let remaining = 512 * 1024 - 2;
+    const designs: Record<string, string> = {};
+    for (const id of ids) {
+        const html = available.get(id);
+        if (!html) continue;
+        const size = id.length + 4 + Buffer.byteLength(JSON.stringify(html));
+        if (size > remaining) continue;
+        designs[id] = html;
+        remaining -= size;
+    }
+    return Object.keys(designs).length ? designs : undefined;
+}
+
+export async function readWorkspaceHome(event: H3Event, session: SessionContext, workspaceId: string,
+    { includeDesigns = true } = {}): Promise<WorkspaceHomeSettings> {
     try {
         const settings = getWorkspaceSettingsStore(event);
-        const { revision, layout } = parseRecord(await settings.get(workspaceId, key));
+        const current = parseRecord(await settings.get(workspaceId, key));
+        const { revision, layout } = current;
         const canEdit = Boolean(settings.compareAndSet) && session.role === 'owner' && can(session, 'workspace.settings.manage', {
             kind: 'workspace', id: workspaceId,
         }).allowed;
-        return { revision, layout, canEdit, canUploadArtwork: canEdit && Boolean(mediaStore(event)) };
+        const userId = session.user?.id;
+        const deliver = includeDesigns && session.authenticated && session.workspace?.id === workspaceId &&
+            Object.values(current.assets).some(asset => asset.mime === 'text/plain');
+        let media: ReturnType<typeof mediaStore> = null;
+        if (canEdit || deliver) {
+            try { media = mediaStore(event); }
+            catch { /* A storage outage must not hide the rest of Home. */ }
+        }
+        const result: WorkspaceHomeSettings = { revision, layout, canEdit, canUploadArtwork: canEdit && !!media };
+        if (deliver && userId && media) {
+            const designs = await inlineDesigns(current, media);
+            if (designs) {
+                result.designs = designs;
+                result.designScope = { userId, workspaceId, revision };
+            }
+        }
+        return result;
     } catch {
         return { revision: 0, layout: null, canEdit: false, canUploadArtwork: false, readFailed: true };
     }

@@ -3,7 +3,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { createToolCardFrameBudget } from '~/composables/chat/tool-card-frame-budget';
 import { getForecast } from '~/utils/weather';
 import HomeWeather from '../HomeWeather.vue';
-import { readMemory, updateMemory } from '../widget-memory';
+import { initialWidgetMemory, prefetchWidgetMemories, readMemory, updateMemory } from '../widget-memory';
 import { subscribeSource } from '../widget-source-runtime';
 
 vi.mock('~/utils/weather', () => ({ getForecast: vi.fn() }));
@@ -30,6 +30,16 @@ it('allows explicit activation above twelve visible frames without cycling', asy
     live.delete(last);
     await Promise.resolve();
     expect(live.size).toBe(12);
+});
+
+it('prefetches initial progress by exact scope and releases it after the batch', async () => {
+    const scopes = Array.from({ length: 9 }, () => crypto.randomUUID());
+    await updateMemory(scopes[0]!, { key: 'first', value: true });
+    prefetchWidgetMemories([...scopes, scopes[0]!]);
+    const states = await Promise.all(scopes.map(initialWidgetMemory));
+    expect(states).toEqual([{ first: true }, ...Array(8).fill({})]);
+    await updateMemory(scopes[0]!, null);
+    expect(await initialWidgetMemory(scopes[0]!)).toEqual({});
 });
 
 it('restores retired keys on redesign and clears archived progress on reset', async () => {
@@ -137,21 +147,54 @@ it('keeps an unsaved preview city when a device city arrives', async () => {
     } finally { picker.unmount(); }
 });
 
-async function sandbox() {
+async function sandbox(origin = 'null') {
     const { homeWidgetScript } = await import('~~/shared/workspace-chat-home/frame');
     const doc = document.implementation.createHTMLDocument();
     const root = doc.createElement('main');
     doc.body.append(root);
     const host = {};
-    const frame = new EventTarget();
+    const frame = Object.assign(new EventTarget(), { origin });
     const port = { postMessage: vi.fn(), onmessage: undefined as undefined | ((event: { data: unknown }) => void) };
     // Execute only the fixed renderer against an isolated test document.
+    const observe = vi.fn();
     new Function('window', 'document', 'parent', 'ResizeObserver', homeWidgetScript)(
-        frame, doc, host, class { observe() {} },
+        frame, doc, host, class { observe = observe; },
     );
     frame.dispatchEvent(Object.assign(new Event('message'), { source: host, data: 'widget', ports: [port] }));
-    return { port, root };
+    return { port, root, observe };
 }
+
+it('refuses to accept a widget port in a non-opaque renderer', async () => {
+    const { port } = await sandbox('https://host.example');
+    expect(port.onmessage).toBeUndefined();
+    expect(port.postMessage).not.toHaveBeenCalled();
+});
+
+it('applies initial memory and live values before returning one combined measurement', async () => {
+    const { port, root, observe } = await sandbox();
+    const bounds = vi.spyOn(root, 'getBoundingClientRect').mockReturnValue({ width: 320, height: 171.5 } as DOMRect);
+    port.onmessage!({ data: {
+        html: '<button data-check="done">Task</button><span data-bind="news"></span><div data-weather="animated"></div>',
+        fields: [], state: { done: true }, values: { ':news': ['<img src=x>'] },
+    } });
+    expect(root.querySelector('button')?.getAttribute('aria-pressed')).toBe('true');
+    expect(root.querySelector('span')?.textContent).toBe('<img src=x>');
+    expect(root.querySelector('img')).toBeNull();
+    expect(bounds).toHaveBeenCalledOnce();
+    expect(observe).toHaveBeenCalledExactlyOnceWith(root);
+    expect(port.postMessage).toHaveBeenCalledBefore(observe);
+    expect(port.postMessage.mock.calls).toEqual([[{ keys: ['done'], height: 172, weather: 'animated' }]]);
+});
+
+it('refreshes clocks introduced by a later binding even when the initial repeat was empty', async () => {
+    const { port, root } = await sandbox();
+    port.onmessage!({ data: {
+        html: '<p data-repeat="items"><time data-date></time></p>', fields: [], values: {}, state: {},
+    } });
+    expect(root.querySelector('time')).toBeNull();
+    port.onmessage!({ data: { values: { 'items:value': ['First'] } } });
+    expect(root.querySelector('time')?.textContent).toBe(new Date().toDateString());
+});
 
 it('does not replace a measured height with zero while the pane is hidden', async () => {
     const { port, root } = await sandbox();

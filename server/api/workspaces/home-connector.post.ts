@@ -23,7 +23,7 @@ export default defineEventHandler(async event => {
     const { connector, blockId, assetId, preview, toolName, grant, revision } = parsed.data;
     const session = await requireWorkspaceSession(event);
     if (session.user?.id !== access.userId || session.workspace?.id !== access.workspaceId) throw denied();
-    const home = await readWorkspaceHome(event, session, access.workspaceId);
+    const home = await readWorkspaceHome(event, session, access.workspaceId, { includeDesigns: false });
     const allowed = preview ? home.canEdit && home.canUploadArtwork : home.layout?.rows.some(row =>
         row.cells.some(cell => cell.blocks.some(block => block.kind === 'generated' && block.id === blockId &&
             block.assetId === assetId && JSON.stringify(block.connector) === JSON.stringify(connector))));

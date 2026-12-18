@@ -118,15 +118,20 @@ export class WorkspacePluginCoordinator {
                 this.#schedulePlanCheck(checked);
                 if (!checked && isOnline()) manifest = withoutEndedPlans(this.#accepted);
                 if (!manifest) return;
-                for (const adapter of this.#adapters) {
-                    if (!current()) return;
-                    try {
-                        if (!checked && adapter.pause) await adapter.pause(manifest);
-                        else await adapter.reconcile(manifest, () => current() && this.#adapters.has(adapter));
-                    } catch (error) {
-                        if (current()) this.options.onError(new Error(`${adapter.name} reconciliation failed`, { cause: error }));
+                const snapshot = manifest;
+                const adapters = [...this.#adapters];
+                const results = await Promise.allSettled(adapters.map(async adapter => {
+                    const isCurrent = () => current() && this.#adapters.has(adapter);
+                    if (!isCurrent()) return;
+                    if (!checked && adapter.pause) await adapter.pause(snapshot);
+                    else await adapter.reconcile(snapshot, isCurrent);
+                }));
+                results.forEach((result, index) => {
+                    const adapter = adapters[index]!;
+                    if (result.status === 'rejected' && current() && this.#adapters.has(adapter)) {
+                        this.options.onError(new Error(`${adapter.name} reconciliation failed`, { cause: result.reason }));
                     }
-                }
+                });
             } catch (error) {
                 if (current()) this.options.onError(error);
             }

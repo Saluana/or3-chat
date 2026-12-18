@@ -67,6 +67,103 @@ test('an invite link keeps a valid token for a later sign-up, and ignores a forg
     expect((await (await request).allHeaders()).cookie).toContain('or3_invite_token=');
 });
 
+/** Hold every script request, so the page is only its server-rendered HTML until released. */
+async function holdScripts(page: Page): Promise<() => void> {
+    let release!: () => void;
+    const released = new Promise<void>((resolve) => { release = resolve; });
+    await page.route('**/*', async (route) => {
+        if (route.request().resourceType() === 'script') await released;
+        await route.fallback();
+    });
+    return release;
+}
+
+// The welcome page renders the Basic Auth form on the server. A tap or Enter
+// made before the app hydrates must act once the provider form takes over.
+test('the welcome form acts on input made before the app loads', async ({ page, browser }, info) => {
+    const welcome = `/welcome?next=${encodeURIComponent('/shop/early-sign-in')}`;
+    const address = `early-${crypto.randomUUID()}@example.test`;
+
+    // Desktop keyboard: type and press Enter while the app's scripts are held.
+    const releaseDesktop = await holdScripts(page);
+    await page.goto(welcome, { waitUntil: 'commit' });
+    const field = page.getByRole('textbox', { name: 'Email address', exact: true });
+    await expect(field).toBeVisible({ timeout: 30_000 });
+    // The server's head script is listening; the app has not hydrated.
+    expect(await page.evaluate(() => '__or3LockIntent' in window)).toBe(true);
+    await field.fill(address);
+    await field.press('Enter');
+    await expect(page.getByRole('button', { name: 'Continue with email', exact: true })).toHaveAttribute('aria-disabled', 'true');
+    const desktopRelease = performance.now();
+    releaseDesktop();
+    // Invite-only registration: Continue opens Create Account with the address.
+    const register = page.getByRole('dialog', { name: 'Create your account', exact: true });
+    await expect(register).toBeVisible({ timeout: 30_000 });
+    const desktopDialogMs = Math.round(performance.now() - desktopRelease);
+    await expect(register.getByRole('textbox', { name: 'Email', exact: true })).toHaveValue(address);
+    await expect(page.getByRole('dialog')).toHaveCount(1);
+    expect(page.url()).not.toContain(encodeURIComponent(address));
+    expect(page.url()).not.toContain(address);
+    expect(await page.evaluate((typed) => [localStorage, sessionStorage].some((store) =>
+        Object.keys(store).some((key) => store.getItem(key)?.includes(typed))), address)).toBe(false);
+    await saveEvidence(info, 'early-enter-desktop', { body: await page.screenshot(), contentType: 'image/png' });
+
+    // Phone touch: tap Sign in before hydration, twice, then Continue.
+    const phone = await browser.newContext({ baseURL: new URL(page.url()).origin, viewport: { width: 390, height: 844 }, hasTouch: true });
+    try {
+        const tab = await phone.newPage();
+        const releasePhone = await holdScripts(tab);
+        await tab.goto(welcome, { waitUntil: 'commit' });
+        const phoneField = tab.getByRole('textbox', { name: 'Email address', exact: true });
+        await expect(phoneField).toBeVisible({ timeout: 30_000 });
+        await phoneField.fill(address);
+        const signInLink = tab.getByRole('button', { name: 'Sign in', exact: true });
+        const continueButton = tab.getByRole('button', { name: 'Continue with email', exact: true });
+        await signInLink.tap();
+        await expect(signInLink).toHaveAttribute('aria-disabled', 'true');
+        await expect(continueButton).toHaveAttribute('aria-disabled', 'true');
+        // Locator.tap waits for aria-disabled to clear. Send real touches to
+        // both controls while the first action is still pending.
+        for (const button of [signInLink, continueButton]) {
+            const box = await button.boundingBox();
+            if (!box) throw new Error('Expected a visible pending action');
+            await tab.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
+        }
+        await expect(tab.locator('[data-or3-ssr-auth-form]')).toHaveAttribute('data-or3-pending', 'sign-in');
+        const phoneRelease = performance.now();
+        releasePhone();
+        const signIn = tab.getByRole('dialog', { name: 'Welcome back', exact: true });
+        await expect(signIn).toBeVisible({ timeout: 30_000 });
+        const phoneDialogMs = Math.round(performance.now() - phoneRelease);
+        await expect(signIn.getByRole('textbox', { name: 'Email', exact: true })).toHaveValue(address);
+        await expect(tab.getByRole('dialog')).toHaveCount(1);
+        expect(await tab.evaluate(() => '__or3LockIntent' in window)).toBe(false);
+        expect(await tab.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+        await saveEvidence(info, 'early-sign-in-phone', { body: await tab.screenshot(), contentType: 'image/png' });
+        await saveEvidence(info, 'script-release-to-dialog', {
+            body: JSON.stringify({ desktopDialogMs, phoneDialogMs }), contentType: 'application/json',
+        });
+    } finally { await phone.close(); }
+
+    // Continue must still go through the provider's native email validation.
+    // A rejected action leaves the address editable and the input focused.
+    const releaseInvalid = await holdScripts(page);
+    await page.goto(welcome, { waitUntil: 'commit' });
+    await field.fill('incomplete');
+    await field.press('Enter');
+    await expect(page.locator('[data-or3-ssr-auth-form]')).toHaveAttribute('data-or3-pending', 'continue');
+    releaseInvalid();
+    const providerField = page.locator('.lock-page-auth form input[type="email"]');
+    await expect(providerField).toHaveValue('incomplete', { timeout: 30_000 });
+    await expect(providerField).toBeFocused();
+    expect(await providerField.evaluate((node: HTMLInputElement) => node.validity.typeMismatch)).toBe(true);
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    await providerField.fill(address);
+    await providerField.press('Enter');
+    await expect(register).toBeVisible();
+    await expect(register.getByRole('textbox', { name: 'Email', exact: true })).toHaveValue(address);
+});
+
 for (const [label, viewport] of [
     ['desktop', { width: 1440, height: 900 }],
     ['mobile', { width: 390, height: 844 }],

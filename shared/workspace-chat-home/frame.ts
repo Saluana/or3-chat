@@ -1,11 +1,24 @@
 import { frameBindings } from './frame-bindings';
+import { containedViewCsp } from '../plugins/isolation/contained-view-policy';
 export const widgetAttributes = 'alt data-src data-href data-classes class style title aria-label max value data-field data-countdown data-ended data-date data-weather data-clock data-check data-daily data-timer data-minutes data-bind data-repeat data-format data-if data-class-if data-progress';
 export const widgetTags = 'img a div span p small strong em b i h1 h2 h3 h4 ul ol li section article header footer br hr time button progress style';
+
+const controlAttributes = ['data-check', 'data-timer'];
+const controlSelector = controlAttributes.map(name => 'button[' + name + ']').join(',');
+const controlAttribute = new RegExp('(?:' + controlAttributes.join('|') + ')(?=[\\s=/>])', 'i');
+// An HTML parser folds tag and attribute names to lowercase. Check for the
+// tokens independently so quoted '>' and malformed spacing cannot hide a key.
+// Only the sandbox parses the design and decides which keys actually exist.
+export function mayHaveWidgetControls(html: string) {
+    return /<button[\s/>]/i.test(html) && controlAttribute.test(html);
+}
+
 /** Only this fixed program runs in the opaque-origin frame. User markup is
  * parsed in an inert template, then rebuilt from allowed HTML primitives. */
 export const homeWidgetScript = String.raw`
 'use strict';
 window.addEventListener('message', function connect(event) {
+    if (window.origin !== 'null') return;
     if (event.source !== parent || event.data !== 'widget' || !event.ports[0]) return;
     window.removeEventListener('message', connect);
     const port = event.ports[0];
@@ -38,7 +51,9 @@ ${frameBindings}
     root.addEventListener('keydown', e => { if (e.key === 'Enter') follow(e); });
     const pad = n => String(n).padStart(2, '0');
     const today = () => new Date().toDateString();
+    let needsRefresh = false;
     function refresh() {
+        if (!needsRefresh) return;
         for (const el of root.querySelectorAll('[data-date]')) el.textContent = today();
         for (const el of root.querySelectorAll('[data-clock]')) el.textContent = new Date().toLocaleTimeString();
         for (const el of root.querySelectorAll('[data-countdown]')) {
@@ -67,14 +82,14 @@ ${frameBindings}
     });
     let weather = false;
     let lastHeight = -1;
-    function reportSize() {
+    function reportSize(keys) {
         const rect = root.getBoundingClientRect();
         // A collapsed pane cannot supply meaningful layout measurements.
         if (lastHeight >= 0 && !rect.width) return;
         const height = Math.ceil(rect.height);
         if (height === lastHeight) return;
         lastHeight = height;
-        port.postMessage({ height, weather });
+        port.postMessage(keys ? { keys, height, weather } : { height, weather });
     }
     port.onmessage = ({data}) => {
         try {
@@ -90,8 +105,9 @@ ${frameBindings}
                     reportSize();
                 }
             }
-            if (!data.state) return;
-            state = data.state;
+            if (!data.state && (fields || typeof data.html !== 'string')) return;
+            state = data.state ?? {};
+            let initialKeys;
             if (!fields) {
                 fields = Object.create(null);
                 for (const field of data.fields) {
@@ -120,20 +136,28 @@ ${frameBindings}
                         /^[·○◯●◦☐]$/.test(mark.textContent.trim()) &&
                         mark.nextSibling?.nodeType === 3 && mark.nextSibling.textContent.trim()) mark.remove();
                 }
-                prepareBindings();
+                prepareBindings(data.values);
                 const keys = new Set();
-                for (const el of root.querySelectorAll('button[data-check],button[data-timer]'))
+                for (const el of root.querySelectorAll('${controlSelector}'))
                     keys.add(el.dataset.check ?? el.dataset.timer);
-                port.postMessage({ keys: [...keys] });
-
-                if (root.querySelector('[data-date],[data-clock],[data-countdown],[data-daily],[data-timer]')) setInterval(refresh, 1000);
-                return;
+                const timed = root.querySelector('[data-date],[data-clock],[data-countdown],[data-daily],[data-timer]');
+                // Repeated rows may introduce clocks when new values arrive.
+                needsRefresh = !!(timed || keys.size || templates.length);
+                if (timed) setInterval(refresh, 1000);
+                // An older host sends an empty state placeholder and waits
+                // for keys before it supplies the real state and bindings.
+                if (!data.state || (!data.values && !Object.keys(state).length)) {
+                    port.postMessage({ keys: [...keys] });
+                    return;
+                }
+                initialKeys = [...keys];
             }
-            if (lastHeight === -1) new ResizeObserver(reportSize).observe(root);
+            const first = lastHeight === -1;
             refresh();
             // A hidden frame may not receive ResizeObserver deliveries until it
             // becomes visible. The host needs the initial measurement to show it.
-            reportSize();
+            reportSize(initialKeys);
+            if (first) new ResizeObserver(() => reportSize()).observe(root);
         } catch { port.postMessage({ failed: true }); }
     };
 });
@@ -153,3 +177,22 @@ button[data-check]::before{content:'○  '}button[aria-pressed=true]::before{con
 [data-format=markdown] :where(th,td){padding:.25em .45em;text-align:start;border-bottom:1px solid color-mix(in srgb,currentColor 18%,transparent)}
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 </style></head><body><main></main><script>${homeWidgetScript}</script></body></html>`;
+
+// Pin the exact fixed script, like the portable relay. The delivery test
+// recomputes this digest from the script in the actual document.
+const scriptHash = 'sha256-dDDnbN7BhimgfqpQOPZtxgCgzbWo9CUXqtjLCv1vcgw=';
+let rendererDocument: string | undefined;
+
+/** Only host-owned bytes belong here. The design travels over a private port.
+ * Meta CSP cannot impose an ancestor policy or sandbox a frame. The embedding
+ * iframe must always set sandbox="allow-scripts" before assigning srcdoc. */
+export function widgetRendererDocument(): string {
+    if (rendererDocument === undefined) {
+        const policy = containedViewCsp({}, scriptHash).split('; ')
+            .filter(directive => !/^(frame-ancestors|sandbox)\b/.test(directive))
+            .join('; ');
+        rendererDocument = homeWidgetDocument.replace('<head>',
+            '<head><meta http-equiv="Content-Security-Policy" content="' + policy + '">');
+    }
+    return rendererDocument;
+}

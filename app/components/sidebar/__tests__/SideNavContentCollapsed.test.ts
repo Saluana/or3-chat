@@ -38,10 +38,12 @@ const mockListSidebarPages = ref(defaultMockPages.map((page) => ({ ...page })));
 const mockActivePageId = ref('sidebar-home');
 const mockSetActivePage = vi.fn().mockResolvedValue(true);
 const mockToastAdd = vi.fn();
+const mockPrefetch = vi.fn();
 
 vi.mock('~/composables/sidebar/useSidebarPages', () => ({
     useSidebarPages: () => ({
         listSidebarPages: mockListSidebarPages,
+        prefetchSidebarPage: mockPrefetch,
     }),
 }));
 
@@ -133,6 +135,18 @@ describe('SideNavContentCollapsed', () => {
         // Dashboard now sits with Home at the top of the rail.
         await wrapper.find('#btn-dashboard').trigger('click');
         expect(wrapper.emitted('toggle-dashboard')).toHaveLength(1);
+    });
+
+    it('warms a page on hover, focus and press without selecting it', async () => {
+        const wrapper = mountRail();
+        const button = wrapper.get('#btn-page-test-page-1');
+        for (const event of ['pointerenter', 'focus', 'pointerdown']) {
+            await button.trigger(event);
+            expect(mockPrefetch).toHaveBeenCalledWith('test-page-1');
+            mockPrefetch.mockClear();
+        }
+        expect(mockSetActivePage).not.toHaveBeenCalled();
+        wrapper.unmount();
     });
 
     it('handles page selection with canActivate success', async () => {

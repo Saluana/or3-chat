@@ -5,7 +5,11 @@ import { useRuntimeConfig } from '#imports';
 import { useSessionContext } from '~/composables/auth/useSessionContext';
 import { useHooks } from '~/core/hooks/useHooks';
 import { getWorkspacePluginCoordinator } from '~/composables/plugins/workspace-plugin-coordinator';
+import { applyTrustedEditorExtensions } from '~/composables/plugins/trusted-editor';
+import { TrustedV2ClientManager, installTrustedV2ClientManager } from '~/composables/plugins/trusted-v2-manager';
 import type { PackageV2PluginDescriptor } from '~~/shared/plugins/runtime-descriptor';
+import type { ModuleV2Loader } from '~~/shared/plugins/module-v2-loader';
+import { ensureHostEsmAbi } from '~/plugins/00-host-esm-facade.client';
 
 function pluginDefinition(module: unknown, descriptor: PackageV2PluginDescriptor): Or3PluginDefinition {
     const definition = (module as { default?: unknown })?.default as Or3PluginDefinition | undefined;
@@ -62,7 +66,40 @@ async function attachStylesheet(
     return () => link.remove();
 }
 
-export default defineNuxtPlugin(async (nuxtApp) => {
+type TrustedProofApp = { $or3TrustedHostUiProof?: () => Promise<void> };
+
+/** Only an activating trusted package needs the SDK and the module loader. */
+function loadTrustedClientModules() {
+    return Promise.all([
+        import('@or3/plugin-sdk'),
+        import('~~/shared/plugins/host-esm-facade-runtime'),
+        import('~~/shared/plugins/module-v2-loader'),
+        ensureHostEsmAbi(),
+    ]);
+}
+type TrustedClientModules = Awaited<ReturnType<typeof loadTrustedClientModules>>;
+
+async function loadSettingDefaults(
+    descriptor: PackageV2PluginDescriptor,
+    schemaPath: string | undefined,
+    buildAssetUrl: TrustedClientModules[2]['buildPluginPackageAssetUrl'],
+    signal: AbortSignal,
+): Promise<Record<string, PluginJsonValue>> {
+    const defaults: Record<string, PluginJsonValue> = {};
+    if (!schemaPath) return defaults;
+    const url = buildAssetUrl({
+        pluginId: descriptor.id, packageDigest: descriptor.artifact.packageDigest, entryPath: schemaPath,
+    });
+    const response = await fetch(url, { signal, credentials: 'same-origin' });
+    if (!response.ok) throw new Error('Plugin settings schema unavailable');
+    const schema = await response.json() as { properties?: Record<string, { default?: PluginJsonValue }> };
+    for (const [key, property] of Object.entries(schema.properties ?? {})) {
+        if (property.default !== undefined) defaults[key] = property.default;
+    }
+    return defaults;
+}
+
+export default defineNuxtPlugin((nuxtApp) => {
     const config = useRuntimeConfig();
     if (
         config.public.ssrAuthEnabled !== true ||
@@ -70,22 +107,28 @@ export default defineNuxtPlugin(async (nuxtApp) => {
         config.public.admin?.pluginRuntimeV2Enabled !== true
     ) return;
 
-    const [
-        Sdk,
-        { applyTrustedEditorExtensions },
-        { TrustedV2ClientManager, installTrustedV2ClientManager },
-        { createProductionModuleV2Loader, TRUSTED_HOST_FEATURES },
-        { buildPluginPackageAssetUrl },
-    ] = await Promise.all([
-        import('@or3/plugin-sdk'),
-        import('~/composables/plugins/trusted-editor'),
-        import('~/composables/plugins/trusted-v2-manager'),
-        import('~~/shared/plugins/host-esm-facade-runtime'),
-        import('~~/shared/plugins/module-v2-loader'),
-    ]);
-    const loader = createProductionModuleV2Loader({
-        assetUrl: buildPluginPackageAssetUrl,
-        hostExternals: { vue: Vue, '@or3/plugin-sdk': Sdk },
+    // The manager and its coordinator adapter register synchronously. A
+    // workspace without trusted packages never downloads their runtime.
+    let runtime: Promise<{ loader: ModuleV2Loader; modules: TrustedClientModules }> | undefined;
+    const resolveRuntime = () => runtime ??= (async () => {
+        // The proof shares the ABI promise with the SDK import. The loader
+        // still needs the proof's decision before it can resolve a package.
+        const [modules] = await Promise.all([
+            loadTrustedClientModules(),
+            (nuxtApp as TrustedProofApp).$or3TrustedHostUiProof?.(),
+        ]);
+        const [Sdk, { createProductionModuleV2Loader }, { buildPluginPackageAssetUrl }] = modules;
+        return {
+            modules,
+            loader: createProductionModuleV2Loader({
+                assetUrl: buildPluginPackageAssetUrl,
+                hostExternals: { vue: Vue, '@or3/plugin-sdk': Sdk },
+            }),
+        };
+    })().catch((error: unknown) => {
+        // A failed download is retried by the next activation.
+        runtime = undefined;
+        throw error;
     });
     const session = useSessionContext();
     const hostHooks = useHooks();
@@ -101,6 +144,7 @@ export default defineNuxtPlugin(async (nuxtApp) => {
     );
     const manager = new TrustedV2ClientManager({
         async activate(descriptor, generation, signal, isCurrent) {
+            const { loader, modules: [, { TRUSTED_HOST_FEATURES }, { buildPluginPackageAssetUrl }] } = await resolveRuntime();
             const resolution = loader.resolve({
                 descriptor, generation, signal, isGenerationCurrent: isCurrent,
                 requiresTrustedHostUi: true,
@@ -111,30 +155,22 @@ export default defineNuxtPlugin(async (nuxtApp) => {
             const loaded = await resolution.load();
             if (loaded.status !== 'loaded') throw new Error(`Plugin load ${loaded.reason}`);
             const definition = pluginDefinition(loaded.module, descriptor);
-            // The UI kit includes Markdown and editor components. Load it only
-            // for an activated trusted plugin, inside the existing lifecycle.
-            const [{ createTrustedRuntimeServices }, { createTrustedHostContext }] = await Promise.all([
+            if (!isCurrent()) throw new Error('Plugin activation cancelled');
+            // The reviewed definition determines which independent downloads
+            // we need. Do not mint handles or run setup until they all settle.
+            const [{ createTrustedRuntimeServices }, { createTrustedHostContext }, manifestDefaults, operations, handles] = await Promise.all([
                 import('~/composables/plugins/trusted-runtime-services'),
                 import('~/composables/plugins/trusted-host-context'),
+                loadSettingDefaults(descriptor, definition.manifest.settings.schema, buildPluginPackageAssetUrl, signal),
+                definition.manifest.features.required.some(feature => feature.startsWith('or3-openrouter-'))
+                    ? import('~/utils/or-media/trusted') : null,
+                session.data.value?.secretStoreEnabled === true ? import('~/composables/plugins/portable-client-runtime') : null,
             ]);
-            if (!isCurrent()) throw new Error('Plugin activation cancelled');
-            const manifestDefaults: Record<string, PluginJsonValue> = {};
-            if (definition.manifest.settings.schema) {
-                const response = await fetch(buildPluginPackageAssetUrl({ pluginId: descriptor.id, packageDigest: descriptor.artifact.packageDigest, entryPath: definition.manifest.settings.schema }), { signal, credentials: 'same-origin' });
-                if (!response.ok) throw new Error('Plugin settings schema unavailable');
-                const schema = await response.json() as { properties?: Record<string, { default?: PluginJsonValue }> };
-                for (const [key, property] of Object.entries(schema.properties ?? {})) {
-                    if (property.default !== undefined) manifestDefaults[key] = property.default;
-                }
-            }
-            const operations = definition.manifest.features.required.some(feature => feature.startsWith('or3-openrouter-'))
-                ? await import('~/utils/or-media/trusted')
-                : null;
             if (!isCurrent()) throw new Error('Plugin activation cancelled');
             let activationId: string | undefined;
             let revokeActivation = async () => {};
             if (session.data.value?.secretStoreEnabled === true) {
-                const handles = await import('~/composables/plugins/portable-client-runtime');
+                if (!handles) throw new Error('Secret host activation changed');
                 const activation = await handles.mintHostActivation(descriptor.id);
                 if (!activation.ok) throw new Error('Secret host activation unavailable');
                 activationId = activation.activationId;
@@ -213,7 +249,7 @@ export default defineNuxtPlugin(async (nuxtApp) => {
     const unregister = getWorkspacePluginCoordinator().register({
         name: 'trusted-v2',
         stop: () => manager.stopAll(),
-        reconcile: (manifest) => manager.reconcile(manifest, manifest.workspaceId!),
+        reconcile: (manifest, isCurrent) => manager.reconcile(manifest, manifest.workspaceId!, isCurrent),
     });
     if (import.meta.hot) import.meta.hot.dispose(() => {
         offEditorFilter();
