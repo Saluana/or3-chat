@@ -24,6 +24,8 @@ it.each(fixtures)('admits only reviewed, typed $kind operations', plugin => {
     expect(() => readMediaContribution({ ...contribution, id: 'search_media_models', definition: {
         ...definition, function: { ...plugin.tool, name: 'search_media_models' },
     } }, features, () => true)).toThrow();
-    Object.assign(definition.function.parameters.properties, { prompt: { type: 'string', pattern: '.*' } });
+    const { properties } = definition.function.parameters;
+    if (!properties) throw new Error('Expected the media tool fixture to define properties');
+    properties.prompt = { type: 'string', pattern: '.*' };
     expect(() => read()).toThrow();
 });
