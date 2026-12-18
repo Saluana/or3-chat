@@ -5,7 +5,7 @@ import ResizableSidebarLayout from '../../ResizableSidebarLayout.vue';
 import SideNavContent from '../SideNavContent.vue';
 import SidebarHomePage from '../SidebarHomePage.vue';
 import { useSidebarPages } from '~/composables/sidebar/useSidebarPages';
-import { __resetActiveSidebarPageForTests } from '~/composables/sidebar/useActiveSidebarPage';
+import { __resetActiveSidebarPageForTests, setActiveSidebarPage } from '~/composables/sidebar/useActiveSidebarPage';
 import {
     DEFAULT_WORKSPACE_PROFILE_INVENTORY,
     resolveWorkspaceProfile,
@@ -24,10 +24,12 @@ vi.mock('@vueuse/core', async (importOriginal) => {
     };
 });
 
+const historyPending = ref(false);
 vi.mock('~/composables/sidebar/usePaginatedSidebarItems', () => ({
     usePaginatedSidebarItems: () => ({
         items: ref([]),
-        loading: ref(false),
+        loading: historyPending,
+        readFailed: ref(false),
         reset: vi.fn(),
     }),
 }));
@@ -86,7 +88,8 @@ function registerPages(): Array<() => void> {
             label: 'Home',
             icon: 'pixelarticons:home',
             order: 10,
-            component: SidebarHomePage,
+            component: async () => SidebarHomePage,
+            keepAlive: true,
             usesDefaultHeader: true,
         }),
         registerSidebarPage({
@@ -217,6 +220,29 @@ describe('workspace profile mobile expanded sidebar', () => {
             wrapper.find('[data-testid="mobile-chats-page"]').exists()
         ).toBe(false);
         wrapper.unmount();
+    });
+
+    it('keeps Home mounted without painting over the drawer while history refreshes', async () => {
+        isMobile.value = true;
+        const wrapper = mountRealExpandedSidebar();
+        try {
+            await flushPromises();
+            const home = wrapper.get('.sidebar-home-page').element;
+            await setActiveSidebarPage('sidebar-chats');
+            await flushPromises();
+            expect(wrapper.find('[data-testid="mobile-chats-page"]').exists()).toBe(true);
+            historyPending.value = true;
+            await setActiveSidebarPage('sidebar-home');
+            await flushPromises();
+            expect(wrapper.get('.sidebar-home-page').element).toBe(home);
+            expect(wrapper.find('#page-loading-fallback').exists()).toBe(false);
+            expect(wrapper.find('sidebar-list-skeleton-stub').exists()).toBe(false);
+            expect(wrapper.text()).toContain('Loading history');
+            expect(wrapper.text()).not.toContain('Nothing here yet');
+        } finally {
+            historyPending.value = false;
+            wrapper.unmount();
+        }
     });
 
     it('uses mobile bottom navigation inside SidebarHomePage', async () => {

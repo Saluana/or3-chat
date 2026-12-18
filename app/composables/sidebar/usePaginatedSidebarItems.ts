@@ -21,6 +21,8 @@ export function usePaginatedSidebarItems(options: { type?: 'all' | 'thread' | 'd
     // `loading` controls the empty-view overlay. Existing rows stay visible
     // while paging, but bottom events must still wait for that page to settle.
     let pageRequestPending = false;
+    const readFailed = ref(false);
+    let retry: ReturnType<typeof setTimeout> | undefined;
     const filter = (): FamilyFilter => ({ query: options.query?.value.trim(), projectId: options.projectId?.value, pinned: options.pinned?.value });
     async function fetchItems() {
         const db = getDb(); const generation = getWorkspaceGeneration();
@@ -63,7 +65,10 @@ export function usePaginatedSidebarItems(options: { type?: 'all' | 'thread' | 'd
         if (getDb() !== db || getWorkspaceGeneration() !== generation) throw new Error('Sidebar workspace changed.');
         return { rows, hasMore: page.hasMore };
     }
-    function startSubscription() {
+    function startSubscription() { subscribe(false); }
+    function subscribe(retried: boolean) {
+        clearTimeout(retry);
+        readFailed.value = false;
         if (!mounted) return;
         const token = ++subscriptionToken;
         subscription?.unsubscribe();
@@ -75,13 +80,25 @@ export function usePaginatedSidebarItems(options: { type?: 'all' | 'thread' | 'd
         const db = getDb(); const generation = getWorkspaceGeneration();
         pageRequestPending = true;
         loading.value = items.value.length === 0;
+        const current = () => mounted && token === subscriptionToken && getDb() === db && generation === getWorkspaceGeneration();
         subscription = liveQuery(fetchItems).subscribe({ next: (result) => {
-            if (token !== subscriptionToken || getDb() !== db || generation !== getWorkspaceGeneration()) return;
+            if (!current()) return;
+            retried = false;
             pageRequestPending = false;
             items.value = result.rows; hasMore.value = result.hasMore; loading.value = false;
-        }, error: () => { if (token === subscriptionToken) { pageRequestPending = false; loading.value = false; } } });
+        }, error: (error) => {
+            if (!current()) return;
+            if (!retried) {
+                retry = setTimeout(() => { if (current()) subscribe(true); }, 180);
+                return;
+            }
+            console.warn('[sidebar] History read failed', error?.name);
+            pageRequestPending = false;
+            loading.value = false;
+            readFailed.value = true;
+        } });
     }
-    function loadMore() { if (pageRequestPending || loading.value || !hasMore.value) return; targetCount.value += FAMILY_PAGE_SIZE; startSubscription(); }
+    function loadMore() { if (readFailed.value || pageRequestPending || loading.value || !hasMore.value) return; targetCount.value += FAMILY_PAGE_SIZE; startSubscription(); }
     function reset() { targetCount.value = FAMILY_PAGE_SIZE; memberLimits.clear(); hasMore.value = true; startSubscription(); }
     async function toggleFamily(rootId: string) {
         const db = getDb(); const generation = getWorkspaceGeneration();
@@ -137,6 +154,7 @@ export function usePaginatedSidebarItems(options: { type?: 'all' | 'thread' | 'd
         observeActiveFamilies();
     }
     function deactivate() {
+        clearTimeout(retry);
         mounted = false;
         subscriptionToken++;
         activeToken++;
@@ -149,5 +167,5 @@ export function usePaginatedSidebarItems(options: { type?: 'all' | 'thread' | 'd
     onActivated(activate);
     onDeactivated(deactivate);
     onUnmounted(() => { deactivate(); stopWorkspace(); });
-    return { items, activeFamilyIds, hasMore, loading, loadMore, reset, toggleFamily, loadMoreMembers, latestCompaction };
+    return { items, activeFamilyIds, hasMore, loading, readFailed, loadMore, reset, toggleFamily, loadMoreMembers, latestCompaction };
 }

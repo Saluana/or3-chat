@@ -25,7 +25,9 @@ immediate observer compensation with deferred row recycling (and pre-paint refil
 for contractions beyond overscan), deferred observation of rows mounted by that
 refill, same-key
 reconciliation avoidance, unclipped row formatting contexts, and cancellable
-smooth navigation that follows a growing bottom. The intentional non-passive
+smooth navigation that follows a growing bottom. During touch momentum, anchor
+corrections shift the rendered rows until scroll settles so writing scrollTop
+does not stop the gesture. The intentional non-passive
 wheel listener remains to protect browsing intent. Remove after qualifying an
 upstream release with the native browser scroll canary.
 

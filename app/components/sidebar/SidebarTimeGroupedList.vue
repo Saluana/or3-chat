@@ -55,19 +55,14 @@
                 </template>
             </Or3Scroll>
             
-            <!-- Loading state (absolute overlay) -->
-            <div v-if="loading && !projectId" class="absolute inset-0 p-4 space-y-4 animate-pulse bg-[var(--md-surface)]">
-                <div v-for="i in 3" :key="i" class="flex items-center gap-3">
-                    <div class="w-8 h-8 rounded-[var(--md-border-radius)] bg-[var(--md-surface-variant)]" />
-                    <div class="flex-1 space-y-2">
-                        <div class="h-4 w-3/4 rounded bg-[var(--md-surface-variant)]" />
-                        <div class="h-3 w-1/4 rounded bg-[var(--md-surface-variant)]" />
-                    </div>
-                </div>
+            <div v-if="readFailed" class="px-3 py-2 text-sm" role="status">
+                Couldn’t load history.
+                <UButton variant="ghost" size="sm" @click="reset">Try again</UButton>
             </div>
-            
-            <!-- Empty state (absolute overlay) -->
-            <div v-if="!loading && items.length === 0 && !projectId" class="absolute inset-0">
+            <div v-else-if="loading && !projectId" class="absolute inset-x-0 top-0 p-4 text-sm or3-loading-delay" role="status">
+                Loading history…
+            </div>
+            <div v-else-if="!items.length && !projectId" class="absolute inset-0">
                 <SidebarEmptyState
                     :icon="emptyIcon ?? 'lucide:layout-list'"
                     :title="emptyMessage || 'Nothing here yet'"
@@ -130,7 +125,7 @@ const query = props.query === undefined
     ? useSidebarEnvironment().getSidebarQuery()
     : computed(() => props.query ?? '');
 
-const { items, activeFamilyIds, loading, loadMore, reset, toggleFamily, loadMoreMembers, latestCompaction } = usePaginatedSidebarItems({
+const { items, activeFamilyIds, loading, readFailed, loadMore, reset, toggleFamily, loadMoreMembers, latestCompaction } = usePaginatedSidebarItems({
     type: props.type || 'all',
     enabled: computed(() => !props.hideActivity),
     query,
@@ -169,7 +164,7 @@ const groupedItemsList = computed(() => {
         | { key: string; type: 'time-group-item'; item: UnifiedSidebarItem; groupKey: TimeGroup; timeDisplay: string }
     > = [];
     if (props.hideActivity) return result;
-    if (props.projectId && !items.value.length) result.push({ key: 'status', type: 'status' });
+    if (props.projectId && !items.value.length && !readFailed.value) result.push({ key: 'status', type: 'status' });
     const groups = new Map<TimeGroup, UnifiedSidebarItem[]>();
 
     for (const item of items.value) {

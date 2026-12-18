@@ -289,11 +289,11 @@
                 </template>
             </Or3Scroll>
 
-            <!-- Loading state (absolute overlay) -->
-            <SidebarListSkeleton
-                v-if="loading"
-                class="absolute inset-0 bg-[var(--md-surface)]"
-            />
+            <span v-if="loading" class="sr-only" role="status">Loading history…</span>
+            <div v-else-if="readFailed" class="px-3 py-2 text-sm" role="status">
+                Couldn’t load history.
+                <UButton variant="ghost" size="sm" @click="reset">Try again</UButton>
+            </div>
 
         <!-- Footer Actions -->
         <div
@@ -489,7 +489,7 @@ function searchInsideMessages(): void {
     commandPalette.query.value = sidebarQuery.value;
     commandPalette.open();
 }
-const { items, activeFamilyIds, loading, loadMore, toggleFamily, loadMoreMembers, latestCompaction } = usePaginatedSidebarItems({
+const { items, activeFamilyIds, loading, readFailed, reset, loadMore, toggleFamily, loadMoreMembers, latestCompaction } = usePaginatedSidebarItems({
     query: sidebarQuery,
     type: documentsEnabled.value ? 'all' : 'thread',
     activeIds: computed(() => props.activeThreadIds),
@@ -535,7 +535,7 @@ const groupedItems = computed(() => {
 });
 
 const showEmptyState = computed(
-    () => !loading.value && groupedItems.value.size === 0 && visiblePinnedItems.value.length === 0
+    () => !loading.value && !readFailed.value && groupedItems.value.size === 0 && visiblePinnedItems.value.length === 0
 );
 const isCompletelyEmpty = computed(
     () => showEmptyState.value && props.displayProjects.length === 0

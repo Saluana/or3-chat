@@ -195,12 +195,30 @@ async function readDocuments(db: Or3DB, options: PageOptions) {
     return documents.sort(compare).slice(0, options.limit + 1);
 }
 
+async function parentIds(db: Or3DB, candidates: string[]) {
+    if (!candidates.length) return [];
+    try {
+        return await db.threads.where('parent_thread_id').anyOf(candidates).uniqueKeys();
+    } catch {
+        // Fall back to the original point reads if the browser rejects a key cursor.
+        const ids = await Promise.all(candidates.map(async id =>
+            await db.threads.where('parent_thread_id').equals(id).first() ? id : undefined));
+        return ids.filter((id): id is string => id !== undefined);
+    }
+}
+
 async function readThreadHeaders(db: Or3DB, options: PageOptions) {
     if (options.type === 'document') return [];
     const resolver = rootResolver(db); const roots = new Set<string>();
     const legacy = await legacyProjectMembers(db, options.filter.projectId);
     const families: Array<{ member: Thread; root: Root }> = [];
-    for await (const page of activityThreadPages(db, options.filter, legacy)) {
+    // A small library fits in one bounded primary-store read. Derive parents
+    // from all rows (including hidden children) without a second index cursor.
+    const small = options.filter.projectId === undefined && await db.threads.count() <= FAMILY_PAGE_SIZE
+        ? await db.threads.limit(FAMILY_PAGE_SIZE + 1).toArray() : undefined;
+    const complete = small && small.length <= FAMILY_PAGE_SIZE ? small.sort(compare) : undefined;
+    const pages = complete ? [complete] : activityThreadPages(db, options.filter, legacy);
+    for await (const page of pages) {
         resolver.seed(page);
         for (const member of page) {
             if (!allowed(member, options.filter, legacy)) continue;
@@ -215,9 +233,9 @@ async function readThreadHeaders(db: Or3DB, options: PageOptions) {
     }
     const isBranch = (row: Thread) => row.parent_thread_id || row.forked || row.branch_mode === 'compacted';
     const candidates = families.flatMap(({ member }) => isBranch(member) ? [] : [member.id]);
-    const parents = new Set(candidates.length
-        ? await db.threads.where('parent_thread_id').anyOf(candidates).uniqueKeys()
-        : []);
+    const parents = new Set(complete
+        ? complete.flatMap(row => row.parent_thread_id ? [row.parent_thread_id] : [])
+        : await parentIds(db, candidates));
     const threads: Array<{ record: Thread; item: UnifiedSidebarItem }> = [];
     for (const { member, root } of families) {
         const item = threadToSidebar(member);

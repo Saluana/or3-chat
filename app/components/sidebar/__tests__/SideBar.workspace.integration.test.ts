@@ -315,6 +315,59 @@ describe('mounted sidebar workspace isolation', () => {
         } finally { db.threads.hook('reading').unsubscribe(reads); }
     });
 
+    it.each([false, true])('recovers history without a false first-run state (persistent failure: %s)', async persistent => {
+        setHookEngine(createTypedHookEngine(createHookEngine()));
+        vi.stubGlobal('useToast', () => ({ add: vi.fn() }));
+        const id = `sidebar-retry-${crypto.randomUUID()}`;
+        const db = setActiveWorkspaceDb(id);
+        workspaces.push({ id, name: db.name });
+        await db.open();
+        await createThreadInDb(db, { title: 'Existing chat' });
+        const read = vi.spyOn(db.threads, 'count');
+        const failure = new Error('Temporary read failure');
+        if (persistent) read.mockRejectedValue(failure);
+        else read.mockRejectedValueOnce(failure);
+        try {
+            wrapper = mount(SidebarTimeGroupedList, { props: { type: 'thread', query: '', activeIds: [] },
+                global: { stubs: {
+                    SidebarUnifiedItem: { template: '<div data-history-row />' },
+                    UButton: { template: '<button><slot /></button>' },
+                } } });
+            if (persistent) {
+                await vi.waitFor(() => expect(wrapper!.text()).toContain('Try again'));
+                expect(wrapper.text()).not.toContain('Nothing here yet');
+                expect(read).toHaveBeenCalledTimes(2);
+                read.mockRestore();
+                await wrapper.get('button').trigger('click');
+            }
+            await vi.waitFor(() => expect(wrapper!.find('[data-history-row]').exists()).toBe(true));
+            expect(wrapper.text()).not.toContain('Try again');
+        } finally { read.mockRestore(); }
+    });
+
+    it('keeps mixed and chat history visible without a parent key cursor', async () => {
+        const id = `sidebar-phone-${crypto.randomUUID()}`;
+        const db = setActiveWorkspaceDb(id);
+        workspaces.push({ id, name: db.name });
+        await db.open();
+        const base = { status: 'ready', deleted: false, pinned: false, forked: false, created_at: 1, updated_at: 1, clock: 1 };
+        await db.threads.bulkPut(Array.from({ length: 6 }, (_, i) => ({ ...base, id: 'chat-' + i })));
+        await db.posts.bulkPut(Array.from({ length: 6 }, (_, i) => ({ ...base, id: 'doc-' + i, title: 'Document ' + i, postType: 'doc', content: '{}' })));
+        const cursor = vi.spyOn(IDBIndex.prototype, 'openKeyCursor').mockImplementation(() => { throw new Error('cursor unavailable'); });
+        try {
+            for (const type of ['thread', 'all', 'document'] as const) {
+                const page = await readFamilyPage(db, { type, limit: 50, filter: {} });
+                expect(page.items).toHaveLength(type === 'all' ? 12 : 6);
+            }
+            expect(cursor).not.toHaveBeenCalled();
+            await db.threads.bulkPut(Array.from({ length: 55 }, (_, i) => ({ ...base, id: 'other-' + i })));
+            const page = await readFamilyPage(db, { type: 'thread', limit: 50, filter: {} });
+            expect(page.items).toHaveLength(50);
+            expect(page.hasMore).toBe(true);
+            expect(cursor).toHaveBeenCalled();
+        } finally { cursor.mockRestore(); }
+    });
+
     it('batches child checks and reads only matching recent document bodies across index pages', async () => {
         const id = `sidebar-index-${crypto.randomUUID()}`;
         const db = setActiveWorkspaceDb(id); await db.open();
