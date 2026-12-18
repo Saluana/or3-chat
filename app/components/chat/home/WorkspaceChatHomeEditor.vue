@@ -2329,10 +2329,14 @@ onMounted(() => { announce('Editing the start screen. Select anything to change 
 }
 /* The editor is capped even in a wide pane. Size controls against its
    actual content box, allowing for theme padding and longer font metrics. */
+.home-edit-bar:not(.phone-bar) {
+    flex-wrap: wrap;
+    border-radius: min(var(--home-round), 26px);
+}
+.home-edit-bar:not(.phone-bar) :deep(button:not(.home-bar-icon)) { padding-inline: var(--home-button-padding, 10px) !important; }
 .home-edit-bar > *, .home-edit-tools > * { flex-shrink: 0; }
 @container home-editor (width < 765px) {
-    .home-edit-bar { gap: 2px; }
-    .home-edit-bar :deep(button) { padding-inline: 8px; }
+    .home-edit-bar { gap: 2px; --home-button-padding: 8px; }
     .home-edit-bar .home-seg button { padding-inline: 8px; }
     .home-edit-divider { display: none; }
 }
@@ -2349,8 +2353,7 @@ onMounted(() => { announce('Editing the start screen. Select anything to change 
     .home-seg button { padding-inline: 9px; }
 }
 @container home-editor (width < 500px) {
-    .home-edit-bar { gap: 1px; }
-    .home-edit-bar :deep(button) { padding-inline: 6px; }
+    .home-edit-bar { gap: 1px; --home-button-padding: 6px; }
     .home-edit-bar .home-seg button { padding-inline: 4px; }
     .home-edit-bar :deep(:is(.home-bar-icon, .home-edit-label-button)) {
         width: 32px;

@@ -140,6 +140,7 @@ const preview = ref(false);
 const previewError = ref('');
 const previewText = ref('');
 const previewImageUrl = ref('');
+const switchingPreview = ref(false);
 let previewGeneration = 0;
 const rename = ref(false);
 const newTitle = ref('');
@@ -187,6 +188,7 @@ function clearPreview() {
 }
 function resetPreviewContent() {
     previewGeneration++;
+    switchingPreview.value = false;
     selected.value = null;
     previewText.value = '';
     previewError.value = '';
@@ -834,7 +836,7 @@ async function refresh() {
 }
 
 watch([
-    () => selected.value?.id,
+    () => switchingPreview.value ? undefined : selected.value?.id,
     () => selected.value ? parseFileHashes(selected.value.file_hashes)[0] : undefined,
 ], ([id, hash], _, onCleanup) => {
     previewSyncStatus.value = undefined;
@@ -872,7 +874,7 @@ watch([
     });
     onCleanup(() => sub.unsubscribe());
 });
-watch(() => selected.value?.id, (id, _, onCleanup) => {
+watch(() => switchingPreview.value ? undefined : selected.value?.id, (id, _, onCleanup) => {
     const origin = scope;
     if (!id || !origin) return;
     const request = previewGeneration;
@@ -996,12 +998,15 @@ function renameOnEnter(event: KeyboardEvent) {
 async function open(target: FileListRow | string) {
     const origin = scope;
     if (!origin || disposed) return;
-    if (typeof target !== 'string' && selected.value?.id === target.id && !previewError.value) {
+    if (!switchingPreview.value && typeof target !== 'string' && selected.value?.id === target.id && !previewError.value) {
         // A missing local image may have finished syncing since the last click.
         if (previewImageUrl.value || !isSupportedRasterMimeType(detail(target)?.mime_type ?? '')) return;
     }
-    resetPreviewContent();
-    const request = previewGeneration;
+    // Keep the last frame inert until the next file and its pixels can swap together.
+    const request = ++previewGeneration;
+    switchingPreview.value = !!selected.value;
+    previewError.value = '';
+    let pendingUrl = '';
     const current = () => !disposed && origin === scope && request === previewGeneration;
     previewTrigger = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     error.value = '';
@@ -1010,6 +1015,7 @@ async function open(target: FileListRow | string) {
         if (!current()) return;
         origin.assertCurrent();
         if (!row || !isVisibleWorkspaceItem(row)) {
+            resetPreviewContent();
             previewError.value = 'This item is no longer available in Files.';
             return;
         }
@@ -1018,32 +1024,61 @@ async function open(target: FileListRow | string) {
         const item = await readWorkspaceItem(origin, { kind: row.postType === 'doc' ? 'document' : 'file', id: row.id });
         if (!current()) return;
         origin.assertCurrent();
-        selected.value = item.row as Post;
-        preview.value = true;
-        previewText.value = row.postType === 'doc' ? documentPreview(selected.value.content) : item.content;
-        await nextTick();
-        if (!current()) return;
-        previewHeading.value?.focus();
-        if (row.postType !== FILE_CATALOG_POST_TYPE) return;
-        const hash = parseFileHashes(selected.value.file_hashes)[0];
-        if (!hash) return;
-        const sameImage = () => current() && !!selected.value && parseFileHashes(selected.value.file_hashes)[0] === hash;
-        const meta = await origin.db.file_meta.get(hash);
-        if (!sameImage() || meta?.kind !== 'image' || !isSupportedRasterMimeType(meta.mime_type)) return;
-        origin.assertCurrent();
-        const [{ getFileBlob }, { imagePreview }] = await Promise.all([
-            import('~/db/files'), import('~/utils/files/image-previews'),
-        ]);
-        if (!sameImage()) return;
-        const blob = await imagePreview(hash, 960, () => getFileBlob(hash, origin.db),
-            { db: origin.db, current: sameImage });
-        if (!blob || !sameImage()) return;
-        origin.assertCurrent();
-        await readWorkspaceItem(origin, { kind: 'file', id: row.id });
-        origin.assertCurrent();
-        if (sameImage()) previewImageUrl.value = URL.createObjectURL(blob);
+        let next = item.row as Post;
+        const showDetails = () => {
+            selected.value = next;
+            previewText.value = row.postType === 'doc' ? documentPreview(next.content) : item.content;
+            previewProjectLocations.value = [];
+            switchingPreview.value = false;
+            preview.value = true;
+            void nextTick(() => { if (current()) previewHeading.value?.focus(); });
+        };
+        // On first open, show metadata immediately even if the original is remote.
+        if (!switchingPreview.value) showDetails();
+        const hash = row.postType === FILE_CATALOG_POST_TYPE ? parseFileHashes(next.file_hashes)[0] : undefined;
+        if (hash) {
+            const meta = await origin.db.file_meta.get(hash);
+            if (!current()) return;
+            origin.assertCurrent();
+            if (meta?.kind === 'image' && isSupportedRasterMimeType(meta.mime_type)) {
+                const [{ getFileBlob }, { imagePreview }] = await Promise.all([
+                    import('~/db/files'), import('~/utils/files/image-previews'),
+                ]);
+                if (!current()) return;
+                const blob = await imagePreview(hash, 960, () => getFileBlob(hash, origin.db),
+                    { db: origin.db, current });
+                if (!current()) return;
+                origin.assertCurrent();
+                if (blob) {
+                    pendingUrl = URL.createObjectURL(blob);
+                    const image = new Image();
+                    image.src = pendingUrl;
+                    try {
+                        await image.decode?.();
+                    } catch {
+                        // Keep file details and Download available for an unreadable thumbnail.
+                        URL.revokeObjectURL(pendingUrl);
+                        pendingUrl = '';
+                    }
+                    if (!current()) return;
+                }
+                next = (await readWorkspaceItem(origin, { kind: 'file', id: row.id })).row as Post;
+                if (!current()) return;
+                origin.assertCurrent();
+                if (parseFileHashes(next.file_hashes)[0] !== hash) throw new Error('The file changed. Open it again.');
+            }
+        }
+        const previousUrl = previewImageUrl.value;
+        if (switchingPreview.value) showDetails();
+        previewImageUrl.value = pendingUrl;
+        pendingUrl = '';
+        if (previousUrl) await nextTick(() => URL.revokeObjectURL(previousUrl));
     } catch (caught) {
-        if (current()) previewError.value = fileErrorMessage(caught, 'This item could not be opened. Refresh Files and try again.');
+        if (!current()) return;
+        resetPreviewContent();
+        previewError.value = fileErrorMessage(caught, 'This item could not be opened. Refresh Files and try again.');
+    } finally {
+        if (pendingUrl) URL.revokeObjectURL(pendingUrl);
     }
 }
 async function openEditor(row: Post) {
@@ -1681,7 +1716,7 @@ onBeforeUnmount(() => { resizeObserver?.disconnect(); disposed = true; generatio
         <Transition name="files-inspector">
         <aside v-if="preview" aria-label="File preview" class="files-inspector" :class="{ 'files-inspector-compact': !widePreview }" @keydown.esc.stop="closePreview">
             <div class="files-inspector-header"><h2 ref="previewHeading" tabindex="-1">File preview</h2><UButton size="workspace" :icon="closeIcon" aria-label="Close" color="neutral" variant="ghost" square @click="closePreview" /></div>
-            <div class="files-inspector-body" :aria-busy="!selected && !previewError">
+            <div class="files-inspector-body" :aria-busy="switchingPreview" :inert="switchingPreview || undefined">
             <WorkspaceFilePreview v-if="selected" :title="selected.title" :type="fileType(selected)" :size="formatSize(selected)" :icon="fileIcon(selected)" :coverage="textCoverage(selected)" :project="projectNames(selected).join(', ')"
                 :files-location="explorerEnabled ? filePath(selected) : undefined" :project-locations="explorerEnabled ? previewProjectLocations : undefined"
                 @reveal="revealInFiles(selected)" @reveal-project="revealInProject" :text="previewText" :image-url="previewImageUrl" :partial="workspaceItemMetadata(selected.meta)?.text?.coverage !== 'full'" :disabled="trash" :document="selected.postType === 'doc'" :status="previewSyncStatus" @ask="askInChat(selected)" @download="download" @open="openEditor(selected)" />
@@ -1782,12 +1817,11 @@ onBeforeUnmount(() => { resizeObserver?.disconnect(); disposed = true; generatio
 .files-page[data-compact-preview="true"] { overflow: hidden; }
 .files-inspector { flex: 0 0 320px; width: 320px; min-width: 320px; display: flex; flex-direction: column; min-height: 0; height: 100%; overflow: hidden; border-left: var(--md-border-width-subtle, var(--md-border-width, 1px)) solid var(--md-border-color,var(--md-outline-variant)); background: var(--md-surface); box-shadow: -12px 0 36px rgb(0 0 0 / 4%); }
 .files-inspector-compact { position: absolute; inset: 0; width: 100%; min-width: 0; border-left: 0; }
-.files-inspector-enter-active, .files-inspector-leave-active { transition: flex-basis var(--app-motion-duration-medium, 200ms) var(--app-motion-easing-standard, cubic-bezier(0, 0, 0.2, 1)), min-width var(--app-motion-duration-medium, 200ms) var(--app-motion-easing-standard, cubic-bezier(0, 0, 0.2, 1)), width var(--app-motion-duration-medium, 200ms) var(--app-motion-easing-standard, cubic-bezier(0, 0, 0.2, 1)), opacity var(--app-motion-duration-medium, 200ms) var(--app-motion-easing-standard, cubic-bezier(0, 0, 0.2, 1)), transform var(--app-motion-duration-medium, 200ms) var(--app-motion-easing-standard, cubic-bezier(0, 0, 0.2, 1)); }
-.files-inspector-enter-from, .files-inspector-leave-to { flex-basis: 0; min-width: 0; width: 0; opacity: 0; transform: translateX(1rem); }
+.files-inspector-enter-active, .files-inspector-leave-active { transition: opacity var(--app-motion-duration-medium, 200ms) var(--app-motion-easing-standard, cubic-bezier(0, 0, 0.2, 1)), transform var(--app-motion-duration-medium, 200ms) var(--app-motion-easing-standard, cubic-bezier(0, 0, 0.2, 1)); }
+.files-inspector-enter-from, .files-inspector-leave-to { opacity: 0; transform: translateX(1rem); }
 .files-inspector-compact.files-inspector-enter-from, .files-inspector-compact.files-inspector-leave-to { width: 100%; transform: translateX(100%); }
 @container (min-width: 720px) and (max-width: 1119px) {
-    .files-inspector { flex-basis: 300px; width: 300px; min-width: 300px; }
-    .files-inspector-enter-from, .files-inspector-leave-to { flex-basis: 0; width: 0; min-width: 0; }
+    .files-inspector:not(.files-inspector-compact) { flex-basis: 300px; width: 300px; min-width: 300px; }
 }
 .files-inspector-header { display: flex; flex-shrink: 0; align-items: center; justify-content: space-between; gap: 12px; padding: 20px 24px; background: var(--md-surface); }
 .files-inspector-body { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 0 24px 20px; }

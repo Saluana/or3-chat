@@ -24,12 +24,14 @@ vi.mock('dexie', async importOriginal => ({
 }));
 vi.mock('~/utils/chat/workspace-access', () => ({
     captureWorkspaceOperation: () => ({
-        writable: false, assertCurrent: vi.fn(), db: { posts: { get: lookup } },
+        writable: false, assertCurrent: vi.fn(), db: { posts: { get: lookup }, file_meta: { get: async () => ({ kind: 'image', mime_type: 'image/webp' }) } },
     }),
 }));
 vi.mock('~/utils/chat/workspace-items', () => ({
     readWorkspaceItem: (...args: unknown[]) => read(...args),
 }));
+vi.mock('~/db/files', () => ({ getFileBlob: vi.fn() }));
+vi.mock('~/utils/files/image-previews', () => ({ imagePreview: async () => new Blob() }));
 vi.mock('~/db/client', () => ({
     getActiveWorkspaceId: () => 'workspace',
     subscribeActiveWorkspaceDb: (callback: () => void) => { onWorkspaceChange.mockImplementation(callback); return vi.fn(); },
@@ -68,7 +70,7 @@ async function mountPane(recordId: string | null) {
     pane = mount(WorkspaceFilesPane, {
         attachTo: document.body, props: { recordId },
         global: { stubs: {
-            WorkspaceFilePreview: { props: ['title'], template: '<p>{{ title }}</p>' },
+            WorkspaceFilePreview: { props: ['title', 'imageUrl'], template: '<p>{{ title }} {{ imageUrl }}</p>' },
             UButton: { props: ['label'], template: '<button>{{ label }}</button>' },
             UAlert: { props: ['description'], template: '<p role="alert">{{ description }}</p>' },
             UIcon: true, UInput: true, USelectMenu: true, USelect: true, UDropdownMenu: true,
@@ -132,12 +134,15 @@ it('keeps the inspector mounted when selecting files and only reopens it after c
     }));
     await click('Second');
     expect(pane.get('aside').element).toBe(inspector);
-    expect(pane.get('aside').text()).not.toContain('First');
+    expect(pane.get('aside').text()).toContain('First');
+    expect(pane.get('.files-inspector-body').attributes('aria-busy')).toBe('true');
+    expect(pane.get('.files-inspector-body').attributes()).toHaveProperty('inert');
     finish();
     await flushPromises();
     expect(pane.get('aside').element).toBe(inspector);
     expect(pane.get('aside h2').element).toBe(heading);
     expect(pane.get('aside').text()).toContain('Second');
+    expect(pane.get('.files-inspector-body').attributes()).not.toHaveProperty('inert');
     await click('Second');
     expect(pane.get('aside').element).toBe(inspector);
     expect(read).toHaveBeenCalledTimes(2);
@@ -215,4 +220,35 @@ it('explains an unavailable link and clears the notice when returning to generic
     expect(pane.find('aside').exists()).toBe(false);
     await pane.setProps({ recordId: null });
     expect(pane.find('[role="alert"]').exists()).toBe(false);
+});
+
+it('swaps decoded images together with their titles and discards late frames', async () => {
+    const file = (id: string) => ({ ...row(id), postType: 'or3:file', file_hashes: JSON.stringify([id]) });
+    lookup.mockImplementation(async id => file(id));
+    read.mockImplementation(async (_, { id }) => ({ row: file(id), content: '' }));
+    const revoke = vi.fn();
+    let index = 0;
+    class PreviewURL extends URL {
+        static createObjectURL() { return 'blob:' + ++index; }
+        static revokeObjectURL = revoke;
+    }
+    vi.stubGlobal('URL', PreviewURL);
+    let finish!: () => void;
+    const delayed = new Promise<void>(resolve => { finish = resolve; });
+    vi.stubGlobal('Image', class {
+        src = '';
+        decode() { return this.src === 'blob:2' ? delayed : Promise.resolve(); }
+    });
+    await mountPane('First');
+    await vi.waitFor(() => expect(pane.get('aside').text()).toContain('First blob:1'));
+    await pane.setProps({ recordId: 'Second' });
+    await vi.waitFor(() => expect(index).toBe(2));
+    expect(pane.get('aside').text()).toContain('First blob:1');
+    expect(revoke).not.toHaveBeenCalled();
+    await pane.setProps({ recordId: 'Third' });
+    await vi.waitFor(() => expect(pane.get('aside').text()).toContain('Third blob:3'));
+    finish();
+    await flushPromises();
+    expect(pane.get('aside').text()).toContain('Third blob:3');
+    expect(revoke.mock.calls).toEqual([['blob:1'], ['blob:2']]);
 });

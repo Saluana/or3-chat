@@ -41,7 +41,7 @@
             >
                 My plugins
             </UButton>
-            <hr v-if="session?.session?.authenticated" class="mx-3 my-2 shrink-0 border-0 border-t border-(--ui-border)" />
+            <hr v-if="session?.session?.authenticated" class="plugin-divider mx-3 my-2 shrink-0 border-0 border-t border-(--ui-border)" />
         </template>
         <template #row="{ item: page, category: pageCategory }">
             <li
@@ -171,6 +171,10 @@ function hasSidebarNavigation(page: RegisteredSidebarPage): boolean {
 </script>
 
 <style scoped>
+/* The two-column library already draws a full-width rule. */
+@container (width > 365px) {
+    .sidebar-plugin-library:not(.is-compact) > .plugin-divider { display: none; }
+}
 .side-nav-content-header {
     min-height: 56px;
     flex-shrink: 0;
