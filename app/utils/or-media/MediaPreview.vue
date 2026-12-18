@@ -180,7 +180,7 @@ function transferPlayback(from?: HTMLVideoElement, to?: HTMLVideoElement) {
                 variant="ghost" square aria-label="Copy image" @click="copyImage" />
         </UTooltip>
         <UTooltip v-if="shareFile && (kind === 'video' || viewer)" text="Share">
-            <UButton v-bind="button" icon="i-lucide-share" color="neutral" variant="ghost" square
+            <UButton v-bind="button" icon="i-lucide-share-2" color="neutral" variant="ghost" square
                 :aria-label="'Share ' + kind" @click="share" />
         </UTooltip>
         <UTooltip text="Download">
@@ -231,7 +231,7 @@ function transferPlayback(from?: HTMLVideoElement, to?: HTMLVideoElement) {
                         <div class="or3-action-menu flex min-w-48 max-w-[min(20rem,90vw)] flex-col overflow-y-auto p-1.5 max-md:max-w-full">
                             <UButton v-bind="button" :icon="copy" color="neutral" variant="ghost"
                                 @click="moreOpen = false; copyImage()">Copy image</UButton>
-                            <UButton v-if="shareFile" v-bind="button" icon="i-lucide-share" color="neutral" variant="ghost"
+                            <UButton v-if="shareFile" v-bind="button" icon="i-lucide-share-2" color="neutral" variant="ghost"
                                 @click="moreOpen = false; share()">Share image</UButton>
                             <p v-if="model" class="mt-1 border-t border-default px-3 py-2 text-xs break-all text-muted">{{ model }}</p>
                         </div>
