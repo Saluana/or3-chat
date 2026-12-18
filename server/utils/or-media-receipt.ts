@@ -16,9 +16,11 @@ export function openVideo(credential: string, user: string, workspace: string, t
     try {
         if (token.split('.').length !== 4) return;
         const record = JSON.parse(decryptBackgroundCredential(token, recoveryKey(credential, user, workspace))) as Record<string, unknown>;
-        if (typeof record.poll === 'string' && record.poll && typeof record.model === 'string' &&
-            typeof record.expires === 'number' && Number.isSafeInteger(record.expires) && record.expires > Date.now())
+        if (typeof record.poll === 'string' && record.poll && typeof record.model === 'string' && record.model &&
+            typeof record.expires === 'number' && Number.isSafeInteger(record.expires)) {
+            if (record.expires <= Date.now()) return 'expired' as const;
             return { poll: record.poll, model: record.model, expires: record.expires };
+        }
     } catch { /* Invalid or revoked handle. */ }
 }
 

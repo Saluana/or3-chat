@@ -1,11 +1,13 @@
-import { expect, it, vi } from 'vitest';
+import { images, videos, registerFixtures } from '~~/shared/or-media/__tests__/fixtures';
+import { beforeEach, expect, it, vi } from 'vitest';
 import { prepareToolResultStorage } from '~~/shared/chat/tool-result-artifact';
 import { TOOL_ROUTING_TOOL } from '~~/shared/chat/tool-routing';
 import type { WorkspaceOperationScope } from '~/utils/chat/workspace-access';
 import type { ToolExecutionContext } from '~/utils/chat/types';
 import type { MediaModel } from '~~/shared/or-media/catalog';
-import { images } from '~~/shared/or-media/images';
 import { collectReferences, priorOutputs, priorMediaProofs } from '../references';
+
+beforeEach(() => registerFixtures());
 
 const mocks = vi.hoisted(() => ({ blob: vi.fn(), history: vi.fn() }));
 vi.mock('~/composables/plugins/portable-workspace-files', () => ({
@@ -42,7 +44,7 @@ it('authorizes only intact, completed media outputs in the originating message, 
     const value = JSON.stringify({ workspaceId: 'ws', fileId: id, kind: 'image' });
     const artifact = await prepareToolResultStorage(value, { threadId: 't', parentAssistantId: 'a', callId: 'c' });
     const scope = { workspaceId: 'ws', db: { kv: { get: async (key: string) => artifact.rows.find(row => row.id === key) } } } as unknown as WorkspaceOperationScope;
-    const call = { status: 'complete', name: 'generate_image', id: 'c', result: artifact.result };
+    const call = { status: 'complete', name: images.tool.name, id: 'c', result: artifact.result };
     const message = { id: 'a', thread_id: 't', role: 'assistant', data: { tool_calls: [call] } };
     const result = [{ fileId: id, kind: 'image' }];
     expect(await priorOutputs([message], 't', scope)).toEqual(result);
@@ -51,11 +53,11 @@ it('authorizes only intact, completed media outputs in the originating message, 
     await expect(priorOutputs([message, newer], 't', scope, latest)).rejects.toThrow('cannot be verified');
     expect(await priorOutputs([newer, message], 't', scope, latest)).toEqual(result);
     expect(await priorOutputs([message, newer], 't', scope)).toEqual(result);
-    const recovered = { ...newer, data: { tool_calls: [{ ...call, name: 'generate_video', status: 'error' }],
+    const recovered = { ...newer, data: { tool_calls: [{ ...call, name: videos.tool.name, status: 'error' }],
         tool_cards: { c: { v: 1, updated_at: 1, state: { recoveredFileId: id } } } } };
     await expect(priorOutputs([recovered], 't', scope, new Map([['latest:video', 'video']]))).rejects.toThrow('Attach');
     expect(await priorOutputs([recovered], 't', scope)).toEqual([]);
-    const older = { ...message, data: { tool_calls: [{ ...call, name: 'generate_video' }] } };
+    const older = { ...message, data: { tool_calls: [{ ...call, name: videos.tool.name }] } };
     expect(await priorMediaProofs([older], 't', 'next', scope)).toHaveLength(1);
     expect(await priorMediaProofs([older, recovered], 't', 'next', scope)).toEqual([]);
     expect(await priorMediaProofs([message, recovered], 't', 'next', scope)).toHaveLength(1);
@@ -64,6 +66,6 @@ it('authorizes only intact, completed media outputs in the originating message, 
     expect(await priorOutputs([message], 't', { ...scope, workspaceId: 'other' })).toEqual([]);
     for (const changes of [{ role: 'user' }, { id: 'other' }, { thread_id: 'other' }, { deleted: true }])
         expect(await priorOutputs([{ ...message, ...changes }], 't', scope)).toEqual([]);
-    for (const changes of [{ status: 'error' }, { id: 'other' }, { result: value }, { name: 'generate_video' }, { name: 'unknown' }])
+    for (const changes of [{ status: 'error' }, { id: 'other' }, { result: value }, { name: videos.tool.name }, { name: 'unknown' }])
         expect(await priorOutputs([{ ...message, data: { tool_calls: [{ ...call, ...changes }] } }], 't', scope)).toEqual([]);
 });

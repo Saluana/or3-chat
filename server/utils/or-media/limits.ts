@@ -2,7 +2,7 @@ import { createError, type H3Event } from 'h3';
 import { useRuntimeConfig } from '#imports';
 import { getRateLimitProvider } from '../rate-limit/store';
 import { checkAndRecordLlmRequest } from '../llm/rate-limiter';
-import { MAX_IMAGES_PER_REPLY } from '~~/shared/or-media/images';
+import { MAX_IMAGES_PER_REPLY } from '~~/shared/or-media/operations';
 
 export async function chargeMediaRequest(event: H3Event, user: string, kind: 'image' | 'video', receipt: boolean) {
     const config = useRuntimeConfig(event);

@@ -1,3 +1,4 @@
+import { providerClients } from './providers';
 import { readonlySet } from './context-utils';
 import type { PluginSettingsClient, PluginStorageClient } from './clients';
 import {
@@ -81,6 +82,7 @@ export function createHostPluginContext(input: CreateHostPluginContextInput): Pl
         tools: clients.tools,
         jobs: clients.jobs,
         ai: clients.ai,
+        ...providerClients(clients.ai, scope.trust === 'trusted-host' ? input.contributions : undefined),
         ui: clients.ui,
         panes: clients.panes,
         commands: clients.commands,

@@ -1,11 +1,13 @@
 import type { ToolDefinition } from '~/utils/chat/types';
 import type { MediaKind } from './types';
-import { checkCapabilities, modelOption, type MediaModel } from './catalog';
+import { checkCapabilities, modelOption, toolOptions, type MediaModel } from './catalog';
 
 // An unqualified source on a new video can only be a first-frame image.
 // Both resolvers still authorize the exact file and verify its image signature.
 export function prepareMediaArgs(kind: MediaKind, model: MediaModel, args: Record<string, unknown>) {
     const input: Record<string, unknown> = { ...args, model: model.id };
+    // Empty arrays are a common tool default, not a second source of guidance.
+    if (kind === 'video' && Array.isArray(input.references) && !input.references.length) delete input.references;
     if (kind === 'video' && (input.action === undefined || input.action === 'generate') && input.source) {
         if (input.firstFrame !== undefined || input.videoReference !== undefined || input.references !== undefined)
             throw new Error('Choose a firstFrame image or references. Omit source for a new video.');
@@ -28,6 +30,25 @@ export function prepareMediaArgs(kind: MediaKind, model: MediaModel, args: Recor
             delete input.firstFrame;
         }
     }
+    // Normalize equivalent values only. Never round a duration, upgrade the
+    // resolution, drop references or silently switch to a different model.
+    const options = toolOptions(model.parameters);
+    for (const key of ['resolution', 'quality', 'aspectRatio', 'background', 'outputFormat']) {
+        const value = input[key];
+        if (typeof value !== 'string') continue;
+        const choices = options[key]?.values;
+        const exact = choices?.find(choice => typeof choice === 'string' && choice.toLowerCase() === value.toLowerCase());
+        if (exact !== undefined) input[key] = exact;
+        else if (value === 'auto' && (key === 'aspectRatio' || key === 'quality')) delete input[key];
+        else if (key === 'aspectRatio' && choices) {
+            const [w, h] = value.split(':').map(Number);
+            const ratio = choices.find(choice => {
+                const [x, y] = String(choice).split(':').map(Number);
+                return w && h && x && y && x * h === y * w;
+            });
+            if (ratio !== undefined) input[key] = ratio;
+        }
+    }
     checkCapabilities(model, input);
     return input;
 }
@@ -36,7 +57,7 @@ export const savedMediaSummary = 'Saved to Files and displayed in chat. Use file
 
 export function mediaResultSummary(original: Record<string, unknown>, input: Record<string, unknown>, model: MediaModel) {
     const notes = [savedMediaSummary];
-    if ((original.firstFrame || original.source) && !original.references && input.references)
+    if ((original.firstFrame || original.source) && (!Array.isArray(original.references) || !original.references.length) && input.references)
         notes.push('The image guided the video. The opening frame may differ.');
     if (original.generateAudio === false && model.audio === 'automatic')
         notes.push('This model includes sound automatically.');

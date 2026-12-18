@@ -57,6 +57,7 @@ import {
     createHttpCapabilityTransport,
     createRemoteCapabilityMethods,
 } from '~~/shared/plugins/isolation/capability-bridge';
+import { preparePortableImageResponse } from './portable-image-response';
 import { clientSources, type PortableClientSource } from './portable-client-sources';
 // Keep direct type imports compatible. Only the declaration in sources is auto-imported.
 export { type PortableClientSource } from './portable-client-sources';
@@ -924,7 +925,7 @@ async function startPortableClient(input: ActivatePortableInput, epoch: number, 
     activations.set(pluginId, base);
 
     const grants = readGrants(descriptor);
-    const transport = createHttpCapabilityTransport();
+    const postCapability = createHttpCapabilityTransport();
     // The activation handle is host-minted and page-side only; the sandbox
     // cannot name a plugin, generation or grant list of its own.
     const activationId = minted.activationId;
@@ -934,6 +935,9 @@ async function startPortableClient(input: ActivatePortableInput, epoch: number, 
         ...launch,
         generation,
         grants,
+        ...(descriptor.effectiveGrants.includes('ai.images.generate') ? {
+            defaultDeadlineMs: 105_000,
+        } : {}),
         services: {
             ...createPortableSettingsServices(
                 pluginId,
@@ -971,7 +975,12 @@ async function startPortableClient(input: ActivatePortableInput, epoch: number, 
             },
         },
         methods: createRemoteCapabilityMethods({
-            transport,
+            async transport(call) {
+                const response = await postCapability(call);
+                return call.method === REMOTE_CAPABILITY_METHODS.imageGenerate
+                    ? preparePortableImageResponse(response)
+                    : response;
+            },
             session: () => {
                 assertNotPaused(pluginId);
                 return { activationId };

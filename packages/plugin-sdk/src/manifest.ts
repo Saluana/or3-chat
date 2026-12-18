@@ -36,6 +36,7 @@ export type PluginGrant =
     | 'events.register'
     | 'ai.models'
     | 'ai.complete'
+    | 'ai.images.generate'
     | 'secrets.read'
     | 'secrets.write'
     | 'secrets.use'

@@ -13,7 +13,7 @@ Free plugins and plugins you kept can use their declared server actions after yo
 
 The Shop confirms the save to **My plugins** first. For workspace owners, setup starts automatically, even if you go back to browsing in the same workspace while the save is in progress. An open **My plugins** tab updates when the save or setup finishes. Other members see the owner requirement before saving and can ask an owner to enable the plugin. If setup needs approval, fails, or requires someone with permission to manage plugins, the entry stays in **My plugins**. Return there to finish setup or turn the plugin on in another workspace where you can manage plugins.
 
-**Open** appears in the Shop and **My plugins** when a plugin has a workspace pane available to you. If the pane does not start, select **Try again** on the listing. Chat tools can work directly in a conversation. For example, to use [ORVideos](/documentation/plugins/or-media), go to **Chat settings → Plugins & Connectors → Media** and switch it on for that chat.
+**Open** appears in the Shop and **My plugins** when a plugin has a workspace pane available to you. If the pane does not start, select **Try again** on the listing. Chat tools can work directly in a conversation. For example, to use [a video tool](/documentation/plugins/or-media), go to **Chat settings → Plugins & Connectors → Media** and switch it on for that chat.
 
 Use **Copy link** on a listing to share it. The address uses this site’s domain and the plugin’s ID, for example `/shop/pdf-reader` for a plugin whose ID is `pdf-reader`. Recipients sign in with their own account and see the access and setup options for their workspace.
 

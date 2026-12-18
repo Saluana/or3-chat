@@ -112,6 +112,12 @@ export const OR3_PLUGIN_V2_GRANT_REGISTRY: readonly Or3PluginV2GrantQualificatio
             registration: { kind: 'rpc' as const, methods: sdkMethodsForGrant(grant) },
         })),
         {
+            grant: 'ai.images.generate',
+            status: 'qualified',
+            reviewDescription: TRUSTED_PLUGIN_GRANT_DESCRIPTIONS['ai.images.generate'],
+            registration: { kind: 'rpc', methods: [REMOTE_CAPABILITY_METHODS.imageGenerate] },
+        },
+        {
             grant: 'network.http',
             status: 'qualified',
             registration: {
@@ -253,7 +259,7 @@ export const OR3_PLUGIN_V2_HOST_CAPABILITIES: PluginV2HostCapabilities = Object.
     supportedTrustModes: Object.freeze(['trusted-host', 'isolated-client'] as const),
     supportedGrants: Object.freeze(qualifiedGrants),
     grantTrustModes: Object.freeze(grantTrustModes),
-    supportedFeatures: Object.freeze(['or3-portable-client-v1', 'or3-portable-workspace-v1', 'or3-portable-visual-v1', 'or3-portable-keypad-v1', 'or3-portable-audio-recorder-v1', 'or3-isolated-pane-v1', PORTABLE_FILES_FEATURE, 'or3-trusted-ui-kit-v1', 'or3-trusted-host-v2', 'or3-openrouter-image-v1', 'or3-openrouter-video-v1', 'or3-trusted-chat-records-v1', 'or3-trusted-chat-origin-v1', 'or3-workspace-files-v1']),
+    supportedFeatures: Object.freeze(['or3-portable-client-v1', 'or3-portable-workspace-v1', 'or3-portable-visual-v1', 'or3-portable-keypad-v1', 'or3-portable-audio-recorder-v1', 'or3-isolated-pane-v1', PORTABLE_FILES_FEATURE, 'or3-plugin-image-generation-v1', 'or3-plugin-image-options-v1', 'or3-trusted-ui-kit-v1', 'or3-trusted-host-v2', 'or3-openrouter-image-v1', 'or3-openrouter-video-v1', 'or3-openrouter-image-v2', 'or3-openrouter-video-v2', 'or3-trusted-chat-records-v1', 'or3-trusted-chat-origin-v1', 'or3-workspace-files-v1']),
 });
 
 /**

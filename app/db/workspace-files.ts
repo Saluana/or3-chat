@@ -91,14 +91,12 @@ async function notify(post: Post, events: readonly PluginFileLifecycle[] = []): 
 
 /** Atomically establish ownership without renaming an existing catalog entry. */
 export async function catalogWorkspaceFile(scope: WorkspaceOperationScope, hash: string,
-    options: { text?: ExtractedText; restore?: boolean; expected?: Post; recordingDurationMs?: number } = {}): Promise<{ post: Post; duplicate: boolean; restored: boolean }> {
+    options: { text?: ExtractedText; initialText?: ExtractedText; restore?: boolean; expected?: Post; recordingDurationMs?: number } = {}): Promise<{ post: Post; duplicate: boolean; restored: boolean }> {
     scope.assertCurrent('write');
     const id = workspaceFileId(hash);
-    const meta = await scope.db.file_meta.get(hash);
+    const [meta, existing] = await Promise.all([scope.db.file_meta.get(hash), scope.db.posts.get(id)]);
     scope.assertCurrent('write');
     if (!meta || meta.deleted) throw new Error('This file is unavailable.');
-    const existing = await scope.db.posts.get(id);
-    scope.assertCurrent('write');
     if (options.expected && JSON.stringify(existing) !== JSON.stringify(options.expected)) throw changed();
     if (existing && (existing.postType !== FILE_CATALOG_POST_TYPE || parseFileHashes(existing.file_hashes).join() !== hash)) {
         throw new Error('File catalog identity conflict.');
@@ -112,7 +110,7 @@ export async function catalogWorkspaceFile(scope: WorkspaceOperationScope, hash:
         scope.assertCurrent();
         return { post: existing, duplicate: true, restored: false };
     }
-    const text = options.text ?? { text: existing?.content ?? '', coverage: state?.text?.coverage ?? 'none', indexed_bytes: state?.text?.indexed_bytes ?? 0 };
+    const text = options.text ?? (!existing ? options.initialText : undefined) ?? { text: existing?.content ?? '', coverage: state?.text?.coverage ?? 'none', indexed_bytes: state?.text?.indexed_bytes ?? 0 };
     const post = PostSchema.parse({ ...(existing ?? {}), id, title: existing?.title ?? meta.name,
         postType: FILE_CATALOG_POST_TYPE, content: text.text, file_hashes: JSON.stringify([hash]),
         meta: mergeWorkspaceItemMetadata(existing?.meta, { ...state, version: 1,
@@ -124,8 +122,7 @@ export async function catalogWorkspaceFile(scope: WorkspaceOperationScope, hash:
     const event = await prepareFileChange(scope, restored ? 'restore' : existing ? 'index' : 'import', existing, post);
     const referenceChanges: FileRefNotification[] = [];
     const result = await scope.db.transaction('rw', getWriteTxTableNames(scope.db, ['posts', 'file_meta']), async () => {
-        const current = await scope.db.posts.get(id);
-        const currentMeta = await scope.db.file_meta.get(hash);
+        const [current, currentMeta] = await Promise.all([scope.db.posts.get(id), scope.db.file_meta.get(hash)]);
         scope.assertCurrent('write');
         if (!currentMeta || currentMeta.deleted) throw new Error('This file is unavailable.');
         if (JSON.stringify(current) !== JSON.stringify(existing)) {
@@ -157,7 +154,7 @@ export async function catalogWorkspaceFile(scope: WorkspaceOperationScope, hash:
 }
 
 export async function importWorkspaceFile(scope: WorkspaceOperationScope, blob: Blob, name: string,
-    options: { onDirectUpload?(): void; recordingDurationMs?: number;
+    options: { onDirectUpload?(): void; recordingDurationMs?: number; generatedMedia?: boolean;
         onVerifiedFile?(hash: string, file: Blob): void } = {}) {
     scope.assertCurrent('write');
     if (!name.trim()) throw new Error('Enter a filename.');
@@ -169,12 +166,14 @@ export async function importWorkspaceFile(scope: WorkspaceOperationScope, blob: 
     if (options.recordingDurationMs !== undefined && filtered.file !== blob) {
         throw new Error('A file filter changed the recording. The original could not be saved.');
     }
+    const generatedMedia = options.generatedMedia && filtered.file === blob;
     blob = filtered.file; name = filtered.name;
     if (!name.trim()) throw new Error('Enter a filename.');
     const text = await extractWorkspaceFileText(blob, name);
     scope.assertCurrent('write');
     const meta = await createOrRefFile(blob, name, {
         assertCurrent: () => scope.assertCurrent('write'),
+        generatedMedia,
         onDirectUpload: options.onDirectUpload,
         onVerifiedFile: options.onVerifiedFile,
     });
@@ -182,9 +181,7 @@ export async function importWorkspaceFile(scope: WorkspaceOperationScope, blob: 
     // without removing immutable bytes, including on failed/cancelled intake.
     try {
         scope.assertCurrent('write');
-        const existing = await scope.db.posts.get(workspaceFileId(meta.hash));
-        scope.assertCurrent('write');
-        return await catalogWorkspaceFile(scope, meta.hash, { restore: true, recordingDurationMs: options.recordingDurationMs, ...(!existing ? { text } : {}) });
+        return await catalogWorkspaceFile(scope, meta.hash, { restore: true, recordingDurationMs: options.recordingDurationMs, initialText: text });
     } finally { await changeRefCount(meta.hash, -1, scope.db); }
 }
 

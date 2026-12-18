@@ -19,7 +19,8 @@ import { GcManager } from '~/core/sync/gc-manager';
 import { cleanupCursorManager } from '~/core/sync/cursor-manager';
 import { createWorkspaceDb, rebindWorkspaceDb, getActiveWorkspaceId as getActiveDbWorkspaceId, type Or3DB } from '~/db/client';
 import { getCachedSessionContext, useSessionContext } from '~/composables/auth/useSessionContext';
-import { startCoordinatedSubscription } from './subscription-coordinator';
+import { bindWorkspaceSyncPull } from './pull-nudge';
+import { nudgeSubscription, startCoordinatedSubscription } from './subscription-coordinator';
 import { useAuthTokenBroker, type AuthTokenBroker } from '~/composables/auth/useAuthTokenBroker.client';
 import { useWorkspaceManager } from '~/composables/workspace/useWorkspaceManager';
 import { getLocalWorkspaceSession } from '~/composables/auth/useLocalWorkspaceSession';
@@ -52,6 +53,12 @@ let lifecycleGeneration = 0;
 let lifecycleQueue: Promise<void> = Promise.resolve();
 let reconcilePending = false;
 let cancelStartup: (() => Promise<void>) | null = null;
+
+bindWorkspaceSyncPull(workspaceId => {
+    if (!reconcilePending && engineState?.scope.workspaceId === workspaceId && getActiveDbWorkspaceId() === workspaceId &&
+        desiredScope?.principalId === engineState.scope.principalId && desiredScope?.workspaceId === workspaceId)
+        nudgeSubscription(engineState.subscriptionManager);
+});
 
 function clearAuthRetry(): void {
     if (authRetryTimeout) clearTimeout(authRetryTimeout);

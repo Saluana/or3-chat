@@ -81,12 +81,12 @@ describe('versioned S3 adapter', () => {
         await adapter.presignUpload(event, { ...request, hash: hash.toUpperCase(), mimeType: 'Text/Plain; charset=utf-8', workspaceQuotaBytes: 11 });
         expect(gateway.adapter.presignUpload).toHaveBeenCalledWith(event, { ...request, hash: 'sha256:' + hash, workspaceQuotaBytes: 11 });
         for (const bad of [{ hash: 'md5:' + hash.slice(32) }, { mimeType: 'x' }, { sizeBytes: 101 }, { workspaceId: 'other' }, { expectedStorageId: storageId }]) {
-            await expect(adapter.presignUpload(event, { ...request, ...bad })).rejects.toMatchObject({ statusCode: expect.any(Number) });
+            await expect(adapter.presignUpload(event, { ...request, ...bad })).rejects.toMatchObject({ statusCode: expect.any(Number) as unknown });
         }
         expect(gateway.adapter.presignUpload).toHaveBeenCalledTimes(1);
         for (const [message, statusCode] of [['Storage generation cannot adopt legacy retained bytes', 409], ['Workspace storage quota exceeded', 413], ['private SDK body', 503]] as const) {
             gateway.adapter.presignUpload.mockRejectedValueOnce(new Error(message));
-            await expect(adapter.presignUpload(event, request)).rejects.toMatchObject({ statusCode, statusMessage: expect.not.stringContaining('private'),
+            await expect(adapter.presignUpload(event, request)).rejects.toMatchObject({ statusCode, statusMessage: expect.not.stringContaining('private') as unknown,
                 ...(statusCode === 413 ? { data: { code: 'storage_quota_exceeded' } } : {}) });
         }
         expect(legacy.presignUpload).not.toHaveBeenCalled();
@@ -135,6 +135,17 @@ describe('versioned S3 adapter', () => {
             .resolves.toEqual({ ...reused, intentId: 'restore' });
         expect(gateway.reserveRestore).toHaveBeenCalledWith(event, expect.objectContaining({ storageId, workspaceQuotaBytes: 20 }));
         expect(gateway.adapter.presignUpload).not.toHaveBeenCalled();
+    });
+
+    it('distinguishes a missing PUT from a temporary verification failure', async () => {
+        const { adapter, gateway } = fixture();
+        const body = { storage_id: storageId, hash, mime_type: 'text/plain' };
+        gateway.adapter.commit.mockRejectedValueOnce({ code: 'ERR_GENERATION_BYTES_MISSING' })
+            .mockRejectedValueOnce(new Error('Generation bytes are missing'))
+            .mockRejectedValueOnce(new Error('Provider offline'));
+        await expect(adapter.commit!(event, body)).rejects.toMatchObject({ statusCode: 404 });
+        await expect(adapter.commit!(event, body)).rejects.toMatchObject({ statusCode: 404 });
+        await expect(adapter.commit!(event, body)).rejects.toMatchObject({ statusCode: 503 });
     });
 
     it('delegates managed commits with normalized MIME, never a mutable-path commit', async () => {

@@ -27,7 +27,9 @@ export function mediaType(kind: MediaKind, header: Uint8Array): string {
     throw new Error('Use PNG, JPEG, WebP or MP4 media.');
 }
 
-export function buildRequest(plugin: MediaPlugin, args: Record<string, unknown>, refs: Record<string, string>) {
+export function buildRequest(plugin: Pick<MediaPlugin, 'build'>, args: Record<string, unknown>, refs: Record<string, string>,
+    // Only for references encoded directly from verified bytes in the worker.
+    encoding: 'untrusted' | 'server-encoded' = 'untrusted') {
     let total = 0;
     return plugin.build(args, (id, kind) => {
         const value = refs[id];
@@ -36,7 +38,8 @@ export function buildRequest(plugin: MediaPlugin, args: Record<string, unknown>,
         if (!prefix) throw new Error('Use inline media only.');
         const encoded = value.slice(prefix[0].length);
         total += encoded.length;
-        if (total > Math.ceil(MAX_REFERENCE_BYTES / 3) * 4 || encoded.length % 4 || /[^a-zA-Z0-9+/=]/.test(encoded))
+        if (total > Math.ceil(MAX_REFERENCE_BYTES / 3) * 4 || encoded.length % 4 ||
+            (encoding === 'untrusted' && /[^a-zA-Z0-9+/=]/.test(encoded)))
             throw new Error('Invalid or oversized media references.');
         const type = mediaType(kind, Uint8Array.from(atob(encoded.slice(0, 16)), c => c.charCodeAt(0)));
         if (prefix[1] !== type) throw new Error('Unexpected reference type.');
@@ -63,6 +66,10 @@ export async function boundedBytes(response: Response, limit: number): Promise<U
     const only = chunks[0];
     if (chunks.length === 1 && only && only.buffer instanceof ArrayBuffer)
         return new Uint8Array(only.buffer, only.byteOffset, only.byteLength);
+    if (typeof Buffer !== 'undefined' && chunks.length > 1) {
+        const joined = Buffer.concat(chunks, size);
+        return new Uint8Array(joined.buffer, joined.byteOffset, joined.byteLength);
+    }
     const bytes = new Uint8Array(size);
     let offset = 0;
     for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.length; }
@@ -82,6 +89,33 @@ export function videoUrl(value: unknown, base: string, content = false) {
         || !(content ? /^[\w-]+\/content$/.test(path) && (!url.search || url.search === '?index=0')
             : /^[\w-]+$/.test(path) && !url.search)) throw new Error('Invalid video URL.');
     return url.href;
+}
+
+// Only inspect whole downloads here. References can supply just the signature.
+// Walk top-level ISO BMFF boxes without copying payloads or decoding the movie.
+function completeMp4(bytes: Uint8Array): boolean {
+    try { mediaType('video', bytes); } catch { return false; }
+    const data = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    let movie = false;
+    let payload = false;
+    for (let offset = 0; offset < bytes.length;) {
+        const left = bytes.length - offset;
+        if (left < 8) return false;
+        const type = data.getUint32(offset + 4);
+        let size = data.getUint32(offset);
+        let header = 8;
+        if (size === 1) {
+            // The download limit is below 4 GiB, so the high word must be zero.
+            if (left < 16 || data.getUint32(offset + 8)) return false;
+            size = data.getUint32(offset + 12);
+            header = 16;
+        } else if (!size) size = left;
+        if (size < header || size > left || (!offset && size < header + 8)) return false;
+        if (type === 0x6d6f6f76 && size > header) movie = true; // moov
+        if (type === 0x6d646174 && size > header) payload = true; // mdat
+        offset += size;
+    }
+    return movie && payload;
 }
 
 export async function requestMedia(apiKey: string, base: string, signal: AbortSignal,
@@ -124,6 +158,13 @@ export async function requestMedia(apiKey: string, base: string, signal: AbortSi
         try {
             const native = (Uint8Array as { fromBase64?: (value: string) => Uint8Array<ArrayBuffer> }).fromBase64;
             if (native) return { bytes: native(encoded) };
+            // Buffer tolerates invalid characters and padding. Fall back to
+            // strict atob for whitespace, unpadded or noncanonical inputs.
+            if (typeof Buffer !== 'undefined' && encoded.length % 4 === 0 &&
+                /^[A-Za-z0-9+/]*={0,2}$/.test(encoded)) {
+                const decoded = Buffer.from(encoded, 'base64');
+                return { bytes: new Uint8Array(decoded.buffer, decoded.byteOffset, decoded.byteLength) };
+            }
             const binary = atob(encoded);
             const bytes = new Uint8Array(binary.length);
             for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
@@ -133,14 +174,19 @@ export async function requestMedia(apiKey: string, base: string, signal: AbortSi
     // Persist the handle before attempting the download, even for an
     // immediately completed submission. Only a read may be retried.
     if (data.status === 'completed' && 'kind' in request && data.polling_url)
-        return { poll: videoUrl(data.polling_url, base) };
+        return { poll: videoUrl(data.polling_url, base), ready: true };
     if (data.status === 'completed') {
         const job = 'poll' in request ? request.poll : data.polling_url;
         const url = videoUrl(data.unsigned_urls?.[0] ?? videoUrl(job, base) + '/content?index=0', base, true);
         if (job && new URL(url).pathname !== new URL(videoUrl(job, base)).pathname + '/content')
             throw new MediaFailure('OpenRouter returned a different video job.');
-        const bytes = await boundedBytes(await send(url), MAX_RESULT_BYTES);
-        if (bytes.length < 12) throw new MediaFailure('Incomplete video download.');
+        const download = await send(url);
+        if (download.status === 206 || download.headers.has('content-range')) {
+            await download.body?.cancel().catch(() => {});
+            throw new MediaFailure('Incomplete video download.');
+        }
+        const bytes = await boundedBytes(download, MAX_RESULT_BYTES);
+        if (!completeMp4(bytes)) throw new MediaFailure('Incomplete video download.');
         return { bytes };
     }
     if (['failed', 'expired', 'cancelled', 'canceled'].includes(data.status ?? '')) throw new MediaFailure('Video generation ' + data.status + '.', 422);

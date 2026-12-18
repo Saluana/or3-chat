@@ -1,3 +1,4 @@
+import { mediaKindForTool } from '~~/shared/or-media/registry';
 import { hasMediaGeneration } from '~~/shared/or-media/types';
 import { effectiveToolRoundLimit } from '~~/shared/chat/chat-limits';
 import type { Ref } from 'vue';
@@ -134,6 +135,16 @@ export function createNativeExecution(ports: TurnLifecyclePorts & {
                 modalities,
             });
 
+            // Warm only enabled catalogs in an admitted foreground turn while
+            // the assistant is still deciding whether to call a media tool.
+            if (!allowBackgroundStreaming && hasMediaGeneration(foregroundToolDefs)) {
+                for (const kind of ['image', 'video'] as const) {
+                    if (foregroundToolDefs.some(tool => mediaKindForTool(tool.function.name) === kind))
+                        void import('~/utils/or-media/models').then(({ warmMediaCatalog }) =>
+                            warmMediaCatalog(requestScope.workspaceId, requestThreadId, assistantDbMsg.id, preparationSignal, kind)
+                        ).catch(() => {});
+                }
+            }
             if (allowBackgroundStreaming) {
                 if (ownsCurrentView(requestScope)) backgroundJobMode.value = 'background';
                 logBgStream('send-message-background-start', {

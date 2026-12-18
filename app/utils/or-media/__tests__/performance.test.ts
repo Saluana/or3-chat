@@ -1,3 +1,4 @@
+import { images, videos, registerFixtures } from '~~/shared/or-media/__tests__/fixtures';
 import { expect, it, vi } from 'vitest';
 import { prepareToolResultStorage } from '~~/shared/chat/tool-result-artifact';
 import { requestMedia, routerBase } from '~~/shared/or-media/provider';
@@ -22,7 +23,8 @@ async function measure(label: string, work: () => Promise<void>) {
     console.info(label, 'median ms', times.sort((a, b) => a - b)[10]!.toFixed(4));
 }
 
-it('resolves the newest verified image and video in a long thread', async () => {
+it('resolves the newest verified image and video in a long thread', async ({ onTestFinished }) => {
+    onTestFinished(registerFixtures());
     const results = new Map();
     const rows = await Promise.all(Array.from({ length: 100 }, async (_, index) => {
         const id = String(index);
@@ -31,7 +33,7 @@ it('resolves the newest verified image and video in a long thread', async () => 
         const stored = await prepareToolResultStorage(JSON.stringify({ workspaceId: 'ws', kind, fileId }),
             { threadId: 't', parentAssistantId: id, callId: 'c' });
         for (const part of stored.rows) results.set(part.id, part);
-        const call = { status: 'complete', name: 'generate_' + kind, id: 'c', result: stored.result };
+        const call = { status: 'complete', name: (kind === 'video' ? videos : images).tool.name, id: 'c', result: stored.result };
         return { id, role: 'assistant', thread_id: 't', data: { tool_calls: [call] } };
     }));
     let reads = 0;
@@ -53,6 +55,12 @@ it('resolves the newest verified image and video in a long thread', async () => 
 if (bench) it('measures local response processing without a network request', async () => {
     const data = new TextEncoder().encode(JSON.stringify({ data: [{ b64_json: 'AAAA'.repeat(1398101) }] }));
     const clip = new Uint8Array(8 * 1024 * 1024);
+    // Model complete top-level MP4 boxes while keeping the payload at 8 MiB.
+    const view = new DataView(clip.buffer);
+    for (const [offset, type, size] of [[0, 'ftypisom', 16], [16, 'moov', 16], [32, 'mdat', clip.length - 32]] as const) {
+        view.setUint32(offset, size);
+        clip.set(new TextEncoder().encode(type), offset + 4);
+    }
     const poll = routerBase + '/videos/example';
     const signal = new AbortController().signal;
     vi.stubGlobal('fetch', async (url: string) => url.endsWith('/images') ? new Response(data)

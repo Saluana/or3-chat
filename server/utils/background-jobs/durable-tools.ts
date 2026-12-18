@@ -74,11 +74,22 @@ export async function runDurableBatch(batch: ReturnType<typeof planDurableBatch>
         signal.throwIfAborted();
         await fn();
     });
-    const settled = await Promise.allSettled(batch.map(async ({ call, tool, args }) => {
+    // Journal all starts in one leased write before any handler can run.
+    // This also validates every recovered identity before dispatching siblings.
+    const starts = batch.map(({ call, tool }) => {
         const prior = records.find(row => row.id === call.id);
         if (prior && !matchesReceipt(call, prior)) throw new Error('Durable tool identity conflict.');
-        let receipt = prior ?? { id: call.id, name: tool.definition.function.name,
+        return prior ?? { id: call.id, name: tool.definition.function.name,
             startedAt: Date.now(), fingerprint: toolCallFingerprint(call.function.name, call.function.arguments), state: {} };
+    });
+    const added = starts.filter(row => !records.includes(row));
+    if (added.length) await write(async () => {
+        const next = [...records, ...added];
+        await persist(next);
+        records = next;
+    });
+    const settled = await Promise.allSettled(batch.map(async ({ call, tool, args }, index) => {
+        let receipt: Receipt = starts[index]!;
         const commit = async (patch: Record<string, unknown>, outcome?: Outcome) => {
             const next = { ...receipt, state: { ...receipt.state, ...patch }, outcome };
             const updated = records.map(row => row.id === next.id ? next : row);
@@ -88,7 +99,6 @@ export async function runDurableBatch(batch: ReturnType<typeof planDurableBatch>
             receipt = next;
         };
         const save = (patch: Record<string, unknown>, outcome?: Outcome) => write(() => commit(patch, outcome));
-        if (!prior) await save({});
         const outcome = receipt.outcome ?? await tool.execute({
             signal, args, receipt, records: () => records, checkpoint: patch => save(patch),
             async reserve(claim) {

@@ -1,6 +1,7 @@
 import { computed, onScopeDispose, ref, watch } from 'vue';
 import { liveQuery, type Subscription } from 'dexie';
 import { getDb, getWorkspaceGeneration, subscribeActiveWorkspaceDb } from '~/db/client';
+import { toolRegistryState } from '~/utils/chat/tool-registry-store';
 import { chatToolPreferenceKey, readChatToolPreferences, updateChatToolPreferences, type ChatToolPreferences } from '~/utils/chat/tool-preferences';
 
 /** Reactive, workspace-owned chat/draft preferences using the same KV store as model overrides. */
@@ -13,7 +14,13 @@ export function useChatToolPreferences(options: { threadId: () => string | undef
     const unsubscribe = subscribeActiveWorkspaceDb(() => { workspaceRevision.value = getWorkspaceGeneration(); });
     let subscription: Subscription | undefined;
     let revision = 0;
-    const stop = watch(() => [options.threadId(), options.draftId?.(), workspaceRevision.value], () => {
+    // A plugin may finish loading after the popover first reads an empty draft.
+    const pluginDefaults = computed(() => Array.from(toolRegistryState.tools.values())
+        .filter(tool => tool.requiresChatOptIn && tool.defaultForNewChats)
+        .map(tool => tool.definition.function.name).sort().join(','));
+    let refresh: (() => void) | undefined;
+    watch(pluginDefaults, () => refresh?.());
+    const stop = watch([options.threadId, () => options.draftId?.(), workspaceRevision], () => {
         const token = ++revision;
         subscription?.unsubscribe();
         preferences.value = { enabled: false, connectorsEnabled: false, tools: {} };
@@ -31,18 +38,19 @@ export function useChatToolPreferences(options: { threadId: () => string | undef
         };
         // Observe the indexed rows directly. The filtered snapshot read can
         // await outside Dexie's live-query scope.
-        subscription = liveQuery(() => db.kv.where('name').anyOf(key, 'ai_settings').toArray()).subscribe({
-            next() {
-                const read = ++readRevision;
-                void readChatToolPreferences(db, threadId, draftId).then(value => {
-                    if (token !== revision || read !== readRevision) return;
-                    preferences.value = value;
-                    ready.value = true;
-                    error.value = '';
-                }, () => {
-                    if (read === readRevision) reportLoadError();
-                });
-            },
+        refresh = () => {
+            const read = ++readRevision;
+            void readChatToolPreferences(db, threadId, draftId).then(value => {
+                if (token !== revision || read !== readRevision) return;
+                preferences.value = value;
+                ready.value = true;
+                error.value = '';
+            }, () => {
+                if (read === readRevision) reportLoadError();
+            });
+        };
+        subscription = liveQuery(() => db.kv.where('name').anyOf(key, 'ai_settings', 'template-tools').toArray()).subscribe({
+            next: refresh,
             error: reportLoadError,
         });
     }, { immediate: true });

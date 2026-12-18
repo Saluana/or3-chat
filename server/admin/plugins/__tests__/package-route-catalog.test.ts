@@ -94,3 +94,16 @@ it('opens only enabled pointers in a 500-plugin inventory and does not invent le
         .toEqual(['plugin-1', 'plugin-2', 'plugin-3']);
     expect(open.mock.calls).toEqual([['plugin-1'], ['plugin-2'], ['plugin-3']]);
 });
+
+it('isolates cached manifests from callers and detects later corruption', async () => {
+    const { store, installed } = await storedPackage();
+    const read = () => new PluginPackageRouteCatalog(store).readManifest('or3.golden-portable', installed.digest);
+    const first = await read();
+    if (first.status !== 'ready') throw new Error('Missing fixture');
+    Object.assign(first.manifest, { version: 'edited' });
+    expect(await read()).toMatchObject({ status: 'ready', manifest: { version: '1.0.0' } });
+    const path = resolve(installed.path, 'or3.manifest.json');
+    chmodSync(path, 0o644);
+    writeFileSync(path, '{');
+    expect(await read()).toMatchObject({ status: 'blocked' });
+});

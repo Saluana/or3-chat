@@ -447,6 +447,7 @@ export function createGatewaySyncProvider(
             const limit = options?.limit ?? pullLimit;
             let timeout: ReturnType<typeof setTimeout> | null = null;
             let running = false;
+            let pendingNudge = false;
             const retry = retryFor(scope);
             const pollAbortController = new AbortController();
             const activity = globalThis as {
@@ -576,6 +577,7 @@ export function createGatewaySyncProvider(
                     schedule(retry.notBefore - Date.now());
                     return;
                 }
+                pendingNudge = false;
                 running = true;
                 try {
                     const hint = notifiedVersion;
@@ -628,7 +630,7 @@ export function createGatewaySyncProvider(
                 schedule(
                     retry.notBefore > Date.now()
                         ? retry.notBefore - Date.now()
-                        : notifiedVersion !== undefined && notifiedVersion !== cursor ? 0
+                        : pendingNudge || (notifiedVersion !== undefined && notifiedVersion !== cursor) ? 0
                         : channelLive ? Math.max(60_000, pollIntervalMs) : pollIntervalMs + jitter
                 );
             };
@@ -656,7 +658,14 @@ export function createGatewaySyncProvider(
             connectChannel();
             subscriptions.add(unsubscribe);
 
-            return unsubscribe;
+            return Object.assign(unsubscribe, {
+                nudge() {
+                    if (!active || !canPoll()) return;
+                    if (running) { pendingNudge = true; return; }
+                    clearScheduledPoll();
+                    void run();
+                },
+            });
         },
 
         async pull(request: PullRequest, options?: SyncRequestOptions): Promise<PullResponse> {

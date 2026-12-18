@@ -25,7 +25,9 @@ export type HostRpcMethodGrant =
     | 'settings.read'
     | 'settings.write'
     | 'network.http'
+    | 'ai.models'
     | 'ai.provider'
+    | 'ai.images.generate'
     | 'ui.dashboard.register'
     | 'ui.command-palette.register'
     | 'documents.read'
@@ -64,7 +66,7 @@ export interface HostRpcBudgetPort {
     };
     releaseCall(): void;
     /** Clamp a plugin-requested deadline to the host ceiling. */
-    clampDeadlineMs(requestedMs: number | undefined): number;
+    clampDeadlineMs(requestedMs: number | undefined, method: string): number;
     /** Called when an admitted call must end the activation. */
     onTerminalBreach?(input: {
         readonly kind: string;
@@ -380,7 +382,7 @@ export class HostRpcBroker {
             return { status: 'rejected', code: 'budget-exceeded', message };
         }
 
-        const deadlineMs = this.#clampDeadline(request.deadlineMs);
+        const deadlineMs = this.#clampDeadline(request.deadlineMs, request.method);
         let deadlineTimer: ReturnType<typeof setTimeout> | null = null;
         if (deadlineMs > 0) {
             deadlineTimer = setTimeout(() => {
@@ -498,13 +500,13 @@ export class HostRpcBroker {
         }
     }
 
-    #clampDeadline(requestedMs: number | undefined): number {
+    #clampDeadline(requestedMs: number | undefined, method: string): number {
         const requested =
             typeof requestedMs === 'number' && Number.isFinite(requestedMs) && requestedMs > 0
                 ? requestedMs
                 : undefined;
         if (!this.#budget) return requested ?? 0;
-        return this.#budget.clampDeadlineMs(requested);
+        return this.#budget.clampDeadlineMs(requested, method);
     }
 }
 

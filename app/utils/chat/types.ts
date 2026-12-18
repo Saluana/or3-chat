@@ -18,6 +18,7 @@ export type { TextPart, ImagePart, FilePart, ContentPart, ToolCall } from '~~/sh
 export interface ChatMessage extends AiMessage {
     answerVersions?: import('./answer-revisions').AnswerVersionNavigation;
     id?: string;
+    thread_id?: string;
     stream_id?: string;
     file_hashes?: string | null;
     reasoning_text?: string | null;

@@ -4,7 +4,7 @@ import { toolCardStartedAt } from '~/composables/chat/tool-card-chat-bridge';
 import { useIntervalFn } from '@vueuse/core';
 import type { MediaKind } from '~~/shared/or-media/types';
 
-const props = defineProps<{ kind: MediaKind; running: boolean; model: string; aspectRatio?: unknown }>();
+const props = defineProps<{ kind: MediaKind; label?: string; running: boolean; saving?: boolean; model: string; aspectRatio?: unknown }>();
 const ratio = computed(() => {
     const [w, h] = String(props.aspectRatio).split(':').map(Number);
     const r = Number(w) / Number(h);
@@ -38,9 +38,9 @@ const elapsed = computed(() => {
             <path v-else d="M15 15v12l10-6z" />
             <path class="spark" d="M31 1Q32 7 38 8Q32 9 31 15Q30 9 24 8Q30 7 31 1Z" fill="currentColor" />
         </svg>
-        <span role="status" class="font-semibold">{{ running ? 'Generating ' + kind + '…' : 'Loading preview…' }}</span>
+        <span role="status" class="font-semibold">{{ saving ? 'Saving to Files…' : running ? 'Generating ' + kind + '…' : 'Loading preview…' }}</span>
         <div class="flex max-w-full items-center gap-1 px-3 text-sm">
-            <span class="truncate">{{ model || (kind === 'image' ? 'ORImages' : 'ORVideos') }}</span>
+            <span class="truncate">{{ model || label || kind }}</span>
             <template v-if="elapsed">
                 <span aria-hidden="true">·</span>
                 <time class="tabular-nums">{{ elapsed }}</time>

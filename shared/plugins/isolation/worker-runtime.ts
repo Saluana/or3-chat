@@ -310,7 +310,13 @@ export class WorkerIsolationRuntime {
         const budgetPort: HostRpcBudgetPort = {
             admitCall: () => this.#ledger.admitCall(),
             releaseCall: () => this.#ledger.releaseCall(),
-            clampDeadlineMs: (requested) => this.#clampDeadlineMs(requested),
+            // Only the reviewed image method gets a longer ceiling. Respect
+            // stricter explicit host budgets and keep other RPC deadlines intact.
+            clampDeadlineMs: (requested, method) => this.#clampDeadlineMs(
+                requested,
+                method === 'ai.images.generate' && options.budgets?.defaultCallDeadlineMs === undefined
+                    ? 105_000 : this.#budgets.defaultCallDeadlineMs
+            ),
             onTerminalBreach: ({ kind, message }) => {
                 this.#budgetReason = message;
                 this.#reportCrash(`budget-exceeded:${kind}`, true);
@@ -564,8 +570,7 @@ export class WorkerIsolationRuntime {
         return registered;
     }
 
-    #clampDeadlineMs(requested: number | undefined): number {
-        const ceiling = this.#budgets.defaultCallDeadlineMs;
+    #clampDeadlineMs(requested: number | undefined, ceiling: number): number {
         if (requested === undefined || !Number.isFinite(requested)) return ceiling;
         if (requested <= 0) return ceiling;
         return Math.min(requested, ceiling);

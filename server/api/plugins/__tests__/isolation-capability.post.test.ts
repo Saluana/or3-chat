@@ -54,7 +54,8 @@ vi.mock('../../../auth/session', () => ({
 }));
 
 const readBodyMock = vi.fn();
-vi.mock('../../../utils/security/limited-json-body', () => ({
+vi.mock('../../../utils/security/limited-json-body', async (importOriginal) => ({
+    ...await importOriginal<typeof import('../../../utils/security/limited-json-body')>(),
     readLimitedJsonBody: readBodyMock as any,
 }));
 
@@ -479,6 +480,18 @@ describe('POST /api/plugins/isolation/capability', () => {
             workspaceId: 'ws_1',
             userId: 'user_1',
             generation: record.generation,
+        });
+    });
+
+    it('does not let network.http spend on OpenAI images', async () => {
+        readBodyMock.mockResolvedValue({
+            activationId: record.activationId,
+            method: 'ai.images.generate',
+            params: { prompt: 'test' },
+        });
+        await expect(handler(makeEvent())).rejects.toMatchObject({
+            statusCode: 403,
+            data: { rpcCode: 'grant-denied' },
         });
     });
 

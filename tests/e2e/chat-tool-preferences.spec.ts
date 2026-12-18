@@ -11,12 +11,13 @@ async function setSwitch(toggle: Locator, checked: boolean) {
 
 // The plugin switch lives in Settings → Plugins & Connectors, beside the plugins it controls.
 async function settings(page: Page) {
+    // Wait out the closing transition so the old switch and new opener
+    // cannot both match the navigation step below.
+    await expect(page.getByRole('button', { name: 'Close chat settings', exact: true })).toHaveCount(0);
     await page.getByRole('button', { name: 'Settings', exact: true }).click();
     const row = page.getByRole('button', { name: 'Plugins & Connectors', exact: true });
     const master = page.getByRole('switch', { name: 'Use plugins in this chat', exact: true });
-    // A quick reopen can reuse the closing panel, which still shows Plugins & Connectors.
-    await expect(row.or(master)).toBeVisible();
-    if (!(await master.isVisible())) await row.click();
+    await row.click();
     await expect(master).toBeVisible();
 }
 

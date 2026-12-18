@@ -64,6 +64,13 @@
                             />
                         </template>
                     </DashboardListRow>
+                    <DashboardListRow
+                        id="dashboard-ai-tools-row"
+                        icon-token="chat.model.settings"
+                        label="Default tools"
+                        description="Choose tools for new chats"
+                        @click="openView('tools')"
+                    />
                     <ConnectorDefaultSetting />
                 </div>
                 <AiSaveStatus id="ai-tools-status" class="dashboard-list-footnote" :status="toolsStatus" />
@@ -279,6 +286,7 @@
             <AiSaveStatus id="ai-model-status" class="dashboard-list-footnote" :status="modelStatus" />
         </section>
 
+        <DefaultToolsSetting v-else-if="view === 'tools'" />
         <FastModelSetting v-else-if="view === 'fast'" />
         <DecisionModelSetting v-else-if="view === 'decision'" />
 
@@ -350,6 +358,7 @@ const hoistedUiChevronLeftIcon = useIcon('ui.chevron.left');
 import { makeLeavingInert } from '~/utils/motion';
 import { ref, computed, watch, onMounted, onBeforeUnmount, inject, nextTick } from 'vue';
 import { useIcon } from '#imports';
+import DefaultToolsSetting from './DefaultToolsSetting.vue';
 import ConnectorDefaultSetting from './ConnectorDefaultSetting.vue';
 import { useAiSettings } from '~/composables/chat/useAiSettings';
 import { MODEL_VARIANT_OPTIONS, sanitizeModelVariant } from '~~/shared/openrouter/model-variants';
@@ -375,8 +384,9 @@ const announce = (message: string) => {
 
 // Each setting opens in its own view; the dashboard header shows its title and
 // a back link. Edits live in this component, so leaving a view keeps them.
-type AiView = 'root' | 'model' | 'prompt' | 'variant' | 'fast' | 'decision' | 'openai' | 'context' | 'tool-rounds';
+type AiView = 'root' | 'tools' | 'model' | 'prompt' | 'variant' | 'fast' | 'decision' | 'openai' | 'context' | 'tool-rounds';
 const VIEW_TITLES: Record<Exclude<AiView, 'root'>, string> = {
+    tools: 'Default tools',
     model: 'Starting model',
     prompt: 'Master system prompt',
     variant: 'Model variant',

@@ -10,7 +10,9 @@ import {
 } from "vue";
 import type { ToolCardTheme } from "@or3/plugin-sdk/cards";
 import { liveQuery, type Subscription } from "dexie";
-import { getDb, getWorkspaceGeneration, subscribeActiveWorkspaceDb } from "~/db/client";
+import { mediaKindForTool } from "~~/shared/or-media/registry";
+import { nudgeWorkspaceSyncPull } from "~/core/sync/pull-nudge";
+import { getActiveWorkspaceId, getDb, getWorkspaceGeneration, subscribeActiveWorkspaceDb } from "~/db/client";
 import { pluginError, pluginOk, type PluginResult } from "@or3/plugin-sdk";
 import type { ToolCardBinding } from "~/composables/chat/tool-cards";
 import {
@@ -20,6 +22,7 @@ import {
 } from "~/composables/chat/tool-card-chat-bridge";
 import {
   createToolCardContext,
+  reloadCardResultKey,
   type ToolCardMessage,
 } from "~/utils/chat/tool-card-context";
 import { readToolCardTheme } from "~/utils/chat/tool-card-theme";
@@ -41,18 +44,27 @@ const props = defineProps<{
 const emit = defineEmits<{ resize: [] }>();
 const bridge = useToolCardChatBridge();
 provide(toolCardStartedAt, computed(() => props.call.executionReceipt?.startedAt ?? props.call.startedAt));
-const scope = captureCardChatScope(bridge?.threadId.value ?? null, props.message.sourceThreadId ?? bridge?.threadId.value ?? null);
+// A cold pane may acquire its thread after mount. Never transfer an existing
+// card's write authority to another pane thread or workspace.
+const scope = captureCardChatScope(bridge?.threadId.value || null);
+const sourceThreadId = computed(() => props.message.sourceThreadId || bridge?.threadId.value || null);
+if (bridge && !scope.threadId) watch(bridge.threadId, id => {
+  if (id && !scope.threadId) scope.threadId = id;
+}, { flush: "sync" });
+const actionScope = () => ({ ...scope, sourceThreadId: sourceThreadId.value });
 const root = ref<HTMLElement>();
 const CARD_PRELOAD_PX = 600;
 // Internal widget cards have their own visibility and frame budget. Start
 // resolving their saved result without another IntersectionObserver round.
 const widget = props.binding.ownerPluginId === null && props.binding.source.kind === "page" &&
   ["create_home_widget", "update_home_widget"].includes(props.call.name);
-const near = ref(widget);
+const media = props.binding.ownerPluginId === null && props.binding.source.kind === "page" &&
+  mediaKindForTool(props.call.name) !== undefined;
+const near = ref(widget || media);
 const mountMs = ref<number>();
-let mountStarted = widget ? performance.now() : 0;
+let mountStarted = near.value ? performance.now() : 0;
 const heightKey = widget && props.call.id
-  ? JSON.stringify([getWorkspaceGeneration(), scope.sourceThreadId, props.message.id, props.call.id])
+  ? JSON.stringify([getWorkspaceGeneration(), sourceThreadId.value, props.message.id, props.call.id])
   : undefined;
 const reservedHeight = ref<number>();
 const visible = ref(false);
@@ -155,7 +167,7 @@ async function send(
       message_id: props.message.id,
       label: label.value,
     },
-    scope,
+    actionScope(),
   );
 }
 async function openLink(
@@ -201,12 +213,12 @@ const stateCallId = props.call.id ?? "";
 let persistedRevision = 0;
 const workspaceCurrent = () =>
   scope.db === getDb() && scope.generation === getWorkspaceGeneration();
-async function readPersistedState() {
+async function readPersistedState(source: string | null) {
   const row = await scope.db.messages.get(stateMessageId);
   const data = row?.data;
   return row &&
     !row.deleted &&
-    row.thread_id === scope.sourceThreadId &&
+    row.thread_id === source &&
     row.role === "assistant" &&
     data &&
     typeof data === "object" &&
@@ -221,21 +233,24 @@ const live = createToolCardContext({
   theme: theme.value,
   runtime: props.binding.source.kind === "page" ? "page" : "frame",
   setState: async (value) => {
+    const target = actionScope();
+    if (!target.threadId || !target.sourceThreadId)
+      return pluginError("stale-context", "The card conversation changed");
     const result = await (bridge?.writeState(
       props.message.id,
       props.call.id ?? "",
       value,
-      scope,
+      target,
     ) ??
       Promise.resolve(
         pluginError("unsupported", "This card is outside a chat pane"),
       ));
-    if (bridge && workspaceCurrent() && !live.card.signal.aborted) {
+    if (bridge && workspaceCurrent() && !live.card.signal.aborted && target.sourceThreadId === sourceThreadId.value) {
       try {
         // Hooks may normalize the input or delay completion after another
         // write. Reconcile from storage even when liveQuery has not fired yet.
         const revision = persistedRevision;
-        const saved = await readPersistedState();
+        const saved = await readPersistedState(target.sourceThreadId);
         if (
           workspaceCurrent() &&
           !live.card.signal.aborted &&
@@ -256,20 +271,30 @@ const live = createToolCardContext({
 });
 const savedResult = ref<{ reference: string; value: string }>();
 const readSavedResult = computed(() => props.binding.source.kind === "page" && props.binding.source.readSavedResult === true);
-watch([near, readSavedResult, () => props.call.result, () => props.call.id], ([loaded, enabled, reference, callId], _, onCleanup) => {
+const reload = ref(0);
+if (media) provide(reloadCardResultKey, () => { reload.value++; });
+watch([near, readSavedResult, sourceThreadId, reload, () => props.call.result, () => props.call.id, () => props.call.status], ([loaded, enabled, source, , reference, callId, status], _, onCleanup) => {
   savedResult.value = undefined;
-  if (!loaded || !enabled || !reference || !callId || !scope.sourceThreadId) return;
-  if (parseToolResultArtifact(reference)?.threadId !== scope.sourceThreadId) return;
-  const identity = { threadId: scope.sourceThreadId, parentAssistantId: props.message.id, callId };
+  if (!loaded || !enabled || !reference || !callId || !source || !workspaceCurrent() || live.card.signal.aborted) return;
+  if (parseToolResultArtifact(reference)?.threadId !== source) return;
+  const identity = { threadId: source, parentAssistantId: props.message.id, callId };
+  let nudged = false;
+  const wake = () => {
+    if (!nudged && status === "complete" && workspaceCurrent() && !live.card.signal.aborted) {
+      nudged = true;
+      nudgeWorkspaceSyncPull(getActiveWorkspaceId());
+    }
+  };
   // Storage may synchronize after the assistant row that references it.
   const subscription = liveQuery(() => readToolResultStorage(reference, id => scope.db.kv.get(id)).catch(() => undefined))
     .subscribe({
       next(value) {
         if (!workspaceCurrent() || live.card.signal.aborted) return;
+        if (value === undefined) wake();
         savedResult.value = value !== undefined && matchesToolResultStorage(reference, value, identity)
           ? { reference, value } : undefined;
       },
-      error() { savedResult.value = undefined; },
+      error() { savedResult.value = undefined; wake(); },
     });
   onCleanup(() => subscription.unsubscribe());
 }, { immediate: true });
@@ -317,19 +342,25 @@ onMounted(() => {
     return;
   }
   if (bridge && props.call.id) {
-    stateSubscription = liveQuery(readPersistedState).subscribe({
-      next: (value) => {
-        if (workspaceCurrent()) {
-          persistedRevision++;
-          live.updateState(value);
-        }
-      },
-      error: () => fail("state-unavailable"),
-    });
+    watch(sourceThreadId, (source, previous) => {
+      stateSubscription?.unsubscribe();
+      persistedRevision++;
+      if (previous) live.updateState(null);
+      if (!source || !workspaceCurrent() || live.card.signal.aborted) return;
+      stateSubscription = liveQuery(() => readPersistedState(source)).subscribe({
+        next: (value) => {
+          if (workspaceCurrent() && source === sourceThreadId.value && !live.card.signal.aborted) {
+            persistedRevision++;
+            live.updateState(value);
+          }
+        },
+        error: () => fail("state-unavailable"),
+      });
+    }, { immediate: true });
   }
   theme.value = readToolCardTheme(root.value);
   const scrollRoot = root.value.closest(".chat-message-list");
-  if (!widget) lazyObserver = new IntersectionObserver(
+  if (!near.value) lazyObserver = new IntersectionObserver(
     (entries) => {
       if (live.card.signal.aborted) return;
       if (entries.some((entry) => entry.isIntersecting)) {

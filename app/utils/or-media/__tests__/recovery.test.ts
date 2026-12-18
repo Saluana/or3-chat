@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { videos } from '~~/shared/or-media/videos';
+import { MediaFailure } from '~~/shared/or-media/provider';
+import { videos } from '~~/shared/or-media/__tests__/fixtures';
 import type { WorkspaceOperationScope } from '~/utils/chat/workspace-access';
-import { isActive, readReceipt, retainUnsaved, unsavedFile, withActiveJob } from '../recovery';
+import { claimRecovery, duringSave, isSaving, isActive, readReceipt, retainUnsaved, unsavedFile, withActiveJob } from '../recovery';
 import { generate } from '../transport';
 
 vi.mock('~/core/auth/useUserApiKey', () => ({
@@ -51,6 +52,14 @@ it('retains interrupted jobs, removes terminal receipts, and never resubmits exp
     expect(send).toHaveBeenCalledTimes(2);
 });
 
+it.each(['ERR_STORAGE_QUOTA_EXCEEDED', 'ERR_DB_QUOTA_EXCEEDED'])('allows temporary downloads for %s', code => {
+    const file = new File(['image'], 'picture.png');
+    expect(retainUnsaved(scope, job, file, { code })).toBe(true);
+    expect(unsavedFile(scope, job)).toBe(file);
+    vi.advanceTimersByTime(900000);
+    expect(unsavedFile(scope, job)).toBeUndefined();
+});
+
 it('offers a temporary file only for storage failures in the current workspace session', () => {
     const file = new File(['image'], 'picture.png');
     expect(retainUnsaved(scope, job, file, new Error('Rejected by policy'))).toBe(false);
@@ -72,4 +81,61 @@ it('redeems a background handle and uses only the returned polling receipt there
     const bodies = send.mock.calls.map(([, init]) => JSON.parse(init.body));
     expect(bodies).toMatchObject([{ recovery: 'sealed', args: {} }, { receipt: { poll: 'resumed' }, args: {} }]);
     expect(bodies[1]).not.toHaveProperty('recovery');
+});
+
+it('retains independent unsaved downloads with separate lifetimes and evicts oldest first', () => {
+    const file = new File(['image'], 'picture.png');
+    for (let i = 0; i < 7; i++) {
+        retainUnsaved(scope, 'item' + i, file, { code: 'ERR_STORAGE_QUOTA_EXCEEDED' });
+        vi.advanceTimersByTime(1000);
+    }
+    expect(unsavedFile(scope, 'item0')).toBeUndefined();
+    expect(unsavedFile(scope, 'item1')).toBe(file);
+    vi.advanceTimersByTime(894000);
+    expect(unsavedFile(scope, 'item1')).toBeUndefined();
+    expect(unsavedFile(scope, 'item6')).toBe(file);
+    vi.advanceTimersByTime(6000);
+});
+
+it('claims once across panes and clears saving state even on failure', async () => {
+    expect(claimRecovery('once')).toBe(true);
+    expect(claimRecovery('once')).toBe(false);
+    await expect(duringSave(job, async () => {
+        expect(isSaving(job)).toBe(true);
+        throw new Error('full');
+    })).rejects.toThrow('full');
+    expect(isSaving(job)).toBe(false);
+});
+
+it('keeps a credential-bound handle available for its original owner', async () => {
+    send.mockResolvedValueOnce(Response.json({ statusCode: 410 }, { status: 410 }));
+    await expect(generate(videos, {}, {}, scope, 'other', 'sealed')).rejects.toMatchObject({ status: 403 });
+    expect(send).toHaveBeenCalledOnce();
+    expect(JSON.parse(send.mock.calls[0]![1].body)).toMatchObject({ recovery: 'sealed', args: {} });
+});
+
+it('fetches ready video immediately and backs off pending reads without another submission', async () => {
+    send.mockResolvedValueOnce(Response.json({ poll: 'p', ready: true }))
+        .mockResolvedValueOnce(Response.json({ poll: 'p' }))
+        .mockResolvedValueOnce(Response.json({ poll: 'p' }))
+        .mockResolvedValueOnce(new Response('0000ftypisom'));
+    const result = generate(videos, {}, {}, scope, 'fresh');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(send).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(999);
+    expect(send).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(1001);
+    await expect(result).resolves.toMatchObject({ type: 'video/mp4' });
+    for (const [, init] of send.mock.calls.slice(1)) expect(JSON.parse(init.body).receipt.poll).toBe('p');
+});
+
+it.each([
+    [{ mediaError: 'This video job expired.' }, 410, 'This video job expired.'],
+    [{}, 403, 'Use the original OpenRouter connection to retrieve this video.'],
+] as const)('distinguishes expired handles from other connections for %j', async (body, status, message) => {
+    send.mockResolvedValueOnce(Response.json(body, { status: 410 }));
+    const request = generate(videos, {}, {}, scope, 'background', 'sealed');
+    await expect(request).rejects.toBeInstanceOf(MediaFailure);
+    await expect(request).rejects.toMatchObject({ status, message });
+    expect(send).toHaveBeenCalledOnce();
 });

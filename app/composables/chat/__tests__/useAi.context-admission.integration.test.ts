@@ -80,6 +80,8 @@ beforeEach(async () => {
     // Direct and routed admission each have separate fixtures in this suite.
     await useAiSettings().set({ defaultToolsEnabled: true, experimentalToolRouting: false });
     vi.stubGlobal('fetch', vi.fn(async (_url: string, init?: RequestInit) => {
+            if (_url === '/api/openrouter/media' && JSON.parse(init?.body as string).catalog === true)
+                return Response.json({ models: [] });
             if (_url === '/api/openrouter/models') return scriptedCloudCatalog();
             if (_url === '/api/openai/models') return Response.json([]);
             if (_url === '/api/openrouter/title') return Response.json({ title: 'Scripted Conversation Title' });
@@ -103,7 +105,9 @@ afterEach(async () => {
 });
 function chat(threadId?: string) { scope = effectScope(); return scope.run(() => useChat([], threadId))!; }
 
-it.each(['generate_image', 'generate_video'])('keeps %s out of the short-lived background client claim', async name => {
+it.each(['paint_picture', 'render_clip'])('keeps %s out of the short-lived background client claim', async name => {
+    const { registerFixtures } = await import('~~/shared/or-media/__tests__/fixtures');
+    const unregister = registerFixtures();
     vi.stubGlobal('$fetch', async () => ({ toolIterations: 10, generatedImages: 6 }));
     external.background = true;
     const thread = await createThreadInDb(getDb(), { title: 'Media' });
@@ -111,14 +115,19 @@ it.each(['generate_image', 'generate_video'])('keeps %s out of the short-lived b
         parameters: { type: 'object', properties: {} } } }, () => 'unused', { runtime: 'client', enabled: true });
     try {
         const result = await chat(thread.id).sendMessage('Use media', { model: 'fixture/model' });
+        const catalogs = vi.mocked(fetch).mock.calls.filter(([url]) => url === '/api/openrouter/media');
+        expect(catalogs.map(([, init]) => JSON.parse(init?.body as string))).toEqual([
+            { workspaceId: workspace, kind: name === 'paint_picture' ? 'image' : 'video', catalog: true, args: {}, refs: {} },
+        ]);
         expect(external.bodies[0]?.tools).toMatchObject([{ function: { name } }]);
         expect(external.bodies[0]?._background).toBeFalsy();
         expect(result.status, JSON.stringify(result)).toBe('complete');
-    } finally { tool.dispose(); }
+    } finally { unregister(); tool.dispose(); }
 });
 
 it.each([false, true])('sends private media defaults only on capable workers (routing=%s)', async routed => {
-    const { images } = await import('~~/shared/or-media/images');
+    const { images, registerFixtures } = await import('~~/shared/or-media/__tests__/fixtures');
+    const unregister = registerFixtures();
     const files = vi.spyOn(await import('~/utils/chat/workspace-access'), 'workspaceFilesAvailable').mockReturnValue(true);
     await useAiSettings().set({ experimentalToolRouting: routed });
     vi.stubGlobal('$fetch', async () => ({ toolIterations: 10, generatedImages: 6 }));
@@ -130,6 +139,8 @@ it.each([false, true])('sends private media defaults only on capable workers (ro
         if (url === '/api/openrouter/models') return scriptedCloudCatalog();
         if (url === '/api/openai/models') return Response.json([]);
         if (url === '/api/openrouter/title') return Response.json({ title: 'Durable media' });
+        if (url === '/api/openrouter/media' && JSON.parse(init?.body as string).catalog === true)
+            return Response.json({ models: [] });
         if (url === '/api/jobs/client-tool/capability') return Response.json({ available: true, durableMediaVersion: 1 });
         external.bodies.push(JSON.parse(init?.body as string));
         return Response.json({ code: 'context_full', error: 'Scripted refusal before job', retryable: false }, { status: 400 });
@@ -138,9 +149,11 @@ it.each([false, true])('sends private media defaults only on capable workers (ro
         const result = await chat(thread.id).sendMessage('Make an image', { model: 'fixture/model' });
         const body = external.bodies.find(row => row._background);
         expect(body, JSON.stringify(result)).toMatchObject({ _background: true,
-            _mediaDefaults: { image: images.defaultModel, prior: [] }, tools: [{ function: images.tool }] });
+            _mediaDefaults: { prior: [] }, tools: [{ function: images.tool }] });
+        // Each signed binding carries its own fallback, only send explicit user choices.
+        expect(body?._mediaDefaults).not.toHaveProperty('image');
         expect(JSON.stringify(body?.messages)).not.toContain('_mediaDefaults');
-    } finally { tool.dispose(); files.mockRestore(); }
+    } finally { unregister(); tool.dispose(); files.mockRestore(); }
 });
 
 describe('canonical history presentation at the controller boundary', () => {

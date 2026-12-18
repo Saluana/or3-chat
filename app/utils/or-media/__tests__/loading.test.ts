@@ -16,6 +16,10 @@ it.each(['image', 'video'] as const)('restores elapsed %s time from a late or re
     });
     const first = render();
     expect(first.find('time').exists()).toBe(false);
+    await first.setProps({ label: 'Studio' });
+    expect(first.text()).toContain('fixture/model');
+    await first.setProps({ model: '' });
+    expect(first.text()).toContain('Studio');
     await vi.advanceTimersByTimeAsync(59000);
     startedAt.value = start;
     await nextTick();
@@ -27,7 +31,10 @@ it.each(['image', 'video'] as const)('restores elapsed %s time from a late or re
     await vi.advanceTimersByTimeAsync(70000);
     const restored = render();
     expect(restored.get('time').text()).toBe('2:10');
-    await restored.setProps({ running: false });
+    await restored.setProps({ saving: true });
+    expect(restored.text()).toContain('Saving to Files');
+    expect(restored.get('time').text()).toBe('2:10');
+    await restored.setProps({ running: false, saving: false });
     expect(restored.find('time').exists()).toBe(false);
     expect(restored.text()).toContain('Loading preview');
     restored.unmount();

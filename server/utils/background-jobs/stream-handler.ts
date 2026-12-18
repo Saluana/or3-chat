@@ -1043,6 +1043,21 @@ export async function consumeBackgroundStreamWithTools(params: {
         toolStates.set(id, { ...state, ...toolReplay.get(id) });
         progress.markToolsDirty();
     };
+    function finishTool(call: ToolCall, fingerprint: string, status: 'complete' | 'error' | 'skipped',
+        runtime: JobToolCall['runtime'], result: string, error?: string) {
+        setToolState(call.id, {
+            id: call.id, name: call.function.name, status, runtime, args: call.function.arguments,
+            result: status === 'complete' ? result : undefined,
+            error: status === 'complete' ? undefined : error,
+            argument_fingerprint: fingerprint,
+            transcript: canonicalToolResult({
+                turnId: params.context.messageId, parentAssistantId: params.context.messageId,
+                callId: call.id, toolName: call.function.name, fingerprint,
+                status: status === 'complete' ? 'complete' : 'error', result,
+                error: status === 'complete' ? undefined : error,
+            }),
+        });
+    }
     const toolLedger = new Map<string, ToolLedgerEntry>();
     const attempt = params.context.attempt ?? persistedJob?.attempts;
     let requestUsage = readRequestUsage(persistedJob?.usage) ?? readRequestUsage(normalizedState.requestUsage);
@@ -1236,10 +1251,8 @@ export async function consumeBackgroundStreamWithTools(params: {
                             const value = outcome.error ?? outcome.result ?? '';
                             const stored = await retainBackgroundToolResult(historyJob, projectToolResultBounded(value).durable, call.id);
                             retained.set(call.id, stored);
-                            setToolState(call.id, { id: call.id, name: call.function.name, args: call.function.arguments,
-                                argument_fingerprint: toolCallFingerprint(call.function.name, call.function.arguments),
-                                runtime: 'server', status: outcome.error ? 'error' : 'complete',
-                                result: outcome.error ? undefined : stored, error: outcome.error });
+                            finishTool(call, toolCallFingerprint(call.function.name, call.function.arguments),
+                                outcome.error ? 'error' : 'complete', 'server', stored, outcome.error);
                             await emitToolState();
                         });
                 }
@@ -1474,29 +1487,12 @@ export async function consumeBackgroundStreamWithTools(params: {
                 result: status === 'complete' ? projectedResult.durable : undefined,
                 error: status === 'complete' ? undefined : errorMessage,
             });
-            setToolState(toolCall.id, {
-                id: toolCall.id,
-                name: toolCall.function.name,
-                status,
-                runtime: durableResult ? 'server' :
-                    runtimeHint === 'client' || runtimeHint === 'hybrid'
-                        ? runtimeHint
-                        : 'server',
-                args: toolCall.function.arguments,
-                result: status === 'complete' ? projectedResult.durable : undefined,
-                error: status !== 'complete' ? errorMessage : undefined,
-                argument_fingerprint: decision.fingerprint,
-                transcript: canonicalToolResult({
-                    turnId: params.context.messageId,
-                    parentAssistantId: params.context.messageId,
-                    callId: toolCall.id,
-                    toolName: toolCall.function.name,
-                    fingerprint: decision.fingerprint,
-                    status: status === 'complete' ? 'complete' : 'error',
-                    result: projectedResult.durable,
-                    error: status === 'complete' ? undefined : errorMessage,
-                }),
-            });
+            // The durable callback already flushed and published the complete
+            // transcript. Locally rejected calls still need their first write.
+            const published = durableResult && retained.has(toolCall.id);
+            if (!published) finishTool(toolCall, decision.fingerprint, status,
+                durableResult ? 'server' : runtimeHint === 'client' || runtimeHint === 'hybrid' ? runtimeHint : 'server',
+                projectedResult.durable, errorMessage);
             normalizedState = settleNormalizedTool(
                 normalizedState,
                 toolCall.id,
@@ -1507,7 +1503,7 @@ export async function consumeBackgroundStreamWithTools(params: {
                           error: errorMessage,
                       }
             );
-            await emitToolState();
+            if (!published) await emitToolState();
             orMessages.push(toolMessage(toolCall, projectedResult.model));
         }
         normalizedState = finishNormalizedIteration(

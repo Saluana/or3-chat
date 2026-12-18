@@ -4,8 +4,17 @@
  * managers remain independent so local edits never wait for ownership.
  */
 interface SubscriptionLifecycle {
+    nudge?(): void;
     start(): Promise<void>;
     stop(): Promise<void>;
+}
+
+const wakes = new WeakMap<SubscriptionLifecycle, () => void>();
+
+export function nudgeSubscription(subscription: SubscriptionLifecycle) {
+    const wake = wakes.get(subscription);
+    if (wake) wake();
+    else subscription.nudge?.();
 }
 
 export async function startCoordinatedSubscription(
@@ -29,6 +38,22 @@ export async function startCoordinatedSubscription(
     let pending: { abort: AbortController; done: Promise<void> } | undefined;
     const eligible = () => active && pageActive &&
         document.visibilityState !== 'hidden' && navigator.onLine !== false;
+
+    // Only the lock holder may read the gateway. Followers send no data.
+    let channel: BroadcastChannel | undefined;
+    try {
+        channel = new BroadcastChannel('or3:sync-subscription:v1:' + key);
+        channel.onmessage = event => {
+            if (event.data === 'wake' && releaseOwner && eligible()) subscription.nudge?.();
+        };
+    } catch { /* Polling remains available in restricted contexts. */ }
+    wakes.set(subscription, () => {
+        if (!active) return;
+        if (fallback || releaseOwner) subscription.nudge?.();
+        else {
+            try { channel?.postMessage('wake'); } catch { /* best effort */ }
+        }
+    });
 
     const removeListeners = () => {
         document.removeEventListener('visibilitychange', reconcile);
@@ -127,6 +152,8 @@ export async function startCoordinatedSubscription(
 
     return async () => {
         active = false;
+        wakes.delete(subscription);
+        channel?.close();
         removeListeners();
         pending?.abort.abort();
         releaseOwner?.();

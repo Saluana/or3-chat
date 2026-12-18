@@ -521,7 +521,7 @@ describe('consumeBackgroundStreamWithTools', () => {
     );
 
     it('runs an admitted durable handler without handing its client tool to a browser', async () => {
-        const { provider, updateJobExecution, completeJob } = createProvider();
+        const { provider, updateJob, updateJobExecution, completeJob } = createProvider();
         const body = { model: 'test-model', messages: [], tools: [clientToolDef] };
         const execution: BackgroundJobExecution = {
             version: 1, body, workspaceId: 'ws-1', referer: 'http://localhost:3000', apiKeyCiphertext: 'ciphertext',
@@ -537,6 +537,10 @@ describe('consumeBackgroundStreamWithTools', () => {
             await toolStream({ body, provider, toolRuntime: { client_echo: 'client' },
                 context: streamContext({ body, execution, leaseOwner: 'worker-1' }) });
             expect(execute).toHaveBeenCalledTimes(1);
+            const published = updateJob.mock.calls.flatMap(([, patch]) => (patch as JobUpdate).tool_calls ?? [])
+                .filter(call => call.id === 'call-1' && call.status === 'complete');
+            expect(published).toHaveLength(1);
+            expect(published[0]?.transcript).toMatchObject({ callId: 'call-1', status: 'complete' });
             expect(updateJobExecution.mock.calls.some(([, state]) => state.clientToolCall)).toBe(false);
             expect(updateJobExecution.mock.calls.some(([, state]) => state.toolReceipts?.[0]?.outcome?.result === 'saved')).toBe(true);
             expect(fetch.mock.calls[1]?.[1].body).toContain('saved');

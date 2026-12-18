@@ -1,6 +1,7 @@
 import { test, expect } from '@playwright/test';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
+import { picture, clipTool } from '../../shared/or-media/__tests__/fixture-names';
 import { sseFrame, toolResponse } from './fixtures/chat-tool-script';
 
 test.skip(process.env.OR3_TOOL_CARDS_TEST_HARNESS !== 'true', 'Uses the tool cards journey');
@@ -8,9 +9,9 @@ test.skip(process.env.OR3_TOOL_CARDS_TEST_HARNESS !== 'true', 'Uses the tool car
 const router = /^(?:https:\/\/(?:[^/]+\.)?openrouter\.ai\/|https?:\/\/127\.0\.0\.1:\d+\/api\/__or3-e2e\/)/;
 const banana = 'google/gemini-nano-banana-3';
 const veo = 'google/veo-3.1-fast';
-const catalog = (kind: string) => ({ models: (kind === 'image' ? [banana, 'bytedance-seed/seedream-4.5'] :
-    [veo, 'google/gemini-omni-1.2-flash']).map(id => ({ id, name: id, created: 123, required: [],
-        inputs: ['text', 'image', 'video'], frames: ['first_frame'], inlineVideo: id.includes('omni'),
+const catalog = (kind: string) => ({ models: (kind === 'image' ? [banana, picture.defaultModel] :
+    [veo, clipTool.defaultModel]).map(id => ({ id, name: id, created: 123, required: [],
+        inputs: ['text', 'image', 'video'], frames: ['first_frame'], inlineVideo: id === clipTool.defaultModel,
         parameters: { task: { values: ['generate', 'extend'] } } })) });
 test('media plugins create, edit, animate and reuse Files across reloads', async ({ page }, info) => {
     test.setTimeout(150000);
@@ -19,16 +20,20 @@ test('media plugins create, edit, animate and reuse Files across reloads', async
     const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64');
     const output = readFileSync(process.env.OR3_MEDIA_PREVIEW_PNG || 'public/logos/app-icon-512.png');
     await page.addInitScript(() => {
+        Object.defineProperty(navigator, 'canShare', { value: ({ files }: ShareData) => files?.length === 1 });
+        Object.defineProperty(navigator, 'share', { value: async ({ files }: ShareData) => {
+            document.documentElement.dataset.sharedFile = String(files?.[0]?.size);
+        } });
         Object.defineProperty(navigator.clipboard, 'write', { value: async (items: ClipboardItem[]) => {
             const blob = await items[0]!.getType('image/png');
             document.documentElement.dataset.copiedImageBytes = String(blob.size);
         } });
     });
     const calls: { name: string; args: { prompt: string; references?: string[]; [key: string]: unknown } }[] = [
-        { name: 'generate_image', args: { prompt: 'cabin', references: ['attachment:1'] } },
-        { name: 'generate_image', args: { prompt: 'snow', action: 'edit', references: ['latest:image'] } },
-        { name: 'generate_video', args: { prompt: 'animate', source: 'latest:image' } },
-        { name: 'generate_video', args: { prompt: 'continue', action: 'extend', source: 'latest:video' } },
+        { name: picture.name, args: { prompt: 'cabin', references: ['attachment:1'] } },
+        { name: picture.name, args: { prompt: 'snow', action: 'edit', references: ['latest:image'] } },
+        { name: clipTool.name, args: { prompt: 'animate', source: 'latest:image' } },
+        { name: clipTool.name, args: { prompt: 'continue', action: 'extend', source: 'latest:video' } },
     ];
     let round = 0;
     let submits = 0;
@@ -39,6 +44,7 @@ test('media plugins create, edit, animate and reuse Files across reloads', async
         const call = calls[round];
         if (last.role !== 'tool' && call) {
             if (round === 0) {
+                expect(JSON.stringify(tools)).toContain('Never resubmit');
                 expect(JSON.stringify(last.content)).not.toContain('workspace-file-');
                 expect(JSON.stringify(last.content)).not.toContain('data:image');
                 expect(JSON.stringify(last.content)).toContain(call.args.references![0]);
@@ -110,8 +116,7 @@ test('media plugins create, edit, animate and reuse Files across reloads', async
     await settings.getByRole('button', { name: 'Plugins & Connectors', exact: true }).click();
     await settings.getByRole('button', { name: /^Media/ }).click();
     const toggle = settings.getByRole('switch', { name: 'Select all', exact: true });
-    await expect(toggle).not.toBeChecked();
-    await toggle.click();
+    await expect(toggle).toBeChecked();
     await settings.getByRole('button', { name: 'Close chat settings', exact: true }).click();
     for (const [index, call] of calls.entries()) {
         await input.fill(call.args.prompt);
@@ -146,28 +151,35 @@ test('media plugins create, edit, animate and reuse Files across reloads', async
             } finally { hold.resolve(); }
         }
         await expect(page.getByText('Saved result ' + (index + 1), { exact: false }).first()).toBeVisible({ timeout: 20000 });
-        await expect(page.getByText('Saved in Files', { exact: true })).toHaveCount(index + 1);
+        await expect(page.getByRole('button', { name: 'Saved in Files', exact: true })).toHaveCount(index + 1);
     }
     await expect(page.locator('.media-loading')).toHaveCount(0);
     await expect(page.locator('html')).not.toHaveAttribute('data-media-flash', 'true');
     await page.reload();
-    await expect(page.locator('[data-tool-card="generate_video"] video')).toHaveCount(2, { timeout: 30000 });
-    await expect(page.locator('[data-tool-card="generate_image"] img')).toHaveCount(2);
+    await expect(page.locator(`[data-tool-card="${clipTool.name}"] video`)).toHaveCount(2, { timeout: 30000 });
+    await expect(page.locator(`[data-tool-card="${picture.name}"] img`)).toHaveCount(2);
     await expect.poll(() => page.locator('video').last().evaluate(video => video.videoWidth)).toBe(160);
     await expect(page.locator('.media-loading')).toHaveCount(0);
     await expect(page.locator('html')).not.toHaveAttribute('data-media-flash', 'true');
     await expect(page.getByText(/Media tool references for this message|workspace-file-sha256-/)).toHaveCount(0);
     expect(submits).toBe(4);
     await page.screenshot({ path: info.outputPath('media-reload.png') });
-    const photo = page.locator('[data-tool-card="generate_image"]').first();
-    const clip = page.locator('[data-tool-card="generate_video"]').first();
+    const photo = page.locator(`[data-tool-card="${picture.name}"]`).first();
+    const clip = page.locator(`[data-tool-card="${clipTool.name}"]`).first();
     const playerWidth = () => clip.locator('video').evaluate(el => el.clientWidth);
     await expect.poll(playerWidth).toBeGreaterThan(500);
     await expect(photo).toHaveAttribute('data-card-chrome', 'none');
     await expect(clip).toHaveAttribute('data-card-chrome', 'none');
     await expect(page.getByText(/Copy file reference/)).toHaveCount(0);
     await expect(clip.getByRole('button', { name: 'Copy image' })).toHaveCount(0);
-    await photo.getByRole('button', { name: 'Copy image' }).click();
+    await expect(photo.getByRole('button', { name: 'Use image', exact: true })).toBeVisible();
+    await photo.locator('figure').screenshot({ path: info.outputPath('actions-desktop.png') });
+    await photo.getByRole('button', { name: 'Image options' }).click();
+    await page.getByRole('button', { name: 'Share image' }).click();
+    await expect(page.locator('html')).toHaveAttribute('data-shared-file', String(output.length));
+    await photo.getByRole('button', { name: 'Saved in Files' }).waitFor();
+    await photo.getByRole('button', { name: 'Image options' }).click();
+    await page.getByRole('button', { name: 'Copy image' }).click();
     await expect(page.locator('html')).toHaveAttribute('data-copied-image-bytes', String(output.length));
     const download = page.waitForEvent('download', { timeout: 6000 });
     await photo.getByLabel('Download image').click();
@@ -196,9 +208,11 @@ test('media plugins create, edit, animate and reuse Files across reloads', async
         expect(await media.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
     }
     await page.screenshot({ path: info.outputPath('media-mobile.png') });
+    await page.locator(`[data-tool-card="${picture.name}"] figure`).nth(1)
+        .screenshot({ path: info.outputPath('actions-mobile.png') });
 
     // A submitted job survives reload even when the transcript still says running.
-    calls.push({ name: 'generate_video', args: { prompt: 'recover', videoReference: 'attachment:1' } });
+    calls.push({ name: clipTool.name, args: { prompt: 'recover', videoReference: 'attachment:1' } });
     await input.fill('recover');
     const clipChooser = page.waitForEvent('filechooser');
     await page.getByRole('button', { name: 'Add attachments', exact: true }).click();
@@ -210,19 +224,16 @@ test('media plugins create, edit, animate and reuse Files across reloads', async
     await page.waitForFunction(() => Object.keys(sessionStorage).some(k =>
         k.startsWith('or-media:') && sessionStorage.getItem(k)?.includes('"poll":"fixture"')));
     await page.reload();
-    const retrieve = page.getByRole('button', { name: 'Retrieve existing video' });
-    await expect(retrieve).toBeVisible({ timeout: 20000 });
-    await retrieve.click();
-    await expect(page.locator('[data-tool-card="generate_video"] video')).toHaveCount(3);
+    await expect(page.locator(`[data-tool-card="${clipTool.name}"] video`)).toHaveCount(3, { timeout: 20000 });
     await page.reload();
-    await expect(page.locator('[data-tool-card="generate_video"] video')).toHaveCount(3, { timeout: 20000 });
+    await expect(page.locator(`[data-tool-card="${clipTool.name}"] video`)).toHaveCount(3, { timeout: 20000 });
     expect(submits).toBe(5);
 
     // A completed image rejected by Files must be downloadable without another POST.
     await page.evaluate(() => Object.defineProperty(navigator.storage, 'estimate', {
         value: async () => ({ usage: 100, quota: 100 }),
     }));
-    calls.push({ name: 'generate_image', args: { prompt: 'full' } });
+    calls.push({ name: picture.name, args: { prompt: 'full' } });
     await input.fill('full');
     await page.getByRole('button', { name: 'Send message', exact: true }).click();
     const fallback = page.getByLabel('Download unsaved image').or(page.getByText('Download unsaved image', { exact: true })).first();
@@ -230,6 +241,15 @@ test('media plugins create, edit, animate and reuse Files across reloads', async
     const unsaved = page.waitForEvent('download');
     await fallback.click();
     expect(readFileSync(await (await unsaved).path())).toEqual(output);
+    expect(submits).toBe(6);
+    await page.reload();
+    await expect(photo.locator('img')).toBeVisible({ timeout: 20000 });
+    await input.fill('Keep this draft');
+    await photo.getByRole('button', { name: 'Use image' }).click();
+    await page.getByRole('button', { name: 'Animate', exact: true }).click();
+    await expect(input).toContainText('Animate the attached image');
+    await expect(input).toContainText('Keep this draft');
+    await expect(page.getByRole('button', { name: 'Send message', exact: true })).toBeEnabled();
     expect(submits).toBe(6);
 });
 
@@ -261,12 +281,12 @@ test('five mockups use the original image, reject a duplicate and persist in one
                 body: sseFrame({ content: 'Finished round ' + turn }, 'stop') + 'data: [DONE]\n\n' });
         }
         turn++;
-        const calls = turn === 3 ? [{ id: 'guided', name: 'generate_video',
+        const calls = turn === 3 ? [{ id: 'guided', name: clipTool.name,
             args: JSON.stringify({ prompt: 'same style', model: 'meta/muse-video-2',
                 duration: 6, aspectRatio: '3:4', generateAudio: false, references: guidance }) }]
-            : turn === 1 ? [{ id: 'base', name: 'generate_image', args: JSON.stringify({ prompt: 'base' }) }]
+            : turn === 1 ? [{ id: 'base', name: picture.name, args: JSON.stringify({ prompt: 'base' }) }]
             : [1, 2, 3, 4, 5, 3].map((imageIndex, i) => ({
-                id: 'mockup-' + i, name: 'generate_image', args: JSON.stringify({
+                id: 'mockup-' + i, name: picture.name, args: JSON.stringify({
                     prompt: 'a new variation', action: 'edit', references: ['latest:image'], imageIndex,
                 }),
             }));
@@ -304,7 +324,7 @@ test('five mockups use the original image, reject a duplicate and persist in one
     const settings = page.locator('.chat-settings-popover');
     await settings.getByRole('button', { name: 'Plugins & Connectors', exact: true }).click();
     await settings.getByRole('button', { name: /^Media/ }).click();
-    await settings.getByRole('switch', { name: 'Select all', exact: true }).click();
+    await expect(settings.getByRole('switch', { name: 'Select all', exact: true })).toBeChecked();
     await settings.getByRole('button', { name: 'Close chat settings', exact: true }).click();
     for (const [i, text] of ['Draw a base', 'Make five mockups of that image'].entries()) {
         await input.fill(text);
@@ -312,7 +332,7 @@ test('five mockups use the original image, reject a duplicate and persist in one
         await expect(page.getByText('Finished round ' + (i + 1), { exact: false }).first()).toBeVisible({ timeout: 20000 });
     }
     expect([...submissions].sort()).toEqual([0, 1, 2, 3, 4, 5]);
-    const previews = page.locator('[data-tool-card="generate_image"] img');
+    const previews = page.locator(`[data-tool-card="${picture.name}"] img`);
     await expect(previews).toHaveCount(6);
     await page.reload();
     await expect(previews).toHaveCount(6, { timeout: 20000 });
@@ -329,14 +349,63 @@ test('five mockups use the original image, reject a duplicate and persist in one
         createHash('sha256').update(Buffer.from(url.split(',')[1]!, 'base64')).digest('hex'));
     await input.fill('Use the first four mockups as style references for a video');
     await page.getByRole('button', { name: 'Send message', exact: true }).click();
-    await expect(page.getByText(/Guidance verified/).first()).toBeVisible({ timeout: 15000 });
+    const failure = page.locator(`[data-tool-card="${clipTool.name}"]`);
+    await expect(failure.getByText('Video unavailable')).toBeVisible({ timeout: 15000 });
+    await expect(failure.getByText(/Guidance verified/)).toBeHidden();
+    await failure.locator('summary').click();
+    await expect(failure.getByText(/Guidance verified/)).toBeVisible();
+});
+
+test('long video prompt returns validation details to the model and a compact disclosure to the user', async ({ page }, info) => {
+    test.setTimeout(90000);
+    let submissions = 0;
+    let feedback = '';
+    await page.route(router, async route => {
+        if (!route.request().url().includes('/chat/completions')) return route.fulfill({ json: { data: [] } });
+        const { messages, tools } = route.request().postDataJSON();
+        const last = messages.at(-1);
+        if (last.role === 'tool') {
+            feedback = JSON.stringify(last.content);
+            return route.fulfill({ contentType: 'text/event-stream',
+                body: sseFrame({ content: 'Prompt hit the length cap.' }, 'stop') + 'data: [DONE]\n\n' });
+        }
+        const video = tools.find((t: { function: { name: string } }) => t.function.name === clipTool.name);
+        expect(video.function.parameters.properties.prompt.maxLength).toBe(4000);
+        return route.fulfill({ contentType: 'text/event-stream', body: toolResponse([{
+            id: 'long-video', name: clipTool.name, args: JSON.stringify({ prompt: 'x'.repeat(4443) }),
+        }]) });
+    });
+    await page.route('**/api/openrouter/media', route => {
+        const { kind, catalog: list } = route.request().postDataJSON();
+        if (!list) submissions++;
+        return route.fulfill({ json: catalog(kind) });
+    });
+    await page.goto('/__or3-tool-cards-test?scenario=media-long-prompt');
+    const input = page.getByRole('textbox', { name: 'Message input' });
+    await expect(input).toBeVisible({ timeout: 60000 });
+    await input.fill('now redo the video.. And make it creepier');
+    await page.getByRole('button', { name: 'Send message', exact: true }).click();
+    await expect(page.getByText('Prompt hit the length cap.').first()).toBeVisible({ timeout: 15000 });
+    expect(feedback).toContain('4443 > 4000');
+    expect(submissions).toBe(0);
+    const card = page.locator(`[data-tool-card="${clipTool.name}"]`);
+    const summary = card.locator('summary');
+    await expect(summary).toHaveText('Video · Prompt too long');
+    await expect(card.getByText(/No generation request/)).toBeHidden();
+    await expect(card).not.toContainText('Files');
+    expect((await card.boundingBox())!.height).toBeLessThan(60);
+    await page.screenshot({ path: info.outputPath('failure.png') });
+    await summary.press('Enter');
+    await expect(card.getByText(/4,443 characters.*4,000.*No generation request/)).toBeVisible();
+    await summary.click();
+    await expect(card.getByText(/No generation request/)).toBeHidden();
 });
 
 test('independent image and video calls overlap, preserving model order', async ({ page }) => {
     test.setTimeout(90000);
     const output = readFileSync('public/logos/app-icon-512.png');
     const calls = ['video', 'image'].map(kind => ({
-        id: 'mixed-' + kind, name: 'generate_' + kind, args: JSON.stringify({ prompt: 'a ' + kind }),
+        id: 'mixed-' + kind, name: kind === 'image' ? picture.name : clipTool.name, args: JSON.stringify({ prompt: 'a ' + kind }),
     }));
     const posts: string[] = [];
     let release!: () => void;
@@ -358,7 +427,7 @@ test('independent image and video calls overlap, preserving model order', async 
         await bothStarted;
         if (kind === 'image') return route.fulfill({ contentType: 'image/png', body: output });
         // The second result must become visible while the first is still running.
-        await expect(page.locator('[data-tool-card="generate_image"] img')).toBeVisible();
+        await expect(page.locator(`[data-tool-card="${picture.name}"] img`)).toBeVisible();
         return route.fulfill({ status: 402, json: { mediaError: 'OpenRouter HTTP 402: Insufficient credits.' } });
     });
     await page.goto('/__or3-tool-cards-test?scenario=media-mixed');
@@ -368,18 +437,19 @@ test('independent image and video calls overlap, preserving model order', async 
     const settings = page.locator('.chat-settings-popover');
     await settings.getByRole('button', { name: 'Plugins & Connectors', exact: true }).click();
     await settings.getByRole('button', { name: /^Media/ }).click();
-    await settings.getByRole('switch', { name: 'Select all', exact: true }).click();
+    await expect(settings.getByRole('switch', { name: 'Select all', exact: true })).toBeChecked();
     await settings.getByRole('button', { name: 'Close chat settings', exact: true }).click();
     await input.fill('Make an image and an unrelated video');
     await page.getByRole('button', { name: 'Send message', exact: true }).click();
     await expect(page.getByText('Finished mixed batch').first()).toBeVisible({ timeout: 20000 });
-    const failure = page.locator('[data-tool-card="generate_video"] [role="alert"]');
-    await expect(failure.getByText(/Check your OpenRouter credits/)).toBeVisible();
-    await expect(failure.getByText(/Insufficient credits/)).toBeHidden();
+    const failure = page.locator(`[data-tool-card="${clipTool.name}"]`);
+    await expect(failure.locator('summary')).toHaveText('Video · Insufficient credits');
+    await expect(failure.getByText(/Check your OpenRouter credits/)).toBeHidden();
     await failure.locator('summary').click();
-    await expect(failure.getByText(/Insufficient credits/)).toBeVisible();
+    await expect(failure.getByText(/Check your OpenRouter credits/)).toBeVisible();
+    await expect(failure.getByText(/HTTP 402/)).toBeVisible();
     await page.reload();
-    await expect(page.locator('[data-tool-card="generate_image"] img')).toBeVisible({ timeout: 20000 });
+    await expect(page.locator(`[data-tool-card="${picture.name}"] img`)).toBeVisible({ timeout: 20000 });
     expect(posts.sort()).toEqual(['image', 'video']);
 });
 
@@ -391,10 +461,10 @@ test('search, save defaults, reload, override and refuse paid retries', async ({
         [{ name: 'search_media_models', args: { kind: 'image', query: 'Nano Banana' } }],
         [{ name: 'set_media_default', args: { kind: 'image', model: banana } }],
         [{ name: 'set_media_default', args: { kind: 'video', model: veo } }],
-        [1, 2, 3].map(i => ({ name: 'generate_image', args: { prompt: 'attempt ' + i } })),
+        [1, 2, 3].map(i => ({ name: picture.name, args: { prompt: 'attempt ' + i } })),
         [{ name: 'get_media_model_rules', args: { kind: 'video' } },
-            { name: 'generate_video', args: { prompt: 'clip' } }],
-        [{ name: 'generate_image', args: { prompt: 'override', model: 'bytedance-seed/seedream-4.5' } }],
+            { name: clipTool.name, args: { prompt: 'clip' } }],
+        [{ name: picture.name, args: { prompt: 'override', model: picture.defaultModel } }],
     ];
     let turn = 0;
     let step = 0;
@@ -437,9 +507,9 @@ test('search, save defaults, reload, override and refuse paid retries', async ({
     const settings = page.locator('.chat-settings-popover');
     await settings.getByRole('button', { name: 'Plugins & Connectors', exact: true }).click();
     await settings.getByRole('button', { name: /^Media/ }).click();
-    await settings.getByRole('switch', { name: 'Select all', exact: true }).click();
+    await expect(settings.getByRole('switch', { name: 'Select all', exact: true })).toBeChecked();
     await settings.getByRole('button', { name: 'Close chat settings', exact: true }).click();
-    for (const [index, text] of ['Find Nano Banana', 'Default to Banana', 'Default to Veo', 'Draw', 'Animate', 'Use Seedream once'].entries()) {
+    for (const [index, text] of ['Find Nano Banana', 'Default to Banana', 'Default to Veo', 'Draw', 'Animate', 'Use ' + picture.defaultModel + ' once'].entries()) {
         if (index === 3) {
             expect(lists).toEqual(['image', 'video']);
             await page.reload();
@@ -448,7 +518,210 @@ test('search, save defaults, reload, override and refuse paid retries', async ({
         await input.fill(text);
         await page.getByRole('button', { name: 'Send message', exact: true }).click();
         await expect(page.getByText('Done turn ' + (index + 1), { exact: false }).first()).toBeVisible({ timeout: 15000 });
-        if (index === 3) await expect(page.getByText(/Check your OpenRouter credits/).first()).toBeVisible();
+        if (index === 3) await expect(page.getByText('Image · Insufficient credits').first()).toBeVisible();
     }
-    expect(posts).toEqual([banana, veo, 'bytedance-seed/seedream-4.5']);
+    expect(posts).toEqual([banana, veo, picture.defaultModel]);
+});
+
+for (const status of [410, 422]) {
+    test('stops offering a terminal video after HTTP ' + status + ' even across reload', async ({ page }) => {
+        await page.route(router, route => route.fulfill({ json: { data: [] } }));
+        let attempts = 0;
+        await page.route('**/api/openrouter/media', route => {
+            expect(route.request().postDataJSON().recovery).toBe('sealed-job');
+            attempts++;
+            return route.fulfill({ status, json: { mediaError: 'Job ended' } });
+        });
+        await page.goto('/__or3-tool-cards-test?scenario=media-closed');
+        const button = page.getByRole('button', { name: 'Retrieve existing video' });
+        const message = page.getByText(/This video job failed or expired/);
+        await expect(message).toBeVisible({ timeout: 30000 });
+        await expect(button).toHaveCount(0);
+        await page.reload();
+        await expect(message).toBeVisible({ timeout: 20000 });
+        await expect(button).toHaveCount(0);
+        expect(attempts).toBe(1);
+    });
+}
+
+test('only auto-retrieves once on a transient failure, leaving a manual recovery action', async ({ page }) => {
+    await page.route(router, route => route.fulfill({ json: { data: [] } }));
+    let attempts = 0;
+    await page.route('**/api/openrouter/media', route => {
+        expect(route.request().postDataJSON()).toMatchObject({ recovery: 'sealed-job', args: {}, refs: {} });
+        attempts++;
+        return route.fulfill({ status: 503, headers: { 'Retry-After': '300' }, json: { mediaError: 'temporary' } });
+    });
+    await page.goto('/__or3-tool-cards-test?scenario=media-closed');
+    await expect(page.getByText(/Could not retrieve this video/)).toBeVisible({ timeout: 30000 });
+    expect(attempts).toBe(1);
+    await expect(page.getByRole('button', { name: 'Retrieve existing video' })).toBeVisible();
+});
+
+for (const [action, text] of [['Edit image', 'Edit the attached image'], ['Animate', 'Animate the attached image'], ['Create variation', 'Create a new variation']] as const) {
+    test(action + ' attaches the selected file to a draft without sending', async ({ page }) => {
+        await page.route(router, route => route.fulfill({ json: { data: [] } }));
+        let paid = 0;
+        await page.route('**/api/openrouter/media', route => {
+            const body = route.request().postDataJSON();
+            if (!body.catalog) paid++;
+            return route.fulfill({ json: catalog(body.kind) });
+        });
+        await page.goto('/__or3-tool-cards-test?scenario=media-actions');
+        const photo = page.locator(`[data-tool-card="${picture.name}"]`);
+        const button = photo.getByRole('button', { name: 'Use image', exact: true });
+        await expect(photo.locator('img')).toBeVisible({ timeout: 30000 });
+        await expect(button).toBeVisible();
+        await photo.getByRole('button', { name: 'Saved in Files' }).click();
+        await expect(page.locator('[data-reveal]')).toHaveText(/^workspace-file-/);
+        await page.getByRole('button', { name: 'Settings', exact: true }).click();
+        const settings = page.locator('.chat-settings-popover');
+        await settings.getByRole('button', { name: 'Plugins & Connectors', exact: true }).click();
+        await settings.getByRole('button', { name: /^Media/ }).click();
+        await expect(settings.getByRole('switch', { name: 'Select all', exact: true })).toBeChecked();
+        await settings.getByRole('button', { name: 'Close chat settings', exact: true }).click();
+        await expect(button).toBeVisible({ timeout: 7000 });
+        const original = await photo.locator('img').elementHandle();
+        await button.click();
+        await page.getByRole('button', { name: action, exact: true }).click();
+        const composer = page.getByRole('textbox', { name: 'Message input' });
+        await expect(composer).toContainText(text);
+        await expect(composer).toBeFocused();
+        // Replacing the preview on a metadata write replays its loading animation.
+        expect(await original.evaluate(image => image.isConnected)).toBe(true);
+        await expect(page.getByText('portable-result.png', { exact: true }).first()).toBeVisible();
+        expect(paid).toBe(0);
+    });
+}
+
+test('turning on Media after a bird upload drops only the temporary index and edits the original once', async ({ page }) => {
+    test.setTimeout(90000);
+    const source = readFileSync('public/logos/app-icon-512.png');
+    const prompt = 'Make a character sheet based on this bird';
+    const followup = 'try again. tool should be available now';
+    const reply = 'I do not have an image generation tool available in this chat.';
+    let prefix: unknown[] = [];
+    let label = '';
+    let submissions = 0;
+    let turns = 0;
+    await page.route(router, async route => {
+        if (!route.request().url().includes('/chat/completions'))
+            return route.fulfill({ json: { data: [], links: { next: null } } });
+        const { messages, tools = [] } = route.request().postDataJSON();
+        const last = messages.at(-1);
+        const imageTool = tools.some((t: { function: { name: string } }) => t.function.name === picture.name);
+        if (last.role === 'user' && turns++ === 0) {
+            expect(imageTool).toBe(false);
+            const content = JSON.stringify(last.content);
+            expect(content).toContain(prompt);
+            expect(content).toContain('image.png');
+            expect(content).toContain('image/png');
+            expect(content).toContain('data:image/');
+            label = content.match(/upload:[a-f0-9]{12}/)?.[0] ?? '';
+            expect(label).toBeTruthy();
+            // Only the current turn may use attachment:N. Every other part of the
+            // prefix, including the image bytes and upload label, must match.
+            const hint = '[image attachment:1 ' + label + ' image/png 512x512 "image.png"]';
+            expect(last.content).toContainEqual({ type: 'text', text: hint });
+            prefix = [...messages.slice(0, -1), {
+                ...last, content: last.content.map((part: { text?: string }) =>
+                    part.text === hint ? { ...part, text: hint.replace(' attachment:1', '') } : part),
+            }];
+            return route.fulfill({ contentType: 'text/event-stream', body: sseFrame({ content: reply }, 'stop') + 'data: [DONE]\n\n' });
+        }
+        if (last.role === 'user') {
+            expect(imageTool).toBe(true);
+            expect(messages.slice(0, prefix.length)).toEqual(prefix);
+            expect(JSON.stringify(last.content)).toContain(followup);
+            expect(JSON.stringify(last.content)).not.toMatch(/upload:|data:image/);
+            return route.fulfill({ contentType: 'text/event-stream', body: toolResponse([{
+                name: picture.name, id: 'bird', args: JSON.stringify({ action: 'edit', prompt, references: [label] }),
+            }]) });
+        }
+        return route.fulfill({ contentType: 'text/event-stream', body: sseFrame({ content: 'Character sheet ready.' }, 'stop') + 'data: [DONE]\n\n' });
+    });
+    await page.route('**/api/openrouter/media', route => {
+        const { kind, refs, catalog: list } = route.request().postDataJSON();
+        if (list) return route.fulfill({ json: catalog(kind) });
+        submissions++;
+        expect(refs).toEqual({ [label]: 'data:image/png;base64,' + source.toString('base64') });
+        return route.fulfill({ contentType: 'image/png', body: source });
+    });
+    await page.goto('/__or3-tool-cards-test?scenario=media-followup');
+    const input = page.getByRole('textbox', { name: 'Message input' });
+    await expect(input).toBeVisible({ timeout: 40000 });
+    await page.getByRole('button', { name: 'Settings', exact: true }).click();
+    const initial = page.locator('.chat-settings-popover');
+    await initial.getByRole('button', { name: 'Plugins & Connectors', exact: true }).click();
+    await initial.getByRole('button', { name: /^Media/ }).click();
+    const all = initial.getByRole('switch', { name: 'Select all', exact: true });
+    await expect(all).toBeChecked();
+    await all.click();
+    await expect(all).not.toBeChecked();
+    await initial.getByRole('button', { name: 'Close chat settings', exact: true }).click();
+    await input.fill(prompt);
+    const chooser = page.waitForEvent('filechooser');
+    await page.getByRole('button', { name: 'Add attachments', exact: true }).click();
+    await (await chooser).setFiles({ name: 'image.png', mimeType: 'image/png', buffer: source });
+    const send = page.getByRole('button', { name: 'Send message', exact: true });
+    await send.click();
+    await expect(page.getByText(reply)).toBeVisible({ timeout: 15000 });
+    await page.getByRole('button', { name: 'Settings', exact: true }).click();
+    const settings = page.locator('.chat-settings-popover');
+    await settings.getByRole('button', { name: 'Plugins & Connectors', exact: true }).click();
+    await settings.getByRole('button', { name: /^Media/ }).click();
+    await settings.getByRole('switch', { name: 'Select all', exact: true }).click();
+    await settings.getByRole('button', { name: 'Close chat settings', exact: true }).click();
+    await input.fill(followup);
+    await send.click();
+    await expect(page.getByText('Character sheet ready.')).toBeVisible({ timeout: 20000 });
+    await expect(page.locator(`[data-tool-card="${picture.name}"] img`)).toHaveCount(1);
+    await expect(page.getByText(/Image unavailable|No generation request was sent|upload:[a-f0-9]{12}/)).toHaveCount(0);
+    expect(submissions).toBe(1);
+    expect(turns).toBe(2);
+});
+
+test('AI Settings saves plugin defaults across reloads and applies them to the next chat', async ({ page }) => {
+    await page.route(router, route => route.fulfill({ json: { data: [] } }));
+    await page.goto('/__or3-tool-cards-test?scenario=media-settings');
+    const open = page.getByRole('button', { name: /Default tools/ });
+    await open.click({ timeout: 45000 });
+    await page.locator('summary').filter({ hasText: 'Media' }).click();
+    const images = page.getByRole('switch', { name: picture.label, exact: true });
+    const videos = page.getByRole('switch', { name: clipTool.label, exact: true });
+    await expect(images).toBeChecked();
+    await expect(videos).toBeChecked();
+    await videos.click();
+    await expect(videos).not.toBeChecked();
+    await page.reload();
+    await open.click();
+    await page.getByPlaceholder('Search tools').fill('Media');
+    await expect(videos).not.toBeChecked();
+    await expect(images).toBeChecked();
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(videos).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+    await expect(page.locator('#dashboard-ai-tools-row')).toHaveCount(0);
+    await page.screenshot({ path: test.info().outputPath('tool-defaults.png'), animations: 'disabled' });
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto('/__or3-tool-cards-test?scenario=media-new-chat');
+    await page.getByRole('button', { name: 'Settings', exact: true }).click();
+    const settings = page.locator('.chat-settings-popover');
+    await settings.getByRole('button', { name: 'Plugins & Connectors', exact: true }).click();
+    await settings.getByRole('button', { name: /^Media/ }).click();
+    await expect(settings.getByRole('switch', { name: 'Enable ' + picture.label })).toBeChecked();
+    await expect(settings.getByRole('switch', { name: 'Enable ' + clipTool.label })).not.toBeChecked();
+    await expect(settings.getByRole('switch', { name: /Search media models/ })).toBeChecked();
+    await page.goto('/__or3-tool-cards-test?scenario=media-settings');
+    await open.click();
+    await page.locator('summary').filter({ hasText: 'Media' }).click();
+    const all = page.getByRole('switch', { name: 'Select all in Media' });
+    await all.click();
+    await expect(all).toBeChecked();
+    await all.click();
+    await expect(images).not.toBeChecked();
+    await expect(videos).not.toBeChecked();
+    await page.getByRole('button', { name: 'Reset tool choices' }).click();
+    await expect(images).toBeChecked();
+    await expect(videos).toBeChecked();
 });

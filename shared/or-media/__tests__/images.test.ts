@@ -1,8 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import { validateToolDefinition } from '../../chat/tool-schema';
-import { images } from '../images';
+import { images } from './fixtures';
 
-describe('ORImages', () => {
+describe('Picture studio', () => {
     const prompt = 'A winter cabin';
     const file = 'workspace-file-sha256-' + 'a'.repeat(64);
 

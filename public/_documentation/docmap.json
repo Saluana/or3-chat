@@ -380,7 +380,7 @@
                     "category": "Using tools",
                     "categoryOrder": 0,
                     "order": 0,
-                    "summary": "Configure chat tools, web search, appearance editing, tool discovery, widget guides, Home tool discovery and actions, live data bindings, public feed sources, validation and revision checks for widget edits, workspace-bound tool execution, side chat progress and retries, model access for delegated tasks, and retained results."
+                    "summary": "Choose default tools for new chats, configure web search, appearance editing, tool discovery, widget guides, Home tool discovery and actions, live data bindings, public feed sources, validation and revision checks for widget edits, workspace-bound tool execution, side chat progress and retries, model access for delegated tasks, and retained results."
                 },
                 {
                     "name": "chat-tool-reliability.md",
@@ -971,7 +971,7 @@
                     "category": "Building plugins",
                     "categoryOrder": 2,
                     "order": 1,
-                    "summary": "Build package-owned isolated panes, style responsive elements and render host keypads, handle worker events, capture and play audio, use workspace storage, and add opt-in chat tools with Home widget policies."
+                    "summary": "Build package-owned isolated panes, style responsive elements and render host keypads, handle worker events, capture and play audio, use workspace storage, and add opt-in chat tools with Home widget policies and avoid reserved host operations."
                 },
                 {
                     "name": "first-submission.md",
@@ -1066,11 +1066,11 @@
                 {
                     "name": "or-media.md",
                     "path": "/plugins/or-media",
-                    "title": "ORImages and ORVideos",
+                    "title": "Image and video tools",
                     "category": "Using plugins",
                     "categoryOrder": 1,
                     "order": 9,
-                    "summary": "Install independent ORImages and ORVideos packages, find OpenRouter models and settings, set defaults, check image and video limits, generate mockups and videos in parallel or in the background, track elapsed generation time, use attached pictures and clips automatically with text-only tool models, animate an image with frame or reference guidance, check automatic audio, reload previews without generating again, recover interrupted uploads, retry video retrieval without another generation, reopen recovered clips and download unsaved results."
+                    "summary": "Install managed image and video tools, choose default chat tools, find OpenRouter models and settings, set defaults, check image and video limits, generate mockups and videos in parallel or in the background, track elapsed generation time, use attached pictures and clips automatically with text-only tool models, animate an image with frame or reference guidance, check automatic audio, reload previews without generating again, handle upload pauses, recover interrupted uploads, resume interrupted videos with the original OpenRouter connection, use image options and full-screen video, prepare edits from a selected image, check local storage limits, share files and preview or download unsaved results."
                 },
                 {
                     "name": "tool-cards.md",

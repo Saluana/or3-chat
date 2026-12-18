@@ -700,8 +700,9 @@ export function invalidateSharedSessionCacheForIdentity(input: {
 
 // Only a server-owned job may open a provider event. No browser session,
 // cookies, deployment-admin privileges or request headers are carried over.
-export async function backgroundWorkspaceEvent(job: import('../utils/background-jobs/types').BackgroundJob,
-    input?: { url: string; bytes: Buffer; type: string; method: 'POST' | 'PUT' }) {
+export async function backgroundWorkspaceEvent<T = never>(job: import('../utils/background-jobs/types').BackgroundJob,
+    input?: { url: string; bytes: Buffer; type: string; method: 'POST' | 'PUT' },
+    readAhead?: { previous?: SessionContext; start: (event: H3Event, session: SessionContext) => T }) {
     const { getChatJobExecution } = await import('../utils/background-jobs/types');
     const { getAuthWorkspaceStore } = await import('./store/registry');
     const { requireCan } = await import('./can');
@@ -714,24 +715,46 @@ export async function backgroundWorkspaceEvent(job: import('../utils/background-
     const provider = config.auth.provider || CLERK_PROVIDER_ID;
     if (!execution || !binding || !job.syncProviderId || binding.provider !== provider ||
         job.syncProviderId !== config.public.sync.provider) throw createError({ statusCode: 403 });
+    const sessionKey = SESSION_CONTEXT_KEY_PREFIX + 'job-' + job.id + '_' + provider;
+    const makeSession = (workspace: SessionContext['workspace'], role: SessionContext['role']): SessionContext => ({
+        authenticated: true, user: { id: job.userId }, provider, providerUserId: binding.providerUserId, workspace, role,
+    });
+    function makeEvent(session: SessionContext) {
+        const req = new IncomingMessage(new Socket());
+        req.method = input?.method ?? 'GET';
+        req.url = input?.url ?? '/';
+        req.headers = { host: 'localhost', 'x-forwarded-host': 'localhost', 'x-forwarded-proto': 'http', origin: 'http://localhost', 'x-or3-cloud-intent': 'mutation',
+            'content-type': input?.type ?? 'application/json', 'content-length': String(input?.bytes.length ?? 0) };
+        if (input) req.push(input.bytes);
+        req.push(null);
+        const event = createEvent(req, new ServerResponse(req));
+        // Internal handlers bypass Nitro's onRequest hook. Runtime config needs its request context.
+        event.context.nitro = { errors: [] };
+        event.context[REQUEST_ID_KEY] = 'job-' + job.id;
+        event.context[sessionKey] = session;
+        return event;
+    }
+    // Only speculative reads may use the previous membership. Always check
+    // live membership and write access, and restart reads on a role/name change.
+    const previous = readAhead?.previous;
+    let candidate: { event: H3Event; reads: T } | undefined;
+    if (readAhead && previous?.user?.id === job.userId && previous.provider === provider &&
+        previous.providerUserId === binding.providerUserId && previous.workspace?.id === execution.workspaceId) {
+        assertAccountOpen(provider, binding.providerUserId, job.userId);
+        const snapshot = makeSession({ id: execution.workspaceId, name: previous.workspace.name }, previous.role);
+        const event = makeEvent(snapshot);
+        candidate = { event, reads: readAhead.start(event, snapshot) };
+    }
     const store = getAuthWorkspaceStore(job.syncProviderId);
     const member = (await store?.listUserWorkspaces(job.userId, execution.workspaceId))?.find(row => row.id === execution.workspaceId);
     if (!member) throw createError({ statusCode: 403 });
     assertAccountOpen(provider, binding.providerUserId, job.userId);
-    const session: SessionContext = { authenticated: true, user: { id: job.userId }, provider,
-        providerUserId: binding.providerUserId, workspace: { id: member.id, name: member.name }, role: member.role };
+    const session = makeSession({ id: member.id, name: member.name }, member.role);
     requireCan(session, 'workspace.write', { kind: 'workspace', id: execution.workspaceId });
-    const req = new IncomingMessage(new Socket());
-    req.method = input?.method ?? 'GET';
-    req.url = input?.url ?? '/';
-    req.headers = { host: 'localhost', 'x-forwarded-host': 'localhost', 'x-forwarded-proto': 'http', origin: 'http://localhost', 'x-or3-cloud-intent': 'mutation',
-        'content-type': input?.type ?? 'application/json', 'content-length': String(input?.bytes.length ?? 0) };
-    if (input) req.push(input.bytes);
-    req.push(null);
-    const event = createEvent(req, new ServerResponse(req));
-    // Internal handlers bypass Nitro's onRequest hook. Runtime config needs its request context.
-    event.context.nitro = { errors: [] };
-    event.context[REQUEST_ID_KEY] = 'job-' + job.id;
-    event.context[SESSION_CONTEXT_KEY_PREFIX + event.context[REQUEST_ID_KEY] + '_' + provider] = session;
-    return { event, session };
+    if (candidate && previous && previous.role === session.role && previous.workspace?.name === member.name) {
+        candidate.event.context[sessionKey] = session;
+        return { ...candidate, session };
+    }
+    const event = makeEvent(session);
+    return { event, session, reads: readAhead?.start(event, session) };
 }

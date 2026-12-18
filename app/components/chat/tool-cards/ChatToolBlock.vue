@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, onMounted } from 'vue';
+import { ensureDeferredBootGroup } from '~/utils/deferred-boot';
 import { useDelegationResults } from '~/composables/chat/useDelegationResults';
 import {
     resolveToolCard,
@@ -20,6 +21,12 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{ resize: [] }>();
 const displayCalls = computed(() => props.toolCalls.flatMap(call => toolCallForDisplay(call) ?? []));
+// On refresh local package names aren't registered until tools boot. Only
+// request them for an actual saved call that lacks a renderer.
+onMounted(() => {
+    if (displayCalls.value.some(call => call.result?.startsWith('or3-tool-result:') && !resolveToolCard(call.name)))
+        void ensureDeferredBootGroup('tools');
+});
 const results = useDelegationResults(() => props.message, () => displayCalls.value);
 const blocks = computed(() => {
     const out: { calls: ToolCallInfo[]; binding?: ToolCardBinding; delegation?: boolean }[] = [];

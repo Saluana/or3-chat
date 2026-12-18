@@ -39,6 +39,24 @@ function or3WireGuard(value, limits) {
   var maxBytes = limits.bytes, maxDepth = limits.depth, maxNodes = limits.nodes;
   var bytes = 0, nodes = 0, seen = [];
   function over() { return { ok: false, code: 'oversized', message: 'RPC message exceeds ' + maxBytes + ' bytes' }; }
+  function stringBytes(text) {
+    var length = text.length;
+    var count = 2;
+    for (var index = 0; index < length; index += 1) {
+      var code = text.charCodeAt(index);
+      if (code < 32) count += 6;
+      else if (code === 34 || code === 92) count += 2;
+      else if (code < 128) count += 1;
+      else if (code < 2048) count += 2;
+      else if (code < 55296 || code > 57343) count += 3;
+      else if (code < 56320 && text.charCodeAt(index + 1) >= 56320 && text.charCodeAt(index + 1) <= 57343) {
+        count += 4;
+        index += 1;
+      } else count += 6;
+      if (count > maxBytes) return count;
+    }
+    return count;
+  }
   function walk(node, depth, inArray) {
     nodes += 1;
     if (nodes > maxNodes) return { ok: false, code: 'too-many-nodes', message: 'RPC message exceeds ' + maxNodes + ' values' };
@@ -51,7 +69,7 @@ function or3WireGuard(value, limits) {
       bytes += String(node).length;
       return bytes > maxBytes ? over() : null;
     }
-    if (type === 'string') { bytes += 2 + node.length * 3; return bytes > maxBytes ? over() : null; }
+    if (type === 'string') { bytes += stringBytes(node); return bytes > maxBytes ? over() : null; }
     if (type === 'undefined') { if (inArray) bytes += 4; return bytes > maxBytes ? over() : null; }
     if (type === 'function' || type === 'symbol' || type === 'bigint') {
       return { ok: false, code: 'invalid-envelope', message: 'RPC wire values cannot contain ' + type };
@@ -78,7 +96,7 @@ function or3WireGuard(value, limits) {
       if (bytes > maxBytes) return over();
       var keys = Object.keys(node);
       for (var index = 0; index < keys.length; index += 1) {
-        bytes += 2 + keys[index].length * 3 + 1;
+        bytes += stringBytes(keys[index]) + 1;
         if (bytes > maxBytes) return over();
         var failure = walk(node[keys[index]], depth + 1, false);
         if (failure) return failure;
@@ -377,7 +395,7 @@ ${PORTABLE_WIRE_GUARD_SOURCE}
  * nothing else, so `'unsafe-inline'` is still unnecessary.
  */
 export const PORTABLE_FRAME_SCRIPT_HASH =
-    'sha256-TFAXm7CuJbfHeGEFJrdqIQIEV5rq/NxsWJnzPrm795A=';
+    'sha256-i6N7GbIsglXvcoVsMu62triVcGf3sM+r4g2uZ0Mbsho=';
 
 /** The frame document: inert markup plus the hash-authorised relay script. */
 export const PORTABLE_FRAME_DOCUMENT = `<!doctype html>

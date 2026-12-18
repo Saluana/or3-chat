@@ -1,8 +1,17 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { decideToolActions, rankRoutingActions, routingLookupResult, summarizeRoutingAction } from '../tool-routing';
+import { images } from '../../or-media/__tests__/fixtures';
+import { videos } from '../../or-media/__tests__/fixtures';
 import { decideSystemPrompt } from '../prompt-routing';
 
 afterEach(() => vi.unstubAllGlobals());
+
+it.each([images, videos])('includes the $kind prompt limit in abbreviated tool hints', plugin => {
+    const action = { ...plugin.tool, category: 'Media', label: plugin.label };
+    expect(summarizeRoutingAction(action).signature).toContain('prompt: string /* max 4000 chars */');
+    const result = JSON.parse(routingLookupResult({ action: 'find', query: action.name }, [action]));
+    expect(result.actions[0].signature).toContain('max 4000 chars');
+});
 
 it('skips filler but preserves operation verbs', () => {
     const verbs = 'read create update edit search find list open show switch change set check compare delete send append summarize'.split(' ');

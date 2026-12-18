@@ -2,6 +2,7 @@ import {
     PORTABLE_FILE_COUNT, acceptsPortableFile, portableFileBatch,
     type PortableFileOperation,
 } from '@or3/plugin-sdk';
+import { resolveUploads, uploadPattern } from '~~/shared/chat/upload-references';
 import { workspaceFileId } from '~/db/workspace-files';
 import type { ToolExecutionContext } from '~/utils/chat/types';
 import { getFileBlob } from '~/db/files';
@@ -9,7 +10,7 @@ import { parseFileHashes } from '~/db/files-util';
 import { workspaceFilesAvailable, type WorkspaceOperationScope } from '~/utils/chat/workspace-access';
 import { FILE_CATALOG_POST_TYPE, isVisibleWorkspaceItem } from '~~/shared/posts/workspace-item';
 
-type WorkspaceFile = { id: string; name: string; mimeType: string; size: number; hash: string };
+type WorkspaceFile = { id: string; name: string; mimeType: string; size: number; hash: string; width?: number; height?: number };
 
 function assertFilesAvailable(scope: WorkspaceOperationScope) {
     scope.assertCurrent();
@@ -25,7 +26,7 @@ export async function readPortableWorkspaceFile(scope: WorkspaceOperationScope, 
     const meta = hashes.length === 1 ? await scope.db.file_meta.get(hashes[0]!) : undefined;
     scope.assertCurrent();
     if (!meta || meta.deleted) return null;
-    return { id, hash: meta.hash, name: post.title || meta.name, mimeType: meta.mime_type, size: meta.size_bytes };
+    return { id, hash: meta.hash, name: post.title || meta.name, mimeType: meta.mime_type, size: meta.size_bytes, width: meta.width, height: meta.height };
 }
 
 export async function listPortableWorkspaceFiles(scope: WorkspaceOperationScope, operation: PortableFileOperation, query: string) {
@@ -85,7 +86,8 @@ export async function readPortableWorkspaceFiles(scope: WorkspaceOperationScope,
 }
 
 /** Match refs against the actual user turn, before reading any original. */
-export async function portableChatFileAccess(scope: WorkspaceOperationScope, context: ToolExecutionContext) {
+export async function portableChatFileAccess(scope: WorkspaceOperationScope, context: ToolExecutionContext,
+    requested: readonly unknown[] = [], options?: { allowThreadUploads?: boolean }) {
     if (!context.messageId) throw new Error('This call has no authorized file references.');
     const assistant = await scope.db.messages.get(context.messageId);
     const turnId = (assistant?.data as { turn_id?: unknown } | undefined)?.turn_id;
@@ -100,17 +102,35 @@ export async function portableChatFileAccess(scope: WorkspaceOperationScope, con
     const content = (user.data as { content?: unknown } | null)?.content;
     const explicit = typeof content === 'string' ? content.match(/\bworkspace-file-(?:sha256-|md5-)?[a-f0-9]+\b/giu) ?? [] : [];
     const allowed = new Set([...attached, ...explicit]);
+    const attachments = new Map(attached.map((id, i) => [id, hashes[i]!]));
+    const labels = new Map<string, string>();
+    if (options?.allowThreadUploads === true && context.threadId && requested.some(ref => typeof ref === 'string' &&
+        (uploadPattern.test(ref) || ref === 'latest:upload' || (!hashes.length && ref === 'attachment:1')))) {
+        const { resolveThreadProjection } = await import('~/utils/chat/compaction/history');
+        const { messages } = await resolveThreadProjection(context.threadId, scope.db, context.messageId);
+        const uploads = await resolveUploads(context.threadId, messages.filter(row => row.id !== user.id), hashes);
+        scope.assertCurrent('write');
+        for (const ref of requested) {
+            if (typeof ref !== 'string') continue;
+            const hash = uploads.get(ref);
+            if (!hash) continue;
+            const id = workspaceFileId(hash);
+            labels.set(ref, id);
+            attachments.set(id, hash);
+        }
+    }
     function resolve(ref: unknown) {
+        if (typeof ref === 'string' && labels.has(ref)) return labels.get(ref);
         const index = typeof ref === 'string' ? /^attachment:([1-9][0-9]*)$/u.exec(ref) : null;
         const id = index ? attached[Number(index[1]) - 1] : ref;
         return typeof id === 'string' && allowed.has(id) ? id : undefined;
     }
-    return { resolve, attachments: new Map(attached.map((id, i) => [id, hashes[i]!])) };
+    return { resolve, attachments };
 }
 
 export async function resolvePortableChatFileIds(scope: WorkspaceOperationScope, context: ToolExecutionContext, raw: unknown) {
     if (!Array.isArray(raw)) throw new Error('This call has no authorized file references.');
-    const { resolve } = await portableChatFileAccess(scope, context);
+    const { resolve } = await portableChatFileAccess(scope, context, raw);
     return raw.map((ref: unknown) => {
         const id = resolve(ref);
         if (!id) {

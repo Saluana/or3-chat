@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { startCoordinatedSubscription } from '../subscription-coordinator';
+import { nudgeSubscription, startCoordinatedSubscription } from '../subscription-coordinator';
 import { Or3DB } from '~/db/client';
 import { SubscriptionManager } from '../subscription-manager';
 import { createGatewaySyncProvider } from '../providers/gateway-sync-provider';
@@ -137,4 +137,35 @@ describe.each(['absent', 'denied'] as const)('Web Locks %s', reason => {
         await dispose();
         expect(subscription.stop).toHaveBeenCalledTimes(1);
     });
+});
+
+it('wakes only the lock owner on the matching subscription channel', async () => {
+    const channels = new Set<Channel>();
+    class Channel {
+        onmessage?: (event: { data: unknown }) => void;
+        constructor(readonly name: string) { channels.add(this); }
+        postMessage(data: unknown) {
+            for (const other of channels) if (other !== this && other.name === this.name) other.onmessage?.({ data });
+        }
+        close() { channels.delete(this); }
+    }
+    vi.stubGlobal('BroadcastChannel', Channel);
+    const held = new Set<string>();
+    vi.stubGlobal('navigator', { onLine: true, locks: {
+        async request(key: string, options: LockOptions, run: (lock: object | null) => Promise<void>) {
+            if (!held.has(key)) { held.add(key); return run({}); }
+            if (options.ifAvailable) return run(null);
+            if (!options.signal?.aborted) await new Promise<void>(resolve => options.signal?.addEventListener('abort', () => resolve()));
+        },
+    } });
+    const create = () => ({ start: vi.fn(async () => {}), stop: vi.fn(async () => {}), nudge: vi.fn() });
+    const owner = create(), follower = create(), other = create();
+    const stops = [await startCoordinatedSubscription('a', owner), await startCoordinatedSubscription('a', follower),
+        await startCoordinatedSubscription('b', other)];
+    nudgeSubscription(follower);
+    expect(owner.nudge).toHaveBeenCalledOnce();
+    expect(other.nudge).not.toHaveBeenCalled();
+    expect(follower.start).not.toHaveBeenCalled();
+    await Promise.all(stops.map(stop => stop()));
+    expect(channels.size).toBe(0);
 });

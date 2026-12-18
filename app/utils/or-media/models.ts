@@ -1,3 +1,4 @@
+import { uploadHashes } from '~~/shared/chat/upload-references';
 import { kindField, searchDefinition, rulesDefinition } from '~~/shared/or-media/tools';
 import { getKvByName, setKvByName } from '~/db/kv';
 import { defineTool, useToolRegistry } from '~/utils/chat/tools-public';
@@ -5,18 +6,21 @@ import { captureWorkspaceOperation, type WorkspaceOperationScope } from '~/utils
 import { cachedCatalog, modelOption, modelRules, publicCatalog, searchModels, selectModel, type MediaModel } from '~~/shared/or-media/catalog';
 import { routerBase } from '~~/shared/or-media/provider';
 import type { MediaKind } from '~~/shared/or-media/types';
-import { images } from '~~/shared/or-media/images';
-import { videos } from '~~/shared/or-media/videos';
+import { mediaPlugin, registeredMedia } from '~~/shared/or-media/registry';
 
 const catalog = cachedCatalog();
-const plugins = { image: images, video: videos };
+
 const preference = (scope: WorkspaceOperationScope, kind: MediaKind) =>
     'or-media:default:' + kind + ':' + (scope.subject ?? 'local');
 
-export async function defaultModel(scope: WorkspaceOperationScope, kind: MediaKind) {
+async function savedModel(scope: WorkspaceOperationScope, kind: MediaKind) {
     const row = await getKvByName(preference(scope, kind), scope.db);
     scope.assertCurrent();
-    return !row?.deleted && row?.value || plugins[kind].defaultModel;
+    return !row?.deleted && row?.value || undefined;
+}
+
+export async function defaultModel(scope: WorkspaceOperationScope, kind: MediaKind, fallback = mediaPlugin(kind)?.defaultModel) {
+    return await savedModel(scope, kind) ?? fallback;
 }
 
 export async function availableModels(scope: WorkspaceOperationScope, kind: MediaKind) {
@@ -39,8 +43,9 @@ export async function availableModels(scope: WorkspaceOperationScope, kind: Medi
     return models;
 }
 
-export async function resolveMediaModel(scope: WorkspaceOperationScope, kind: MediaKind, model?: string) {
-    const [rows, id] = await Promise.all([availableModels(scope, kind), model ?? defaultModel(scope, kind)]);
+export async function resolveMediaModel(scope: WorkspaceOperationScope, kind: MediaKind, model?: string, fallback?: string) {
+    const [rows, id] = await Promise.all([availableModels(scope, kind), model ?? defaultModel(scope, kind, fallback)]);
+    if (!id) throw new Error("No default media model.");
     return selectModel(rows, id);
 }
 
@@ -65,7 +70,7 @@ export function registerModelTools() {
     if (!owners.size) {
         const registry = useToolRegistry();
         const options = { runtime: 'client' as const, requiresChatOptIn: true, timeoutMs: 15000,
-            enabledWith: [images.tool.name, videos.tool.name] };
+            get enabledWith() { return registeredMedia().map(p => p.tool.name); } };
         const reader = registry.registerTool(search, async ({ kind, query, provider, offset }, context) => {
             const scope = captureWorkspaceOperation(context);
             const [rows, id] = await Promise.all([availableModels(scope, kind), defaultModel(scope, kind)]);
@@ -82,7 +87,8 @@ export function registerModelTools() {
             const writer = registry.registerTool(setDefault, async ({ kind, model }, context) => {
                 const scope = captureWorkspaceOperation(context);
                 scope.assertCurrent('write');
-                const id = model === 'reset' ? plugins[kind].defaultModel : model;
+                const id = model === 'reset' ? mediaPlugin(kind)?.defaultModel : model;
+                if (!id) throw new Error('No default media model.');
                 const chosen = selectModel(await availableModels(scope, kind), id);
                 await context.assertToolAuthorized?.();
                 scope.assertCurrent('write');
@@ -101,16 +107,27 @@ export function registerModelTools() {
     return () => { if (owners.delete(owner) && !owners.size) { dispose?.(); dispose = undefined; } };
 }
 
+export function warmMediaCatalog(workspaceId: string, threadId: string, messageId: string, abortSignal: AbortSignal, kind: MediaKind) {
+    const scope = captureWorkspaceOperation({ subject: null, workspaceId, threadId, messageId, projectId: null,
+        callId: messageId, requestId: messageId, abortSignal });
+    scope.assertCurrent('write');
+    return availableModels(scope, kind);
+}
+
 export async function captureMediaDefaults(workspaceId: string, threadId: string, messageId: string, abortSignal: AbortSignal) {
     const scope = captureWorkspaceOperation({ subject: null, workspaceId, threadId, messageId, projectId: null,
         callId: messageId, requestId: messageId, abortSignal });
     scope.assertCurrent('write');
-    const [image, video] = await Promise.all([defaultModel(scope, 'image'), defaultModel(scope, 'video')]);
+    for (const kind of new Set(registeredMedia().map(plugin => plugin.kind))) void availableModels(scope, kind).catch(() => {});
+    // Send only explicit choices. Each admitted tool supplies its own fallback.
+    const [image, video] = await Promise.all([savedModel(scope, 'image'), savedModel(scope, 'video')]);
     scope.assertCurrent('write');
     const { resolveThreadProjection } = await import('~/utils/chat/compaction/history');
     const { messages } = await resolveThreadProjection(threadId, scope.db, messageId);
     const { priorMediaProofs } = await import('./references');
     const prior = await priorMediaProofs(messages, threadId, messageId, scope);
+    const uploads = messages.filter(m => uploadHashes(m, threadId).length > 0)
+        .map(m => m.id).slice(-100);
     scope.assertCurrent('write');
-    return { image, video, prior };
+    return { image, video, prior, ...(uploads.length && { uploads }) };
 }

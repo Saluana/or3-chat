@@ -1,13 +1,19 @@
 import { beforeEach, expect, it, vi } from 'vitest';
 import type { H3Event } from 'h3';
-import { images } from '~~/shared/or-media/images';
-import { videos } from '~~/shared/or-media/videos';
+import { images } from '~~/shared/or-media/__tests__/fixtures';
+import { videos } from '~~/shared/or-media/__tests__/fixtures';
 import { admitMedia, mediaCredential, supportsBackgroundMedia } from '../admission';
 
 const state = vi.hoisted(() => ({
     key: 'personal-test-key', source: 'personal', jobs: 'sqlite', workspaceItems: 'v1',
 }));
-vi.mock('../packages', () => ({ authorizeMediaPackages: async () => ({ image: 'images@1', video: 'videos@1' }) }));
+const warm = vi.hoisted(() => vi.fn(async () => []));
+vi.mock('~~/shared/or-media/catalog', async load => ({ ...await load<object>(), publicCatalog: warm }));
+vi.mock('../packages', () => ({ selectedMedia: async (_event: unknown, _workspace: string, kind?: string) => {
+    const { fixtures } = await import('~~/shared/or-media/__tests__/fixtures');
+    return fixtures.filter(b => !kind || b.kind === kind).map(({ build: _build, ...binding }) =>
+        ({ ...binding, identity: binding.kind + 's@1' }));
+} }));
 vi.mock('#imports', () => ({ useRuntimeConfig: () => ({ openrouterBaseUrl: 'https://router.example' }) }));
 vi.mock('../../storage/is-storage-enabled', () => ({ isStorageEnabled: () => true }));
 vi.mock('../../sync/is-sync-enabled', () => ({ isSyncEnabled: () => true }));
@@ -45,6 +51,8 @@ it('automatically enables media with persistent jobs and the Files protocol', as
 
 it('binds the credential and its billing source without storing a raw key', async () => {
     const admitted = await admitMedia(event, session, tools, choices);
+    expect(warm).toHaveBeenCalledWith('image', 'https://router.example');
+    expect(warm).toHaveBeenCalledWith('video', 'https://router.example');
     expect(JSON.stringify(admitted)).not.toContain(state.key);
     expect(admitted.credential).toEqual((await mediaCredential(event, session)).credential);
     state.source = 'server';

@@ -1,8 +1,8 @@
 import { readFileSync } from 'node:fs';
 import ts from 'typescript';
 import { describe, expect, it, vi } from 'vitest';
-import { images } from '~~/shared/or-media/images';
-import { videos } from '~~/shared/or-media/videos';
+import { images } from '~~/shared/or-media/__tests__/fixtures';
+import { videos } from '~~/shared/or-media/__tests__/fixtures';
 import * as operations from '~~/shared/or-media/contribution';
 import * as sdk from '@or3/plugin-sdk/host';
 import * as registry from '~/core/search/command-palette/registry';
@@ -57,7 +57,7 @@ describe('trusted candidate browser check', () => {
             const setup = (context: PluginContext) => {
                 context.contributions.register({ kind: 'chat.tool.client', id: plugin.tool.name,
                     definition: { operation: 'openrouter.' + plugin.kind, function: plugin.tool,
-                        label: plugin.label, icon: plugin.icon, execute: vi.fn() } });
+                        label: plugin.label, icon: plugin.icon, defaultModel: plugin.defaultModel, actions: plugin.actions, execute: vi.fn() } });
             };
             const run = (grants: string[]) => check(setup, grants, '1.0.0', [operations.mediaFeatures[plugin.kind]]);
             expect((await run([...operations.mediaGrants])).outcome.status).toBe('passed');

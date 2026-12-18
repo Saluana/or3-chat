@@ -2398,7 +2398,7 @@ async function appendWidgetPrompt(text: string) {
     if (!current()) return;
     await ensureEditorInitialized();
     if (!current() || !editor.value || editor.value.isDestroyed) return;
-    const chain = editor.value.chain().focus('end');
+    const chain = editor.value.chain().focus('end', { scrollIntoView: false });
     if (!editor.value.isEmpty) chain.insertContent({ type: 'paragraph' });
     if (chain.insertContent({ type: 'text', text }).run()) captureDraft();
 }
@@ -2412,10 +2412,14 @@ defineExpose({ setText, focus, triggerSend, sendText, insertReference, attachFil
 });
 
 let registeredInput: { paneId: string; tabId?: string } | undefined;
+function canUseMediaTool(name: string) {
+    return !!selectedModel.value && openRouterToolCapability(compatibilityModel.value) !== 'unsupported'
+        && workspaceFilesAvailable() && effectiveToolsFor(selectedModel.value).some(tool => tool.function.name === name);
+}
 function registerOwnedInput() {
     if (!props.paneId) return;
     registeredInput = { paneId: props.paneId, tabId: props.tabId };
-    registerPaneInput(props.paneId, { tabId: props.tabId, appendWidgetPrompt, setText, focus, triggerSend, sendText, insertReference, attachFile, attachStoredFile });
+    registerPaneInput(props.paneId, { tabId: props.tabId, canUseMediaTool, appendWidgetPrompt, setText, focus, triggerSend, sendText, insertReference, attachFile, attachStoredFile });
 }
 function unregisterOwnedInput() {
     const owner = registeredInput;

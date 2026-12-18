@@ -979,7 +979,7 @@ test('a chat tool without a pane shows directions instead of Open on mobile', { 
     await page.setViewportSize({ width: 390, height: 844 });
     // Model the enabled listing without installing a paid media tool.
     const tool = {
-        kind: 'plugin', pluginId: 'or3sal.orvideos', name: 'ORVideos', publisherName: 'OR3',
+        kind: 'plugin', pluginId: 'fixture.clip-studio', name: 'Clip studio', publisherName: 'Fixture',
         summary: 'Turn a still into a video.', category: 'media', categoryName: 'Media', tags: [], icon: {},
         listed: true, listedAt: 1, featured: false, externalCostNote: 'Each generation can incur an OpenRouter charge.',
         terms: { kind: 'free' }, offerRevision: 1, version: '1.0.0', license: 'GPL-3.0-or-later',
@@ -987,13 +987,13 @@ test('a chat tool without a pane shows directions instead of Open on mobile', { 
         portableClient: false, worksOffline: false, inLibrary: true, owned: true, enabledHere: true,
         canManage: true, planEndsAt: null, action: 'open',
     };
-    await page.route('**/api/shop/plugins/or3sal.orvideos*', route => route.fulfill({
+    await page.route('**/api/shop/plugins/' + tool.pluginId + '*', route => route.fulfill({
         json: { plugin: tool, detailsAvailable: true, description: '', screenshots: [] },
     }));
     await page.goto('/chat?dashboard=shop&plugin=' + tool.pluginId);
     const listing = page.getByTestId('shop-plugin-page');
     await expect(listing.getByTestId('shop-action-message')).toContainText('Chat settings → Plugins & Connectors', { timeout: 90_000 });
-    await expect(listing.getByRole('button', { name: 'Open: ORVideos' })).toHaveCount(0);
+    await expect(listing.getByRole('button', { name: 'Open: ' + tool.name })).toHaveCount(0);
     await expect(listing.getByRole('button', { name: 'Copy link' })).toBeVisible();
     await page.screenshot({ path: info.outputPath('shop-chat-tool-mobile.png') });
     await page.close();

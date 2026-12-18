@@ -359,11 +359,12 @@ export class FileTransferQueue {
         });
         const tx = Dexie.currentTransaction as typeof Dexie.currentTransaction | undefined;
         if (tx?.db === db) tx.on('complete', () => this.scheduleProcessQueue(0));
+        else if (direction === 'download') this.scheduleProcessQueue(0, true);
         else this.scheduleProcessQueue(0);
         return transfer;
     }
 
-    async waitForTransfer(id: string, timeoutMs = 60_000, db = this.db): Promise<void> {
+    async waitForTransfer(id: string, timeoutMs = 60_000, db = this.db, verified?: (blob: Blob) => void): Promise<void> {
         const current = await db.file_transfers.get(id);
         if (!current) throw new Error('Transfer not found');
         if (current.state === 'done') return;
@@ -372,6 +373,7 @@ export class FileTransferQueue {
             throw recoverableTransferError(current.state, current.last_error || 'Transfer requires reconciliation');
         return new Promise<void>((resolve, reject) => {
             const waiter: TransferWaiter = {
+                verified,
                 resolve, reject,
                 timeout: setTimeout(() => {
                     this.removeWaiter(id, waiter);
@@ -426,7 +428,8 @@ export class FileTransferQueue {
 
     async ensureDownloadedBlob(
         hash: string,
-        boundContext?: BoundQueueContext
+        boundContext?: BoundQueueContext,
+        options?: { returnBeforeCache?: boolean },
     ): Promise<Blob | undefined> {
         const db = boundContext?.db ?? this.db;
         const workspaceId = boundContext?.workspaceId ?? this.workspaceId;
@@ -464,8 +467,11 @@ export class FileTransferQueue {
         if (!transfer) return undefined;
         this.assertBoundContext(capturedContext);
         try {
-            await this.waitForTransfer(transfer.id, transferDeadlineMs((await db.file_meta.get(hash))?.size_bytes ?? 0) + 60_000, db);
+            let verified: Blob | undefined;
+            await this.waitForTransfer(transfer.id, transferDeadlineMs((await db.file_meta.get(hash))?.size_bytes ?? 0) + 60_000, db,
+                options?.returnBeforeCache ? blob => { verified = blob; } : undefined);
             this.assertBoundContext(capturedContext);
+            if (verified) return verified;
         } catch (error) {
             this.assertBoundContext(capturedContext);
             // Pre-commit / temporary remote gaps are expected; caller retries later.
@@ -965,7 +971,7 @@ export class FileTransferQueue {
         });
     }
 
-    private scheduleProcessQueue(delayMs: number): void {
+    private scheduleProcessQueue(delayMs: number, immediateDownload = false): void {
         if (!this.workspaceId) return;
         const targetAt = Date.now() + delayMs;
         if (this.processQueueTimeout) {
@@ -975,7 +981,7 @@ export class FileTransferQueue {
             clearTimeout(this.processQueueTimeout);
         }
         this.processQueueAt = targetAt;
-        this.processQueueTimeout = setTimeout(() => {
+        const pump = () => {
             this.processQueueTimeout = null;
             this.processQueueAt = null;
             void this.processQueue().catch((error) => {
@@ -988,7 +994,13 @@ export class FileTransferQueue {
                 }
                 console.error('[storage-transfer-queue] processQueue failed', errorDiagnostics(error));
             });
-        }, delayMs);
+        };
+        const timer = this.processQueueTimeout = setTimeout(pump, delayMs);
+        if (immediateDownload) queueMicrotask(() => {
+            if (this.processQueueTimeout !== timer) return;
+            clearTimeout(timer);
+            pump();
+        });
     }
 
     private async doUpload(
@@ -1420,6 +1432,19 @@ export class FileTransferQueue {
         }
 
         if (isCloudFileStorageConfigured()) {
+            // Only the executing tab can hand verified bytes directly to previews.
+            // Keep the lease, durable completion and other waiters on the normal path.
+            this.assertBoundContext(context);
+            if (!signal.aborted && isCloudFileStorageEnabled() &&
+                (queueInstance !== this || getActiveStorageProvider() === this.provider)) {
+                for (const waiter of this.waiters.get(transfer.id) ?? []) {
+                    if (!waiter.verified) continue;
+                    clearTimeout(waiter.timeout);
+                    this.removeWaiter(transfer.id, waiter);
+                    waiter.verified(blob);
+                    waiter.resolve();
+                }
+            }
             try {
                 const settings = await (policy ?? loadFilePolicy(context.workspaceId, signal));
                 this.assertBoundContext(context);

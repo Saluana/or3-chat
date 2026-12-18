@@ -1,5 +1,6 @@
 import { getKvRecordByName, prepareKvByName, readKvRevisionState, setKvByName } from '~/db/kv';
 import { CONNECTOR_GRANT_PREFIX } from '~~/shared/chat/connector-tool-names';
+import { toolRegistryState } from './tool-registry-store';
 import type { Or3DB } from '~/db/client';
 
 export const DEFAULT_CHAT_TOOL_PREFERENCES = { enabled: true, connectorsEnabled: true };
@@ -36,6 +37,25 @@ export async function readTemplateToolExclusions(db: Or3DB): Promise<string[]> {
     return Array.isArray(excluded) ? excluded.filter((name): name is string => typeof name === 'string') : [];
 }
 
+export function sanitizeToolOverrides(input: unknown): Record<string, boolean> {
+    if (!input || typeof input !== 'object' || Array.isArray(input)) return {};
+    return Object.fromEntries(Object.entries(input).filter(([name, value]) =>
+        typeof value === 'boolean' && name.length <= 128 && name.trim().length > 0 &&
+        !name.startsWith(CONNECTOR_GRANT_PREFIX) && !Object.hasOwn(Object.prototype, name)).slice(0, 128));
+}
+
+// Only called for unsaved chats. The first send freezes these selections in
+// the thread row. Linked helpers follow their parent until explicitly changed.
+export function defaultToolSelections(excluded: readonly string[], overrides: unknown) {
+    const tools = Object.create(null) as Record<string, boolean>;
+    for (const tool of toolRegistryState.tools.values()) {
+        if (!tool.chatOptInKey && tool.requiresChatOptIn && tool.defaultForNewChats)
+            tools[tool.definition.function.name] = true;
+    }
+    for (const name of excluded) tools[name] = false;
+    return Object.assign(tools, sanitizeToolOverrides(overrides));
+}
+
 export async function readChatToolPreferenceSnapshot(db: Or3DB, threadId?: string | null, draftId?: string) {
     const { row, revision } = await getKvRecordByName(chatToolPreferenceKey(threadId, draftId), db);
     const snapshot = (preferences: ChatToolPreferences) => ({
@@ -64,10 +84,10 @@ export async function readChatToolPreferenceSnapshot(db: Or3DB, threadId?: strin
         ]);
         const saved = defaults?.value ? JSON.parse(defaults.value) as {
             defaultToolsEnabled?: unknown;
+            defaultToolOverrides?: unknown;
             defaultConnectorsEnabled?: unknown;
         } | null : null;
-        const tools = Object.create(null) as Record<string, boolean>;
-        for (const name of excluded) tools[name] = false;
+        const tools = defaultToolSelections(excluded, saved?.defaultToolOverrides);
         return snapshot({
             enabled: typeof saved?.defaultToolsEnabled === 'boolean' ? saved.defaultToolsEnabled : DEFAULT_CHAT_TOOL_PREFERENCES.enabled,
             connectorsEnabled: typeof saved?.defaultConnectorsEnabled === 'boolean'

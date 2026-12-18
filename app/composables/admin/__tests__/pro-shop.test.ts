@@ -672,8 +672,8 @@ describe('Owner upgrade check', () => {
 describe('Shop installation recovery', () => {
     const hostBlockers = [{
         code: 'unsupported-required-feature',
-        subject: 'features.required.or3-openrouter-image-v1',
-        message: 'The host does not support required feature or3-openrouter-image-v1',
+        subject: 'features.required.or3-openrouter-image-v2',
+        message: 'The host does not support required feature or3-openrouter-image-v2',
     }];
     it('explains requirements before approval and rechecks the exact version without writing', async () => {
         mocks.request.mockResolvedValueOnce({ ...review, hostBlockers });
@@ -682,13 +682,13 @@ describe('Shop installation recovery', () => {
             global: { stubs },
         });
         await flushPromises();
-        expect(dialog.text()).toContain('or3-openrouter-image-v1');
+        expect(dialog.text()).toContain('or3-openrouter-image-v2');
         expect(dialog.text()).toContain('Copy diagnostics');
         expect(dialog.get('pre').text()).not.toContain('proof');
         expect(dialog.findAll('button').some(button => button.text() === 'Add to Shop')).toBe(false);
         await dialog.findAll('button').find(button => button.text() === 'Check again')!.trigger('click');
         await flushPromises();
-        expect(dialog.text()).not.toContain('or3-openrouter-image-v1');
+        expect(dialog.text()).not.toContain('or3-openrouter-image-v2');
         expect(mocks.start).not.toHaveBeenCalled();
         dialog.unmount();
     });

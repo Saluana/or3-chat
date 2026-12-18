@@ -32,9 +32,13 @@ describe('server capability bridge (finding 4)', () => {
             session: () => session,
             grants: grants(['network.http']),
         });
-        expect(approved.map((spec) => spec.method)).toEqual(
-            Object.values(REMOTE_CAPABILITY_METHODS)
-        );
+        expect(approved.map((spec) => spec.method)).toEqual(['ai.models', 'ai.complete', 'connections.dispatch']);
+        const images = createRemoteCapabilityMethods({
+            transport,
+            session: () => session,
+            grants: grants(['ai.images.generate']),
+        });
+        expect(images.map((spec) => spec.method)).toEqual(['ai.images.generate']);
 
         const withoutNetwork = createRemoteCapabilityMethods({
             transport,
