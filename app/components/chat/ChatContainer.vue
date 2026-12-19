@@ -207,7 +207,6 @@
                 @beforeinput.capture.once="prewarmComposer"
                 :class="[
                     'chat-inner-input-container',
-                    { 'flex-col': showMobileNavigation },
                     innerInputContainerClass,
                     innerInputContainerProps?.class ?? '',
                     'relative',
@@ -279,6 +278,8 @@
                     :mobile-nav="mobileNav"
                     :at-start="emptyChatEligible"
                 />
+                <!-- Reserve the bar before the client can resolve workspace actions. -->
+                <div v-else-if="!mounted && mobileNav" class="chat-mobile-nav" aria-hidden="true" />
             </div>
         </div>
     </main>
