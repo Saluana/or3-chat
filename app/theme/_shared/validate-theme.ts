@@ -18,6 +18,7 @@
 import type {
     ThemeDefinition,
     ThemeBackgroundLayer,
+    ThemeTypeStyle,
     ValidationError,
 } from './types';
 import { THEME_BEHAVIOR_PATH, THEME_COMPONENT_CONTRACT_VERSION, THEME_TYPE_ROLES } from './types';
@@ -448,7 +449,7 @@ function validateAppearanceTokens(
         }
     }
 
-    for (const [role, style] of Object.entries(config.typography ?? {})) {
+    for (const [role, style] of Object.entries<ThemeTypeStyle | null | undefined>(config.typography ?? {})) {
         if (!(THEME_TYPE_ROLES as readonly string[]).includes(role)) {
             error('THEME_030', `typography.${role} is not a known type role (${THEME_TYPE_ROLES.join(', ')})`);
             continue;

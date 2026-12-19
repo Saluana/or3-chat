@@ -52,17 +52,13 @@ export class HLCGenerator {
      */
     getNodeId(): string {
         if (this.nodeId) return this.nodeId;
-        if (typeof localStorage !== 'undefined') {
+        try {
             const stored = localStorage.getItem('or3-device-id');
-            if (stored) {
-                this.nodeId = stored;
-                return this.nodeId;
-            }
-        }
+            if (stored) return this.nodeId = stored;
+        } catch { /* Restricted storage. Use a stable session identity. */ }
         this.nodeId = createRuntimeUuid().slice(0, 8);
-        if (typeof localStorage !== 'undefined') {
-            localStorage.setItem('or3-device-id', this.nodeId);
-        }
+        try { localStorage.setItem('or3-device-id', this.nodeId); }
+        catch { /* A full store must not prevent write capture. */ }
         return this.nodeId;
     }
 

@@ -37,12 +37,17 @@ export async function prepareThemeEntry(
 
     updateManifestEntry(manifestEntry, definition);
     const icons = definition.icons ?? iconModule?.default;
+    // The production stylesheet already includes the compiler's selectors.
+    // Dev keeps the two independent for HMR.
+    const bundled = !import.meta.dev && manifestEntry.name === manifestEntry.dirName &&
+        manifestEntry.stylesheets.some(path => path === './styles.css' ||
+            path === 'styles.css' || path === `~/theme/${manifestEntry.dirName}/styles.css`);
 
     return {
         compiledTheme: compileThemeDefinition(definition, {
             isDefault: manifestEntry.isDefault,
             stylesheets: manifestEntry.stylesheets,
-            hasStyleSelectors: manifestEntry.hasCssSelectorStyles,
+            hasStyleSelectors: manifestEntry.hasCssSelectorStyles && !bundled,
             icons,
         }),
         appConfig: appConfig ?? null,

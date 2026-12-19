@@ -14,9 +14,10 @@ export default defineNitroPlugin(nitro => {
     const uploadCursors = new Map<string, string>();
     let index = 0;
     let stopped = false;
+    const isStopped = () => stopped;
     let running: Promise<void> | undefined;
     const timer = setInterval(() => {
-        if (running || stopped) return;
+        if (running || isStopped()) return;
         const workspaceId = workspaces[index++ % workspaces.length]!;
         running = (async () => {
             try {
@@ -30,7 +31,7 @@ export default defineNitroPlugin(nitro => {
             } catch (error) {
                 console.warn('[storage-retention] Batch incomplete; canonical claims remain recoverable', { workspaceId, statusCode: (error as { statusCode?: number }).statusCode ?? 500 });
             }
-            if (!recoverUploads || stopped) return;
+            if (!recoverUploads || isStopped()) return;
             try {
                 const result = await runAutomaticUploadRecoveryBatch(workspaceId, uploadCursors.get(workspaceId));
                 // A persistently unreachable object cannot starve later

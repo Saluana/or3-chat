@@ -1,45 +1,54 @@
 <template>
     <div
         ref="cardRoot"
-        :style="visibleCardStyle"
+        :style="[visibleCardStyle, { '--welcome-drag': `${offset}px` }]"
         role="dialog"
         aria-modal="true"
         :aria-labelledby="titleId"
         :aria-describedby="descriptionId"
         tabindex="-1"
-        class="welcome-card pointer-events-auto relative flex min-h-0 max-h-[calc(100dvh-32px)] w-[calc(100dvw-32px)] flex-col overflow-hidden outline-none"
+        class="welcome-card flex min-h-0 flex-col overflow-hidden outline-none"
+        :class="{ 'welcome-dragging': isDragging }"
+        data-no-tab-swipe
         data-welcome-card
         @keydown="onCardKeydown"
     >
+        <div v-if="mobile" v-bind="handleProps" class="welcome-handle" aria-hidden="true" />
         <UButton
-            variant="subtle"
+            variant="ghost"
             color="neutral"
-            size="xs"
+            size="md"
+            square
             :icon="iconClose"
             aria-label="Dismiss welcome"
             class="welcome-card-dismiss"
             @click="onDismiss"
         />
-        <div class="welcome-card-body relative min-h-0 overflow-y-auto overscroll-contain">
-            <div class="welcome-card-intro">
-                <img src="/logos/logo-192.png" width="192" height="192" alt="" aria-hidden="true" class="welcome-card-brand-logo" />
+        <div class="welcome-body min-h-0 overflow-y-auto overscroll-contain">
+            <div class="welcome-art" aria-hidden="true">
+                <svg viewBox="0 0 364 112" fill="none">
+                    <g stroke="currentColor" stroke-linecap="round">
+                        <path opacity=".34" d="M12 56h340M44 26h19c22 0 23 30 45 30m148 0c22 0 23-30 45-30h19M44 86h19c22 0 23-30 45-30m148 0c22 0 23 30 45 30h19" />
+                        <path opacity=".2" d="M64 10h12c19 0 17 34 39 34m134 0c22 0 20-34 39-34h12M64 102h12c19 0 17-34 39-34m134 0c22 0 20 34 39 34h12" />
+                    </g>
+                    <g fill="currentColor" opacity=".62">
+                        <circle cx="48" cy="26" r="2.5"/><circle cx="68" cy="56" r="2"/>
+                        <circle cx="56" cy="86" r="2"/><circle cx="305" cy="26" r="2"/>
+                        <circle cx="325" cy="56" r="2"/><circle cx="296" cy="86" r="2.5"/>
+                    </g>
+                    <path stroke="currentColor" stroke-width="1.5" stroke-dasharray="2 4" stroke-linecap="round" d="M146 56h72"/>
+                    <path fill="currentColor" d="M182 47c1.4 6.4 2.6 7.6 9 9-6.4 1.4-7.6 2.6-9 9-1.4-6.4-2.6-7.6-9-9 6.4-1.4 7.6-2.6 9-9Z" />
+                </svg>
+                <span class="welcome-mark"><img src="/logos/logo-192.png" width="42" height="42" alt="" /></span>
+                <span class="welcome-mark"><UIcon name="simple-icons:openrouter" class="size-9" /></span>
+            </div>
+            <div class="welcome-intro">
                 <h2 :id="titleId" class="welcome-card-title wrap-anywhere">
                     Welcome to {{ siteName }}
                 </h2>
                 <p :id="descriptionId" class="welcome-card-copy">
                     {{ welcomeDescription }}
                 </p>
-            </div>
-            <div class="welcome-card-provider">
-                <div class="welcome-card-provider-logo" aria-hidden="true">
-                    <UIcon name="simple-icons:openrouter" class="h-10 w-10" />
-                </div>
-                <div class="min-w-0 flex-1">
-                    <h3 class="welcome-card-provider-title">OpenRouter</h3>
-                    <p class="welcome-card-provider-copy">
-                        Access thousands of AI models with one account.
-                    </p>
-                </div>
             </div>
             <UButton
                 block
@@ -51,9 +60,8 @@
                 @click="onConnect"
             >
                 Connect with OpenRouter
-                <span class="welcome-card-connect-arrow" aria-hidden="true">→</span>
+                <UIcon :name="iconNext" class="size-5 shrink-0" aria-hidden="true" />
             </UButton>
-            <div class="welcome-card-separator" aria-hidden="true"><span>or</span></div>
             <UButton
                 block
                 color="neutral"
@@ -64,18 +72,23 @@
                 aria-controls="chat-welcome-existing-key"
                 @click="showExistingKey = !showExistingKey"
             >
+                <UIcon :name="iconKey" class="size-5 shrink-0" aria-hidden="true" />
                 Use an existing API key
             </UButton>
             <div v-if="showExistingKey" id="chat-welcome-existing-key" class="mt-3">
-                <div class="flex gap-2">
+                <div class="flex items-center gap-2">
                     <UInput
                         v-model="pasteValue"
                         type="password"
                         placeholder="sk-or-..."
+                        autocomplete="off"
+                        autocapitalize="off"
+                        :spellcheck="false"
                         aria-label="OpenRouter API key"
                         :aria-invalid="Boolean(pasteError)"
                         :aria-describedby="pasteError ? pasteErrorId : undefined"
                         class="flex-1 min-w-0"
+                        size="lg"
                         @update:model-value="pasteError = ''"
                         @keyup.enter="onSavePaste"
                     />
@@ -98,11 +111,10 @@
                     {{ pasteError }}
                 </p>
             </div>
-            <div class="welcome-card-support">
-                <UIcon :name="iconLock" class="h-4 w-4 shrink-0" aria-hidden="true" />
+            <div class="welcome-support">
                 <UButton
                     color="neutral"
-                    variant="subtle"
+                    variant="ghost"
                     size="sm"
                     class="welcome-card-learn-more welcome-card-disclosure"
                     aria-label="How your API key is handled"
@@ -110,7 +122,9 @@
                     aria-controls="chat-welcome-key-details"
                     @click="showKeyDetails = !showKeyDetails"
                 >
+                    <UIcon :name="iconLock" class="size-4 shrink-0" aria-hidden="true" />
                     How your API key is handled
+                    <UIcon :name="showKeyDetails ? iconUp : iconDown" class="size-4 shrink-0" aria-hidden="true" />
                 </UButton>
             </div>
             <div v-if="showKeyDetails" id="chat-welcome-key-details" class="welcome-card-key-details">
@@ -137,7 +151,9 @@ import { presentError } from '~~/shared/errors';
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useRuntimeConfig, useToast } from '#imports';
 import { useIcon } from '~/composables/useIcon';
-import { useDialogViewport } from '~/composables/ui/useDialogViewport';
+import { useMediaQuery } from '@vueuse/core';
+import { useVisibleDialogFrame } from '~/composables/ui/useDialogViewport';
+import { useBottomSheetDrag } from '~/composables/ui/useBottomSheetDrag';
 import { useOpenRouterAuth } from '~/core/auth/useOpenrouter';
 import { persistUserApiKey } from '~/core/auth/useUserApiKey';
 
@@ -147,10 +163,23 @@ const emit = defineEmits<{
 
 const iconClose = useIcon('ui.close');
 const iconLock = useIcon('ui.lock');
-const visibleFrame = useDialogViewport(() => 'center');
-const visibleCardStyle = computed(() => visibleFrame.value.style
-    ? { ...visibleFrame.value.style, position: 'fixed' as const, translate: '0 -50%' }
-    : undefined);
+const iconKey = useIcon('connectors.key');
+const iconNext = useIcon('glyph.arrow-right');
+const iconUp = useIcon('ui.chevron.up');
+const iconDown = useIcon('ui.chevron.down');
+
+const mobile = useMediaQuery('(max-width: 767px)');
+const { offset, isDragging, handleProps, reset } = useBottomSheetDrag(mobile, dismissFromBackdrop);
+const visibleFrame = useVisibleDialogFrame();
+const visibleCardStyle = computed(() => {
+    const frame = visibleFrame.value;
+    if (!frame) return;
+    // The teleported sheet tracks Safari's keyboard and visual viewport pan.
+    return {
+        '--welcome-top': `calc(${frame.top}px / var(--app-ui-zoom, 1))`,
+        '--welcome-height': `calc(${frame.height}px / var(--app-ui-zoom, 1))`,
+    };
+});
 
 const toast = useToast();
 const runtimeConfig = useRuntimeConfig();
@@ -229,6 +258,17 @@ async function onConnect(): Promise<void> {
     if (!isLoggingIn.value && document.activeElement === document.body) focusPrimaryCta();
 }
 
+// A stray tap or pull on the sheet must not throw away a key being entered.
+function dismissFromBackdrop(): void {
+    if (pasteValue.value || isSavingPaste.value || isConnecting.value) {
+        reset();
+        return;
+    }
+    onDismiss();
+}
+
+defineExpose({ dismissFromBackdrop });
+
 function onDismiss(): void {
     emit('dismiss');
 }
@@ -269,7 +309,8 @@ onMounted(() => {
     if (!import.meta.client) return;
     previouslyFocusedEl.value = document.activeElement as HTMLElement | null;
     nextTick(() => {
-        focusPrimaryCta();
+        if (mobile.value) cardRoot.value?.focus({ preventScroll: true });
+        else focusPrimaryCta();
     });
 });
 
@@ -283,10 +324,17 @@ onBeforeUnmount(() => {
 .welcome-card {
     --welcome-link: var(--md-primary);
     --welcome-border: var(--md-border-color);
-    --welcome-space: var(--app-space-section, 16px);
-    --welcome-gap: var(--app-space-control, 8px);
-    --welcome-font-size: var(--app-font-size-root, 16px);
-    max-width: 640px;
+    --welcome-top: 0px;
+    --welcome-height: 100%;
+    --welcome-gutter: 32px;
+    position: fixed;
+    inset-inline: 0;
+    top: calc(var(--welcome-top) + var(--welcome-height) / 2);
+    translate: 0 -50%;
+    margin-inline: auto;
+    width: calc(100% - 32px);
+    max-width: 444px;
+    max-height: calc(var(--welcome-height) - 32px);
     border: var(--md-border-width) solid var(--welcome-border);
     border-radius: var(--md-border-radius-large, var(--md-border-radius));
     color: var(--md-on-surface);
@@ -294,192 +342,164 @@ onBeforeUnmount(() => {
     box-shadow: var(--app-elevation-high, none);
     font-family: var(--app-font-sans-current, var(--font-sans));
     font-weight: var(--app-font-weight-root, 400);
+    isolation: isolate;
 }
 
 .welcome-card-dismiss {
     position: absolute;
     z-index: 2;
-    top: calc(var(--welcome-space) * 1.25);
-    right: calc(var(--welcome-space) * 1.25);
-    width: var(--app-control-height-small, 32px);
-    height: var(--app-control-height-small, 32px);
+    top: 8px;
+    right: 8px;
     color: var(--md-on-surface-variant);
 }
 
-.welcome-card-body {
-    padding: calc(var(--welcome-space) * 4.75) calc(var(--welcome-space) * 3) calc(var(--welcome-space) * 1.75);
+.welcome-body {
+    padding: 40px var(--welcome-gutter) 16px;
+    scroll-padding-block: 12px;
 }
 
-.welcome-card-intro {
-    padding-inline: calc(var(--welcome-space) * 1.75);
-    text-align: center;
+.welcome-art {
+    position: relative;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    width: calc(100% + var(--welcome-gutter) * 2);
+    margin-inline: calc(-1 * var(--welcome-gutter));
+    height: 116px;
+    color: var(--md-primary);
+    background: radial-gradient(ellipse at center, color-mix(in srgb, currentColor 10%, transparent), transparent 72%);
 }
 
-.welcome-card-brand-logo {
-    display: block;
-    width: calc(var(--welcome-space) * 5);
-    height: calc(var(--welcome-space) * 5);
-    margin-inline: auto;
-    object-fit: contain;
+.welcome-art svg {
+    position: absolute;
+    width: 100%;
+    max-width: 392px;
+    height: auto;
+    mask-image: linear-gradient(to right, transparent, black 20%, black 80%, transparent);
 }
 
+.welcome-mark {
+    position: relative;
+    display: grid;
+    place-items: center;
+    width: 64px;
+    height: 64px;
+    margin-inline: 24px;
+    color: var(--md-on-surface);
+    border: 1px solid color-mix(in srgb, var(--md-primary) 20%, var(--md-surface));
+    border-radius: var(--md-border-radius-large, 18px);
+    background: var(--md-surface);
+    box-shadow: 0 4px 12px color-mix(in srgb, var(--md-primary) 12%, transparent);
+}
+
+.welcome-intro { text-align: center; }
 .welcome-card-title {
-    margin-top: var(--welcome-space);
+    margin-top: 12px;
     font-family: var(--app-font-heading-current, var(--font-heading)) !important;
-    font-size: calc(var(--welcome-font-size) * 1.5);
     font-weight: var(--font-weight-semibold, 600);
-    line-height: 1.5;
+    letter-spacing: -0.025em;
+    line-height: 1.22;
+    font-size: 1.75rem;
 }
 
 .welcome-card-copy {
-    margin-top: calc(var(--welcome-space) * 1.125);
+    margin-top: 8px;
     color: var(--md-on-surface-variant);
-    font-size: calc(var(--welcome-font-size) * 1.25);
+    font-size: 1rem;
     line-height: 1.5;
 }
 
-.welcome-card-provider {
-    display: flex;
-    align-items: center;
-    gap: calc(var(--welcome-gap) * 3);
-    margin-top: calc(var(--welcome-space) * 1.75);
-    padding: calc(var(--welcome-space) * 1.5);
-    border: var(--md-border-width-subtle, var(--md-border-width)) solid var(--welcome-border);
-    border-radius: var(--md-border-radius);
-    background: var(--app-welcome-provider-surface, var(--md-surface-variant));
-}
-
-.welcome-card-provider-logo {
-    display: flex;
-    width: calc(var(--welcome-space) * 4.75);
-    height: calc(var(--welcome-space) * 4.75);
-    flex-shrink: 0;
-    align-items: center;
-    justify-content: center;
-    align-self: flex-start;
-    border: var(--md-border-width-subtle, var(--md-border-width)) solid var(--welcome-border);
-    border-radius: var(--md-border-radius-small, var(--md-border-radius));
-    background: var(--md-surface);
-    box-shadow: var(--app-elevation-low, none);
-}
-
-.welcome-card-provider-title {
-    font-family: var(--app-font-sans-current, var(--font-sans)) !important;
-    font-size: calc(var(--welcome-font-size) * 1.25);
-    font-weight: 600;
-    line-height: 1.3;
-}
-
-.welcome-card-provider-copy {
-    margin-top: calc(var(--welcome-space) * 0.875);
-    color: var(--md-on-surface-variant);
-    font-size: var(--welcome-font-size);
-    line-height: 1.45;
-}
-
-.welcome-card-connect {
-    gap: calc(var(--welcome-gap) * 1.5);
-    margin-top: calc(var(--welcome-space) * 1.375);
-    font-family: inherit;
-}
-
-.welcome-card-connect-arrow {
-    font-size: calc(var(--welcome-font-size) * 1.5);
-    line-height: 1;
-}
-
-.welcome-card-separator {
-    display: flex;
-    align-items: center;
-    gap: calc(var(--welcome-gap) * 2.5);
-    margin-top: calc(var(--welcome-space) * 1.625);
-    color: var(--md-on-surface-variant);
-    font-size: calc(var(--welcome-font-size) * 0.8125);
-    line-height: 1.5;
-}
-
-.welcome-card-separator::before,
-.welcome-card-separator::after {
-    content: '';
-    height: var(--app-welcome-separator-width, var(--md-border-width-subtle, var(--md-border-width)));
-    flex: 1;
-    background: var(--welcome-border);
-}
-
+.welcome-card-connect,
 .welcome-card-key-toggle {
+    min-height: 48px;
+    height: auto;
+    gap: 8px;
     justify-content: center;
-    height: var(--app-control-height-medium, 40px) !important;
-    margin-top: var(--welcome-gap);
-    color: var(--md-on-surface-variant);
     font-family: inherit;
-    font-size: var(--welcome-font-size) !important;
+    font-size: 1rem;
+    white-space: normal;
 }
+.welcome-card-connect { margin-top: 26px; }
+.welcome-card-key-toggle { margin-top: 12px; }
 
-.welcome-card-key-toggle:hover {
-    color: var(--md-on-surface);
-}
-
-.welcome-card-support {
+.welcome-support {
     display: flex;
-    flex-wrap: wrap;
-    align-items: center;
     justify-content: center;
-    gap: calc(var(--welcome-gap) * 0.5) var(--welcome-gap);
-    margin-top: calc(var(--welcome-space) * 0.875);
-    padding-top: calc(var(--welcome-space) * 1.125);
     border-top: var(--md-border-width-subtle, var(--md-border-width)) solid var(--welcome-border);
-    color: var(--md-on-surface-variant);
-    font-size: var(--welcome-font-size);
-    line-height: 1.5;
+    padding-top: 8px;
+    margin-top: 22px;
 }
-
 .welcome-card-learn-more {
-    height: auto !important;
-    min-height: var(--app-control-height-small, 32px);
-    padding: 0 !important;
-    color: var(--welcome-link);
     font-family: inherit;
-    font-size: inherit !important;
-    text-decoration: underline;
-    text-underline-offset: 3px;
-}
-
-.welcome-card-key-details {
-    margin-top: calc(var(--welcome-gap) * 1.5);
+    justify-content: center;
     color: var(--md-on-surface-variant);
-    font-size: var(--welcome-font-size);
+    min-height: 40px;
+    white-space: normal;
+}
+.welcome-card-key-details {
+    padding: 8px 0;
+    color: var(--md-on-surface-variant);
+    font-size: 0.875rem;
     line-height: 1.5;
 }
-
-.welcome-card-manage-keys {
-    color: var(--welcome-link);
-}
-
+.welcome-card-manage-keys { color: var(--welcome-link); }
 .welcome-card-dismiss:focus-visible,
 .welcome-card-disclosure:focus-visible {
     outline: var(--app-focus-ring-width, 2px) solid var(--md-focus-ring, var(--md-primary));
     outline-offset: var(--app-focus-ring-offset, 2px);
 }
 
-@media (max-width: 639px) {
-    .welcome-card-body { padding: calc(var(--welcome-space) * 3.5) calc(var(--welcome-space) * 1.5) calc(var(--welcome-space) * 1.5); }
-    .welcome-card-intro { padding-inline: 0; }
-    .welcome-card-provider { gap: calc(var(--welcome-gap) * 2); padding: calc(var(--welcome-space) * 1.125); }
-    .welcome-card-provider-logo { width: calc(var(--welcome-space) * 3.25); height: calc(var(--welcome-space) * 3.25); }
-    .welcome-card-provider-logo :deep(.iconify) { width: calc(var(--welcome-space) * 1.75); height: calc(var(--welcome-space) * 1.75); }
-    .welcome-card-connect { font-size: var(--welcome-font-size) !important; }
+@media (max-width: 767px), (pointer: coarse) {
+    @layer base {
+        .welcome-card[data-welcome-card] :deep(:is(button, input)) {
+            min-height: calc(44px / var(--app-ui-zoom, 1)) !important;
+        }
+    }
+    .welcome-card-dismiss {
+        min-width: calc(44px / var(--app-ui-zoom, 1)) !important;
+        padding: 0 !important;
+        justify-content: center;
+    }
+    .welcome-body :deep(input) { font-size: 16px; }
 }
 
-@media (max-width: 767px), (pointer: coarse) {
-    .welcome-card button { min-height: calc(44px / var(--app-ui-zoom, 1)) !important; }
-    .welcome-card-dismiss {
-        width: calc(44px / var(--app-ui-zoom, 1)) !important;
-        height: calc(44px / var(--app-ui-zoom, 1)) !important;
-        padding: 0 !important;
+@media (max-width: 767px) {
+    .welcome-card[data-welcome-card] {
+        --welcome-gutter: clamp(16px, 6vw, 32px);
+        top: calc(var(--welcome-top) + var(--welcome-height));
+        translate: 0 -100%;
+        transform: translateY(var(--welcome-slide, var(--welcome-drag)));
+        width: 100%;
+        max-width: none !important;
+        max-height: calc(var(--welcome-height) - env(safe-area-inset-top, 0px) - 12px);
+        border-inline: 0;
+        border-bottom: 0;
+        border-bottom-left-radius: 0 !important;
+        border-bottom-right-radius: 0 !important;
+        padding-bottom: env(safe-area-inset-bottom, 0px);
     }
-    .welcome-card-support {
-        /* Keep the small disclosure's touch target without widening the footer. */
-        padding-top: calc(var(--welcome-gap) * 1.5);
+    .welcome-handle {
+        display: grid;
+        place-items: center;
+        height: 36px;
+        flex: none;
+        cursor: grab;
+        user-select: none;
+    }
+    .welcome-handle::after {
+        content: '';
+        width: 38px;
+        height: 4px;
+        border-radius: 99px;
+        background: color-mix(in srgb, var(--md-on-surface-variant) 35%, transparent);
+    }
+    .welcome-body { padding-block: 8px 12px; }
+    .welcome-art { height: 102px; }
+    .welcome-card-title { font-size: 1.625rem; }
+    @media (prefers-reduced-motion: no-preference) {
+        .welcome-card {
+            transition: transform 190ms cubic-bezier(.2, .75, .25, 1);
+        }
     }
 }
 </style>

@@ -139,9 +139,7 @@ html[data-or3-tab-restore] .or3-boot-progress {
 	top: env(safe-area-inset-top, 0px);
 	z-index: 9999;
 	display: block;
-	/* It can be a direct #__nuxt child, which root sizing stretches. */
 	height: 2px;
-	max-height: 2px;
 	overflow: hidden;
 	pointer-events: none;
 	opacity: 0;

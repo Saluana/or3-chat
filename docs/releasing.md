@@ -270,7 +270,7 @@ on npm:
 
 ```bash
 npm view or3-provider-basic-auth@0.0.23 version
-npm view or3-provider-sqlite@0.0.37 version
+npm view or3-provider-sqlite@0.0.38 version
 npm view or3-provider-fs@0.0.20 version
 ```
 
@@ -453,7 +453,7 @@ checks the old mutation-intent fence, kills the exact validation-only candidate,
 requires automatic authenticated source recovery, tests explicit exposed
 recovery and rollback, then records distinct pre-rollback/re-upgrade tokens and
 a managed restart. Missing qualification capability is release-blocking.
-The exact published SQLite 0.0.37 Basic profile advertises testable runtime
+The exact published SQLite 0.0.38 Basic profile advertises testable runtime
 capabilities so this workflow can exercise them; its metadata alone does not
 qualify a release. Mandatory native image and browser proofs must all pass
 before promotion. SQLite 0.0.30 continues to refuse incarnation replacement.
@@ -462,5 +462,5 @@ safety snapshot and explicit destructive recovery; quiet logs/unchanged counters
 never waive consent. Record source/candidate/provider SHAs and exact registry
 integrities, image/operator digests/platforms, tarball hash, DB/sidecar/asset/file
 hashes, admission transitions, pins and browser evidence in the release receipt.
-The host pins published SQLite 0.0.37. Profile generation verifies its exact
+The host pins published SQLite 0.0.38. Profile generation verifies its exact
 pinned version and complete installed migration list before advertising this contract.

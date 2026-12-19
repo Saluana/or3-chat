@@ -40,7 +40,7 @@ export function installWebhookClosureGuards(db: ClosureDb) {
                 const sql = `CREATE TRIGGER IF NOT EXISTS ${name} BEFORE ${event} ON ${table} WHEN ${condition}
                     BEGIN SELECT RAISE(ABORT,'OR3_ACCOUNT_CLOSED'); END`;
                 db.exec(sql);
-                const row = db.prepare("SELECT sql FROM sqlite_master WHERE type='trigger' AND name=?").get(name) as { sql: string };
+                const row = db.prepare("SELECT sql FROM sqlite_master WHERE type='trigger' AND name=?").get(name) as { sql: string } | undefined;
                 if (row?.sql !== sql.replace(' IF NOT EXISTS', '')) throw new Error('Webhook closure guard integrity failure');
             }
         }

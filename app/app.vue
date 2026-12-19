@@ -6,7 +6,7 @@
     >
         <UTheme :props="componentDefaults">
             <!-- Shown by main.css only until mount or a saved tab restores. -->
-            <div class="or3-boot-progress" role="progressbar" aria-label="Loading workspace" />
+            <span class="or3-boot-progress" role="progressbar" aria-label="Loading workspace" />
             <ClientOnly><component :is="billingBanner" v-if="billingBanner" /></ClientOnly>
             <!-- Register the PWA web manifest on all pages -->
             <VitePwaManifest />

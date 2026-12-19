@@ -76,6 +76,20 @@ describe('NotificationService (Dexie)', () => {
         setActiveWorkspaceDb(null);
     });
 
+    it('stores only one warning across tabs and drops a warning whose owner changed during a filter', async () => {
+        const hooks = createTypedHookEngine(createHookEngine());
+        const service = new NotificationService(getDb(), hooks, 'user-1');
+        const otherTab = new NotificationService(getDb(), hooks, 'user-1');
+        const payload = { type: 'system.warning' as const, title: 'Alert' };
+        const options = { idempotencyKey: 'incident' };
+        await Promise.all([service.create(payload, options), otherTab.create(payload, options)]);
+        expect(await getDb().notifications.count()).toBe(1);
+        let current = true;
+        hooks.addFilter('notify:filter:before_store', value => { current = false; return value; });
+        await expect(service.create(payload, { idempotencyKey: 'late', isCurrent: () => current })).resolves.toBeNull();
+        expect(await getDb().notifications.count()).toBe(1);
+    });
+
     it('marks a notification as read and emits hook action', async () => {
         const engine = createHookEngine();
         const hooks = createTypedHookEngine(engine);

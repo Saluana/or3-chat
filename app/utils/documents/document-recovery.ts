@@ -60,7 +60,8 @@ export function documentDraftKeys(scope: string, id: string): string[] {
 /** Keep unresolved drafts intact if a partial acknowledgement cannot be stored. */
 export function acknowledgeDocumentDraft(key: string, snapshot: string, remaining: unknown): boolean {
     try {
-        const raw = JSON.stringify(remaining);
+        // JSON.stringify returns undefined when no draft remains.
+        const raw = remaining === undefined ? undefined : JSON.stringify(remaining);
         if (raw && raw.length > maxLength) return false;
         if (JSON.stringify(readDocumentDraft(key)) !== snapshot) return false;
         if (raw === undefined) localStorage.removeItem(key);

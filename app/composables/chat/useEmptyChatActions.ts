@@ -19,6 +19,12 @@ import type { WorkspaceOperationScope } from '~/utils/chat/workspace-access';
 import { EMPTY_CHAT_COMMAND_IDS, type EmptyChatActionId } from '~/theme/_shared/chat-empty-state';
 import { ensureDeferredBootGroup } from '~/utils/deferred-boot';
 import { getPaletteCommand } from '~/core/search/command-palette/registry';
+import type { PaletteActionResult } from '~/core/search/command-palette/types';
+
+// Older shortcuts may complete without returning a result.
+function commandFailure(result?: PaletteActionResult | null) {
+    return result && !result.ok ? result.error : null;
+}
 
 export interface EmptyChatOrigin {
     paneId: string;
@@ -85,9 +91,9 @@ export function useEmptyChatActions(options: {
                     toast.add({ title: 'That shortcut is unavailable', color: 'error' });
                     return;
                 }
-                const result = await command.handler();
-                if (result && !result.ok)
-                    toast.add({ title: 'That shortcut didn’t work', description: result.error.message, color: 'error' });
+                const failure = commandFailure(await command.handler());
+                if (failure)
+                    toast.add({ title: 'That shortcut didn’t work', description: failure.message, color: 'error' });
                 return;
             }
             if (

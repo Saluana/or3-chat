@@ -16,6 +16,8 @@ export interface FileTransfer {
     id: string;
     hash: string;
     workspace_id: string;
+    /** Never infer a legacy transfer's owner from the current session. */
+    account_id?: string;
     direction: FileTransferDirection;
     bytes_total: number;
     bytes_done: number;

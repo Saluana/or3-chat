@@ -31,16 +31,26 @@ const dashboardIcon = useIcon('dashboard.home');
 </template>
 
 <style>
-/* Match the Chat start screen in the browser and installed app. Only
-   override theme composer padding while the mobile bar is present. */
-#page-container:not([data-keyboard-open]) :is(.pane-mobile-footer, .chat-input-wrapper:has(.chat-mobile-nav)) {
-    padding-bottom: max(var(--mobile-nav-bottom, 28px), env(safe-area-inset-bottom, 0px)) !important;
+/* The server cannot read the viewport. Give the empty slot and live
+   navigation the same footprint at the useResponsiveState breakpoint. */
+@media (width < 768px) {
+    .chat-mobile-nav {
+        height: 68px;
+        flex-shrink: 0;
+    }
+    #page-container:not([data-keyboard-open]) :is(.pane-mobile-footer, .chat-input-wrapper:has(.chat-mobile-nav)) {
+        padding-bottom: max(var(--mobile-nav-bottom, 28px), env(safe-area-inset-bottom, 0px)) !important;
+    }
+    #page-container .chat-inner-input-container:has(> .chat-mobile-nav) {
+        flex-direction: column;
+        padding-bottom: 0 !important;
+    }
+}
+@media (width >= 768px) {
+    .chat-mobile-nav[aria-hidden] { display: none; }
 }
 @media (display-mode: standalone) {
     #page-container { --mobile-nav-bottom: 34px; }
-}
-#page-container .chat-inner-input-container:has(> .chat-mobile-nav) {
-    padding-bottom: 0 !important;
 }
 </style>
 
@@ -53,9 +63,7 @@ const dashboardIcon = useIcon('dashboard.home');
     width: min(440px, calc(100dvw / var(--app-ui-zoom, 1) - 2 * var(--nav-gutter)));
     align-self: center;
     gap: 2px;
-    height: 68px;
     padding-top: 14px;
-    flex-shrink: 0;
 }
 @container (width < 340px) {
     .chat-mobile-nav { --nav-gutter: 12px; }

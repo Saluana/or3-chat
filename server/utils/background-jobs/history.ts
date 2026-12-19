@@ -2,7 +2,7 @@ import { prepareToolResultStorage } from '~~/shared/chat/tool-result-artifact';
 import type { BackgroundJob, BackgroundJobProvider } from "./types";
 import { getChatJobExecution } from './types';
 import { getSyncGatewayAdapter } from "../../sync/gateway/registry";
-import type { CanonicalGenerationSnapshot } from "~~/shared/chat/background-history";
+import type { AdmitChatGenerationResult, CanonicalGenerationSnapshot } from "~~/shared/chat/background-history";
 import { readRequestUsage } from '~~/shared/chat/compaction';
 import { normalizeHistoryProviderFailure, BackgroundHistoryUnsupportedError } from '../../sync/gateway/history-errors';
 import { checkDelegationAccess } from './delegation-access';
@@ -151,7 +151,9 @@ export async function reconcileBackgroundJobHistory(
     const adapter = assertHistoryContract(job);
     if (terminalWait && projectionReady && adapter.capabilities?.delegationTerminalHistory !== 'v1') return 'unchanged';
     if (job.historyPhase === "admission_pending") {
-      const result = await callHistoryAdapter(() => adapter.admitChatGeneration(actor, admission));
+      const result = await callHistoryAdapter<AdmitChatGenerationResult | null | undefined>(
+        () => adapter.admitChatGeneration(actor, admission)
+      );
       // Older sync adapters cannot tell a replay after cleanup from an admission
       // retried before dispatch. Leave the row recoverable when the adapter upgrades.
       if (result?.replayed && !adapter.hasSettledChatGeneration && !result.settled) return 'unchanged';

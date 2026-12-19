@@ -49,13 +49,15 @@ export function useDocumentationContent(
         const slug = initialPath.slice('/documentation'.length) || '/start/overview';
         void fetch('/_documentation' + slug + '.md', { credentials: 'omit' }).catch(() => {});
     };
+    let worker: ServiceWorkerContainer | undefined;
     onMounted(() => {
         if (!serverRendered || clientFetched || contentOverride.value || !fetchedContent.value ||
-            !navigator.serviceWorker || !/^\/documentation(?:\/[\w-]+)*$/.test(initialPath)) return;
-        if (navigator.serviceWorker.controller) warmPage();
-        else navigator.serviceWorker.addEventListener('controllerchange', warmPage, { once: true });
+            typeof navigator.serviceWorker === 'undefined' || !/^\/documentation(?:\/[\w-]+)*$/.test(initialPath)) return;
+        worker = navigator.serviceWorker;
+        if (worker.controller) warmPage();
+        else worker.addEventListener('controllerchange', warmPage, { once: true });
     });
-    onUnmounted(() => navigator.serviceWorker?.removeEventListener('controllerchange', warmPage));
+    onUnmounted(() => worker?.removeEventListener('controllerchange', warmPage));
 
     const currentContent = computed(() => {
         if (error.value) {

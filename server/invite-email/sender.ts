@@ -18,12 +18,13 @@ function escapeHtml(value: string) {
 function message(invite: Invitation, settings: Settings, appearance: 'teal' | 'slate') {
     const url = new URL(invite.inviteUrl);
     const token = url.searchParams.get('invite');
+    if (!['workspace', 'signup'].includes(invite.kind)) return null;
     const workspace = invite.kind === 'workspace';
     if (invite.kind === 'signup' && !/^[A-HJ-NP-Z2-9]{8}$/.test(token ?? '')) return null;
     if (!mailbox.test(invite.email) || url.origin !== inviteOrigin() || url.username || url.password ||
         url.pathname !== '/' || url.hash || url.searchParams.size !== 1 || !token ||
         !/^[a-zA-Z0-9._-]+$/.test(token) || !Number.isSafeInteger(invite.expiresAt) ||
-        invite.expiresAt <= Date.now() || (workspace ? !Object.hasOwn(roles, invite.role) : invite.kind !== 'signup')) {
+        invite.expiresAt <= Date.now() || (workspace && !Object.hasOwn(roles, invite.role))) {
         return null;
     }
 

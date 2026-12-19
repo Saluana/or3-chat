@@ -124,7 +124,7 @@ export async function encodeDocumentRevision(
 export async function decodeDocumentRevision(
     encoded: DecodableDocumentRevision
 ): Promise<DocumentRevisionSnapshot> {
-    if (encoded.encoding !== 'gzip-base64url' && encoded.encoding !== 'identity-base64url')
+    if (!['gzip-base64url', 'identity-base64url'].includes(encoded.encoding))
         throw new Error('Unsupported revision encoding.');
     // Stored manifests declare their original size. Enforce that bound while
     // streaming, without introducing a new ceiling for valid large history.

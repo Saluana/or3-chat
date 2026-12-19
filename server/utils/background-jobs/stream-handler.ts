@@ -124,6 +124,10 @@ import { canonicalHistoryContext } from '../chat/canonical-history-context';
 import { createHistoryRetrievalService } from '~~/shared/chat/history-retrieval';
 import { HISTORY_TOOL_NAMES } from '~~/shared/chat/history-tools';
 
+function durableResultText(outcome: { error?: string; result?: string }): string {
+    return outcome.error ?? outcome.result ?? '';
+}
+
 function createAbortError(message = 'Job aborted by user'): Error {
     const err = new Error(message);
     err.name = 'AbortError';
@@ -1248,7 +1252,7 @@ export async function consumeBackgroundStreamWithTools(params: {
                                 await emitToolState();
                             }
                         }, async (call, outcome) => {
-                            const value = outcome.error ?? outcome.result ?? '';
+                            const value = durableResultText(outcome);
                             const stored = await retainBackgroundToolResult(historyJob, projectToolResultBounded(value).durable, call.id);
                             retained.set(call.id, stored);
                             finishTool(call, toolCallFingerprint(call.function.name, call.function.arguments),
@@ -1396,7 +1400,7 @@ export async function consumeBackgroundStreamWithTools(params: {
             } else if (durableResult) {
                 status = durableResult.error ? 'error' : 'complete';
                 errorMessage = durableResult.error;
-                toolResultText = durableResult.error ?? durableResult.result ?? '';
+                toolResultText = durableResultText(durableResult);
             } else if (runtimeHint === 'client') {
                 status = 'error';
                 errorMessage = `Tool "${toolCall.function.name}" could not be delegated to the browser.`;

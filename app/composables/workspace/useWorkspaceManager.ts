@@ -29,9 +29,10 @@ export function useWorkspaceManager() {
                 // An unsettled provider can briefly omit the workspace. Neither
                 // a newer selection nor plugin disposal may be undone by a late check.
                 let cancelled = false;
+                const isCancelled = () => cancelled;
                 onCleanup(() => { cancelled = true; });
                 const confirmed = await shouldClearWorkspaceForNullSession(oldId ?? null);
-                if (cancelled || !confirmed || activeWorkspaceId.value !== null) return;
+                if (isCancelled() || !confirmed || activeWorkspaceId.value !== null) return;
             }
             setActiveWorkspaceDb(null);
         }, { immediate: true });

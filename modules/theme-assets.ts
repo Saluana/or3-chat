@@ -12,10 +12,12 @@ export default defineNuxtModule({
         const themeRoot = resolve(nuxt.options.srcDir, 'theme');
         nuxt.options.nitro.publicAssets ??= [];
         nuxt.options.nitro.publicAssets.unshift({
-            dir: cssOutputDir,
+            dir: nuxt.options.dev
+                ? cssOutputDir
+                : resolve(nuxt.options.buildDir, 'dist/client/themes'),
             baseURL: '/themes',
             fallthrough: true,
-            maxAge: 0,
+            maxAge: nuxt.options.dev ? 0 : 31536000,
         });
         addVitePlugin(themeCompilerPlugin({ cssOutputDir }));
         addVitePlugin(themeStylesheetSyncPlugin({

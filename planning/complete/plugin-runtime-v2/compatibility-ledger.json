@@ -2836,7 +2836,7 @@
     },
     {
       "source": "app/composables/index.ts",
-      "apiSha256": "e8443716619a5c672549098b3a0ec76794920248e13568adcb85214aa626f850",
+      "apiSha256": "26571ca195160bdf321ad16ff3d28ac03cfa2b67eb95b7baec978e23bddc10e3",
       "runtime": "client",
       "publicPaths": [
         "~/composables"
@@ -2858,7 +2858,7 @@
               "resolvedReturnType": "boolean",
               "declaration": {
                 "source": "app/composables/documents/useDocumentsStore.ts",
-                "line": 692,
+                "line": 698,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function __hasPendingDocumentChanges(id: string): boolean;"
               }
@@ -2867,7 +2867,7 @@
           "declarations": [
             {
               "source": "app/composables/documents/useDocumentsStore.ts",
-              "line": 692,
+              "line": 698,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function __hasPendingDocumentChanges(id: string): boolean;"
             }
@@ -2884,7 +2884,7 @@
               "resolvedReturnType": "\"idle\" | \"saving\" | \"saved\" | \"error\" | \"loading\" | \"unavailable\" | undefined",
               "declaration": {
                 "source": "app/composables/documents/useDocumentsStore.ts",
-                "line": 717,
+                "line": 723,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function __peekDocumentStatus(\n    id: string\n): DocState['status'] | undefined;"
               }
@@ -2893,7 +2893,7 @@
           "declarations": [
             {
               "source": "app/composables/documents/useDocumentsStore.ts",
-              "line": 717,
+              "line": 723,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function __peekDocumentStatus(\n    id: string\n): DocState['status'] | undefined;"
             }
@@ -2910,7 +2910,7 @@
               "resolvedReturnType": "void",
               "declaration": {
                 "source": "app/composables/documents/useDocumentsStore.ts",
-                "line": 494,
+                "line": 500,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function acceptCommittedDocument(record: Document, db: Or3DB): void;"
               }
@@ -2919,7 +2919,7 @@
           "declarations": [
             {
               "source": "app/composables/documents/useDocumentsStore.ts",
-              "line": 494,
+              "line": 500,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function acceptCommittedDocument(record: Document, db: Or3DB): void;"
             }
@@ -3388,7 +3388,7 @@
               "resolvedReturnType": null,
               "declaration": {
                 "source": "app/composables/documents/useDocumentsStore.ts",
-                "line": 600,
+                "line": 606,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function discardDocumentDraft(id: string, owner: string | undefined, db: Or3DB);"
               }
@@ -3397,7 +3397,7 @@
           "declarations": [
             {
               "source": "app/composables/documents/useDocumentsStore.ts",
-              "line": 600,
+              "line": 606,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function discardDocumentDraft(id: string, owner: string | undefined, db: Or3DB);"
             }
@@ -3776,7 +3776,7 @@
               "resolvedReturnType": null,
               "declaration": {
                 "source": "app/composables/documents/useDocumentsStore.ts",
-                "line": 249,
+                "line": 255,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export async function flush(id: string, db = getDb());"
               }
@@ -3785,7 +3785,7 @@
           "declarations": [
             {
               "source": "app/composables/documents/useDocumentsStore.ts",
-              "line": 249,
+              "line": 255,
               "syntaxKind": "FunctionDeclaration",
               "text": "export async function flush(id: string, db = getDb());"
             }
@@ -3880,7 +3880,7 @@
               "resolvedReturnType": "Promise<string | null>",
               "declaration": {
                 "source": "app/composables/chat/useDefaultPrompt.ts",
-                "line": 227,
+                "line": 230,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export async function getDefaultPromptId(): Promise<string | null>;"
               }
@@ -3889,7 +3889,7 @@
           "declarations": [
             {
               "source": "app/composables/chat/useDefaultPrompt.ts",
-              "line": 227,
+              "line": 230,
               "syntaxKind": "FunctionDeclaration",
               "text": "export async function getDefaultPromptId(): Promise<string | null>;"
             }
@@ -4704,7 +4704,7 @@
               "resolvedReturnType": null,
               "declaration": {
                 "source": "app/composables/documents/useDocumentsStore.ts",
-                "line": 405,
+                "line": 411,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export async function loadDocument(id: string, db = getDb());"
               }
@@ -4713,7 +4713,7 @@
           "declarations": [
             {
               "source": "app/composables/documents/useDocumentsStore.ts",
-              "line": 405,
+              "line": 411,
               "syntaxKind": "FunctionDeclaration",
               "text": "export async function loadDocument(id: string, db = getDb());"
             }
@@ -4854,7 +4854,7 @@
               "resolvedReturnType": null,
               "declaration": {
                 "source": "app/composables/documents/useDocumentsStore.ts",
-                "line": 525,
+                "line": 531,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export async function newDocument(initial?: {\n    title?: string;\n    content?: TipTapDocument | null;\n});"
               }
@@ -4863,7 +4863,7 @@
           "declarations": [
             {
               "source": "app/composables/documents/useDocumentsStore.ts",
-              "line": 525,
+              "line": 531,
               "syntaxKind": "FunctionDeclaration",
               "text": "export async function newDocument(initial?: {\n    title?: string;\n    content?: TipTapDocument | null;\n});"
             }
@@ -4877,7 +4877,7 @@
           "declarations": [
             {
               "source": "app/composables/notifications/useNotifications.ts",
-              "line": 65,
+              "line": 67,
               "syntaxKind": "InterfaceDeclaration",
               "text": "export interface NotificationsComposable {\n    /** Ordered list of notifications for the active user. */\n    notifications: ComputedRef<Notification[]>;\n    /** Count of unread notifications for the active user. */\n    unreadCount: ComputedRef<number>;\n    /** Whether the notification list is still loading. */\n    loading: ComputedRef<boolean>;\n    /** Mark a notification as read. */\n    markRead: (id: string) => Promise<void>;\n    /** Mark every notification for a thread as read. */\n    markThreadRead: (threadId: string) => Promise<void>;\n    /** Mark all notifications as read. */\n    markAllRead: () => Promise<void>;\n    /** Soft delete all notifications. */\n    clearAll: () => Promise<number>;\n    /** Push a notification through the hooks system. */\n    push: (payload: NotificationCreatePayload) => Promise<void>;\n    /** Check if a thread is muted for notifications. */\n    isThreadMuted: (threadId: string) => boolean;\n    /** Mute notifications for a thread. */\n    muteThread: (threadId: string) => Promise<void>;\n    /** Unmute notifications for a thread. */\n    unmuteThread: (threadId: string) => Promise<void>;\n}"
             }
@@ -5216,7 +5216,7 @@
               "resolvedReturnType": null,
               "declaration": {
                 "source": "app/composables/documents/useDocumentsStore.ts",
-                "line": 410,
+                "line": 416,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export async function refreshDocument(id: string, db = getDb());"
               }
@@ -5225,7 +5225,7 @@
           "declarations": [
             {
               "source": "app/composables/documents/useDocumentsStore.ts",
-              "line": 410,
+              "line": 416,
               "syntaxKind": "FunctionDeclaration",
               "text": "export async function refreshDocument(id: string, db = getDb());"
             }
@@ -5421,7 +5421,7 @@
               "resolvedReturnType": "boolean",
               "declaration": {
                 "source": "app/composables/documents/useDocumentsStore.ts",
-                "line": 254,
+                "line": 260,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function registerDocumentIntake(id: string, hash: string, db: Or3DB): boolean;"
               }
@@ -5430,7 +5430,7 @@
           "declarations": [
             {
               "source": "app/composables/documents/useDocumentsStore.ts",
-              "line": 254,
+              "line": 260,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function registerDocumentIntake(id: string, hash: string, db: Or3DB): boolean;"
             }
@@ -5773,7 +5773,7 @@
               "resolvedReturnType": null,
               "declaration": {
                 "source": "app/composables/documents/useDocumentsStore.ts",
-                "line": 744,
+                "line": 750,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export async function releaseDocument(\n    id: string,\n    opts: { flush?: boolean; deleteEntry?: boolean } = {},\n    db = getDb(),\n);"
               }
@@ -5782,7 +5782,7 @@
           "declarations": [
             {
               "source": "app/composables/documents/useDocumentsStore.ts",
-              "line": 744,
+              "line": 750,
               "syntaxKind": "FunctionDeclaration",
               "text": "export async function releaseDocument(\n    id: string,\n    opts: { flush?: boolean; deleteEntry?: boolean } = {},\n    db = getDb(),\n);"
             }
@@ -5917,7 +5917,7 @@
               "resolvedReturnType": "() => Promise<void>",
               "declaration": {
                 "source": "app/composables/documents/useDocumentsStore.ts",
-                "line": 798,
+                "line": 804,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function retainDocumentEditor(id: string, db = getDb()): () => Promise<void>;"
               }
@@ -5926,7 +5926,7 @@
           "declarations": [
             {
               "source": "app/composables/documents/useDocumentsStore.ts",
-              "line": 798,
+              "line": 804,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function retainDocumentEditor(id: string, db = getDb()): () => Promise<void>;"
             }
@@ -5995,7 +5995,7 @@
               "resolvedReturnType": "Promise<Document>",
               "declaration": {
                 "source": "app/composables/documents/useDocumentsStore.ts",
-                "line": 444,
+                "line": 450,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export async function saveDocumentRecoveryCopy(\n    id: string,\n    draft: { title: string; content: TipTapDocument },\n    options: { conflictOwner?: string; isCurrent: () => boolean },\n    db = getDb(),\n): Promise<Document>;"
               }
@@ -6004,7 +6004,7 @@
           "declarations": [
             {
               "source": "app/composables/documents/useDocumentsStore.ts",
-              "line": 444,
+              "line": 450,
               "syntaxKind": "FunctionDeclaration",
               "text": "export async function saveDocumentRecoveryCopy(\n    id: string,\n    draft: { title: string; content: TipTapDocument },\n    options: { conflictOwner?: string; isCurrent: () => boolean },\n    db = getDb(),\n): Promise<Document>;"
             }
@@ -6061,7 +6061,7 @@
               "resolvedReturnType": null,
               "declaration": {
                 "source": "app/composables/documents/useDocumentsStore.ts",
-                "line": 590,
+                "line": 596,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function setDocumentContent(id: string, content: TipTapDocument | null, db = getDb());"
               }
@@ -6070,7 +6070,7 @@
           "declarations": [
             {
               "source": "app/composables/documents/useDocumentsStore.ts",
-              "line": 590,
+              "line": 596,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function setDocumentContent(id: string, content: TipTapDocument | null, db = getDb());"
             }
@@ -6087,7 +6087,7 @@
               "resolvedReturnType": "void",
               "declaration": {
                 "source": "app/composables/documents/useDocumentsStore.ts",
-                "line": 617,
+                "line": 623,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function setDocumentEditorConflict(id: string, key: string, draft: EditorConflictDraft | undefined, db = getDb()): void;"
               }
@@ -6096,7 +6096,7 @@
           "declarations": [
             {
               "source": "app/composables/documents/useDocumentsStore.ts",
-              "line": 617,
+              "line": 623,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function setDocumentEditorConflict(id: string, key: string, draft: EditorConflictDraft | undefined, db = getDb()): void;"
             }
@@ -6113,7 +6113,7 @@
               "resolvedReturnType": null,
               "declaration": {
                 "source": "app/composables/documents/useDocumentsStore.ts",
-                "line": 562,
+                "line": 568,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function setDocumentTitle(id: string, title: string, db = getDb());"
               }
@@ -6122,7 +6122,7 @@
           "declarations": [
             {
               "source": "app/composables/documents/useDocumentsStore.ts",
-              "line": 562,
+              "line": 568,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function setDocumentTitle(id: string, title: string, db = getDb());"
             }
@@ -6917,7 +6917,7 @@
               "resolvedReturnType": null,
               "declaration": {
                 "source": "app/composables/documents/useDocumentsStore.ts",
-                "line": 671,
+                "line": 677,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function useAllDocumentsState();"
               }
@@ -6926,7 +6926,7 @@
           "declarations": [
             {
               "source": "app/composables/documents/useDocumentsStore.ts",
-              "line": 671,
+              "line": 677,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function useAllDocumentsState();"
             }
@@ -7269,7 +7269,7 @@
               "resolvedReturnType": null,
               "declaration": {
                 "source": "app/composables/documents/useDocumentsStore.ts",
-                "line": 649,
+                "line": 655,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function useDocumentState(id: string, db = getDb());"
               }
@@ -7278,7 +7278,7 @@
           "declarations": [
             {
               "source": "app/composables/documents/useDocumentsStore.ts",
-              "line": 649,
+              "line": 655,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function useDocumentState(id: string, db = getDb());"
             }
@@ -7557,7 +7557,7 @@
               "resolvedReturnType": "NotificationsComposable",
               "declaration": {
                 "source": "app/composables/notifications/useNotifications.ts",
-                "line": 107,
+                "line": 109,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function useNotifications(): NotificationsComposable;"
               }
@@ -7566,7 +7566,7 @@
           "declarations": [
             {
               "source": "app/composables/notifications/useNotifications.ts",
-              "line": 107,
+              "line": 109,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function useNotifications(): NotificationsComposable;"
             }

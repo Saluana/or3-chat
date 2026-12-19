@@ -109,7 +109,8 @@ export function createDeletionService(context: DeletionContext, wake: () => void
             }).immediate();
         },
         async confirm(event, subject, input) {
-            if (input.phrase !== 'DELETE MY ACCOUNT') stale();
+            const phrase: unknown = input.phrase;
+            if (phrase !== 'DELETE MY ACCOUNT') stale();
             const db = admission(context, subject);
             const id = subjectDigest(subject);
             // Consume the challenge before asynchronous password/IdP checks.

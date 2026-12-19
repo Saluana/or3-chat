@@ -283,8 +283,9 @@ async function executePendingClientTool(
     const dispatch = (async () => {
         if (!(await canExecute())) return;
         let mismatch = false;
+        const claimMismatched = () => mismatch;
         const returned = await claimBackgroundClientTool(tracker.jobId, callId, () => { mismatch = true; });
-        if (mismatch) {
+        if (claimMismatched()) {
             if (!canDispatch() || tracker.canonicalFinalized ||
                 (status.attempt !== undefined && tracker.lastAttempt !== undefined &&
                     status.attempt < tracker.lastAttempt)) return;
@@ -1034,7 +1035,7 @@ async function applyBackgroundStatus(
                     snapshot.attempt <= tracker.staleThroughAttempt)) return;
             if (isBackgroundUsageReset(snapshot, previousAttempt)) tracker.usageResetPending = true;
             const result = await persist();
-            if (!tracker.active) return;
+            if (!isActive()) return;
             if (result.superseded) {
                 await interruptBackgroundTracking(tracker, 'Background response was superseded', {
                     interrupt: false, kind: 'protocol',

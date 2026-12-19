@@ -6,9 +6,9 @@ import { readFileSync, lstatSync, openSync, readSync, closeSync } from 'node:fs'
 import { resolve, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-export const INSPECTION_PROFILE = Object.freeze({ contract: 1, sqlite: '0.0.37', filesystem: '0.0.20' });
-export const HISTORY_SQLITE_VERSION = '0.0.37';
-export const S3_INSPECTION_PROFILE = Object.freeze({ contract: 2, sqlite: '0.0.37', s3: '0.0.19' });
+export const INSPECTION_PROFILE = Object.freeze({ contract: 1, sqlite: '0.0.38', filesystem: '0.0.20' });
+export const HISTORY_SQLITE_VERSION = '0.0.38';
+export const S3_INSPECTION_PROFILE = Object.freeze({ contract: 2, sqlite: '0.0.38', s3: '0.0.20' });
 export const QUALIFIED_MIGRATIONS = ['001_init', '002_sync_tables', '003_sync_hardening', '004_auth_invites', '005_admin_stores', '006_sync_snapshots', '007_device_cursor_ownership', '008_upload_intents', '009_or3_connect', '010_connect_user_code_hmac', '011_connect_environment_scope_indexes', '012_connect_credential_redelivery', '013_connect_environment_lifecycle', '014_connect_retention_activation', '015_rate_limits', '016_connect_runtime_binding', '017_background_jobs', '018_background_admission_cancels', '019_background_generation_history', '020_background_generation_receipts', '021_background_request_usage', '022_canonical_chat_reader', '023_legacy_chat_seek_index', '024_signup_invites', '025_background_shutdown_accounting', '026_retained_storage_usage', '027_verified_storage_usage', '028_user_scoped_device_cursors', '029_delegation_wait', '030_storage_generations', '031_storage_generation_uploads', '032_sync_observations', '033_tool_result_operation_ids'];
 export const HISTORY_MIGRATIONS = [...QUALIFIED_MIGRATIONS, '034_sync_intent_fingerprint', '035_sync_unavailable_records', '036_sync_history_incarnation', '037_workspace_members_by_user', '038_workspace_templates', '039_background_job_controls'];
 // Explicitly retain complete published histories when a future migration is added.
@@ -234,6 +234,8 @@ export function inspectSyncSemantics(Database, databasePath, { requireHistoryInc
       identity('change_log', row); revision('change_log', row, true);
       if (!safe(row.server_version) || row.server_version === 0) fault('change_log', row, 'invalid_server_version');
       if (previousLogVersion?.[0] === row.workspace_id && previousLogVersion[1] === row.server_version) fault('change_log', row, 'duplicate_server_version');
+      // Retention may remove any prefix, never a hole within the retained suffix.
+      if (previousLogVersion?.[0] === row.workspace_id && row.server_version > previousLogVersion[1] + 1) fault('change_log', row, 'missing_server_version');
       previousLogVersion = [row.workspace_id, row.server_version];
       if (typeof row.device_id !== 'string' || !text(row.device_id.trim()) || row.device_id.trim().length > 256) fault('change_log', row, 'invalid_device_id');
       if (!text(row.workspace_id)) fault('change_log', row, 'invalid_workspace');
@@ -285,7 +287,8 @@ export function inspectSyncSemantics(Database, databasePath, { requireHistoryInc
     scan('server_version_counter', ['workspace_id', 'value'], row => {
       if (!safe(row.value)) fault('server_version_counter', row, 'invalid_counter');
       else if (row.value === Number.MAX_SAFE_INTEGER) fault('server_version_counter', row, 'exhausted_counter');
-      if (row.value < row.log_head) fault('server_version_counter', row, 'counter_below_log');
+      else if (row.value < row.log_head) fault('server_version_counter', row, 'counter_below_log');
+      else if (row.log_head !== null && row.value > row.log_head) fault('server_version_counter', row, 'missing_log_head');
     }, ",(SELECT MAX(CASE WHEN typeof(l.server_version) IN ('integer','real') THEN l.server_version END) FROM change_log l WHERE l.workspace_id=t.workspace_id) AS log_head");
     let historyIncarnation;
     if (requireHistoryIncarnation) {

@@ -63,7 +63,7 @@ function id(value: string | { id: string } | null | undefined): string | null {
 
 type PriceTerms = { priceId: string; amountCents: number; interval: BillingInterval; currency: 'usd' };
 
-function selectPrice(offer: BillingOffer, interval: BillingInterval): PriceTerms {
+function selectPrice(offer: BillingOffer, interval: unknown): PriceTerms {
     if (interval === 'year') return offer;
     if (interval !== 'month' || !offer.monthlyPriceId || !offer.monthlyAmountCents) {
         throw new BillingCommandError(400, 'invalid_interval', 'Monthly billing is unavailable for this offer.');

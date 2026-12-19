@@ -207,17 +207,77 @@ test('admin limits, interrupted direct upload, and verified retention preserve o
     await writeFile(info.outputPath('retention-before-assertion.json'), JSON.stringify(receipt, null, 2));
     expect(receipt.held.filter((entry: { variant?: string }) => entry.variant === 'history_reset')).toEqual([]);
     expect(receipt).toMatchObject({ keptPending: true, evicted: true, redownload: 'original bytes for verified retention', refreshed: true });
+    // Build actual metadata with the app, retain remote originals, then remove
+    // only the verified local copies in this synthetic browser workspace.
+    const files = await page.evaluate(
+        async ({ url, workspaceId }) => {
+            const db = (await import(url)).getDb();
+            const { createOrRefFile } = await import(new URL('./files.ts', url).href);
+            const { loadFilePolicy } = await import(new URL('../core/storage/file-policy.ts', url).href);
+            await loadFilePolicy(workspaceId);
+            const files = [];
+            for (let i = 0; i < 24; i++) {
+                const bytes = new Uint8Array(512 * 1024).fill(65 + i);
+                const file = new File([bytes], 'original-' + i + '.txt', { type: 'text/plain' });
+                const row = await createOrRefFile(file, file.name);
+                files.push({ index: i, hash: row.hash });
+            }
+            const deadline = Date.now() + 80000;
+            const result = [];
+            for (const f of files) {
+                let row;
+                while (!(row = await db.file_meta.get(f.hash))?.storage_id) {
+                    if (Date.now() > deadline) throw new Error('Original did not link to storage');
+                    await new Promise((resolve) => setTimeout(resolve, 150));
+                }
+                if (row.size_bytes !== 512 * 1024 || row.deleted) throw new Error('Unexpected metadata');
+                result.push({ ...f, storageId: row.storage_id, provider: row.storage_provider_id });
+            }
+            while (
+                (await db.pending_ops.count()) ||
+                (await db.file_transfers.toArray()).some(
+                    (t: { direction: string; state: string }) => t.direction === 'upload' && t.state !== 'done',
+                )
+            ) {
+                if (Date.now() > deadline) throw new Error('Waiting for uploads to settle');
+                await new Promise((resolve) => setTimeout(resolve, 150));
+            }
+            await db.file_blobs.bulkDelete(result.map((f) => f.hash));
+            return result;
+        },
+        { url: clientUrl, workspaceId },
+    );
     const other = await page.context().newPage();
     await other.goto('/');
-    const admit = async (target: Page, prefix: string) => target.evaluate(async ({ url, workspaceId, policy, prefix, storageProvider }) => {
-        const db = (await import(url)).getDb();
-        const { cacheDownloadedFile } = await import(new URL('../core/storage/file-cache.ts', url).href);
-        for (let index = 0; index < 12; index++) {
-            await cacheDownloadedFile(db, workspaceId, storageProvider, `${prefix}-${index}`, `object-${index}`, new Blob([new Uint8Array(512 * 1024)]), policy);
-        }
-    }, { url: clientUrl, workspaceId, policy, prefix, storageProvider });
-    await Promise.all([admit(page, 'tab-one'), admit(other, 'tab-two')]);
-    const cacheBytes = await page.evaluate(async url => (await import(new URL('../core/storage/file-cache.ts', url).href)).originCacheBytes(), clientUrl);
+    await waitForWorkspaceClient(other, clientUrl, workspaceId);
+    const admit = async (target: Page, slice: typeof files) =>
+        target.evaluate(
+            async ({ url, workspaceId, policy, slice }) => {
+                const db = (await import(url)).getDb();
+                const { cacheDownloadedFile } = await import(new URL('../core/storage/file-cache.ts', url).href);
+                for (const f of slice) {
+                    const bytes = new Uint8Array(512 * 1024).fill(65 + f.index);
+                    const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
+                    const hash = 'sha256:' + Array.from(digest, (b) => b.toString(16).padStart(2, '0')).join('');
+                    if (hash !== f.hash) throw new Error('Mismatched synthetic original');
+                    await cacheDownloadedFile(
+                        db,
+                        workspaceId,
+                        f.provider,
+                        f.hash,
+                        f.storageId,
+                        new Blob([bytes]),
+                        policy,
+                    );
+                }
+            },
+            { url: clientUrl, workspaceId, policy, slice },
+        );
+    await Promise.all([admit(page, files.slice(0, 12)), admit(other, files.slice(12))]);
+    const cacheBytes = await page.evaluate(
+        async (url) => (await import(new URL('../core/storage/file-cache.ts', url).href)).originCacheBytes(),
+        clientUrl,
+    );
     expect(cacheBytes).toBeLessThanOrEqual(policy.maxCacheBytes);
     expect(cacheBytes).toBeGreaterThan(3 * 1024 * 1024);
     await other.close();

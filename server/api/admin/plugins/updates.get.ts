@@ -143,7 +143,7 @@ export default defineEventHandler(async (event) => {
                 // Reuse a successful site installation check for these exact installed
                 // bytes. Never choose an unrelated workspace from a list of tenants.
                 let workspaceId = enabledWorkspaceIds[0] ?? (allWorkspaceIds.length === 1 ? allWorkspaceIds[0]! : null);
-                if (!workspaceId && entry.packageDigest) {
+                if (!workspaceId && typeof entry.packageDigest === 'string' && entry.packageDigest.length > 0) {
                     const history = await new PluginAcquisitionOperationStore().list(entry.pluginId);
                     workspaceId = history.find(operation => operation.installOnly && !operation.access && !operation.libraryGrant &&
                         operation.status === 'completed' && operation.pluginId === entry.pluginId &&

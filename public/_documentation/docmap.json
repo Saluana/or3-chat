@@ -23,7 +23,7 @@
                     "category": "Start here",
                     "categoryOrder": 0,
                     "order": 1,
-                    "summary": "Use mobile navigation and composer controls while drafting, connect OpenRouter, choose a model, send a message, enable decision-model system prompt selection, configure per-chat plugin and connector switches, pin chats and documents, and recover drafts and saved work."
+                    "summary": "Swipe between mobile tabs, use navigation and composer controls while drafting, connect OpenRouter, choose a model, send a message, enable decision-model system prompt selection, configure per-chat plugin and connector switches, pin chats and documents, and recover drafts and saved work."
                 },
                 {
                     "name": "command-palette.md",
@@ -656,7 +656,7 @@
                     "category": "Providers",
                     "categoryOrder": 2,
                     "order": 7,
-                    "summary": "Choose provider combinations and wire auth tokens; pinned SQLite 0.0.37 and Convex 0.0.32 require matched runtime qualification, deployed templates and initialized history."
+                    "summary": "Choose provider combinations and wire auth tokens; pinned SQLite 0.0.38 and Convex 0.0.32 require matched runtime qualification, deployed templates and initialized history."
                 },
                 {
                     "name": "provider-basic-auth.md",
@@ -690,7 +690,7 @@
                     "category": "Providers",
                     "categoryOrder": 2,
                     "order": 9,
-                    "summary": "Configure SQLite sync, background history, versioned S3 coordination and storage accounting, runtime-reader backup inspection, the exact 0.0.37/039 image profile and supported 032/033 histories, and capability-gated stored-record push holds."
+                    "summary": "Configure SQLite sync, background history, versioned S3 coordination and storage accounting, runtime-reader backup inspection, the exact 0.0.38/039 image profile and supported 032/033 histories, and capability-gated stored-record push holds."
                 },
                 {
                     "name": "provider-fs.md",
@@ -726,7 +726,7 @@
                     "category": "Providers",
                     "categoryOrder": 2,
                     "order": 13,
-                    "summary": "S3 and Hippius setup, exact-origin CORS and production release checks, bounded server retries, verified transfers, opt-in versioned uploads, restore, independent recovery journal and coordinated cleanup, retained quotas, offline SHA-256 backup preparation, and qualification."
+                    "summary": "S3 and Hippius setup, exact-origin CORS and production release checks, server timeouts and retries, backup compatibility, verified transfers, opt-in versioned uploads, restore, independent recovery journal and coordinated cleanup, retained quotas, offline SHA-256 backup preparation, and qualification."
                 },
                 {
                     "name": "deployment-operations.md",
@@ -735,7 +735,7 @@
                     "category": "Operations",
                     "categoryOrder": 3,
                     "order": 14,
-                    "summary": "Managed operations with recorded operator handoff recovery and verified receipts, health-only update admission, explicit destructive recovery, qualified published 0.1.116 complete-032 snapshot rollback and exact-image verification warnings, pinned abandoned histories, fresh re-upgrade identity, and exact SQLite 0.0.37 candidate capability with mandatory image/browser qualification before promotion; schema-2 bundled dashboard compatibility, pinned CLI recovery, and optional chat diagnostic reports."
+                    "summary": "Managed operations with recorded operator handoff recovery and verified receipts, health-only update admission, explicit destructive recovery, qualified published 0.1.116 complete-032 snapshot rollback and exact-image verification warnings, pinned abandoned histories, fresh re-upgrade identity, and exact SQLite 0.0.38 candidate capability with mandatory image/browser qualification before promotion; schema-2 bundled dashboard compatibility, pinned CLI recovery, and optional chat diagnostic reports."
                 },
                 {
                     "name": "troubleshooting.md",
@@ -789,7 +789,7 @@
                     "category": "Advanced",
                     "categoryOrder": 5,
                     "order": 19,
-                    "summary": "Sync snapshots, incomplete backup restores, history fencing, durable unavailable records and saved-work recovery, including qualified Convex direct/gateway setup, stored-record holds, bounded push deferrals, connection handoff without navigation and attachment-scoped held cache protection, birth-proven first-bind local adoption with durable startup writes, durable older-server protocol pauses distinct from transient proxy retries, checked reconnect and explicit authorized legacy-store evidence/attachment export. Cache eviction retains held, pending, streaming and draft attachment references; background projections check the installed history. Writer preparation deterministically fills missing legacy Dexie defaults while keeping reader schemas strict. An optional scoped read-only document excerpt can display while first sync finishes."
+                    "summary": "SQLite sync and IndexedDB recovery, account-scoped transfers, snapshot request limits, offline retries, incomplete backup restores, history fencing, durable unavailable records and saved-work recovery, including qualified Convex direct/gateway setup, stored-record holds, bounded push deferrals, connection handoff without navigation and attachment-scoped held cache protection, birth-proven first-bind local adoption with durable startup writes, durable older-server protocol pauses distinct from transient proxy retries, checked reconnect and explicit authorized legacy-store evidence/attachment export. Cache eviction retains held, pending, streaming and draft attachment references; background projections check the installed history. Writer preparation deterministically fills missing legacy Dexie defaults while keeping reader schemas strict. An optional scoped read-only document excerpt can display while first sync finishes."
                 },
                 {
                     "name": "storage-layer.md",
@@ -798,7 +798,7 @@
                     "category": "Advanced",
                     "categoryOrder": 5,
                     "order": 20,
-                    "summary": "Hash-addressed Cloud files, verified cache replacement and repair, offline previews, upload confirmation retries, resumable downloads and chat attachment references."
+                    "summary": "Hash-addressed Cloud files, account-bound transfers, early Trash and restore, verified cache replacement and repair, offline previews, upload confirmation retries, resumable downloads and chat attachment references."
                 },
                 {
                     "name": "plugin-access-gating.md",

@@ -143,6 +143,7 @@ async function pollJobViewers(jobId: string, current: JobReconciler): Promise<vo
     const source = current.viewers.values().next().value;
     if (!source || current.active) return;
     const controller = new AbortController();
+    const isCurrent = () => current.active?.controller === controller;
     current.active = { source, controller };
     let job: BackgroundJob | null | undefined;
     let failure: Error | undefined;
@@ -168,7 +169,7 @@ async function pollJobViewers(jobId: string, current: JobReconciler): Promise<vo
             } catch { /* isolate viewers */ }
         }
     }
-    if (current.active?.controller !== controller) return;
+    if (!isCurrent()) return;
     current.active = undefined;
     if (jobReconcilers.get(jobId) !== current) return;
     if (terminal || !current.viewers.size) {

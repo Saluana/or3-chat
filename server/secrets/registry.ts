@@ -34,7 +34,8 @@ export function getActiveSecretStore(): ServerSecretStore | null {
 
 /** Existing deployments without an enrolled vault continue using the provider directly. */
 export function accountVaultInventory(): VaultInventory | undefined {
-    const settings = useRuntimeConfig().secrets;
+    const config: Partial<ReturnType<typeof useRuntimeConfig>> = useRuntimeConfig();
+    const settings = config.secrets;
     const path = process.env.OR3_ACCOUNT_DELETION_VAULT_CATALOG_PATH;
     if (!settings?.provider && !path) return;
     if (!path || settings?.provider !== 'or3-secrets' || !settings.namespace || !settings.vaultId)
@@ -58,7 +59,7 @@ function guardSecrets(store: ServerSecretStore): ServerSecretStore {
             try { saved = await store.put(input, context); }
             catch (error) {
                 // The provider positively rejected this compare-and-swap.
-                if ((error as { code?: string })?.code === 'revision_conflict') settle();
+                if (error && typeof error === 'object' && 'code' in error && error.code === 'revision_conflict') settle();
                 throw error;
             }
             settle();

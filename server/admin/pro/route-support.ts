@@ -20,7 +20,8 @@ async function configFor(event: H3Event): Promise<ProConfig | null> {
 }
 
 export async function requireProAdmin(event: H3Event, mutation: boolean) {
-    if (!event.node?.res?.headersSent) setResponseHeader(event, 'Cache-Control', 'private, no-store');
+    const transport: { node?: { res?: { headersSent?: boolean } } } = event;
+    if (!transport.node?.res?.headersSent) setResponseHeader(event, 'Cache-Control', 'private, no-store');
     await requireAdminApiContext(event, { ownerOnly: true, superAdminOnly: true, mutation });
 }
 

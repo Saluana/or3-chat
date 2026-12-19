@@ -77,7 +77,9 @@ interface RecoveredDraft {
 }
 const recoveredDrafts = new WeakMap<DocState, RecoveredDraft[]>();
 
-const tabWriterId = globalThis.crypto?.randomUUID?.() ?? `tab-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+const tabWriterId = typeof globalThis.crypto !== 'undefined' && typeof globalThis.crypto.randomUUID === 'function'
+    ? globalThis.crypto.randomUUID()
+    : `tab-${Date.now()}-${Math.random().toString(36).slice(2)}`;
 const ownsDraft = (stored: unknown) => (stored as { writer?: unknown } | undefined)?.writer === tabWriterId;
 
 function syncDraft(id: string, st: DocState, acknowledgingSave = false) {
@@ -111,12 +113,12 @@ function syncDraft(id: string, st: DocState, acknowledgingSave = false) {
         if (pending?.get(id) !== st) return;
         pending.delete(id);
         if (!pending.size) retainedDocuments.delete(st.scope);
-        if (!retainedDocuments.size) globalThis.window?.removeEventListener('beforeunload', guardDrafts);
+        if (!retainedDocuments.size && typeof window !== 'undefined') window.removeEventListener('beforeunload', guardDrafts);
         writeDocumentDraft(key, undefined, ownsDraft);
         return;
     }
     if (!pending) {
-        if (!retainedDocuments.size) globalThis.window?.addEventListener('beforeunload', guardDrafts);
+        if (!retainedDocuments.size && typeof window !== 'undefined') window.addEventListener('beforeunload', guardDrafts);
         pending = new Map();
         retainedDocuments.set(st.scope, pending);
     }
@@ -142,13 +144,17 @@ function readIntake(refs?: Record<string, number>) {
     return counts.size ? counts : undefined;
 }
 
+function hasDocumentType(value: unknown): boolean {
+    return typeof value === 'object' && value !== null && 'type' in value && value.type === 'doc';
+}
+
 function restoreDraft(id: string, st: DocState) {
     const recovered: RecoveredDraft[] = [];
     for (const key of documentDraftKeys(st.scope, id)) {
         const draft = readDocumentDraft(key) as {
             provisionalRefs?: Record<string, number>;
             baseline?: Document; title?: string; content?: TipTapDocument | null;
-            conflicts?: [string, EditorConflictDraft][];
+            conflicts?: [string, EditorConflictDraft | null][];
         } | undefined;
         if (!Array.isArray(draft?.conflicts)) continue;
         const source: RecoveredDraft = { key, snapshot: JSON.stringify(draft), pending: false, owners: [] };
@@ -161,11 +167,11 @@ function restoreDraft(id: string, st: DocState) {
             if (!Array.isArray(entry)) continue;
             const [owner, conflict] = entry;
             if (typeof owner === 'string' && typeof conflict?.title === 'string'
-                && typeof conflict.baselineTitle === 'string' && conflict.content?.type === 'doc'
-                && conflict.baselineContent?.type === 'doc') retain(owner, conflict);
+                && typeof conflict.baselineTitle === 'string' && hasDocumentType(conflict.content)
+                && hasDocumentType(conflict.baselineContent)) retain(owner, conflict);
         }
         const base = draft.baseline;
-        if (base?.id === id && typeof base.title === 'string' && (base.content === null || base.content?.type === 'doc')
+        if (base?.id === id && typeof base.title === 'string' && (base.content === null || hasDocumentType(base.content))
             && (typeof draft.title === 'string' || draft.content === null || draft.content?.type === 'doc')) {
             if (st.record) {
                 const baselineContent = base.content ?? { type: 'doc', content: [] };
@@ -815,7 +821,7 @@ if (import.meta.hot) {
                 st.debouncedSave.cancel();
             }
         }
-        globalThis.window?.removeEventListener('beforeunload', guardDrafts);
+        if (typeof window !== 'undefined') window.removeEventListener('beforeunload', guardDrafts);
         pendingSaves.clear();
     });
 }

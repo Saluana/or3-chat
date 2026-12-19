@@ -28,6 +28,7 @@ async function chooseModel(page: Page, name: string) {
     await page.getByRole('button', { name: 'Open full catalog', exact: true }).click();
     const catalog = page.getByRole('dialog', { name: 'Model catalog', exact: true });
     await catalog.getByRole('listitem').filter({ hasText: name.replace(' (OpenAI key)', '') }).getByRole('button', { name: 'Use model', exact: true }).click();
+    await expect(catalog).toBeHidden();
 }
 
 async function openChatWithHooks(page: Page) {
@@ -46,8 +47,12 @@ function routerReplies(page: Page) {
 async function send(page: Page, text: string, diagnose = false) {
     await expect(page.getByRole('button', { name: 'Stop generation', exact: true })).toHaveCount(0, { timeout: 45_000 });
     const input = page.getByRole('textbox', { name: 'Message input' });
+    // The idle upgrade swaps the editable fallback for ProseMirror. Let it
+    // finish before Playwright selects the contents and dispatches input.
     await input.click();
+    await expect(input).toHaveAttribute('translate', 'no', { timeout: 30_000 });
     await input.fill(text);
+    await expect(input).toHaveText(text);
     await expect(page.getByRole('button', { name: 'Send message', exact: true })).toBeEnabled({ timeout: 45_000 });
     // Keep this failure evidence bounded and
     // record state and request categories, never editor content or credentials.

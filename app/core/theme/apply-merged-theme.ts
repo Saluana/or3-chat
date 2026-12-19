@@ -123,7 +123,7 @@ export async function applyMergedTheme(
         if (typeof themePlugin.loadTheme !== 'function') return;
         theme = (await themePlugin.loadTheme(activeThemeName)) ?? null;
     }
-    if (shouldCommit && !shouldCommit()) return;
+    if (!shouldCommit()) return;
 
     if (!theme) {
         console.warn('[apply-merged-theme] Failed to resolve theme');

@@ -129,6 +129,7 @@ export async function dbTry<T>(
         reportError(
             err(code, 'Database operation failed', {
                 severity: 'error',
+                source: 'storage',
                 retryable: true, // allow manual re-invoke upstream
                 tags: { ...tags, domain: 'db', rw: tags.op }, // include rw convenience tag (Req 20.1)
                 cause: e,

@@ -16,7 +16,8 @@
 import { cmp } from 'dexie';
 import { getDb, type Or3DB } from './client';
 import { computeDocumentReferenceKey } from './derived-indexes';
-import { dbTry, dbRequired } from './dbTry';
+import { dbRequired } from './dbTry';
+import { dbRead } from './read';
 import { newId, nowSec, nextClock } from './util';
 import { changeFileRefRows, notifyFileRefChanges, type FileRefNotification } from './files';
 import { isValidHash } from '~/utils/hash';
@@ -459,9 +460,10 @@ export async function getDocumentInDb(
 export async function listDocuments(limit = 100): Promise<DocumentRecord[]> {
     const hooks = useHooks();
     // Filter by postType (indexed) and non-deleted
-    const rows = await dbTry(
-        () =>
-            getDb().posts
+    const rows = await dbRead(
+        getDb(),
+        db =>
+            db.posts
                 .where('postType')
                 .equals('doc')
                 .and(isVisibleWorkspaceItem)

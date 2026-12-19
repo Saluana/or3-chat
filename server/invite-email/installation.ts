@@ -27,11 +27,15 @@ export const change = z.discriminatedUnion('action', [
     settings.partial({ token: true }).extend({ ...revision, action: z.literal('configure') }).strict(),
     ...(['enable','disable','uninstall'] as const).map(action => z.object({ ...revision, action: z.literal(action) }).strict()),
 ]);
+function inviteSigningConfigured(config: { auth?: { invite?: { tokenSecret?: string } } }) {
+    return Boolean(config.auth?.invite?.tokenSecret?.trim());
+}
+
 export function blockedReason() {
     const config = useRuntimeConfig();
     if (isNonCorePluginDiscoveryDisabled(config.admin)) return 'Plugin safe mode is active.';
     if (Symbol.for('or3.cloudflare-invites.dispose') in useNitroApp()) return 'Remove the standalone invite sender and rebuild first.';
-    if (!config.auth?.invite?.tokenSecret?.trim()) return 'Configure invite signing first.';
+    if (!inviteSigningConfigured(config)) return 'Configure invite signing first.';
     if (!inviteOrigin()?.startsWith('https://')) return 'Configure the public HTTPS invite origin first.';
     return null;
 }
@@ -52,19 +56,25 @@ async function readUpload(base64: string) {
 const invalid = () => createError({ statusCode: 400, statusMessage: 'Invalid invite email package or settings.' });
 const conflict = () => createError({ statusCode: 409, statusMessage: 'Review the current installation and try again.' });
 const unavailable = () => createError({ statusCode: 503, statusMessage: 'Invite email storage unavailable.' });
+function vaultCode(error: unknown) {
+    return error && typeof error === 'object' && 'code' in error ? error.code : undefined;
+}
 function vaultError(error: unknown): never {
-    if ((error as {code?: string})?.code === 'revision_conflict') throw conflict();
+    if (vaultCode(error) === 'revision_conflict') throw conflict();
     throw unavailable();
 }
+function inviteStorage(): { provider?: string; namespace?: string } | undefined {
+    return useRuntimeConfig().secrets;
+}
 export function hasInviteStorage() {
-    const config = useRuntimeConfig().secrets;
+    const config = inviteStorage();
     return Boolean(config?.provider && config.namespace?.trim());
 }
 
 function vault() {
     if (!hasInviteStorage()) throw unavailable();
     const store = getActiveSecretStore();
-    const namespace = useRuntimeConfig().secrets?.namespace;
+    const namespace = inviteStorage()?.namespace;
     if (!store || !namespace) throw unavailable();
     const scope = { namespace, ownerUserId: '@deployment', workspaceId: '@deployment', consumerId: '@or3.invite-email' };
     return { store, scope, name: 'installation' };
@@ -74,7 +84,7 @@ class InvalidInstallation extends Error {}
 export async function currentInstallation() {
     const { store, scope, name } = vault();
     const result = await store.resolve({ scope, selector: { name } }).catch((error: unknown) => {
-        if ((error as {code?: string})?.code === 'not_found') return null;
+        if (vaultCode(error) === 'not_found') return null;
         return vaultError(error);
     });
     if (!result) return null;
@@ -91,12 +101,16 @@ export async function status() {
     const storageConfigured = hasInviteStorage();
     const meta = storageConfigured ? await inspectInstallation() : null;
     let corrupt = false;
-    const current = meta?.state === 'available' ? await currentInstallation().catch((error: unknown) => {
-        if (!(error instanceof InvalidInstallation)) throw error;
-        corrupt = true;
-        return null;
-    }) : null;
-    if (meta?.state === 'available' && !current && !corrupt) throw conflict();
+    let current = null;
+    if (meta?.state === 'available') {
+        try {
+            current = await currentInstallation();
+            if (!current) throw conflict();
+        } catch (error) {
+            if (!(error instanceof InvalidInstallation)) throw error;
+            corrupt = true;
+        }
+    }
     const item = current?.item;
     return {
         storageConfigured,

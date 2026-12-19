@@ -95,7 +95,7 @@ export function bindClosureTriggers(db: ClosureDb, identityDigest: (providerId: 
         ) STRICT;`);
         for (const [name, sql] of guards()) {
             db.exec(sql);
-            const row = db.prepare("SELECT sql FROM sqlite_master WHERE type='trigger' AND name=?").get(name) as { sql: string };
+            const row = db.prepare("SELECT sql FROM sqlite_master WHERE type='trigger' AND name=?").get(name) as { sql: string } | undefined;
             if (row?.sql !== sql.replace(' IF NOT EXISTS', '')) throw new Error('Account deletion guard integrity failure');
         }
     }).immediate();

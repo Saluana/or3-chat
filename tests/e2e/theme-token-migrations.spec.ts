@@ -802,6 +802,11 @@ test.describe('responsive modal layouts', () => {
         await openResponsiveChat(page, theme, 'light', false);
         const welcome = page.locator('[data-welcome-card]');
         await expect(welcome).toBeVisible();
+        await expect(welcome.locator('.welcome-handle')).toBeVisible();
+        await expect.poll(() => welcome.evaluate(el => {
+            const r = el.getBoundingClientRect();
+            return Math.abs(r.bottom - innerHeight) <= 1 && Math.abs(r.width - innerWidth) <= 1;
+        })).toBe(true);
         const dismiss = welcome.getByRole('button', { name: 'Dismiss welcome' });
         expect((await dismiss.boundingBox())!.height).toBeGreaterThanOrEqual(44);
         expect((await dismiss.boundingBox())!.width).toBeGreaterThanOrEqual(44);
@@ -813,7 +818,9 @@ test.describe('responsive modal layouts', () => {
         });
         await expect.poll(() => welcome.evaluate(el => {
             const r = el.getBoundingClientRect();
-            return r.top >= 73 && r.bottom <= 395 && r.left >= 16 && r.right <= innerWidth - 16;
+            // The sheet follows the bottom edge of Safari's visible frame.
+            return r.top >= 73 && Math.abs(r.bottom - 394) <= 1 &&
+                Math.abs(r.left) <= 1 && Math.abs(r.right - innerWidth) <= 1;
         })).toBe(true);
         const save = welcome.getByRole('button', { name: 'Save', exact: true });
         const keyInput = welcome.getByLabel('OpenRouter API key', { exact: true });

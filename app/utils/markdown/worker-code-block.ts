@@ -13,7 +13,7 @@ import {
 } from './code-html';
 import {
     cacheHighlightHtml, fenceCode, formatHighlightHtml, getCachedHighlightHtml, highlightThemeKey,
-    highlightWorkerPool, resolveHighlightTheme, type HighlightInput,
+    highlightColorScheme, highlightWorkerPool, resolveHighlightTheme, type HighlightInput,
 } from './highlight-worker-pool';
 
 const HIGHLIGHT_INTERVAL_MS = 100;
@@ -229,7 +229,7 @@ export const WorkerCodeBlock = defineComponent({
         onMounted(() => {
             mounted = true;
             installDualThemeStyles(document);
-            media = window.matchMedia?.('(prefers-color-scheme: dark)');
+            media = highlightColorScheme();
             media?.addEventListener('change', onSchemeChange);
             if (active.value) activate();
         });

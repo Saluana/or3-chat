@@ -13,13 +13,15 @@
  * - Schema migrations or indexing
  */
 import Dexie from 'dexie';
-import { getDb, logicalStoreName, type Or3DB } from './client';
-import { dbTry, dbRequired } from './dbTry';
+import { getDb, getWorkspaceGeneration, logicalStoreName, type Or3DB } from './client';
+import { dbRequired } from './dbTry';
+import { dbRead } from './read';
 import { useHooks } from '../core/hooks/useHooks';
 import { parseOrThrow, nowSec, nextClock, getWriteTxTableNames } from './util';
 import { KvCreateSchema, KvSchema, type Kv, type KvCreate } from './schema';
 
 async function ensureDbOpen(targetDb: Or3DB): Promise<void> {
+    if (targetDb.upgradeFailed) throw new Error('Database upgrade requires explicit retry');
     if (!targetDb.isOpen()) {
         await targetDb.open();
     }
@@ -306,7 +308,7 @@ export async function getKv(id: string) {
     const db = getDb();
     await ensureDbOpen(db);
     const hooks = useHooks();
-    const res = await dbTry(() => db.kv.get(id), {
+    const res = await dbRead(db, target => target.kv.get(id), {
         op: 'read',
         entity: 'kv',
         action: 'get',
@@ -328,10 +330,13 @@ export async function getKv(id: string) {
  * Non-Goals:
  * - Does not create the record if missing.
  */
-export async function getKvByName(name: string, targetDb: Or3DB = getDb()) {
+export async function getKvByName(name: string, targetDb: Or3DB = getDb(), options?: { required: true }) {
     await ensureDbOpen(targetDb);
+    // Deletion policy needs the stored answer, including a real miss. Never
+    // convert an I/O failure or a plugin fallback into permission to delete.
+    if (options?.required) return targetDb.kv.where('name').equals(name).first();
     const hooks = useHooks();
-    const res = await dbTry(() => targetDb.kv.where('name').equals(name).first(), {
+    const res = await dbRead(targetDb, db => db.kv.where('name').equals(name).first(), {
         op: 'read',
         entity: 'kv',
         action: 'getByName',
@@ -377,6 +382,11 @@ export async function prepareKvByName(
         readonly quota?: StorageQuota;
     } = {}
 ) {
+    if (targetDb.requiresCapture && targetDb === getDb()) {
+        const generation = getWorkspaceGeneration();
+        const previous = options.isValid;
+        options = { ...options, isValid: () => targetDb === getDb() && generation === getWorkspaceGeneration() && (previous?.() ?? true) };
+    }
     throwIfRevoked(options);
     throwIfBadClock(options.ifClock);
     await ensureDbOpen(targetDb);

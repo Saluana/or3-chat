@@ -19,7 +19,7 @@ import {
     useOfflineWorkspace,
 } from '~/composables/auth/offline-workspace';
 import { flushWorkspaceTabDrafts } from '~/composables/core/useWorkspaceTabDrafts';
-import { rememberWorkspaceCacheAccount } from '~/utils/workspace-db-logout';
+import { rememberWorkspaceCacheAccount, resumePendingWorkspaceLogout } from '~/utils/workspace-db-logout';
 // Small, and already part of the startup graph through the database client:
 // binding a signed-in workspace never waits on another download.
 import { cleanupCursorManager } from '~/core/sync/cursor-manager';
@@ -47,6 +47,7 @@ export default defineNuxtPlugin(async () => {
         return;
     }
 
+    await resumePendingWorkspaceLogout();
     // This plugin validates the session itself below, so skip the automatic load.
     const { data, pending, refresh } = useSessionContext({ autoLoad: false });
     const nuxtApp = useNuxtApp();

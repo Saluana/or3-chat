@@ -52,6 +52,10 @@ async function materializedSpec(deps: VersionedStorageDependencies, generation: 
     };
 }
 
+function isManagedPage(page: { scope: unknown; legacyIncluded: unknown }) {
+    return page.scope === 'managed_generations_only' && page.legacyIncluded === false;
+}
+
 export function createVersionedReclaimBatch(deps: VersionedStorageDependencies): Reclaim {
     return async (input, coordinator) => {
         guard(deps, input, coordinator);
@@ -62,7 +66,7 @@ export function createVersionedReclaimBatch(deps: VersionedStorageDependencies):
         const page = await deps.coordinator.inspectCandidates({ workspaceId, cursor, retentionSeconds, limit });
         const current = new Map(page.items.map(item => [item.generation.generationId, item]));
         if (page.workspaceId !== workspaceId || page.retentionSeconds !== retentionSeconds
-            || page.scope !== 'managed_generations_only' || page.legacyIncluded !== false
+            || !isManagedPage(page)
             || page.items.length > limit || current.size !== page.items.length
             || page.items.some(item => item.generation.workspaceId !== workspaceId)
             || generationIds.some(id => !current.has(id))) {

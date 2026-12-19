@@ -36,7 +36,12 @@ async function openWorkspace(page: Page, create = true) {
     await page.goto('/');
     await expect.poll(() => requests.find(url => /\/db\/client\.ts(?:\?|$)/.test(url)), { timeout: 30_000 }).toBeTruthy();
     const clientUrl = requests.find(url => /\/db\/client\.ts(?:\?|$)/.test(url))!;
-    await expect.poll(() => page.evaluate(async url => (await import(url)).getActiveWorkspaceId(), clientUrl), { timeout: 30_000 }).toBe(workspaceId);
+    await expect.poll(() => page.evaluate(async url => (await import(url)).getActiveWorkspaceId(), clientUrl)
+        .catch((error: unknown) => {
+            // A sign-in redirect can replace the document during this import.
+            if (/Execution context was destroyed/.test(String(error))) return null;
+            throw error;
+        }), { timeout: 30_000 }).toBe(workspaceId);
     // A selected DB is available before the lazy sync plugin installs capture.
     // Bootstrap pulls begin only after capture is attached for this workspace.
     if (create) await expect.poll(() => initialPullComplete, { timeout: 30_000 }).toBe(true);

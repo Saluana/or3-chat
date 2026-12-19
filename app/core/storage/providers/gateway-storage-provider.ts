@@ -46,14 +46,23 @@ async function requestJson<T>(
     body: Record<string, unknown>,
     baseUrl: string,
     signal?: AbortSignal,
+    expectedUserId?: string,
 ): Promise<T> {
+    // A custom gateway can be cross-origin. Never disclose the application
+    // identity header outside our own control plane, including redirects.
+    const endpoint = `${baseUrl}${path}`;
+    const origin = typeof location === 'undefined' ? undefined : location.origin;
+    const sameOrigin = !baseUrl || (origin && new URL(endpoint, origin).origin === origin);
+    const bound = expectedUserId && sameOrigin;
     return withStorageDeadline(async requestSignal => {
-        const res = await fetch(`${baseUrl}${path}`, {
+        const res = await fetch(endpoint, {
             method: 'POST',
             credentials: 'include',
+            ...(bound && { redirect: 'error' }),
             headers: {
                 'Content-Type': 'application/json',
                 'x-or3-cloud-intent': CLOUD_MUTATION_INTENT,
+                ...(bound && { 'x-or3-account-id': expectedUserId }),
             },
             body: JSON.stringify(body),
             signal: requestSignal,
@@ -121,7 +130,7 @@ export function createGatewayStorageProvider(
                 expires_in_ms: input.expiresInMs,
                 disposition: input.disposition,
                 file_kind_capability: FILE_KIND_CAPABILITY,
-            }, baseUrl, input.signal);
+            }, baseUrl, input.signal, input.expectedUserId);
 
             return {
                 url: result.url,
@@ -151,7 +160,7 @@ export function createGatewayStorageProvider(
                 expires_in_ms: input.expiresInMs,
                 disposition: input.disposition,
                 file_kind_capability: FILE_KIND_CAPABILITY,
-            }, baseUrl, input.signal);
+            }, baseUrl, input.signal, input.expectedUserId);
 
             return {
                 url: result.url,
@@ -178,7 +187,7 @@ export function createGatewayStorageProvider(
                 height: input.meta.height,
                 page_count: input.meta.pageCount,
                 file_kind_capability: FILE_KIND_CAPABILITY,
-            }, baseUrl, input.signal);
+            }, baseUrl, input.signal, input.expectedUserId);
         },
 
         async deleteObject(input): Promise<void> {
@@ -186,7 +195,7 @@ export function createGatewayStorageProvider(
                 workspace_id: input.workspaceId,
                 hash: input.hash,
                 storage_id: input.storageId,
-            }, baseUrl, input.signal);
+            }, baseUrl, input.signal, input.expectedUserId);
         },
     };
 }

@@ -411,6 +411,9 @@ export default defineNuxtConfig({
                 },
             },
         },
+    ui: {
+        experimental: { componentDetection: ['Modal', 'DropdownMenu', 'Popover', 'Toast', 'Toaster'] },
+    },
     // Load Tailwind + theme variables globally
     css: ['~/assets/css/fonts.css', '~/assets/css/main.css'],
     postcss: {
@@ -940,6 +943,23 @@ export default defineNuxtConfig({
                 const deny = [...(fs?.deny ?? []), ...paths.map(path => path.replace(/[\\*?[\]{}()|]/g, '\\$&'))];
                 Object.assign(config, { server: { ...config.server, fs: { ...fs, deny } } });
             }
+            // Scope IDs are repeated in thousands of selectors. Both renderers
+            // must derive the same IDs independent of module traversal order.
+            // Only shorten local components. Keep Vue's IDs for HMR and packages.
+            if (config.build && config.mode !== 'development') {
+                const app = resolve(__dirname, 'app');
+                const ids = new Map(readdirSync(app, { recursive: true, encoding: 'utf8' })
+                    .filter(file => file.endsWith('.vue')).sort()
+                    .map((file, index) => [resolve(app, file), index.toString(36)]));
+                const root = config.root ?? app;
+                const vue: NonNullable<typeof config.vue> = { ...config.vue };
+                vue.features = {
+                    ...vue.features,
+                    componentIdGenerator: (file, source, production, hash) =>
+                        production ? ids.get(resolve(root, file)) ?? hash(file + source) : hash(file),
+                };
+                Object.assign(config, { vue });
+            }
             if (!isClient) return;
             clientAssetsDir = resolve(config.root ?? __dirname, config.build?.outDir ?? '', config.build?.assetsDir ?? '');
             // Nuxt UI requests server transpilation for Reka. Nuxt also turns
@@ -961,6 +981,9 @@ export default defineNuxtConfig({
             // Clone the client output: mutating it also changes Nuxt's SSR config.
             Object.assign(config, { build: {
                 ...config.build,
+                // Let the browser fetch each font only when its glyphs are
+                // needed. Workbox already caches the emitted WOFF2 files.
+                assetsInlineLimit: (file: string) => /\.woff2$/i.test(file) ? false : undefined,
                 minify: 'terser',
                 terserOptions: { maxWorkers: 2, compress: { passes: 2 } },
                 rolldownOptions: {
@@ -968,6 +991,15 @@ export default defineNuxtConfig({
                     output: {
                         ...output,
                         strictExecutionOrder: true,
+                        assetFileNames(asset: import('rolldown').PreRenderedAsset) {
+                            for (const id of asset.originalFileNames ?? []) {
+                                const theme = /(?:^|\/)theme\/([a-z][a-z0-9-]*)\/styles\.css$/.exec(id.replaceAll('\\', '/'));
+                                if (theme) return `themes/${theme[1]}.[hash].css`;
+                            }
+                            return typeof output.assetFileNames === 'function'
+                                ? output.assetFileNames(asset)
+                                : output.assetFileNames ?? '_nuxt/[name].[hash][extname]';
+                        },
                         codeSplitting: {
                             ...splitting,
                             groups: [
@@ -1020,6 +1052,20 @@ export default defineNuxtConfig({
                                     maxSize: 2_000_000,
                                 },
                                 {
+                                    // All composer controls have the same layout contract;
+                                    // compress their scoped styles together on first use.
+                                    name: 'composer-styles',
+                                    test: /\/app\/theme\/[^/]+\/components\/ChatInput\.vue\?.*type=style/,
+                                    includeDependenciesRecursively: false,
+                                },
+                                {
+                                    // Reuse component CSS across workspace tabs. Keep landing,
+                                    // documentation and theme styles independently loadable.
+                                    name: 'workspace-styles',
+                                    test: (id: string) => /\/app\/(?:components|utils|pages)\/(?!lock-page\/|documentation\/).*\.vue\?.*type=style/.test(id.replaceAll('\\', '/')),
+                                    includeDependenciesRecursively: false,
+                                },
+                                {
                                     // A theme's definition and icons
                                     // are requested in sequence during activation.
                                     // Keep them together without pulling replacement
@@ -1044,6 +1090,25 @@ export default defineNuxtConfig({
                                         return null;
                                     },
                                     maxSize: 500_000,
+                                },
+                                // Coalesce internal splits inside each lazy feature without
+                                // pulling in dependencies owned by other routes.
+                                {
+                                    debugName: 'feature-modules',
+                                    includeDependenciesRecursively: false,
+                                    name(id: string) {
+                                        const path = id.replaceAll('\\', '/');
+                                        if (path.includes('/node_modules/@mermaid-js/parser/')) return 'diagram-parser';
+                                        if (path.includes('/node_modules/mermaid/dist/chunks/')) return 'diagram-renderers';
+                                        if (path.includes('/node_modules/reka-ui/')) return 'ui-controls';
+                                        if (path.includes('/packages/plugin-sdk/src/')) return 'plugin-sdk';
+                                        const feature = path.match(/\/app\/(?:pages|components|composables|utils|core)\/(admin|dashboard|marketplace|shop|search|connectors|documents|or-media|plugins|files|sidebar|projects|chat)\//);
+                                        if (feature) return 'feature-' + feature[1];
+                                        if (path.includes('/shared/plugins/')) return 'plugin-contracts';
+                                        if (path.includes('/shared/chat/')) return 'chat-contracts';
+                                        return null;
+                                    },
+                                    maxSize: 1_200_000,
                                 },
                             ],
                         },

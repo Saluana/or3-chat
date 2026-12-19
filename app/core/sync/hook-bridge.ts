@@ -11,7 +11,7 @@
  */
 import { type Transaction } from 'dexie';
 import { generateHLC, getDeviceId, hlcToOrderKey } from './hlc';
-import { LOCAL_ONLY_KV_NAMES } from '~~/shared/sync/local-only-kv';
+import { isLocalOnlyKvChange, LOCAL_ONLY_KV_NAMES } from '~~/shared/sync/local-only-kv';
 import type { PendingOp, ChangeStamp, Tombstone } from '~~/shared/sync/types';
 import { logicalStoreName, type Or3DB } from '~/db/client';
 import { useHooks } from '~/core/hooks/useHooks';
@@ -147,7 +147,10 @@ export class HookBridge {
      * coalescing hint. Protected stores retain every revision before binding.
      * Only the outbox coalesces after checking account and history ownership.
      */
+    belongsTo(db: Or3DB) { return this.db === db; }
+
     start(_options: { coalesceUnsent?: boolean } = {}): void {
+        (this.db as Partial<Or3DB>).markCaptureInstalled?.();
         if (this.hooksInstalled) {
             this.captureEnabled = true;
             return;
@@ -338,14 +341,7 @@ export class HookBridge {
         }
 
         // Filter out blocked KV keys (large caches, secrets, device-local data)
-        if (tableName === 'kv') {
-            const kvName = (safePayload.name as string | undefined) ?? pk.replace('kv:', '');
-
-            // Allow plugins to extend the blocklist (untyped hook, use raw engine)
-            if (getLocalOnlyKvNames().has(kvName)) {
-                return; // Skip this key, don't capture for sync
-            }
-        }
+        if (tableName === 'kv' && isLocalOnlyKvChange(tableName, pk, safePayload, getLocalOnlyKvNames())) return;
 
         // Skip messages that are still streaming (pending: true)
         // This avoids race conditions and reduces bandwidth - only sync finalized messages
@@ -568,6 +564,7 @@ const hookBridgeInstances = new Map<string, HookBridge>();
  * - Singleton is held in module state; use cleanup/reset in tests and HMR
  */
 export function getHookBridge(db: Or3DB): HookBridge {
+    if (db.isRetired) throw new DOMException('Workspace connection retired', 'AbortError');
     const key = db.name;
     const existing = hookBridgeInstances.get(key);
     if (existing) return existing;
@@ -593,8 +590,9 @@ export function _resetHookBridge(): void {
  * Purpose:
  * Stop and remove the HookBridge instance for a specific DB name.
  */
-export function cleanupHookBridge(dbName: string): void {
+export function cleanupHookBridge(dbName: string, expected?: Or3DB): void {
     const bridge = hookBridgeInstances.get(dbName);
+    if (bridge && expected && !bridge.belongsTo(expected)) return;
     if (bridge) {
         bridge.stop();
     }

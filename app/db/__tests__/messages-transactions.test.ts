@@ -26,6 +26,7 @@ vi.mock('../../core/hooks/useHooks', () => ({
     }),
 }));
 
+import { captureRetryRevision } from '../retry-revision';
 import { hardDeleteThread, softDeleteThread } from '../threads';
 import { Or3DB, setActiveWorkspaceDb, evictWorkspaceDb } from '../client';
 import { ref, defineComponent, h } from 'vue';
@@ -42,6 +43,7 @@ import { pluginOk } from '@or3/plugin-sdk';
 import { makeAssistantPersister, startForegroundGenerationHeartbeat } from '~/utils/chat/useAi-internal/persistence';
 import {
     appendMessage,
+    appendMessageToDb,
     softDeleteMessage,
     hardDeleteMessage,
     upsertMessage,
@@ -895,6 +897,58 @@ describe('message transaction and ordering contracts', () => {
         await write;
         expect(await db.messages.get(initial.id)).toEqual(latest);
     });
+
+    it.each(['before', 'during', 'edited', 'new generation', 'changed tool', 'deleted', 'later revision'] as const)(
+        'retries only the same background answer when sync finishes %s', async phase => {
+            const db = testState.db!;
+            await db.threads.put(makeThread('t'));
+            const prompt = makeMessage('prompt', 't', 0);
+            const content = {
+                content: 'same answer', generation_id: 'generation', generation_mode: 'background',
+                background_history_version: 1, generation_state: 'complete', background_job_status: 'complete',
+                tool_calls: [{ id: 'call', result: 'original' }],
+            };
+            const projected = makeMessage('answer', 't', 1, {
+                role: 'assistant', clock: 2, hlc: 'admission', op_id: 'admission-id', pending: false,
+                data: { ...content, background_job_id: 'job', background_job_attempt: 1 },
+            });
+            const synced = {
+                ...projected, clock: phase === 'later revision' ? 4 : 3, hlc: 'final', op_id: 'final-id',
+                order_key: 'final-order', updated_at: 101, deleted: phase === 'deleted',
+                data: { ...content,
+                    ...(phase === 'edited' ? { content: 'edited' } : {}),
+                    ...(phase === 'new generation' ? { generation_id: 'another' } : {}),
+                    ...(phase === 'changed tool' ? { tool_calls: [{ id: 'call', result: 'different' }] } : {}),
+                },
+            };
+            await db.messages.bulkPut([prompt, projected]);
+            const replace = [prompt, projected].map(captureRetryRevision);
+            expect(Object.keys(replace[1]!).sort()).toEqual(['clock', 'hlc', 'id']);
+            if (phase === 'before') await db.messages.put(synced);
+            else {
+                let changed = false;
+                testState.doAction.mockImplementation(async (name: string) => {
+                    if (name !== 'db.messages.upsert:action:before' || changed) return;
+                    changed = true;
+                    await db.messages.put(synced);
+                });
+            }
+            const attempt = appendMessageToDb(db, { id: 'retry', role: 'user', thread_id: 't' }, { replace });
+            if (phase === 'before' || phase === 'during') {
+                await expect(attempt).resolves.toMatchObject({ id: 'retry' });
+                const archived = await db.messages.get('answer');
+                expect(archived).toMatchObject({ clock: 4, order_key: 'final-order',
+                    data: { ...content, superseded_by: 'retry' } });
+                expect(archived?.data).not.toHaveProperty('background_job_id');
+                expect(archived?.data).not.toHaveProperty('background_job_attempt');
+            } else {
+                await expect(attempt).rejects.toThrow(/Retry target changed/);
+                expect(await db.messages.get('answer')).toEqual(synced);
+                expect(await db.messages.get('prompt')).toEqual(prompt);
+                expect(await db.messages.get('retry')).toBeUndefined();
+            }
+        }
+    );
 
     // Failure inventory: asynchronous before-hooks must finish before the write;
     // after-hook failures must not turn an already committed append into retry.

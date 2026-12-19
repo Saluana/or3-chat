@@ -1,4 +1,4 @@
-import Dexie from 'dexie';
+import Dexie, { type Transaction } from 'dexie';
 import { policyNumber } from '../../shared/config/operator-policy';
 import { workspaceRevision } from '~~/shared/posts/workspace-revision';
 import { WORKSPACE_CHANGE_KEY } from '~~/shared/posts/document-change';
@@ -234,12 +234,16 @@ export async function prepareDocumentRevision(input: {
     return { manifest, rows };
 }
 
+// Dexie returns null outside a transaction, even in versions typing it as required.
+function requireRevisionTransaction(db: Or3DB, tx: Transaction | null) {
+    if (!tx || tx.db !== db || tx.mode !== 'readwrite')
+        throw new Error('Document revisions require the captured posts write transaction.');
+}
+
 export async function writePreparedDocumentRevisionInTx(
     db: Or3DB, prepared: Awaited<ReturnType<typeof prepareDocumentRevision>>,
 ) {
-    const tx = Dexie.currentTransaction;
-    if (!tx || tx.db !== db || tx.mode !== 'readwrite')
-        throw new Error('Document revisions require the captured posts write transaction.');
+    requireRevisionTransaction(db, Dexie.currentTransaction);
     // Serialize concurrent tabs under the posts write lock.
     for (const row of await manifestRows(prepared.manifest.documentId, db)) {
         const prior = parseManifest(row);

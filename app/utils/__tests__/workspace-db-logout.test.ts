@@ -13,7 +13,7 @@ vi.mock('dexie', () => ({
 
 vi.mock('~/db/client', () => ({
     evictWorkspaceDb: vi.fn(),
-    getActiveWorkspaceId: () => null,
+    getActiveWorkspaceId: () => null, getWorkspaceGeneration: () => 1,
     getDefaultDb: () => ({ name: 'or3-db' }),
 }));
 
@@ -61,6 +61,46 @@ describe('clearWorkspaceDbsOnLogout', () => {
         await clearWorkspaceDbsOnLogout(() => true, defaultPolicy);
 
         expect(deleteDb.mock.calls.map(([name]) => name).sort()).toEqual(expected);
+    });
+
+    it.each(['keep', 'clear'] as const)('retries an interrupted policy lookup before honoring %s', async policy => {
+        const { clearWorkspaceDbsOnLogout, rememberWorkspaceCacheAccount } = await import('~/utils/workspace-db-logout');
+        rememberWorkspaceCacheAccount('ws', 'a');
+        getKvByName.mockRejectedValueOnce(new DOMException('interrupted', 'AbortError')).mockResolvedValue({ value: policy });
+        await clearWorkspaceDbsOnLogout(() => true, policy === 'keep' ? 'clear' : 'keep', 'a');
+        expect(getKvByName).toHaveBeenCalledTimes(2);
+        expect(deleteDb).toHaveBeenCalledTimes(policy === 'clear' ? 1 : 0);
+    });
+
+    it.each(['keep', 'clear'] as const)('quarantines an unreadable policy until a verified %s on reload', async policy => {
+        const { PENDING_LOGOUT_PREFIX } = await import('~/composables/auth/offline-workspace');
+        const { clearWorkspaceDbsOnLogout, rememberWorkspaceCacheAccount, resumePendingWorkspaceLogout } =
+            await import('~/utils/workspace-db-logout');
+        rememberWorkspaceCacheAccount('ws', 'a');
+        getKvByName.mockRejectedValue(new DOMException('storage unavailable', 'SecurityError'));
+        await clearWorkspaceDbsOnLogout(() => true, 'clear', 'a');
+        expect(deleteDb).not.toHaveBeenCalled();
+        expect(localStorage.getItem(PENDING_LOGOUT_PREFIX + 'ws')).toBeTruthy();
+        rememberWorkspaceCacheAccount('ws', 'b');
+        getKvByName.mockResolvedValue({ value: policy });
+        await resumePendingWorkspaceLogout();
+        expect(deleteDb).toHaveBeenCalledTimes(policy === 'clear' ? 1 : 0);
+        expect(localStorage.getItem(PENDING_LOGOUT_PREFIX + 'ws')).toBeNull();
+    });
+
+    it('keeps a failed deletion isolated until the original policy can be applied on restart', async () => {
+        const { PENDING_LOGOUT_PREFIX } = await import('~/composables/auth/offline-workspace');
+        const { clearWorkspaceDbsOnLogout, rememberWorkspaceCacheAccount, resumePendingWorkspaceLogout } =
+            await import('~/utils/workspace-db-logout');
+        rememberWorkspaceCacheAccount('ws', 'a');
+        getKvByName.mockResolvedValue({ value: 'clear' });
+        deleteDb.mockRejectedValueOnce(new DOMException('Interrupted delete', 'AbortError'));
+        await clearWorkspaceDbsOnLogout(() => true, 'keep', 'a');
+        expect(localStorage.getItem(PENDING_LOGOUT_PREFIX + 'ws')).toBeTruthy();
+        rememberWorkspaceCacheAccount('ws', 'b');
+        await resumePendingWorkspaceLogout();
+        expect(deleteDb).toHaveBeenCalledTimes(2);
+        expect(localStorage.getItem(PENDING_LOGOUT_PREFIX + 'ws')).toBeNull();
     });
 
     it('does not destroy a workspace when cleanup expires during its policy lookup', async () => {

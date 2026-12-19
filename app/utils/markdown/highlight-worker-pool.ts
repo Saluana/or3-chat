@@ -23,8 +23,14 @@ export function highlightThemeKey(theme: ShikiThemeConfig) {
     return JSON.stringify(typeof theme === 'string' ? theme : [theme.light, theme.dark]);
 }
 
+export function highlightColorScheme(): MediaQueryList | undefined {
+    return typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+        ? window.matchMedia('(prefers-color-scheme: dark)')
+        : undefined;
+}
+
 export function resolveHighlightTheme(theme?: ShikiThemeConfig): ShikiThemeConfig {
-    return theme || (typeof window !== 'undefined' && window.matchMedia?.('(prefers-color-scheme: dark)').matches
+    return theme || (highlightColorScheme()?.matches
         ? 'github-dark' : 'github-light');
 }
 
@@ -183,7 +189,7 @@ export function createHighlightWorkerPool(createWorker: () => Worker) {
             if (!worker) {
                 const instance = createWorker();
                 worker = instance;
-                instance.onmessage = (event: MessageEvent<HighlightResponse>) => {
+                instance.onmessage = (event: MessageEvent<HighlightResponse | null | undefined>) => {
                     const finished = active;
                     const data = event.data;
                     if (worker !== instance || !finished || data?.id !== finished.input.id) return;

@@ -8,6 +8,7 @@ import { OutboxManager } from '../outbox-manager';
 import { getHookBridge, _resetHookBridge } from '../hook-bridge';
 import { FULL_HISTORY_PULL_RETENTION, type PendingOp, type PushBatch, type PushResult, type SyncProvider } from '~~/shared/sync/types';
 import { testUuid } from './sync-test-utils';
+import { prepareSyncWrite } from '~~/shared/sync/prepare-sync-write';
 
 vi.mock('~/core/hooks/useHooks', () => ({ useHooks: () => ({ doAction: vi.fn(async () => undefined) }) }));
 
@@ -221,6 +222,42 @@ describe('outbox durable recovery integration', () => {
         await outbox.flush();
         expect(push).toHaveBeenCalledTimes(2);
         expect(await db.pending_ops.count()).toBe(0);
+    });
+
+    it('captures a compact workflow tombstone and reuses its original wire bytes after a lost reply', async () => {
+        const task = { ...message('workflow'), data: { type: 'workflow-execution', nodeOutputs: { answer: 'x'.repeat(280_000) } } };
+        const payloads: string[] = [];
+        const push = vi.fn(async ({ ops }: PushBatch) => {
+            const item = ops[0]!;
+            prepareSyncWrite(item);
+            payloads.push(JSON.stringify([item.stamp, item.payload]));
+            if (payloads.length === 2) throw new TypeError('lost response');
+            return accepted(ops);
+        });
+        const outbox = manager(provider(push));
+        await db.transaction('rw', getWriteTxTableNames(db, 'messages'), () => db.messages.put(task));
+        await outbox.flush();
+        await db.transaction('rw', getWriteTxTableNames(db, 'messages'), () =>
+            db.messages.put({ ...task, deleted: true, updated_at: 2, clock: 2 }));
+        const [captured] = await db.pending_ops.toArray();
+        expect(captured).toMatchObject({ operation: 'delete', payload: { id: 'workflow', thread_id: 'thread-1', clock: 2, deleted: true } });
+        expect(JSON.stringify(captured!.payload).length).toBeLessThan(1024);
+        await outbox.flush();
+        await db.pending_ops.toCollection().modify({ nextAttemptAt: 0 });
+        await outbox.flush();
+        expect(payloads).toHaveLength(3);
+        expect(payloads[2]).toBe(payloads[1]);
+        expect((await db.messages.get('workflow'))?.data).toEqual(task.data);
+        expect(await db.pending_ops.count()).toBe(0);
+    });
+
+    it('does not re-compact an attempted legacy delete under its previous operation ID', async () => {
+        const original = { ...op('held-message'), operation: 'delete' as const, attempts: 1, status: 'retry_wait' as const,
+            payload: { id: 'held-message', data: { output: 'x'.repeat(280_000) }, deleted: true } };
+        await db.pending_ops.put(original);
+        const push = vi.fn(async ({ ops }: PushBatch) => accepted(ops));
+        await manager(provider(push)).flush();
+        expect(push.mock.calls[0]![0].ops[0]).toMatchObject({ stamp: original.stamp, payload: original.payload });
     });
 
     it('pushes a valid sibling while preserving a locally oversized operation for export', async () => {

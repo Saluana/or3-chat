@@ -15,6 +15,7 @@ import { requireCloudMutation } from '../../utils/security/cloud-mutation';
 import { createError, defineEventHandler } from 'h3';
 import { z } from 'zod';
 import { requireCan } from '../../auth/can';
+import { requireExpectedStorageAccount } from '../../storage/gateway/expected-account';
 import { resolveSessionContext } from '../../auth/session';
 import { getActiveStorageGatewayAdapter } from '../../storage/gateway/registry';
 import { getActiveSyncGatewayAdapter } from '../../sync/gateway/registry';
@@ -36,6 +37,7 @@ export default defineEventHandler(async (event) => {
     requireCloudMutation(event);
 
     const session = await resolveSessionContext(event);
+    requireExpectedStorageAccount(event, session.user?.id);
     if (!session.authenticated || !session.user) {
         throw createError({ statusCode: 401, statusMessage: 'Unauthorized' });
     }

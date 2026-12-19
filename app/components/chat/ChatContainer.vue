@@ -133,13 +133,17 @@
 
         <!-- First-run welcome: true modal layer above mobile input (z-40) -->
         <Teleport to="body">
-            <div
-                v-if="showWelcomeCard"
-                class="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-[color:color-mix(in_oklab,var(--md-scrim,#000)_45%,transparent)] p-4"
-                data-welcome-backdrop
-            >
-                <ChatWelcomeCard @dismiss="onWelcomeDismiss" />
-            </div>
+            <Transition name="chat-welcome" appear :css="viewActive && welcomeContextReady">
+                <div
+                    v-if="showWelcomeCard"
+                    class="fixed inset-0 z-50 bg-[color:color-mix(in_oklab,var(--md-scrim,#000)_45%,transparent)]"
+                    data-welcome-backdrop
+                    @pointerdown.self.prevent
+                    @click.self="welcomeCardRef?.dismissFromBackdrop()"
+                >
+                    <ChatWelcomeCard ref="welcomeCardRef" @dismiss="onWelcomeDismiss" />
+                </div>
+            </Transition>
         </Teleport>
 
         <!-- Input area overlay -->
@@ -203,7 +207,6 @@
                 @beforeinput.capture.once="prewarmComposer"
                 :class="[
                     'chat-inner-input-container',
-                    { 'flex-col': showMobileNavigation },
                     innerInputContainerClass,
                     innerInputContainerProps?.class ?? '',
                     'relative',
@@ -275,6 +278,8 @@
                     :mobile-nav="mobileNav"
                     :at-start="emptyChatEligible"
                 />
+                <!-- Reserve the bar before the client can resolve workspace actions. -->
+                <div v-else-if="!mounted && mobileNav" class="chat-mobile-nav" aria-hidden="true" />
             </div>
         </div>
     </main>
@@ -492,6 +497,7 @@ const emit = defineEmits<{
 // ── First-run welcome card ──────────────────────────────────────────────
 // Shown only when the chat is empty AND the user has no usable OpenRouter
 // key. Disappears automatically once a key exists; dismissal is persisted.
+const welcomeCardRef = ref<InstanceType<typeof ChatWelcomeCard> | null>(null);
 const WELCOME_DISMISS_KV_KEY = 'or3_welcome_card_dismissed';
 // Teleports remain in body when KeepAlive caches their chat view. Presentation
 // must follow the same activity boundary as the view's other UI work.
@@ -2371,6 +2377,19 @@ defineExpose({ visibleThreadId, captureViewState, restoreViewState, scrollToMess
 </script>
 
 <style>
+@media (max-width: 767px) and (prefers-reduced-motion: no-preference) {
+    .chat-welcome-enter-active, .chat-welcome-leave-active {
+        transition: opacity 190ms ease;
+    }
+    .chat-welcome-enter-from, .chat-welcome-leave-to {
+        opacity: 0;
+        --welcome-slide: 100%;
+    }
+    [data-welcome-backdrop]:not(.chat-welcome-leave-active) > .welcome-dragging {
+        transition: none;
+    }
+}
+
 .chat-inner-input-container:has(:is([contenteditable="true"], textarea, input):focus) > .chat-mobile-nav {
     display: none;
 }

@@ -1,3 +1,4 @@
+import { retryBootImport } from '~/utils/retry-boot-import';
 import { cancelFilePolicyRequests, subscribeVerifiedFilePolicy } from '~/core/storage/file-policy';
 import {
     registerStorageProvider,
@@ -22,27 +23,18 @@ export default defineNuxtPlugin(async (nuxtApp) => {
         return;
     }
 
-    // A deferred import may finish after the app or plugin was replaced.
-    let disposed = false;
-    const cancelStartup = () => { disposed = true; };
-    nuxtApp.vueApp.onUnmount(cancelStartup);
-    import.meta.hot?.dispose(cancelStartup);
     // Both modules load together.
     const loadStorageModules = () => Promise.all([
         import('~/core/storage/providers/gateway-storage-provider'),
         import('~/core/storage/transfer-queue'),
     ]);
-    const loadedStorageModules = () => loadStorageModules().catch((error: unknown) => {
-        console.error('[storage] Failed to register storage provider:', error);
-        return null;
-    });
-    // Transfers render nothing on the first paint. A signed-out page starts
-    // them when idle; a signed-in page right after its first paint.
-    const startDeferred = async () => {
-        if (disposed) return;
-        const modules = await loadedStorageModules();
-        if (!disposed && modules) nuxtApp.runWithContext(() => startStorageTransfers(modules));
-    };
+    const { start: startDeferred, cancel } = retryBootImport(
+        loadStorageModules,
+        modules => nuxtApp.runWithContext(() => startStorageTransfers(modules)),
+        error => console.error('[storage] Failed to start storage transfers:', error),
+    );
+    nuxtApp.vueApp.onUnmount(cancel);
+    import.meta.hot?.dispose(cancel);
     if (isSignedOutSsrBoot(nuxtApp)) {
         void deferSessionBootTask(nuxtApp, 'storage transfers', startDeferred);
         return;
@@ -86,7 +78,7 @@ export default defineNuxtPlugin(async (nuxtApp) => {
         const stop = watch(
             () => ({ session: sessionData.value?.appAccessAllowed === false ? null : sessionData.value?.session, enabled: cloudEnabled.value }),
             ({ session, enabled }) => {
-                const workspaceId = session?.authenticated && session.workspace && canUseOfflineWorkspaceDb(session.workspace.id, session.user?.id)
+                const workspaceId = session?.authenticated && session.user?.id && session.workspace && canUseOfflineWorkspaceDb(session.workspace.id, session.user?.id)
                     ? session.workspace?.id ?? null
                     : null;
                 const scope = JSON.stringify([workspaceId, session?.user?.id, enabled]);
@@ -121,7 +113,7 @@ export default defineNuxtPlugin(async (nuxtApp) => {
         );
         const stopDb = subscribeActiveWorkspaceDb(() => {
             const session = sessionData.value?.appAccessAllowed === false ? null : sessionData.value?.session;
-            queue?.setWorkspaceId(session?.authenticated && session.workspace && canUseOfflineWorkspaceDb(session.workspace.id, session.user?.id)
+            queue?.setWorkspaceId(session?.authenticated && session.user?.id && session.workspace && canUseOfflineWorkspaceDb(session.workspace.id, session.user?.id)
                 ? session.workspace.id : null,
                 session?.authenticated ? session.user?.id ?? null : null);
         });

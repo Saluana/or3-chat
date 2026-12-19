@@ -21,6 +21,7 @@ import {
     STORAGE_CONTROL_BODY_LIMIT_BYTES,
 } from '../../utils/security/limited-json-body';
 import { z } from 'zod';
+import { requireExpectedStorageAccount } from '../../storage/gateway/expected-account';
 import { resolveSessionContext } from '../../auth/session';
 import { requireStorageWorkspaceAccess } from '../../utils/storage/workspace-access';
 import { requireCan } from '../../auth/can';
@@ -87,6 +88,7 @@ export default defineEventHandler(async (event) => {
     }
 
     const session = await resolveSessionContext(event);
+    requireExpectedStorageAccount(event, session.user?.id);
     requireCan(session, 'workspace.write', {
         kind: 'workspace',
         id: body.data.workspace_id,
