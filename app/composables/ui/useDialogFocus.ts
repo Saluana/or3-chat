@@ -55,7 +55,7 @@ export function useDialogFocus(
             if (event.key !== 'Tab' || event.altKey || event.ctrlKey || event.metaKey) return;
             if (event.defaultPrevented) {
                 // Reka may have handled an edge before this handler runs.
-                (document.activeElement as HTMLElement | null)?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+                (document.activeElement as HTMLElement | null)?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
                 return;
             }
             const dialog = event.currentTarget as HTMLElement;
@@ -70,8 +70,8 @@ export function useDialogFocus(
             const next = (current + (event.shiftKey ? -1 : 1) + controls.length) % controls.length;
             event.preventDefault();
             event.stopImmediatePropagation();
-            controls[next]?.focus();
-            controls[next]?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+            controls[next]?.focus({ preventScroll: true });
+            controls[next]?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
         },
         onCloseAutoFocus(event: Event) {
             options()?.onCloseAutoFocus?.(event);
@@ -79,7 +79,10 @@ export function useDialogFocus(
             event.preventDefault();
             const target = opener;
             // A mouse/touch opener shouldn't light up its focus ring (or tooltip) on return.
-            const restoreOptions = openedByPointer ? { focusVisible: false } as FocusOptions : undefined;
+            const restoreOptions = {
+                preventScroll: true,
+                ...(openedByPointer && { focusVisible: false }),
+            } as FocusOptions;
             opener = null;
             openedByPointer = false;
             // Reka removes the outgoing focus scope and aria-hidden siblings
@@ -95,13 +98,18 @@ export function useDialogFocus(
                 if (usable(active) && (active.isContentEditable || active.matches('input, textarea'))) return;
                 if (usable(target)) {
                     target.focus(restoreOptions);
+                    target.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
                     return;
                 }
                 // The original control may have vanished or become inert on resize.
-                const fallback = Array.from(document.querySelectorAll<HTMLElement>(
+                const candidates = Array.from(document.querySelectorAll<HTMLElement>(
                     '[role="dialog"][data-state="open"] button, button[aria-label="Open sidebar"], [role="textbox"][aria-label="Message input"]'
-                )).find(usable);
-                fallback?.focus();
+                )).filter(usable);
+                const fallback = window.matchMedia?.('(pointer: coarse)').matches
+                    ? candidates.find(el => el.matches('button')) ?? candidates[0]
+                    : candidates[0];
+                fallback?.focus(restoreOptions);
+                fallback?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
             });
         },
     }));

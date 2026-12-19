@@ -44,7 +44,7 @@
         <Transition name="or3-reveal" @before-leave="makeLeavingInert">
         <div
             v-if="loading && !runs.length"
-            class="flex-1 space-y-3 overflow-hidden px-3 py-4"
+            class="or3-loading-delay flex-1 space-y-3 overflow-hidden px-3 py-4"
             aria-label="Loading activity"
         >
             <USkeleton v-for="index in 5" :key="index" class="h-20 w-full" />

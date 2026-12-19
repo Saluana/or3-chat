@@ -200,7 +200,7 @@ watch([allowed, storageKey, () => JSON.stringify(props.source), () => props.prev
             </div>
         </div>
         <template v-else>
-            <p v-if="busy && !rows.length && !subscription?.state.values" role="status">Loading…</p>
+            <p v-if="busy && !rows.length && !subscription?.state.values" role="status" class="or3-loading-delay">Loading…</p>
             <ul v-if="!source.bindings" class="m-0 list-none divide-y divide-default p-0">
                 <li v-for="(row, i) in rows" :key="i" class="py-2 [overflow-wrap:anywhere]">
                     <a v-if="row.link" :href="row.link" target="_blank" rel="noopener noreferrer" class="font-medium underline underline-offset-2 hover:text-primary">

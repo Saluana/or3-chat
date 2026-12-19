@@ -60,7 +60,7 @@
             <p v-if="siteCatalogError" class="mt-3 text-sm text-[var(--md-sys-color-error,#b91c1c)] break-words" role="alert">{{ siteCatalogError }}</p>
             <p v-else-if="siteCatalogLoaded && !siteCatalogConfigured" class="mt-3 text-sm opacity-70">This site is not connected to a marketplace.</p>
             <p v-else-if="siteCatalogLoaded && siteCatalogCards.length === 0" class="mt-3 text-sm opacity-70">No plugins match this search.</p>
-            <ul v-else class="mt-3 space-y-2">
+            <ul v-else :aria-busy="siteCatalogLoading" :inert="siteCatalogLoading" class="mt-3 space-y-2">
                 <li v-for="card in siteCatalogCards" :key="card.pluginId" class="min-w-0 rounded border border-[var(--md-outline-variant)] p-3">
                     <div class="flex flex-wrap items-start justify-between gap-3">
                         <div class="min-w-0">
@@ -158,7 +158,7 @@
                 <span class="font-mono">{{ configuredPluginModules.join(', ') }}</span>
             </div>
 
-            <div v-if="pending" class="or3-loading-delay animate-pulse space-y-4">
+            <div v-if="!pageData && !pageError" class="or3-loading-delay animate-pulse space-y-4">
                 <div class="h-10 bg-[var(--md-surface-container-highest)] rounded w-full"></div>
                 <div class="h-24 bg-[var(--md-surface-container-highest)] rounded w-full"></div>
                 <div class="h-24 bg-[var(--md-surface-container-highest)] rounded w-full"></div>
@@ -168,7 +168,7 @@
                 No source plugins installed. Use Dashboard &gt; Marketplace for reviewed packages.
             </div>
 
-            <div v-else class="space-y-4">
+            <div v-else :inert="pending" :aria-busy="pending" class="space-y-4">
                 <div
                     v-for="plugin in plugins"
                     :key="plugin.id"
@@ -297,7 +297,7 @@
             </div>
         </details>
 
-        <div id="managed-v2"
+        <div id="managed-v2" :aria-busy="pending" :inert="pending"
             v-if="v2Packages.length > 0"
             class="p-4 rounded-[var(--md-sys-shape-corner-medium,12px)] border border-[var(--md-outline-variant)] bg-[var(--md-surface)]"
         >
@@ -583,7 +583,7 @@ const {
     credentials: 'include',
     server: false,
     immediate: false,
-    key: computed(() => `admin:plugins:${selectedWorkspaceId.value ?? 'instance'}`),
+    key: computed(() => `admin:plugins:${session.value?.kind}:${selectedWorkspaceId.value ?? 'instance'}`),
     watch: false,
     dedupe: 'cancel',
 });
@@ -610,29 +610,40 @@ function updateFor(card: SiteCatalogCard) {
     if (policy.approvedRelease.version !== installed) return 'Finish update';
     return card.latestRelease?.version && installed !== card.latestRelease.version ? 'Review update' : null;
 }
+let catalogRevision = 0;
+onBeforeUnmount(() => { catalogRevision++; });
 async function loadSiteCatalog() {
-    if (!canManageSitePlugins.value || siteCatalogLoading.value) return;
+    if (!canManageSitePlugins.value) return;
+    const request = ++catalogRevision;
     siteCatalogLoading.value = true;
     siteCatalogError.value = null;
     try {
         const result = await $fetch<{ configured: boolean; catalog: { items?: SiteCatalogCard[]; total?: number } | null; policies: SiteCatalogPolicy[] }, '/api/admin/plugins/site-catalog'>('/api/admin/plugins/site-catalog', {
             query: { search: siteCatalogSearch.value.trim(), page: siteCatalogPage.value, pageSize: 24 },
         });
+        if (request !== catalogRevision || !canManageSitePlugins.value) return;
         siteCatalogConfigured.value = result.configured;
         siteCatalogCards.value = result.catalog?.items ?? [];
         siteCatalogTotal.value = result.catalog?.total ?? 0;
         siteCatalogPolicies.value = result.policies;
         siteCatalogLoaded.value = true;
     } catch (error) {
+        if (request !== catalogRevision) return;
         siteCatalogError.value = parseErrorMessage(error, 'Could not load site catalog');
     } finally {
-        siteCatalogLoading.value = false;
+        if (request === catalogRevision) siteCatalogLoading.value = false;
     }
 }
 function searchSiteCatalog() { siteCatalogPage.value = 1; void loadSiteCatalog(); }
 function changeSiteCatalogPage(delta: number) { siteCatalogPage.value += delta; void loadSiteCatalog(); }
 onMounted(() => {
-    watch(canManageSitePlugins, (allowed) => { if (allowed) void loadSiteCatalog(); }, { immediate: true });
+    watch(canManageSitePlugins, (allowed) => {
+        catalogRevision++;
+        siteCatalogCards.value = [];
+        siteCatalogPolicies.value = [];
+        siteCatalogLoaded.value = siteCatalogLoading.value = false;
+        if (allowed) void loadSiteCatalog();
+    }, { immediate: true, flush: 'sync' });
 });
 type ReleasePreview = {
             name?: string; releaseId: string; packageTreeSha256: string; authoritySha256: string;

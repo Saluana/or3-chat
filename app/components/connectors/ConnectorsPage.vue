@@ -522,7 +522,7 @@ async function submitDraft() {
 
 <template>
     <div ref="page" class="dashboard-page-frame connectors-page text-sm" :class="{ 'min-h-full': cloudPlanRequired }">
-        <p v-if="!ready" class="supporting-text opacity-70" role="status">Loading connectors…</p>
+        <p v-if="!ready" class="or3-loading-delay supporting-text opacity-70" role="status">Loading connectors…</p>
         <p v-else-if="!supported" class="supporting-text">Connectors aren’t available on this site yet.</p>
 
         <SidebarEmptyState
@@ -756,7 +756,7 @@ async function submitDraft() {
                                 <UBadge size="md" variant="soft" :color="connectorStatusBadge[connector.status].color">
                                     {{ connectorStatusBadge[connector.status].label }}
                                 </UBadge>
-                                <UIcon v-if="connector.testing" :name="icons.loaderCircle" class="size-4 animate-spin" aria-hidden="true" />
+                                <span v-if="connector.testing" class="or3-loading-delay inline-flex"><UIcon :name="icons.loaderCircle" class="size-4 animate-spin" aria-hidden="true" /></span>
                                 <span v-if="connector.testing" class="sr-only">Checking {{ connector.name }}</span>
                             </span>
                         </div>

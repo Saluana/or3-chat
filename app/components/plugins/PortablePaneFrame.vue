@@ -217,15 +217,21 @@ async function interact(event: Event) {
     return;
   }
 }
+let themeFrame: number | undefined;
+const applied = new Map<string, string>();
+function queueTheme() {
+  if (themeFrame !== undefined || disposed) return;
+  themeFrame = requestAnimationFrame(() => {
+    themeFrame = undefined;
+    if (!disposed) theme();
+  });
+}
 function theme() {
   if (!doc || !frame.value) return;
   const outer = getComputedStyle(frame.value);
   const snapshot = readToolCardTheme(frame.value);
   const root = doc.documentElement;
-  root.style.colorScheme = snapshot.mode;
-  root.classList.toggle("dark", snapshot.mode === "dark");
-  for (const [k, v] of Object.entries(snapshot.tokens))
-    root.style.setProperty(k, v);
+  const tokens: Record<string, string> = { ...snapshot.tokens };
   for (const k of [
     "bg",
     "bg-muted",
@@ -243,7 +249,19 @@ function theme() {
     "warning",
   ]) {
     const name = "--ui-" + k;
-    root.style.setProperty(name, outer.getPropertyValue(name).trim());
+    tokens[name] = outer.getPropertyValue(name).trim();
+  }
+  if (root.style.colorScheme !== snapshot.mode) root.style.colorScheme = snapshot.mode;
+  root.classList.toggle("dark", snapshot.mode === "dark");
+  for (const name of applied.keys()) {
+    if (name in tokens) continue;
+    root.style.removeProperty(name);
+    applied.delete(name);
+  }
+  for (const [name, value] of Object.entries(tokens)) {
+    if (applied.get(name) === value) continue;
+    root.style.setProperty(name, value);
+    applied.set(name, value);
   }
 }
 function render() {
@@ -262,9 +280,10 @@ function load() {
   dom = createPaneDom(doc, (input) => Boolean(pending.get(input)));
   for (const name of ["click", "keydown", "input"])
     doc.addEventListener(name, interact);
-  observer = new MutationObserver(theme);
-  observer.observe(document.documentElement, { attributes: true });
-  observer.observe(document.body, { attributes: true });
+  observer = new MutationObserver(queueTheme);
+  const attributeFilter = ["class", "style", "data-theme", "data-color-mode"];
+  observer.observe(document.documentElement, { attributeFilter });
+  observer.observe(document.body, { attributeFilter });
   theme();
   render();
 }
@@ -277,6 +296,7 @@ onBeforeUnmount(() => {
   disposed = true;
   for (const entry of timers.values()) clearInterval(entry.timer);
   observer?.disconnect();
+  if (themeFrame !== undefined) cancelAnimationFrame(themeFrame);
   media.dispose();
   for (const name of ["click", "keydown", "input"])
     doc?.removeEventListener(name, interact);

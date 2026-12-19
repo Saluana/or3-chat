@@ -681,7 +681,7 @@
                     "title": "Workspace start screen",
                     "category": "Workspaces",
                     "order": 2,
-                    "summary": "Customize and publish desktop and phone layouts, save widgets and resolve draft conflicts. Learn when widgets are ready, how sandboxed designs load, what requires a connection and how to manage local progress, live sources, alerts, connectors and tools."
+                    "summary": "Add widgets, preview desktop and phone layouts, close the editor with a private draft or publish to your workspace. Save widgets and resolve draft conflicts. Learn when widgets are ready, how sandboxed designs load, what requires a connection and how to manage local progress, live sources, alerts, connectors and tools."
                 },
                 {
                     "name": "provider-sqlite.md",

@@ -62,7 +62,7 @@ test.describe('Workspace chat home drafts', () => {
         await expect(publishButton).toBeEnabled();
         await expect(editor.getByText('Draft saved on this device')).toBeVisible();
         await undo.click();
-        await editor.getByRole('button', { name: 'Done' }).click();
+        await editor.getByRole('button', { name: 'Close editor' }).click();
         await customize.click();
         await expect(editor.getByRole('button', { name: 'Add widget', exact: true })).toBeVisible();
         await expect(publishButton).toBeDisabled();
@@ -153,7 +153,7 @@ test.describe('Workspace chat home drafts', () => {
         await heading.press('Enter');
         await expect(editor.getByRole('alert')).toHaveText('That value can’t be used here.');
         await expect(heading).toHaveText(lastValid);
-        await editor.getByRole('button', { name: 'Done', exact: true }).click();
+        await editor.getByRole('button', { name: 'Close editor', exact: true }).click();
         await customize.click();
         await selectHeading();
         await expect(heading).toHaveText(lastValid);

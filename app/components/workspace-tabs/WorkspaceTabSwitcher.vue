@@ -8,6 +8,7 @@
         description="Switch, close, or open another workspace tab."
         :content="dialogContent"
         data-testid="workspace-tab-switcher"
+        @after:leave="releaseClosingList"
     >
         <template #title>
             <span class="workspace-tab-switcher-heading">
@@ -72,21 +73,21 @@
                 aria-label="Open workspace tabs"
             >
                 <div
-                    v-for="tab in filteredTabs"
+                    v-for="tab in displayedTabs"
                     :key="tab.id"
                     class="workspace-tab-switcher-card"
-                    :class="{ 'is-active': tab.id === activeTabId }"
+                    :class="{ 'is-active': tab.id === displayedActiveTabId }"
                 >
                     <button
                         v-theme="
-                            tab.id === activeTabId
+                            tab.id === displayedActiveTabId
                                 ? 'shell.tab-active'
                                 : 'shell.tab'
                         "
                         type="button"
                         role="option"
                         class="workspace-tab-switcher-option"
-                        :aria-selected="tab.id === activeTabId"
+                        :aria-selected="tab.id === displayedActiveTabId"
                         @touchstart.passive="selectTabTouch.onTouchstart"
                         @touchmove.passive="selectTabTouch.onTouchmove"
                         @touchcancel="selectTabTouch.onTouchcancel"
@@ -128,7 +129,7 @@
                 </div>
 
                 <p
-                    v-if="filteredTabs.length === 0"
+                    v-if="displayedTabs.length === 0"
                     class="workspace-tab-switcher-empty"
                 >
                     No open tabs match “{{ query.trim() }}”.
@@ -165,7 +166,7 @@
 <script setup lang="ts">
 import { useTouchActivation } from '~/composables/ui/useTouchActivation';
 import { useDialogFocus } from '~/composables/ui/useDialogFocus';
-import { computed, ref, watch } from 'vue';
+import { computed, nextTick, ref, shallowRef, watch } from 'vue';
 import { isMobile } from '~/state/global';
 import type { ButtonProps } from '@nuxt/ui';
 import type { WorkspaceTab, WorkspaceTabStatus } from '~/core/workspace-tabs/types';
@@ -393,9 +394,37 @@ const filteredTabs = computed(() => {
     });
 });
 
+// While the dialog animates closed, keep showing the list it closed with:
+// activating a tab re-sorts "recent" and clearing the search would refill the
+// list underneath the leave animation. The query resets after the dialog has
+// left, or just before it opens again.
+const closingList = shallowRef<{ tabs: readonly WorkspaceTab[]; activeTabId: string }>();
+const shownClosingList = computed(() => open.value ? undefined : closingList.value);
+const displayedTabs = computed(() => shownClosingList.value?.tabs ?? filteredTabs.value);
+const displayedActiveTabId = computed(() => shownClosingList.value?.activeTabId ?? props.activeTabId);
+function freezeClosingList(): void {
+    const frozen = { tabs: filteredTabs.value, activeTabId: props.activeTabId };
+    closingList.value = frozen;
+    // A host that kept the dialog open must not leave a stale list behind.
+    void nextTick(() => {
+        if (open.value && closingList.value === frozen) closingList.value = undefined;
+    });
+}
+function releaseClosingList(): void {
+    if (open.value) return;
+    closingList.value = undefined;
+    query.value = '';
+}
+
 watch(open, (isOpen) => {
-    if (!isOpen) query.value = '';
-});
+    if (isOpen) {
+        closingList.value = undefined;
+        query.value = '';
+    } else if (!closingList.value) {
+        // Escape, Done or the overlay; activate() and onNewTab() froze already.
+        freezeClosingList();
+    }
+}, { flush: 'sync' });
 
 function iconFor(tab: WorkspaceTab): string {
     return tabIcon(tab, props.iconByTabId?.get(tab.id));
@@ -412,11 +441,14 @@ function statusLabel(tabId: string): string {
 const selectTabTouch = useTouchActivation((id: string) => activate(id));
 
 function activate(tabId: string): void {
+    // Snapshot before the host re-sorts the tabs in response.
+    freezeClosingList();
     emit('activate', tabId);
     open.value = false;
 }
 
 function onNewTab(): void {
+    freezeClosingList();
     emit('new-tab');
     open.value = false;
 }

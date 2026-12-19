@@ -10,7 +10,7 @@
             <UIcon name="i-heroicons-arrow-path" class="h-5 w-5 shrink-0 opacity-60" />
         </div>
 
-        <p v-if="loading" class="mt-5 text-sm opacity-60">Checking managed deployment…</p>
+        <p v-if="loading && !status" class="or3-loading-delay mt-5 text-sm opacity-60">Checking managed deployment…</p>
 
         <template v-else-if="status?.kind === 'unsupported' || status?.kind === 'unavailable'">
             <p class="mt-5 text-sm opacity-70">{{ status.reason }}</p>

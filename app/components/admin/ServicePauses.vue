@@ -8,7 +8,7 @@
         <UAlert v-else-if="state && !state.available" color="error" title="Pause policy unreadable"
             description="New uploads, background jobs, registrations and purchases are refused until it is replaced. Saving any pause rewrites it." />
         <p role="status" aria-live="polite" class="sr-only">{{ announcement }}</p>
-        <ul v-if="state" class="divide-y divide-[var(--md-outline-variant)]">
+        <ul v-if="state || !loadError" :class="{ invisible: !state }" :aria-busy="!state || saving" :inert="!state || saving || !!loadError" class="divide-y divide-[var(--md-outline-variant)]">
             <li v-for="kind in kinds" :key="kind.kind" class="flex flex-col gap-2 py-3 sm:flex-row sm:items-start sm:justify-between">
                 <div class="min-w-0">
                     <div class="font-medium">{{ kind.label }}</div>
@@ -85,6 +85,7 @@ async function load() {
     catch (error) { loadError.value = getMessage(error) || 'Try again.'; }
 }
 function open(kind: Kind) {
+    if (!state.value || saving.value || loadError.value) return;
     selected.value = kind;
     indefinite.value = true;
     const hour = new Date(Date.now() + 3_600_000);

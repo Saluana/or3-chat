@@ -28,6 +28,7 @@ import {
     type ThemeManifestEntry,
 } from '~/theme/_shared/theme-manifest';
 import { iconRegistry, type IconRegistryState } from '~/theme/_shared/icon-registry';
+import { getCachedSessionPayload } from '~/composables/auth/useSessionContext';
 import { useThemeSelection } from '~/composables/useThemeSelection';
 import { pickDefaultTheme } from '~/theme/_shared/default-theme';
 import { FALLBACK_THEME_NAME } from '~/theme/_shared/constants';
@@ -432,7 +433,7 @@ export default defineNuxtPlugin(async (nuxtApp) => {
      * This switches the active theme and persists the selection.
      */
     let templateWorkspace: string | null = null;
-    const setActiveTheme = async (themeName: string, isValid?: () => boolean, persist = true) => {
+    const setActiveTheme = async (themeName: string, isValid?: () => boolean, persist = true, commitWorkspace?: () => void) => {
         if (isValid && !isValid()) return;
         const transaction = activationCoordinator.begin();
         const canCommit = () => transaction.isCurrent() && (isValid?.() ?? true);
@@ -459,6 +460,7 @@ export default defineNuxtPlugin(async (nuxtApp) => {
         }
 
         if (target === activeTheme.value && appliedThemeName === target) {
+            if (canCommit()) commitWorkspace?.();
             return;
         }
 
@@ -527,10 +529,16 @@ export default defineNuxtPlugin(async (nuxtApp) => {
             }
         }
 
+        commitWorkspace?.();
         activeTheme.value = target;
         if (persist) {
             if (templateWorkspace) {
-                localStorage.setItem(activeThemeStorageKey + ':' + templateWorkspace, target);
+                // The displayed registered theme can outlive its private
+                // storage owner while a workspace replacement is staging.
+                const owner = getCachedSessionPayload();
+                if (owner?.appAccessAllowed && owner.session?.workspace?.id === templateWorkspace) {
+                    localStorage.setItem(activeThemeStorageKey + ':' + templateWorkspace, target);
+                }
             } else {
                 localStorage.setItem(activeThemeStorageKey, target);
                 void selectionRepository.setSelectedTheme(target);
@@ -605,11 +613,20 @@ export default defineNuxtPlugin(async (nuxtApp) => {
         // Refined theme system API (for theme variants)
         activeTheme, // Reactive ref to active theme name
         resolversVersion, // Bumps whenever a theme finishes applying
-        async setTemplateWorkspace(workspace, base, isValid) {
-            if (!workspace && !templateWorkspace) return;
-            templateWorkspace = workspace;
+        async setTemplateWorkspace(workspace, base, isValid, commitPalette?: () => void) {
+            if (!isValid()) return;
+            if (!workspace && !templateWorkspace) {
+                commitPalette?.();
+                return;
+            }
             const key = workspace ? activeThemeStorageKey + ':' + workspace : activeThemeStorageKey;
-            await setActiveTheme(localStorage.getItem(key) || base || DEFAULT_THEME, isValid);
+            const preferred = workspace ? localStorage.getItem(key) || base || DEFAULT_THEME : resolvePreferredTheme();
+            // Updating a template is not a user choice. Publish its storage
+            // owner and palette only inside the winning activation transaction.
+            await setActiveTheme(preferred, isValid, false, () => {
+                templateWorkspace = workspace;
+                commitPalette?.();
+            });
         },
         setActiveTheme, // Function to switch themes
         getResolver, // Function to get resolver for a theme
@@ -632,7 +649,7 @@ export default defineNuxtPlugin(async (nuxtApp) => {
         await setActiveTheme(renderedTheme, undefined, false);
         onNuxtReady(async () => {
             await kvSelectionPromise;
-            if (appliedThemeName !== renderedTheme) return;
+            if (appliedThemeName !== renderedTheme || templateWorkspace) return;
             const preferredTheme = resolvePreferredTheme();
             if (preferredTheme !== activeTheme.value) {
                 await themeApi.setActiveTheme(preferredTheme);

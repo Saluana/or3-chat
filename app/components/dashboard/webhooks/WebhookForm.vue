@@ -149,12 +149,12 @@
                             </p>
                             <div class="space-y-2">
                                 <div
-                                    v-for="(hookName, index) in customHooks"
-                                    :key="`${index}:${hookName}`"
+                                    v-for="(hook, index) in customHooks"
+                                    :key="hook.id"
                                     class="flex items-center gap-2"
                                 >
                                     <UInput
-                                        :model-value="hookName"
+                                        :model-value="hook.name"
                                         :aria-label="`Custom hook ${index + 1}`"
                                         class="flex-1"
                                         size="sm"
@@ -272,7 +272,9 @@ function webhookSaveError(error: unknown): string {
 const url = ref('');
 const label = ref('');
 const selectedEvents = ref<string[]>([]);
-const customHooks = ref<string[]>([]);
+let nextHookId = 0;
+const makeHook = (name: string) => ({ id: nextHookId++, name });
+const customHooks = ref<ReturnType<typeof makeHook>[]>([]);
 const workspaceFilter = ref<string>('');
 const saving = ref(false);
 const formError = ref<string | null>(null);
@@ -334,12 +336,9 @@ function resetFromProps() {
     url.value = props.webhook?.url ?? '';
     label.value = props.webhook?.label ?? '';
     selectedEvents.value = [...(props.webhook?.events ?? [])];
-    customHooks.value =
-        props.admin && props.webhook
-            ? [...props.webhook.custom_hooks]
-            : props.admin
-              ? []
-              : [];
+    customHooks.value = props.admin && props.webhook
+        ? props.webhook.custom_hooks.map(makeHook)
+        : [];
     workspaceFilter.value = props.webhook?.workspace_id ?? '';
     formError.value = null;
     revealedSecret.value = null;
@@ -365,13 +364,12 @@ function selectAllEvents() {
 }
 
 function addCustomHook() {
-    customHooks.value = [...customHooks.value, ''];
+    customHooks.value.push(makeHook(''));
 }
 
 function updateCustomHook(index: number, value: string | number) {
-    customHooks.value = customHooks.value.map((entry, currentIndex) =>
-        currentIndex === index ? String(value) : entry
-    );
+    const hook = customHooks.value[index];
+    if (hook) hook.name = String(value);
 }
 
 function removeCustomHook(index: number) {
@@ -401,7 +399,7 @@ function validateForm(): string | null {
     }
 
     const normalizedCustomHooks = customHooks.value
-        .map((value) => value.trim())
+        .map(({ name }) => name.trim())
         .filter(Boolean);
 
     if (selectedEvents.value.length === 0 && normalizedCustomHooks.length === 0) {
@@ -419,7 +417,11 @@ function validateForm(): string | null {
     return null;
 }
 
+let formRevision = 0;
+onBeforeUnmount(() => { formRevision++; });
 async function submit() {
+    if (saving.value || !isOpen.value) return;
+    const request = formRevision;
     const invalid = validateForm();
     // The URL field already shows its own message beneath the input.
     formError.value = invalid === urlValidationMessage.value ? null : invalid;
@@ -438,7 +440,7 @@ async function submit() {
 
     if (props.admin) {
         body.custom_hooks = customHooks.value
-            .map((value) => value.trim())
+            .map(({ name }) => name.trim())
             .filter(Boolean);
         body.workspace_id = workspaceFilter.value || null;
     }
@@ -454,6 +456,7 @@ async function submit() {
                     credentials: 'include',
                 }
             );
+            if (request !== formRevision) return;
             emit('saved', response.webhook);
             isOpen.value = false;
             return;
@@ -469,13 +472,14 @@ async function submit() {
             credentials: 'include',
         });
 
+        if (request !== formRevision) return;
         // The revealed signing secret confirms creation in place.
         revealedSecret.value = response.signing_secret;
         emit('saved', response.webhook);
     } catch (error: unknown) {
-        formError.value = webhookSaveError(error);
+        if (request === formRevision) formError.value = webhookSaveError(error);
     } finally {
-        saving.value = false;
+        if (request === formRevision) saving.value = false;
     }
 }
 
@@ -483,9 +487,11 @@ watch(
     [isOpen, () => props.webhook?.id, () => props.admin],
     ([open]) => {
         if (open) {
+            formRevision++;
+            saving.value = false;
             resetFromProps();
         }
     },
-    { immediate: true }
+    { immediate: true, flush: 'sync' }
 );
 </script>

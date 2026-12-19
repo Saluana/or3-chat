@@ -4,7 +4,7 @@ const hoistedImageMultipleIcon = useIcon('image.multiple');
 const hoistedUiWarningIcon = useIcon('ui.warning');
 const hoistedDashboardImagesIcon = useIcon('dashboard.images');
 
-import { ref, onMounted, onUnmounted, computed } from 'vue';
+import { ref, onMounted, onUnmounted, computed, watch } from 'vue';
 import type { ButtonProps } from '@nuxt/ui';
 import type { FileMeta } from '../../db/schema';
 import { updateFileName } from '../../db/files-select';
@@ -72,6 +72,23 @@ const toast = useToast();
 const { download: handleDownload, copy: handleCopy } = useImageFileActions();
 const uploadInput = ref<HTMLInputElement | null>(null);
 const uploading = ref(false);
+// A quick page load keeps "Load more" instead of flashing "Loading…" for a frame.
+const LOAD_MORE_BUSY_LABEL_DELAY_MS = 180;
+const showLoadMoreBusyLabel = ref(false);
+let loadMoreBusyLabelTimer: ReturnType<typeof setTimeout> | undefined;
+watch(loading, (busy) => {
+    clearTimeout(loadMoreBusyLabelTimer);
+    loadMoreBusyLabelTimer = undefined;
+    if (!busy) {
+        showLoadMoreBusyLabel.value = false;
+        return;
+    }
+    loadMoreBusyLabelTimer = setTimeout(() => {
+        loadMoreBusyLabelTimer = undefined;
+        showLoadMoreBusyLabel.value = true;
+    }, LOAD_MORE_BUSY_LABEL_DELAY_MS);
+}, { immediate: true });
+onUnmounted(() => clearTimeout(loadMoreBusyLabelTimer));
 let pendingUploadOwner: { assertCurrent(): void } | null = null;
 
 const selectedCount = computed(() => selectedHashes.value.size);
@@ -646,7 +663,7 @@ const searchInputProps = computed(() => ({
                         :disabled="loading || isMutating"
                         @click="loadMore"
                     >
-                        <span>{{ loading ? 'Loading…' : 'Load more' }}</span>
+                        <span>{{ showLoadMoreBusyLabel ? 'Loading…' : 'Load more' }}</span>
                     </UButton>
                 </div>
             </main>

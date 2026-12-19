@@ -106,7 +106,7 @@
                         {{ presentError(state.error, { fallbackMessage: 'Could not open this page. Please try again.' }).message }}
                     </div>
 
-                    <div class="or3-view-stack flex min-h-0 flex-1 flex-col" :aria-busy="contentBusy">
+                    <div class="or3-view-stack flex min-h-0 flex-1 flex-col" :aria-busy="contentBusy" :inert="state.loadingPage">
                     <Transition name="or3-reveal" @before-leave="makeLeavingInert">
                     <div
                         v-if="state.view === 'dashboard'"

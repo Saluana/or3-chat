@@ -1,5 +1,5 @@
 <template>
-    <section ref="card" class="space-y-3 rounded-xl border border-default p-4" aria-labelledby="invite-email-heading">
+    <section :aria-busy="busy" ref="card" class="space-y-3 rounded-xl border border-default p-4" aria-labelledby="invite-email-heading">
         <div class="flex flex-wrap items-center gap-2">
             <h2 ref="heading" tabindex="-1" id="invite-email-heading" class="font-semibold">Invite email</h2>
             <UBadge v-if="state?.storageConfigured" :color="state.enabled && !state.blocked ? 'success' : 'neutral'">
@@ -8,7 +8,8 @@
         </div>
         <p class="text-sm text-muted">Cloudflare will receive the recipient’s address and private invitation link for every workspace and admin signup on this site.</p>
         <p v-if="error" role="alert" class="text-sm text-error">{{ error }}</p>
-        <UButton v-if="!state" :loading="busy" variant="outline" @click="refresh">Retry</UButton>
+        <div v-if="!state && busy" aria-hidden="true" class="h-9" />
+        <UButton v-else-if="!state" :loading="busy" variant="outline" @click="refresh">Retry</UButton>
         <p v-else-if="!state.storageConfigured" class="text-sm text-muted">Configure the OR3 secrets service and namespace to use invite email.</p>
         <template v-else>
             <p v-if="state.blocked" class="text-sm" role="status">{{ state.blocked }}</p>

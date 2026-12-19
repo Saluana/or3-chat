@@ -10,7 +10,12 @@
                 </UButton>
             </div>
         </slot>
-        <Suspense v-else>
+        <div v-if="!error && loading" class="or3-loading-delay p-4 text-center document-search-loading" role="status">
+            <div class="text-sm text-[var(--md-on-surface-variant)] document-search-loading-text">
+                Loading search…
+            </div>
+        </div>
+        <Suspense v-if="!error">
             <SearchPanelRoot
                 :key="retryKey"
                 v-bind="$attrs"
@@ -18,19 +23,12 @@
                 @search="$emit('search', $event)"
                 @navigate="$emit('navigate', $event)"
             />
-            <template #fallback>
-                <div class="p-4 text-center document-search-loading">
-                    <div class="text-sm text-[var(--md-on-surface-variant)] document-search-loading-text">
-                        Loading search…
-                    </div>
-                </div>
-            </template>
         </Suspense>
     </div>
 </template>
 
 <script setup lang="ts">
-import { ref, defineAsyncComponent, onErrorCaptured, computed } from 'vue';
+import { ref, defineAsyncComponent, onErrorCaptured, computed, provide } from 'vue';
 import { useThemeOverrides } from '~/composables/useThemeResolver';
 
 interface Props {
@@ -43,6 +41,9 @@ defineEmits<{
     navigate: [path: string];
 }>();
 
+// A single element spans chunk loading, indexing and the initial query.
+const loading = ref(true);
+provide('or3:document-search-loading', loading);
 const error = ref(false);
 const retryKey = ref(0);
 
@@ -91,6 +92,7 @@ onErrorCaptured((err) => {
 });
 
 function retry() {
+    loading.value = true;
     error.value = false;
     retryKey.value++;
 }

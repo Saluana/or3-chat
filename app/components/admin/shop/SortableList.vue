@@ -65,13 +65,24 @@ function rowStyle(index: number) {
 }
 
 /** Puts the row under the pointer and finds where it would land. Runs again when the page scrolls. */
+let restingRows: Array<{ top: number; height: number; bottom: number }> | undefined;
+let observer: ResizeObserver | undefined;
+let dirty = false;
+function invalidate() {
+    restingRows = undefined;
+    dirty = true;
+}
+function onScroll() { dirty = true; }
 function place() {
     if (!press || !drag.value || !root.value || !list.value) return;
     const from = dragFrom.value;
     if (from < 0) return stop();
     // Offsets ignore transforms, so these are the resting positions.
-    const rows = ([...list.value.children] as HTMLElement[]).map(({ offsetTop: top, offsetHeight: height }) => ({ top, height, bottom: top + height }));
-    const row = rows[from]!;
+    dirty = false;
+    if (restingRows?.length !== list.value.children.length) restingRows = undefined;
+    const rows = restingRows ??= ([...list.value.children] as HTMLElement[]).map(({ offsetTop: top, offsetHeight: height }) => ({ top, height, bottom: top + height }));
+    const row = rows[from];
+    if (!row) return stop();
     const gap = rows[from + 1] ? rows[from + 1]!.top - row.bottom : from ? row.top - rows[from - 1]!.bottom : 0;
     const top = press.y - press.grab - root.value.getBoundingClientRect().top;
     const center = top + row.height / 2;
@@ -106,6 +117,8 @@ function autoScroll(scroller: HTMLElement) {
     const up = bounds.top - 16 < start ? Math.max(0, start + zone - press.y) : 0;
     const down = bounds.bottom + 16 > end ? Math.max(0, press.y - end + zone) : 0;
     const speed = Math.min(down, zone) - Math.min(up, zone);
+    if (dirty) place();
+    if (!press) return;
     if (speed) scroller.scrollBy({ top: speed / 5, behavior: 'instant' });
     frame = requestAnimationFrame(() => autoScroll(scroller));
 }
@@ -114,7 +127,8 @@ function autoScroll(scroller: HTMLElement) {
 function onPointerMove(event: PointerEvent) {
     if (!press || event.pointerId !== press.pointerId || !root.value) return;
     press.y = event.clientY;
-    if (drag.value) return place();
+    dirty = true;
+    if (drag.value) return;
     // A press that does not move is not a drag.
     if (Math.abs(press.y - press.startY) < 4) return;
     const from = indexOf(press.key);
@@ -122,7 +136,10 @@ function onPointerMove(event: PointerEvent) {
     // The height stays, so a row that becomes compact does not move the page.
     drag.value = { key: press.key, to: from, offset: press.y - press.startY, shift: 0, line: 0, edge: 'end', minHeight: root.value.offsetHeight };
     const scroller = scrollParent();
-    void nextTick(place);
+    if (list.value && typeof ResizeObserver !== 'undefined') {
+        observer = new ResizeObserver(invalidate);
+        for (const row of list.value.children) observer.observe(row);
+    }
     frame = requestAnimationFrame(() => autoScroll(scroller));
 }
 function onPointerUp(event: PointerEvent) {
@@ -156,13 +173,16 @@ async function finish(drop: boolean) {
 }
 function stop() {
     press = null;
+    observer?.disconnect();
+    observer = undefined;
+    restingRows = undefined;
     drag.value = null;
     cancelAnimationFrame(frame);
     window.removeEventListener('pointermove', onPointerMove);
     window.removeEventListener('pointerup', onPointerUp);
     window.removeEventListener('pointercancel', onPointerCancel);
     window.removeEventListener('keydown', onEscape, true);
-    window.removeEventListener('scroll', place, true);
+    window.removeEventListener('scroll', onScroll, true);
 }
 function start(event: PointerEvent, item: T) {
     const handle = event.currentTarget as HTMLElement;
@@ -172,7 +192,7 @@ function start(event: PointerEvent, item: T) {
     window.addEventListener('pointerup', onPointerUp);
     window.addEventListener('pointercancel', onPointerCancel);
     window.addEventListener('keydown', onEscape, true);
-    window.addEventListener('scroll', place, true);
+    window.addEventListener('scroll', onScroll, true);
     // Keeps the grabbing cursor, and the drag, when the pointer leaves the handle.
     handle.setPointerCapture(event.pointerId);
 }

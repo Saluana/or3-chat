@@ -13,7 +13,8 @@ import { describePluginGrant } from '~~/shared/plugins/grant-description';
  * contained client packages) and only then promoted by exact digest. A newer
  * expanded authority needs one deployment-wide approval before the check can pass.
  */
-import { computed, onMounted, ref, watch } from 'vue';
+import { getCachedSessionContext } from '~/composables/auth/useSessionContext';
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter, useToast } from '#imports';
 import MarketplaceFailure from './MarketplaceFailure.vue';
 import { acquisitionDiagnosticReport, acquisitionFailureHelp } from '~~/shared/plugins/acquisition/failure-presentation';
@@ -45,6 +46,24 @@ const installed = useMarketplaceInstalled();
 const install = useMarketplaceInstall();
 const consent = useMarketplaceConsent();
 const updateCheck = useMarketplaceUpdateCheck();
+const resolved = ref(false);
+let checkRevision = 0;
+let loadRevision = 0;
+onBeforeUnmount(() => { loadRevision++; checkRevision++; installed.invalidate?.(); });
+watch(() => {
+    const session = getCachedSessionContext();
+    return JSON.stringify([session?.user?.id, session?.workspace?.id, session?.role,
+        session?.deploymentAdmin, session?.authorizationRevision]);
+}, () => {
+    checkRevision++;
+    updateCheck.result.value = null;
+    updateCheck.error.value = null;
+    updateCheck.loading.value = false;
+    resolved.value = false;
+    installed.invalidate();
+    install.reset();
+    void loadInstalled();
+}, { flush: 'sync' });
 const busyPluginId = ref<string | null>(null);
 const canaryNote = ref<Record<string, string>>({});
 /** Per-plugin outcome after a resume attempt, so a stuck update offers the next step. */
@@ -143,16 +162,29 @@ function accessChangeLabel(kind: string): string {
 
 async function refreshUpdates(): Promise<void> {
     approvedUpdates.value = {};
-    await updateCheck.check();
+    const request = ++checkRevision;
+    updateCheck.loading.value = true;
+    updateCheck.error.value = null;
+    const next = useMarketplaceUpdateCheck();
+    await next.check();
+    if (request !== checkRevision) return;
+    updateCheck.result.value = next.error.value ? null : next.result.value;
+    updateCheck.error.value = next.error.value;
+    updateCheck.loading.value = false;
 }
 
+async function loadInstalled() {
+    const request = ++loadRevision;
+    const loaded = await installed.load();
+    if (request !== loadRevision || loaded === false) return;
+    resolved.value = true;
+    if (installed.canManageSitePlugins.value && installed.packages.value.length && !installed.error.value) {
+        void refreshUpdates();
+    }
+}
 onMounted(() => {
     browserEngine.value = detectBrowserEngine();
-    void installed.load().then(() => {
-        if (installed.canManageSitePlugins.value && installed.packages.value.length && !installed.error.value) {
-            void refreshUpdates();
-        }
-    });
+    void loadInstalled();
 });
 
 const candidates = computed(() =>
@@ -170,6 +202,9 @@ const postSelectionResults = computed(() => [...new Set([
 }));
 watch(() => installed.workspaceId.value, (next, previous) => {
     if (previous === null || next === previous) return;
+    checkRevision++;
+    updateCheck.result.value = null;
+    updateCheck.loading.value = false;
     approvedUpdates.value = {};
     updateNote.value = {};
     workspaceBlocks.value = {};
@@ -611,13 +646,15 @@ async function activate(entry: {
 </script>
 
 <template>
-    <div class="dashboard-page-frame" data-testid="marketplace-updates">
+    <div class="dashboard-page-frame" data-testid="marketplace-updates"
+        :aria-busy="installed.loading.value || updateCheck.loading.value"
+        :inert="installed.loading.value || updateCheck.loading.value">
         <MarketplaceFailure v-if="install.status.value?.failure" :operation="install.status.value" />
         <MarketplaceState v-if="installed.error.value" icon="i-lucide-circle-alert" role="alert"
             title="Couldn’t check installed plugins" :description="installed.error.value">
-            <UButton :loading="installed.loading.value" @click="installed.load()">Try again</UButton>
+            <UButton :loading="installed.loading.value" @click="loadInstalled()">Try again</UButton>
         </MarketplaceState>
-        <p v-else-if="installed.loading.value" class="or3-loading-delay text-sm text-(--ui-text-muted)">Loading…</p>
+        <p v-else-if="!resolved" class="or3-loading-delay text-sm text-(--ui-text-muted)">Loading…</p>
         <MarketplaceState v-else-if="!installed.canManageSitePlugins.value" icon="i-lucide-shield-check"
             title="Managed by your administrator" description="Ask your administrator about plugin updates." />
         <MarketplaceState v-else-if="!installed.packages.value.length" icon="i-lucide-puzzle"

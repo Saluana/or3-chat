@@ -394,11 +394,29 @@ const projectListItems = computed(() =>
                 : '',
     })),
 );
+// Bumped by every preview request and release, so an older revision read
+// cannot replace a newer preview or one cleared by a scope change.
+let previewRevision = 0;
 function releasePreview() {
+    previewRevision++;
     if (previewImage.value) URL.revokeObjectURL(previewImage.value);
     previewImage.value = '';
     previewText.value = '';
     previewLocations.value = [];
+}
+/** Swap in a complete preview at once, then release the image it replaced. */
+function showPreview(next: {
+    title: string;
+    text: string;
+    image: string;
+    locations: Array<{ label: string; start: number; end: number }>;
+}) {
+    const previous = previewImage.value;
+    previewTitle.value = next.title;
+    previewText.value = next.text;
+    previewImage.value = next.image;
+    previewLocations.value = next.locations;
+    if (previous && previous !== next.image) URL.revokeObjectURL(previous);
 }
 // Drafts live with this kept-alive page and are discarded on workspace changes.
 function captureDraft() {
@@ -922,11 +940,11 @@ async function showRevision(
     source: ProjectRecord<ProjectSource>,
     revisionId: string,
 ) {
-    releasePreview();
-    previewTitle.value = source.value.title;
     const revision = source.value.revisions.find((r) => r.id === revisionId)!;
-    previewLocations.value = revision.locations;
     if (source.value.kind === 'document') {
+        releasePreview();
+        previewTitle.value = source.value.title;
+        previewLocations.value = revision.locations;
         const host = await projectNavigationHost();
         const result = await host?.openDocument(
             source.value.item_id,
@@ -935,24 +953,46 @@ async function showRevision(
         if (result && !result.ok) throw new Error(result.error.message);
         return;
     }
-    previewText.value =
-        revision.error ??
-        'No extracted text. The original is available for download.';
+    // Read the revision first and show it in one step. The previous preview
+    // stays until then, and the fallback message never flashes ahead of text
+    // that is about to load.
+    const request = ++previewRevision;
     const captured = requireScope();
-    if (revision.text_hash) {
-        const blob = await getFileBlob(revision.text_hash, captured.db);
-        captured.assertCurrent();
-        if (blob) {
-            const text = await blob.text();
+    const isCurrent = () => request === previewRevision && captured === scope;
+    let text = revision.error ??
+        'No extracted text. The original is available for download.';
+    let image = '';
+    const commit = () => showPreview({
+        title: source.value.title,
+        text,
+        image,
+        locations: revision.locations,
+    });
+    try {
+        if (revision.text_hash) {
+            const blob = await getFileBlob(revision.text_hash, captured.db);
             captured.assertCurrent();
-            if (captured === scope) previewText.value = text;
+            if (blob) {
+                const extracted = await blob.text();
+                captured.assertCurrent();
+                text = extracted;
+            }
+        } else if (revision.original_hash) {
+            const blob = await getFileBlob(revision.original_hash, captured.db);
+            captured.assertCurrent();
+            if (blob?.type.startsWith('image/') && isCurrent())
+                image = URL.createObjectURL(blob);
         }
-    } else if (revision.original_hash) {
-        const blob = await getFileBlob(revision.original_hash, captured.db);
-        captured.assertCurrent();
-        if (blob?.type.startsWith('image/'))
-            previewImage.value = URL.createObjectURL(blob);
+    } catch (error) {
+        // As before, a failed read still shows the revision's message.
+        if (isCurrent()) commit();
+        throw error;
     }
+    if (!isCurrent()) {
+        if (image) URL.revokeObjectURL(image);
+        return;
+    }
+    commit();
 }
 async function download(hash: string) {
     const captured = requireScope();

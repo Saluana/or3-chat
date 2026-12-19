@@ -13,8 +13,10 @@
         <template v-if="!review">
             <p v-if="error" role="alert" class="text-sm text-error">{{ error }}</p>
             <p v-else role="status" class="flex items-center gap-2 text-muted">
-                <AppIcon icon-token="ui.loading" aria-hidden="true" class="size-4 motion-safe:animate-spin" />
-                Checking your account…
+                <span class="or3-loading-delay inline-flex items-center gap-2">
+                    <AppIcon icon-token="ui.loading" aria-hidden="true" class="size-4 motion-safe:animate-spin" />
+                    Checking your account…
+                </span>
             </p>
             <div class="deletion-actions">
                 <UButton type="button" color="neutral" variant="ghost" @click="cancel">Cancel</UButton>

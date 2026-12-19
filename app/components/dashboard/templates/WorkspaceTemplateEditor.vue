@@ -153,6 +153,7 @@ function enqueueDraft(page: TemplatePage | undefined, settings = draftSettings()
 }
 let disposed = false;
 const restoredDraft = ref(0);
+let draftDirty = false;
 let draftTimer: ReturnType<typeof setTimeout> | undefined;
 function draftSettings(): TemplateDraftSettings {
     return { chosen: copy(toRaw(chosen.value)), pluginOptions: copy(toRaw(pluginOptions.value)), models: copy(toRaw(modelChoices.value)), slug: slug.value, slugEdited: slugEdited.value };
@@ -162,7 +163,8 @@ watch(() => page.value.title, (title) => {
         slug.value = templateSlugFromTitle(title, suffix.value);
 }, { flush: 'sync' });
 function flushDraft(force = false) {
-    if (!force && draftTimer === undefined) return;
+    if (!force && !draftDirty) return;
+    draftDirty = false;
     clearTimeout(draftTimer);
     draftTimer = undefined;
     if (!draftState) return;
@@ -171,10 +173,22 @@ function flushDraft(force = false) {
         && JSON.stringify(settings) === savedSettings && !draftState.cardId;
     enqueueDraft(unchanged ? undefined : copy(toRaw(page.value)), settings);
 }
-watch([page, chosen, pluginOptions, modelChoices, slug, slugEdited], () => {
-    if (!ready.value || !draftState) return;
+// Stop tracking the deep graph on the first synchronous write of a batch.
+// Re-arm after Vue has flushed the batch. A scope change can still flush the
+// dirty draft synchronously, even before the timer has been scheduled.
+const trackDraft = ref(true);
+watch(() => trackDraft.value && ready.value
+    ? [page.value, chosen.value, pluginOptions.value, modelChoices.value, slug.value, slugEdited.value]
+    : null, (next, previous) => {
+    if (!next || !previous || !draftState) return;
+    draftDirty = true;
+    trackDraft.value = false;
     clearTimeout(draftTimer);
-    draftTimer = setTimeout(flushDraft, 800);
+    void nextTick(() => {
+        if (disposed) return;
+        trackDraft.value = true;
+        if (draftDirty) draftTimer = setTimeout(flushDraft, 800);
+    });
 }, { deep: true, flush: 'sync' });
 function discardDraft() {
     if (!publishedJson) return;
@@ -186,6 +200,7 @@ function discardDraft() {
     slug.value = settings.slug;
     slugEdited.value = settings.slugEdited ?? false;
     restoredDraft.value = 0;
+    draftDirty = false;
     clearTimeout(draftTimer);
     draftTimer = undefined;
     enqueueDraft(undefined);
@@ -762,6 +777,7 @@ async function publish() {
             savedSettings = JSON.stringify({ ...submittedSettings, slug: slug.value });
             if (unchanged) page.value = body.page;
             if (unchanged && !props.chatDraftId) {
+                draftDirty = false;
                 clearTimeout(draftTimer);
                 draftTimer = undefined;
                 enqueueDraft(undefined);

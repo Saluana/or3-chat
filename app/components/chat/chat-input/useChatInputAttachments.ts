@@ -10,6 +10,7 @@ import { useDropZone, useFileDialog } from '@vueuse/core';
 import { useToast } from '#imports';
 import { getLocalWorkspaceSession } from '~/composables/auth/useLocalWorkspaceSession';
 import { err, reportError } from '~/utils/errors';
+import { disclosureMotionDuration } from '~/utils/motion';
 import {
     getMaxFileBytes,
     validateFile,
@@ -44,6 +45,10 @@ function releaseAttachment(attachment: UploadedImage) {
     }
 }
 
+// Revoke a removed preview only after its thumbnail has faded out; a fallback
+// covers leaves that never report back (hidden composer, interrupted motion).
+const DEFERRED_RELEASE_SLACK_MS = 500;
+
 interface UseChatInputAttachmentsOptions {
     maxFiles: number;
     onImageAdd: (attachment: UploadedImage) => void;
@@ -71,11 +76,38 @@ export function useChatInputAttachments(
         pendingTextImports.value = 0;
         intakeController = new AbortController();
     }
+    // Removed thumbnails keep their image while they fade out, so their blob
+    // URLs are revoked after the leave (releaseLeftPreviews), on a fallback
+    // timer, or at once on disposal and workspace changes.
+    const deferredReleases = new Set<UploadedImage>();
+    let deferredReleaseTimer: ReturnType<typeof setTimeout> | undefined;
+    function releaseLeftPreviews() {
+        if (deferredReleaseTimer !== undefined) clearTimeout(deferredReleaseTimer);
+        deferredReleaseTimer = undefined;
+        for (const attachment of deferredReleases) releaseAttachment(attachment);
+        deferredReleases.clear();
+    }
+    function releaseAfterLeave(attachment: UploadedImage) {
+        if (disposed || !attachment.url?.startsWith('blob:')) {
+            releaseAttachment(attachment);
+            return;
+        }
+        deferredReleases.add(attachment);
+        if (deferredReleaseTimer !== undefined) clearTimeout(deferredReleaseTimer);
+        deferredReleaseTimer = setTimeout(
+            releaseLeftPreviews,
+            disclosureMotionDuration() + DEFERRED_RELEASE_SLACK_MS
+        );
+    }
     function dispose() {
         disposed = true;
         invalidateIntake();
+        releaseLeftPreviews();
     }
-    const unsubscribeWorkspace = subscribeActiveWorkspaceDb(invalidateIntake);
+    const unsubscribeWorkspace = subscribeActiveWorkspaceDb(() => {
+        invalidateIntake();
+        releaseLeftPreviews();
+    });
     if (options.ownerKey)
         watch(options.ownerKey, invalidateIntake, { flush: 'sync' });
     onScopeDispose(() => {
@@ -235,7 +267,7 @@ export function useChatInputAttachments(
         const [removed] = attachments.value.splice(index, 1);
         if (removed) {
             attachmentControllers.get(removed)?.abort();
-            releaseAttachment(removed);
+            releaseAfterLeave(removed);
         }
         options.onImageRemove(index);
     }
@@ -246,13 +278,14 @@ export function useChatInputAttachments(
 
     function clearAll() {
         invalidateIntake();
-        attachments.value.forEach(releaseAttachment);
+        attachments.value.forEach(releaseAfterLeave);
         attachments.value = [];
         largeTextBlocks.value = [];
     }
 
     function releaseAll() {
         invalidateIntake();
+        releaseLeftPreviews();
         attachments.value.forEach(releaseAttachment);
     }
 
@@ -378,6 +411,7 @@ export function useChatInputAttachments(
         removeTextBlock,
         clearAll,
         releaseAll,
+        releaseLeftPreviews,
         dispose,
         replaceDraft,
         handlePaste,

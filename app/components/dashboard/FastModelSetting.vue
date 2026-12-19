@@ -1,5 +1,5 @@
 <template>
-    <section class="dashboard-list-group" aria-labelledby="fast-model-label">
+    <section class="dashboard-list-group" :class="{ invisible: !resolved }" :aria-busy="busy" :inert="!resolved" aria-labelledby="fast-model-label">
         <label id="fast-model-label" class="dashboard-list-heading" for="dashboard-title-model">Model</label>
         <USelectMenu id="dashboard-title-model" v-bind="selectProps" :model-value="baseModel" :items="items"
             value-key="value" aria-label="Fast Model" class="w-full" :disabled="!editable || busy"
@@ -35,6 +35,7 @@ const settings = useAiSettings();
 const { catalog } = useModelStore();
 const model = ref(DEFAULT_FAST_MODEL);
 const busy = ref(true);
+const resolved = ref(false);
 let revision = 0;
 const error = ref('');
 const editable = computed(() => !cloud || getCachedSessionContext()?.role === 'owner' || getCachedSessionContext()?.deploymentAdmin === true);
@@ -64,7 +65,12 @@ async function load() {
         }
         if (operation === revision && generation === getWorkspaceGeneration()) { model.value = next; error.value = ''; }
     } catch { if (operation === revision && generation === getWorkspaceGeneration()) error.value = 'Could not load the fast model.'; }
-    finally { if (operation === revision) busy.value = false; }
+    finally {
+        if (operation === revision && generation === getWorkspaceGeneration()) {
+            busy.value = false;
+            resolved.value = true;
+        }
+    }
 }
 async function save(next: string) {
     if (!editable.value || busy.value) return;
@@ -81,13 +87,22 @@ async function save(next: string) {
         } else await settings.set({ titleGenerationModel: next });
         forgetFastModel();
         if (operation === revision && generation === getWorkspaceGeneration()) model.value = next;
-    } catch { if (generation === getWorkspaceGeneration()) error.value = 'Could not save the fast model. Check your access, key and connection, then try again.'; }
+    } catch { if (operation === revision && generation === getWorkspaceGeneration()) error.value = 'Could not save the fast model. Check your access, key and connection, then try again.'; }
     finally { if (operation === revision) busy.value = false; }
 }
 function pickModel(value: unknown) { if (typeof value === 'string') void save(appendModelVariant(value, variant.value)); }
 function pickVariant(value: unknown) { if (value === 'off' || value === 'nitro' || value === 'floor') void save(appendModelVariant(baseModel.value, value)); }
 watch(() => settings.settings.value.titleGenerationModel, value => { if (!cloud) model.value = value; });
 onMounted(load);
-const stop = subscribeActiveWorkspaceDb(() => { model.value = DEFAULT_FAST_MODEL; void load(); });
-onBeforeUnmount(stop);
+function reset() {
+    resolved.value = false;
+    model.value = DEFAULT_FAST_MODEL;
+    void load();
+}
+const stop = subscribeActiveWorkspaceDb(reset);
+watch(() => {
+    const session = getCachedSessionContext();
+    return JSON.stringify([session?.user?.id, session?.workspace?.id, session?.role, session?.authorizationRevision]);
+}, reset, { flush: 'sync' });
+onBeforeUnmount(() => { revision++; stop(); });
 </script>

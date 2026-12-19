@@ -55,7 +55,7 @@ watch(() => subscription.value?.state, state => {
 
 <template>
     <div class="text-xs text-muted" :data-widget-pending="subscription?.state.busy || undefined">
-        <p v-if="!ready">Checking connectors…</p>
+        <p v-if="!ready" class="or3-loading-delay">Checking connectors…</p>
         <p v-else-if="!target">Check Dashboard → Connectors. This widget needs automatic read access to {{ connector.tool }}.</p>
         <template v-else-if="!allowed">
             <p>Allow {{ target.name }} · {{ connector.tool }} every {{ minutes }} min while visible?</p>

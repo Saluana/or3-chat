@@ -13,7 +13,7 @@
             <p class="text-xs opacity-70">Set either copy size limit to 0 to stop keeping extra downloaded copies. The space for copies is shared across workspaces in this browser. Original files and unfinished uploads are protected and may use extra space.</p>
             <UButton type="submit" :loading="saving" :disabled="!hasChanges">Save file settings</UButton>
         </form>
-        <p v-else-if="!error" role="status">Loading file settings…</p>
+        <p v-else-if="!error" role="status" class="or3-loading-delay">Loading file settings…</p>
         <p v-if="error" role="alert" class="text-[var(--md-error)]">{{ error }}</p>
         <p v-if="hasChanges && !saving" role="status">Unsaved changes</p>
         <p v-else-if="saved" role="status">File settings saved. No restart required.</p>

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { useSessionContext } from '~/composables/auth/useSessionContext';
 import { useWorkspaceModels } from '~/composables/chat/useWorkspaceModels';
 import { CLOUD_MUTATION_INTENT } from '~~/shared/sync/types';
@@ -27,7 +27,10 @@ async function load() {
         if (current === revision) error.value = 'Could not load workspace models.';
     }
 }
-watch(workspaceId, load, { immediate: true });
+watch([workspaceId, () => session.value?.session?.user?.id, () => session.value?.session?.role,
+    () => session.value?.session?.authorizationRevision, () => session.value?.appAccessAllowed],
+    load, { immediate: true, flush: 'sync' });
+onBeforeUnmount(() => { revision++; });
 async function save(models: WorkspaceModelChoices) {
     if (!workspaceId.value || saving.value) return;
     const current = revision;
@@ -50,7 +53,7 @@ async function save(models: WorkspaceModelChoices) {
 <template>
     <div class="dashboard-page-frame models-page">
         <WorkspaceModelPicker v-if="initial" :key="workspaceId" :initial="initial" :hidden="initial.hidden" action="Save changes" :saving="saving" @apply="save" />
-        <p v-else-if="!error" class="dashboard-list-footnote" role="status">Loading models…</p>
+        <p v-else-if="!error" class="or3-loading-delay dashboard-list-footnote" role="status">Loading models…</p>
         <p v-if="error" role="alert" class="text-sm text-error">{{ error }}
             <UButton v-if="!initial" variant="link" @click="load">Retry</UButton>
         </p>

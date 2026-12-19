@@ -152,7 +152,10 @@
             ]"
             :style="inputWrapperStyle"
         >
-            <div v-if="emptyScreen" :class="mounted && isMobile ? 'home-mobile-scroll' : 'contents'">
+            <!-- A pending first send hides (not unmounts) the home, so a rejected
+                 send reveals the same instance without replaying its loading state. -->
+            <div v-if="emptyScreen || homeHeldForSend" v-show="emptyScreen"
+                :class="mounted && isMobile ? 'home-mobile-scroll' : 'contents'">
                 <!-- Keep a real parent around the async theme component while history
                      replaces the empty state. Its pending Suspense placeholder must
                      not become an anchor in the chat's outer render block. -->
@@ -166,17 +169,17 @@
                     :available-actions="availableEmptyActionIds"
                 />
                 <!-- Keep live views and their unsent form values while the editor shows samples. -->
-                <div v-if="activeWorkspaceHome || themeEmptyAppearance" v-show="!workspaceHomeEditorOpen"
-                    :class="mounted && isMobile || customEmptyState && themeEmptyAppearance ? 'contents' : 'home-desktop-scroll'"
+                <div v-if="shownHome.home || shownHome.theme" v-show="!workspaceHomeEditorOpen"
+                    :class="mounted && isMobile || customEmptyState && shownHome.theme ? 'contents' : 'home-desktop-scroll'"
                     :inert="workspaceHomeEditorOpen || undefined">
                     <component
-                        :is="customEmptyState" v-if="themeEmptyAppearance && customEmptyState"
-                        :key="emptyMediaKey" :appearance="themeEmptyAppearance" :actions="emptyActions" @action="onEmptyChatAction"
+                        :is="customEmptyState" v-if="shownHome.theme && customEmptyState"
+                        :key="emptyMediaKey" :appearance="shownHome.theme" :actions="emptyActions" @action="onEmptyChatAction"
                     />
                     <WorkspaceChatHome
                         v-else
                         :key="JSON.stringify([authSessionState?.session?.user?.id, activeWorkspaceHomeId])"
-                        :layout="activeWorkspaceHome ?? emptyThemeLayout"
+                        :layout="shownHome.home ?? emptyThemeLayout"
                         :phone="mounted && isMobile"
                         :appearance="emptyAppearance"
                         :media-variants="emptyMediaVariants"
@@ -670,12 +673,20 @@ watch(
         scrollContentKey.value = newTabId ?? newId ?? 'new-thread';
         // Rebind in place — never call useChat() outside setup (inject warning).
         paneRebinding.value = true;
+        // With the incoming rows in hand (seeded or a blank chat), show the pane
+        // as soon as they replace the outgoing ones. Durable-job reattachment
+        // and reconciliation only update those rows in place; an anchored
+        // scroll restore hides the list itself (see restoreViewState).
+        const releaseOnHistoryReady = !newId || historyChanged
+            ? { onHistoryReady: () => { if (rebindRevision === paneRebindRevision) paneRebinding.value = false; } }
+            : {};
         try {
             await chat.value?.switchThread?.(newId, {
                 pendingPromptId: pendingPromptId.value || undefined,
                 ...(newId && historyChanged
                     ? { seedMessages: mh ?? [], historyAlreadyLoaded: true }
                     : {}),
+                ...releaseOnHistoryReady,
             });
         } catch (e) {
             if (import.meta.dev) {
@@ -1000,11 +1011,12 @@ function onMessageArrivalEnd(event: AnimationEvent, message: UiChatMessage) {
 }
 
 watch([currentThreadId, allMessages], ([threadId, rows], [previousThread, previous]) => {
-    if (threadId !== previousThread) {
+    // The first send binds the draft pane to its newly created thread. Its
+    // submitted row keeps entering; only a real conversation change resets.
+    if (threadId !== previousThread && (previousThread || !inputLoading.value)) {
         clearTimeout(messageEntryTimer);
         enteringMessageKeys.value = new Set();
-        // The first send binds the draft pane to its newly created thread.
-        if (previousThread || !inputLoading.value) return;
+        return;
     }
     const oldTail = previous.at(-1);
     const anchor = oldTail ? rows.findLastIndex(row => messageKey(row) === messageKey(oldTail)) : -1;
@@ -1389,23 +1401,41 @@ async function restoreViewState(saved?: ReturnType<typeof captureViewState>) {
         return;
     }
     historyNavigation.value = true;
-    if (scroller.value?.restoreScrollState) {
-        await scroller.value.restoreScrollState({
-            version: 1,
-            contentKey: saved.scroll.contentKey,
-            mode: saved.scroll.mode,
-            anchors: saved.scroll.anchors?.map((anchor) => ({
-                key: anchor.key,
-                withinItem: anchor.withinItem,
-                index: anchor.fallbackIndex,
-            })),
-            scrollTop: saved.scroll.scrollTop,
-        });
-        return;
+    // As on reactivation: hide the list until the anchor is back in place, so
+    // an uncached tab never paints at the bottom first and then jumps.
+    const restoringScroller = scroller.value;
+    const root = (restoringScroller as { $el?: HTMLElement } | null)?.$el;
+    let reveal: (() => void) | undefined;
+    if (root && !revealRestoringScroll.value) {
+        const previousVisibility = root.style.visibility;
+        reveal = () => { root.style.visibility = previousVisibility; };
+        revealRestoringScroll.value = reveal;
+        root.style.visibility = 'hidden';
     }
-    // Compatibility fallback for a host that still provides an older scroll API.
-    const root = (scroller.value as { $el?: HTMLElement } | null)?.$el;
-    if (root) root.scrollTop = Math.max(0, saved.scroll.scrollTop);
+    try {
+        if (restoringScroller?.restoreScrollState) {
+            await restoringScroller.restoreScrollState({
+                version: 1,
+                contentKey: saved.scroll.contentKey,
+                mode: saved.scroll.mode,
+                anchors: saved.scroll.anchors?.map((anchor) => ({
+                    key: anchor.key,
+                    withinItem: anchor.withinItem,
+                    index: anchor.fallbackIndex,
+                })),
+                scrollTop: saved.scroll.scrollTop,
+            });
+            return;
+        }
+        // Compatibility fallback for a host that still provides an older scroll API.
+        if (root) root.scrollTop = Math.max(0, saved.scroll.scrollTop);
+    } finally {
+        // A newer restore or navigation already revealed it (cancelScrollRestore).
+        if (reveal && revealRestoringScroll.value === reveal) {
+            reveal();
+            revealRestoringScroll.value = undefined;
+        }
+    }
 }
 
 // (8.4) Auto-scroll already consolidated; tail growth handled via version watcher
@@ -2101,6 +2131,23 @@ const themeEmptyAppearance = computed(() =>
 );
 const emptyScreen = computed(() =>
     workspaceHomeEditorOpen.value || Boolean(activeWorkspaceHome.value || themeEmptyAppearance.value));
+// A first send leaves the empty state before its thread exists. Hold the last
+// home (hidden) until the send settles or creates its thread, so a rejected
+// send reveals that same instance instead of remounting its loading skeletons.
+const sendHoldingHome = computed(() => !props.threadId && !currentThreadId.value
+    && Boolean(visibleSubmission.value && !visibleSubmission.value.finished));
+type ShownHome = { home: typeof activeWorkspaceHome.value; theme: typeof themeEmptyAppearance.value };
+const heldHome = shallowRef<ShownHome>();
+watch([emptyScreen, activeWorkspaceHome, themeEmptyAppearance, sendHoldingHome],
+    ([empty, home, theme, holding]) => {
+        if (empty) heldHome.value = { home, theme };
+        else if (!holding) heldHome.value = undefined;
+    }, { immediate: true, flush: 'sync' });
+const homeHeldForSend = computed(() => !emptyScreen.value && sendHoldingHome.value
+    && Boolean(heldHome.value?.home || heldHome.value?.theme));
+const shownHome = computed<ShownHome>(() => emptyScreen.value
+    ? { home: activeWorkspaceHome.value, theme: themeEmptyAppearance.value }
+    : homeHeldForSend.value && heldHome.value ? heldHome.value : { home: null, theme: null });
 const workspaceHomeWidgetEdit = shallowRef<{ blockId: string; action: 'replace' | 'remove' | 'select' }>();
 const customizeButton = ref<{ $el: HTMLElement }>();
 let workspaceHomeOpener: HTMLElement | null = null;

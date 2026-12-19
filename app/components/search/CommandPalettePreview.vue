@@ -1,5 +1,7 @@
 <template>
-    <div class="or3-palette-preview flex min-h-0 flex-col">
+    <!-- A stale preview (the previous selection, held while the next loads)
+         is busy and inert. -->
+    <div class="or3-palette-preview flex min-h-0 flex-col" :aria-busy="stale || undefined" :inert="stale || undefined">
         <div
             class="shrink-0 flex items-center justify-between gap-2 px-3 pt-3 pb-1.5"
         >
@@ -10,7 +12,7 @@
             </span>
             <span
                 v-if="previewLoading"
-                class="inline-flex items-center gap-1 text-[10.5px] text-[color:var(--md-on-surface-variant)]"
+                class="or3-loading-delay inline-flex items-center gap-1 text-[10.5px] text-[color:var(--md-on-surface-variant)]"
             >
                 <UIcon :name="loadingIcon" class="h-3 w-3 animate-spin" />
                 Loading
@@ -132,6 +134,8 @@ const props = defineProps<{
     result: PaletteResult | null;
     preview: PalettePreview | null;
     previewLoading: boolean;
+    /** The previous selection's preview, held while the next one loads. */
+    stale?: boolean;
     categories: readonly PaletteCategory[];
 }>();
 

@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import type { ThemeBackgroundLayer } from '~/theme/_shared/types';
 import { createThemeBackgroundTokenResolver } from '~/core/theme/backgrounds';
 import { getEmptyStateArtwork } from '~/utils/chat/empty-state-artwork';
+import { subscribePrivateCacheReset } from '~/utils/private-cache-reset';
 defineOptions({ inheritAttrs: false });
 const props = defineProps<{
     src?: string | null;
@@ -22,24 +23,58 @@ let revision = 0;
 onMounted(() => {
     mounted.value = true;
 });
+function showUrl(next: string | null) {
+    failed.value = false;
+    responsiveFailed.value = false;
+    url.value = next;
+}
+/** Best effort: the element still reports its own load error. */
+async function decodeImage(src: string) {
+    if (typeof Image === 'undefined') return;
+    const image = new Image();
+    image.src = src;
+    try {
+        if (typeof image.decode === 'function') await image.decode();
+    } catch {
+        // onImageError handles a source that cannot load.
+    }
+}
+async function resolveSource(src: string | null | undefined, ready: boolean) {
+    const current = ++revision;
+    if (!src) {
+        showUrl(null);
+        return;
+    }
+    if (!src.startsWith('internal-file://')) {
+        showUrl(src);
+        return;
+    }
+    // Keep the artwork on screen until its replacement is resolved and decoded,
+    // so changing it never blanks the media first. The shared token cache owns
+    // and revokes these URLs; a workspace change clears them below.
+    if (!ready) {
+        showUrl(null);
+        return;
+    }
+    const resolved = await resolveToken(src);
+    if (current !== revision) return;
+    if (resolved && resolved !== url.value) await decodeImage(resolved);
+    if (current === revision) showUrl(resolved);
+}
 watch(
     [() => props.src, mounted],
-    async ([src, ready]) => {
-        const current = ++revision;
-        failed.value = false;
-        responsiveFailed.value = false;
-        url.value = null;
-        if (!src) return;
-        if (!src.startsWith('internal-file://')) {
-            url.value = src;
-            return;
-        }
-        if (!ready) return;
-        const resolved = await resolveToken(src);
-        if (current === revision) url.value = resolved;
-    },
+    ([src, ready]) => { void resolveSource(src, ready); },
     { immediate: true, flush: 'sync' },
 );
+// Another workspace's (now revoked) file must not stay on screen while the
+// replacement resolves.
+const stopPrivateReset = subscribePrivateCacheReset(() => {
+    if (!props.src?.startsWith('internal-file://')) return;
+    revision++;
+    showUrl(null);
+    void resolveSource(props.src, mounted.value);
+});
+onBeforeUnmount(stopPrivateReset);
 const bundled = computed(() => getEmptyStateArtwork(url.value));
 const artwork = computed(() => responsiveFailed.value ? null : bundled.value);
 const imageSrc = computed(() => responsiveFailed.value ? bundled.value?.fallback : url.value ?? undefined);

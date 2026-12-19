@@ -197,12 +197,12 @@
                     </div>
 
                     <!-- List -->
-                    <div ref="listElement" class="model-catalog-list flex-1 min-h-0 relative" role="list" aria-label="Models" @keydown="onListKeydown">
+                    <div ref="listElement" class="model-catalog-list flex-1 min-h-0 relative" role="list" aria-label="Models" :aria-busy="searching" @keydown="onListKeydown">
                         <template v-if="searchReady">
-                            <ClientOnly v-if="visibleModels.length">
+                            <ClientOnly>
                                 <Or3Scroll
                                     ref="modelScroller"
-                                    :key="listKey"
+                                    :inert="searching"
                                     :items="visibleModels"
                                     :item-key="(model) => model.id"
                                     :estimate-height="rowEstimateHeight"
@@ -226,7 +226,7 @@
                                 </Or3Scroll>
                             </ClientOnly>
                             <div
-                                v-else
+                                v-if="!searching && !visibleModels.length"
                                 class="absolute inset-0 flex flex-col items-center justify-center gap-1.5 p-6 text-center"
                             >
                                 <UIcon
@@ -522,6 +522,7 @@ const {
     query: searchQuery,
     results: searchResults,
     ready: searchReady,
+    searching = ref(false),
 } = useModelSearch(modelCatalog, computed(() => workspaceModels.policy.value.nicknames));
 
 // ---------------------------------------------------------------------------
@@ -638,12 +639,6 @@ const visibleModels = computed<OpenRouterModel[]>(() => {
     return scope.value === 'recent' ? filtered.slice().sort((a, b) => recentModelIds.value.indexOf(a.id) - recentModelIds.value.indexOf(b.id)) : sortModels(filtered, sort.value);
 });
 
-/** Remounts the scroller so a new result set starts measured from the top. */
-const listKey = computed(
-    () =>
-        `${searchQuery.value.trim()}|${scope.value}|${selectedProvider.value ?? ''}|${capability.value}|${sort.value}|${rowEstimateHeight.value}`
-);
-
 const selectedModel = computed<OpenRouterModel | undefined>(() => {
     if (!selectedId.value) return undefined;
     const id = selectedId.value;
@@ -708,14 +703,21 @@ function toggleFavorite(m: OpenRouterModel) {
 }
 
 const listElement = ref<HTMLElement | null>(null);
-const modelScroller = ref<{ scrollToIndex: (index: number, options: { align: 'center' }) => void } | null>(null);
+const modelScroller = ref<{ scrollToIndex: (index: number, options: { align: 'center' | 'start' }) => void } | null>(null);
+watch([searchResults, scope, selectedProvider, capability, sort, searching], () => {
+    if (!searching.value && visibleModels.value.length) {
+        modelScroller.value?.scrollToIndex(0, { align: 'start' });
+    }
+}, { flush: 'post' });
 async function focusModel(index: number) {
     const model = visibleModels.value[index];
     if (!model) return;
+    if (searching.value) return;
     modelScroller.value?.scrollToIndex(index, { align: 'center' });
     // The virtualizer publishes its new visible window on the next frame.
     await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
     await nextTick();
+    if (!open.value || searching.value || visibleModels.value[index]?.id !== model.id) return;
     listElement.value?.querySelector<HTMLElement>(`[data-model-id="${CSS.escape(model.id)}"] button`)?.focus({ preventScroll: true });
 }
 function onListKeydown(event: KeyboardEvent) {

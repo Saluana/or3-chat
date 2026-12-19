@@ -6,12 +6,28 @@ import { reportError } from '~/utils/errors';
 import { useImageFileActions } from '~/pages/images/image-file-actions';
 import { useThemeOverrides } from '~/composables/useThemeResolver';
 import { useIcon } from '#imports';
+import { getWorkspaceGeneration } from '~/db/client';
+import { knownAttachmentMeta } from '~/composables/chat/useMessageThumbnails';
 
 // Markdown `img` renderer for chat messages. Stored images arrive as
 // `![file-hash:<hash>](placeholder)` and ChatMessage hydrates their src.
 defineOptions({ inheritAttrs: false });
 
-const ImageViewer = defineAsyncComponent(() => import('~/pages/images/ImageViewer.vue'));
+// Fetched on hover/focus too, so opening never waits on the viewer's chunk.
+let imageViewerModule: Promise<typeof import('~/pages/images/ImageViewer.vue')> | undefined;
+function loadImageViewer() {
+    imageViewerModule ??= import('~/pages/images/ImageViewer.vue').catch((error: unknown) => {
+        imageViewerModule = undefined;
+        throw error;
+    });
+    return imageViewerModule;
+}
+const ImageViewer = defineAsyncComponent(loadImageViewer);
+function prefetchImageViewer() {
+    loadImageViewer().catch(() => {
+        // Opening retries the load.
+    });
+}
 
 const attrs = useAttrs();
 const iconCopy = useIcon('image.copy');
@@ -38,10 +54,49 @@ async function withMeta(action: (meta: FileMeta) => unknown) {
     });
 }
 
+let openRevision = 0;
+function reportMissingMeta(target: string) {
+    reportError(new Error('file meta missing'), {
+        code: 'ERR_DB_READ_FAILED',
+        message: "Couldn't find this image.",
+        tags: { domain: 'images', action: 'chat-image', hash: target },
+    });
+}
+/**
+ * Open at once with metadata this workspace generation already validated
+ * (this image's last opening, or its message thumbnail), then refresh the
+ * remaining fields in place. Unknown images still wait for their metadata.
+ */
 function openViewer() {
-    void withMeta((meta) => {
-        viewerMeta.value = meta;
+    const target = hash.value;
+    if (!target) return;
+    const revision = ++openRevision;
+    const generation = getWorkspaceGeneration();
+    const known = viewerMeta.value?.hash === target && !viewerMeta.value.deleted
+        ? viewerMeta.value
+        : knownAttachmentMeta(target);
+    if (known) {
+        viewerMeta.value = known;
         viewerOpen.value = true;
+    }
+    const current = () => revision === openRevision && hash.value === target
+        && generation === getWorkspaceGeneration();
+    getFileMeta(target).then((meta) => {
+        if (!current()) return;
+        if (meta) {
+            viewerMeta.value = meta;
+            if (!known) viewerOpen.value = true;
+            return;
+        }
+        if (known) viewerOpen.value = false;
+        reportMissingMeta(target);
+    }, (error: unknown) => {
+        if (!current() || known) return;
+        reportError(error, {
+            code: 'ERR_DB_READ_FAILED',
+            message: "Couldn't find this image.",
+            tags: { domain: 'images', action: 'chat-image', hash: target },
+        });
     });
 }
 
@@ -74,6 +129,8 @@ const downloadButtonProps = actionButtonProps('chat.image.download', iconDownloa
             type="button"
             class="block max-w-full cursor-zoom-in focus-visible:outline focus-visible:outline-offset-2 focus-visible:outline-(--md-primary)"
             aria-label="Open image preview"
+            @pointerenter="prefetchImageViewer"
+            @focus="prefetchImageViewer"
             @click="openViewer"
         >
             <img v-bind="attrs" class="m-0!" />

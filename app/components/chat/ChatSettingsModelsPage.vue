@@ -57,7 +57,7 @@
 
             <!-- Rows stay quiet: tap highlights a model; the action bar acts on it. -->
             <div class="settings-page-body">
-                <p v-if="catalogStatus === 'loading' && !sourceModels.length" class="settings-page-empty">
+                <p v-if="catalogStatus === 'loading' && !sourceModels.length" class="settings-page-empty or3-loading-delay">
                     Loading models…
                 </p>
                 <section

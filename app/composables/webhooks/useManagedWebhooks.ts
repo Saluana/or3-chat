@@ -1,5 +1,7 @@
 import { CLOUD_MUTATION_INTENT } from '~~/shared/sync/types';
-import { computed, ref } from 'vue';
+import { computed, onScopeDispose, ref, watch } from 'vue';
+import { useSessionContext } from '~/composables/auth/useSessionContext';
+import { privateCacheEpoch, subscribePrivateCacheReset } from '~/utils/private-cache-reset';
 import { useFetch, useToast } from '#imports';
 import type {
     ManagedWebhook,
@@ -45,6 +47,16 @@ export async function useManagedWebhooks(options: UseManagedWebhooksOptions) {
     const testingId = ref<string | null>(null);
     const testResult = ref<ManagedWebhookTestResult | null>(null);
 
+    const { data: session } = useSessionContext({ autoLoad: false });
+    const changing = ref(false);
+    const owner = computed(() => {
+        const value = session.value?.session;
+        return JSON.stringify([value?.user?.id, value?.workspace?.id, value?.role,
+            value?.authorizationRevision, value?.authenticated, value?.deploymentAdmin, session.value?.appAccessAllowed]);
+    });
+    let revision = 0;
+    const scopeRevision = ref(0);
+    const resolved = ref(false);
     // Start both requests before awaiting either: the Nuxt instance is lost
     // after the first await, so a later useFetch would fail during SSR.
     const webhookRequest = useFetch<{ webhooks: ManagedWebhook[] }>(options.endpoint, {
@@ -61,7 +73,37 @@ export async function useManagedWebhooks(options: UseManagedWebhooksOptions) {
               }
           )
         : null;
+    function invalidate() {
+        scopeRevision.value = ++revision;
+        resolved.value = false;
+        webhookRequest.clear();
+        workspaceRequest?.clear();
+        editingWebhook.value = activeLogWebhook.value = null;
+        formOpen.value = logsOpen.value = false;
+        testResult.value = null;
+        testingId.value = null;
+        changing.value = bulkDisabling.value = false;
+    }
+    watch(webhookRequest.status, status => {
+        if (status === 'success') resolved.value = true;
+    }, { immediate: true, flush: 'sync' });
+    function reload() {
+        if (session.value?.appAccessAllowed || options.endpoint === '/api/admin/webhooks') {
+            void webhookRequest.refresh();
+            void workspaceRequest?.refresh();
+        }
+    }
+    let epoch = privateCacheEpoch();
+    const stop = subscribePrivateCacheReset(() => {
+        invalidate();
+        const cleared = epoch !== privateCacheEpoch();
+        epoch = privateCacheEpoch();
+        if (!cleared) reload();
+    });
+    onScopeDispose(() => { revision++; stop(); });
+    watch(owner, () => { invalidate(); reload(); }, { flush: 'sync' });
     const { data, pending, error, refresh } = await webhookRequest;
+    const busy = computed(() => pending.value || changing.value || bulkDisabling.value || !!testingId.value);
     const workspaceFetch = workspaceRequest ? await workspaceRequest : null;
 
     const webhooks = computed(() => data.value.webhooks);
@@ -99,31 +141,41 @@ export async function useManagedWebhooks(options: UseManagedWebhooksOptions) {
     }
 
     async function deleteWebhook(webhook: ManagedWebhook) {
+        if (busy.value) return;
         if (!import.meta.client || !window.confirm(`Delete "${webhook.label || webhook.url}"?`)) {
             return;
         }
 
+        changing.value = true;
+        const request = revision;
         try {
             await $fetch<void, `${WebhookEndpoint}/${string}`>(`${options.endpoint}/${webhook.id}`, {
                 method: 'DELETE',
                 headers: { 'x-or3-cloud-intent': CLOUD_MUTATION_INTENT, 'Content-Type': 'application/json' },
                 credentials: 'include',
             });
+            if (request !== revision) return;
             if (activeLogWebhook.value?.id === webhook.id) {
                 logsOpen.value = false;
                 activeLogWebhook.value = null;
             }
             await refresh();
         } catch (fetchError: unknown) {
+            if (request !== revision) return;
             toast.add({
                 title: 'Delete failed',
                 description: getMessage(fetchError, options.deleteErrorMessage),
                 color: 'error',
             });
+        } finally {
+            if (request === revision) changing.value = false;
         }
     }
 
     async function toggleWebhook(webhook: ManagedWebhook) {
+        if (busy.value) return;
+        changing.value = true;
+        const request = revision;
         try {
             await $fetch<void, `${WebhookEndpoint}/${string}/toggle`>(`${options.endpoint}/${webhook.id}/toggle`, {
                 method: 'POST',
@@ -131,18 +183,22 @@ export async function useManagedWebhooks(options: UseManagedWebhooksOptions) {
                 credentials: 'include',
                 body: {},
             });
+            if (request !== revision) return;
             await refresh();
         } catch (fetchError: unknown) {
+            if (request !== revision) return;
             toast.add({
                 title: 'Update failed',
                 description: getMessage(fetchError, options.updateErrorMessage),
                 color: 'error',
             });
+        } finally {
+            if (request === revision) changing.value = false;
         }
     }
 
     async function disableAll() {
-        if (!options.bulkDisable) {
+        if (busy.value || !options.bulkDisable) {
             return;
         }
 
@@ -151,6 +207,7 @@ export async function useManagedWebhooks(options: UseManagedWebhooksOptions) {
         }
 
         bulkDisabling.value = true;
+        const request = revision;
         try {
             const result = await $fetch<{ disabled: number }, ManagedWebhooksBulkDisableConfig['endpoint']>(
                 options.bulkDisable.endpoint,
@@ -160,14 +217,17 @@ export async function useManagedWebhooks(options: UseManagedWebhooksOptions) {
                     credentials: 'include',
                 }
             );
+            if (request !== revision) return;
             testResult.value = null;
             await refresh();
+            if (request !== revision) return;
             toast.add({
                 title: options.bulkDisable.successTitle,
                 description: options.bulkDisable.successDescription(result.disabled),
                 color: 'success',
             });
         } catch (fetchError: unknown) {
+            if (request !== revision) return;
             toast.add({
                 title: 'Bulk disable failed',
                 description: getMessage(
@@ -177,14 +237,16 @@ export async function useManagedWebhooks(options: UseManagedWebhooksOptions) {
                 color: 'error',
             });
         } finally {
-            bulkDisabling.value = false;
+            if (request === revision) bulkDisabling.value = false;
         }
     }
 
     async function sendTestPing(webhook: ManagedWebhook) {
+        if (busy.value) return;
         testingId.value = webhook.id;
         testResult.value = null;
 
+        const request = revision;
         try {
             const result = await $fetch<
                 Omit<ManagedWebhookTestResult, 'webhookId'>,
@@ -194,25 +256,30 @@ export async function useManagedWebhooks(options: UseManagedWebhooksOptions) {
                 headers: { 'x-or3-cloud-intent': CLOUD_MUTATION_INTENT, 'Content-Type': 'application/json' },
                 credentials: 'include',
             });
+            if (request !== revision) return;
             testResult.value = {
                 webhookId: webhook.id,
                 ...result,
             };
             await refresh();
         } catch (fetchError: unknown) {
+            if (request !== revision) return;
             toast.add({
                 title: 'Test ping failed',
                 description: getMessage(fetchError, options.testErrorMessage),
                 color: 'error',
             });
         } finally {
-            testingId.value = null;
+            if (request === revision) testingId.value = null;
         }
     }
 
     return {
         activeLogWebhook,
         bulkDisabling,
+        busy,
+        scopeRevision,
+        initialLoading: computed(() => pending.value && !resolved.value),
         deleteWebhook,
         disableAll,
         editingWebhook,

@@ -48,6 +48,7 @@
 
         <AppModal
             v-model:open="previewOpen"
+            @after:leave="!previewOpen && (selected = null)"
             :title="previewTitle"
             :description="previewDescription"
         >
@@ -73,6 +74,7 @@ import AppModal from '~/components/ui/AppModal.vue';
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import type { JSONContent } from '@tiptap/core';
 import { useIcon } from '~/composables/useIcon';
+import { getLocalWorkspaceSession } from '~/composables/auth/useLocalWorkspaceSession';
 import { getDb, subscribeActiveWorkspaceDb } from '~/db/client';
 import {
     listCompleteDocumentRevisions,
@@ -125,7 +127,10 @@ function load() {
             revisions.value = loaded;
             loading.value = false;
             error.value = '';
-            if (selected.value && !loaded.some(item => item.manifest.revisionId === selected.value!.manifest.revisionId)) closePreview();
+            if (selected.value && !loaded.some(item => item.manifest.revisionId === selected.value!.manifest.revisionId)) {
+                closePreview();
+                selected.value = null;
+            }
         },
         error() {
             if (!isCurrent()) return;
@@ -163,11 +168,10 @@ function openPreview(revision: CompleteDocumentRevision) {
 
 function closePreview() {
     previewOpen.value = false;
-    selected.value = null;
 }
 
 async function restoreSelected() {
-    if (!selected.value || props.readOnly || busy.value) return;
+    if (!previewOpen.value || !selected.value || props.readOnly || busy.value) return;
     const revision = selected.value;
     const scope = scopeGeneration;
     busy.value = true;
@@ -175,7 +179,7 @@ async function restoreSelected() {
     try {
         if (props.restoreRevision) await props.restoreRevision(revision);
         else emit('restore', revision);
-        if (scope === scopeGeneration) closePreview();
+        if (scope === scopeGeneration && selected.value === revision) closePreview();
     } catch {
         if (scope === scopeGeneration) error.value = 'This version could not be restored. Review your current document and try again.';
     } finally {
@@ -212,18 +216,26 @@ function previewLines(content: JSONContent) {
         .filter(Boolean);
 }
 
-watch(previewOpen, (open) => {
-    if (!open) selected.value = null;
-});
-function resetScope() {
+function invalidateScope() {
+    historySubscription?.unsubscribe();
     scopeGeneration += 1;
     generation += 1;
     revisions.value = [];
     busy.value = false;
     closePreview();
-    void load();
+    selected.value = null;
+    loading.value = true;
+    error.value = '';
 }
-watch(() => props.documentId, resetScope);
+watch(() => {
+    const owner = getLocalWorkspaceSession();
+    return JSON.stringify([owner?.user?.id, owner?.workspace?.id, owner?.role, owner?.authorizationRevision]);
+}, invalidateScope, { flush: 'sync' });
+function resetScope() {
+    invalidateScope();
+    load();
+}
+watch(() => props.documentId, resetScope, { flush: 'sync' });
 const stopWorkspaceSubscription = subscribeActiveWorkspaceDb(resetScope);
 onBeforeUnmount(() => {
     didUnmount = true;

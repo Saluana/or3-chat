@@ -11,7 +11,7 @@
         />
         <div
             v-if="!editorReady"
-            class="absolute inset-0"
+            class="or3-loading-delay absolute inset-0"
             role="status"
             aria-label="Loading document editor"
         >

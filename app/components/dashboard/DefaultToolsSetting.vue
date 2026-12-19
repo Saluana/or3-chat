@@ -73,7 +73,7 @@ async function save(changes?: Record<string, boolean>) {
             New chats start with these tools. Existing chats keep their choices.
         </p>
         <p v-if="error" role="alert" class="text-error">{{ error }}</p>
-        <p v-if="!ready && !error" role="status" class="text-muted">Loading tools…</p>
+        <p v-if="!ready && !error" role="status" class="or3-loading-delay text-muted">Loading tools…</p>
         <template v-if="ready">
             <p v-if="!settings.defaultToolsEnabled" class="text-muted">
                 Plugins are off for new chats. Turn on Plugins in AI Settings to use these choices.

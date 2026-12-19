@@ -59,7 +59,7 @@
                             <template #content>
                                 <div class="chat-memory-versions">
                                     <h4 class="chat-memory-versions-heading">Version history</h4>
-                                    <p v-if="historyLoading" class="chat-memory-version-notice" role="status">Loading versions…</p>
+                                    <p v-if="historyLoading" class="chat-memory-version-notice or3-loading-delay" role="status">Loading versions…</p>
                                     <p v-if="historyError" class="chat-memory-version-notice text-error" role="alert">{{ historyError }}</p>
                                     <div class="chat-memory-version-list">
                                         <button v-for="version in versions" :key="version.id" type="button" class="chat-memory-version" :aria-current="version.id === threadId ? 'page' : undefined" @click="openVersion(version.id)">

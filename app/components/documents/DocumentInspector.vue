@@ -57,7 +57,7 @@
                     :read-only="readOnly"
                     @restore="(revision) => $emit('restore', revision)"
                 />
-                <template #fallback><div class="panel-loading">Loading revision history…</div></template>
+                <template #fallback><div class="or3-loading-delay panel-loading">Loading revision history…</div></template>
             </Suspense>
 
             <section v-else-if="activeTab === 'info'" class="info-panel">

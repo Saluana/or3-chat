@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { z } from 'zod';
-import { computed, onMounted, ref } from 'vue';
+import { computed, onMounted, onBeforeUnmount, watch, ref } from 'vue';
 import { useAiSettings } from '~/composables/chat/useAiSettings';
 import { useThemeOverrides } from '~/composables/useThemeResolver';
-import { getDb, getWorkspaceGeneration } from '~/db/client';
+import { getCachedSessionContext } from '~/composables/auth/useSessionContext';
+import { getDb, getWorkspaceGeneration, subscribeActiveWorkspaceDb } from '~/db/client';
 import { resolveFastModel } from '~/utils/fast-model';
 import { isOpenAiModel } from '~~/shared/openai/models';
 import { DEFAULT_OPENROUTER_DECISION_MODEL, OpenRouterDecisionModelSchema } from '~~/shared/ai/decision-model';
@@ -28,11 +29,24 @@ const options = computed(() => {
 });
 const isDefault = computed(() => settings.value.decisionModel === DEFAULT_OPENROUTER_DECISION_MODEL);
 
-onMounted(async () => {
+const resolved = ref(false);
+let revision = 0;
+async function load() {
+    const operation = ++revision;
     const generation = getWorkspaceGeneration();
+    const current = () => operation === revision && generation === getWorkspaceGeneration();
+    busy.value = true;
+    resolved.value = false;
+    openAi.value = false;
+    error.value = '';
+    catalog.value = [];
     try {
         await ensureLoaded();
-        openAi.value = isOpenAiModel(await resolveFastModel(getDb()));
+        if (!current()) return;
+        const model = await resolveFastModel(getDb());
+        if (!current()) return;
+        openAi.value = isOpenAiModel(model);
+        resolved.value = true;
         if (openAi.value) return;
         const response = await fetch(DEFAULT_OPENROUTER_BASE_URL + '/models?output_modalities=decisions&endpoints=%2Fapi%2Falpha%2Fdecisions', {
             credentials: 'omit', redirect: 'error', signal: AbortSignal.timeout(5_000),
@@ -42,29 +56,42 @@ onMounted(async () => {
             id: z.string(), name: z.string(), endpoints: z.array(z.string()).optional(),
         })) });
         const { data } = schema.parse(await response.json());
-        if (generation === getWorkspaceGeneration()) catalog.value = data.flatMap(model =>
+        if (current()) catalog.value = data.flatMap(model =>
             OpenRouterDecisionModelSchema.safeParse(model.id).success &&
             (!model.endpoints || model.endpoints.includes('/api/alpha/decisions'))
                 ? [{ label: model.name, value: model.id }] : []);
     } catch {
-        if (generation === getWorkspaceGeneration()) error.value = 'Couldn’t load the model list. Your current model still works.';
-    } finally { busy.value = false; }
-});
+        if (current()) error.value = 'Couldn’t load the model list. Your current model still works.';
+    } finally {
+        if (current()) {
+            resolved.value = true;
+            busy.value = false;
+        }
+    }
+}
+onMounted(load);
+const stop = subscribeActiveWorkspaceDb(load);
+watch(() => {
+    const session = getCachedSessionContext();
+    return JSON.stringify([session?.user?.id, session?.workspace?.id, session?.role, session?.authorizationRevision]);
+}, load, { flush: 'sync' });
+onBeforeUnmount(() => { revision++; stop(); });
 
 async function save(model: unknown) {
     const choice = OpenRouterDecisionModelSchema.safeParse(model);
-    if (!choice.success) return;
+    if (!choice.success || busy.value) return;
+    const operation = revision;
     const generation = getWorkspaceGeneration();
     busy.value = true;
     error.value = '';
     try { await set({ decisionModel: choice.data }); }
-    catch { if (generation === getWorkspaceGeneration()) error.value = 'Couldn’t save your model. Try again.'; }
-    finally { busy.value = false; }
+    catch { if (operation === revision && generation === getWorkspaceGeneration()) error.value = 'Couldn’t save your model. Try again.'; }
+    finally { if (operation === revision) busy.value = false; }
 }
 </script>
 
 <template>
-    <section class="dashboard-list-group">
+    <section class="dashboard-list-group" :class="{ invisible: !resolved }" :aria-busy="busy" :inert="!resolved">
         <span v-if="openAi" class="dashboard-list-heading">Model</span>
         <label v-else class="dashboard-list-heading" for="dashboard-decision-model">Model</label>
         <div v-if="openAi" class="decision-fixed">GPT-6 Luna</div>

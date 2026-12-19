@@ -48,7 +48,7 @@ function createResponsiveState(): ResponsiveState {
     // Simple reactive ref for mobile state - starts false to match SSR
     const isMobile = ref(false);
     const isTablet = ref(false);
-    const isDesktop = ref(false);
+    const isDesktop = ref(true);
     const hydrated = ref(false);
 
     // Set up matchMedia listeners for different breakpoints

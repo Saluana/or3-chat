@@ -247,11 +247,11 @@ it('offers an explicit way out when local draft persistence keeps failing', asyn
         await wrapper.get('[data-edge="bottom"]').trigger('keydown', { key: 'ArrowDown' });
         await flushPromises();
         expect(wrapper.get('.home-edit-status').text()).toBe('Check draft storage');
-        await wrapper.get('.home-done').trigger('click');
+        await wrapper.get('[aria-label="Close editor"]').trigger('click');
         await flushPromises();
         expect(ask).toHaveBeenCalledWith(expect.stringContaining('Leave without saving'));
         expect(wrapper.emitted('update:open')).toBeUndefined();
-        await wrapper.get('.home-done').trigger('click');
+        await wrapper.get('[aria-label="Close editor"]').trigger('click');
         await flushPromises();
         expect(wrapper.emitted('update:open')).toEqual([[false]]);
     } finally {

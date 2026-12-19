@@ -79,7 +79,7 @@
         <section class="section-card space-y-4">
             <div class="flex items-center justify-between">
                 <h3 class="text-sm font-semibold">Your workspaces</h3>
-                <span v-if="isPending" class="text-xs opacity-60">Loading…</span>
+                <span v-if="isPending" class="or3-loading-delay text-xs opacity-60">Loading…</span>
             </div>
 
             <div v-if="listError" class="flex flex-wrap items-center justify-between gap-2 text-sm" role="status">
@@ -90,7 +90,7 @@
                 No workspaces yet. Create one to get started.
             </div>
 
-            <div v-if="workspaces.length" class="space-y-3">
+            <div v-if="workspaces.length" class="space-y-3" :inert="isPending" :aria-busy="isPending">
                 <div
                     v-for="workspace in workspaces"
                     :key="workspace.id"

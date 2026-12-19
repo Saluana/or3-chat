@@ -55,12 +55,17 @@
                             :aria-expanded="actionTrayOpen"
                             @click="toggleResultActions"
                         >{{ actionTrayOpen ? 'Results' : 'Actions' }}</UButton>
-                        <UIcon
+                        <!-- The delay sits on a wrapper: its animation would replace the spin. -->
+                        <span
                             v-if="loading && !groups.length"
-                            :name="loadingIcon"
-                            class="h-3.5 w-3.5 shrink-0 animate-spin text-[color:var(--md-on-surface-variant)]"
+                            class="or3-loading-delay inline-flex shrink-0"
                             aria-hidden="true"
-                        />
+                        >
+                            <UIcon
+                                :name="loadingIcon"
+                                class="h-3.5 w-3.5 shrink-0 animate-spin text-[color:var(--md-on-surface-variant)]"
+                            />
+                        </span>
                         <button
                             v-if="query"
                             type="button"
@@ -122,9 +127,10 @@
                     >
                         <CommandPalettePreview
                             class="min-h-0 flex-1"
-                            :result="activeResult"
+                            :result="previewResult ?? activeResult"
                             :preview="preview"
                             :preview-loading="previewLoading"
+                            :stale="previewStale"
                             :categories="categories"
                         />
                         <CommandPaletteActionTray
@@ -196,9 +202,10 @@
                         </div>
                         <CommandPalettePreview
                             class="min-h-0 flex-1"
-                            :result="activeResult"
+                            :result="previewResult ?? activeResult"
                             :preview="preview"
                             :preview-loading="previewLoading"
+                            :stale="previewStale"
                             :categories="categories"
                         />
                         <p v-if="errorMessage" role="alert" class="shrink-0 px-4 py-2 text-sm text-[color:var(--md-error)]">{{ presentError(errorMessage, { fallbackMessage: 'Could not complete this action. Please try again.' }).message }}</p>
@@ -255,6 +262,8 @@ const {
     categories,
     preview,
     previewLoading,
+    previewResult,
+    previewStale,
     actionTrayOpen,
     secondaryActions,
     announcement,

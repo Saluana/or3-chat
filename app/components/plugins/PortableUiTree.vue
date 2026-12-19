@@ -128,6 +128,14 @@ const workspaceNode = computed(() => {
     return workspaces.length === 1 ? workspaces[0] : undefined;
 });
 const treeNodes = computed(() => workspaceNode.value ? [workspaceNode.value] : props.nodes);
+const treeKeys = computed(() => {
+    const counts = new Map<string, number>();
+    return treeNodes.value.map(node => {
+        const index = counts.get(node.type) ?? 0;
+        counts.set(node.type, index + 1);
+        return node.type + '-' + ('id' in node ? node.id : index);
+    });
+});
 const workspaceNotices = computed(() => props.nodes.filter(node => node !== workspaceNode.value));
 
 /** Field values are host-owned state; plugins only see them on submit. */
@@ -597,7 +605,7 @@ defineOptions({ name: 'PortableUiTree' });
 </script>
 
 <template>
-    <template v-for="(node, index) in treeNodes" :key="`${node.type}-${'id' in node ? node.id : treeNodes.slice(0, index).filter(entry => entry.type === node.type).length}`">
+    <template v-for="(node, index) in treeNodes" :key="treeKeys[index]">
         <div
             v-if="node.type === 'heading'"
             class="portable-heading flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1"
