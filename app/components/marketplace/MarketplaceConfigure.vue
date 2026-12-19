@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onUnmounted } from 'vue';
 import { useRoute, useRouter } from '#imports';
-import { getCachedSessionContext } from '~/composables/auth/useSessionContext';
+import { useSessionContext } from '~/composables/auth/useSessionContext';
 import { useDashboardNavigation } from '~/composables/dashboard/useDashboardPlugins';
 import {
     setMarketplaceSetupPlugin,
@@ -13,13 +13,18 @@ const navigation = useDashboardNavigation();
 const route = useRoute();
 const router = useRouter();
 const selectedPluginId = useMarketplaceSetupPlugin();
+const { data: session, pending } = useSessionContext();
+const workspaceId = computed(() => session.value?.session?.workspace?.id);
 const pluginId = computed(() => {
     const queryPlugin = typeof route.query.plugin === 'string' ? route.query.plugin : null;
     const queryWorkspace = typeof route.query.workspace === 'string' ? route.query.workspace : null;
-    if (queryWorkspace && queryWorkspace !== getCachedSessionContext()?.workspace?.id) return null;
+    if (queryWorkspace && queryWorkspace !== workspaceId.value) return null;
     return queryPlugin && /^[a-z0-9][a-z0-9._-]{0,127}$/.test(queryPlugin)
         ? queryPlugin : selectedPluginId.value;
 });
+const setupKey = computed(() => JSON.stringify([
+    pluginId.value, workspaceId.value, session.value?.session?.user?.id, session.value?.session?.authorizationRevision,
+]));
 const fromPage = computed(() => route.query.from === 'discover' || route.query.from === 'updates'
     ? route.query.from : 'installed');
 
@@ -35,7 +40,11 @@ async function backToOrigin(): Promise<void> {
 
 <template>
     <div class="dashboard-page-frame" data-testid="marketplace-configure">
-        <div v-if="!pluginId" class="flex flex-col gap-3 p-4" role="alert">
+        <div v-if="route.query.workspace && pending && !workspaceId" class="or3-loading-delay space-y-4 p-4" role="status" aria-label="Loading plugin setup">
+            <USkeleton class="h-12" />
+            <USkeleton class="h-32" />
+        </div>
+        <div v-else-if="!pluginId" class="flex flex-col gap-3 p-4" role="alert">
             <h2 class="text-lg font-semibold">Choose a plugin to configure</h2>
             <p class="text-sm text-(--ui-text-muted)">
                 Open Configure from an installed plugin to edit its settings and connections.
@@ -66,7 +75,7 @@ async function backToOrigin(): Promise<void> {
                     Back to {{ fromPage === 'discover' ? 'installation' : fromPage === 'updates' ? 'update' : 'Installed' }}
                 </UButton>
             </div>
-            <PluginSetupPage :plugin-id="pluginId" embedded />
+            <PluginSetupPage :key="setupKey" :plugin-id="pluginId" embedded />
         </template>
     </div>
 </template>

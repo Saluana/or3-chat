@@ -88,10 +88,12 @@ onBeforeUnmount(cancelHold);
 const { width: measuredWidth } = useElementSize(root, { width: desktopCanvasWidth, height: 0 });
 // Observe only the available track. A hidden live pane retains its last size.
 const paneWidth = ref(desktopCanvasWidth);
-// Switch from CSS to measured phone rows in the same paint. The regular
-// observer deliberately defers subsequent resizes by one frame.
-watch([root, () => props.phone], ([element, phone]) => {
-    if (!phone || props.canvasWidth || !element) return;
+// Paint the first frame at the pane's real width: measured phone rows on a
+// phone, and on a narrow desktop window or split pane the projection for its
+// width rather than the full canvas. The regular observer deliberately defers
+// subsequent resizes by one frame.
+watch([root, () => props.phone], ([element]) => {
+    if (props.canvasWidth || !element) return;
     const available = element.clientWidth;
     if (available) paneWidth.value = available;
 }, { flush: 'post' });

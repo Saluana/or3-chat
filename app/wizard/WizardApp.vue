@@ -16,8 +16,8 @@
                             </h1>
                         </div>
                         <div
-                            :class="{ invisible: isLoading || !currentStep }"
-                            :aria-hidden="isLoading || !currentStep"
+                            :class="{ invisible: !canShowStep }"
+                            :aria-hidden="!canShowStep"
                             class="flex items-center gap-3"
                         >
                             <span class="text-sm text-[var(--md-secondary)]">
@@ -25,7 +25,7 @@
                             </span>
                             <div class="h-1.5 w-24 overflow-hidden rounded-full bg-[var(--md-border-color)]">
                                 <div
-                                    v-if="!isLoading && currentStep"
+                                    v-if="canShowStep"
                                     class="h-full rounded-full bg-[var(--md-primary)] motion-safe:transition-[width] duration-200 ease-out"
                                     :style="{ width: progressPercent + '%' }"
                                 />
@@ -36,16 +36,26 @@
 
                 <div
                     v-if="isLoading"
-                    class="or3-loading-delay rounded-[var(--md-border-radius)] border-[length:var(--md-border-width)] border-[color:var(--md-border-color)] bg-[var(--md-surface)] px-5 py-8 text-sm"
+                    role="status"
+                    class="or3-loading-delay grid gap-6 lg:grid-cols-[260px_minmax(0,1fr)]"
                 >
-                    Loading setup…
+                    <div class="rounded-[var(--md-border-radius)] border border-[var(--md-border-color)] bg-[var(--md-surface)] p-2.5 space-y-1 self-start">
+                        <USkeleton v-for="i in 6" :key="i" class="h-9" />
+                    </div>
+                    <div class="min-h-96 rounded-[var(--md-border-radius)] border border-[var(--md-border-color)] bg-[var(--md-surface)] p-5 space-y-5">
+                        <span class="sr-only">Loading setup…</span>
+                        <USkeleton class="h-7 w-1/3" />
+                        <USkeleton v-for="i in 4" :key="i" class="h-12" />
+                    </div>
                 </div>
 
                 <div
-                    v-else-if="!currentStep"
+                    v-else-if="!canShowStep || !currentStep"
+                    role="alert"
                     class="rounded-[var(--md-border-radius)] border-[length:var(--md-border-width)] border-[var(--md-error)]/60 bg-[var(--md-error)]/6 px-5 py-8 text-sm text-[var(--md-on-surface)]"
                 >
-                    Could not load wizard steps. Refresh and try again.
+                    Could not load wizard steps.
+                    <UButton size="sm" @click="init()">Retry</UButton>
                 </div>
 
                 <div
@@ -189,6 +199,8 @@ const {
     statusMessage,
     deployResponse,
     connectionResult,
+    session,
+    initState,
     isLoading,
     isSaving,
     isDeploying,
@@ -207,6 +219,8 @@ const {
     applyOnly,
     deploy,
 } = useWizardSession();
+
+const canShowStep = computed(() => initState.value === 'ready' && !!session.value && !!currentStep.value);
 
 onMounted(() => {
     void init();

@@ -29,7 +29,7 @@
             </UAlert>
             <template v-else>
                 <UAlert v-if="variant !== 'advanced' && hasEditableEntries" color="neutral" variant="soft" title="No restart needed." description="Save to apply these settings to newly loaded pages. Refresh other open tabs to see the changes." />
-                <UAlert v-if="!isOwner && hasEditableEntries" color="neutral" title="Only the site owner can save these settings." />
+                <UAlert v-if="permission === 'denied' && hasEditableEntries" color="neutral" title="Only the site owner can save these settings." />
                 <UAlert v-if="saveError" role="alert" color="error" title="Changes were not saved" :description="saveError">
                     <template v-if="saveConflict" #actions>
                         <UButton color="neutral" variant="soft" :disabled="isSaving" @click="reloadSavedSettings">Reload saved settings</UButton>
@@ -251,6 +251,7 @@ const props = withDefaults(
         title: string;
         description: string;
         groups: ConfigGroup[];
+        configRequest?: ReturnType<typeof useAdminSystemConfigEnriched>;
         variant?: EditorVariant;
     }>(),
     {
@@ -260,7 +261,7 @@ const props = withDefaults(
 
 const toast = useToast();
 const { data: statusData } = useAdminSystemStatus();
-const { data: configData, status: configFetchStatus, error: configError, refresh: refreshConfig } = useAdminSystemConfigEnriched();
+const { data: configData, status: configFetchStatus, error: configError, refresh: refreshConfig } = props.configRequest ?? useAdminSystemConfigEnriched();
 
 const entries = ref<EnrichedConfigEntryUi[]>([]);
 const originalValues = ref<Record<string, string | null | undefined>>({});
@@ -274,7 +275,11 @@ const editingRevision = ref<string | null>(null);
 const draftKey = `or3:admin:config-draft:${props.variant}:${props.groups.join(',')}`;
 let restoredDraft = false;
 
-const isOwner = computed(() => statusData.value?.session?.role === 'owner');
+const permission = computed(() => {
+    const role = statusData.value?.session?.role;
+    return !role ? 'unresolved' : role === 'owner' ? 'allowed' : 'denied';
+});
+const isOwner = computed(() => permission.value === 'allowed');
 const pending = computed(() => !configData.value && configFetchStatus.value !== 'error');
 const hasEditableEntries = computed(() => entries.value.some(entry => entry.editable));
 const applicationLabels = { runtime: 'Applies immediately', restart: 'Restart required', build: 'New build required', migration: 'Data migration required', unsupported: 'View only' };

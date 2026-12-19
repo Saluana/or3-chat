@@ -6,7 +6,10 @@
         </div>
         <UButton variant="soft" :loading="status === 'pending'" @click="refresh()">Refresh</UButton>
         <UAlert v-if="error" color="warning" title="Reports unavailable" description="Reporting is disabled, this account is not the site admin, or the inbox could not be opened." />
-        <p v-else-if="status !== 'pending' && !data?.reports.length" class="text-sm">No reports have been submitted.</p>
+        <div v-else-if="!data && (status === 'idle' || status === 'pending')" role="status" aria-label="Loading reports" class="or3-loading-delay space-y-2">
+            <USkeleton v-for="i in 4" :key="i" class="h-[50px]" />
+        </div>
+        <p v-else-if="status === 'success' && !data?.reports.length" class="text-sm">No reports have been submitted.</p>
         <div v-else class="space-y-2">
             <details v-for="report in data?.reports" :key="report.id" class="rounded-[var(--md-border-radius)] border border-[var(--md-outline-variant)] p-3">
                 <summary class="cursor-pointer">

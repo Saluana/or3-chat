@@ -119,6 +119,7 @@ watch(activeWorkspaceId, (next, previous) => {
     }
 });
 onBeforeUnmount(() => {
+    disposed = true;
     selectionGeneration++;
     if (searchTimer !== null) clearTimeout(searchTimer);
     catalog.dispose(); detail.clear(); preflight.clear(); install.reset();
@@ -129,7 +130,14 @@ const closeDashboard = inject<() => void>('or3:dashboard:close', () => {
         // Restoring is a convenience: a refused list must not break discovery.
     });
 
-const selectedPluginId = ref<string | null>(null);
+// Reserve a validated deep link before the first render. The dashboard
+// lives inside the shell, so the document URL owns the initial selection.
+const initialParams = new URLSearchParams(typeof window !== 'undefined' ? window.location.search : '');
+const initialPlugin = initialParams.get('plugin');
+const selectedPluginId = ref<string | null>(
+    initialPlugin && /^[a-z0-9][a-z0-9._-]{0,127}$/.test(initialPlugin) ? initialPlugin : null,
+);
+let disposed = false;
 const rolloutOpen = ref(false);
 const installRequestId = ref<string | null>(null);
 const adminRequestCopied = ref(false);
@@ -230,25 +238,30 @@ const browserEngine = ref<string | null>(null);
 
 onMounted(async () => {
     browserEngine.value = detectBrowserEngine();
-    await Promise.all([catalog.load(), account.load(), installed.load()]);
-    // A request link selects one plugin: open it rather than dropping the reader
-    // on the catalog. The dashboard query is read from the document URL because
-    // the marketplace runs inside the shell's modal, not on a route of its own.
-    const params = new URLSearchParams(window.location.search);
-    const requested = params.get('plugin');
-    if (requested && /^[a-z0-9][a-z0-9._-]{0,127}$/.test(requested)) {
+    const requested = selectedPluginId.value;
+    const params = initialParams;
+    const installedRead = installed.load(activeWorkspaceId.value);
+    void catalog.load();
+    void account.load();
+    if (requested) {
+        if (!activeWorkspaceId.value) await installedRead;
+        if (disposed || selectedPluginId.value !== requested) return;
         const requestedWorkspace = params.get('workspace');
         if (requestedWorkspace && requestedWorkspace !== activeWorkspaceId.value) {
+            selectedPluginId.value = null;
             linkWorkspaceMismatch.value = true;
             return;
         }
         const version = params.get('version');
         const requestId = params.get('installRequest');
-        await openDetail(requested,
+        const opening = openDetail(requested,
             version && /^[a-zA-Z0-9][a-zA-Z0-9._+-]{0,127}$/.test(version) ? version : undefined,
             requestId && /^lir_[a-f0-9]{32}$/.test(requestId) ? requestId : undefined,
             params.get('acquisition') ?? undefined);
-        if (params.get('setup') === '1' && selectedPluginId.value === requested &&
+        const generation = selectionGeneration;
+        await Promise.all([opening, installedRead]);
+        if (disposed || generation !== selectionGeneration || selectedPluginId.value !== requested) return;
+        if (params.get('setup') === '1' &&
             (!requestedWorkspace || requestedWorkspace === activeWorkspaceId.value)) {
             openConfigure(requested);
         }
@@ -290,7 +303,7 @@ async function openDetail(pluginId: string, requestedVersion?: string, requestId
     preflight.clear();
 
     const loaded = await detail.load(pluginId);
-    if (loaded.superseded || selectedPluginId.value !== pluginId) return;
+    if (generation !== selectionGeneration || loaded.superseded || selectedPluginId.value !== pluginId) return;
     const version = requestedVersion ?? resolveLatestVersion(loaded.entry);
     if (!new URLSearchParams(window.location.search).has('setup')) {
         await persistDetailLink(pluginId, version, workspaceId, requestId, requestedOperationId);
@@ -1025,6 +1038,11 @@ function blockActionLabel(block: { action: string }): string | null {
                 />
             </div>
 
+            <div v-if="detail.loading.value && !detail.entry.value" class="or3-loading-delay space-y-4" role="status" aria-label="Loading plugin details">
+                <USkeleton class="h-4 w-4/5" />
+                <USkeleton class="h-4 w-2/3" />
+                <USkeleton class="h-32" />
+            </div>
             <ul v-if="listing.screenshots.length" class="grid grid-cols-1 gap-3 sm:grid-cols-2" aria-label="Plugin screenshots">
                 <li v-for="({ url, alt }, index) in listing.screenshots" :key="url" class="min-w-0">
                     <a :href="url" target="_blank" rel="noopener noreferrer" class="block rounded-lg">
@@ -1420,7 +1438,17 @@ function blockActionLabel(block: { action: string }): string | null {
         </Transition>
 
         <div v-if="!selectedPluginId && catalog.loading.value && !catalog.cards.value.length"
-            class="or3-loading-delay text-sm text-(--ui-text-muted)">Loading plugins…</div>
+            class="market-grid or3-loading-delay" role="status">
+            <span class="sr-only">Loading plugins…</span>
+            <div v-for="i in 6" :key="i" class="market-card pointer-events-none">
+                <USkeleton class="size-12 shrink-0" />
+                <div class="flex-1 space-y-2">
+                    <USkeleton class="h-5 w-1/2" />
+                    <USkeleton class="h-3 w-full" />
+                    <USkeleton class="h-3 w-3/4" />
+                </div>
+            </div>
+        </div>
         <MarketplaceState v-else-if="!selectedPluginId && !catalog.cards.value.length && catalog.configured.value && !catalog.error.value && !catalog.notice.value"
             icon="i-lucide-search"
             :title="catalog.search.value.trim() || catalog.category.value ? 'No matches' : 'No plugins yet'"

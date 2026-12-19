@@ -319,7 +319,17 @@ async function apiGet<T>(url: string): Promise<T> {
         </section>
 
         <section v-if="!installed.error.value || rows.length" data-testid="marketplace-installed">
-            <p v-if="installed.loading.value && !rows.length" class="or3-loading-delay text-sm text-(--ui-text-muted)">Loading plugins…</p>
+            <div v-if="installed.loading.value && !rows.length" class="market-list or3-loading-delay" role="status">
+                <span class="sr-only">Loading plugins…</span>
+                <div v-for="i in 4" :key="i" class="market-row flex items-center gap-3">
+                    <USkeleton class="size-12 shrink-0" />
+                    <div class="flex-1 space-y-2">
+                        <USkeleton class="h-5 w-1/3" />
+                        <USkeleton class="h-4 w-1/2" />
+                    </div>
+                    <USkeleton class="w-12 h-6" />
+                </div>
+            </div>
             <MarketplaceState v-else-if="!rows.length" icon="i-lucide-puzzle" title="No plugins yet"
                 description="Find a plugin in Discover to add it to your workspace.">
                 <UButton @click="navigation.openPage('marketplace', 'discover')">Browse plugins</UButton>

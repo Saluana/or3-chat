@@ -2,7 +2,10 @@
     <UAlert v-if="loadError" role="alert" color="error" variant="soft" title="Could not load the storefront" :description="loadError">
         <template #actions><UButton color="neutral" variant="outline" :loading="loading" @click="load">Try again</UButton></template>
     </UAlert>
-    <p v-else-if="!draft || !taxonomy" role="status" class="or3-loading-delay text-sm text-[var(--md-on-surface-variant)]">Loading…</p>
+    <div v-else-if="!draft || !taxonomy" role="status" aria-label="Loading Shop settings" class="or3-loading-delay grid min-w-0 items-start gap-6 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
+        <div class="space-y-4"><USkeleton v-for="i in 4" :key="i" class="h-16" /></div>
+        <USkeleton class="h-96" />
+    </div>
     <div v-else class="or3-new-content grid min-w-0 items-start gap-6 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
         <form class="min-w-0 space-y-4" @submit.prevent="submit">
             <p v-if="!shopOpen" class="text-sm text-[var(--md-on-surface-variant)]">The Shop is closed, so nobody sees this yet. Open it in <ULink to="/admin/features" class="underline">Features</ULink>.</p>

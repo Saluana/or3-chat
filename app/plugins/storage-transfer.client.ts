@@ -48,8 +48,11 @@ export default defineNuxtPlugin(async (nuxtApp) => {
         return;
     }
     if (deferPostPaintBootTask(nuxtApp, 'storage transfers', startDeferred)) return;
-    const modules = await loadedStorageModules();
-    if (!disposed && modules) startStorageTransfers(modules);
+    // No post-paint scheduler: transfers still render nothing on first paint,
+    // so they start without holding up mount.
+    void startDeferred().catch((error: unknown) => {
+        console.error('[storage] Failed to start storage transfers:', error);
+    });
 
     function startStorageTransfers([{ createGatewayStorageProvider }, { getStorageTransferQueue }]:
         Awaited<ReturnType<typeof loadStorageModules>>): void {

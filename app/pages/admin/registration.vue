@@ -8,7 +8,13 @@
         <UTabs v-model="activeTab" :items="tabs" :unmount-on-hide="false" color="neutral" variant="link" class="w-full" aria-label="Registration tabs">
             <template #settings>
                 <div class="space-y-5 pt-4" :aria-busy="loading" :inert="loading && !!settings">
-                    <p v-if="loading && !settings" role="status" class="or3-loading-delay text-sm">Loading registration settings…</p>
+                    <div v-if="loading && !settings" role="status" class="or3-loading-delay space-y-4">
+                        <span class="sr-only">Loading registration settings…</span>
+                        <div v-for="i in 4" :key="i" class="space-y-2">
+                            <USkeleton class="h-4 w-40" />
+                            <USkeleton class="h-9 w-full" />
+                        </div>
+                    </div>
                     <UAlert v-else-if="loadError" color="error" variant="soft" role="alert" title="Unable to load registration settings" :description="loadError">
                         <template #actions><UButton color="neutral" variant="outline" @click="loadSettings">Try again</UButton></template>
                     </UAlert>

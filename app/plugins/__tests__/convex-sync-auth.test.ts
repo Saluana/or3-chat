@@ -278,6 +278,16 @@ type NuxtTestGlobals = typeof globalThis & {
     };
 };
 
+/**
+ * Runs the plugin, then waits for the engine setup it starts without holding
+ * up mount, the way awaiting the plugin used to.
+ */
+async function startSyncPlugin(): Promise<void> {
+    await (await import('~/plugins/convex-sync.client')).default;
+    await import('~/core/sync/client-sync-engine');
+    for (let tick = 0; tick < 10; tick++) await Promise.resolve();
+}
+
 async function flushPluginAsyncWork(): Promise<void> {
     await nextTick();
     await vi.runOnlyPendingTimersAsync();
@@ -350,7 +360,7 @@ describe('sync engine plugin', () => {
             });
         });
         vi.stubGlobal('navigator', { locks: { request }, onLine: true });
-        await (await import('~/plugins/convex-sync.client')).default;
+        await startSyncPlugin();
         await flushPluginAsyncWork();
 
         expect(subscriptionInstances[0]?.start).not.toHaveBeenCalled();
@@ -368,7 +378,7 @@ describe('sync engine plugin', () => {
         const register = vi.spyOn(nuxtAppMock.vueApp, 'onUnmount').mockImplementation(callback => unmount.push(callback));
         try {
             await (await import('~/plugins/00-workspace-db.client')).default;
-            await (await import('~/plugins/convex-sync.client')).default;
+            await startSyncPlugin();
             await flushPluginAsyncWork();
             sessionState.value.session!.workspace = { id: 'ws-2' };
             await flushPluginAsyncWork();
@@ -404,7 +414,7 @@ describe('sync engine plugin', () => {
     it('keeps Free Local capture configured while other consumers read the same workspace', async () => {
         sessionState.value.cloudAccess = { enabled: false, expiresAt: 0 };
         await (await import('~/plugins/00-workspace-db.client')).default;
-        await (await import('~/plugins/convex-sync.client')).default;
+        await startSyncPlugin();
         await flushPluginAsyncWork();
         expect(hookBridgeMock.start).toHaveBeenLastCalledWith({ coalesceUnsent: true });
         hookBridgeMock.start.mockClear();
@@ -430,7 +440,7 @@ describe('sync engine plugin', () => {
     });
 
     it('starts sync engine when provider and workspace are available', async () => {
-        await (await import('~/plugins/convex-sync.client')).default;
+        await startSyncPlugin();
         await flushPluginAsyncWork();
 
         expect(outboxInstances).toHaveLength(1);
@@ -449,7 +459,7 @@ describe('sync engine plugin', () => {
             },
         };
 
-        await (await import('~/plugins/convex-sync.client')).default;
+        await startSyncPlugin();
         await flushPluginAsyncWork();
 
         expect(outboxInstances).toHaveLength(0);
@@ -465,7 +475,7 @@ describe('sync engine plugin', () => {
             },
         };
 
-        await (await import('~/plugins/convex-sync.client')).default;
+        await startSyncPlugin();
 
         providerRegistryState.active = null;
         sessionState.value = {
@@ -496,7 +506,7 @@ describe('sync engine plugin', () => {
             .mockResolvedValueOnce(null)
             .mockResolvedValue('token');
 
-        await (await import('~/plugins/convex-sync.client')).default;
+        await startSyncPlugin();
         await Promise.resolve();
 
         expect(outboxInstances).toHaveLength(0);
@@ -520,7 +530,7 @@ describe('sync engine plugin', () => {
             },
         };
 
-        await (await import('~/plugins/convex-sync.client')).default;
+        await startSyncPlugin();
 
         providerRegistryState.active = null;
         sessionState.value = {
@@ -546,7 +556,7 @@ describe('sync engine plugin', () => {
     });
 
     it('stops current engine and starts a new one when workspace changes', async () => {
-        await (await import('~/plugins/convex-sync.client')).default;
+        await startSyncPlugin();
         await flushPluginAsyncWork();
 
         const firstProvider = providerRegistryState.active;
@@ -563,7 +573,7 @@ describe('sync engine plugin', () => {
     });
 
     it('stops sync without clobbering active workspace DB on admin route transitions', async () => {
-        await (await import('~/plugins/convex-sync.client')).default;
+        await startSyncPlugin();
         await flushPluginAsyncWork();
 
         routeState.value = { path: '/admin/extensions' };
@@ -579,7 +589,7 @@ describe('sync engine plugin', () => {
 
     it('starts OutboxManager only after subscription bootstrap resolves', async () => {
         pluginControl.blockStart();
-        await (await import('~/plugins/convex-sync.client')).default;
+        await startSyncPlugin();
         await vi.waitFor(() => expect(subscriptionInstances).toHaveLength(1));
 
         expect(subscriptionInstances[0]?.start).toHaveBeenCalledTimes(1);
@@ -596,7 +606,7 @@ describe('sync engine plugin', () => {
         pluginControl.runtime.ssrAuthEnabled = false;
         providerRegistryState.active = createProvider('convex', 'direct');
 
-        await (await import('~/plugins/convex-sync.client')).default;
+        await startSyncPlugin();
         await flushPluginAsyncWork();
 
         expect(createGatewaySyncProvider).not.toHaveBeenCalled();
@@ -612,7 +622,7 @@ describe('sync engine plugin', () => {
         providerRegistryState.active = provider;
         const error = vi.spyOn(console, 'error').mockImplementation(() => {});
         try {
-            await (await import('~/plugins/convex-sync.client')).default;
+            await startSyncPlugin();
             await flushPluginAsyncWork();
             const engine = nuxtAppMock.provide.mock.calls.find(([key]) => key === 'syncEngine')?.[1] as
                 { start(workspaceId: string): Promise<void>; isRunning(): boolean };
@@ -629,7 +639,7 @@ describe('sync engine plugin', () => {
         pluginControl.runtime.ssrAuthEnabled = false;
         providerRegistryState.active = null;
 
-        await (await import('~/plugins/convex-sync.client')).default;
+        await startSyncPlugin();
         await flushPluginAsyncWork();
 
         expect(outboxInstances).toHaveLength(0);
@@ -637,7 +647,7 @@ describe('sync engine plugin', () => {
     });
     it('cancels superseded starts and runs only the latest workspace after an A/B/C race', async () => {
         pluginControl.blockStart();
-        await (await import('~/plugins/convex-sync.client')).default;
+        await startSyncPlugin();
         await Promise.resolve();
         sessionState.value.session!.workspace = { id: 'ws-2' };
         await nextTick();
@@ -660,7 +670,7 @@ describe('sync engine plugin', () => {
 
     it('restarts visibility coverage when the principal changes within one workspace', async () => {
         sessionState.value.session!.user = { id: 'alice' };
-        await (await import('~/plugins/convex-sync.client')).default;
+        await startSyncPlugin();
         await flushPluginAsyncWork();
         sessionState.value.session!.user = { id: 'bob' };
         await nextTick();

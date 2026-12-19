@@ -1,12 +1,8 @@
-import { mount } from '@vue/test-utils';
 import { afterEach, expect, it, vi } from 'vitest';
 import { createToolCardFrameBudget } from '~/composables/chat/tool-card-frame-budget';
-import { getForecast } from '~/utils/weather';
-import HomeWeather from '../HomeWeather.vue';
 import { initialWidgetMemory, prefetchWidgetMemories, readMemory, updateMemory } from '../widget-memory';
 import { subscribeSource } from '../widget-source-runtime';
 
-vi.mock('~/utils/weather', () => ({ getForecast: vi.fn() }));
 afterEach(() => {
     vi.useRealTimers();
     vi.resetAllMocks();
@@ -81,72 +77,6 @@ it('shares reads and deadlines, cancels on last hide and discards revoked rows',
     fresh.dispose();
 });
 
-function weather(scope?: string) {
-    return mount(HomeWeather, {
-        props: { scope, visible: false },
-        global: { stubs: {
-            UIcon: true, UButton: true,
-            UInput: { props: ['modelValue'], template: '<input :value="modelValue" @input="$emit(\'update:modelValue\', $event.target.value)">' },
-        } },
-    });
-}
-it('waits for visibility, aborts hidden weather, and synchronizes forget while loading', async () => {
-    const scope = crypto.randomUUID();
-    await updateMemory(scope + ':weather', { key: 'city', value: 'Victoria' });
-    const fetch = vi.mocked(getForecast).mockImplementation(() => new Promise(() => {}));
-    const first = weather(scope);
-    const second = weather(scope);
-    try {
-        await vi.waitFor(() => expect(second.get('input').element.value).toBe('Victoria'));
-        expect(fetch).not.toHaveBeenCalled();
-        await first.setProps({ visible: true });
-        await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
-        await first.setProps({ visible: false });
-        expect(fetch.mock.calls[0]![1]?.aborted).toBe(true);
-        await first.setProps({ visible: true });
-        await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
-        await first.get('button').trigger('click');
-        expect(first.emitted('city')).toEqual([['']]);
-        expect(fetch.mock.calls[1]![1]?.aborted).toBe(true);
-        await vi.waitFor(() => expect(second.get('input').element.value).toBe(''));
-        expect(first.get('input').element.disabled).toBe(false);
-    } finally {
-        first.unmount();
-        second.unmount();
-    }
-});
-
-it('keeps the picker usable after a failed saved-city request', async () => {
-    const scope = crypto.randomUUID();
-    await updateMemory(scope + ':weather', { key: 'city', value: 'Victoria' });
-    vi.mocked(getForecast).mockRejectedValue(new Error('offline'));
-    const picker = weather(scope);
-    try {
-        await picker.setProps({ visible: true });
-        await vi.waitFor(() => expect(picker.text()).toContain('Weather unavailable'));
-        await picker.get('button').trigger('click');
-        expect(picker.get('input').element.value).toBe('');
-        expect(picker.get('input').element.disabled).toBe(false);
-        await vi.waitFor(async () => expect(await readMemory(scope + ':weather')).toEqual({}));
-    } finally { picker.unmount(); }
-});
-
-it('keeps an unsaved preview city when a device city arrives', async () => {
-    const readScope = crypto.randomUUID();
-    const picker = weather();
-    try {
-        await picker.setProps({ readScope, visible: true });
-        await picker.get('input').setValue('Osaka');
-        await updateMemory(readScope + ':weather', { key: 'city', value: 'Victoria' });
-        await vi.waitFor(() => expect(picker.text()).toContain('Forget city'));
-        expect(picker.get('input').element.value).toBe('Osaka');
-        expect(getForecast).not.toHaveBeenCalled();
-        await picker.get('button').trigger('click');
-        expect(picker.emitted('city')).toEqual([['']]);
-        expect(await readMemory(readScope + ':weather')).toEqual({ city: 'Victoria' });
-    } finally { picker.unmount(); }
-});
-
 async function sandbox(origin = 'null') {
     const { homeWidgetScript } = await import('~~/shared/workspace-chat-home/frame');
     const doc = document.implementation.createHTMLDocument();
@@ -174,7 +104,7 @@ it('applies initial memory and live values before returning one combined measure
     const { port, root, observe } = await sandbox();
     const bounds = vi.spyOn(root, 'getBoundingClientRect').mockReturnValue({ width: 320, height: 171.5 } as DOMRect);
     port.onmessage!({ data: {
-        html: '<button data-check="done">Task</button><span data-bind="news"></span><div data-weather="animated"></div>',
+        html: '<button data-check="done">Task</button><span data-bind="news"></span>',
         fields: [], state: { done: true }, values: { ':news': ['<img src=x>'] },
     } });
     expect(root.querySelector('button')?.getAttribute('aria-pressed')).toBe('true');
@@ -183,7 +113,7 @@ it('applies initial memory and live values before returning one combined measure
     expect(bounds).toHaveBeenCalledOnce();
     expect(observe).toHaveBeenCalledExactlyOnceWith(root);
     expect(port.postMessage).toHaveBeenCalledBefore(observe);
-    expect(port.postMessage.mock.calls).toEqual([[{ keys: ['done'], height: 172, weather: 'animated' }]]);
+    expect(port.postMessage.mock.calls).toEqual([[{ keys: ['done'], height: 172 }]]);
 });
 
 it('refreshes clocks introduced by a later binding even when the initial repeat was empty', async () => {
@@ -208,19 +138,19 @@ it('does not replace a measured height with zero while the pane is hidden', asyn
     bounds.mockReturnValue({ width: 400, height: 174 } as DOMRect);
     send({ state: {}, values: { ':title': ['Headline'] } });
     expect(root.textContent).toBe('Headline');
-    expect(port.postMessage).toHaveBeenLastCalledWith({ height: 174, weather: false });
+    expect(port.postMessage).toHaveBeenLastCalledWith({ height: 174 });
     bounds.mockReturnValue({ width: 0, height: 0 } as DOMRect);
     send({ state: {} });
     expect(port.postMessage).toHaveBeenCalledTimes(2);
     bounds.mockReturnValue({ width: 280, height: 214 } as DOMRect);
     send({ state: {} });
-    expect(port.postMessage).toHaveBeenLastCalledWith({ height: 214, weather: false });
+    expect(port.postMessage).toHaveBeenLastCalledWith({ height: 214 });
 });
 
 it('updates frame colors and width without rebuilding controls or losing progress', async () => {
     const { port, root } = await sandbox();
     port.onmessage!({ data: {
-        html: '<button data-check="done">Task</button><script>bad()</script><div data-weather></div>',
+        html: '<button data-check="done">Task</button><script>bad()</script>',
         fields: [], state: {}, width: 400, color: 'blue', primary: 'green',
     } });
     expect(port.postMessage).toHaveBeenCalledWith({ keys: ['done'] });
@@ -232,7 +162,7 @@ it('updates frame colors and width without rebuilding controls or losing progres
     expect(root.style.maxWidth).toBe('247px');
     expect(root.querySelector('button')).toBe(button);
     expect(button?.getAttribute('aria-pressed')).toBe('true');
-    expect(root.querySelector('script,[data-weather]')).toBeNull();
+    expect(root.querySelector('script')).toBeNull();
 });
 
 it('binds live card data as inert text and replaces repeats, conditions and gauges on refresh', async () => {

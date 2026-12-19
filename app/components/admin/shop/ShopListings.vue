@@ -14,7 +14,12 @@
         <UAlert v-if="changeError" role="alert" color="error" variant="soft" title="Nothing was changed" :description="changeError" />
         <UAlert v-for="id in damaged" :key="id" role="alert" color="warning" variant="soft" :title="`A saved ${one} is damaged`" :description="`It is not shown in the Shop. Restore shop/listings/${id}.json in the admin data folder from a backup.`" />
 
-        <p v-if="!shop && loading" role="status" class="or3-loading-delay text-sm text-[var(--md-on-surface-variant)]">Loading…</p>
+        <div v-if="!shop && !loadError" role="status" aria-label="Loading listings" class="or3-loading-delay">
+            <div v-for="i in 4" :key="i" class="flex items-center gap-4 border-t border-[var(--md-outline-variant)] py-4">
+                <div class="flex-1 space-y-2"><USkeleton class="h-5 w-1/3" /><USkeleton class="h-4 w-2/3" /></div>
+                <USkeleton class="h-8 w-20" />
+            </div>
+        </div>
         <div v-if="shop" class="or3-new-content space-y-4">
             <p v-if="!shop.shopOpen" class="text-sm text-[var(--md-on-surface-variant)]">The Shop is closed. You can prepare it now and open it in <ULink to="/admin/features" class="underline">Features</ULink>.</p>
             <div v-if="!items.length" class="rounded-[var(--md-border-radius)] border border-[var(--md-outline-variant)] p-6 text-center">

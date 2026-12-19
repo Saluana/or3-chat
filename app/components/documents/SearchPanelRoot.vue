@@ -39,6 +39,12 @@
     </div>
 </template>
 
+<script lang="ts">
+// Only public documentation metadata is indexed. Replacing the docmap
+// invalidates the index even when its file count has not changed.
+const documentationIndexes = new WeakMap<object, unknown>();
+</script>
+
 <script setup lang="ts">
 import { inject, ref, shallowRef, watch, watchEffect, onBeforeUnmount, onMounted, computed } from 'vue';
 import { useThemeOverrides } from '~/composables/useThemeResolver';
@@ -75,13 +81,13 @@ watchEffect(() => {
 const searchIndex = shallowRef<any | null>(null);
 
 // Theme integration for search result cards
+const overrides = useThemeOverrides({
+    component: 'card',
+    context: 'document',
+    identifier: 'document.search-result',
+    isNuxtUI: true,
+});
 const searchResultCardProps = computed(() => {
-    const overrides = useThemeOverrides({
-        component: 'card',
-        context: 'document',
-        identifier: 'document.search-result',
-        isNuxtUI: true,
-    });
     const overridesValue = (overrides.value as Record<string, any>) || {};
     const overrideClass = (overridesValue.class as string) || '';
     const { class: _omit, ...restOverrides } = overridesValue;
@@ -111,7 +117,15 @@ async function initializeSearch() {
     searchResults.value = [];
     completed.value = false;
     try {
-        const { create, insert } = await import('@orama/orama');
+        const docmap = props.docmap;
+        if (!docmap) return;
+        const cached = documentationIndexes.get(docmap);
+        if (cached) {
+            searchIndex.value = cached;
+            return;
+        }
+        const { create, insertMultiple } = await import('@orama/orama');
+        if (build !== buildRevision) return;
 
         const index = await create({
             schema: {
@@ -122,22 +136,24 @@ async function initializeSearch() {
             },
         });
 
-        // Index metadata from docmap
-        if (props.docmap) {
-            for (const section of props.docmap.sections) {
-                for (const file of section.files) {
-                    if (build !== buildRevision) return;
-                    await insert(index, {
-                        title: file.name.replace('.md', ''),
-                        path: `/documentation${file.path}`,
-                        category: section.title,
-                        description: (file.summary || file.category || '').replace(/`/g, ''),
-                    });
-                }
+        const documents: Array<{ title: string; path: string; category: string; description: string }> = [];
+        for (const section of docmap.sections) {
+            for (const file of section.files) {
+                documents.push({
+                    title: file.name.replace('.md', ''),
+                    path: `/documentation${file.path}`,
+                    category: section.title,
+                    description: (file.summary || file.category || '').replace(/`/g, ''),
+                });
             }
         }
-
-        if (build === buildRevision) searchIndex.value = index;
+        for (let start = 0; start < documents.length; start += 200) {
+            if (build !== buildRevision) return;
+            await insertMultiple(index, documents.slice(start, start + 200));
+        }
+        if (build !== buildRevision || props.docmap !== docmap) return;
+        documentationIndexes.set(docmap, index);
+        searchIndex.value = index;
     } catch (error) {
         if (build !== buildRevision) return;
         throw error;
@@ -185,6 +201,9 @@ async function performSearch(query: string, request: number) {
     } catch (error) {
         if (request !== searchRevision) return;
         searchResults.value = [];
+        if (props.docmap && documentationIndexes.get(props.docmap) === index) {
+            documentationIndexes.delete(props.docmap);
+        }
         throw error; // LazySearchPanel owns the existing retry UI.
     }
 }

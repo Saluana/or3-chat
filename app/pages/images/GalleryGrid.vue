@@ -30,7 +30,13 @@ const props = defineProps<{
     selectedHashes?: Set<string>;
     isDeleting?: boolean;
     trashMode?: boolean;
+    /** The first page is loading; reserve the grid with placeholder tiles. */
+    loading?: boolean;
 }>();
+
+// Varied ratios like a real library, so the masonry columns keep their shape
+// when the first images replace the placeholders.
+const placeholderRatios = ['4 / 3', '1', '3 / 4', '16 / 10', '4 / 5', '1'];
 
 const emit = defineEmits<{
     (e: 'view', meta: FileMeta): void;
@@ -489,6 +495,29 @@ defineExpose({ ensureUrl });
         ref="container"
         class="columns-1 sm:columns-2 lg:columns-3 gap-4 max-w-[1400px] mx-auto"
     >
+        <template v-if="loading && !items.length">
+            <span class="sr-only" role="status">Loading images…</span>
+            <div
+                v-for="(ratio, index) in placeholderRatios"
+                :key="`placeholder-${index}`"
+                class="or3-loading-delay mb-4 break-inside-avoid"
+                aria-hidden="true"
+                data-test="gallery-placeholder"
+            >
+                <div class="w-full overflow-hidden rounded-[var(--md-border-radius)] border-(length:--md-border-width) border-(--md-border-color) bg-[var(--md-surface)]">
+                    <div class="min-h-40 w-full animate-pulse bg-(--md-surface-container) motion-reduce:animate-none" :style="{ aspectRatio: ratio }" />
+                    <div class="image-card-meta">
+                        <div class="flex h-[1.05rem] items-center gap-2">
+                            <span class="h-3 w-8 rounded-[var(--md-border-radius)] bg-(--md-surface-container-high)" />
+                            <span class="h-3 w-2/3 rounded bg-(--md-surface-container-high)" />
+                        </div>
+                        <div class="flex h-[0.95rem] items-center">
+                            <span class="h-2 w-1/2 rounded bg-(--md-surface-container-high)" />
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </template>
         <div
             v-for="m in items"
             :key="m.hash"

@@ -1,6 +1,7 @@
 <template>
     <div class="space-y-6">
         <AdminConfigEditor
+            :config-request="configRequest"
             title="Advanced settings"
             description="How this server is set up: sign-in, database, storage, limits and keys."
             :groups="advancedGroups"
@@ -11,12 +12,13 @@
             <UBadge v-for="fact in profile" :key="fact" color="neutral" variant="soft">{{ fact }}</UBadge>
             <p class="w-full text-xs opacity-70">Changing the sign-in, database or storage provider means moving your data first.</p>
         </section>
-        <ResourcePolicy />
+        <ResourcePolicy :entries="config?.entries ?? []" :resolved="!!config || !!error" :error="!!error" />
         <ServicePauses />
     </div>
 </template>
 
 <script setup lang="ts">
+import { useAdminSystemConfigEnriched } from '~/composables/admin/useAdminData';
 import type { ConfigGroup } from '~/composables/admin/useAdminTypes';
 import AdminConfigEditor from '~/components/admin/system/AdminConfigEditor.vue';
 import ResourcePolicy from '~/components/admin/ResourcePolicy.vue';
@@ -27,6 +29,8 @@ definePageMeta({
     middleware: ['admin-auth'],
 });
 
+const configRequest = useAdminSystemConfigEnriched();
+const { data: config, error } = configRequest;
 const publicConfig = useRuntimeConfig().public as Record<string, unknown> & { sync?: { provider?: string; enabled?: boolean }; storage?: { provider?: string }; openRouter?: { requireUserKey?: boolean } };
 const profile = computed(() => [
     `Database: ${publicConfig.sync?.enabled === false ? 'off' : publicConfig.sync?.provider ?? 'unknown'}`,

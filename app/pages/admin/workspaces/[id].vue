@@ -644,8 +644,10 @@ watch(
         newMemberIdentifier.value = inviteEmail.value = '';
         newMemberRole.value = inviteRole.value = 'viewer';
         inviteTtlHours.value = 72;
-        void refreshWorkspace();
-        void loadInvites();
+        if (typeof window !== 'undefined') {
+            void refreshWorkspace();
+            void loadInvites();
+        }
     },
     { immediate: true, flush: 'sync' }
 );

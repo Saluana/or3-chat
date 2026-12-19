@@ -15,7 +15,12 @@
         </UAlert>
         <UAlert v-if="changeError" role="alert" color="error" variant="soft" title="The listing was not changed" :description="changeError" />
 
-        <p v-if="!shop && loading" role="status" class="or3-loading-delay text-sm text-[var(--md-on-surface-variant)]">Loading…</p>
+        <div v-if="!shop && !loadError" role="status" aria-label="Loading listings" class="or3-loading-delay">
+            <div v-for="i in 4" :key="i" class="flex items-center gap-4 border-t border-[var(--md-outline-variant)] py-4">
+                <div class="flex-1 space-y-2"><USkeleton class="h-5 w-1/3" /><USkeleton class="h-4 w-2/3" /></div>
+                <USkeleton class="h-8 w-20" />
+            </div>
+        </div>
         <div v-if="shop" class="or3-new-content space-y-4">
             <UAlert v-if="runtimeWarning" color="warning" variant="soft" title="Trusted plugin checks are unavailable" :description="runtimeWarning" />
             <div v-if="success" class="flex flex-wrap items-center gap-3 rounded-[var(--md-border-radius)] bg-(--ui-bg-muted) p-4">

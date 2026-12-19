@@ -115,11 +115,23 @@
                         class="dashboard-main-scroll"
                     >
                         <div
-                            v-if="!shouldDeferDashboardGrid && dashboardItems.length"
+                            v-if="shouldDeferDashboardGrid || dashboardItems.length"
+                            :class="{ 'or3-loading-delay': shouldDeferDashboardGrid }"
                             id="dashboard-plugin-grid"
                             class="dashboard-plugin-grid"
                         >
+                            <template v-if="shouldDeferDashboardGrid">
+                                <div v-for="i in 6" :key="i" aria-hidden="true"
+                                    class="dashboard-plugin-icon-button flex items-center gap-4 px-5 py-4 rounded-[var(--md-border-radius)] border border-[var(--md-border-color)]">
+                                    <USkeleton class="size-6 shrink-0" />
+                                    <div class="flex-1 space-y-2 py-[5px]">
+                                        <USkeleton class="h-4 w-1/2" />
+                                        <USkeleton class="h-3 w-4/5" />
+                                    </div>
+                                </div>
+                            </template>
                             <plugin-icons
+                                v-else
                                 v-for="item in dashboardItems"
                                 :key="item.id"
                                 class="dashboard-plugin-icon-item"
@@ -180,7 +192,7 @@
                                 :is="resolvedPageComponent"
                             />
                             <div
-                                v-else-if="!landingPages.length"
+                                v-else-if="!landingPages.length && !state.loadingPage"
                                 id="dashboard-empty-placeholder"
                                 class="text-xs px-[var(--dashboard-gutter)]"
                             >
@@ -285,10 +297,25 @@ const contentBusy = computed(() => state.loadingPage || shouldDeferDashboardGrid
 
 const marketplaceAccount = useMarketplaceAccount();
 watch(
-    () => [open.value, sessionContext?.data.value?.shopEnabled, sessionContext?.data.value?.session?.user?.id] as const,
-    ([isOpen, , userId]) => {
-        marketplaceAccount.invalidate();
-        if (isOpen && ssrAuthEnabled && userId) void marketplaceAccount.load();
+    [
+        open,
+        () => sessionContext?.data.value?.shopEnabled,
+        () => sessionContext?.data.value?.session?.user?.id,
+        () => sessionContext?.data.value?.session?.workspace?.id,
+        () => sessionContext?.data.value?.session?.authorizationRevision,
+        () => sessionContext?.data.value?.session?.role,
+        () => sessionContext?.data.value?.session?.authenticated,
+        () => sessionContext?.data.value?.session?.deploymentAdmin,
+        () => sessionContext?.data.value?.appAccessAllowed,
+    ] as const,
+    ([isOpen, ...scope], [, ...previous]) => {
+        if (previous.length && scope.some((value, index) => value !== previous[index])) {
+            marketplaceAccount.invalidate();
+        }
+        const session = sessionContext?.data.value?.session;
+        if (isOpen && ssrAuthEnabled && session?.user?.id && session.authenticated !== false) {
+            void marketplaceAccount.load({ refresh: true });
+        }
     },
     { immediate: true, flush: 'sync' },
 );

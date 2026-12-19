@@ -58,6 +58,9 @@
                 <UButton size="sm" @click="searchSiteCatalog">Search</UButton>
             </div>
             <p v-if="siteCatalogError" class="mt-3 text-sm text-[var(--md-sys-color-error,#b91c1c)] break-words" role="alert">{{ siteCatalogError }}</p>
+            <div v-else-if="!siteCatalogLoaded" class="or3-loading-delay mt-3 space-y-2" role="status" aria-label="Loading allowed plugins">
+                <USkeleton v-for="i in 3" :key="i" class="h-20" />
+            </div>
             <p v-else-if="siteCatalogLoaded && !siteCatalogConfigured" class="mt-3 text-sm opacity-70">This site is not connected to a marketplace.</p>
             <p v-else-if="siteCatalogLoaded && siteCatalogCards.length === 0" class="mt-3 text-sm opacity-70">No plugins match this search.</p>
             <ul v-else :aria-busy="siteCatalogLoading" :inert="siteCatalogLoading" class="mt-3 space-y-2">

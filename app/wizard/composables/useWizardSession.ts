@@ -80,32 +80,44 @@ function toComparableValue(value: unknown): string {
 
 function getSessionStorageItem(key: string): string | null {
     if (!import.meta.client) return null;
-    const scopedKey = getScopedSessionStorageKey(key);
-    const scopedValue = globalThis.sessionStorage.getItem(scopedKey);
-    if (scopedValue !== null) {
-        return scopedValue;
+    try {
+        const scopedKey = getScopedSessionStorageKey(key);
+        const scopedValue = globalThis.sessionStorage.getItem(scopedKey);
+        if (scopedValue !== null) {
+            return scopedValue;
+        }
+        if (key === WIZARD_TOKEN_KEY && scopedKey !== key) {
+            return globalThis.sessionStorage.getItem(key);
+        }
+        return null;
+    } catch {
+        return null;
     }
-    if (key === WIZARD_TOKEN_KEY && scopedKey !== key) {
-        return globalThis.sessionStorage.getItem(key);
-    }
-    return null;
 }
 
 function setSessionStorageItem(key: string, value: string): void {
     if (!import.meta.client) return;
-    const scopedKey = getScopedSessionStorageKey(key);
-    globalThis.sessionStorage.setItem(scopedKey, value);
-    if (key === WIZARD_TOKEN_KEY && scopedKey !== key) {
-        globalThis.sessionStorage.setItem(key, value);
+    try {
+        const scopedKey = getScopedSessionStorageKey(key);
+        globalThis.sessionStorage.setItem(scopedKey, value);
+        if (key === WIZARD_TOKEN_KEY && scopedKey !== key) {
+            globalThis.sessionStorage.setItem(key, value);
+        }
+    } catch {
+        // Session storage is optional.
     }
 }
 
 function removeSessionStorageItem(key: string): void {
     if (!import.meta.client) return;
-    const scopedKey = getScopedSessionStorageKey(key);
-    globalThis.sessionStorage.removeItem(scopedKey);
-    if (key === WIZARD_TOKEN_KEY && scopedKey !== key) {
-        globalThis.sessionStorage.removeItem(key);
+    try {
+        const scopedKey = getScopedSessionStorageKey(key);
+        globalThis.sessionStorage.removeItem(scopedKey);
+        if (key === WIZARD_TOKEN_KEY && scopedKey !== key) {
+            globalThis.sessionStorage.removeItem(key);
+        }
+    } catch {
+        // Session storage is optional.
     }
 }
 
@@ -253,7 +265,7 @@ function extractDeployErrorPayload(error: unknown): DeployResponse | null {
 }
 
 function wizardFetchHeaders(): Record<string, string> {
-    const token = getSessionStorageItem(WIZARD_TOKEN_KEY);
+    const token = getSessionStorageItem(WIZARD_TOKEN_KEY) ?? getWizardTokenFromLocation();
     if (token) return { 'x-wizard-token': token };
     return {};
 }
@@ -289,7 +301,8 @@ export function useWizardSession() {
     const statusMessage = ref('');
     const deployResponse = ref<DeployResponse | null>(null);
     const connectionResult = ref<WizardConnectionTestResult | null>(null);
-    const isLoading = ref(true);
+    const initState = ref<'pending' | 'ready' | 'failed'>('pending');
+    const isLoading = computed(() => initState.value === 'pending');
     let initializing = false;
     const isSaving = ref(false);
     const isDeploying = ref(false);
@@ -705,51 +718,51 @@ export function useWizardSession() {
     async function init(): Promise<void> {
         if (initializing) return;
         initializing = true;
-        isLoading.value = true;
-        clearStatus();
-        clearValidationState();
+        initState.value = 'pending';
+        try {
+            clearStatus();
+            clearValidationState();
 
-        const bootstrapToken = getWizardTokenFromLocation();
-        const requestedInstanceDir = getWizardInstanceDirFromLocation();
-        const bootstrapQuery = getWizardBootstrapQuery();
-        if (bootstrapToken) {
-            setSessionStorageItem(WIZARD_TOKEN_KEY, bootstrapToken);
-        }
+            const bootstrapToken = getWizardTokenFromLocation();
+            const requestedInstanceDir = getWizardInstanceDirFromLocation();
+            const bootstrapQuery = getWizardBootstrapQuery();
+            if (bootstrapToken) {
+                setSessionStorageItem(WIZARD_TOKEN_KEY, bootstrapToken);
+            }
 
-        const storedSessionId = getSessionStorageItem(SESSION_STORAGE_KEY) ?? undefined;
+            const storedSessionId = getSessionStorageItem(SESSION_STORAGE_KEY) ?? undefined;
 
-        const loadSession = async (sessionId?: string): Promise<SessionResponse> => {
-            if (!sessionId) {
+            const loadSession = async (sessionId?: string): Promise<SessionResponse> => {
+                if (!sessionId) {
+                    return wizardFetch<SessionResponse>('/api/wizard/session', {
+                        headers: wizardFetchHeaders(),
+                        query: bootstrapQuery,
+                    });
+                }
                 return wizardFetch<SessionResponse>('/api/wizard/session', {
                     headers: wizardFetchHeaders(),
-                    query: bootstrapQuery,
+                    query: { sessionId },
                 });
-            }
-            return wizardFetch<SessionResponse>('/api/wizard/session', {
-                headers: wizardFetchHeaders(),
-                query: { sessionId },
-            });
-        };
+            };
 
-        try {
-            let response: SessionResponse;
-            try {
-                response = await loadSession(storedSessionId);
-                if (
-                    storedSessionId &&
-                    requestedInstanceDir &&
-                    response.session.answers.instanceDir !== requestedInstanceDir
-                ) {
+            let saved: SessionResponse | undefined;
+            if (storedSessionId) {
+                try {
+                    saved = await loadSession(storedSessionId);
+                    if (!saved?.session?.id) throw new Error('Setup session unavailable.');
+                } catch (error) {
+                    // The wizard rejects an unknown session with 400. Preserve
+                    // the saved id on network, authorization or server failure.
+                    if (![400, 404].includes((error as { statusCode?: number })?.statusCode ?? 0)) throw error;
+                }
+                if (!saved || (requestedInstanceDir && saved.session.answers.instanceDir !== requestedInstanceDir)) {
                     removeSessionStorageItem(SESSION_STORAGE_KEY);
                     removeSessionStorageItem(STEP_STORAGE_KEY);
-                    response = await loadSession();
+                    saved = undefined;
                 }
-            } catch {
-                removeSessionStorageItem(SESSION_STORAGE_KEY);
-                removeSessionStorageItem(STEP_STORAGE_KEY);
-                response = await loadSession();
             }
-
+            const response = saved ?? await loadSession();
+            if (!response?.session?.id) throw new Error('Setup session unavailable.');
             session.value = response.session;
             setSessionStorageItem(SESSION_STORAGE_KEY, response.session.id);
             if (response.wizardToken?.trim()) {
@@ -761,11 +774,12 @@ export function useWizardSession() {
             currentStepId.value = initialStepId;
             markStepVisited(initialStepId);
             setSessionStorageItem(STEP_STORAGE_KEY, currentStepId.value);
+            initState.value = 'ready';
         } catch (error) {
+            initState.value = 'failed';
             statusMessage.value = normalizeErrorMessage(error);
         } finally {
             initializing = false;
-            isLoading.value = false;
         }
     }
 
@@ -811,6 +825,7 @@ export function useWizardSession() {
         statusMessage,
         deployResponse,
         connectionResult,
+        initState,
         isLoading,
         isSaving,
         isDeploying,

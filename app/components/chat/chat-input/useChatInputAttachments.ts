@@ -20,6 +20,7 @@ import {
 } from '~/components/chat/file-upload-utils';
 import type { LargeTextBlock, UploadedImage } from './types';
 import type { AttachmentIntakeOwner, StoredAttachment, StoredAttachmentSource } from '../file-upload-utils';
+import { primeSentAttachmentThumbnails } from '~/composables/chat/useMessageThumbnails';
 
 const LARGE_TEXT_WORD_THRESHOLD = policyNumber('workspaceDefaults.composer.largePasteThresholdWords', 600);
 
@@ -224,6 +225,9 @@ export function useChatInputAttachments(
         try {
             await persistAttachment(attachment, attachmentOwner, stored);
             attachmentOwner.assertCurrent();
+            if (attachment.status === 'ready' && attachment.kind === 'image') {
+                primeSentAttachmentThumbnails([attachment]);
+            }
             return attachment;
         } catch (error) {
             if (!controller.signal.aborted) throw error;

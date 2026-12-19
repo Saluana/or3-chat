@@ -9,6 +9,20 @@ definePageMeta({ layout: 'admin', middleware: ['admin-auth'] });
 const check = useMarketplaceUpdateCheck();
 const shop = shallowRef<AdminShop>();
 const pending = ref(0);
+const publishedRevision = ref(0);
+// Share the preview budget across this page, including refreshes.
+const waiting: Array<() => void> = [];
+let slots = 4;
+async function schedulePreview<T>(read: () => Promise<T>) {
+    if (slots) slots--;
+    else await new Promise<void>(resume => waiting.push(resume));
+    try { return await read(); }
+    finally {
+        const resume = waiting.shift();
+        if (resume) resume();
+        else slots++;
+    }
+}
 function warnOnLeave(event: BeforeUnloadEvent) {
     event.preventDefault();
     event.returnValue = true;
@@ -37,6 +51,7 @@ async function refresh() {
         if (request !== revision) return;
         if (!result?.ok || !result.configured) failure.value = check.error.value || 'Couldn’t check the catalog. Check the site connection and try again.';
         else {
+            publishedRevision.value = request;
             resultSnapshot.value = result;
             shop.value = listings;
         }
@@ -68,7 +83,7 @@ onMounted(refresh);
         <template v-else>
             <template v-for="{entry, listing} in rows" :key="entry.pluginId">
                 <SitePluginUpdate v-if="listing && (entry.status === 'site-review' || entry.status === 'update-available')"
-                    :entry="entry" :listing="listing" @busy="pending += $event ? 1 : -1" />
+                    :key="publishedRevision" :schedule-preview="schedulePreview" :entry="entry" :listing="listing" @busy="pending += $event ? 1 : -1" />
                 <section v-else class="rounded-xl border border-(--ui-border) p-4">
                     <h2 class="font-semibold">{{ listing?.name ?? entry.pluginId }} · {{ entry.installedVersion }}</h2>
                     <p v-if="listing?.offer?.review">Installed. Choose Review changes in Shop settings to finish.</p>

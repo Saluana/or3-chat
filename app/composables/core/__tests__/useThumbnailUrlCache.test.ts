@@ -279,4 +279,37 @@ describe('useThumbnailUrlCache image readiness', () => {
         expect(forgedState).toEqual({ status: 'error' });
         expect(decode).not.toHaveBeenCalled();
     });
+
+    it('keeps a single URL owner when send races a pending thumbnail', async () => {
+        const cache = useThumbnailUrlCache();
+        let finish!: (blob: Blob) => void;
+        const pending = cache.ensure('shared', () => new Promise<Blob>(resolve => { finish = resolve; }));
+        expect(cache.seed('shared', raster())).toBeUndefined();
+        finish(raster());
+        expect(await pending).toMatchObject({ status: 'ready' });
+        expect(createObjectURL).toHaveBeenCalledTimes(1);
+    });
+
+    it('respects decoded pixel cost and never fails send on URL allocation failure', () => {
+        const cache = useThumbnailUrlCache();
+        expect(cache.seed('huge', raster(), { width: 8000, height: 6000 })).toBeUndefined();
+        expect(createObjectURL).not.toHaveBeenCalled();
+        createObjectURL.mockImplementationOnce(() => { throw new Error('allocation failed'); });
+        expect(cache.seed('failed', raster())).toBeUndefined();
+        expect(cache.get('failed')).toBeUndefined();
+    });
+
+    it('synchronously seeds verified raster blobs and rejects non-raster blobs', () => {
+        const cache = useThumbnailUrlCache();
+        const seeded = cache.seed('primed', raster(), { width: 320, height: 240 });
+        expect(seeded).toEqual({
+            status: 'ready',
+            url: 'blob:decoded-image',
+            width: 320,
+            height: 240,
+        });
+        expect(cache.get('primed')).toEqual(seeded);
+        expect(cache.seed('svg-seed', new Blob(['<svg></svg>'], { type: 'image/svg+xml' }))).toBeUndefined();
+        expect(cache.get('svg-seed')).toBeUndefined();
+    });
 });

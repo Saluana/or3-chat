@@ -25,6 +25,8 @@ export default defineNuxtPlugin(async () => {
     // A signed-in page renders from its local database, which captures edits
     // for sync from the start. The transport connects right after first paint.
     if (deferPostPaintBootTask(nuxtApp, 'sync engine', setup)) return;
-    const { setupSyncEngine } = await load();
-    if (!disposed) await setupSyncEngine();
+    // No post-paint scheduler: start the transport without holding up mount.
+    void load()
+        .then(({ setupSyncEngine }) => (disposed ? undefined : setupSyncEngine()))
+        .catch((error: unknown) => console.error('[sync] Failed to start sync engine:', error));
 });

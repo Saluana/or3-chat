@@ -54,7 +54,7 @@ async function load(id = props.workspaceId) {
     Object.assign(instance, result.instance);
     Object.assign(workspace, result.effective, { toolIterations: result.workspace?.toolIterations ?? null });
 }
-watch(() => props.workspaceId, async id => {
+if (typeof window !== 'undefined') watch(() => props.workspaceId, async id => {
     settings.value = null; error.value = ''; saved.value = '';
     try { await load(id); } catch { if (props.workspaceId === id) error.value = 'Unable to load chat limits. Refresh to retry.'; }
 }, { immediate: true });

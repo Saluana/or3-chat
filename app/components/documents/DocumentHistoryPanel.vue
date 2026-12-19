@@ -16,13 +16,16 @@
             />
         </div>
 
-        <div v-if="loading" class="empty-state or3-loading-delay">Loading history…</div>
-        <div v-else-if="!revisions.length" class="empty-state">
+        <div v-if="loading && !revisions.length" role="status" class="or3-loading-delay space-y-2">
+            <span class="sr-only">Loading revision history…</span>
+            <USkeleton v-for="i in 4" :key="i" class="h-[4.5rem]" />
+        </div>
+        <div v-else-if="!error && !revisions.length" class="empty-state">
             <UIcon :name="historyIcon" />
             <strong>No saved versions yet</strong>
             <span>Versions are saved after 30 seconds without edits.</span>
         </div>
-        <div v-else class="revision-list">
+        <div v-else-if="revisions.length" class="revision-list">
             <UButton
                 v-for="revision in revisions"
                 :key="revision.manifest.revisionId"
@@ -121,7 +124,12 @@ function load() {
     const isCurrent = () => !didUnmount && generation === requestGeneration && getDb() === db && props.documentId === id;
     loading.value = true;
     error.value = '';
-    historySubscription = liveQuery(() => listCompleteDocumentRevisions(id, db)).subscribe({
+    historySubscription = liveQuery(() => listCompleteDocumentRevisions(id, db, {
+        current: isCurrent,
+        firstPage(page) {
+            if (isCurrent() && !revisions.value.length) revisions.value = page;
+        },
+    })).subscribe({
         next(loaded) {
             if (!isCurrent()) return;
             revisions.value = loaded;

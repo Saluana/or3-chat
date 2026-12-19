@@ -79,7 +79,7 @@ const {
     testingId,
     toggleWebhook,
     webhooks,
-} = await useManagedWebhooks({
+} = useManagedWebhooks({
     endpoint: '/api/webhooks',
     loadErrorMessage: 'Unable to load webhooks',
     deleteErrorMessage: 'Unable to delete webhook',

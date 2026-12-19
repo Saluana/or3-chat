@@ -13,7 +13,7 @@ import { presentError } from '~~/shared/errors';
  * narrow authority the linked server holds, and disconnect. Each local user has
  * their own binding; nothing here is shared with another user on this host.
  */
-import { computed, onMounted, ref, watch } from 'vue';
+import { computed, ref, watch } from 'vue';
 import { useToast } from '#imports';
 import { useLibraryLink } from '~/composables/library/useLibraryLink';
 import { useSessionContext } from '~/composables/auth/useSessionContext';
@@ -44,7 +44,7 @@ interface EntitlementsView {
 }
 
 const toast = useToast();
-const library = useLibraryLink();
+const library = useLibraryLink({ autoLoad: true });
 const session = useSessionContext();
 const installer = useMarketplaceAccount();
 const linkCopied = ref(false);
@@ -165,22 +165,24 @@ async function loadMorePurchases(): Promise<void> {
 }
 
 watch(purchaseIdentity, () => { void loadPurchases(); }, { flush: 'sync' });
-watch(library.userId, (next, previous) => {
-    if (next === previous) return;
+watch([
+    library.userId,
+    sessionWorkspaceId,
+    () => session.data.value?.session?.authorizationRevision,
+    () => session.data.value?.session?.role,
+], ([next]) => {
     installer.invalidate();
     adminRequestsGeneration++;
     adminRequests.value = [];
+    adminRequestsLoading.value = false;
+    adminRequestsFailure.value = null;
     if (next) void installer.load();
-}, { flush: 'sync' });
+}, { immediate: typeof window !== 'undefined', flush: 'sync' });
 watch(installer.canInstall, (canInstall) => {
     adminRequestsGeneration++;
     adminRequests.value = [];
     if (canInstall) void loadAdminRequests();
 }, { flush: 'sync' });
-
-onMounted(() => {
-    void Promise.all([library.load(), installer.load()]);
-});
 
 function pluginLink(pluginId: string, version?: string, requestId?: string): string {
     return marketplacePluginDeepLink(window.location.origin, pluginId, version, requestId);
@@ -298,7 +300,7 @@ const terminalReason = computed(() => {
 <template>
     <section class="dashboard-page-frame [overflow-wrap:anywhere]" aria-label="Marketplace library">
         <p
-            v-if="library.loading.value && !library.status.value"
+            v-if="library.state.value === 'unresolved' && (library.loading.value || !library.failure.value)"
             class="mt-6 text-sm text-(--ui-text-muted) or3-loading-delay"
             aria-live="polite"
         >

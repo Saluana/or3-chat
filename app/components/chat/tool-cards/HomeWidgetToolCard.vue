@@ -1,7 +1,6 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue';
+import { computed, ref } from 'vue';
 import { useToast } from '#imports';
-import { updateMemory } from '../home/widget-memory';
 import type { ToolCardContext } from '@or3/plugin-sdk/cards';
 import { useSessionContext } from '~/composables/auth/useSessionContext';
 import { useWorkspaceChatHomeTheme } from '~/composables/chat/useWorkspaceChatHomeTheme';
@@ -16,27 +15,19 @@ import GeneratedHomeWidget from '../home/GeneratedHomeWidget.vue';
 
 const props = defineProps<{ card: ToolCardContext }>();
 const toast = useToast();
-// Undefined leaves storage untouched. An empty string explicitly clears it.
-const city = ref<string>();
 const session = useSessionContext({ autoLoad: false });
 const { themeLayout } = useWorkspaceChatHomeTheme();
 const preview = computed(() => props.card.status === 'complete' ? widgetPreview.safeParse(props.card.result).data : undefined);
 const html = computed(() => widgetHtml.safeParse((props.card.args as { html?: unknown } | null)?.html).data);
 const ready = ref(false);
 const saving = ref(false);
+const pinOpen = ref(false);
 const error = ref('');
 const home = computed(() => session.data.value?.workspaceHome);
 const owner = computed(() => {
     const current = session.data.value?.session;
     return current?.role === 'owner' && current.workspace?.id === preview.value?.workspaceId && home.value?.canEdit;
 });
-const weatherReadScope = computed(() => {
-    const current = session.data.value?.session;
-    if (!preview.value?.replace || !owner.value || !current?.user?.id) return;
-    return JSON.stringify([current.user.id, preview.value.workspaceId, preview.value.block.id]);
-});
-watch([() => preview.value?.block.assetId, () => session.data.value?.session?.user?.id,
-    () => session.data.value?.session?.workspace?.id], () => { city.value = undefined; }, { flush: 'sync' });
 const published = computed(() => home.value?.layout?.rows.some(row => row.cells.some(cell =>
     cell.blocks.some(block => block.kind === 'generated' && block.assetId === preview.value?.block.assetId))));
 
@@ -79,12 +70,7 @@ async function publish(asCopy = false) {
         });
         session.applyWorkspaceHome({ userId, workspaceId }, result);
         if (session.data.value?.session?.user?.id !== userId || !owner.value) return;
-        if (city.value !== undefined && (replace || city.value)) {
-            const scope = JSON.stringify([userId, workspaceId, block.id]);
-            await updateMemory(scope + ':weather', city.value ? { key: 'city', value: city.value } : null).catch(() => {
-                toast.add({ title: 'Choose your city again on Home', color: 'warning' });
-            });
-        }
+        pinOpen.value = false;
         toast.add({ title: 'Published to workspace home' });
     } catch {
         error.value = 'Could not publish. Check your connection and reload the start screen.';
@@ -93,10 +79,10 @@ async function publish(asCopy = false) {
 </script>
 
 <template>
-    <GeneratedHomeWidget v-if="preview && html" class="my-4" :key="preview.block.assetId" :block="preview.block" :preview-workspace-id="preview.workspaceId" :html="html" :weather-read-scope="weatherReadScope" preview
-        @ready="ready = $event" @city="city = $event">
+    <GeneratedHomeWidget v-if="preview && html" class="my-4" :key="preview.block.assetId" :block="preview.block" :preview-workspace-id="preview.workspaceId" :html="html" preview
+        @ready="ready = $event">
         <template #tools>
-            <UPopover v-if="owner">
+            <UPopover v-if="owner" v-model:open="pinOpen">
                 <UButton size="sm" color="neutral" variant="subtle" icon="i-lucide-pin"
                     :title="published ? 'On Home · Save or add another copy' : 'Save or pin widget'"
                     :aria-label="'Pin ' + preview.block.title" />

@@ -129,6 +129,7 @@ export const DEFAULT_AI_SETTINGS: AiSettingsV1 = {
 
 // Module-level singleton state
 const _settings = ref<AiSettingsV1>({ ...DEFAULT_AI_SETTINGS });
+const loadState = ref<'pending' | 'ready' | 'failed'>('pending');
 let _loaded = false;
 let _loadPromise: Promise<void> | null = null;
 let _loadGeneration = 0;
@@ -217,6 +218,9 @@ async function loadSettings(): Promise<void> {
     _loadedDb = targetDb;
     _loadedWorkspaceGeneration = workspaceGeneration;
     _loaded = false;
+    // A missing row is retryable. Keep an already usable editor focused
+    // while a first write checks again for a synced preference.
+    if (!sameOrigin || loadState.value !== 'ready') loadState.value = 'pending';
     if (!sameOrigin) _settings.value = { ...DEFAULT_AI_SETTINGS };
     const current = () => generation === _loadGeneration && getDb() === targetDb && getWorkspaceGeneration() === workspaceGeneration;
     _loadPromise = (async () => {
@@ -247,8 +251,10 @@ async function loadSettings(): Promise<void> {
             // A missing row can arrive through sync after workspace activation.
             // Leave it retryable on the next explicit settings preparation.
             _loaded = next !== null;
+            loadState.value = 'ready';
         } catch (error) {
             if (!current()) return;
+            loadState.value = 'failed';
             console.error('[useAiSettings] Failed to load settings:', error);
             _loaded = false;
         } finally {
@@ -315,6 +321,7 @@ function persistSettings(patch: Partial<AiSettingsV1> | null, toolChanges?: Reco
         assertSettingsOrigin(targetDb, generation);
         _settings.value = next;
         _loaded = true;
+        loadState.value = 'ready';
     });
     mutationTails.set(generation, operation);
     const clean = () => { if (mutationTails.get(generation) === operation) mutationTails.delete(generation); };
@@ -356,6 +363,7 @@ export function useAiSettings() {
         setToolDefaults: (changes: Record<string, boolean>) => persistSettings({}, { ...changes }),
         reset,
         load,
+        loadState: computed(() => loadState.value),
         ensureLoaded: loadSettings,
         captureContextPreference,
     };

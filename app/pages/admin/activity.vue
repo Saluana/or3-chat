@@ -13,10 +13,10 @@
             <div class="flex items-end"><UButton type="submit" color="neutral" variant="soft" :loading="pending">Apply filters</UButton></div>
         </form>
 
-        <UAlert v-for="source in failedSources" :key="source" color="error" :title="`${sourceLabels[source]} history unavailable`" description="Other sources are still shown." />
+        <UAlert v-for="source in failedSources" :key="source" color="error" :title="`${sourceLabels[source]} history unavailable`" :description="allFailed ? 'Try applying the filters again.' : 'Other sources are still shown.'" />
         <ul :class="{ invisible: !resolved }" class="space-y-1 text-xs opacity-70">
             <li v-for="source in activeSources" :key="source">
-                {{ sourceLabels[source] }}: {{ coverage[source] ? `recorded since ${formatTime(coverage[source]!)}` : 'no records yet' }}{{ truncated[source] ? ' · older records are not shown' : '' }}
+                {{ sourceLabels[source] }}: {{ failedSources.includes(source) ? 'unavailable' : coverage[source] ? `recorded since ${formatTime(coverage[source]!)}` : 'no records yet' }}{{ truncated[source] ? ' · older records are not shown' : '' }}
             </li>
         </ul>
 
@@ -32,7 +32,12 @@
                         <th scope="col" class="p-3 font-medium">Result</th>
                     </tr>
                 </thead>
-                <tbody>
+                <tbody v-if="!resolved && !items.length" class="or3-loading-delay" aria-label="Loading activity">
+                    <tr v-for="row in 5" :key="row" class="border-t border-[var(--md-outline-variant)]">
+                        <td v-for="cell in 6" :key="cell" class="p-3"><USkeleton class="h-9" /></td>
+                    </tr>
+                </tbody>
+                <tbody v-else>
                     <tr v-for="item in items" :key="`${item.source}:${item.operationId}`" class="border-t border-[var(--md-outline-variant)] align-top">
                         <td class="p-3 whitespace-nowrap">{{ formatTime(item.at) }}</td>
                         <td class="p-3">{{ actionLabels[item.action] ?? item.action }}<div class="text-xs opacity-60">{{ sourceLabels[item.source] }}</div></td>
@@ -47,7 +52,7 @@
                             <div v-if="item.outcome === 'incomplete'" class="mt-1 text-xs opacity-70">Started but no result was recorded. Check the current state before retrying.</div>
                         </td>
                     </tr>
-                    <tr v-if="!items.length && resolved"><td colspan="6" class="p-3 opacity-70">No activity found.</td></tr>
+                    <tr v-if="!items.length && resolved && !allFailed"><td colspan="6" class="p-3 opacity-70">No activity found.</td></tr>
                 </tbody>
             </table>
         </div>
@@ -83,6 +88,7 @@ const coverage = reactive<Record<Source, number | null>>({ admin: null, billing:
 const truncated = reactive<Record<Source, boolean>>({ admin: false, billing: false });
 const failedSources = ref<Source[]>([]);
 const pending = ref(false);
+const allFailed = computed(() => activeSources.every(source => failedSources.value.includes(source)));
 const hasMore = computed(() => activeSources.some(source => cursors[source] !== null && !failedSources.value.includes(source)));
 
 const resolved = ref(false);

@@ -272,6 +272,18 @@ function setStatus(id: string, status: CloudConnectorFailure) {
     if (current) rows.set(id, { ...current, status });
 }
 
+let initialList: Promise<void> | undefined;
+
+export function ensureCloudConnectorsLoaded() {
+    if (!owner || (ready.value && !error.value)) return Promise.resolve();
+    if (initialList) return initialList;
+    const current = owner;
+    initialList = reload().finally(() => {
+        if (owner === current) initialList = undefined;
+    });
+    return initialList;
+}
+
 async function reload() {
     if (!owner) return;
     const current = owner;
@@ -310,6 +322,7 @@ export function startCloudConnectors(session: Readonly<Ref<SessionContext | null
     const unsubscribe = subscribeActiveWorkspaceDb(() => { activeWorkspace.value = getActiveWorkspaceId(); });
     const clear = () => {
         owner = undefined;
+        initialList = undefined;
         cloudCalendarOwner.value = undefined;
         controller?.abort();
         rows.clear();
@@ -331,7 +344,7 @@ export function startCloudConnectors(session: Readonly<Ref<SessionContext | null
             controller = new AbortController();
             owner = { userId, provider, workspaceId, signal: controller.signal };
             cloudCalendarOwner.value = ownerKey(owner);
-            void reload();
+            void ensureCloudConnectorsLoaded();
         } else ready.value = true;
     }, { immediate: true, flush: 'sync' });
     return () => {

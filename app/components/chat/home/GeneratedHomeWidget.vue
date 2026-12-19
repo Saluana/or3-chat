@@ -2,7 +2,6 @@
 import { publicWidgetUrl, type BindingValues } from '~~/shared/workspace-chat-home/source';
 import SaveHomeWidget from './SaveHomeWidget.vue';
 import HomeSource from './HomeSource.vue';
-import HomeWeather from './HomeWeather.vue';
 import { useNuxtApp } from '#imports';
 import { computed, defineAsyncComponent, onBeforeUnmount, ref, watch, type ObjectDirective } from 'vue';
 import { liveQuery } from 'dexie';
@@ -21,8 +20,8 @@ import { controlKeys, initialWidgetMemory, readMemory, updateMemory, widgetChang
 
 const HomeTools = defineAsyncComponent(() => import('./HomeTools.vue'));
 const HomeConnector = defineAsyncComponent(() => import('./HomeConnector.vue'));
-const props = defineProps<{ block: GeneratedBlock; html?: string; inGrid?: boolean; preview?: boolean; previewWorkspaceId?: string; weatherReadScope?: string; canEdit?: boolean }>();
-const emit = defineEmits<{ prompt: [text: string]; ready: [value: boolean]; city: [value: string] }>();
+const props = defineProps<{ block: GeneratedBlock; html?: string; inGrid?: boolean; preview?: boolean; previewWorkspaceId?: string; canEdit?: boolean }>();
+const emit = defineEmits<{ prompt: [text: string]; ready: [value: boolean] }>();
 const session = useSessionContext({ autoLoad: false });
 const identity = computed(() => {
     const current = session.data.value?.session;
@@ -56,7 +55,6 @@ const measuredHeight = ref(initialWidgetHeight);
 const expanded = ref(false);
 const height = computed(() => props.inGrid || expanded.value ? measuredHeight.value : Math.min(480, measuredHeight.value));
 const failed = ref('');
-const weather = ref<'static' | 'animated'>();
 const storageError = ref(false);
 const hasMemory = ref(false);
 const ready = ref(false);
@@ -82,15 +80,11 @@ watch([scope, revision, () => identity.value?.userId, () => identity.value?.work
     measuredHeight.value = initialWidgetHeight;
     expanded.value = false;
     rendered.value = false;
-    weather.value = undefined;
     failed.value = '';
 });
 watch(ready, value => emit('ready', value));
 const prompt = computed(() => widgetPrompt(props.block));
 const theme = useNuxtApp().$theme;
-const weatherKey = computed(() => scope.value ?? JSON.stringify([
-    session.data.value?.session?.user?.id, props.previewWorkspaceId, props.block.id,
-]));
 // Keep a scrolled-out widget warm until another visible frame needs its slot.
 // Intersection alone cannot tell whether a cached tab is active.
 watch([visible, viewActive, failed, () => props.preview], ([inView, active, failure, preview], previous) => {
@@ -235,8 +229,7 @@ function startFrame(host: HTMLIFrameElement, loaded = false) {
             return;
         }
         if (Number.isFinite(event.data?.height)) {
-            weather.value = ['animated', 'static'].includes(event.data.weather) ? event.data.weather : undefined;
-            measuredHeight.value = Math.max(weather.value ? 0 : 40, Math.min(4096, event.data.height));
+            measuredHeight.value = Math.max(40, Math.min(4096, event.data.height));
             if (sizeKey) rememberHeight(sizeKey + ':' + width, width, measuredHeight.value);
             rendered.value = ready.value = true;
             clearTimeout(timeout);
@@ -327,7 +320,6 @@ function startFrame(host: HTMLIFrameElement, loaded = false) {
                 :visible="reading" @values="liveValues = $event" />
             <HomeSource v-else-if="block.source && identity" v-bind="identity" :id="block.id"
                 :source="block.source" @values="liveValues = $event" :preview="!!preview" :visible="reading" />
-            <HomeWeather v-if="weather && !block.tools && !block.connector" :visible="visible && viewActive && !failed" :key="weatherKey" :scope="scope" :read-scope="weatherReadScope" :animated="weather === 'animated'" @city="emit('city', $event)" />
         </div>
         <div v-if="ready || failed || (preview && $slots.tools)" class="home-design-tools absolute right-2 top-2">
             <slot v-if="preview" name="tools" />

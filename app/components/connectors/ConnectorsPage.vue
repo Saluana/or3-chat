@@ -8,7 +8,7 @@ import { DASHBOARD_SUBPAGE_KEY } from '~/core/dashboard/dashboard-navigation-typ
 import { useConnectors, type ConnectorTestStatus } from '~/composables/connectors/useConnectors';
 import { ensureDeferredBootGroup } from '~/utils/deferred-boot';
 import { cloudConnectorUnavailableReasons, connectorPermissionSchema, type CloudConnectorInput, type CloudConnectorRegistration, type ConnectorPermission } from '~~/shared/chat/cloud-connectors';
-import { addCloudConnectorRegistration, cloudCalendarOwner } from '~/utils/connectors/cloud-client';
+import { addCloudConnectorRegistration, cloudCalendarOwner, ensureCloudConnectorsLoaded } from '~/utils/connectors/cloud-client';
 import { containsConnectorKey } from '~/utils/connectors/credential-echo';
 import { useIcon } from '~/composables/useIcon';
 import ConnectorKeyForm from './ConnectorKeyForm.vue';
@@ -46,7 +46,7 @@ const displayConnectors = computed(() => savedSignInsFirst<Connector>(connectors
 const offerPreset = computed(() => canManage.value && !cloudMode.value && !connectors.value.some(isMicrosoftLearn));
 onMounted(() => {
     void ensureDeferredBootGroup('tools').then(() => {
-        if (cloudMode.value) void connectorsApi.reloadCloudConnectors();
+        if (cloudMode.value) void ensureCloudConnectorsLoaded();
     });
 });
 const backIcon = useIcon('ui.chevron.left');

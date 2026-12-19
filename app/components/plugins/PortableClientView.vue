@@ -119,6 +119,8 @@ const selectedDocumentId = computed(() => {
  * field store (and the user's typing) survives a containment expiry or a
  * restart. New renders replace it.
  */
+const activationPending = ref(!activation.value);
+let activationRevision = 0;
 const nodes = ref<readonly PortableUiNode[]>([]);
 const surfaceNodes = computed(() => {
     const view = activation.value?.view;
@@ -133,18 +135,23 @@ watch(
     },
     async (next, previous) => {
         if (next === previous) return;
+        const revision = ++activationRevision;
+        activationPending.value = !!next;
         nodes.value = [];
         pendingConfirm.value = null;
         if (next) {
             try {
                 await ensurePortableClientActivation(props.pluginId);
-                nodes.value = surfaceNodes.value;
+                if (revision === activationRevision) nodes.value = surfaceNodes.value;
             } catch (error) {
+                if (revision !== activationRevision) return;
                 toast.add({
                     title: 'The plugin could not start',
                     description: error instanceof Error ? error.message : 'The sandbox did not start',
                     color: 'error',
                 });
+            } finally {
+                if (revision === activationRevision) activationPending.value = false;
             }
         }
     },
@@ -577,12 +584,14 @@ watch(
 );
 
 onBeforeUnmount(() => {
+    activationRevision++;
     firstActionCancelled = true;
 });
 
 onMounted(async () => {
     // A stopped activation is left to the recovery watcher above: it restarts
     // with a backoff instead of racing a second start on mount.
+    const revision = activationRevision;
     if (activation.value === null) {
         try {
             await ensurePortableClientActivation(props.pluginId);
@@ -592,7 +601,8 @@ onMounted(async () => {
             }
         }
     }
-    await loadFirstAction();
+    if (revision === activationRevision) activationPending.value = false;
+    if (!firstActionCancelled) await loadFirstAction();
 });
 
 const contributions = computed(() => activation.value?.contributions ?? []);
@@ -879,7 +889,15 @@ async function forwardUiEvent(payload: PortableUiEvent, liveField?: true): Promi
 <template>
     <div class="flex min-h-0 flex-col gap-4" :class="surface === 'pane' ? 'h-full overflow-hidden' : ''">
         <div
-            v-if="!activation"
+            v-if="!activation && activationPending"
+            class="or3-loading-delay flex items-center gap-2 text-sm"
+            role="status"
+        >
+            <UIcon name="i-lucide-loader-circle" class="animate-spin" />
+            <span>Opening {{ pluginName }}…</span>
+        </div>
+        <div
+            v-else-if="!activation"
             class="text-sm text-(--ui-text-muted)"
             data-testid="portable-plugin-idle"
         >
@@ -902,7 +920,7 @@ async function forwardUiEvent(payload: PortableUiEvent, liveField?: true): Promi
             </UButton>
         </section>
 
-        <div v-else-if="(activation.status === 'starting' || recovering) && renderNodes.length === 0" class="flex items-center gap-2 text-sm">
+        <div v-else-if="(activation.status === 'starting' || recovering) && renderNodes.length === 0" class="or3-loading-delay flex items-center gap-2 text-sm">
             <UIcon name="i-lucide-loader-circle" class="animate-spin" />
             <span>Opening {{ pluginName }}…</span>
         </div>

@@ -144,6 +144,18 @@ export interface WorkspaceTabsOptions {
     onPersistenceIssue?: (issue: WorkspaceTabPersistenceIssue) => void;
 }
 
+export interface WorkspaceTabsRestoreOptions {
+    /**
+     * A linked record (for example `/chat/:id`) to show in the active pane
+     * instead of the saved active tab, so the saved tab never paints first.
+     * Started alongside the restore lookup; resolves to null when the link is
+     * missing or no longer current, and the saved layout restores unchanged.
+     */
+    linked?: () => Promise<WorkspaceResource | null | undefined>;
+    /** Runs once the restored layout is committed, before its panes bind. */
+    onCommitted?: () => void;
+}
+
 /**
  * Reactive orchestration for the local tab session. The host adapter owns the
  * mounted panes; this composable owns only the tab manifest and activation
@@ -572,11 +584,30 @@ export function useWorkspaceTabs(options: WorkspaceTabsOptions) {
             options.canReuseActiveBlank?.(tabId) !== false);
     }
 
+    /** Reuse or insert the linked resource's tab and bind it to the active pane. */
+    function showLinkedResource(
+        restored: WorkspaceTabsState,
+        resource: WorkspaceResource
+    ): WorkspaceTabsState {
+        // Same reuse rule as opening the link in the active pane afterwards.
+        const opened = openTab(restored, resource, {
+            reuseActiveBlank: resource.kind === 'chat' &&
+                options.canReuseActiveBlank?.(restored.activeTabId) !== false,
+        });
+        if (!opened.tabId) return restored;
+        return opened.existing ? opened.state : transitionActivateTab(opened.state, opened.tabId);
+    }
+
     async function applySnapshot(
         snapshot: ReturnType<typeof persistence.restore>,
-        generation: number
+        generation: number,
+        restoreOptions: WorkspaceTabsRestoreOptions = {}
     ): Promise<boolean> {
         if (!snapshot || generation !== scopeGeneration) return false;
+        // Resolve the link while saved tabs are checked; neither depends on the other.
+        const linkedLookup = restoreOptions.linked
+            ? restoreOptions.linked().catch(() => null)
+            : Promise.resolve(null);
         if (options.filterRestoredTabs) {
             try {
                 const available = new Set(
@@ -612,6 +643,7 @@ export function useWorkspaceTabs(options: WorkspaceTabsOptions) {
                 });
             }
         }
+        const linked = await linkedLookup;
         if (generation !== scopeGeneration) return false;
         const wantedPaneCount = Math.max(
             1,
@@ -630,21 +662,28 @@ export function useWorkspaceTabs(options: WorkspaceTabsOptions) {
         while (options.host.paneIds().length < wantedPaneCount) {
             if (!options.host.addPane()) break;
         }
-        const restored = restoreSnapshot(snapshot, {
+        let restored = restoreSnapshot(snapshot, {
             paneIds: options.host.paneIds(),
             paneLimit: options.paneLimit.value,
             isMobile: options.isMobile.value,
         });
+        if (linked) restored = showLinkedResource(restored, linked);
         commit(restored);
+        restoreOptions.onCommitted?.();
         if (restored.activePaneId) options.host.focusPane(restored.activePaneId);
-        for (const [paneId, tabId] of restored.paneBindings) {
+        const bindPane = async ([paneId, tabId]: [string, string]): Promise<boolean> => {
             const tab = restored.tabs.find((entry) => entry.id === tabId);
-            if (!tab) continue;
+            if (!tab) return true;
             const activation = coordinator.begin(paneId);
             await bindResourceToPane(paneId, tab.resource, activation);
-            if (!activation.isCurrent() || generation !== scopeGeneration) return false;
-        }
-        return true;
+            return activation.isCurrent() && generation === scopeGeneration;
+        };
+        // The focused pane loads first; the other splits then load together.
+        const bindings = [...restored.paneBindings];
+        const active = bindings.find(([paneId]) => paneId === restored.activePaneId);
+        if (active && !(await bindPane(active))) return false;
+        const others = await Promise.all(bindings.filter((entry) => entry !== active).map(bindPane));
+        return others.every(Boolean);
     }
 
     async function resetScope(generation: number): Promise<boolean> {
@@ -665,7 +704,7 @@ export function useWorkspaceTabs(options: WorkspaceTabsOptions) {
         return activation.isCurrent() && generation === scopeGeneration;
     }
 
-    async function restore(): Promise<boolean> {
+    async function restore(restoreOptions: WorkspaceTabsRestoreOptions = {}): Promise<boolean> {
         if (disposed) return false;
         const finishMeasure = measureWorkspaceTabAction('restore');
         const generation = ++scopeGeneration;
@@ -677,7 +716,7 @@ export function useWorkspaceTabs(options: WorkspaceTabsOptions) {
                 persistence.schedule();
                 return false;
             }
-            return applySnapshot(snapshot, generation);
+            return applySnapshot(snapshot, generation, restoreOptions);
         } finally {
             finishMeasure();
         }

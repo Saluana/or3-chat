@@ -76,3 +76,24 @@ it('does not replay private values while retrying a failed connector refresh', a
         expect(reader.state.values).toBeUndefined();
     } finally { reader.dispose(); }
 });
+
+it('keeps checking an approval instead of asking for one while its digest is computed', async () => {
+    localStorage.clear();
+    rows.value = [row];
+    let release!: () => void;
+    const original = crypto.subtle.digest.bind(crypto.subtle);
+    const digest = vi.spyOn(crypto.subtle, 'digest').mockImplementationOnce((...args) =>
+        new Promise(resolve => { release = () => resolve(original(...args)); }));
+    const c = render();
+    try {
+        await vi.waitFor(() => expect(digest).toHaveBeenCalled());
+        expect(c.text()).toContain('Checking connectors');
+        expect(c.text()).not.toContain('Allow automatic reads');
+        release();
+        await vi.waitFor(() => expect(c.text()).toContain('Allow automatic reads'));
+        expect(c.text()).not.toContain('Checking connectors');
+    } finally {
+        digest.mockRestore();
+        c.unmount();
+    }
+});

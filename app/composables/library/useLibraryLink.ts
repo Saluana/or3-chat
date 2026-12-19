@@ -191,7 +191,7 @@ async function apiPost<T>(url: string, body?: unknown): Promise<T> {
     })) as T;
 }
 
-export function useLibraryLink() {
+export function useLibraryLink({ autoLoad = false } = {}) {
     const session = useSessionContext();
     const userId = computed(() => session.data.value?.session?.user?.id ?? null);
 
@@ -205,7 +205,7 @@ export function useLibraryLink() {
     /** Invalidates in-flight responses when the identity or scope changes. */
     let generation = 0;
 
-    const state = computed<LibraryLinkState>(() => status.value?.state ?? 'unlinked');
+    const state = computed<LibraryLinkState | 'unresolved'>(() => status.value?.state ?? 'unresolved');
     const configured = computed(() => status.value?.configured !== false);
     const pairing = computed(() => status.value?.pairing ?? null);
     const link = computed(() => status.value?.link ?? null);
@@ -250,6 +250,8 @@ export function useLibraryLink() {
     }
 
     async function load(): Promise<void> {
+        if (loading.value || disposed) return;
+        const owner = generation;
         loading.value = true;
         try {
             await run(async (current) => {
@@ -259,13 +261,14 @@ export function useLibraryLink() {
                 failure.value = null;
             });
         } catch (error) {
-            failure.value = failureFrom(error);
+            if (!disposed && owner === generation) failure.value = failureFrom(error);
         } finally {
-            loading.value = false;
+            if (!disposed && owner === generation) loading.value = false;
         }
     }
 
     async function connect(): Promise<void> {
+        const owner = generation;
         busy.value = true;
         try {
             await run(async (current) => {
@@ -275,13 +278,14 @@ export function useLibraryLink() {
                 failure.value = null;
             });
         } catch (error) {
-            failure.value = failureFrom(error);
+            if (!disposed && owner === generation) failure.value = failureFrom(error);
         } finally {
-            busy.value = false;
+            if (!disposed && owner === generation) busy.value = false;
         }
     }
 
     async function disconnect(): Promise<void> {
+        const owner = generation;
         busy.value = true;
         try {
             await run(async (current) => {
@@ -291,21 +295,30 @@ export function useLibraryLink() {
                 failure.value = null;
             });
         } catch (error) {
-            failure.value = failureFrom(error);
+            if (!disposed && owner === generation) failure.value = failureFrom(error);
         } finally {
-            busy.value = false;
+            if (!disposed && owner === generation) busy.value = false;
         }
     }
 
     /** A response that arrives after the identity changed is discarded. */
-    watch(userId, (next, previous) => {
-        if (next === previous) return;
+    // A pending session without an identity cannot own a link read.
+    const owner = computed(() => userId.value ?? (session.pending?.value ? undefined : null));
+    watch([
+        owner,
+        () => session.data.value?.session?.workspace?.id,
+        () => session.data.value?.session?.authorizationRevision,
+        () => session.data.value?.session?.role,
+    ], ([next]) => {
         generation += 1;
         clearTimer();
         status.value = null;
         failure.value = null;
+        loading.value = false;
+        busy.value = false;
         if (next) void load();
-    });
+        else if (next === null) failure.value = { message: 'Sign in to load your library.', retryable: true };
+    }, { immediate: autoLoad && typeof window !== 'undefined', flush: 'sync' });
 
     onScopeDispose(() => {
         disposed = true;

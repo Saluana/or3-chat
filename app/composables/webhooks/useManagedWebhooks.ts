@@ -35,7 +35,7 @@ export interface UseManagedWebhooksOptions {
     bulkDisable?: ManagedWebhooksBulkDisableConfig;
 }
 
-export async function useManagedWebhooks(options: UseManagedWebhooksOptions) {
+export function useManagedWebhooks(options: UseManagedWebhooksOptions) {
     const toast = useToast();
     const { getMessage } = useApiError();
 
@@ -57,8 +57,7 @@ export async function useManagedWebhooks(options: UseManagedWebhooksOptions) {
     let revision = 0;
     const scopeRevision = ref(0);
     const resolved = ref(false);
-    // Start both requests before awaiting either: the Nuxt instance is lost
-    // after the first await, so a later useFetch would fail during SSR.
+    // Return both reactive requests immediately. Selector options can arrive later.
     const webhookRequest = useFetch<{ webhooks: ManagedWebhook[] }>(options.endpoint, {
         credentials: 'include',
         default: () => ({ webhooks: [] }),
@@ -68,6 +67,8 @@ export async function useManagedWebhooks(options: UseManagedWebhooksOptions) {
               options.workspaceOptions.endpoint,
               {
                   credentials: 'include',
+                  server: false,
+                  lazy: true,
                   query: options.workspaceOptions.query,
                   default: () => ({ items: [] }),
               }
@@ -102,17 +103,16 @@ export async function useManagedWebhooks(options: UseManagedWebhooksOptions) {
     });
     onScopeDispose(() => { revision++; stop(); });
     watch(owner, () => { invalidate(); reload(); }, { flush: 'sync' });
-    const { data, pending, error, refresh } = await webhookRequest;
+    const { data, pending, error, refresh } = webhookRequest;
     const busy = computed(() => pending.value || changing.value || bulkDisabling.value || !!testingId.value);
-    const workspaceFetch = workspaceRequest ? await workspaceRequest : null;
 
-    const webhooks = computed(() => data.value.webhooks);
+    const webhooks = computed(() => data.value?.webhooks ?? []);
     const workspaceOptions = computed<ManagedWorkspaceOption[]>(() => {
-        if (!workspaceFetch) {
+        if (!workspaceRequest) {
             return [];
         }
 
-        return workspaceFetch.data.value.items.map((workspace) => ({
+        return (workspaceRequest.data.value?.items ?? []).map((workspace) => ({
             id: workspace.id,
             name: workspace.name,
         }));
@@ -279,7 +279,7 @@ export async function useManagedWebhooks(options: UseManagedWebhooksOptions) {
         bulkDisabling,
         busy,
         scopeRevision,
-        initialLoading: computed(() => pending.value && !resolved.value),
+        initialLoading: computed(() => (pending.value || webhookRequest.status.value === 'idle') && !resolved.value),
         deleteWebhook,
         disableAll,
         editingWebhook,

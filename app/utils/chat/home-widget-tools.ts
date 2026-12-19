@@ -14,8 +14,7 @@ import { defineTool, useToolRegistry, type ToolExecutionContext } from './tools-
 import { captureWorkspaceOperation, workspaceToolsAvailable } from './workspace-access';
 import { guideQuery, imageHint, widgetGuide, widgetIssues, projectedSource, projectedConnector, projectedTools } from './widget-authoring';
 
-const weatherHint = 'For animated live conditions use <div data-weather="animated"></div>. For static weather use <div data-weather></div>. OR3 renders weather outside the HTML, so CSS cannot style it.';
-const brief = `${imageHint} Read get_widget_guide for authoring rules. For OR3 or plugin reads and buttons use list_widget_tools and get_widget_guide topic tools. For connected services use list_widget_connectors and connector {id,tool,args} with data-bind. For Markdown text use data-format="markdown". No login or API keys in chat. For live news, RSS, Atom and public JSON APIs use source. Place live data anywhere with data-bind, data-repeat, data-format, data-if, data-class-if, data-classes and data-progress. Use a data-href for links. Supports source.parameter, refreshMinutes and alert. Read get_widget_guide topic data. Ask for the city or region if unknown. No connector needed. Never simulate live sources or invent placeholders. Use validate_widget to check a draft. Preview only what was requested on one responsive surface. No scripts, direct requests, raw href or src, inputs or extra actions. Use fields [] if none. Never delegate for missing data. ${weatherHint} Only the owner can publish with the pin. Keep the reply brief.`;
+const brief = `${imageHint} Read get_widget_guide for authoring rules. For OR3 or plugin reads and buttons use list_widget_tools and get_widget_guide topic tools. For connected services use list_widget_connectors and connector {id,tool,args} with data-bind. For Markdown text use data-format="markdown". No login or API keys in chat. For live news, weather, RSS, Atom and public JSON APIs use source. Place live data anywhere with data-bind, data-repeat, data-format, data-if, data-class-if, data-classes and data-progress. Use a data-href for links. Supports source.parameter, refreshMinutes and alert. Read get_widget_guide topic data. Ask for the city or region if unknown. No connector needed. Never simulate live sources or invent placeholders. Use validate_widget to check a draft. Preview only what was requested on one responsive surface. No scripts, direct requests, raw href or src, inputs or extra actions. Use fields [] if none. Never delegate for missing data. Only the owner can publish with the pin. Keep the reply brief.`;
 const updateDesign = widgetDesign.extend({ id: z.uuid(), revision: widgetPreview.shape.revision });
 const validationDesign = updateDesign.partial({ id: true, revision: true });
 const inspect = z.strictObject({ id: z.uuid().optional() });
@@ -102,7 +101,7 @@ async function checkDesign(design: z.infer<typeof validationDesign>, { widgets, 
         JSON.stringify(current.source) === JSON.stringify(projectedSource(design)) &&
         JSON.stringify(current.fields) === JSON.stringify(design.fields) &&
         JSON.stringify(current.action) === JSON.stringify(design.action)) {
-        return ['No changes detected. Change the design before retrying. ' + (source.includes('data-weather') ? weatherHint : '')];
+        return ['No changes detected. Change the design before retrying.'];
     }
     return [];
 }
@@ -171,7 +170,7 @@ export function registerHomeWidgetTools() {
                 throw new Error('Enable the required Home tools in this chat before inspecting this widget.');
             if (spec && !(await chatReads(context, scope)).some(row => row.id === spec.id && row.action.name === spec.tool))
                 throw new Error('Enable this widget’s connector in the current chat before inspecting it.');
-            return JSON.stringify({ ...widget, tools: tools && { ...tools, read: tools.read && { ...tools.read, bindings: undefined } }, connector: widget.connector && { ...widget.connector, bindings: undefined }, source: widget.source && { ...widget.source, bindings: undefined }, revision: home.revision, html, ...(html.includes('data-weather') && { weatherHint }) });
+            return JSON.stringify({ ...widget, tools: tools && { ...tools, read: tools.read && { ...tools.read, bindings: undefined } }, connector: widget.connector && { ...widget.connector, bindings: undefined }, source: widget.source && { ...widget.source, bindings: undefined }, revision: home.revision, html });
         });
         for (const replace of [false, true]) {
             const name = replace ? 'update_home_widget' : 'create_home_widget';

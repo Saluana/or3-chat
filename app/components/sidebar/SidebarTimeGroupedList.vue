@@ -59,8 +59,9 @@
                 Couldn’t load history.
                 <UButton variant="ghost" size="sm" @click="reset">Try again</UButton>
             </div>
-            <div v-else-if="loading && !projectId" class="absolute inset-x-0 top-0 p-4 text-sm or3-loading-delay" role="status">
-                Loading history…
+            <div v-else-if="loading && !projectId" class="absolute inset-x-0 top-0 or3-loading-delay" role="status">
+                <span class="sr-only">Loading history…</span>
+                <SidebarListSkeleton />
             </div>
             <div v-else-if="!items.length && !projectId" class="absolute inset-0">
                 <SidebarEmptyState
@@ -99,6 +100,7 @@ import type { UnifiedSidebarItem } from '~/types/sidebar';
 import SidebarGroupHeader from './SidebarGroupHeader.vue';
 import SidebarFamilyItem from './SidebarFamilyItem.vue';
 import SidebarEmptyState from './SidebarEmptyState.vue';
+import SidebarListSkeleton from './SidebarListSkeleton.vue';
 
 const props = defineProps<{
     activeIds: string[];

@@ -907,6 +907,11 @@ test.describe('Workspace chat home', () => {
         test('saved phone grid is visible before hydration and stays in place', async ({ page }, info) => {
             await page.addInitScript(() => localStorage.setItem('activeTheme', 'material'));
             await openShortcutWorkspace(page, info, undefined, true);
+            // SSR reads the cookie, while the first visit applies localStorage
+            // after mount. Reload only once both use the saved Material theme.
+            await expect(page.locator('html')).toHaveAttribute('data-theme', 'material');
+            await expect.poll(async () => (await page.context().cookies(page.url()))
+                .find(cookie => cookie.name === 'or3_active_theme')?.value).toBe('material');
             const errors: string[] = [];
             page.on('console', message => {
                 if (/hydration.*mismatch/i.test(message.text())) errors.push(message.text());

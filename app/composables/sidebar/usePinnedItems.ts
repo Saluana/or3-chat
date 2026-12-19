@@ -17,6 +17,9 @@ const items = shallowRef<readonly UnifiedSidebarItem[]>([]);
 const pinnedKeys = computed(() => new Set(entries.value.map((entry) => pinKey(entry.kind, entry.id))));
 let subscription: { unsubscribe(): void } | undefined;
 const readFailed = shallowRef(false);
+// True once the active workspace's pins have been read (or failed) at least
+// once, so lists that exclude pinned rows can wait for the first answer.
+const loaded = shallowRef(false);
 let started = false;
 let token = 0;
 
@@ -31,11 +34,13 @@ function subscribe(): void {
         return { live, resolved: live.length ? await resolvePinnedItems(db, live) : [] };
     }, db, () => mine === token && db === getDb() && generation === getWorkspaceGeneration()).subscribe({
         next: ({ live, resolved }) => {
+            loaded.value = true;
             if (!live.length && !entries.value.length) return;
             entries.value = live;
             items.value = resolved;
         },
         error: err => {
+            loaded.value = true;
             readFailed.value = true;
             console.warn('[sidebar] Pinned items read failed', err instanceof Error ? err.name : undefined);
         },
@@ -49,6 +54,7 @@ function start(): void {
     subscribeActiveWorkspaceDb(() => {
         entries.value = [];
         items.value = [];
+        loaded.value = false;
         subscribe();
     });
 }
@@ -68,6 +74,8 @@ export function usePinnedItems() {
     return {
         /** Pinned rows that still exist, most recently pinned first. */
         items, readFailed, retry: subscribe,
+        /** The active workspace's pins have answered at least once. */
+        loaded,
         isPinned: (kind: PinKind, id: string) => pinnedKeys.value.has(pinKey(kind, id)),
         toggle,
     };

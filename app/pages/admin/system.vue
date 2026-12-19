@@ -7,13 +7,17 @@
 
         <ClientOnly>
             <div
-                v-if="pending || !status"
+                v-if="!status && pending && !error"
                 class="grid grid-cols-1 gap-6 or3-loading-delay animate-pulse md:grid-cols-2"
             >
                 <div class="h-64 rounded-[var(--md-sys-shape-corner-medium,12px)] bg-[var(--md-surface-container-highest)]" />
                 <div class="h-64 rounded-[var(--md-sys-shape-corner-medium,12px)] bg-[var(--md-surface-container-highest)]" />
             </div>
 
+            <div v-else-if="!status" role="alert" class="flex items-center gap-3 text-sm">
+                Could not load server status.
+                <UButton size="sm" color="neutral" variant="soft" @click="refresh()">Retry</UButton>
+            </div>
             <template v-else>
                 <div class="grid grid-cols-1 gap-6 md:grid-cols-2">
                     <AdminSystemStatusCard :status="status" :warnings="warnings" />
@@ -122,14 +126,14 @@ definePageMeta({
     middleware: ['admin-auth'],
 });
 
-const { data: statusData, status: statusFetchStatus } = useAdminSystemStatus();
+const { data: statusData, status: statusFetchStatus, error, refresh } = useAdminSystemStatus();
 const { confirm } = useConfirmDialog();
 const toast = useToast();
 const capacityConfig = useRuntimeConfig().public;
 const route = useRoute();
 const router = useRouter();
 
-const pending = computed(() => statusFetchStatus.value === 'pending');
+const pending = computed(() => statusFetchStatus.value === 'idle' || statusFetchStatus.value === 'pending');
 const status = computed(() => statusData.value?.status);
 const warnings = computed(() => statusData.value?.warnings ?? []);
 const isOwner = computed(() => statusData.value?.session?.role === 'owner');

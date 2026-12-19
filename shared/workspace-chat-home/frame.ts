@@ -1,6 +1,6 @@
 import { frameBindings } from './frame-bindings';
 import { containedViewCsp } from '../plugins/isolation/contained-view-policy';
-export const widgetAttributes = 'alt data-src data-href data-classes class style title aria-label max value data-field data-countdown data-ended data-date data-weather data-clock data-check data-daily data-timer data-minutes data-bind data-repeat data-format data-if data-class-if data-progress';
+export const widgetAttributes = 'alt data-src data-href data-classes class style title aria-label max value data-field data-countdown data-ended data-date data-clock data-check data-daily data-timer data-minutes data-bind data-repeat data-format data-if data-class-if data-progress';
 export const widgetTags = 'img a div span p small strong em b i h1 h2 h3 h4 ul ol li section article header footer br hr time button progress style';
 
 const controlAttributes = ['data-check', 'data-timer'];
@@ -80,7 +80,6 @@ ${frameBindings}
             if (duration > 0 && duration <= 1440) port.postMessage({ key: timer, value: state[timer] > Date.now() ? 0 : Date.now() + duration * 60000 });
         }
     });
-    let weather = false;
     let lastHeight = -1;
     function reportSize(keys) {
         const rect = root.getBoundingClientRect();
@@ -89,7 +88,7 @@ ${frameBindings}
         const height = Math.ceil(rect.height);
         if (height === lastHeight) return;
         lastHeight = height;
-        port.postMessage(keys ? { keys, height, weather } : { height, weather });
+        port.postMessage(keys ? { keys, height } : { height });
     }
     port.onmessage = ({data}) => {
         try {
@@ -121,12 +120,7 @@ ${frameBindings}
                     if (safe) root.append(safe);
                 }
                 for (const el of root.querySelectorAll('[data-field]:not(style)')) el.textContent = fields[el.dataset.field] ?? '';
-                // The trusted host owns the city picker. Neither the city nor forecast enters this frame.
-                for (const el of root.querySelectorAll('div[data-weather]')) {
-                    weather = el.dataset.weather === 'animated' ? 'animated' : 'static';
-                    el.remove();
-                }
-                if (!weather && !root.querySelector(':not(style)') && !root.innerText.trim()) throw Error();
+                if (!root.querySelector(':not(style)') && !root.innerText.trim()) throw Error();
                 // Older designs sometimes add a decorative dot before the label.
                 // Keep the built-in state indicator and leave bound content intact.
                 for (const button of root.querySelectorAll('button[data-check]')) {
@@ -181,7 +175,7 @@ button[data-check]::before{content:'○  '}button[aria-pressed=true]::before{con
 
 // Pin the exact fixed script, like the portable relay. The delivery test
 // recomputes this digest from the script in the actual document.
-const scriptHash = 'sha256-dUaDTpBmupfSV3HNpQ8r9bBtrsxg65E6OQv5HZPHa2k=';
+const scriptHash = 'sha256-ZobN84mwr4vfesqfjcLETxYBOkohABr/pshdkecgwag=';
 let rendererDocument: string | undefined;
 
 /** Only host-owned bytes belong here. The design travels over a private port.

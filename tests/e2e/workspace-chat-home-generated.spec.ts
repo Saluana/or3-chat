@@ -120,20 +120,7 @@ test('generated home widget previews in chat before owner publishing', async ({ 
         if (live) return route.continue();
         return route.fulfill({ json: { rows: [{ title: 'A fresh headline', link: 'https://www.bbc.com/news' }] } });
     });
-    const design = { title: 'Daily focus', source, fields: [], html: '<p>One thing at a time.</p><div data-weather="animated"></div>' };
-    const requests: string[] = [];
-    await page.route('https://geocoding-api.open-meteo.com/**', route => {
-        requests.push(route.request().url());
-        return route.fulfill({ json: { results: [{ name: 'London', country: 'United Kingdom', latitude: 51.5, longitude: -0.1 }] } });
-    });
-    await page.route('https://api.open-meteo.com/**', route => {
-        requests.push(route.request().url());
-        return route.fulfill({ json: {
-            current: { temperature_2m: 15, apparent_temperature: 13, time: '2026-12-01T11:00', weather_code: 2, is_day: 1 },
-            hourly: { time: [], temperature_2m: [] },
-            daily: { time: ['2026-12-01'], temperature_2m_min: [6], temperature_2m_max: [16], weather_code: [2] },
-        } });
-    });
+    const design = { title: 'Daily focus', source, fields: [], html: '<p>One thing at a time.</p>' };
     let advertised = false;
     let described = false;
     let checked = false;
@@ -201,20 +188,11 @@ test('generated home widget previews in chat before owner publishing', async ({ 
     await expect(previewHeadline).toHaveCSS('text-align', /^(start|left)$/);
     const previewWeight = await previewHeadline.evaluate(el => getComputedStyle(el).fontWeight);
     expect(reads).toBe(1);
-    expect(requests).toEqual([]);
-    await page.getByLabel('Weather city', { exact: true }).fill('London');
-    await page.getByRole('button', { name: 'Show weather' }).click();
-    await expect(region.getByText('Feels like 13°C')).toBeVisible();
-    const motion = region.locator('[data-condition="cloud"]');
-    await expect(motion).toBeVisible();
-    await expect.poll(() => motion.evaluate(el => el.getAnimations({ subtree: true }).some(a => Number(a.currentTime) > 0))).toBe(true);
-    await page.emulateMedia({ reducedMotion: 'reduce' });
-    await expect.poll(() => motion.evaluate(el => el.getAnimations({ subtree: true }).length)).toBe(0);
-    expect(requests).toHaveLength(2);
     await page.locator('iframe[title="Daily focus"]').hover();
     await page.getByRole('button', { name: 'Pin Daily focus' }).click();
     await page.getByRole('button', { name: 'Add to home' }).click();
     await expect(page.getByText('Published to workspace home', { exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Pin Daily focus' })).toHaveAttribute('aria-expanded', 'false');
     // Both previews were generated from revision zero. Pinning the second
     // should preserve the first and use the latest revision for the write.
     await page.locator('iframe[title="Sibling"]').hover();
@@ -223,13 +201,10 @@ test('generated home widget previews in chat before owner publishing', async ({ 
     await expect.poll(async () => (await (await page.request.get('/api/workspaces/home')).json()).revision).toBe(2);
     const saved = await (await page.request.get('/api/workspaces/home')).json();
     expect(JSON.stringify(saved.layout)).toContain('Sibling');
-    expect(JSON.stringify(saved.layout)).not.toContain('London');
     await page.getByRole('button', { name: 'New chat', exact: true }).first().click();
     const home = page.getByRole('region', { name: 'Workspace start screen' });
-    await expect(home.getByText('Feels like 13°C')).toBeVisible({ timeout: 30000 });
     const published = home.frameLocator('iframe[title="Daily focus"]');
-    await expect(published.getByText('One thing at a time.')).toBeVisible();
-    await expect(published.locator('main')).not.toContainText('London');
+    await expect(published.getByText('One thing at a time.')).toBeVisible({ timeout: 30000 });
     await expect(home.getByRole('link', { name: headline }).first()).toBeVisible({ timeout: 12000 });
     const homeHeadline = home.getByRole('link', { name: headline }).first();
     await expect(homeHeadline).toHaveCSS('text-align', /^(start|left)$/);
@@ -237,21 +212,15 @@ test('generated home widget previews in chat before owner publishing', async ({ 
     await expect(page.locator('iframe[title="Daily focus"]:visible')).toHaveCount(1);
     const frameBeforeTheme = await home.locator('iframe[title="Daily focus"]').elementHandle();
     const readsBeforeTheme = reads;
-    const weatherBeforeTheme = requests.length;
     await page.getByRole('button', { name: /Switch to (dark|light) mode/ }).click();
     await expect(homeHeadline).toBeVisible();
-    await expect(home.getByText('Feels like 13°C')).toBeVisible();
     expect(await frameBeforeTheme!.evaluate(el => el.isConnected)).toBe(true);
     expect(reads).toBe(readsBeforeTheme);
-    expect(requests).toHaveLength(weatherBeforeTheme);
     await page.reload();
     await expect(homeHeadline).toBeVisible({ timeout: 15000 });
     await home.getByRole('button', { name: 'Disconnect' }).click();
     await expect(home.getByRole('button', { name: 'Always allow' })).toBeVisible();
     await expect(home.getByRole('link', { name: headline })).toHaveCount(0);
-    await home.getByRole('button', { name: 'Change weather city' }).click();
-    await home.getByRole('button', { name: 'Forget city' }).click();
-    await expect(home.getByLabel('Weather city', { exact: true })).toHaveValue('');
 });
 
 test('a full grid keeps every widget reachable within the frame budget', async ({ page }, info) => {

@@ -71,7 +71,7 @@ const {
     toggleWebhook,
     webhooks,
     workspaceOptions,
-} = await useManagedWebhooks({
+} = useManagedWebhooks({
     endpoint: '/api/admin/webhooks',
     loadErrorMessage: 'Unable to load admin webhooks',
     deleteErrorMessage: 'Unable to delete admin webhook',

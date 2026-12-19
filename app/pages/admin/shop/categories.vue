@@ -2,7 +2,10 @@
     <UAlert v-if="loadError" role="alert" color="error" variant="soft" title="Could not load categories and tags" :description="loadError">
         <template #actions><UButton color="neutral" variant="outline" :loading="loading" @click="load">Try again</UButton></template>
     </UAlert>
-    <p v-else-if="!draft" role="status" class="or3-loading-delay text-sm text-[var(--md-on-surface-variant)]">Loading…</p>
+    <div v-else-if="!draft" role="status" aria-label="Loading Shop settings" class="or3-loading-delay grid min-w-0 items-start gap-8 md:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
+        <div class="space-y-4"><USkeleton v-for="i in 4" :key="i" class="h-16" /></div>
+        <USkeleton class="h-96" />
+    </div>
     <form v-else class="or3-new-content grid min-w-0 items-start gap-8 md:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]" @submit.prevent="submit">
         <section class="min-w-0 space-y-4" :aria-label="kind === 'categories' ? 'Categories' : 'Tags'">
             <div class="flex flex-wrap items-center justify-between gap-2">

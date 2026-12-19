@@ -55,6 +55,12 @@
                         />
                     </nav>
 
+                    <!-- First read of projects, pins and history -->
+                    <SidebarListSkeleton
+                        v-else-if="item.type === 'loading'"
+                        :class="{ 'or3-loading-delay': !firstLoad }"
+                    />
+
                     <!-- Projects Section -->
                     <SidebarProjectsSection
                         v-else-if="item.type === 'projects'"
@@ -289,7 +295,7 @@
                 </template>
             </Or3Scroll>
 
-            <span v-if="loading" class="sr-only" role="status">Loading history…</span>
+            <span v-if="loading || initialLoading" class="sr-only" role="status">Loading history…</span>
             <div v-else-if="readFailed" class="px-3 py-2 text-sm" role="status">
                 Couldn’t load history.
                 <UButton variant="ghost" size="sm" @click="reset">Try again</UButton>
@@ -338,7 +344,7 @@
 
 <script setup lang="ts">
 import { policyNumber } from '../../../shared/config/operator-policy';
-import { ref, computed } from 'vue';
+import { ref, computed, inject, watch, type Ref } from 'vue';
 import { useSidebarRowMotion } from '~/composables/sidebar/useSidebarRowMotion';
 import { getWorkspaceGeneration } from '~/db/client';
 import { useSidebarGroupDisclosure } from '~/composables/sidebar/useSidebarGroupDisclosure';
@@ -363,6 +369,7 @@ import SidebarPageLink from './SidebarPageLink.vue';
 import SidebarEmptyState from './SidebarEmptyState.vue';
 import SidebarGroupHeader from './SidebarGroupHeader.vue';
 import SidebarFamilyItem from './SidebarFamilyItem.vue';
+import SidebarListSkeleton from './SidebarListSkeleton.vue';
 import { useIcon } from '~/composables/useIcon';
 import { useProjectSidebar } from '~/composables/sidebar/useProjectSidebar';
 import { usePinnedItems } from '~/composables/sidebar/usePinnedItems';
@@ -389,6 +396,7 @@ type SidebarCombinedItem =
           component: Component;
       }
     | { key: string; type: 'page-links'; links: SidebarPageLinkItem[] }
+    | { key: string; type: 'loading' }
     | { key: string; type: 'projects' }
     | { key: string; type: 'pinned-header' }
     | { key: string; type: 'pinned-item'; item: UnifiedSidebarItem }
@@ -478,7 +486,7 @@ const documentsEnabled = computed(() => or3Config.features.documents.enabled);
 
 // Paginated items
 const sidebarQuery = computed(() => props.sidebarQuery.trim());
-const { items: pinnedItems, readFailed: pinsFailed, retry: retryPins } = usePinnedItems();
+const { items: pinnedItems, readFailed: pinsFailed, retry: retryPins, loaded: pinsLoaded } = usePinnedItems();
 const pinnedIds = computed(() => {
     const ids = { thread: new Set<string>(), document: new Set<string>() };
     for (const item of pinnedItems.value) ids[item.type].add(item.id);
@@ -495,12 +503,26 @@ function searchInsideMessages(): void {
     commandPalette.query.value = sidebarQuery.value;
     commandPalette.open();
 }
-const { items, activeFamilyIds, loading, readFailed, reset, loadMore, toggleFamily, loadMoreMembers, latestCompaction } = usePaginatedSidebarItems({
+const { items, activeFamilyIds, loading, loaded: historyLoaded, readFailed, reset, loadMore, toggleFamily, loadMoreMembers, latestCompaction } = usePaginatedSidebarItems({
     query: sidebarQuery,
     type: documentsEnabled.value ? 'all' : 'thread',
     activeIds: computed(() => props.activeThreadIds),
     excludedIds: pinnedIds,
+    // Read history once pins are known, so a pinned row never starts in a
+    // time group and the first page is not read twice.
+    ready: pinsLoaded,
 });
+// The sidebar provides its project read state. A page mounted on its own has
+// its projects already.
+const projectsLoaded = inject<Readonly<Ref<boolean>>>('or3:sidebar-projects-loaded', ref(true));
+// Until projects, pins and history have each answered once, show one steady
+// skeleton below the page links instead of sections arriving one by one or a
+// premature empty state.
+const initialLoading = computed(() => !historyLoaded.value || !pinsLoaded.value || !projectsLoaded.value);
+// The boot fallback is the same skeleton; continue it without a reveal delay.
+// Later workspace switches delay it so quick reads never flash.
+const firstLoad = ref(true);
+watch(initialLoading, (pending) => { if (!pending) firstLoad.value = false; }, { immediate: true });
 const familyToast = useToast();
 async function goToLatestCompaction(rootId: string) {
     const id = await latestCompaction(rootId);
@@ -541,7 +563,7 @@ const groupedItems = computed(() => {
 });
 
 const showEmptyState = computed(
-    () => !loading.value && !readFailed.value && !props.sidebarReadFailed && !pinsFailed?.value && groupedItems.value.size === 0 && visiblePinnedItems.value.length === 0
+    () => !initialLoading.value && !loading.value && !readFailed.value && !props.sidebarReadFailed && !pinsFailed?.value && groupedItems.value.size === 0 && visiblePinnedItems.value.length === 0
 );
 const isCompletelyEmpty = computed(
     () => showEmptyState.value && props.displayProjects.length === 0
@@ -615,6 +637,12 @@ const combinedItems = computed(() => {
     );
     if (visibleLinks.length) result.push({ key: 'page-links', type: 'page-links', links: visibleLinks });
 
+    if (initialLoading.value) {
+        result.push({ key: 'home-loading', type: 'loading' });
+        appendBottomSections(result);
+        return result;
+    }
+
     // Projects section (single item that renders the whole section)
     if (props.activeSections.projects && !isCompletelyEmpty.value) {
         result.push({
@@ -663,7 +691,11 @@ const combinedItems = computed(() => {
         }
     }
 
-    // Custom bottom sections
+    appendBottomSections(result);
+    return result;
+});
+
+function appendBottomSections(result: SidebarCombinedItem[]) {
     for (const section of props.resolvedSidebarSections.bottom) {
         result.push({
             key: `custom-bottom-${section.id}`,
@@ -671,13 +703,11 @@ const combinedItems = computed(() => {
             component: section.component,
         });
     }
-
-    return result;
-});
+}
 
 const { visibleRows, entering, leaving, hovering } = useSidebarRowMotion(
     combinedItems,
-    () => !loading.value && `${getWorkspaceGeneration()}:${sidebarQuery.value}`,
+    () => !loading.value && !initialLoading.value && `${getWorkspaceGeneration()}:${sidebarQuery.value}`,
     row => row.type === 'pinned-item' ? 'pinned' : row.type === 'time-group-item' ? row.groupKey : undefined,
     isGroupCollapsed
 );

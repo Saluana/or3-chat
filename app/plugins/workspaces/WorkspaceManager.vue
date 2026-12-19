@@ -314,8 +314,7 @@ async function importLocalData() {
     }
 }
 
-async function fetchWorkspaces(removedId?: string) {
-    const current = captureAccount();
+async function fetchWorkspaces(removedId?: string, current = captureAccount(), cache?: Promise<void>) {
     if (!current()) return;
     isPending.value = true;
     listError.value = '';
@@ -324,6 +323,8 @@ async function fetchWorkspaces(removedId?: string) {
         if (!current()) return;
         await saveCache(removedId ? list.filter(item => item.id !== removedId) : list, current.owner);
     } catch {
+        // Only a failing server read needs to wait for the fallback list.
+        await cache;
         if (!current()) return;
         listError.value = workspaces.value.length
             ? 'Could not refresh workspaces. The list may be out of date.'
@@ -352,8 +353,8 @@ onMounted(() => {
         listError.value = '';
         if (!owner) return;
         const current = captureAccount();
-        await loadCache();
-        if (current()) await fetchWorkspaces();
+        // saveCache advances the cache revision, discarding a late device read.
+        await fetchWorkspaces(undefined, current, loadCache());
     }, { immediate: true, flush: 'sync' });
 });
 

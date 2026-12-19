@@ -435,15 +435,17 @@ watch(
         if (!id || id !== dbId || !userId || role !== 'owner') return;
         try {
             const key = `${userId}:${id}`;
-            const draft = await loadDraft(key).catch(() => undefined);
+            const [draft, inventory] = await Promise.all([
+                loadDraft(key).catch(() => undefined),
+                loadInventory(id, workspace.value!.name, session.value?.session?.user?.displayName ?? '', () => {
+                    if (!current || getActiveWorkspaceId() !== id) throw new Error('Switch back to the source workspace and reopen the editor.');
+                }),
+            ]);
             if (!current) return;
             if (props.chatDraftId && draft?.cardId !== props.chatDraftId) {
                 error.value = 'This chat card points to an older draft. Open Share as template in Workspaces to review the current draft.';
                 return;
             }
-            const inventory = await loadInventory(id, workspace.value!.name, session.value?.session?.user?.displayName ?? '', () => {
-                if (!current || getActiveWorkspaceId() !== id) throw new Error('Switch back to the source workspace and reopen the editor.');
-            });
             const { editor, page: loaded, slug: defaultSlug } = inventory;
             catalogs.value = inventory.catalogs;
             toolOwners.value = inventory.toolOwners;
@@ -1281,9 +1283,18 @@ async function unpublish() {
                 </template>
             </UModal>
         </template>
-        <div v-else-if="!error" class="flex items-center justify-center gap-2 py-12 text-sm text-muted">
-            <UIcon name="i-lucide-loader-circle" class="size-4 animate-spin" aria-hidden="true" />
-            Loading workspace…
+        <div v-else-if="!error" role="status" class="template-publisher or3-loading-delay">
+            <span class="sr-only">Loading workspace…</span>
+            <div :class="chatDraftId ? 'space-y-3' : 'template-publisher-grid'">
+                <div class="template-publisher-page">
+                    <USkeleton class="aspect-video w-full" />
+                    <USkeleton class="h-10 w-full" />
+                </div>
+                <div v-if="!chatDraftId" class="template-publisher-side">
+                    <USkeleton class="h-6 w-1/2" />
+                    <USkeleton v-for="i in 4" :key="i" class="h-14" />
+                </div>
+            </div>
         </div>
         <UModal
             v-if="chatDraftId && ready"

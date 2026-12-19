@@ -521,12 +521,15 @@ function bind() {
     const account = session.data.value?.session?.user?.id;
     scope.value = { db, account, generation: getWorkspaceGeneration() };
     subscription = liveQuery(async () => {
-        const [failed, waiting] = await Promise.all([listFailedOps(db, LIST_LIMIT, account), countWaiting(db, account)]);
         const query = db.sync_quarantine.filter(entry => (entry.variant === 'history_reset' || entry.variant === 'stored_record') && entry.status === 'quarantined' && (!entry.accountId || entry.accountId === account));
-        const savedCount = await query.clone().count();
-        const saved = await query.limit(LIST_LIMIT).toArray();
         const providerId = getActiveSyncProvider()?.id ?? 'gateway';
-        const pause = await db.sync_state.get(protocolPauseId(providerId, { workspaceId: getActiveWorkspaceId()!, principalId: account }));
+        const [failed, waiting, savedCount, saved, pause] = await Promise.all([
+            listFailedOps(db, LIST_LIMIT, account),
+            countWaiting(db, account),
+            query.clone().count(),
+            query.limit(LIST_LIMIT).toArray(),
+            db.sync_state.get(protocolPauseId(providerId, { workspaceId: getActiveWorkspaceId()!, principalId: account })),
+        ]);
         return { ...failed, waiting, held: saved, heldCount: savedCount, pause: pause?.protocolPause ?? null };
     }).subscribe({
         next: (value) => {

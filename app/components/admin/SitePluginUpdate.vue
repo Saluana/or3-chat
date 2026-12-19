@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, shallowRef } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue';
 import SiteReleaseReview from '~/components/admin/SiteReleaseReview.vue';
 import WorkspaceSelector from '~/components/admin/WorkspaceSelector.vue';
 import { ADMIN_HEADERS } from '~/composables/admin/useAdminExtensions';
@@ -18,7 +18,7 @@ interface Preview {
     authority: InstanceType<typeof SiteReleaseReview>['$props']['authority'];
     current: { revision: number; catalogVisible: boolean; approvedRelease: { version: string; releaseId: string; packageTreeSha256: string; authoritySha256: string } } | null;
 }
-const props = defineProps<{ entry: MarketplaceUpdateCheckPlugin; listing: AdminShopPlugin }>();
+const props = defineProps<{ entry: MarketplaceUpdateCheckPlugin; listing: AdminShopPlugin; schedulePreview?: <T>(read: () => Promise<T>) => Promise<T> }>();
 const emit = defineEmits<{ busy: [value: boolean] }>();
 const install = useMarketplaceInstall();
 const preview = shallowRef<Preview>();
@@ -35,6 +35,8 @@ function sameRelease(a: Preview, b: { releaseId: string; packageTreeSha256: stri
     return a.releaseId === b.releaseId && a.packageTreeSha256 === b.packageTreeSha256 && a.authoritySha256 === b.authoritySha256;
 }
 
+let disposed = false;
+onBeforeUnmount(() => { disposed = true; });
 onMounted(async () => {
     const { pluginId, installedVersion, status, release, updateScope } = props.entry;
     if (!updateScope?.free) {
@@ -42,8 +44,13 @@ onMounted(async () => {
         return;
     }
     try {
-        const data = await $fetch<Preview, `/api/admin/plugins/site-catalog/${string}`>(
-            `/api/admin/plugins/site-catalog/${encodeURIComponent(pluginId)}`, { query: { version: version.value, update: '1' } });
+        const read = async () => {
+            if (disposed) return;
+            return $fetch<Preview, `/api/admin/plugins/site-catalog/${string}`>(
+                `/api/admin/plugins/site-catalog/${encodeURIComponent(pluginId)}`, { query: { version: version.value, update: '1' } });
+        };
+        const data = await (props.schedulePreview ? props.schedulePreview(read) : read());
+        if (disposed || !data) return;
         if (data.pluginId !== pluginId || data.version !== version.value || !data.authority || !data.current?.catalogVisible ||
             (status === 'site-review' ? data.current.approvedRelease.version !== installedVersion
                 : !release || !sameRelease(data, release) || !sameRelease(data, data.current.approvedRelease))) {

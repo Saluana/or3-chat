@@ -14,8 +14,12 @@ const preferenceName = familyExpansionPreferenceName;
 /** One flat family model shared by both sidebar consumers. */
 export function usePaginatedSidebarItems(options: { type?: 'all' | 'thread' | 'document'; query?: Ref<string>; enabled?: Ref<boolean>;
     projectId?: Ref<string | undefined>; pinned?: Ref<boolean | undefined>; activeIds?: Ref<string[]>;
-    excludedIds?: Readonly<Ref<FamilyFilter['excludedIds']>> } = {}) {
+    excludedIds?: Readonly<Ref<FamilyFilter['excludedIds']>>;
+    /** While false, wait (as loading) before reading, e.g. until `excludedIds` is known. */
+    ready?: Readonly<Ref<boolean>> } = {}) {
     const items = shallowRef<UnifiedSidebarItem[]>([]); const hasMore = ref(true); const loading = ref(false);
+    // The active workspace's history has answered (rows or failure) at least once.
+    const loaded = ref(false);
     const activeFamilyIds = shallowRef(new Set<string>());
     const targetCount = ref(FAMILY_PAGE_SIZE); const memberLimits = new Map<string, number>();
     let subscription: { unsubscribe(): void } | undefined; let subscriptionToken = 0; let mounted = false;
@@ -84,17 +88,21 @@ export function usePaginatedSidebarItems(options: { type?: 'all' | 'thread' | 'd
             loading.value = false;
             return;
         }
-        const db = getDb(); const generation = getWorkspaceGeneration();
         pageRequestPending = true;
         loading.value = items.value.length === 0;
+        // Reading before the caller's filter is known would show rows that
+        // then move elsewhere and cost a second query.
+        if (options.ready?.value === false) return;
+        const db = getDb(); const generation = getWorkspaceGeneration();
         const current = () => mounted && token === subscriptionToken && getDb() === db && generation === getWorkspaceGeneration();
         subscription = retryLiveQuery(fetchItems, db, current).subscribe({ next: (result) => {
             pageRequestPending = false;
-            items.value = result.rows; hasMore.value = result.hasMore; loading.value = false;
+            items.value = result.rows; hasMore.value = result.hasMore; loading.value = false; loaded.value = true;
         }, error: (error) => {
             console.warn('[sidebar] History read failed', error instanceof Error ? error.name : undefined);
             pageRequestPending = false;
             loading.value = false;
+            loaded.value = true;
             readFailed.value = true;
         } });
     }
@@ -134,11 +142,13 @@ export function usePaginatedSidebarItems(options: { type?: 'all' | 'thread' | 'd
     }
     const stopWorkspace = subscribeActiveWorkspaceDb(() => {
         items.value = [];
+        loaded.value = false;
         reset();
         observeActiveFamilies();
     });
     watch(() => [options.query?.value, options.projectId?.value, options.pinned?.value, options.enabled?.value], reset);
-    watch(() => options.excludedIds?.value, startSubscription);
+    // One restart when the exclusions arrive together with readiness.
+    watch([() => options.excludedIds?.value, () => options.ready?.value], startSubscription);
     watch(() => options.enabled?.value, observeActiveFamilies);
     watch(() => options.activeIds?.value.slice(), (ids, previous) => {
         if (ids?.length !== previous?.length || ids?.some((id, index) => id !== previous?.[index])) observeActiveFamilies();
@@ -162,5 +172,5 @@ export function usePaginatedSidebarItems(options: { type?: 'all' | 'thread' | 'd
     onActivated(activate);
     onDeactivated(deactivate);
     onUnmounted(() => { deactivate(); stopWorkspace(); });
-    return { items, activeFamilyIds, hasMore, loading, readFailed, loadMore, reset, toggleFamily, loadMoreMembers, latestCompaction };
+    return { items, activeFamilyIds, hasMore, loading, loaded, readFailed, loadMore, reset, toggleFamily, loadMoreMembers, latestCompaction };
 }

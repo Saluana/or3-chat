@@ -12,13 +12,12 @@
                 <UButton v-if="group.to" :to="group.to" size="sm" color="neutral" variant="link">{{ group.action }}</UButton>
             </div>
         </div>
-        <p v-if="error" role="alert" class="text-sm text-[var(--md-error)]">{{ error }}</p>
+        <p v-if="error" role="alert" class="text-sm text-[var(--md-error)]">Resource settings unavailable. No policy values have been inferred.</p>
     </section>
 </template>
 <script setup lang="ts">
-const entries = ref<Array<{ key: string; label: string; value: string | null; masked: boolean; source: string; application: string }>>([]);
-const error = ref('');
-const resolved = ref(false);
+import type { EnrichedConfigEntry } from '~/composables/admin/useAdminTypes';
+defineProps<{ entries: EnrichedConfigEntry[]; resolved: boolean; error: boolean }>();
 const groups = [
     { title: 'AI funding', description: 'Allowing personal key overrides permits customer credentials. Requiring personal keys refuses instance-funded AI; hosted policy enforces both.', keys: ['OR3_OPENROUTER_REQUIRE_USER_KEY', 'OR3_OPENROUTER_ALLOW_USER_OVERRIDE', 'OPENROUTER_API_KEY'], to: undefined, action: '' },
     { title: 'Background work', description: 'Concurrency and timeout are consumed by server admission and recovery. Deployment changes apply at the supported restart boundary. Existing admitted work keeps its completion rules.', keys: ['OR3_BACKGROUND_STREAMING_ENABLED', 'OR3_BACKGROUND_MAX_JOBS', 'OR3_BACKGROUND_MAX_JOBS_PER_USER', 'OR3_BACKGROUND_JOB_TIMEOUT'], to: '/admin/advanced#pauses', action: 'New-work pauses' },
@@ -27,5 +26,4 @@ const groups = [
     { title: 'Features & plugins', description: 'Site feature settings apply after refresh. Plugin settings and permissions use their existing administration and audit paths.', keys: [], to: '/admin/features', action: 'Feature controls' },
     { title: 'Registration', description: 'The saved registration mode applies through the managed restart workflow; a registration pause only stops new registrations.', keys: ['OR3_AUTH_REGISTRATION_MODE'], to: '/admin/registration', action: 'Registration controls' },
 ];
-onMounted(async () => { try { entries.value = (await $fetch<{ entries: typeof entries.value }, '/api/admin/system/config/enriched'>('/api/admin/system/config/enriched')).entries; } catch { error.value = 'Resource settings unavailable. No policy values have been inferred.'; } finally { resolved.value = true; } });
 </script>

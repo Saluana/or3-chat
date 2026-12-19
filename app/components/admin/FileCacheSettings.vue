@@ -38,7 +38,7 @@ const hasChanges = computed(() => policy.value && fields.some(field => Number(va
 const error = ref('');
 const saving = ref(false);
 const saved = ref(false);
-watch(() => props.workspaceId, async id => {
+if (typeof window !== 'undefined') watch(() => props.workspaceId, async id => {
     policy.value = null; targetWorkspaceId.value = ''; error.value = ''; saved.value = false;
     try {
         const result = await $fetch<{ workspaceId: string; policy: FilePolicy }, '/api/admin/workspace/file-policy'>('/api/admin/workspace/file-policy', { query: { workspaceId: id } });

@@ -29,6 +29,7 @@ vi.mock('~/composables/sidebar/usePaginatedSidebarItems', () => ({
     usePaginatedSidebarItems: () => ({
         items: ref([]),
         loading: historyPending,
+        loaded: ref(true),
         readFailed: ref(false),
         reset: vi.fn(),
     }),

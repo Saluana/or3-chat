@@ -249,8 +249,11 @@ export class ActivityRegistry {
         if (hasPendingDeferredBootGroup('activity')) {
             await ensureDeferredBootGroup('activity');
         }
+        const sources = [...this.#sources.values()].sort((left, right) =>
+            left.source.id.localeCompare(right.source.id)
+        );
         const settled = await Promise.all(
-            this.listSources().map(async (source) => {
+            sources.map(async ({ source }) => {
                 try {
                     // One never-settling source must not stall the aggregate:
                     // it degrades with a timeout while healthy sources resolve.
@@ -271,8 +274,13 @@ export class ActivityRegistry {
 
         const runs: ActivityRunSummary[] = [];
         const degradedSources: ActivityError[] = [];
-        for (const result of settled) {
-            if (result.error) degradedSources.push(result.error);
+        for (const [index, result] of settled.entries()) {
+            // A slow provider may outlive another provider's registration.
+            // Discard retired data even if the same source id was reused.
+            const { source, owner } = sources[index]!;
+            if (this.#sources.get(source.id)?.owner !== owner) {
+                degradedSources.push(sourceFailure(source.id, new Error('Activity source disconnected')));
+            } else if (result.error) degradedSources.push(result.error);
             else runs.push(...result.runs);
         }
         runs.sort(

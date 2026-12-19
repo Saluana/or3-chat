@@ -28,6 +28,30 @@ import {
     CORE_APP_COMPONENT_DEFAULTS,
     createThemeComponentMap,
 } from '~/theme/_shared/theme-components-registry';
+// The globally bundled faces from assets/css/fonts.css. Vite resolves these to
+// the same hashed files the @font-face rules load, and fails the build if a
+// file is missing, so a preload can never point at a nonexistent font.
+import ibmPlexSansFont from '~/assets/fonts/ibm-plex-sans-latin.woff2?url';
+import pressStartFont from '~/assets/fonts/press-start-2p-latin.woff2?url';
+import vt323Font from '~/assets/fonts/vt323-latin.woff2?url';
+
+const BUNDLED_FONT_FILES: Readonly<Record<string, string>> = {
+    'ibm plex sans': ibmPlexSansFont,
+    'press start 2p': pressStartFont,
+    vt323: vt323Font,
+};
+
+/**
+ * The bundled file for the theme's body face (the first family of its
+ * `--font-sans`), or undefined when that face is a system font or ships with
+ * the theme's own stylesheet. Preloading it lets the first paint use the
+ * theme's text face instead of swapping from a fallback.
+ */
+function primaryBundledFontHref(cssVariables: string | undefined): string | undefined {
+    const stack = cssVariables?.match(/--font-sans:\s*([^;]+);/)?.[1];
+    const family = stack?.split(',')[0]?.trim().replace(/^["']|["']$/g, '').toLowerCase();
+    return family ? BUNDLED_FONT_FILES[family] : undefined;
+}
 
 type NuxtUseHeadInput = Parameters<typeof useHead>[0];
 type NuxtReactiveHead = Exclude<
@@ -335,12 +359,29 @@ export default defineNuxtPlugin(async (nuxtApp) => {
 
             // Keep the shared builder independent from the installed Unhead
             // version; Nuxt owns the concrete reactive-head type at this boundary.
-            themeHead.value = buildThemeHead(
+            const head = buildThemeHead(
                 target,
                 compiledTheme,
                 resolvedStylesheets,
                 runtimeConfig.app.buildId
-            ) as unknown as NuxtReactiveHead;
+            );
+            const fontHref = primaryBundledFontHref(compiledTheme.cssVariables);
+            themeHead.value = (fontHref
+                ? {
+                      ...head,
+                      link: [
+                          ...head.link,
+                          {
+                              key: `or3-theme-font-${target}`,
+                              rel: 'preload',
+                              as: 'font',
+                              type: 'font/woff2',
+                              href: fontHref,
+                              crossorigin: 'anonymous',
+                          },
+                      ],
+                  }
+                : head) as unknown as NuxtReactiveHead;
         }
 
         bumpResolversVersion();

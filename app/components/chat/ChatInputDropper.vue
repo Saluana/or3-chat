@@ -361,10 +361,11 @@
                     :src="image.url"
                     :alt="'Uploaded Image ' + (image.displayIndex + 1)"
                     class="chat-input-attachment-image w-full h-full object-cover rounded-[var(--md-border-radius-small,var(--md-border-radius))] shadow-sm border-[length:var(--md-border-width)] border-gray-200 dark:border-gray-700"
+                    @click.stop
                 />
                 <UButton
                     v-bind="attachmentRemoveBtnProps"
-                    @click="removeImage(image.index)"
+                    @click.stop="removeImage(image.index)"
                     :disabled="loading"
                     aria-label="Remove image"
                     :aria-describedby="`${attachmentNameId}-${image.index}`"
@@ -393,6 +394,7 @@
             >
                 <div
                     class="chat-input-attachment-pdf-inner flex flex-col items-center justify-center w-full h-full"
+                    @click.stop
                 >
                     <span
                         class="chat-input-attachment-pdf-inner-label text-[10px] font-semibold tracking-wide uppercase bg-(--ui-bg-accented) text-(--ui-text) px-1 py-0.5 rounded mb-1"
@@ -407,7 +409,7 @@
                 </div>
                 <UButton
                     v-bind="attachmentRemoveBtnProps"
-                    @click="removeImage(file.index)"
+                    @click.stop="removeImage(file.index)"
                     :disabled="loading"
                     :aria-label="file.kind === 'audio' ? 'Remove audio' : file.kind === 'video' ? 'Remove video' : 'Remove PDF'"
                     :aria-describedby="`${attachmentNameId}-${file.index}`"
@@ -430,6 +432,7 @@
             >
                 <div
                     class="chat-input-attachment-text-inner flex flex-col items-center justify-center w-full h-full"
+                    @click.stop
                 >
                     <span
                         class="chat-input-attachment-text-inner-label text-[10px] font-semibold tracking-wide uppercase bg-black text-white px-1 py-0.5 rounded mb-1"
@@ -448,7 +451,7 @@
                 </div>
                 <UButton
                     v-bind="attachmentRemoveBtnProps"
-                    @click="removeTextBlock(tIndex)"
+                    @click.stop="removeTextBlock(tIndex)"
                     :disabled="loading"
                     aria-label="Remove text block"
                 />
@@ -524,6 +527,8 @@ import {
     getCurrentInstance,
     useId,
     defineAsyncComponent,
+    defineComponent,
+    h,
     type Component,
 } from 'vue';
 import { isMentionSourceEnabled, useOr3Config } from '~/composables/useOr3Config';
@@ -596,7 +601,34 @@ const ConnectorReadRecovery = defineAsyncComponent(
 );
 
 const loadChatSettings = () => import('~/components/chat/ChatSettingsPopover.vue');
-const ChatSettingsPopover = defineAsyncComponent(loadChatSettings);
+// Idle warming normally fetches the settings first. If a tap still beats the
+// download, the popover or sheet opens at its own width with a skeleton that
+// fades in after the shared loading delay, never as an empty box.
+const ChatSettingsLoading = defineComponent({
+    name: 'ChatSettingsLoading',
+    setup() {
+        const bar = 'rounded bg-[var(--md-surface-variant)]';
+        return () => h('div', {
+            class: ['chat-settings-loading or3-loading-delay flex flex-col gap-4 px-4 py-3',
+                isMobile.value ? 'flex-1' : 'w-[360px] max-w-[calc(100vw-1.5rem)] min-h-64'],
+            role: 'status',
+        }, [
+            h('span', { class: 'sr-only' }, 'Loading chat settings…'),
+            h('div', { class: `h-4 w-28 animate-pulse ${bar}`, 'aria-hidden': 'true' }),
+            ...[0, 1, 2, 3, 4].map((row) => h('div', {
+                key: row, class: 'flex items-center gap-3 animate-pulse', 'aria-hidden': 'true',
+            }, [
+                h('div', { class: `size-7 shrink-0 ${bar}` }),
+                h('div', { class: `h-3 flex-1 ${bar}` }),
+            ])),
+        ]);
+    },
+});
+const ChatSettingsPopover = defineAsyncComponent({
+    loader: loadChatSettings,
+    loadingComponent: ChatSettingsLoading,
+    delay: 0,
+});
 function warmChatSettings() {
     void loadChatSettings().catch(() => undefined);
 }
@@ -829,6 +861,38 @@ function scheduleIdleEditorInit(): void {
             trigger();
         }
     }, idleDelayMs);
+}
+
+// Warm the settings chunk alongside the idle editor upgrade, independently of
+// it, so a first tap on Settings opens the real controls. Focusing the
+// composer early cancels only the editor's idle timer, not this one.
+let idleSettingsTimer: ReturnType<typeof setTimeout> | undefined;
+let idleSettingsCallbackId: number | undefined;
+function cancelIdleSettingsWarm(): void {
+    clearTimeout(idleSettingsTimer);
+    idleSettingsTimer = undefined;
+    if (idleSettingsCallbackId !== undefined && typeof window.cancelIdleCallback === 'function') {
+        window.cancelIdleCallback(idleSettingsCallbackId);
+    }
+    idleSettingsCallbackId = undefined;
+}
+function scheduleIdleSettingsWarm(): void {
+    // Unit tests mount composers by the hundred; keep the real chunk out of them.
+    if (import.meta.env?.MODE === 'test' || componentDisposed) return;
+    cancelIdleSettingsWarm();
+    idleSettingsTimer = setTimeout(() => {
+        idleSettingsTimer = undefined;
+        if (componentDisposed) return;
+        const warm = () => {
+            idleSettingsCallbackId = undefined;
+            if (!componentDisposed) warmChatSettings();
+        };
+        if (typeof window.requestIdleCallback === 'function') {
+            idleSettingsCallbackId = window.requestIdleCallback(warm, { timeout: 2500 });
+        } else {
+            warm();
+        }
+    }, 2600);
 }
 
 function schedulePostTypingUpgrade(): void {
@@ -1065,6 +1129,7 @@ onMounted(() => {
     if (process.client) {
         void restoreDraft(props.tabId);
         scheduleIdleEditorInit();
+        scheduleIdleSettingsWarm();
     }
 });
 watch(trustedEditorRevision, () => {
@@ -1073,6 +1138,7 @@ watch(trustedEditorRevision, () => {
 
 onBeforeUnmount(() => {
     cancelIdleEditorInit();
+    cancelIdleSettingsWarm();
     window.removeEventListener('beforeunload', saveDraftNow, { capture: true });
     window.removeEventListener('pagehide', saveDraftNow);
     document.removeEventListener('visibilitychange', saveDraftWhenHidden);

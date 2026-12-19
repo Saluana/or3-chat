@@ -55,6 +55,54 @@ function isPreviewableImage(meta: AttachmentMeta): boolean {
     return !meta.deleted && meta.kind === 'image' && isSupportedRasterMimeType(meta.mime_type);
 }
 
+/**
+ * Seed freshly sent composer image attachments into the shared thumbnail cache
+ * and metadata memo before the optimistic message mounts so the first frame
+ * paints the real thumbnail instead of waiting on IndexedDB + decode.
+ */
+export function primeSentAttachmentThumbnails(
+    attachments: readonly {
+        hash?: string;
+        file?: Blob;
+        mime?: string;
+        kind?: string;
+        name?: string;
+        meta?: AttachmentMeta;
+        width?: number;
+        height?: number;
+    }[]
+): void {
+    if (typeof window === 'undefined' || !attachments.length) return;
+    const cache = useThumbnailUrlCache({ graceMs: 30000 });
+    for (const item of attachments) {
+        if (!item.hash || !item.file || item.kind !== 'image') continue;
+        const mime = item.file.type || item.mime || item.meta?.mime_type || '';
+        if (!isSupportedRasterMimeType(mime)) continue;
+        const width = item.meta?.width ?? item.width;
+        const height = item.meta?.height ?? item.height;
+        const seeded = cache.seed(`attachment-thumb:${item.hash}`, item.file, {
+            width,
+            height,
+        });
+        if (!seeded) continue;
+        if (!knownAttachmentMeta(item.hash)) {
+            rememberAttachmentMeta(item.hash, item.meta ?? ({
+                hash: item.hash,
+                name: item.name || 'Image',
+                mime_type: mime,
+                kind: 'image',
+                width,
+                height,
+                size_bytes: item.file.size,
+                ref_count: 1,
+                created_at: Date.now(),
+                updated_at: Date.now(),
+                deleted: false,
+            } as AttachmentMeta));
+        }
+    }
+}
+
 type MessageWithAttachments = {
     role?: string;
     file_hashes?: unknown;

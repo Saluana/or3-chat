@@ -45,8 +45,15 @@
                     :access-reason="accessReason"
                     :error-message="access.errorMessage"
                 />
-                <div v-else role="status" class="or3-loading-delay h-40 animate-pulse rounded-(--md-border-radius) bg-(--md-surface-variant)">
+                <!-- Shaped like a provider's sign-in surface (a full-width
+                     button over one line of help text), so the shell does not
+                     re-center when the form replaces it. -->
+                <div v-else role="status" class="or3-loading-delay space-y-3">
                     <span class="sr-only">Loading sign-in options…</span>
+                    <div class="h-10 animate-pulse rounded-(--md-border-radius-small) bg-(--md-surface-variant)" aria-hidden="true" />
+                    <div class="flex h-5 items-center justify-center" aria-hidden="true">
+                        <div class="h-3 w-4/5 animate-pulse rounded bg-(--md-surface-variant)" />
+                    </div>
                 </div>
             </Transition>
         </div>

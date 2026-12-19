@@ -316,10 +316,11 @@ export async function reloadWorkspaceProfile(): Promise<void> {
   state.initialPaneRequest.value = null;
   const store = profilePreferenceStore();
   try {
-    const selected =
-      (await store.get(WORKSPACE_PROFILE_SELECTION_KEY)) ||
-      STANDARD_OR3_PROFILE_ID;
-    const initialMarker = await store.get(WORKSPACE_PROFILE_INITIAL_PANES_KEY);
+    const [selection, initialMarker] = await Promise.all([
+      store.get(WORKSPACE_PROFILE_SELECTION_KEY),
+      store.get(WORKSPACE_PROFILE_INITIAL_PANES_KEY),
+    ]);
+    const selected = selection || STANDARD_OR3_PROFILE_ID;
     if (
       generation !== state.loadGeneration ||
       workspaceId !== getActiveWorkspaceId()

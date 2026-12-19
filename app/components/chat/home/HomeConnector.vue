@@ -25,7 +25,7 @@ const signature = computed(() => {
     const row = target.value;
     return row && JSON.stringify([storage.value, row.cloud, row.grant, row.revision, row.action.toolName, props.connector]);
 });
-const { digest, allowed, issue, restore, permit } = useWidgetReadAccess(storage, signature);
+const { digest, allowed, checking, issue, restore, permit } = useWidgetReadAccess(storage, signature);
 const visibility = useDocumentVisibility();
 const subscription = shallowRef<ReturnType<typeof subscribeSource>>();
 watch([allowed, signature, () => props.preview], ([enabled, key, preview], _, cleanup) => {
@@ -55,7 +55,7 @@ watch(() => subscription.value?.state, state => {
 
 <template>
     <div class="text-xs text-muted" :data-widget-pending="subscription?.state.busy || undefined">
-        <p v-if="!ready" class="or3-loading-delay">Checking connectors…</p>
+        <p v-if="!ready || checking" class="or3-loading-delay">Checking connectors…</p>
         <p v-else-if="!target">Check Dashboard → Connectors. This widget needs automatic read access to {{ connector.tool }}.</p>
         <template v-else-if="!allowed">
             <p>Allow {{ target.name }} · {{ connector.tool }} every {{ minutes }} min while visible?</p>

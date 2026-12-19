@@ -39,6 +39,12 @@
             <!-- Hosted billing projection -->
             <template v-if="billingEnabled">
                 <UAlert v-if="billingError" color="error" title="Billing details unavailable" :description="billingError" />
+                <div v-else-if="!billing" role="status" aria-label="Loading billing details" class="or3-loading-delay space-y-4">
+                    <USkeleton class="h-24" />
+                    <div class="grid gap-4 lg:grid-cols-3">
+                        <USkeleton v-for="i in 3" :key="i" class="h-52" />
+                    </div>
+                </div>
                 <section v-else-if="billing" aria-labelledby="access-heading" class="space-y-4">
                     <div class="flex flex-col gap-3 rounded-[var(--md-border-radius)] border p-4 sm:flex-row sm:items-center sm:justify-between"
                         :class="billing.access.allowed ? 'border-[var(--md-outline-variant)]' : 'border-[var(--md-error)] bg-[var(--md-error-container)]/30'">
@@ -345,28 +351,38 @@ const sync = ref<Section<SyncObservation[]> | null>(null);
 const lastSyncSuccess = computed(() => sync.value?.status === 'available' ? sync.value.value.filter(row => row.lastSuccessAt).sort((a, b) => b.lastSuccessAt! - a.lastSuccessAt!)[0] : null);
 const lastSyncFailure = computed(() => sync.value?.status === 'available' ? sync.value.value.filter(row => row.lastFailureAt).sort((a, b) => b.lastFailureAt! - a.lastFailureAt!)[0] : null);
 
+let billingRevision = 0;
 async function loadBilling() {
+    const request = ++billingRevision;
+    const owner = userId.value;
     if (!billingEnabled) return;
     try {
-        billing.value = await $fetch<Billing, `/api/admin/hosted-billing/accounts/${string}`>(`/api/admin/hosted-billing/accounts/${encodeURIComponent(userId.value)}`, { credentials: 'include' });
+        const result = await $fetch<Billing, `/api/admin/hosted-billing/accounts/${string}`>(`/api/admin/hosted-billing/accounts/${encodeURIComponent(userId.value)}`, { credentials: 'include' });
+        if (request !== billingRevision || owner !== userId.value) return;
+        billing.value = result;
         billingError.value = '';
     } catch (error) {
+        if (request !== billingRevision || owner !== userId.value) return;
         billingError.value = getMessage(error) || 'Try again.';
     }
 }
 
 async function load() {
+    const owner = userId.value;
+    const billingRead = loadBilling();
     loadError.value = '';
     try {
         const result = await $fetch<{ customer: Customer; workspaces: Section<Workspace[]>; sync: Section<SyncObservation[]> }, `/api/admin/customers/${string}`>(`/api/admin/customers/${encodeURIComponent(userId.value)}`, { credentials: 'include' });
+        if (owner !== userId.value) return;
         customer.value = result.customer;
         workspaces.value = result.workspaces;
         sync.value = result.sync;
     } catch (error) {
+        if (owner !== userId.value) return;
         loadError.value = getMessage(error) || 'Try again.';
         return;
     }
-    await loadBilling();
+    await billingRead;
 }
 
 async function refresh() {

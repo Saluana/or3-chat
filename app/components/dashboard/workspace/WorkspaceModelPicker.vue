@@ -6,7 +6,7 @@ import ModelCatalogProviderLogo from '~/components/modal/model-catalog/ModelCata
 import { modelIdentity } from '~~/shared/ai/model-catalog';
 import { availableNicknames, isModelHidden, MODEL_NICKNAME_MAX_LENGTH, WorkspaceModelChoicesSchema, type ModelSelection, type WorkspaceModelChoices } from '~~/shared/ai/workspace-models';
 
-const props = defineProps<{ initial: WorkspaceModelChoices; hidden: string[]; action: 'Done' | 'Save changes'; saving?: boolean }>();
+const props = defineProps<{ initial: WorkspaceModelChoices; hidden: string[]; action: 'Done' | 'Save changes'; saving?: boolean; catalogReady?: Promise<boolean> }>();
 const emit = defineEmits<{ apply: [WorkspaceModelChoices] }>();
 const { catalog, ensureCompleteCatalog, refreshModels, platformStatus } = useModelStore();
 const defaultId = useId();
@@ -61,12 +61,16 @@ function highlight(label: string) {
 const expanded = ref(new Set<string>());
 const searchExpansion = ref(new Map<string, boolean>());
 watch(query, () => { searchExpansion.value.clear(); editing.value = ''; });
-const loading = ref(false);
+const loading = ref(true);
 const failed = ref(false);
 async function load(refresh = false) {
     loading.value = true;
     failed.value = false;
     try {
+        if (!refresh && props.catalogReady) {
+            failed.value = !await props.catalogReady;
+            return;
+        }
         if (refresh) await refreshModels();
         await ensureCompleteCatalog();
     } catch { failed.value = true; }
@@ -246,7 +250,7 @@ const unavailable = computed(() => platforms.filter(id => platformStatus.value[i
                             </button>
                         </li>
                     </ul>
-                    <p v-else class="secondary" :class="{ 'or3-loading-delay': loading }" role="status">{{ loading ? 'Loading models…' : term ? 'No models match “' + query.trim() + '”.' : 'No models in the catalog.' }}</p>
+                    <p v-else-if="!failed || loading || catalog.length" class="secondary" :class="{ 'or3-loading-delay': loading }" role="status">{{ loading ? 'Loading models…' : term ? 'No models match “' + query.trim() + '”.' : 'No models in the catalog.' }}</p>
                 </div>
                 <fieldset v-if="curated" class="model-section">
                     <legend>Include a whole service</legend>

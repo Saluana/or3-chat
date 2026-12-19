@@ -151,13 +151,17 @@ export function useModelSearch(models: Ref<OpenRouterModel[]>, nicknames?: Ref<W
         try {
             await resolveQuery(token);
         } finally {
-            if (!isDisposed() && token === lastQueryToken) searching.value = false;
+            if (!isDisposed() && token === lastQueryToken) {
+                // Search readiness only describes this snapshot, even when
+                // providers have not published the first catalog yet.
+                ready.value = true;
+                searching.value = false;
+            }
         }
     }
 
     async function resolveQuery(token: number) {
         const raw = query.value.trim();
-        ready.value = true;
         if (!raw) {
             results.value = models.value;
             return;

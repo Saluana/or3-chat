@@ -14,7 +14,7 @@ import { useExplorerDrag } from '~/composables/explorer/useExplorerDrag';
 import { useExplorerUndo } from '~/composables/explorer/useExplorerUndo';
 import { useFilesExplorerReveal, useProjectExplorerReveal } from '~/composables/explorer/useExplorerReveal';
 import { useProjectSidebar } from '~/composables/sidebar/useProjectSidebar';
-import { listExplorerItems } from '~/db/explorer-items';
+import { hydrateExplorerItems, listExplorerKeys, type ExplorerItemMetadata } from '~/db/explorer-items';
 import { assertExplorerQueueCapacity } from '~/db/explorer-admission';
 import {
     createExplorerFolder, importPreviewExplorerRecords, explorerRevision, moveExplorerRows, readExplorerOrganization,
@@ -826,9 +826,9 @@ async function refresh() {
         const currentRead = () => !disposed && current === generation && origin === scope;
         subscription = retryLiveQuery(async () => {
             origin.assertCurrent();
-            const [currentProjects, items, foldersResult] = await Promise.all([
+            const [currentProjects, keys, foldersResult] = await Promise.all([
                 origin.db.projects.filter(project => !project.deleted).toArray(),
-                explorerEnabled.value ? listExplorerItems(origin.db, inTrash ? 'trash' : 'active') : null,
+                explorerEnabled.value ? listExplorerKeys(origin.db, inTrash ? 'trash' : 'active') : null,
                 explorerEnabled.value ? readExplorerOrganization(origin, filesScope).then(
                     state => ({ state, message: '' }),
                     cause => ({ state: undefined, message: fileErrorMessage(cause, 'Folders could not be loaded.') }),
@@ -838,6 +838,49 @@ async function refresh() {
             const missingProject = projectId !== 'all' && (!project || project.deleted);
             const members = project && !project.deleted ? new Set(normalizeProjectData(project.data)
                 .filter(item => item.kind === 'doc' || item.kind === 'file').map(item => item.id)) : null;
+            function explorerRows(items: ExplorerItemMetadata[], ids?: Set<string>) {
+                const metadata: Record<string, FileMeta> = {};
+                const rows = items.flatMap((item): FileListRow[] => {
+                    if ((ids && !ids.has(item.id)) || (members && !members.has(item.id))
+                        || (type === 'image' ? !item.file?.mime_type.startsWith('image/') : type !== 'all' && type !== item.kind)
+                        || (inTrash && term && !item.title.toLowerCase().includes(term.toLowerCase()))) return [];
+                    if (item.file) metadata[item.file.hash] = item.file;
+                    return [{ id: item.id, title: item.title, postType: item.kind === 'document' ? 'doc' : FILE_CATALOG_POST_TYPE,
+                        file_hashes: item.file ? JSON.stringify([item.file.hash]) : undefined,
+                        updated_at: item.updatedAt, clock: item.clock, coverage: item.textCoverage }];
+                });
+                return { rows, metadata };
+            }
+            // Only publish an early slice when order and folder membership
+            // are known from the covering index. Search and MIME filters need
+            // all live metadata before applying their result limit.
+            let items: ExplorerItemMetadata[] | null = null;
+            if (keys && keys.length > 50 && currentRead() && loading.value && !rows.value.length &&
+                !inTrash && !trash.value && !filterActive.value && !term && type === 'all' &&
+                projectId === 'all' && sort.value !== 'type' && foldersResult?.state) {
+                const { tree } = foldersResult.state;
+                const folder = folderId.value;
+                const order = sort.value;
+                const first = keys.filter(key => (tree.placements.get(explorerItemKey({
+                    kind: key[1], item_id: key[4],
+                }))?.parentId ?? null) === folder).sort((a, b) =>
+                    (order === 'recent' ? b[2] - a[2] : 0) || a[3].localeCompare(b[3]) || a[4].localeCompare(b[4])
+                ).slice(0, 50);
+                const visible = await hydrateExplorerItems(origin.db, first, currentRead);
+                origin.assertCurrent();
+                if (currentRead() && folder === folderId.value && order === sort.value && !filterActive.value) {
+                    const page = explorerRows(visible);
+                    organization.value = foldersResult.state;
+                    projects.value = currentProjects;
+                    rows.value = page.rows;
+                    fileDetails.value = page.metadata;
+                }
+                const hydrated = new Set(first);
+                items = visible.concat(await hydrateExplorerItems(origin.db, keys.filter(key => !hydrated.has(key)), currentRead));
+            } else if (keys) {
+                items = await hydrateExplorerItems(origin.db, keys, currentRead);
+            }
+            origin.assertCurrent();
             let ids: Set<string> | undefined;
             if (palette) {
                 const tree = foldersResult?.state?.tree ?? organization.value?.tree;
@@ -855,16 +898,7 @@ async function refresh() {
                 ids = new Set(result.results.map(hit => hit.recordId));
             }
             if (items) {
-                const metadata: Record<string, FileMeta> = {};
-                const rows = items.flatMap((item): FileListRow[] => {
-                    if ((ids && !ids.has(item.id)) || (members && !members.has(item.id))
-                        || (type === 'image' ? !item.file?.mime_type.startsWith('image/') : type !== 'all' && type !== item.kind)
-                        || (inTrash && term && !item.title.toLowerCase().includes(term.toLowerCase()))) return [];
-                    if (item.file) metadata[item.file.hash] = item.file;
-                    return [{ id: item.id, title: item.title, postType: item.kind === 'document' ? 'doc' : FILE_CATALOG_POST_TYPE,
-                        file_hashes: item.file ? JSON.stringify([item.file.hash]) : undefined,
-                        updated_at: item.updatedAt, clock: item.clock, coverage: item.textCoverage }];
-                });
+                const { rows, metadata } = explorerRows(items, ids);
                 origin.assertCurrent();
                 return { foldersResult, projects: currentProjects, missingProject, rows, metadata, more: false };
             }
@@ -1011,16 +1045,19 @@ watch(() => switchingPreview.value ? undefined : selected.value?.id, (id, _, onC
         const hash = row?.postType === FILE_CATALOG_POST_TYPE ? parseFileHashes(row.file_hashes)[0] : undefined;
         const meta = hash ? await origin.db.file_meta.get(hash) : undefined;
         if (!row || !isVisibleWorkspaceItem(row) || (row.postType !== 'doc' && (!meta || meta.deleted))) return null;
-        const locations = [];
+        const locations: Array<{ id: string; name: string; path: string }> = [];
         if (explorerEnabled.value) {
             const kind = row.postType === 'doc' ? 'doc' : 'file';
-            const candidates = await origin.db.projects.filter(project => !project.deleted).toArray();
-            for (const project of candidates) {
-                if (!normalizeProjectData(project.data).some(item => item.id === row.id && item.kind === kind)) continue;
-                const result = await readExplorerOrganization(origin, { kind: 'project', project_id: project.id });
-                const parent = result.tree.placements.get(explorerItemKey(contentRef(row)))?.parentId ?? null;
-                locations.push({ id: project.id, name: project.name,
-                    path: result.tree.path(parent).map(result.tree.label).join(' / ') || 'Project root' });
+            const candidates = (await origin.db.projects.filter(project => !project.deleted).toArray())
+                .filter(project => normalizeProjectData(project.data).some(item => item.id === row.id && item.kind === kind));
+            for (let start = 0; start < candidates.length; start += 4) {
+                if (!current()) return null;
+                locations.push(...await Promise.all(candidates.slice(start, start + 4).map(async project => {
+                    const result = await readExplorerOrganization(origin, { kind: 'project', project_id: project.id });
+                    const parent = result.tree.placements.get(explorerItemKey(contentRef(row)))?.parentId ?? null;
+                    return { id: project.id, name: project.name,
+                        path: result.tree.path(parent).map(result.tree.label).join(' / ') || 'Project root' };
+                })));
             }
         }
         return { row, locations };

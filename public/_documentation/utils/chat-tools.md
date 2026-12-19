@@ -71,7 +71,7 @@ For a native or plugin tool widget use `get_widget_guide` topic `tools`. Request
 }
 ```
 
-Use [Home tool registration](/documentation/utils/tool-runtime#home-tool-registration) for plugin output fields and row actions. Keep tool widgets separate from public feeds, MCP connectors, external images, links, weather and chat shortcuts.
+Use [Home tool registration](/documentation/utils/tool-runtime#home-tool-registration) for plugin output fields and row actions. Keep tool widgets separate from public feeds, MCP connectors, external images, links and chat shortcuts.
 
 For a live list, supply a short heading in HTML and a top-level `source` with `url`, `format` (`feed` for RSS/Atom or `json`) and optional `limit` (1–8, default 4). For JSON, use dot-separated `itemsPath` to select an array or object and `titlePath`, `detailPath` and `linkPath` relative to each item. Only the title is required and defaults to `title` for objects. See `get_widget_guide` topic `data` for examples.
 
@@ -87,7 +87,7 @@ The server returns only the selected scalar values, up to 240 characters each an
 
 The server reads one approved public HTTPS URL using GET with no cookies, custom authorization or redirects. The request has an eight-second timeout and 512 KiB response limit. A workspace owner can preview a new address. Members can refresh only a published source. Tools receive neither the fetched rows nor personal approvals.
 
-Use `data-date` and `data-clock` for local values. For live weather use `<div data-weather></div>` with an empty fields array. Use `<div data-weather="animated"></div>` to animate current conditions. Identical edits are rejected before a preview is created. OR3 displays its own city picker and forecast using Open-Meteo outside the sandbox. No location is requested automatically. Leave out `action` unless a chat shortcut is requested.
+Use `data-date` and `data-clock` for local values. For live weather or other public APIs, use a top-level `source` object with explicit viewer approval. Identical edits are rejected before a preview is created. Leave out `action` unless a chat shortcut is requested.
 
 Chat tools cannot read personal widget progress. The separate `action.prompt` shortcut adds plain text to the current composer and leaves sending to the user.
 

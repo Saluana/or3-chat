@@ -383,6 +383,7 @@ import { CHAT_MESSAGE_ROW_CLASS } from '~/components/chat/message-layout';
 import { guardPendingAttachmentSend } from '~/composables/chat/pendingAttachmentGuard';
 import { provideChatPreviews } from '~/utils/or-media/chat-preview-cache';
 import { createMessageMediaPrefetchController } from '~/composables/chat/useMessageMediaPrefetch';
+import { primeSentAttachmentThumbnails } from '~/composables/chat/useMessageThumbnails';
 import type {
     ChatInstance,
     ImageAttachment,
@@ -1620,6 +1621,7 @@ function onSend(payload: ChatInputSendPayload) {
     if (!originThreadId) newThreadOriginTabId = originTabId;
     const messageId = payload.inspectLossyRequest ? undefined : newId();
     if (messageId) {
+        primeSentAttachmentThumbnails(readyImages);
         submission.value = {
             token: sendToken,
             message: ensureUiMessage({

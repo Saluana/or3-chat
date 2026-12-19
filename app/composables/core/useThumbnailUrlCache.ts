@@ -192,6 +192,48 @@ export function useThumbnailUrlCache(opts: { graceMs?: number } = {}) {
         if (state) Object.assign(state, size);
     };
 
+    const seed = (
+        hash: string,
+        blob: Blob,
+        size?: Partial<ThumbIntrinsicSize>
+    ): ThumbState | undefined => {
+        const existing = globalCache.cache.get(hash);
+        if (existing?.status === 'ready') return existing;
+        if (!isSupportedRasterMimeType(blob.type) || typeof URL === 'undefined' || typeof URL.createObjectURL !== 'function') {
+            return undefined;
+        }
+        // An existing loader owns its URL until it settles. Never replace
+        // it with a second URL that a late result could orphan.
+        if (globalCache.inflight.has(hash)) return;
+        const dims = size?.width && size.height && size.width > 0 && size.height > 0
+            ? { width: size.width, height: size.height }
+            : globalCache.intrinsicSizes.get(hash);
+        const pixels = dims ? dims.width * dims.height : 0;
+        const cost = blob.size + pixels * 4;
+        if (cost > resolvePreviewCacheOptions().maxBytes) return;
+        let url: string;
+        try { url = URL.createObjectURL(blob); } catch { return; }
+        if (existing) discard(globalCache, hash);
+        const state: ThumbState = { status: 'ready', url, ...dims };
+        globalCache.cache.set(hash, state);
+        globalCache.costs.set(hash, cost);
+        if (!globalCache.refCounts.get(hash)) scheduleCleanup(hash);
+        if (get(hash) !== state) return;
+        // The optimistic bubble can use the URL immediately. Speculative
+        // decoding still shares the gallery's concurrency and memory budget.
+        void withPreviewAdmission(async () => {
+            if (get(hash) !== state) return;
+            const decoded = await decodeImage(url, blob);
+            if (decoded && get(hash) === state) {
+                globalCache.costs.set(hash, blob.size + decoded);
+                trimIdle(globalCache);
+            }
+        }, undefined, pixels || blob.size).catch(() => {
+            if (get(hash) === state) discard(globalCache, hash);
+        });
+        return state;
+    };
+
     const decodeImage = async (url: string, blob: Blob) => {
         if (!isSupportedRasterMimeType(blob.type) || typeof Image === 'undefined') {
             return;
@@ -275,5 +317,5 @@ export function useThumbnailUrlCache(opts: { graceMs?: number } = {}) {
         return globalCache.cache.get(hash);
     };
 
-    return { get, ensure, retain, release, setIntrinsicSize };
+    return { get, ensure, seed, retain, release, setIntrinsicSize };
 }

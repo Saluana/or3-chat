@@ -958,8 +958,11 @@ async function insertFiles(files: File[]) {
     }
 }
 
-async function makeEditor(content: TipTapDocument, isCurrent: () => boolean) {
-    const extensions = await loadDocumentEditorExtensions();
+async function makeEditor(
+    content: TipTapDocument,
+    isCurrent: () => boolean,
+    extensions: Awaited<ReturnType<typeof loadDocumentEditorExtensions>>,
+) {
     if (!isCurrent()) return;
     const native = parseNativeDocumentContent(getSchema(extensions), content);
     editor.value?.destroy();
@@ -1196,13 +1199,16 @@ async function loadActiveDocument(id: string) {
     const isCurrent = () => !didUnmount && props.documentId === id &&
         editorDb.value === db && loadGeneration === generation;
     try {
-        const record = await loadDocument(id, db);
+        const [record, extensions] = await Promise.all([
+            loadDocument(id, db),
+            warm ? undefined : loadDocumentEditorExtensions(),
+        ]);
         if (!isCurrent()) return;
         const initialBuffer = state.value.pendingContent !== undefined ? state.value.pendingContent : state.value.record?.content;
         let initialContent: TipTapDocument | undefined;
-        if (record && !warm) {
+        if (record && extensions) {
             initialContent = normalizedContent(initialBuffer);
-            await makeEditor(initialContent, isCurrent);
+            await makeEditor(initialContent, isCurrent, extensions);
         }
         if (!isCurrent()) return;
 

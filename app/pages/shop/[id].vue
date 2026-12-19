@@ -23,7 +23,7 @@ if (import.meta.server) {
 }
 const { data, error, status, refresh } = await useAsyncData(`shop-listing:${pluginId}`, () =>
     request<ShopPluginDetails>(`/api/shop/plugins/${encodeURIComponent(pluginId)}`, { query: { listing: '1' } }),
-    { getCachedData: (key, app) => app.isHydrating ? app.payload.data[key] : undefined },
+    { lazy: true, getCachedData: (key, app) => app.isHydrating ? app.payload.data[key] : undefined },
 );
 
 const actionUpdate = shallowRef<ShopItem | null>(null);
@@ -64,7 +64,17 @@ watch(() => session.data.value?.session?.workspace?.id, (next, previous) => {
                 @updated="onUpdated"
                 @refresh="refresh()"
             />
-            <p v-else-if="status === 'pending'" role="status" class="or3-loading-delay text-(--ui-text-muted)">Loading…</p>
+            <div v-else-if="status === 'pending' || status === 'idle'" role="status" aria-label="Loading listing"
+                class="or3-loading-delay grid gap-6 lg:grid-cols-[minmax(0,1fr)_20rem]">
+                <div class="space-y-6">
+                    <div class="flex items-center gap-4">
+                        <USkeleton class="size-20 shrink-0 rounded-2xl" />
+                        <div class="flex-1 space-y-3"><USkeleton class="h-8 w-2/3" /><USkeleton class="h-4 w-1/2" /></div>
+                    </div>
+                    <USkeleton class="aspect-video w-full max-w-lg" />
+                </div>
+                <USkeleton class="h-60" />
+            </div>
             <div v-else-if="closed" class="space-y-3" role="status">
                 <h1 class="text-2xl font-semibold">The Shop is closed</h1>
                 <p>Your plugins are still available. <NuxtLink to="/chat?dashboard=my-plugins" class="underline">Open My plugins</NuxtLink>.</p>

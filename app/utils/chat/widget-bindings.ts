@@ -2,7 +2,7 @@ import { projections, type WidgetSource } from '~~/shared/workspace-chat-home/so
 
 const live = '[data-bind],[data-progress],[data-if],[data-class-if],[data-src],[data-href],[data-classes]';
 const condition = /^(\S+)(?: (?:eq|ne|gt|lt|gte|lte) [^\s]{1,64})?$/;
-const dynamic = '[data-field],[data-countdown],[data-date],[data-clock],[data-timer],[data-weather]';
+const dynamic = '[data-field],[data-countdown],[data-date],[data-clock],[data-timer]';
 
 export function bindingPlan(root: DocumentFragment, source?: Pick<WidgetSource, 'limit' | 'imageHost' | 'alert'>) {
     const issues = new Set<string>();
@@ -17,8 +17,8 @@ export function bindingPlan(root: DocumentFragment, source?: Pick<WidgetSource, 
             issues.add('Keep live bindings separate from styles, fields and clock or timer output.');
         if (d.repeat !== undefined) {
             if (el.parentElement?.closest('[data-repeat]') || el.matches('button') ||
-                el.querySelector('button,style,[data-weather]') || (!el.matches(live) && !el.querySelector(live)))
-                issues.add('Repeat a template containing bindings, without nested repeats, styles, weather or controls.');
+                el.querySelector('button,style') || (!el.matches(live) && !el.querySelector(live)))
+                issues.add('Repeat a template containing bindings, without nested repeats, styles or controls.');
             const walk = document.createTreeWalker(el, NodeFilter.SHOW_ALL);
             let size = 1;
             while (walk.nextNode()) size++;

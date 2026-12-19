@@ -626,6 +626,7 @@ const searchInputProps = computed(() => ({
                 </div>
                 <GalleryGrid
                     :items="items"
+                    :loading="loading && !pageError"
                     :selection-mode="selectionMode"
                     :selected-hashes="selectedHashes"
                     :is-deleting="isMutating"

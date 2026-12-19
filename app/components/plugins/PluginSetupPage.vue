@@ -72,7 +72,7 @@ const selectedContext = computed(() => {
     return { documentId, messageId };
 });
 
-const { data, error, refresh } = await useFetch<SetupPlanResponse>(
+const { data, error, refresh, status } = useFetch<SetupPlanResponse>(
     () => `/api/plugins/${encodeURIComponent(props.pluginId)}/setup-plan${setupQuery.value}`,
     { key: () => `plugin-setup-${props.pluginId}${setupQuery.value}` }
 );
@@ -205,8 +205,7 @@ async function connectConnection(input: {
             },
         });
         message.value = 'Credential stored. Test it to finish setup.';
-        await refresh();
-        await refreshConnections();
+        await Promise.all([refresh(), refreshConnections()]);
     } catch (caught) {
         const statusMessage = (caught as { statusMessage?: string })?.statusMessage;
         message.value = statusMessage
@@ -288,6 +287,12 @@ onMounted(() => {
                     ? 'This plugin was updated. Close and reopen setup to try again.'
                     : 'This setup link is stale. Open the plugin again to set up the current version.')
                 : "This plugin's setup information is unavailable." }}
+        </div>
+
+        <div v-else-if="!data && (status === 'idle' || status === 'pending')" role="status" class="or3-loading-delay space-y-4">
+            <span class="sr-only">Loading plugin setup…</span>
+            <USkeleton class="h-6 w-1/2" />
+            <USkeleton v-for="i in 3" :key="i" class="h-16" />
         </div>
 
         <PluginSetupPanel

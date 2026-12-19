@@ -59,7 +59,11 @@
                 </button>
             </div>
 
-            <p v-if="!loading && !images.length" class="theme-image-empty">
+            <p v-if="!loading && failed" role="alert" class="theme-image-empty">
+                Could not load images.
+                <UButton size="xs" variant="link" @click="load()">Retry</UButton>
+            </p>
+            <p v-else-if="!loading && !images.length" class="theme-image-empty">
                 {{ query.trim() ? `No images match “${query.trim()}”.` : 'No images yet. Upload one to get started.' }}
             </p>
             <div v-if="hasMore" class="flex justify-center">
@@ -139,6 +143,7 @@ const limit = ref(PAGE_SIZE);
 const images = ref<FileMeta[]>([]);
 const hasMore = ref(false);
 const loading = ref(false);
+const failed = ref(false);
 const selectedHash = ref<string | null>(null);
 const gridRef = ref<HTMLElement | null>(null);
 const fileInputRef = ref<HTMLInputElement | null>(null);
@@ -159,6 +164,7 @@ async function load() {
     const current = () => token === loadToken && props.open && generation === getWorkspaceGeneration()
         && term === query.value && pageSize === limit.value;
     loading.value = true;
+    failed.value = false;
     try {
         const page = await listBackgroundImages({
             limit: Math.min(pageSize, MAX_LIMIT),
@@ -169,6 +175,7 @@ async function load() {
         hasMore.value = page.hasMore && limit.value < MAX_LIMIT;
     } catch (error) {
         if (!current()) return;
+        failed.value = true;
         console.error('[ThemeImagePicker] Failed to list images:', error);
     } finally {
         if (current()) loading.value = false;
@@ -179,6 +186,7 @@ let timer: ReturnType<typeof setTimeout> | undefined;
 function invalidate() {
     clearTimeout(timer);
     loadToken++;
+    failed.value = false;
     images.value = [];
     hasMore.value = false;
     selectedHash.value = null;

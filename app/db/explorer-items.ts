@@ -16,7 +16,7 @@ export interface ExplorerItemMetadata {
 }
 
 /** Read metadata without loading post bodies unless the covering index fails. */
-export async function listExplorerItems(db: Or3DB, state: ExplorerItemKey[0], members?: ReadonlySet<string>): Promise<ExplorerItemMetadata[]> {
+export async function listExplorerKeys(db: Or3DB, state: ExplorerItemKey[0], members?: ReadonlySet<string>): Promise<ExplorerItemKey[]> {
     if (members?.size === 0) return [];
     const keys: ExplorerItemKey[] = [];
     try {
@@ -37,13 +37,26 @@ export async function listExplorerItems(db: Or3DB, state: ExplorerItemKey[0], me
         keys.sort(cmp);
     }
 
+    return keys;
+}
+
+export async function listExplorerItems(db: Or3DB, state: ExplorerItemKey[0], members?: ReadonlySet<string>) {
+    return hydrateExplorerItems(db, await listExplorerKeys(db, state, members));
+}
+
+export async function hydrateExplorerItems(
+    db: Or3DB, keys: ExplorerItemKey[], current: () => boolean = () => true,
+): Promise<ExplorerItemMetadata[]> {
     const hashes = [...new Set(keys.map(key => key[5]).filter(Boolean))];
     const fileMeta = new Map<string, FileMeta>();
-    const batches = Array.from({ length: Math.ceil(hashes.length / 100) }, (_, index) =>
-        db.file_meta.bulkGet(hashes.slice(index * 100, (index + 1) * 100)));
-    for (const batch of await Promise.all(batches)) {
-        for (const row of batch) {
-            if (row && !row.deleted) fileMeta.set(row.hash, row);
+    for (let start = 0; start < hashes.length; start += 300) {
+        if (!current()) return [];
+        const batches = await Promise.all([0, 100, 200].filter(offset => start + offset < hashes.length)
+            .map(offset => db.file_meta.bulkGet(hashes.slice(start + offset, start + offset + 100))));
+        for (const batch of batches) {
+            for (const row of batch) {
+                if (row && !row.deleted) fileMeta.set(row.hash, row);
+            }
         }
     }
     return keys.flatMap(([, kind, updatedAt, title, id, hash, textCoverage, clock]) => {

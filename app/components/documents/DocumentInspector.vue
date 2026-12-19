@@ -57,7 +57,18 @@
                     :read-only="readOnly"
                     @restore="(revision) => $emit('restore', revision)"
                 />
-                <template #fallback><div class="or3-loading-delay panel-loading">Loading revision history…</div></template>
+                <template #fallback>
+                    <div class="grid gap-[1.1rem]">
+                        <div class="grid gap-[.85rem]">
+                            <strong class="text-[1.05rem] leading-[1.25]">Saved versions</strong>
+                            <USkeleton v-if="!readOnly" class="h-8 or3-loading-delay" />
+                        </div>
+                        <div role="status" class="or3-loading-delay space-y-2">
+                            <span class="sr-only">Loading revision history…</span>
+                            <USkeleton v-for="i in 4" :key="i" class="h-[4.5rem]" />
+                        </div>
+                    </div>
+                </template>
             </Suspense>
 
             <section v-else-if="activeTab === 'info'" class="info-panel">
@@ -176,7 +187,7 @@ header { display: flex; align-items: center; min-height: 3.25rem; padding: 0 .55
 .inspector-tabs :deep([role='tab']) { min-width: 3.25rem; min-height: 2.6rem; padding: .25rem .45rem; font-size: .875rem; }
 .close-inspector { flex: 0 0 auto; justify-content: center; }
 .inspector-body { flex: 1; min-height: 0; overflow-y: auto; padding: 1rem; }
-.panel-loading, .empty-panel { min-height: 10rem; display: grid; place-items: center; text-align: center; color: var(--md-on-surface-variant); font-size: .875rem; }
+.empty-panel { min-height: 10rem; display: grid; place-items: center; text-align: center; color: var(--md-on-surface-variant); font-size: .875rem; }
 .outline-panel { display: grid; gap: 1rem; }
 .outline-tree { display: grid; gap: .3rem; }
 .outline-node { --outline-depth: 0; position: relative; min-width: 0; padding-inline-start: calc(var(--outline-depth) * .8rem); }

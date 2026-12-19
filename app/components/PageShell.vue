@@ -39,6 +39,7 @@
             <WorkspaceChrome
                 v-if="workspaceTabsChromeVisible"
                 ref="workspaceChromeRef"
+                :inert="!workspaceTabsHydrated || undefined"
                 :tabs="workspaceTabs.tabs.value"
                 :active-tab-id="workspaceTabs.activeTabId.value"
                 :visible-tab-ids="workspaceTabs.visibleTabIds.value"
@@ -737,8 +738,12 @@ const pluginNewTabItems = computed(() =>
 // until hydration finishes, then mount the workspace chrome with restored IDs.
 // This avoids server/client attribute mismatches without making IDs global.
 const workspaceTabsHydrated = ref(false);
+// The restored manifest is committed before its panes finish binding. Show
+// its tabs from then on instead of an empty strip; they stay inert until the
+// shell is ready to handle tab commands.
+const workspaceTabsChromeRestored = ref(false);
 const workspaceTabsChromeVisible = computed(
-    () => workspaceTabsEnabled.value && workspaceTabsHydrated.value
+    () => workspaceTabsEnabled.value && (workspaceTabsHydrated.value || workspaceTabsChromeRestored.value)
 );
 const workspaceTabsLayoutReserved = computed(
     () => workspaceTabsEnabled.value
@@ -1858,7 +1863,26 @@ async function validateDocument(id: string): Promise<ValidationStatus> {
     });
 }
 
-async function initInitial(preserveWorkspaceRestore = false) {
+/** A link validated while saved tabs restored, so it is not checked twice. */
+type LinkedValidation = { kind: 'chat' | 'doc'; id: string; result: Promise<ValidationStatus> };
+
+/** True when the active tab is the resource and its pane already shows it. */
+function activeTabShows(resource: WorkspaceResource): boolean {
+    const state = workspaceTabs.state.value;
+    const tab = state.tabs.find((entry) => entry.id === state.activeTabId);
+    const pane = panes.value[activePaneIndex.value];
+    if (!tab || !pane || !state.activePaneId || pane.id !== state.activePaneId ||
+        state.paneBindings.get(state.activePaneId) !== tab.id) return false;
+    if (resource.kind === 'chat') {
+        return tab.resource.kind === 'chat' && tab.resource.threadId === resource.threadId &&
+            pane.mode === 'chat' && pane.threadId === resource.threadId;
+    }
+    return resource.kind === 'document' && tab.resource.kind === 'document' &&
+        tab.resource.documentId === resource.documentId &&
+        pane.mode === 'doc' && pane.documentId === resource.documentId;
+}
+
+async function initInitial(preserveWorkspaceRestore = false, linkedValidation?: LinkedValidation) {
     if (!process.client) {
         hasSyncedInitial.value = true;
         return;
@@ -1886,7 +1910,8 @@ async function initInitial(preserveWorkspaceRestore = false) {
             pane.validating = true;
             const token = ++validateToken;
             try {
-                const result = await validateThread(initialThreadId);
+                const result = await (linkedValidation?.kind === 'chat' && linkedValidation.id === initialThreadId
+                    ? linkedValidation.result : validateThread(initialThreadId));
                 if (token !== validateToken || !linkIsCurrent()) {
                     return; // Newer validation in flight
                 }
@@ -1902,10 +1927,11 @@ async function initInitial(preserveWorkspaceRestore = false) {
         }
         if (!linkIsCurrent()) return;
         if (workspaceTabsEnabled.value) {
-            await workspaceTabs.openResource({
-                kind: 'chat',
-                threadId: initialThreadId,
-            });
+            const resource = { kind: 'chat', threadId: initialThreadId } as const;
+            // Restore may already have bound the link to the active pane.
+            if (!preserveWorkspaceRestore || !activeTabShows(resource)) {
+                await workspaceTabs.openResource(resource);
+            }
         } else {
             try {
                 await setPaneThread(0, initialThreadId);
@@ -1929,7 +1955,8 @@ async function initInitial(preserveWorkspaceRestore = false) {
             pane.validating = true;
             const token = ++validateToken;
             try {
-                const result = await validateDocument(initialDocumentId);
+                const result = await (linkedValidation?.kind === 'doc' && linkedValidation.id === initialDocumentId
+                    ? linkedValidation.result : validateDocument(initialDocumentId));
                 if (token !== validateToken || !linkIsCurrent()) {
                     return; // Newer validation in flight
                 }
@@ -1945,10 +1972,10 @@ async function initInitial(preserveWorkspaceRestore = false) {
         }
         if (!linkIsCurrent()) return;
         if (workspaceTabsEnabled.value) {
-            await workspaceTabs.openResource({
-                kind: 'document',
-                documentId: initialDocumentId,
-            });
+            const resource = { kind: 'document', documentId: initialDocumentId } as const;
+            if (!preserveWorkspaceRestore || !activeTabShows(resource)) {
+                await workspaceTabs.openResource(resource);
+            }
         } else {
             pane.mode = 'doc';
             pane.documentId = initialDocumentId;
@@ -3060,6 +3087,9 @@ function activatePaletteHost(consumeDeepLink = true) {
         disposeDeferredPaletteTask?.();
         disposeDeferredPaletteTask = registerDeferredBootTask('palette', () => {
             if (paletteHostActive && epoch === paletteSourcesEpoch) {
+                // Fetch the dialog's chunk while idle as well, so the first
+                // shortcut press opens it without waiting for a download.
+                void import('~/components/search/CommandPalette.vue').catch(() => undefined);
                 return ensurePaletteSourcesRegistered();
             }
         });
@@ -3373,8 +3403,29 @@ onMounted(async () => {
             applyInitialRoute = result !== 'cancelled' && startPath === route.path && startBinding === deepLinkScopeKey.value;
         }
         let restoredWorkspaceTabs = false;
+        let linkedValidation: LinkedValidation | undefined;
         if (workspaceTabsEnabled.value) {
-            restoredWorkspaceTabs = await workspaceTabs.restore();
+            // A cold link (/chat/:id, /docs/:id) is checked alongside the saved
+            // tabs and bound in place of the saved active tab, so that tab never
+            // paints first. A missing link restores the saved layout unchanged
+            // and is redirected below as before.
+            const linkKind = props.initialThreadId ? 'chat' as const
+                : props.initialDocumentId && documentsEnabled.value ? 'doc' as const : undefined;
+            const linkRestoreGeneration = getWorkspaceGeneration();
+            const linkStillCurrent = () => startPath === route.path && startBinding === deepLinkScopeKey.value &&
+                linkRestoreGeneration === getWorkspaceGeneration();
+            restoredWorkspaceTabs = await workspaceTabs.restore({
+                linked: props.routeSync && applyInitialRoute && linkKind && initialLink ? async () => {
+                    const result = !props.validateInitial ? Promise.resolve<ValidationStatus>('found')
+                        : linkKind === 'chat' ? validateThread(initialLink) : validateDocument(initialLink);
+                    linkedValidation = { kind: linkKind, id: initialLink, result };
+                    if (await result !== 'found' || !linkStillCurrent()) return null;
+                    return linkKind === 'chat'
+                        ? { kind: 'chat', threadId: initialLink }
+                        : { kind: 'document', documentId: initialLink };
+                } : undefined,
+                onCommitted: () => { workspaceTabsChromeRestored.value = true; },
+            });
         }
         // A linked prompt starts an unsent chat. Seed a fresh tab before its
         // composer mounts, leaving restored conversations and drafts intact.
@@ -3396,7 +3447,7 @@ onMounted(async () => {
         // Only a linked item depends on the account and workspace it was checked in.
         const linkGeneration = getWorkspaceGeneration();
         if (applyInitialRoute && startPath === route.path && (!initialLink || startBinding === deepLinkScopeKey.value))
-            await initInitial(restoredWorkspaceTabs);
+            await initInitial(restoredWorkspaceTabs, linkedValidation);
         hasSyncedInitial.value = true;
         syncTheme();
         ensureAtLeastOne();

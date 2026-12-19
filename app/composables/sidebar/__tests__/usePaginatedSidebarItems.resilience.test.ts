@@ -124,3 +124,32 @@ it('bounds highlight retries separately and cancels pending reads on switch and 
     wrapper.unmount();
     expect(vi.getTimerCount()).toBe(0);
 });
+
+it('waits for readiness before its first read, then reads once with the known exclusions', async () => {
+    const ready = ref(false);
+    const excludedIds = ref({ thread: new Set<string>(), document: new Set<string>() });
+    let gated!: ReturnType<typeof usePaginatedSidebarItems>;
+    const count = queries.length;
+    const host = mount({ setup() {
+        gated = usePaginatedSidebarItems({ ready, excludedIds });
+        return () => null;
+    } });
+    try {
+        expect(queries).toHaveLength(count);
+        expect(gated.loading.value).toBe(true);
+        expect(gated.loaded.value).toBe(false);
+        // Pins arrive: exclusions and readiness change together.
+        excludedIds.value = { thread: new Set(['pinned']), document: new Set<string>() };
+        ready.value = true;
+        await host.vm.$nextTick();
+        expect(queries).toHaveLength(count + 1);
+        batch.mockResolvedValueOnce([]);
+        const query = queries.at(-1)!;
+        query.next(await query.read());
+        expect(vi.mocked(readFamilyPage).mock.lastCall?.[1].filter.excludedIds?.thread.has('pinned')).toBe(true);
+        expect(gated.loaded.value).toBe(true);
+        expect(gated.loading.value).toBe(false);
+    } finally {
+        host.unmount();
+    }
+});

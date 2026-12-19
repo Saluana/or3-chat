@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mount, flushPromises, type VueWrapper } from '@vue/test-utils';
 import { defineComponent, h, nextTick, ref } from 'vue';
 import { getActiveWorkspaceId, setActiveWorkspaceDb, evictWorkspaceDb } from '~/db/client';
-import { useMessageThumbnails } from '~/composables/chat/useMessageThumbnails';
+import { primeSentAttachmentThumbnails, useMessageThumbnails } from '~/composables/chat/useMessageThumbnails';
 import { createMessageMediaPrefetchController } from '~/composables/chat/useMessageMediaPrefetch';
 import MessageAttachmentsGallery from '../MessageAttachmentsGallery.vue';
 import { resizePreview } from '~/utils/files/resizePreview';
@@ -413,5 +413,19 @@ describe('mounted thumbnail workspace consumers', () => {
         finish(new Blob(['origin synthetic attachment'], { type: 'text/plain' }));
         await flushPromises();
         expect(click).not.toHaveBeenCalled();
+    });
+
+    it('renders primed sent attachment thumbnails synchronously on first render without waiting for IndexedDB', async () => {
+        const blob = raster();
+        primeSentAttachmentThumbnails([{ hash, file: blob, kind: 'image', name: 'sent.png', mime: 'image/png', width: 64, height: 64 }]);
+        const state = mountHook();
+        expect(state.thumbnails[hash]).toEqual({
+            status: 'ready',
+            url: 'blob:consumer-origin',
+            width: 64,
+            height: 64,
+        });
+        await flushPromises();
+        expect(files.blob).not.toHaveBeenCalled();
     });
 });

@@ -323,7 +323,7 @@ it('shows nine skeletons at mount and renders and reflows all nine without netwo
         expect(ports[0]!.postMessage).toHaveBeenCalledWith(expect.objectContaining({ state: { done: true }, values: {}, fields: [], width: 320 }));
         expect(widths).toHaveBeenCalledTimes(9);
         expect(colorReads()).toHaveLength(1);
-        for (const port of ports) port.onmessage({ data: { keys: ['done'], height: 174, weather: false } });
+        for (const port of ports) port.onmessage({ data: { keys: ['done'], height: 174 } });
         await nextTick();
         expect(wrapper.find('[data-widget-loading]').exists()).toBe(false);
         expect(wrapper.findAll('[data-widget-ready="true"]')).toHaveLength(9);

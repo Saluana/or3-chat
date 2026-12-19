@@ -154,16 +154,27 @@ function newestFirst(left: DocumentRevisionManifest, right: DocumentRevisionMani
 
 export async function listCompleteDocumentRevisions(
     documentId: string,
-    db = getDb()
+    db = getDb(),
+    progress?: { current: () => boolean; firstPage: (rows: CompleteDocumentRevision[]) => void }
 ): Promise<CompleteDocumentRevision[]> {
     const manifests = (await manifestRows(documentId, db))
         .map(parseManifest)
         .filter((value): value is DocumentRevisionManifest => Boolean(value))
         .sort(newestFirst);
     const complete: CompleteDocumentRevision[] = [];
-    for (const manifest of manifests) {
-        const revision = await readDocumentRevision(manifest, db);
-        if (revision) complete.push(revision);
+    let published = false;
+    for (let index = 0; index < manifests.length; index += 4) {
+        if (progress && !progress.current()) return [];
+        const batch = await Promise.all(manifests.slice(index, index + 4)
+            .map(manifest => assessDocumentRevision(manifest, db)));
+        for (const result of batch) {
+            if (result.status === 'unavailable') throw new Error('Revision history unavailable');
+            if (result.status === 'complete') complete.push(result.revision);
+        }
+        if (!published && complete.length && index + 4 < manifests.length && progress?.current()) {
+            progress.firstPage(complete.slice());
+            published = true;
+        }
     }
     return complete;
 }

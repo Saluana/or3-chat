@@ -147,6 +147,8 @@ import { useLocalWorkspaceSession } from '~/composables/auth/useLocalWorkspaceSe
 import { useSignInGate } from '~/composables/auth/useSignInGate';
 import {
     inject,
+    provide,
+    readonly,
     getCurrentScope,
     onScopeDispose,
     onMounted,
@@ -360,6 +362,10 @@ let subProjects: { unsubscribe: () => void } | null = null;
 let stopWorkspaceSubscription: (() => void) | null = null;
 const searchFailed = ref(false);
 const projectsFailed = ref(false);
+// The active workspace's projects have answered (rows or failure) at least
+// once. Home waits for it before deciding the workspace is empty.
+const projectsLoaded = ref(false);
+provide('or3:sidebar-projects-loaded', readonly(projectsLoaded));
 function retrySidebarReads() {
     if (searchFailed.value) bindSearchQueries(true);
     if (projectsFailed.value) bindProjectQuery();
@@ -394,8 +400,8 @@ function bindProjectQuery() {
         ordered.sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.updated_at - a.updated_at);
         return fullCatalog ? ordered : ordered.slice(0, Math.max(6, policyNumber('workspaceDefaults.navigation.recentProjects', 5)));
     }, workspaceDb, () => !sidebarDisposed && binding === projectBinding && generation === getWorkspaceGeneration()).subscribe({
-        next: rows => { projects.value = rows; },
-        error: () => { projectsFailed.value = true; },
+        next: rows => { projects.value = rows; projectsLoaded.value = true; },
+        error: () => { projectsFailed.value = true; projectsLoaded.value = true; },
     });
 }
 
@@ -439,6 +445,7 @@ function bindSearchQueries(keepRows = false) {
 
 function bindWorkspaceQueries() {
     projects.value = [];
+    projectsLoaded.value = false;
     bindSearchQueries();
     bindProjectQuery();
 }

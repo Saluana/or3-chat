@@ -154,11 +154,10 @@ export interface LoadedExtensions {
  * any descriptor that throws during resolution.
  *
  * Constraints:
- * - Resolution is sequential per list
+ * - Factories run concurrently. Promise.all retains registration order.
  * - Errors are logged and not rethrown
  *
  * Non-Goals:
- * - Parallel resolution or batching
  * - Ordering or filtering beyond input ordering
  */
 export async function loadEditorExtensions(
@@ -166,63 +165,26 @@ export async function loadEditorExtensions(
     markDescriptors: Array<EditorMark | EditorMarkDescriptor>,
     extensionDescriptors: Array<EditorExtension | EditorExtensionDescriptor>
 ): Promise<LoadedExtensions> {
-    // Load nodes
-    const nodes: Node[] = [];
-    for (const desc of nodeDescriptors) {
-        try {
-            if ('extension' in desc && desc.extension) {
-                // Already loaded
-                nodes.push(desc.extension);
-            } else if ('factory' in desc && desc.factory) {
-                // Lazy load
-                const node = await desc.factory();
-                nodes.push(node);
+    async function resolveGroup<T extends Node | Mark | Extension>(
+        kind: string,
+        descriptors: Array<{ id: string; extension?: T; factory?: () => Promise<T> }>,
+    ): Promise<T[]> {
+        const results = await Promise.all(descriptors.map(async (desc): Promise<T[]> => {
+            try {
+                const extension = desc.extension ?? await desc.factory?.();
+                return extension ? [extension] : [];
+            } catch (error) {
+                console.warn(`[EditorExtensionLoader] Failed to load ${kind} ${desc.id}:`, error);
+                return [];
             }
-        } catch (error) {
-            console.warn(
-                `[EditorExtensionLoader] Failed to load node ${desc.id}:`,
-                error
-            );
-            // Skip this extension and continue
-        }
+        }));
+        return results.flat();
     }
-
-    // Load marks
-    const marks: Mark[] = [];
-    for (const desc of markDescriptors) {
-        try {
-            if ('extension' in desc && desc.extension) {
-                marks.push(desc.extension);
-            } else if ('factory' in desc && desc.factory) {
-                const mark = await desc.factory();
-                marks.push(mark);
-            }
-        } catch (error) {
-            console.warn(
-                `[EditorExtensionLoader] Failed to load mark ${desc.id}:`,
-                error
-            );
-        }
-    }
-
-    // Load extensions
-    const extensions: Extension[] = [];
-    for (const desc of extensionDescriptors) {
-        try {
-            if ('extension' in desc && desc.extension) {
-                extensions.push(desc.extension);
-            } else if ('factory' in desc && desc.factory) {
-                const ext = await desc.factory();
-                extensions.push(ext);
-            }
-        } catch (error) {
-            console.warn(
-                `[EditorExtensionLoader] Failed to load extension ${desc.id}:`,
-                error
-            );
-        }
-    }
-
+    const [nodes, marks, extensions] = await Promise.all([
+        resolveGroup<Node>('node', nodeDescriptors),
+        resolveGroup<Mark>('mark', markDescriptors),
+        resolveGroup<Extension>('extension', extensionDescriptors),
+    ]);
     return { nodes, marks, extensions };
 }
 

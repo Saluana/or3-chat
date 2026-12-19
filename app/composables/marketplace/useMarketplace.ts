@@ -218,8 +218,8 @@ export function useMarketplaceAccount() {
         checked.value = false;
     };
 
-    const load = async (): Promise<void> => {
-        if (checked.value) return;
+    const load = async ({ refresh = false } = {}): Promise<void> => {
+        if (checked.value && !refresh) return;
         const request = ++generation;
         try {
             const access = await apiGet<{ canInstall: boolean }>('/api/admin/auth/marketplace');
@@ -247,7 +247,7 @@ export function useMarketplaceCatalog() {
     let generation = 0;
     let controller: AbortController | null = null;
     const dispose = () => { generation++; controller?.abort(); };
-    const loading = ref(false);
+    const loading = ref(true);
     const error = ref<string | null>(null);
     const notice = ref<string | null>(null);
     const configured = ref(true);
@@ -1225,7 +1225,7 @@ export function useMarketplaceInstalled() {
     const stale = ref(true);
     const mutating = ref(false);
     let generation = 0;
-    const loading = ref(false);
+    const loading = ref(true);
     const error = ref<string | null>(null);
     const role = ref<string | null>(null);
     const canManageWorkspacePlugins = ref(false);

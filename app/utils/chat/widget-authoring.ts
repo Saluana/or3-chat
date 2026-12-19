@@ -70,8 +70,6 @@ export function widgetIssues(design: z.infer<typeof widgetDesign>) {
             else if (key === 'minutes' && (field.type !== 'number' || !validTimerMinutes(field.value)))
                 issues.add('Timer requires a number field between 1 and 1440 minutes.');
         }
-        if (data.weather !== undefined && (tag !== 'div' || !['', 'static', 'animated'].includes(data.weather)))
-            issues.add('Use a div with data-weather or data-weather="animated".');
         if (tag === 'button' || data.timer !== undefined || data.check !== undefined) {
             const id = data.check ?? data.timer;
             if (tag !== 'button' || !id || !widgetKey.safeParse(id).success || controls.has(id) ||
@@ -86,8 +84,8 @@ export function widgetIssues(design: z.infer<typeof widgetDesign>) {
     for (const node of template.content.childNodes) visit(node, 0);
     const plan = bindingPlan(template.content, design.source ?? design.connector ?? design.tools?.read);
     if (design.tools) {
-        if (design.source || design.connector || design.action || template.content.querySelector('[data-weather],[data-href],[data-src]'))
-            issues.add('Keep tool widgets separate from connectors, public sources, weather, links and chat prompts.');
+        if (design.source || design.connector || design.action || template.content.querySelector('[data-href],[data-src]'))
+            issues.add('Keep tool widgets separate from connectors, public sources, links and chat prompts.');
         if (design.tools.read && !plan.bindings) issues.add('Bind at least one field from tools.read.');
         for (const { row } of design.tools.actions ?? []) {
             if (row && !plan.bindings?.some(b => b.repeat === row.repeat && b.path === row.label))
@@ -95,7 +93,7 @@ export function widgetIssues(design: z.infer<typeof widgetDesign>) {
         }
     }
     if (design.connector) {
-        if (design.source || design.action || template.content.querySelector('[data-weather],[data-href],[data-src]'))
+        if (design.source || design.action || template.content.querySelector('[data-href],[data-src]'))
             issues.add('Use a connector by itself without external requests, links or chat actions.');
         if (!plan.bindings) issues.add('Use data-bind or data-repeat to display connector fields.');
     }
