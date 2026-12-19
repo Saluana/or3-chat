@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import type { Plugin } from 'vite';
 
@@ -34,6 +34,7 @@ export function themeStylesheetSyncPlugin(options: {
 
     const toPublicUrl = (fileName: string): string => {
         const clean = fileName.replace(/^\/+/, '');
+        if (clean.startsWith('themes/')) return '/' + clean;
         if (clean.startsWith(`${assetsDir}/`)) return `/${clean}`;
         return `/${assetsDir}/${clean}`;
     };
@@ -66,6 +67,16 @@ export function themeStylesheetSyncPlugin(options: {
         name: 'or3:theme-stylesheet-sync',
         enforce: 'pre',
         apply: 'build',
+        transform(source, id) {
+            if (this.environment?.config.consumer !== 'client') return;
+            const rel = toThemeRel(id.split('?')[0]!);
+            const theme = rel && /^([a-z][a-z0-9-]*)\/styles\.css$/.exec(rel)?.[1];
+            if (!theme || id.endsWith('?url')) return;
+            const selectors = resolve(options.buildDir, 'theme-css', theme + '.css');
+            if (existsSync(selectors)) {
+                return { code: readFileSync(selectors, 'utf8') + '\n' + source, map: null };
+            }
+        },
         generateBundle(_outputOptions, bundle) {
             if (this.environment?.config.consumer !== 'client') return;
             for (const item of Object.values(bundle)) {
@@ -89,6 +100,14 @@ export function themeStylesheetSyncPlugin(options: {
                     if (m?.[1] && (item.name === 'styles.css' || /(?:^|\/)styles\.[^/]+\.css$/.test(item.fileName))) {
                         clientUrlByThemeName.set(m[1], publicUrl);
                     }
+                }
+            }
+            // Keep selector-only themes available even without an authored sheet.
+            const dir = resolve(options.buildDir, 'theme-css');
+            if (existsSync(dir)) {
+                for (const file of readdirSync(dir)) {
+                    if (!file.endsWith('.css') || clientUrlByThemeRel.has(file.slice(0, -4) + '/styles.css')) continue;
+                    this.emitFile({ type: 'asset', fileName: 'themes/' + file, source: readFileSync(resolve(dir, file)) });
                 }
             }
             const payload: ThemeCssMapFile = {
