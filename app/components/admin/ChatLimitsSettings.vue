@@ -24,7 +24,7 @@
             </form>
             <p class="text-xs opacity-70">Leave workspace tool iterations blank to inherit the instance limit. Set generated images to 0 to stop saving generated images.</p>
         </template>
-        <p v-else-if="!error" role="status">Loading chat limits…</p>
+        <p v-else-if="!error" role="status" class="or3-loading-delay">Loading chat limits…</p>
         <p v-if="error" role="alert" class="text-[var(--md-error)]">{{ error }}</p>
         <p v-if="saved" role="status">{{ saved }}</p>
     </section>

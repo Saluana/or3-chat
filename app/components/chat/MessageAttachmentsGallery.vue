@@ -102,7 +102,7 @@
                 <template v-else>
                     <div
                         :id="`attachment-loading-${index}`"
-                        class="message-attachment-loading animate-pulse text-[10px] opacity-70"
+                        class="message-attachment-loading or3-loading-delay animate-pulse text-[10px] opacity-70"
                     >
                         loading
                     </div>
@@ -139,6 +139,7 @@ import {
 } from '~/composables/core/useThumbnailUrlCache';
 import { getWorkspaceGeneration, subscribeActiveWorkspaceDb } from '~/db/client';
 import { isSupportedRasterMimeType } from '~~/shared/files/file-kind';
+import { knownAttachmentMeta, rememberAttachmentMeta } from '~/composables/chat/useMessageThumbnails';
 
 type LocalThumbState = ThumbState | { status: 'loading' };
 
@@ -172,11 +173,15 @@ const toast = useToast();
 async function ensure(h: string, owner: object) {
     const generation = getWorkspaceGeneration();
     const current = () => isComponentActive && generation === getWorkspaceGeneration() && currentHashes.get(h) === owner;
+    // Always re-read: a warm start (seedFromKnownMeta) is only provisional.
     const m = await getFileMeta(h).catch(() => undefined);
     if (!current()) return;
+    rememberAttachmentMeta(h, m);
     if (m) {
         meta[h] = m;
         if (m.name) fileNames[h] = m.name;
+    } else {
+        delete meta[h];
     }
     if (
         !m || m.deleted ||
@@ -209,6 +214,17 @@ async function ensure(h: string, owner: object) {
     } else {
         thumbs[h] = { status: 'error' };
     }
+}
+
+/** Paint what this workspace generation already validated; ensure() re-checks it. */
+function seedFromKnownMeta(h: string) {
+    const known = knownAttachmentMeta(h);
+    if (!known) return;
+    meta[h] = known;
+    if (known.name) fileNames[h] = known.name;
+    if (known.deleted || known.kind !== 'image' || !isSupportedRasterMimeType(known.mime_type)) return;
+    const cached = thumbUrlCache.get(cacheKey(h));
+    if (cached) thumbs[h] = cached;
 }
 
 function fileName(hash: string, index: number): string | undefined {
@@ -259,6 +275,7 @@ function syncHashes(list: string[]) {
             const owner = {};
             currentHashes.set(h, owner);
             thumbUrlCache.retain(cacheKey(h));
+            seedFromKnownMeta(h);
             void ensure(h, owner);
         }
     }

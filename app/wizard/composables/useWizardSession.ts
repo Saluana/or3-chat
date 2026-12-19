@@ -289,7 +289,8 @@ export function useWizardSession() {
     const statusMessage = ref('');
     const deployResponse = ref<DeployResponse | null>(null);
     const connectionResult = ref<WizardConnectionTestResult | null>(null);
-    const isLoading = ref(false);
+    const isLoading = ref(true);
+    let initializing = false;
     const isSaving = ref(false);
     const isDeploying = ref(false);
     const isTestingConnection = ref(false);
@@ -702,7 +703,8 @@ export function useWizardSession() {
     }
 
     async function init(): Promise<void> {
-        if (isLoading.value) return;
+        if (initializing) return;
+        initializing = true;
         isLoading.value = true;
         clearStatus();
         clearValidationState();
@@ -762,6 +764,7 @@ export function useWizardSession() {
         } catch (error) {
             statusMessage.value = normalizeErrorMessage(error);
         } finally {
+            initializing = false;
             isLoading.value = false;
         }
     }

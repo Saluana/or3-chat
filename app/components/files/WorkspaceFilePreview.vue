@@ -10,6 +10,9 @@ defineProps<{
     projectLocations?: { id: string; name: string; path: string }[];
     text: string;
     imageUrl: string;
+    imagePending?: boolean;
+    imageWidth?: number;
+    imageHeight?: number;
     partial: boolean;
     disabled: boolean;
     document: boolean;
@@ -33,9 +36,11 @@ const downloadIcon = useIcon('ui.download');
             <UButton size="workspace" :icon="downloadIcon" aria-label="Download" :title="document ? 'Download as Markdown' : 'Download original'" color="neutral" variant="outline" square :disabled="disabled" @click="$emit('download')" />
         </div>
         <UButton v-if="document" size="workspace" label="Open document" :icon="openIcon" color="neutral" variant="outline" class="w-full justify-center mb-5" @click="$emit('open')" />
-        <div class="preview-content">
+        <div class="preview-content" :aria-busy="imagePending">
+            <div v-if="imagePending && imageWidth && imageHeight" aria-hidden="true" class="max-h-[40dvh] max-w-full mx-auto"
+                :style="{ width: Math.min(imageWidth, 960) + 'px', aspectRatio: imageWidth + ' / ' + imageHeight }" />
             <img v-if="imageUrl" :src="imageUrl" :alt="title" class="max-h-[40dvh] max-w-full object-contain mx-auto" />
-            <p v-if="!document && !imageUrl && partial" class="preview-note">{{ text ? 'Showing the searchable portion of this file.' : 'A preview is not available for this format. Download the original to open it.' }}</p>
+            <p v-if="!document && !imagePending && !imageUrl && partial" class="preview-note">{{ text ? 'Showing the searchable portion of this file.' : 'A preview is not available for this format. Download the original to open it.' }}</p>
             <pre v-if="text">{{ text }}</pre>
             <p v-else-if="document" class="preview-note">This document is empty.</p>
         </div>

@@ -688,6 +688,15 @@ const fileAccess = computed(() => {
 
 type FileUiEvent = Extract<PortableUiEvent, { kind: 'local-files' | 'workspace-files' | 'file-download' }>;
 const picker = ref<PortableFileOperation | null>(null);
+const pickerOpen = ref(false);
+function releasePicker() {
+    if (pickerOpen.value) return;
+    picker.value = null;
+    fileChoices.value = [];
+    selectedFiles.value = [];
+    fileQuery.value = '';
+    fileError.value = '';
+}
 const fileChoices = ref<Awaited<ReturnType<typeof listPortableWorkspaceFiles>>>([]);
 const selectedFiles = ref<string[]>([]);
 const fileQuery = ref('');
@@ -735,7 +744,8 @@ async function runFileEvent(event: FileUiEvent, workspaceIds?: string[]): Promis
         if (workspaceIds) {
             const files = await readPortableWorkspaceFiles(scope, workspaceIds, operation);
             await send(files, 'workspace', check);
-            picker.value = null;
+            check();
+            pickerOpen.value = false;
             return;
         }
         const choices = await listPortableWorkspaceFiles(scope, operation, fileQuery.value);
@@ -743,14 +753,19 @@ async function runFileEvent(event: FileUiEvent, workspaceIds?: string[]): Promis
         fileChoices.value = choices;
         selectedFiles.value = [];
         picker.value = operation;
+        pickerOpen.value = true;
     } catch (error) {
-        if (!firstActionCancelled) fileError.value = error instanceof Error ? error.message : 'The file request failed.';
+        if (!firstActionCancelled && !paused.value && props.pluginId === target.pluginId &&
+            activation.value?.epoch === target.epoch && activation.value?.workspaceId === target.workspaceId) {
+            fileError.value = error instanceof Error ? error.message : 'The file request failed.';
+        }
     } finally {
         busy.value = false;
     }
 }
 
 function toggleWorkspaceFile(id: string, checked: boolean) {
+    if (!pickerOpen.value || busy.value) return;
     if (!checked) selectedFiles.value = selectedFiles.value.filter(selected => selected !== id);
     else if (!picker.value?.multiple) selectedFiles.value = [id];
     else if (selectedFiles.value.length < PORTABLE_FILE_COUNT) selectedFiles.value.push(id);
@@ -760,21 +775,21 @@ function toggleWorkspaceFile(id: string, checked: boolean) {
 watch(paused, (reason) => {
     if (!reason) return;
     pendingConfirm.value = null;
-    picker.value = null;
-});
+    pickerOpen.value = false;
+    releasePicker();
+}, { flush: 'sync' });
 
-watch(() => activation.value?.epoch, () => {
-    picker.value = null;
-    fileError.value = '';
-    fileQuery.value = '';
-});
+watch([() => props.pluginId, () => activation.value?.workspaceId, () => activation.value?.epoch], () => {
+    pickerOpen.value = false;
+    releasePicker();
+}, { flush: 'sync' });
 
 async function forwardUiEvent(payload: PortableUiEvent, liveField?: true): Promise<void> {
     // The retained tree is display-only until the new activation renders its
     // own view. Never send an old control into a replacement session.
     if (!activation.value?.view) return;
     if (payload.kind === 'local-files' || payload.kind === 'file-download' || payload.kind === 'workspace-files') {
-        if (payload.kind === 'workspace-files' && !picker.value) fileQuery.value = '';
+        if (payload.kind === 'workspace-files' && !pickerOpen.value) fileQuery.value = '';
         await runFileEvent(payload);
         return;
     }
@@ -1009,15 +1024,16 @@ async function forwardUiEvent(payload: PortableUiEvent, liveField?: true): Promi
             <p v-if="fileError && !picker" role="alert" class="shrink-0 text-sm text-error">{{ fileError }}</p>
             <AppModal
                 v-if="picker"
-                :open="true"
+                :open="pickerOpen"
+                @after:leave="releasePicker"
                 title="Choose workspace files"
-                @update:open="open => { if (!open && !busy) { picker = null; fileError = ''; } }"
+                @update:open="open => { if (!open && !busy) pickerOpen = false }"
             >
-                <form class="flex gap-2" @submit.prevent="runFileEvent({ kind: 'workspace-files', operation: picker })">
+                <form :inert="!pickerOpen" class="flex gap-2" @submit.prevent="pickerOpen && runFileEvent({ kind: 'workspace-files', operation: picker })">
                     <UInput v-model="fileQuery" class="min-w-0 flex-1" aria-label="Search saved files" placeholder="Search saved files" />
                     <UButton type="submit" color="neutral" variant="soft" :disabled="busy">Search</UButton>
                 </form>
-                <ul v-if="fileChoices.length" class="mt-4 max-h-[40vh] space-y-2 overflow-auto">
+                <ul v-if="fileChoices.length" :inert="!pickerOpen || busy" class="mt-4 max-h-[40vh] space-y-2 overflow-auto">
                     <li v-for="file in fileChoices" :key="file.id" class="break-all">
                         <UCheckbox
                             :label="file.name"
@@ -1030,7 +1046,7 @@ async function forwardUiEvent(payload: PortableUiEvent, liveField?: true): Promi
                 <p v-else class="mt-4 text-sm text-muted">No matching saved files.</p>
                 <p v-if="fileError" role="alert" class="mt-2 text-sm text-error">{{ fileError }}</p>
                 <template #footer>
-                    <UButton :disabled="!selectedFiles.length || busy" :loading="busy" @click="runFileEvent({ kind: 'workspace-files', operation: picker }, selectedFiles)">
+                    <UButton :disabled="!selectedFiles.length || busy" :loading="busy" @click="pickerOpen && runFileEvent({ kind: 'workspace-files', operation: picker }, selectedFiles)">
                         Use selected files
                     </UButton>
                 </template>

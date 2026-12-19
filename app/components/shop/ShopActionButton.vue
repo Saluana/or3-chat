@@ -53,16 +53,27 @@ watch([() => props.plugin, () => props.checking, workspaceId], finishRefresh);
 const message = ref('');
 const interrupted = ref(false);
 const setupOpen = ref(false);
+const setupMounted = ref(false);
+let setupRevision = 0;
+let clearSetupMessage = false;
+function releaseSetup() {
+    if (setupOpen.value) return;
+    setupMounted.value = false;
+    if (clearSetupMessage) message.value = '';
+    clearSetupMessage = false;
+}
 let requestId = crypto.randomUUID();
 let disposed = false;
 
 /** A repeated press keeps its request id, so a lost answer cannot claim twice. */
 watch(() => [props.plugin.pluginId, props.plugin.offerRevision], () => { requestId = crypto.randomUUID(); });
-watch([() => props.plugin.pluginId, userId, workspaceId], () => {
+watch([() => props.plugin.pluginId, userId, workspaceId, sessionVersion], () => {
     message.value = '';
     interrupted.value = false;
     setupOpen.value = false;
-});
+    setupRevision++;
+    releaseSetup();
+}, { flush: 'sync' });
 
 const adding = computed(() => props.plugin.action === 'get-free' || props.plugin.action === 'add-to-library');
 const blockedByBrowser = computed(() => adding.value && !browserSupported.value);
@@ -219,6 +230,9 @@ async function run(): Promise<void> {
     message.value = '';
     const { action } = props.plugin;
     if (action === 'finish-setup') {
+        setupRevision++;
+        clearSetupMessage = false;
+        setupMounted.value = true;
         setupOpen.value = true;
         return;
     }
@@ -246,18 +260,23 @@ async function run(): Promise<void> {
 }
 
 async function finishSetup(): Promise<void> {
-    if (busy.value) return;
+    if (!setupOpen.value || busy.value) return;
     busy.value = true;
     try {
-        if (await change('enable') === 'needs-setup') message.value = 'Some settings still need to be filled in and saved.';
+        const revision = setupRevision;
+        const outcome = await change('enable');
+        if (revision !== setupRevision) return;
+        if (outcome === 'needs-setup') message.value = 'Some settings still need to be filled in and saved.';
         else setupOpen.value = false;
     } finally {
         busy.value = false;
     }
 }
 function closeSetup(): void {
+    if (!setupOpen.value) return;
+    clearSetupMessage = true;
+    setupRevision++;
     setupOpen.value = false;
-    message.value = '';
     emit('refresh');
 }
 
@@ -288,11 +307,11 @@ onBeforeUnmount(() => {
         </UButton>
         <p role="status" class="text-sm text-(--ui-text-muted) empty:hidden wrap-anywhere" data-testid="shop-action-message">{{ explanation }}</p>
 
-        <AppModal :open="setupOpen" :title="`Set up ${plugin.name}`" size="md" @update:open="!$event && closeSetup()">
-            <Suspense v-if="setupOpen">
+        <AppModal :open="setupOpen" @after:leave="releaseSetup" :title="`Set up ${plugin.name}`" size="md" @update:open="!$event && closeSetup()">
+            <Suspense v-if="setupMounted">
                 <PluginSetupPage :plugin-id="plugin.pluginId" embedded shop-setup />
                 <template #fallback>
-                    <p class="text-sm text-(--ui-text-muted)" role="status">Loading setup…</p>
+                    <p class="or3-loading-delay text-sm text-(--ui-text-muted)" role="status">Loading setup…</p>
                 </template>
             </Suspense>
             <p class="text-sm text-(--ui-text-muted)">Save your settings before enabling the plugin.</p>

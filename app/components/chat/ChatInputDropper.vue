@@ -10,7 +10,7 @@
             loading ? 'opacity-90 pointer-events-auto' : '',
             {
                 'chat-input-main--multiline': editorMultiline,
-                'chat-input-main--has-attachments': uploadedImages.length > 0 || largeTextBlocks.length > 0,
+                'chat-input-main--has-attachments': uploadedImages.length > 0 || largeTextBlocks.length > 0 || attachmentTrayCollapsing,
                 'chat-input-main--has-compat': modelCannotReadAttachments && !streaming,
                 'chat-input-main--has-quote': showTouchQuote,
             },
@@ -347,7 +347,7 @@
             ref="attachmentGroup"
             :class="{ 'can-scroll-left': canScrollLeft, 'can-scroll-right': canScrollRight }"
             @scroll.passive="measureAttachmentScroll"
-            @after-leave="measureAttachmentScroll"
+            @after-leave="onAttachmentAfterLeave"
             class="chat-input-attachments relative mx-3.5 mb-3.5 grid gap-3"
             @before-leave="holdLeavingAttachment"
         >
@@ -488,7 +488,7 @@
 </template>
 
 <script setup lang="ts">
-import { holdLeavingPosition, makeLeavingInert } from '~/utils/motion';
+import { disclosureMotionDuration, holdLeavingPosition, makeLeavingInert } from '~/utils/motion';
 import { policyString } from '~~/shared/config/operator-policy';
 import { useCachedViewActivity } from '~/composables/core/useCachedViewActivity';
 import { acceptsAudioInput, acceptsVideoInput, acceptsImageInput, findToolCapableAlternative, formatModelName, formatPerMillion } from '~/utils/modelCatalog';
@@ -1259,6 +1259,7 @@ const {
     removeTextBlock,
     clearAll,
     releaseAll,
+    releaseLeftPreviews,
     dispose: disposeAttachmentIntake,
     replaceDraft,
     handlePaste,
@@ -1751,8 +1752,80 @@ watch(
 
 function holdLeavingAttachment(element: Element) {
     if (uploadedImages.value.length || largeTextBlocks.value.length) holdLeavingPosition(element);
-    else makeLeavingInert(element);
+    else {
+        makeLeavingInert(element);
+        collapseAttachmentTray();
+    }
 }
+
+// The last attachment fades out in place. Close the tray's height and margin
+// over the same leave, and keep the composer's attachment layout until it has
+// closed, so the composer and timeline do not drop ~94px in one frame.
+const attachmentTrayCollapsing = ref(false);
+let attachmentTrayCollapse: Animation | undefined;
+function collapseAttachmentTray() {
+    const running = attachmentTrayCollapse;
+    if (running) {
+        // All attachments left again while the tray was reopening.
+        if (running.playbackRate < 0) running.reverse();
+        attachmentTrayCollapsing.value = true;
+        return;
+    }
+    const tray = attachmentTray.value;
+    const duration = disclosureMotionDuration();
+    if (!tray || !duration || typeof tray.animate !== 'function') return;
+    const style = getComputedStyle(tray);
+    const easing = style.getPropertyValue('--app-motion-easing-standard').trim() || 'ease';
+    let animation: Animation;
+    try {
+        animation = tray.animate([
+            {
+                height: `${tray.offsetHeight}px`,
+                marginTop: style.marginTop,
+                marginBottom: style.marginBottom,
+                paddingTop: style.paddingTop,
+                paddingBottom: style.paddingBottom,
+            },
+            {
+                height: '0px',
+                marginTop: '0px',
+                marginBottom: '0px',
+                paddingTop: '0px',
+                paddingBottom: '0px',
+            },
+        ], { duration, easing, fill: 'forwards' });
+    } catch {
+        return;
+    }
+    attachmentTrayCollapse = animation;
+    attachmentTrayCollapsing.value = true;
+    // A reversed (reopening) collapse hands the tray back to its own layout.
+    void animation.finished.then(() => {
+        if (attachmentTrayCollapse === animation && animation.playbackRate < 0) finishAttachmentTrayCollapse();
+    }, () => {});
+}
+function finishAttachmentTrayCollapse() {
+    const animation = attachmentTrayCollapse;
+    attachmentTrayCollapse = undefined;
+    attachmentTrayCollapsing.value = false;
+    animation?.cancel();
+}
+function onAttachmentAfterLeave() {
+    measureAttachmentScroll();
+    const tray = attachmentTray.value;
+    if (tray?.querySelector(':scope > .or3-reveal-leave-active')) return;
+    // Every departing thumbnail has faded out; its preview can be released.
+    releaseLeftPreviews();
+    if (!tray?.childElementCount) finishAttachmentTrayCollapse();
+}
+// An attachment added during the final leave reopens the tray smoothly.
+watch(() => uploadedImages.value.length + largeTextBlocks.value.length, (count) => {
+    const running = attachmentTrayCollapse;
+    if (!count || !running) return;
+    attachmentTrayCollapsing.value = false;
+    if (running.playbackRate > 0) running.reverse();
+}, { flush: 'sync' });
+onBeforeUnmount(finishAttachmentTrayCollapse);
 
 const attachmentNameId = useId();
 const { imageAttachments, fileAttachments } =
@@ -1854,6 +1927,10 @@ const triggerFileInput = () => {
 const handleContainerClick = (event: MouseEvent) => {
     const target = event.target as HTMLElement;
     if (!target) return;
+    // Thumbnails are not part of the text field: tapping one must not focus
+    // the editor (opening the phone keyboard, hiding the home grid and
+    // flashing the focus ring). Their remove buttons handle their own clicks.
+    if ((event.target as Element | null)?.closest?.('.chat-input-attachments')) return;
 
     // List of interactive elements that should NOT trigger focus
     const interactiveTags = [

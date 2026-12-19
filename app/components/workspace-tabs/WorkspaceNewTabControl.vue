@@ -79,7 +79,9 @@ const emit = defineEmits<{
 const plusIcon = useIcon('shell.tab.new');
 const newChatIcon = useIcon('sidebar.new_chat');
 const newDocumentIcon = useIcon('sidebar.new_note');
-const menu = ref<{ x: number; y: number } | null>(null);
+// x/y start as viewport (pointer) coordinates and become CSS left/top once
+// placed; see the placement watcher below.
+const menu = ref<{ x: number; y: number; placed?: boolean } | null>(null);
 const menuElement = ref<HTMLElement | null>(null);
 const trigger = ref<HTMLButtonElement | null>(null);
 
@@ -206,8 +208,17 @@ watch(menu, async (value) => {
     if (!value) return;
     await nextTick();
     const el = menuElement.value;
-    if (!el || typeof window === 'undefined') return;
+    if (!el || typeof window === 'undefined' || menu.value !== value) return;
+    if (value.placed) {
+        menuItems()[0]?.focus();
+        return;
+    }
+    // Placement runs after the menu mounts and before it paints. The shell's
+    // CSS zoom (--app-ui-zoom on <body>) scales left/top, while pointer and
+    // trigger coordinates are viewport pixels: clamp in viewport pixels, then
+    // convert back to the menu's own CSS pixels.
     const rect = el.getBoundingClientRect();
+    const scale = el.offsetWidth > 0 && rect.width > 0 ? rect.width / el.offsetWidth : 1;
     const pad = 8;
     let x = value.x;
     let y = value.y;
@@ -217,8 +228,10 @@ watch(menu, async (value) => {
     if (y + rect.height > window.innerHeight - pad) {
         y = Math.max(pad, window.innerHeight - rect.height - pad);
     }
+    x /= scale;
+    y /= scale;
     if (x !== value.x || y !== value.y) {
-        menu.value = { x, y };
+        menu.value = { x, y, placed: true };
         return;
     }
     menuItems()[0]?.focus();

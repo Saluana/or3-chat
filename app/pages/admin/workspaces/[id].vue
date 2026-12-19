@@ -229,9 +229,9 @@
                     <UFormField label="Expires after" name="team-invite-expiry">
                         <USelect v-model="inviteTtlHours" aria-label="Invitation expires after" :items="expiryOptions" class="w-full" :disabled="workspace.deleted || isCreatingInvite" />
                     </UFormField>
-                    <UButton type="submit" class="justify-center md:col-span-4 md:justify-self-start" :loading="isCreatingInvite" :disabled="workspace.deleted || !inviteEmail.trim()">Create invite</UButton>
+                    <UButton type="submit" class="justify-center md:col-span-4 md:justify-self-start" :loading="isCreatingInvite" :disabled="workspace.deleted || isLoadingInvites || !inviteEmail.trim()">Create invite</UButton>
                 </form>
-                <p v-if="isLoadingInvites && !invitesLoaded" role="status" class="text-sm opacity-70 py-4">Loading invitations…</p>
+                <p v-if="isLoadingInvites && !invitesLoaded" role="status" class="or3-loading-delay text-sm opacity-70 py-4">Loading invitations…</p>
                 <p v-else-if="inviteLoadError" role="alert" class="text-sm text-[var(--md-error)] py-4">{{ inviteLoadError }}</p>
                 <p v-else-if="invitesLoaded && !invites.length" class="text-sm opacity-70 py-4">No team invitations yet.</p>
                 <ul v-if="invites.length" class="space-y-3">
@@ -245,7 +245,7 @@
                                 </div>
                                 <p v-if="invite.status === 'pending' || invite.status === 'expired'" class="text-sm opacity-70">{{ invite.status === 'expired' ? 'Expired' : 'Expires' }} {{ formatDate(invite.expiresAt * 1000, true) }}</p>
                             </div>
-                            <UButton v-if="invite.status === 'pending'" size="sm" color="error" variant="soft" :disabled="workspace.deleted" @click="revokeInvite(invite.id)">Cancel invite</UButton>
+                            <UButton v-if="invite.status === 'pending'" size="sm" color="error" variant="soft" :disabled="workspace.deleted || isLoadingInvites" @click="revokeInvite(invite.id)">Cancel invite</UButton>
                         </div>
                         <div v-if="invite.inviteUrl && invite.status === 'pending'" class="space-y-2">
                             <p class="text-sm opacity-70">Copy this link now. It cannot be retrieved after you leave this page.</p>
@@ -325,17 +325,23 @@ const workspace = ref<Workspace | null>(null);
 const ownerCount = computed(() => workspace.value?.members?.filter(member => member.role === 'owner').length ?? 0);
 const error = ref<Error | null>(null);
 
+let scopeRevision = 0;
+let workspaceRequest = 0;
+let inviteRequest = 0;
 async function refreshWorkspace() {
+    const request = ++workspaceRequest;
     error.value = null;
     try {
-        workspace.value = await $fetch<Workspace, `/api/admin/workspaces/${string}`>(
+        const result = await $fetch<Workspace, `/api/admin/workspaces/${string}`>(
             `/api/admin/workspaces/${workspaceId.value}`,
             {
                 credentials: 'include',
                 query: { workspaceId: workspaceId.value },
             }
         );
+        if (request === workspaceRequest) workspace.value = result;
     } catch (err: unknown) {
+        if (request !== workspaceRequest) return;
         workspace.value = null;
         error.value =
             new Error(getMessage(err, 'Unable to load workspace'));
@@ -375,6 +381,7 @@ async function changeVisibility(deleting: boolean) {
 
 async function handleSoftDelete() {
     // Issue 26: Use accessible ConfirmDialog instead of native confirm()
+    const scope = scopeRevision;
     const confirmed = await confirm({
         title: 'Delete workspace?',
         message: `Delete ${workspace.value?.name || 'this workspace'}? Members will lose access. You can restore it later by choosing Include deleted on the Workspaces page.`,
@@ -382,7 +389,7 @@ async function handleSoftDelete() {
         danger: true,
     });
     
-    if (confirmed) await changeVisibility(true);
+    if (confirmed && scope === scopeRevision) await changeVisibility(true);
 }
 
 async function addMember() {
@@ -441,13 +448,14 @@ async function updateMemberRole(member: WorkspaceMemberInfo, role: unknown) {
     if (role === member.role || memberActionUserId.value) return;
 
     if (member.role === 'owner' && role !== 'owner') {
+        const scope = scopeRevision;
         const confirmed = await confirm({
             title: 'Change owner role?',
             message: `Change ${member.email || member.userId} from owner to ${role}? At least one owner must remain.`,
             confirmText: 'Change role',
             danger: true,
         });
-        if (!confirmed) return;
+        if (!confirmed || scope !== scopeRevision) return;
     }
 
     memberActionUserId.value = member.userId;
@@ -473,13 +481,14 @@ async function updateMemberRole(member: WorkspaceMemberInfo, role: unknown) {
 async function removeMember(member: WorkspaceMemberInfo) {
     if (memberActionUserId.value) return;
     const label = member.email || member.userId;
+    const scope = scopeRevision;
     const confirmed = await confirm({
         title: 'Remove member?',
         message: `Remove ${label} from ${workspace.value?.name || 'this workspace'}? They will lose member access immediately. If guest access is on, they may still open items shared with guests.`,
         confirmText: 'Remove member',
         danger: true,
     });
-    if (!confirmed) return;
+    if (!confirmed || scope !== scopeRevision) return;
 
     memberActionUserId.value = member.userId;
     try {
@@ -500,6 +509,7 @@ async function removeMember(member: WorkspaceMemberInfo) {
 }
 
 async function loadInvites() {
+    const request = ++inviteRequest;
     isLoadingInvites.value = true;
     inviteLoadError.value = '';
     try {
@@ -514,27 +524,32 @@ async function loadInvites() {
                 query: { workspaceId: workspaceId.value },
             }
         );
+        if (request !== inviteRequest) return;
         invites.value = response.invites ?? [];
 
         if (response.unavailable) {
             inviteLoadError.value = 'Team invitations are not available on this installation. Ask your administrator to check invitation setup.';
         }
     } catch {
+        if (request !== inviteRequest) return;
         inviteLoadError.value = 'Could not load invitations. Select Refresh to try again.';
     } finally {
-        isLoadingInvites.value = false;
-        invitesLoaded.value = true;
+        if (request === inviteRequest) {
+            isLoadingInvites.value = false;
+            invitesLoaded.value = true;
+        }
     }
 }
 
 async function createInvite() {
-    if (!inviteEmail.value.trim() || isCreatingInvite.value || workspace.value?.deleted) return;
+    if (!inviteEmail.value.trim() || isLoadingInvites.value || isCreatingInvite.value || workspace.value?.deleted) return;
+    const scope = scopeRevision;
     const confirmed = await confirm({
         title: `Invite to ${workspace.value?.name || 'workspace'}?`,
         message: `Create an invitation for ${inviteEmail.value.trim()} to join ${workspace.value?.name || 'this workspace'} as ${inviteRole.value}? Email may be sent immediately.`,
         confirmText: 'Create invite',
     });
-    if (!confirmed) return;
+    if (!confirmed || scope !== scopeRevision) return;
 
     await runChange(isCreatingInvite, 'create invite', async () => {
         const response = await $fetch<{ invite: { id: string; email: string; role: 'owner' | 'editor' | 'viewer'; expiresAt: number; inviteUrl: string; }; }, '/api/admin/workspace/invites/create'>(
@@ -550,6 +565,9 @@ async function createInvite() {
             }
         );
 
+        if (scope !== scopeRevision) return;
+        inviteRequest++;
+        isLoadingInvites.value = false;
         invites.value.unshift({
             id: response.invite.id,
             email: response.invite.email,
@@ -570,19 +588,23 @@ async function createInvite() {
 
 async function revokeInvite(inviteId: string) {
     const invite = invites.value.find((item) => item.id === inviteId);
+    const scope = scopeRevision;
     const confirmed = await confirm({
         title: 'Cancel invitation?',
         message: `Cancel the invitation for ${invite?.email || 'this person'} to ${workspace.value?.name || 'this workspace'}? The link will stop working.`,
         confirmText: 'Cancel invitation',
         danger: true,
     });
-    if (!confirmed) return;
+    if (!confirmed || scope !== scopeRevision) return;
 
     try {
         await $fetch<void, '/api/admin/workspace/invites/revoke'>('/api/admin/workspace/invites/revoke', {
             ...adminPost,
             body: { inviteId, workspaceId: workspaceId.value },
         });
+        if (scope !== scopeRevision) return;
+        inviteRequest++;
+        isLoadingInvites.value = false;
         invites.value = invites.value.map((invite) =>
             invite.id === inviteId
                 ? { ...invite, status: 'revoked' }
@@ -615,9 +637,21 @@ async function copyInviteUrl(url: string) {
 watch(
     workspaceId,
     () => {
+        scopeRevision++;
+        workspace.value = null;
+        invites.value = [];
+        invitesLoaded.value = false;
+        newMemberIdentifier.value = inviteEmail.value = '';
+        newMemberRole.value = inviteRole.value = 'viewer';
+        inviteTtlHours.value = 72;
         void refreshWorkspace();
         void loadInvites();
     },
-    { immediate: true }
+    { immediate: true, flush: 'sync' }
 );
+onBeforeUnmount(() => {
+    scopeRevision++;
+    workspaceRequest++;
+    inviteRequest++;
+});
 </script>

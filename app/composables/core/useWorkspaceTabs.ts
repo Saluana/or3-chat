@@ -4,6 +4,7 @@ import type {
     WorkspaceResource,
     WorkspaceTab,
     WorkspaceTabRuntime,
+    WorkspaceTabStatus,
     WorkspaceTabsState,
 } from '~/core/workspace-tabs/types';
 import {
@@ -53,6 +54,20 @@ function measureWorkspaceTabAction(action: string): () => void {
         performance.mark(`${id}:end`);
         performance.measure(`workspace-tabs:${action}`, `${id}:start`, `${id}:end`);
     };
+}
+
+function sameSet<T>(a: ReadonlySet<T>, b: ReadonlySet<T>): boolean {
+    if (a.size !== b.size) return false;
+    for (const value of a) if (!b.has(value)) return false;
+    return true;
+}
+
+function sameMap<K, V>(a: ReadonlyMap<K, V>, b: ReadonlyMap<K, V>): boolean {
+    if (a.size !== b.size) return false;
+    for (const [key, value] of a) {
+        if (!b.has(key) || !Object.is(b.get(key), value)) return false;
+    }
+    return true;
 }
 
 function isAbortError(error: unknown): boolean {
@@ -174,6 +189,10 @@ export function useWorkspaceTabs(options: WorkspaceTabsOptions) {
         patch: Partial<WorkspaceTabRuntime>
     ): void {
         if (disposed || !tabById(tabId)) return;
+        const existing = state.value.runtime.get(tabId);
+        // An equivalent patch would only publish a new state object.
+        if (existing && (Object.keys(patch) as (keyof WorkspaceTabRuntime)[])
+            .every((key) => Object.is(existing[key], patch[key]))) return;
         const runtime = new Map(state.value.runtime);
         runtime.set(tabId, {
             status: 'idle',
@@ -787,15 +806,21 @@ export function useWorkspaceTabs(options: WorkspaceTabsOptions) {
         tabs: computed(() => state.value.tabs),
         activeTabId: computed(() => state.value.activeTabId),
         activePaneId: computed(() => state.value.activePaneId),
-        visibleTabIds: computed(() => new Set(state.value.paneBindings.values())),
-        statusByTabId: computed(
-            () => new Map(
+        // Keep the previous collection while its contents are unchanged, so
+        // draft/view-state writes do not re-render every tab in the strip.
+        visibleTabIds: computed<Set<string>>((previous) => {
+            const next = new Set(state.value.paneBindings.values());
+            return previous && sameSet(previous, next) ? previous : next;
+        }),
+        statusByTabId: computed<Map<string, WorkspaceTabStatus>>((previous) => {
+            const next = new Map(
                 [...state.value.runtime].map(([tabId, runtime]) => [
                     tabId,
                     runtime.status,
                 ])
-            )
-        ),
+            );
+            return previous && sameMap(previous, next) ? previous : next;
+        }),
         canCloseSplit: computed(() => options.host.paneIds().length > 1),
         openResource,
         newTab,

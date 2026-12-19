@@ -159,6 +159,6 @@ async function update() {
                 <UButton :loading="!!step" :disabled="!!step" @click="update">{{ step || 'Update to ' + version }}</UButton>
             </div>
         </template>
-        <p v-else role="status">Checking permissions…</p>
+        <p v-else role="status" class="or3-loading-delay">Checking permissions…</p>
     </section>
 </template>

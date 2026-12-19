@@ -1,10 +1,11 @@
 <template>
-    <section aria-labelledby="attention-heading" class="space-y-3 rounded-[var(--md-border-radius)] border border-[var(--md-outline-variant)] bg-[var(--md-surface)] p-4">
+    <section :aria-busy="!checkedAt" aria-labelledby="attention-heading" class="space-y-3 rounded-[var(--md-border-radius)] border border-[var(--md-outline-variant)] bg-[var(--md-surface)] p-4">
         <div class="flex flex-wrap items-center justify-between gap-2">
             <h2 id="attention-heading" class="text-lg font-semibold">Needs attention <UBadge v-if="items.length" color="error" variant="soft">{{ items.length }}</UBadge></h2>
             <span v-if="checkedAt" class="or3-new-content text-xs opacity-60">Checked {{ formatTime(checkedAt) }}</span>
         </div>
-        <ul v-if="items.length" class="divide-y divide-[var(--md-outline-variant)]">
+        <div v-if="!checkedAt" aria-hidden="true" class="h-5" />
+        <ul v-else-if="items.length" class="divide-y divide-[var(--md-outline-variant)]">
             <li v-for="item in items" :key="item.key" class="flex flex-col gap-2 py-3 sm:flex-row sm:items-center sm:justify-between">
                 <div>
                     <div class="flex items-center gap-2 font-medium"><UBadge :color="item.priority === 'High' ? 'error' : 'warning'" variant="soft" size="sm">{{ item.priority }}</UBadge>{{ item.title }}</div>

@@ -16,6 +16,23 @@ import { getDb } from '~/db/client';
 import { resolveFastModel } from '~/utils/fast-model';
 import { isOpenAiModel } from '~~/shared/openai/models';
 
+function ensureFocus(view: EditorView) {
+    if (view.isDestroyed || !view.dom.isConnected) return;
+    const pane = view.dom.closest('.workspace-pane');
+    const owner = pane?.id;
+    const active = document.activeElement;
+    if (active && active !== document.body && !view.dom.contains(active)) return;
+    requestAnimationFrame(() => {
+        if (view.isDestroyed || !view.dom.isConnected || view.dom.closest('[inert], [aria-hidden="true"], .workspace-pane-cached-hidden')) return;
+        if (view.dom.closest('.workspace-pane') !== pane || pane?.id !== owner) return;
+        if (pane && pane.parentElement?.querySelector('.pane-active') && !pane.matches('.pane-active')) return;
+        const next = document.activeElement;
+        if (next === view.dom || (next !== document.body && next !== active)) return;
+        if (next === document.body && document.querySelector('[role="dialog"][data-state="open"]')) return;
+        view.focus();
+    });
+}
+
 interface AutocompletePluginState {
     suggestion: string;
     loading: boolean;
@@ -194,17 +211,6 @@ export const AutocompleteExtension = Extension.create<{}>({
                 tr.setMeta(key, value);
             });
             view.dispatch(tr);
-        }
-
-        // Helper function for better focus handling
-        function ensureFocus(view: EditorView) {
-            if (!view || view.isDestroyed) return;
-
-            requestAnimationFrame(() => {
-                if (document.activeElement !== view.dom) {
-                    view.focus();
-                }
-            });
         }
 
         // Start loading timeout to prevent stuck loading states
@@ -801,11 +807,7 @@ export const AutocompleteExtension = Extension.create<{}>({
 
                                                 dispatch(tr);
 
-                                                requestAnimationFrame(() => {
-                                                    if (!view.isDestroyed) {
-                                                        view.focus();
-                                                    }
-                                                });
+                                                ensureFocus(view);
                                             }
                                         );
 
@@ -893,12 +895,7 @@ export const AutocompleteExtension = Extension.create<{}>({
 
                     if (dispatch) {
                         dispatch(tr);
-                        // Use requestAnimationFrame for better focus handling
-                        requestAnimationFrame(() => {
-                            if (editor.view && !editor.view.isDestroyed) {
-                                editor.view.focus();
-                            }
-                        });
+                        if (!editor.isDestroyed) ensureFocus(editor.view);
                         return true;
                     }
                 }

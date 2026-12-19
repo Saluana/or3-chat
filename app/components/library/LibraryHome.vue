@@ -443,7 +443,7 @@ const terminalReason = computed(() => {
             <div class="library-purchases">
                 <h2 class="text-xl font-semibold tracking-tight">Your purchases</h2>
 
-                <p v-if="purchasesLoading" class="mt-4 text-sm text-(--ui-text-muted)" aria-live="polite">
+                <p v-if="purchasesLoading" class="or3-loading-delay mt-4 text-sm text-(--ui-text-muted)" aria-live="polite">
                     Loading your purchases…
                 </p>
                 <p
@@ -527,7 +527,7 @@ const terminalReason = computed(() => {
             </div>
             <p class="mt-1 text-sm text-(--ui-text-muted)">Review each request before installing.</p>
             <p v-if="adminRequestsFailure" class="mt-3 text-sm text-(--ui-text)" aria-live="polite">{{ adminRequestsFailure }}</p>
-            <p v-else-if="adminRequestsLoading && !adminRequests.length" class="mt-3 text-sm text-(--ui-text-muted)">Loading requests…</p>
+            <p v-else-if="adminRequestsLoading && !adminRequests.length" class="or3-loading-delay mt-3 text-sm text-(--ui-text-muted)">Loading requests…</p>
             <ul v-else class="mt-3 divide-y divide-(--ui-border) border-y border-(--ui-border)">
                 <li v-for="request in adminRequests" :key="request.id" class="flex flex-wrap items-center justify-between gap-3 py-3">
                     <div>

@@ -1315,6 +1315,11 @@ export function useChat(
             seedMessages?: ChatMessage[];
             pendingPromptId?: string | null;
             historyAlreadyLoaded?: boolean;
+            /**
+             * Called at most once, when the incoming history has replaced the
+             * outgoing rows (before durable-job reattachment settles).
+             */
+            onHistoryReady?: () => void;
         } = {}
     ): Promise<void> {
         if (disposed) {
@@ -1462,10 +1467,31 @@ export function useChat(
             clearConversation({ persistence: 'preserve' });
         }
 
-        // A loaded seed skips the history reload, which is what reattaches
-        // durable generations; reattach them as a new controller does.
-        if (historyLoadedFor.value) await reattachBackgroundJobs();
-        await ensureHistorySynced();
+        // Tell the view once the incoming rows have replaced the outgoing ones.
+        // Reattachment and reconciliation below only update those rows in place.
+        const onHistoryReady = switchOptions.onHistoryReady;
+        let historyReadyNotified = false;
+        const notifyHistoryReady = () => {
+            if (historyReadyNotified || !ownsSwitch()) return;
+            historyReadyNotified = true;
+            onHistoryReady?.();
+        };
+        let stopHistoryReadyWatch: (() => void) | undefined;
+        if (onHistoryReady) {
+            if (!nextThreadId || historyLoadedFor.value === nextThreadId) notifyHistoryReady();
+            else stopHistoryReadyWatch = watch(historyLoadedFor, (loadedFor) => {
+                if (loadedFor === nextThreadId && threadIdRef.value === nextThreadId) notifyHistoryReady();
+            }, { flush: 'sync' });
+        }
+
+        try {
+            // A loaded seed skips the history reload, which is what reattaches
+            // durable generations; reattach them as a new controller does.
+            if (historyLoadedFor.value) await reattachBackgroundJobs();
+            await ensureHistorySynced();
+        } finally {
+            stopHistoryReadyWatch?.();
+        }
     }
 
     function clear() {

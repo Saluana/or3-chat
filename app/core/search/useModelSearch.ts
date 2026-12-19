@@ -98,6 +98,7 @@ export function useModelSearch(models: Ref<OpenRouterModel[]>, nicknames?: Ref<W
     const results = ref<OpenRouterModel[]>([]);
     const ready = ref(false);
     const busy = ref(false);
+    const searching = ref(false);
     let currentDb: OramaInstance | null = null;
     let lastIndexedCount = -1;
     let lastIndexedCatalog: OpenRouterModel[] | null = null;
@@ -146,6 +147,15 @@ export function useModelSearch(models: Ref<OpenRouterModel[]>, nicknames?: Ref<W
     };
     async function runSearch(token: number) {
         if (isDisposed() || token !== lastQueryToken) return;
+        searching.value = true;
+        try {
+            await resolveQuery(token);
+        } finally {
+            if (!isDisposed() && token === lastQueryToken) searching.value = false;
+        }
+    }
+
+    async function resolveQuery(token: number) {
         const raw = query.value.trim();
         ready.value = true;
         if (!raw) {
@@ -179,12 +189,18 @@ export function useModelSearch(models: Ref<OpenRouterModel[]>, nicknames?: Ref<W
             return;
         }
         const literal = fallbackSearch(raw);
-        results.value = literal;
         // Literal matches already win over full-text matches. Only build the
         // index when the query actually needs tokenized description search.
-        if (literal.length) return;
+        if (literal.length) {
+            results.value = literal;
+            return;
+        }
         await ensureIndex();
-        if (isDisposed() || token !== lastQueryToken || !currentDb) return;
+        if (isDisposed() || token !== lastQueryToken) return;
+        if (!currentDb) {
+            results.value = literal;
+            return;
+        }
         try {
             const r = await searchWithIndex(currentDb, raw, policyNumber('workspaceDefaults.search.modelSearchPageSize', 100));
             if (isDisposed() || token !== lastQueryToken) return;
@@ -205,6 +221,7 @@ export function useModelSearch(models: Ref<OpenRouterModel[]>, nicknames?: Ref<W
             results.value = mapped;
         } catch (err) {
             if (isDisposed() || token !== lastQueryToken) return;
+            results.value = literal;
             console.warn(
                 '[useModelSearch] Fallback substring search used:',
                 err
@@ -212,7 +229,9 @@ export function useModelSearch(models: Ref<OpenRouterModel[]>, nicknames?: Ref<W
         }
     }
 
-    watch([models, () => nicknames?.value], () => {
+    watch([models, () => models.value.length, () => nicknames?.value], () => {
+        // Never retain matches across a catalog or policy replacement.
+        results.value = [];
         const token = ++lastQueryToken;
         void runSearch(token);
     }, { immediate: true });
@@ -220,6 +239,7 @@ export function useModelSearch(models: Ref<OpenRouterModel[]>, nicknames?: Ref<W
     let searchTimeout: ReturnType<typeof setTimeout> | undefined;
     watch(query, () => {
         const token = ++lastQueryToken;
+        searching.value = true;
         clearTimeout(searchTimeout);
         searchTimeout = setTimeout(() => {
             void runSearch(token);
@@ -227,7 +247,7 @@ export function useModelSearch(models: Ref<OpenRouterModel[]>, nicknames?: Ref<W
     }, { flush: 'sync' });
     onScopeDispose(() => { disposed = true; lastQueryToken++; clearTimeout(searchTimeout); });
 
-    return { query, results, ready, busy, rebuild: async () => { lastIndexedCatalog = null; await ensureIndex(); } };
+    return { query, results, ready, busy, searching, rebuild: async () => { lastIndexedCatalog = null; await ensureIndex(); } };
 }
 
 export default useModelSearch;

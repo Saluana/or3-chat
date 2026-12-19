@@ -8,7 +8,9 @@
         <WebhooksList
             admin
             :webhooks="webhooks"
-            :loading="pending"
+            :loading="initialLoading"
+            :inert="busy"
+            :aria-busy="busy"
             :error-message="errorMessage"
             :testing-id="testingId"
             :test-result="testResult"
@@ -22,6 +24,7 @@
         />
 
         <WebhookForm
+            :key="scopeRevision"
             v-model:open="formOpen"
             admin
             :webhook="editingWebhook"
@@ -59,7 +62,9 @@ const {
     openCreate,
     openEdit,
     openLogs,
-    pending,
+    busy,
+    initialLoading,
+    scopeRevision,
     sendTestPing,
     testResult,
     testingId,

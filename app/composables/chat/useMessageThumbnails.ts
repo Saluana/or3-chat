@@ -8,8 +8,52 @@ import {
     type ThumbState,
 } from '~/composables/core/useThumbnailUrlCache';
 import { truncateAttachmentName } from '~/utils/chat/truncateAttachmentName';
-import { getWorkspaceGeneration, subscribeActiveWorkspaceDb } from '~/db/client';
+import { getWorkspaceGeneration } from '~/db/client';
+import { subscribeFileMetadata } from '~/db/file-cache-invalidation';
+import { privateCacheEpoch, subscribePrivateCacheReset } from '~/utils/private-cache-reset';
 import { isSupportedRasterMimeType } from '~~/shared/files/file-kind';
+
+type AttachmentMeta = NonNullable<Awaited<ReturnType<typeof getFileMeta>>>;
+
+// Metadata that passed a message's checks in this workspace generation. A
+// remounted message (scrolling, tab switches) reads it synchronously so a warm
+// thumbnail paints at once instead of a loading tile. Mounts still re-read
+// and re-check the metadata; file changes, deletions and private-cache resets
+// drop entries.
+const MAX_KNOWN_ATTACHMENTS = 500;
+let knownAttachments: { generation: number; byHash: Map<string, AttachmentMeta> } | undefined;
+let stopKnownAttachmentInvalidation: (() => void) | undefined;
+
+export function rememberAttachmentMeta(hash: string, meta: AttachmentMeta | undefined): void {
+    if (typeof window === 'undefined') return;
+    const generation = getWorkspaceGeneration();
+    if (knownAttachments?.generation !== generation) knownAttachments = { generation, byHash: new Map() };
+    if (!stopKnownAttachmentInvalidation) {
+        const stopFiles = subscribeFileMetadata((_db, hashes) => {
+            for (const changed of hashes) knownAttachments?.byHash.delete(changed);
+        });
+        const stopReset = subscribePrivateCacheReset(() => { knownAttachments = undefined; });
+        stopKnownAttachmentInvalidation = () => { stopFiles(); stopReset(); };
+    }
+    const byHash = knownAttachments.byHash;
+    byHash.delete(hash);
+    if (!meta || meta.deleted) return;
+    byHash.set(hash, meta);
+    if (byHash.size > MAX_KNOWN_ATTACHMENTS) {
+        const oldest = byHash.keys().next().value;
+        if (oldest !== undefined) byHash.delete(oldest);
+    }
+}
+
+export function knownAttachmentMeta(hash: string): AttachmentMeta | undefined {
+    return knownAttachments?.generation === getWorkspaceGeneration()
+        ? knownAttachments.byHash.get(hash)
+        : undefined;
+}
+
+function isPreviewableImage(meta: AttachmentMeta): boolean {
+    return !meta.deleted && meta.kind === 'image' && isSupportedRasterMimeType(meta.mime_type);
+}
 
 type MessageWithAttachments = {
     role?: string;
@@ -74,20 +118,18 @@ export function useMessageThumbnails(message: Ref<MessageWithAttachments>) {
     async function ensureThumb(hash: string, owner: symbol, key: string, cache: NonNullable<typeof thumbUrlCache>) {
         const generation = getWorkspaceGeneration();
         const current = () => isComponentActive && generation === getWorkspaceGeneration() && currentHashes.get(hash)?.owner === owner;
-        if (pdfMeta[hash]) return;
 
+        // Always re-read: a warm start (seedFromKnownMeta) is only provisional.
         const meta = await getFileMeta(hash).catch(() => undefined);
         if (!current()) return;
-        if (meta && meta.kind === 'pdf') {
+        rememberAttachmentMeta(hash, meta);
+        if (meta && !meta.deleted && meta.kind === 'pdf') {
             pdfMeta[hash] = { name: meta.name, kind: meta.kind };
             delete thumbnails[hash];
             return;
         }
-        if (
-            !meta || meta.deleted ||
-            meta.kind !== 'image' ||
-            !isSupportedRasterMimeType(meta.mime_type)
-        ) {
+        delete pdfMeta[hash];
+        if (!meta || !isPreviewableImage(meta)) {
             delete thumbnails[hash];
             return;
         }
@@ -123,6 +165,22 @@ export function useMessageThumbnails(message: Ref<MessageWithAttachments>) {
         }
     }
 
+    /** Paint what this generation already validated; ensureThumb re-checks it. */
+    function seedFromKnownMeta(hash: string, key: string, cache: NonNullable<typeof thumbUrlCache>) {
+        const known = knownAttachmentMeta(hash);
+        if (known?.kind === 'pdf') {
+            pdfMeta[hash] = { name: known.name, kind: known.kind };
+            delete thumbnails[hash];
+            return;
+        }
+        if (known && isPreviewableImage(known)) {
+            if (known.name) imageNames[hash] = known.name;
+            thumbnails[hash] = cache.get(key) ?? { status: 'loading' };
+            return;
+        }
+        thumbnails[hash] = { status: 'loading' };
+    }
+
     const currentHashes = new Map<string, { owner: symbol; key: string }>();
     let isComponentActive = true;
 
@@ -144,14 +202,17 @@ export function useMessageThumbnails(message: Ref<MessageWithAttachments>) {
             return;
         }
         const cache = thumbUrlCache ??= useThumbnailUrlCache({ graceMs: 30000 });
-        stopWorkspace ??= subscribeActiveWorkspaceDb(() => {
+        const epoch = privateCacheEpoch();
+        stopWorkspace ??= subscribePrivateCacheReset(() => {
             for (const hash of currentHashes.keys()) {
                 delete thumbnails[hash];
                 delete pdfMeta[hash];
                 delete imageNames[hash];
             }
             currentHashes.clear();
-            syncHashes(thumbnailHashes.value);
+            // A sign-out can keep the same offline DB. Never restart reads
+            // for outgoing messages when clearing the private cache.
+            if (epoch === privateCacheEpoch()) syncHashes(thumbnailHashes.value);
         });
         for (const hash of nextSet) {
             if (currentHashes.has(hash)) continue;
@@ -160,7 +221,7 @@ export function useMessageThumbnails(message: Ref<MessageWithAttachments>) {
             currentHashes.set(hash, { owner, key });
             // Own the URL while loading, not only after its decode completes.
             cache.retain(key);
-            thumbnails[hash] = { status: 'loading' };
+            seedFromKnownMeta(hash, key, cache);
             void ensureThumb(hash, owner, key, cache);
         }
     }

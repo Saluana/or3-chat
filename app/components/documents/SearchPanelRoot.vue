@@ -1,8 +1,8 @@
 <template>
-    <div class="search-results document-search-results">
+    <div class="search-results document-search-results" :aria-busy="eligible && !completed">
         <!-- Search Results -->
         <div
-            v-if="searchQuery && searchResults.length > 0"
+            v-if="eligible && searchResults.length > 0" :inert="!completed"
             class="space-y-2 document-search-results-list"
         >
             <UCard
@@ -31,13 +31,7 @@
             </UCard>
         </div>
         <div
-            v-else-if="searchQuery && !searchIndex"
-            class="text-sm text-[var(--md-on-surface-variant)] p-4 text-center document-search-loading-message"
-        >
-            Indexing docs&hellip;
-        </div>
-        <div
-            v-else-if="searchQuery && !isSearching"
+            v-else-if="eligible && completed"
             class="text-sm text-[var(--md-on-surface-variant)] p-4 text-center document-search-empty-message"
         >
             No results found
@@ -46,8 +40,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, watch, onMounted, computed } from 'vue';
-import { watchDebounced } from '@vueuse/core';
+import { inject, ref, shallowRef, watch, watchEffect, onBeforeUnmount, onMounted, computed } from 'vue';
 import { useThemeOverrides } from '~/composables/useThemeResolver';
 
 interface Props {
@@ -69,10 +62,17 @@ const emit = defineEmits<{
     navigate: [path: string];
 }>();
 
-const searchQuery = ref(props.searchQuery || '');
-const isSearching = ref(false);
+const searchQuery = computed(() => props.searchQuery?.trim() ?? '');
+const eligible = computed(() => searchQuery.value.length >= 2);
+const completed = ref(false);
+let buildRevision = 0;
+let searchRevision = 0;
 const searchResults = ref<SearchResult[]>([]);
-const searchIndex = ref<any | null>(null);
+const loading = inject('or3:document-search-loading', ref(false));
+watchEffect(() => {
+    loading.value = eligible.value && !completed.value && !searchResults.value.length;
+});
+const searchIndex = shallowRef<any | null>(null);
 
 // Theme integration for search result cards
 const searchResultCardProps = computed(() => {
@@ -97,16 +97,23 @@ const searchResultCardProps = computed(() => {
     };
 });
 
-// Initialize search index on mount
-onMounted(async () => {
-    await initializeSearch();
+onMounted(() => {
+    watch(() => props.docmap, initializeSearch, { immediate: true });
+});
+onBeforeUnmount(() => {
+    buildRevision++;
+    searchRevision++;
 });
 
 async function initializeSearch() {
+    const build = ++buildRevision;
+    searchIndex.value = null;
+    searchResults.value = [];
+    completed.value = false;
     try {
         const { create, insert } = await import('@orama/orama');
 
-        searchIndex.value = create({
+        const index = await create({
             schema: {
                 title: 'string',
                 path: 'string',
@@ -119,7 +126,8 @@ async function initializeSearch() {
         if (props.docmap) {
             for (const section of props.docmap.sections) {
                 for (const file of section.files) {
-                    await insert(searchIndex.value, {
+                    if (build !== buildRevision) return;
+                    await insert(index, {
                         title: file.name.replace('.md', ''),
                         path: `/documentation${file.path}`,
                         category: section.title,
@@ -129,43 +137,42 @@ async function initializeSearch() {
             }
         }
 
-        // Run any query that arrived while the index was still building
-        const pendingQuery = props.searchQuery || searchQuery.value;
-        if (pendingQuery && pendingQuery.length >= 2) {
-            await performSearch(pendingQuery);
-        }
+        if (build === buildRevision) searchIndex.value = index;
     } catch (error) {
-        console.error('[SearchPanelRoot] Failed to initialize:', error);
+        if (build !== buildRevision) return;
+        throw error;
     }
 }
 
-// Debounced search
-watchDebounced(
-    () => props.searchQuery,
-    async (query) => {
-        searchQuery.value = query || '';
+watch([searchQuery, searchIndex], async ([query, index], [, previousIndex], onCleanup) => {
+    const request = ++searchRevision;
+    completed.value = false;
+    if (!eligible.value || !index) {
+        searchResults.value = [];
+        return;
+    }
+    if (previousIndex) {
+        await new Promise<void>(resolve => {
+            const timer = setTimeout(resolve, 120);
+            onCleanup(() => { clearTimeout(timer); resolve(); });
+        });
+    }
+    await performSearch(query, request);
+}, { flush: 'sync' });
 
-        if (!query || query.length < 2) {
-            searchResults.value = [];
-            return;
-        }
-
-        await performSearch(query);
-    },
-    { debounce: 120 }
-);
-
-async function performSearch(query: string) {
-    if (!searchIndex.value) return;
-
-    isSearching.value = true;
+async function performSearch(query: string, request: number) {
+    const index = searchIndex.value;
+    if (!index || request !== searchRevision) return;
     try {
         const { search } = await import('@orama/orama');
-        const results = await search(searchIndex.value, {
+        if (request !== searchRevision) return;
+        const results = await search(index, {
             term: query,
             limit: 10,
         });
 
+        if (request !== searchRevision) return;
+        completed.value = true;
         searchResults.value = results.hits.map((hit: any) => ({
             id: hit.id,
             title: hit.document.title,
@@ -176,10 +183,9 @@ async function performSearch(query: string) {
 
         emit('search', query);
     } catch (error) {
-        console.error('[SearchPanelRoot] Search failed:', error);
+        if (request !== searchRevision) return;
         searchResults.value = [];
-    } finally {
-        isSearching.value = false;
+        throw error; // LazySearchPanel owns the existing retry UI.
     }
 }
 

@@ -13,10 +13,10 @@
             </UFormField>
             <UButton type="submit" :loading="saving" :disabled="saving">Save workspace models</UButton>
         </form>
-        <p v-else-if="!error" role="status">Loading models…</p>
+        <p v-else-if="!error" role="status" class="or3-loading-delay">Loading models…</p>
         <p v-if="error" role="alert" class="text-sm text-[var(--md-error)]">{{ error }}</p>
         <UButton v-if="error && !loaded" color="neutral" variant="soft" @click="load">Try again</UButton>
-        <p v-if="catalogLoading" role="status" class="text-sm">Loading available models…</p>
+        <p v-if="catalogLoading" role="status" class="or3-loading-delay text-sm">Loading available models…</p>
         <p v-if="catalogError" role="alert" class="text-sm text-[var(--md-error)]">{{ catalogError }}</p>
         <UButton v-if="catalogError" color="neutral" variant="soft" :loading="catalogLoading" @click="loadCatalog">Retry loading models</UButton>
         <p v-if="saved" role="status" class="text-sm">Workspace models saved.</p>

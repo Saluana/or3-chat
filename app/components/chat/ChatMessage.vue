@@ -63,9 +63,10 @@
         <!-- Regular Chat Message Handling -->
         <template v-else>
             <!-- Attachments bar (above message content) -->
+            <!-- Expanded attachments show below the text; an empty bar keeps no gap. -->
             <div
                 v-if="props.message.role === 'user' && hashList.length"
-                class="attachments-bar mb-3"
+                :class="['attachments-bar', { 'mb-3': !expanded }]"
             >
                 <!-- Collapsed: show compact row of thumbnails -->
                 <div
@@ -144,15 +145,22 @@
                             v-else-if="thumbnails[hash]?.status === 'loading'"
                         >
                             <div
-                                class="attachment-icon w-10 h-10 flex items-center justify-center bg-white/10 rounded-[var(--md-border-radius-small,var(--md-border-radius))] animate-pulse"
+                                class="attachment-icon w-10 h-10 flex items-center justify-center bg-white/10 rounded-[var(--md-border-radius-small,var(--md-border-radius))] or3-loading-delay animate-pulse"
                             >
                                 <span class="text-xs opacity-40">···</span>
                             </div>
                             <div
                                 class="attachment-info flex flex-col min-w-0 gap-0.5"
                             >
+                                <!-- A known name keeps the chip's width through loading. -->
                                 <span
-                                    class="attachment-name text-[13px] font-medium opacity-40"
+                                    v-if="getImageName(hash, idx)"
+                                    class="attachment-name text-[13px] font-medium truncate max-w-[168px] leading-tight"
+                                    >{{ getImageName(hash, idx) }}</span
+                                >
+                                <span
+                                    v-else
+                                    class="attachment-name text-[13px] font-medium opacity-40 or3-loading-delay"
                                     >Loading…</span
                                 >
                             </div>

@@ -387,8 +387,12 @@ async function recover() {
                 variant="outline" :loading="openingFiles" @click="openFiles">Open Files</UButton>
         </ToolCallIndicator>
         <template v-else-if="!error">
-            <MediaLoading v-if="!ready && !delayed" :class="{ restoring: card.status === 'complete' && cache }" :label="binding?.label" :saving="saving" :kind="kind" :running="card.status === 'running' && !fileId"
-                :model="model" :aspect-ratio="args.aspectRatio" />
+            <!-- The wrapper carries the quick-load delay (the card's own effects
+                 animate inside it) and keeps the full width its size is based on. -->
+            <div v-if="!ready && !delayed" class="or3-loading-delay flex w-full justify-center">
+                <MediaLoading :class="{ restoring: card.status === 'complete' && cache }" :label="binding?.label" :saving="saving" :kind="kind" :running="card.status === 'running' && !fileId"
+                    :model="model" :aspect-ratio="args.aspectRatio" />
+            </div>
             <div v-if="preview && origin" class="media-result flex w-full justify-center"
                 :class="{ waiting: !ready, warm: preview.warm }" :inert="!ready">
                 <MediaPreview :blob="preview.blob" :filename="preview.filename" :cached-url="preview.cachedUrl"

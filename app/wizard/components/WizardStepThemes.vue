@@ -26,7 +26,7 @@
                     @click="openLightbox"
                 >
                     <img
-                        :src="previewImage"
+                        width="3024" height="1548" :src="previewImage"
                         :alt="selectedThemeLabel"
                         class="w-full transition-transform duration-200 group-hover:scale-[1.02]"
                     />
@@ -73,7 +73,7 @@
                             </svg>
                         </button>
                         <img
-                            :src="previewImage"
+                            width="3024" height="1548" :src="previewImage"
                             :alt="selectedThemeLabel"
                             class="max-h-[calc(100dvh-8rem)] w-full rounded-[var(--md-border-radius-large)] object-contain shadow-2xl"
                         />

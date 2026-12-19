@@ -17,14 +17,14 @@ function mountIcon(props: { icon?: string; image?: string }) {
 }
 
 describe('AppIcon', () => {
-    it('renders a bounded lazy image and falls back after one load error', async () => {
+    it('renders a bounded eager image and falls back after one load error', async () => {
         const wrapper = mountIcon({
             image: '/api/plugins/packages/acme/digest/assets/icon.webp',
             icon: 'i-lucide-puzzle',
         });
         const image = wrapper.get('img');
         expect(image.attributes()).toMatchObject({
-            loading: 'lazy',
+            loading: 'eager',
             decoding: 'async',
             draggable: 'false',
             alt: '',

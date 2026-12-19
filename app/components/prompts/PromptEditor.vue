@@ -1,5 +1,6 @@
 <template>
     <div
+        :aria-busy="loading"
         class="prompt-editor-shell flex h-full w-full flex-col bg-[var(--md-surface)]"
     >
         <div
@@ -14,7 +15,7 @@
             <UInput
                 ref="titleInput"
                 v-model="titleDraft"
-                :disabled="loading || !record"
+                :disabled="!editable"
                 v-bind="promptTitleInputProps"
                 aria-label="Prompt title"
                 class="prompt-editor-title-input flex-1"
@@ -22,6 +23,7 @@
             />
             <UButton
                 v-if="record"
+                :disabled="!editable"
                 v-bind="favoriteButtonProps"
                 :icon="
                     record.favorite
@@ -47,13 +49,13 @@
         </div>
         <div v-if="status === 'error' && pending" role="alert" class="flex items-center gap-2 p-3 text-sm">
             Changes could not be saved. Retry or discard your unsaved changes.
-            <UButton @click="flush">Retry</UButton>
+            <UButton @click="retrySave">Retry</UButton>
             <UButton color="neutral" variant="outline" @click="discard">Discard</UButton>
         </div>
         <div class="prompt-editor-body flex-1 min-h-0 overflow-y-auto">
             <div
-                v-if="loading"
-                class="prompt-editor-loading p-6 text-sm text-neutral-500"
+                v-if="loading && !record"
+                class="or3-loading-delay prompt-editor-loading p-6 text-sm text-neutral-500"
             >
                 Loading…
             </div>
@@ -65,6 +67,7 @@
             </div>
             <div
                 v-else
+                :inert="!editable"
                 class="prompt-editor-body-shell mx-auto w-full max-w-[900px] p-4 pb-24 sm:p-8"
             >
                 <div
@@ -154,6 +157,8 @@ import {
 import { useThemeOverrides } from '~/composables/useThemeResolver';
 import { useIcon } from '~/composables/useIcon';
 import { buildThemeOverrideProps } from '~/composables/ui/themeOverrideProps';
+import { getLocalWorkspaceSession } from '~/composables/auth/useLocalWorkspaceSession';
+import { subscribePrivateCacheReset } from '~/utils/private-cache-reset';
 import { getWorkspaceGeneration } from '~/db/client';
 import { isBrowser } from '~/utils/env';
 
@@ -176,26 +181,69 @@ let saving: Promise<boolean> | undefined;
 const tagDraft = ref('');
 const status = ref<'idle' | 'saving' | 'error' | 'loading'>('loading');
 
+const editable = computed(() => !loading.value && record.value?.id === props.promptId);
+let revision = 0;
+let scopeValid = true;
+function invalidateOwner() {
+    scopeValid = false;
+    ++revision;
+    scheduleSave.cancel();
+    record.value = null;
+    pending.value = undefined;
+    titleDraft.value = tagDraft.value = '';
+    editor.value?.destroy();
+    editor.value = null;
+    loading.value = false;
+    status.value = 'error';
+}
+const stopReset = subscribePrivateCacheReset(invalidateOwner);
+watch(() => {
+    const owner = getLocalWorkspaceSession();
+    return JSON.stringify([owner?.user?.id, owner?.workspace?.id, owner?.role, owner?.authorizationRevision]);
+}, invalidateOwner, { flush: 'sync' });
+
 async function load(id: string) {
+    if (!scopeValid || disposed || workspace !== getWorkspaceGeneration()) return;
+    const request = ++revision;
+    const current = () => !disposed && request === revision && id === props.promptId
+        && workspace === getWorkspaceGeneration();
     loading.value = true;
+    if (pending.value || saving) {
+        const saved = await flush();
+        if (!current()) return;
+        if (!saved) {
+            loading.value = false;
+            return;
+        }
+    }
+    tagDraft.value = '';
     status.value = 'loading';
     try {
         const rec = await getPrompt(id);
-        if (disposed || id !== props.promptId || workspace !== getWorkspaceGeneration()) return;
+        if (!current()) return;
         record.value = rec || null;
+        titleDraft.value = rec?.title ?? '';
         if (rec) {
-            titleDraft.value = rec.title;
             ensureEditor(rec.content || defaultContent);
             status.value = 'idle';
         } else {
             status.value = 'error';
         }
     } catch (e) {
+        if (!current()) return;
+        record.value = null;
+        titleDraft.value = '';
         status.value = 'error';
         console.warn('[PromptEditor] load failed', e);
     } finally {
-        loading.value = false;
+        if (current()) loading.value = false;
     }
+    if (!current() || !props.selectTitle || !record.value) return;
+    await nextTick();
+    if (!current() || !editable.value) return;
+    const input = titleInput.value?.$el?.querySelector('input');
+    input?.focus({ preventScroll: true });
+    input?.select();
 }
 
 const scheduleSave = useDebounceFn(() => {
@@ -225,7 +273,7 @@ async function savePending(id: string) {
             if (workspace !== getWorkspaceGeneration()) throw new Error('Workspace changed');
             const patch = pending.value;
             const updated = await updatePrompt(id, patch);
-            if (!updated || workspace !== getWorkspaceGeneration()) throw new Error('Prompt unavailable');
+            if (!updated || record.value?.id !== id || workspace !== getWorkspaceGeneration()) throw new Error('Prompt unavailable');
             record.value = updated;
             // Clear only fields still matching the snapshot that just committed.
             const remaining = { ...pending.value };
@@ -239,6 +287,7 @@ async function savePending(id: string) {
         status.value = 'idle';
         return true;
     } catch (error) {
+        if (!scopeValid) return false;
         scheduleSave.cancel();
         status.value = 'error';
         console.warn('[PromptEditor] save failed', error);
@@ -251,6 +300,13 @@ function updateMetadata(patch: UpdatePromptPatch) {
     return flush();
 }
 
+async function retrySave() {
+    const request = revision;
+    if (await flush() && request === revision && scopeValid && !disposed && record.value?.id !== props.promptId) {
+        await load(props.promptId);
+    }
+}
+
 function discard() {
     if (saving) return;
     scheduleSave.cancel();
@@ -259,13 +315,13 @@ function discard() {
 }
 
 function toggleFavorite() {
-    if (!record.value) return;
+    if (!editable.value || !record.value) return;
     const currentFavorite = pending.value?.favorite ?? record.value.favorite;
     void updateMetadata({ favorite: !currentFavorite });
 }
 
 function addTag() {
-    if (!record.value) return;
+    if (!editable.value || !record.value) return;
     const tag = tagDraft.value.trim();
     if (!tag) return;
     tagDraft.value = '';
@@ -274,7 +330,7 @@ function addTag() {
 }
 
 function removeTag(tagToRemove: string) {
-    if (!record.value) return;
+    if (!editable.value || !record.value) return;
     const key = tagToRemove.toLocaleLowerCase();
     const currentTags = pending.value?.tags ?? record.value.tags;
     void updateMetadata({
@@ -285,16 +341,18 @@ function removeTag(tagToRemove: string) {
 }
 
 async function handleBack() {
-    if (await flush()) emit('back');
+    const request = revision;
+    if (await flush() && request === revision && !disposed && scopeValid) emit('back');
 }
 
 function onTitleChange() {
+    if (!editable.value) return;
     pending.value = { ...pending.value, title: titleDraft.value };
     scheduleSave();
 }
 
 function emitContent() {
-    if (!editor.value || editor.value.isDestroyed) return;
+    if (!editable.value || !editor.value || editor.value.isDestroyed) return;
     pending.value = { ...pending.value, content: editor.value.getJSON() as UpdatePromptPatch['content'] };
     scheduleSave();
 }
@@ -335,32 +393,21 @@ function ensureEditor(content?: any) {
     }
 }
 
-async function selectNewTitle() {
-    if (!props.selectTitle || !record.value) return;
-    await nextTick();
-    const input = titleInput.value?.$el?.querySelector('input');
-    input?.focus();
-    input?.select();
-}
-
 onMounted(async () => {
     window.addEventListener('beforeunload', guardUnload);
     ensureEditor(defaultContent);
     await load(props.promptId);
-    await selectNewTitle();
 });
 
 watch(
     () => props.promptId,
-    async (id) => {
-        if (!await flush() || id !== props.promptId) return;
-        await load(id);
-        await selectNewTitle();
-    }
+    (id) => void load(id),
+    { flush: 'sync' }
 );
 
 onBeforeUnmount(() => {
     disposed = true;
+    stopReset();
     window.removeEventListener('beforeunload', guardUnload);
     void flush();
     editor.value?.destroy();

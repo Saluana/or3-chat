@@ -45,7 +45,7 @@
                     :access-reason="accessReason"
                     :error-message="access.errorMessage"
                 />
-                <div v-else role="status" class="h-40 animate-pulse rounded-(--md-border-radius) bg-(--md-surface-variant)">
+                <div v-else role="status" class="or3-loading-delay h-40 animate-pulse rounded-(--md-border-radius) bg-(--md-surface-variant)">
                     <span class="sr-only">Loading sign-in options…</span>
                 </div>
             </Transition>

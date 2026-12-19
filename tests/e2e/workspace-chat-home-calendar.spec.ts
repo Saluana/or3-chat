@@ -185,7 +185,7 @@ test('installed calendar widgets and pane keep independent dates and lose access
     await expect(appPicker).toBeHidden();
     await expect(homeEditor.locator('.home-edit-status')).toBeHidden();
     await expect(homeEditor.getByRole('button', { name: 'Publish', exact: true })).toBeDisabled();
-    await homeEditor.getByRole('button', { name: 'Done', exact: true }).click();
+    await homeEditor.getByRole('button', { name: 'Close editor', exact: true }).click();
     await expect(day).toHaveText(selectedDate);
     await second.getByRole('button', { name: 'Open calendar', exact: true }).click();
     const pane = page.getByTestId('portable-plugin-view');
@@ -235,7 +235,7 @@ test('installed calendar widgets and pane keep independent dates and lose access
     const editor = page.getByRole('region', { name: 'Customize start screen', exact: true });
     await expect(editor.getByRole('textbox', { name: 'Heading', exact: true })).toBeVisible();
     await editor.getByRole('button', { name: 'Undo layout change', exact: true }).click();
-    await editor.getByRole('button', { name: 'Done' }).click();
+    await editor.getByRole('button', { name: 'Close editor' }).click();
     await expect(home.getByRole('button', { name: 'Replace unavailable widget', exact: true }).first()).toBeFocused();
     await home.getByRole('button', { name: 'Remove unavailable widget', exact: true }).first().press('Enter');
     await expect(editor.getByText('Widget removed from your draft. Publish to share the change.')).toBeVisible();

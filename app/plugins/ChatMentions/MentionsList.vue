@@ -84,7 +84,7 @@
                                     flatIndex(section, idx) === selectedIndex,
                             },
                         ]"
-                        :style="{ animationDelay: `${flatIndex(section, idx) * 20}ms` }"
+                        :style="{ animationDelay: `${Math.min(flatIndex(section, idx), 5) * 20}ms` }"
                         @click="selectItem(flatIndex(section, idx))"
                         @mouseenter="selectedIndex = flatIndex(section, idx)"
                     >
@@ -280,7 +280,9 @@ watch(
 
 watch(activeTab, () => {
     nextTick(() => {
-        searchInputRef.value?.focus();
+        if (!window.matchMedia?.('(pointer: coarse)').matches) {
+            searchInputRef.value?.focus({ preventScroll: true });
+        }
     });
 });
 
@@ -561,6 +563,8 @@ defineExpose({
         transform: translateX(0);
     }
 }
+
+.suggestion-item.is-selected { animation-duration: 0s; animation-delay: 0s !important; }
 
 .suggestion-item:hover,
 .suggestion-item.is-selected {

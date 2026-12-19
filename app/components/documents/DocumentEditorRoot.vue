@@ -1936,6 +1936,9 @@ function closeSlashMenu(restoreFocus = true) {
     if (restoreFocus) editor.value?.commands.focus();
 }
 
+// ProseMirror nodes are immutable. Reuse flattened, offset-preserving text
+// across queries and across edits to other blocks.
+const findText = new WeakMap<object, string>();
 const searchMatches = computed(() => {
     void contentVersion.value;
     const current = editor.value;
@@ -1946,7 +1949,11 @@ const searchMatches = computed(() => {
     current.state.doc.descendants((node, position) => {
         if (!node.isTextblock) return;
         // Inline marks split text nodes; atom placeholders preserve document offsets.
-        const text = node.textBetween(0, node.content.size, '', '\ufffc');
+        let text = findText.get(node);
+        if (text === undefined) {
+            text = node.textBetween(0, node.content.size, '', '\ufffc');
+            findText.set(node, text);
+        }
         for (const match of text.matchAll(pattern)) {
             results.push({
                 from: position + 1 + match.index,

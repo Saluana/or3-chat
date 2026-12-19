@@ -73,7 +73,7 @@ function status({ plugin, optional }: RecommendedPlugin) {
             <span>Recommended plugins didn’t load.</span>
             <UButton size="sm" color="neutral" variant="soft" @click="load()">Try again</UButton>
         </div>
-        <p v-else-if="!items" class="dashboard-list-footnote" role="status">Loading plugins…</p>
+        <p v-else-if="!items" class="or3-loading-delay dashboard-list-footnote" role="status">Loading plugins…</p>
         <div v-else-if="!items.length" class="flex flex-col items-center gap-2 px-6 py-12 text-center">
             <UIcon name="i-lucide-circle-check" class="size-6 text-muted" aria-hidden="true" />
             <p class="font-medium">No recommendations left</p>
@@ -92,8 +92,10 @@ function status({ plugin, optional }: RecommendedPlugin) {
                     <h3 class="text-sm font-medium wrap-anywhere text-highlighted">{{ item.plugin.name }}</h3>
                     <p v-if="item.description" class="text-sm wrap-anywhere text-muted">{{ item.description }}</p>
                     <p v-if="isSettingUp(item.plugin.pluginId)" class="mt-1 flex items-center gap-1.5 text-xs text-muted" role="status">
-                        <UIcon name="i-lucide-loader-circle" class="size-3 motion-safe:animate-spin" aria-hidden="true" />
-                        Setting up…
+                        <span class="or3-loading-delay inline-flex items-center gap-1.5">
+                            <UIcon name="i-lucide-loader-circle" class="size-3 motion-safe:animate-spin" aria-hidden="true" />
+                            Setting up…
+                        </span>
                     </p>
                     <p v-else class="mt-1 text-xs text-muted">{{ status(item) }}</p>
                     <p v-if="shopCostNote(item.plugin)" class="mt-1 text-xs wrap-anywhere text-toned">{{ shopCostNote(item.plugin) }}</p>

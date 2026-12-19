@@ -1,5 +1,6 @@
 <template>
     <div
+        ref="shell"
         :class="[
             'workspace-tab-bar-shell',
             {
@@ -28,7 +29,7 @@
                 name="or3-reveal"
                 move-class="workspace-tab-no-move"
                 @before-leave="beginTabLeave"
-                @after-enter="scheduleStripFrame"
+                @after-enter="onTabAfterEnter"
                 @after-leave="scheduleStripFrame"
             >
             <div
@@ -69,10 +70,10 @@
                     />
                     <span v-title-marquee class="workspace-tab-title">{{ tabTitlesById.get(tab.id) }}</span>
                     <span
-                        v-if="statusFor(tab.id) !== 'idle'"
+                        v-if="shownStatusFor(tab.id) !== 'idle'"
                         class="workspace-tab-status"
                         :title="statusDescription(tab.id)"
-                        :class="`is-${statusFor(tab.id)}`"
+                        :class="`is-${shownStatusFor(tab.id)}`"
                         aria-hidden="true"
                     />
                     <span class="sr-only">{{ statusDescription(tab.id) }}</span>
@@ -186,7 +187,7 @@
 
 <script setup lang="ts">
 import { disclosureMotionDuration, makeLeavingInert, motionScrollBehavior } from '~/utils/motion';
-import { computed, nextTick, onBeforeUnmount, onUpdated, ref, watch, type ComponentPublicInstance } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onUpdated, ref, shallowRef, watch, type ComponentPublicInstance } from 'vue';
 import type { WorkspaceTab, WorkspaceTabStatus } from '~/core/workspace-tabs/types';
 import {
     workspaceTabStatusDescription,
@@ -251,6 +252,7 @@ const emit = defineEmits<{
 const tabTitlesById = computed(() => workspaceTabTitles(props.tabs));
 const tabIcon = useWorkspaceTabIcon();
 const closeIcon = useIcon('shell.tab.close');
+const shell = ref<HTMLElement | null>(null);
 const strip = ref<HTMLElement | null>(null);
 const dropIndicator = ref<HTMLElement | null>(null);
 const tabElements = new Map<string, HTMLElement>();
@@ -293,7 +295,9 @@ let drag: DragState | null = null;
 let stripFrame: number | null = null;
 let stripResized = false;
 let suppressActivation: string | null = null;
-const contextMenu = ref<{ tabId: string; x: number; y: number } | null>(null);
+// x/y start as viewport (pointer) coordinates and become CSS left/top once
+// placed; see the placement watcher below.
+const contextMenu = ref<{ tabId: string; x: number; y: number; placed?: boolean } | null>(null);
 const contextMenuElement = ref<HTMLElement | null>(null);
 const pendingCloseFocus = ref<{ tabId: string; index: number } | null>(null);
 const contextMenuTitle = computed(() => {
@@ -328,16 +332,76 @@ function resourceIcon(tab: WorkspaceTab): string {
     return tabIcon(tab, props.iconByTabId?.get(tab.id));
 }
 
+// The tab list re-renders (and TransitionGroup re-measures every tab) when a
+// collection it reads changes identity. Hosts may rebuild these on unrelated
+// runtime writes, so keep the previous collection while its contents match.
+const statusByTabId = computed<ReadonlyMap<string, WorkspaceTabStatus> | undefined>((previous) => {
+    const next = props.statusByTabId;
+    return previous && next && sameEntries(previous, next) ? previous : next;
+});
+const visibleTabIds = computed<ReadonlySet<string>>((previous) => {
+    const next = props.visibleTabIds;
+    return previous && previous.size === next.size && [...next].every(tabId => previous.has(tabId))
+        ? previous : next;
+});
+function sameEntries<K, V>(a: ReadonlyMap<K, V>, b: ReadonlyMap<K, V>): boolean {
+    if (a.size !== b.size) return false;
+    for (const [key, value] of a) if (!b.has(key) || !Object.is(b.get(key), value)) return false;
+    return true;
+}
+
 function statusFor(tabId: string): WorkspaceTabStatus {
-    return props.statusByTabId?.get(tabId) ?? 'idle';
+    return statusByTabId.value?.get(tabId) ?? 'idle';
 }
 
 function statusDescription(tabId: string): string {
     return workspaceTabStatusDescription(statusFor(tabId));
 }
 
+// Quick tab switches and saves finish before this delay. Mount the dot (and
+// the wider title padding its :has() rule adds) together once it has elapsed,
+// so a brief loading/saving state never re-truncates the title. Screen-reader
+// status text stays immediate; streaming, attention and error show at once.
+const SLOW_STATUS_REVEAL_MS = 180;
+const slowStatusTimers = new Map<string, ReturnType<typeof setTimeout>>();
+const statusDotTabIds = shallowRef<ReadonlySet<string>>(new Set());
+function isSlowStatus(status: WorkspaceTabStatus | undefined): boolean {
+    return status === 'loading' || status === 'saving';
+}
+function syncStatusDots(): void {
+    const shown = new Set<string>();
+    const pending = new Set<string>();
+    for (const [tabId, status] of statusByTabId.value ?? []) {
+        if (status === 'idle') continue;
+        // A dot already on screen keeps showing through status changes.
+        if (!isSlowStatus(status) || statusDotTabIds.value.has(tabId)) shown.add(tabId);
+        else pending.add(tabId);
+    }
+    for (const [tabId, timer] of slowStatusTimers) {
+        if (pending.has(tabId)) continue;
+        clearTimeout(timer);
+        slowStatusTimers.delete(tabId);
+    }
+    for (const tabId of pending) {
+        if (slowStatusTimers.has(tabId)) continue;
+        slowStatusTimers.set(tabId, setTimeout(() => {
+            slowStatusTimers.delete(tabId);
+            if (!isSlowStatus(statusByTabId.value?.get(tabId))) return;
+            statusDotTabIds.value = new Set([...statusDotTabIds.value, tabId]);
+        }, SLOW_STATUS_REVEAL_MS));
+    }
+    const current = statusDotTabIds.value;
+    if (shown.size !== current.size || [...shown].some(tabId => !current.has(tabId))) {
+        statusDotTabIds.value = shown;
+    }
+}
+watch(statusByTabId, syncStatusDots, { immediate: true });
+function shownStatusFor(tabId: string): WorkspaceTabStatus {
+    return statusDotTabIds.value.has(tabId) ? statusFor(tabId) : 'idle';
+}
+
 function visibleDescriptionId(tab: WorkspaceTab): string | undefined {
-    return tab.id !== props.activeTabId && props.visibleTabIds.has(tab.id)
+    return tab.id !== props.activeTabId && visibleTabIds.value.has(tab.id)
         ? `workspace-tab-visible-${tab.id}`
         : undefined;
 }
@@ -773,16 +837,27 @@ function selectOverflowTab(tabId: string): void {
     emit('activate', tabId, 'pointer');
 }
 let overflowObserver: ResizeObserver | undefined;
-watch(strip, (element) => {
+watch([strip, shell], ([element, shellElement]) => {
     overflowObserver?.disconnect();
     if (!element) return;
     scheduleStripFrame();
     if (typeof ResizeObserver === 'undefined') return;
-    overflowObserver = new ResizeObserver(() => {
+    overflowObserver = new ResizeObserver((entries) => {
         stripResized = true;
+        // Observations are delivered after layout and before paint. When the
+        // bar itself resized (window, sidebar, split), update the edge mask and
+        // overflow button now so neither trails the new width by a frame. The
+        // strip's follow-up resize (the button taking room) is one level
+        // deeper, so it is still delivered this frame without a loop error;
+        // it and content-driven resizes keep the frame-scheduled path.
+        if (!drag && shellElement && entries.some(entry => entry.target === shellElement)) {
+            updateStrip(false);
+            return;
+        }
         scheduleStripFrame();
     });
     overflowObserver.observe(element);
+    if (shellElement) overflowObserver.observe(shellElement);
 }, { immediate: true });
 watch(() => props.tabs.length, scheduleStripFrame, { flush: 'post' });
 
@@ -794,6 +869,8 @@ onUpdated(() => {
 });
 
 onBeforeUnmount(() => {
+    for (const timer of slowStatusTimers.values()) clearTimeout(timer);
+    slowStatusTimers.clear();
     overflowObserver?.disconnect();
     for (const animation of settlingTabs) animation.cancel();
     finishDrag('unmount');
@@ -841,19 +918,28 @@ watch(contextMenu, async (value) => {
     if (!value || typeof window === 'undefined') return;
     await nextTick();
     const menu = contextMenuElement.value;
-    if (!menu) return;
+    if (!menu || contextMenu.value !== value) return;
+    if (value.placed) {
+        contextMenuItems()[0]?.focus();
+        return;
+    }
+    // Placement runs after the menu mounts and before it paints. The shell's
+    // CSS zoom (--app-ui-zoom on <body>) scales left/top, while pointer and
+    // tab coordinates are viewport pixels: clamp in viewport pixels, then
+    // convert back to the menu's own CSS pixels.
     const rect = menu.getBoundingClientRect();
+    const scale = menu.offsetWidth > 0 && rect.width > 0 ? rect.width / menu.offsetWidth : 1;
     const padding = 8;
     const x = Math.max(
         padding,
         Math.min(value.x, window.innerWidth - rect.width - padding)
-    );
+    ) / scale;
     const y = Math.max(
         padding,
         Math.min(value.y, window.innerHeight - rect.height - padding)
-    );
+    ) / scale;
     if (x !== value.x || y !== value.y) {
-        contextMenu.value = { ...value, x, y };
+        contextMenu.value = { ...value, x, y, placed: true };
         return;
     }
     contextMenuItems()[0]?.focus();
@@ -888,17 +974,37 @@ function runContext(
     }
 }
 
+// A newly opened tab grows from zero width. Scrolling to it then would aim
+// at that sliver and leave the grown tab partly hidden, so wait until it has
+// finished entering.
+let revealAfterEnterTabId: string | null = null;
+function revealTab(tabId: string): void {
+    const element = tabElements.get(tabId);
+    if (typeof element?.scrollIntoView !== 'function') return;
+    element.scrollIntoView({
+        block: 'nearest',
+        inline: 'nearest',
+        behavior: motionScrollBehavior(),
+    });
+}
+function onTabAfterEnter(element: Element): void {
+    scheduleStripFrame();
+    const tabId = element instanceof HTMLElement ? element.dataset.tabId : undefined;
+    if (!tabId || tabId !== revealAfterEnterTabId) return;
+    revealAfterEnterTabId = null;
+    if (tabId === props.activeTabId) revealTab(tabId);
+}
 watch(
     () => props.activeTabId,
     (tabId) => {
+        revealAfterEnterTabId = null;
         nextTick(() => {
-            const element = tabElements.get(tabId);
-            if (typeof element?.scrollIntoView !== 'function') return;
-            element?.scrollIntoView({
-                block: 'nearest',
-                inline: 'nearest',
-                behavior: motionScrollBehavior(),
-            });
+            if (tabId !== props.activeTabId) return;
+            if (tabElements.get(tabId)?.classList.contains('or3-reveal-enter-active')) {
+                revealAfterEnterTabId = tabId;
+                return;
+            }
+            revealTab(tabId);
         });
     },
     { immediate: true }
@@ -1032,7 +1138,10 @@ watch(
 }
 .workspace-tab-bar:not(.is-drag-active) > .workspace-tab-wrap.or3-reveal-enter-active,
 .workspace-tab-bar:not(.is-drag-active) > .workspace-tab-wrap.or3-reveal-leave-active {
-    overflow: hidden;
+    /* Clip the sides, where a narrow tab's padding and close button overflow,
+       but not the top and bottom: overflow: hidden also clipped the tab's
+       drop shadow, which then popped in when the enter finished. */
+    clip-path: inset(-16px 0);
     min-width: 0;
     transition-property: opacity, max-width, margin-inline-start;
     transition-duration: var(--app-motion-duration-medium, 200ms);
@@ -1141,14 +1250,15 @@ watch(
     animation: workspace-tab-pulse 1s
         ease-in-out infinite alternate;
 }
-/* Quick tab switches finish before this delay, so the dot does not blink.
+/* The dot mounts only after the 180ms quick-switch delay (see
+   syncStatusDots), so it fades in without a second delay.
    or3-loading-reveal is defined in main.css. */
 .workspace-tab-status.is-loading,
 .workspace-tab-status.is-saving {
     animation:
-        or3-loading-reveal var(--app-motion-duration-medium, 200ms) var(--app-motion-easing-standard, var(--ease-out)) 180ms backwards,
+        or3-loading-reveal var(--app-motion-duration-medium, 200ms) var(--app-motion-easing-standard, var(--ease-out)) backwards,
         workspace-tab-pulse 1s
-            ease-in-out 180ms infinite alternate;
+            ease-in-out infinite alternate;
 }
 .workspace-tab-status.is-attention {
     background: var(--md-warning, #d97706);

@@ -1,5 +1,5 @@
 <template>
-    <section aria-label="Site versions" class="min-w-0 space-y-3 pt-3">
+    <section aria-label="Site versions" :aria-busy="busy" class="min-w-0 space-y-3 pt-3">
         <div class="flex flex-wrap gap-2" role="group" aria-label="Version history">
             <UButton
                 v-for="filter in visibleFilters"
@@ -50,6 +50,7 @@
         >
         <ul
             v-if="rows.length"
+            :inert="busy"
             class="divide-y divide-[var(--md-outline-variant)] rounded-[var(--md-border-radius)] border border-[var(--md-outline-variant)] px-4"
         >
             <li
@@ -339,7 +340,7 @@ async function loadGuidance(after?: string) {
         guidanceCursor.value = page.nextCursor;
         if (after && !page.nextCursor) {
             await nextTick();
-            if (focused && !focused.isConnected && document.activeElement === document.body)
+            if (!disposed && focused && !focused.isConnected && document.activeElement === document.body)
                 (guidanceHeading.value ?? notice.value)?.focus();
         }
     } catch {
@@ -374,14 +375,6 @@ async function load(filter: Mode, after?: string) {
     error.value = '';
     const focused = document.activeElement;
     status.value = 'Checking versions…';
-    if (!after) {
-        resetGuidance();
-        reset();
-        revision.value = '';
-        mode.value = filter;
-        rows.value = [];
-        cursor.value = null;
-    }
     try {
         const [page, shop] = await Promise.all([
             $fetch<ProReleasePage | ProAcquisitionPage>('/api/admin/pro/' + filter, {
@@ -410,6 +403,12 @@ async function load(filter: Mode, after?: string) {
                 'Site access changed. Refresh status and check the connected site before continuing.';
             return;
         }
+        if (!after) {
+            resetGuidance();
+            reset();
+            mode.value = filter;
+            rows.value = [];
+        }
         if (shop) plugins.value = shop.plugins;
         revision.value = page.linkRevision;
         if (!after && includedBefore) {
@@ -426,13 +425,19 @@ async function load(filter: Mode, after?: string) {
                 ? 'Nothing saved yet. Choose Included versions to review a release.'
                 : 'No versions have been saved for this site.';
     } catch {
+        if (disposed) return;
+        resetGuidance();
+        reset();
+        rows.value = [];
+        revision.value = '';
+        cursor.value = null;
         status.value = '';
         error.value = 'Could not check versions. Refresh status, then select the list again.';
     } finally {
         busy.value = false;
         if (after) {
             await nextTick();
-            if (focused && !focused.isConnected && document.activeElement === document.body)
+            if (!disposed && focused && !focused.isConnected && document.activeElement === document.body)
                 notice.value?.focus();
         }
     }

@@ -24,7 +24,7 @@
             >
         </div>
         <p v-if="error" role="alert" class="text-error">{{ error }}</p>
-        <p v-if="!connection && busy" role="status">Checking this server…</p>
+        <p v-if="!connection && busy" role="status" class="or3-loading-delay">Checking this server…</p>
         <p v-if="connection?.state === 'unconfigured'" class="text-[var(--md-on-surface-variant)]">
             Shop works without Pro. To connect, run Chat on a server with persistent admin storage. Set
             <code>OR3_MARKETPLACE_REGISTRY_ORIGIN</code> to the trusted HTTPS Marketplace origin and

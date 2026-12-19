@@ -217,7 +217,7 @@ async function act(check: boolean) {
 
 <template>
     <div v-theme="{ identifier: 'message.connector-calendar', context: 'message' }" class="connector-calendar not-prose text-sm">
-        <p v-if="cloudMode && !receiptReady && !receiptError" role="status" class="calendar-note">
+        <p v-if="cloudMode && !receiptReady && !receiptError" role="status" class="or3-loading-delay calendar-note">
             Loading saved invitation…
         </p>
         <section v-if="times && (!cloudMode || (receiptReady && !recorded))" role="group" aria-label="Available times" class="calendar-times">

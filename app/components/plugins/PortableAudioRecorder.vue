@@ -333,7 +333,7 @@ onBeforeUnmount(() => {
                 </div>
                 <p class="library-hint">Attach a recording from Files to a chat with an audio-capable model.</p>
                 <p v-if="libraryError" class="feedback error" role="alert">{{ libraryError }}</p>
-                <p v-if="loading" class="library-wait" role="status">Loading recordings…</p>
+                <p v-if="loading" class="library-wait or3-loading-delay" role="status">Loading recordings…</p>
                 <div v-else-if="!recordings.length && !libraryError" class="empty">
                     <span class="empty-icon"><UIcon name="i-lucide-file-audio" aria-hidden="true" /></span>
                     <p>Your first recording will appear here.</p>
@@ -350,7 +350,7 @@ onBeforeUnmount(() => {
                         </button>
                         <audio v-if="selectedId === item.id && playbackUrl" :ref="setPlayer" controls :src="playbackUrl"
                             :aria-label="`Playback for ${item.name}`" />
-                        <small v-else-if="selectedId === item.id" class="library-wait" role="status">Loading audio…</small>
+                        <small v-else-if="selectedId === item.id" class="library-wait or3-loading-delay" role="status">Loading audio…</small>
                     </li>
                 </ul>
             </section>
@@ -426,7 +426,7 @@ onBeforeUnmount(() => {
 .clip-info small, .duration { color: var(--ui-text-muted); font-size: 11px; }
 .duration { margin-inline-start: auto; }
 .clips audio { display: block; width: calc(100% - 32px); height: 40px; margin: 0 16px 14px; }
-.clips .library-wait { display: block; padding: 0 16px 12px; }
+.clips .library-wait { display: block; min-height: 54px; padding: 0 16px 12px; }
 .feedback { align-items: flex-start; gap: 7px; margin: 10px 0 0; font-size: 13px; color: var(--ui-text); overflow-wrap: anywhere; }
 .feedback > [class*='iconify'] { flex: none; margin-top: 2px; color: var(--ui-success); }
 .feedback.error, .feedback.error > [class*='iconify'] { color: var(--ui-error); }

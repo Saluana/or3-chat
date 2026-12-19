@@ -4,9 +4,11 @@
         @mousemove.capture="emit('pointer-move')"
     >
         <!-- Sources still building -->
+        <!-- Shown only once indexing outlasts the quick-load delay, so a fast
+             index never pushes the results down for a moment. -->
         <div
-            v-if="pendingSources.length"
-            class="px-3 sm:px-4 pt-2 pb-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-[color:var(--md-on-surface-variant)]"
+            v-if="showPendingSources"
+            class="or3-new-content px-3 sm:px-4 pt-2 pb-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-[color:var(--md-on-surface-variant)]"
             aria-hidden="true"
         >
             <UIcon :name="loadingIcon" class="h-3 w-3 animate-spin" />
@@ -180,7 +182,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { useTouchActivation } from '~/composables/ui/useTouchActivation';
 import { useIcon } from '~/composables/useIcon';
 import type { PaletteResultGroup } from '~/composables/search/useCommandPalette';
@@ -252,6 +254,26 @@ const pendingSources = computed(() =>
         .filter((status) => status.state === 'loading')
         .map((status) => sourceLabel(status.sourceId))
 );
+
+// Mount the "Indexing…" row only once indexing outlasts the quick-load delay
+// (the same ~180ms as or3-loading-delay), and remove it as soon as it ends.
+const PENDING_SOURCES_DELAY_MS = 180;
+const showPendingSources = ref(false);
+let pendingSourcesTimer: ReturnType<typeof setTimeout> | undefined;
+watch(() => pendingSources.value.length > 0, (pending) => {
+    clearTimeout(pendingSourcesTimer);
+    pendingSourcesTimer = undefined;
+    if (!pending) {
+        showPendingSources.value = false;
+        return;
+    }
+    if (showPendingSources.value) return;
+    pendingSourcesTimer = setTimeout(() => {
+        pendingSourcesTimer = undefined;
+        showPendingSources.value = pendingSources.value.length > 0;
+    }, PENDING_SOURCES_DELAY_MS);
+}, { immediate: true });
+onBeforeUnmount(() => clearTimeout(pendingSourcesTimer));
 
 const showSkeleton = computed(
     () => resultCount.value === 0 && (props.loading || pendingSources.value.length > 0)

@@ -59,6 +59,10 @@ export interface CommandPaletteController {
     categories: ComputedRef<PaletteCategory[]>;
     preview: Readonly<Ref<PalettePreview | null>>;
     previewLoading: Readonly<Ref<boolean>>;
+    /** The result whose preview is displayed; lags activeResult while the next loads. */
+    previewResult: ComputedRef<PaletteResult | null>;
+    /** True while the previous preview stays shown for a newer selection. */
+    previewStale: ComputedRef<boolean>;
     actionTrayOpen: Readonly<Ref<boolean>>;
     secondaryActions: ComputedRef<readonly PaletteAction[]>;
     announcement: Readonly<Ref<string>>;
@@ -97,6 +101,9 @@ const statuses = shallowRef<PaletteSourceStatus[]>([]);
 const parsedCategoryId = ref<string | undefined>(undefined);
 const activeKey = ref<string | null>(null);
 const preview = shallowRef<PalettePreview | null>(null);
+// The result the displayed preview belongs to. While the next preview loads,
+// the previous pair stays on screen (marked stale) instead of blanking.
+const previewResult = shallowRef<PaletteResult | null>(null);
 const previewLoading = ref(false);
 const actionTrayOpen = ref(false);
 const announcement = ref('');
@@ -119,6 +126,11 @@ let previousFocus: HTMLElement | null = null;
 let previewGeneration = 0;
 let previewCleanup: (() => void) | null = null;
 let previewAbort: AbortController | null = null;
+let previewScope: number | null = null;
+let stalePreviewTimer: ReturnType<typeof setTimeout> | null = null;
+// A slow preview stops holding the previous one after this, so the pane then
+// shows the selected result with its loading state.
+const STALE_PREVIEW_HOLD_MS = 250;
 
 export async function ensurePaletteHostContext(): Promise<PaletteHostContext | null> {
     if (!getPaletteHostContext()) {
@@ -347,19 +359,60 @@ function setActiveKey(key: string | null): void {
     void hydrateActivePreview();
 }
 
-function releasePreview(): void {
+/** Stop loading a preview without touching the one on screen. */
+function cancelPreviewRequest(): void {
     previewGeneration += 1;
     previewAbort?.abort();
     previewAbort = null;
-    previewCleanup?.();
-    previewCleanup = null;
-    preview.value = null;
+    if (stalePreviewTimer) clearTimeout(stalePreviewTimer);
+    stalePreviewTimer = null;
     previewLoading.value = false;
 }
 
+/** Remove the displayed preview and release its resources (object URLs). */
+function disposeDisplayedPreview(): void {
+    const cleanup = previewCleanup;
+    previewCleanup = null;
+    preview.value = null;
+    previewResult.value = null;
+    previewScope = null;
+    cleanup?.();
+}
+
+function releasePreview(): void {
+    cancelPreviewRequest();
+    disposeDisplayedPreview();
+}
+
+/** Replace the displayed pair at once, then release the one it replaced. */
+function showPreview(result: PaletteResult, next: PalettePreview, scope: number): void {
+    const previousCleanup = previewCleanup;
+    preview.value = next;
+    previewResult.value = result;
+    previewCleanup = next.cleanup ?? null;
+    previewScope = scope;
+    if (previousCleanup !== previewCleanup) previousCleanup?.();
+}
+
+/** Best effort: the preview image element still handles its own load error. */
+function decodePreviewImage(url: string | undefined): Promise<void> | undefined {
+    if (!url || typeof Image === 'undefined') return undefined;
+    const image = new Image();
+    if (typeof image.decode !== 'function') return undefined;
+    image.src = url;
+    return image.decode().catch(() => {
+        // Shown as-is; the <img> reports the failure.
+    });
+}
+
 async function hydrateActivePreview(): Promise<void> {
-    releasePreview();
+    cancelPreviewRequest();
     const result = activeResult.value;
+    const scope = getWorkspaceGeneration();
+    // Nothing selected, or another workspace's preview: clear it now.
+    if (!result || !coordinator || (previewScope !== null && previewScope !== scope)) {
+        disposeDisplayedPreview();
+    }
     if (!result || !coordinator) return;
 
     const generation = previewGeneration;
@@ -367,26 +420,39 @@ async function hydrateActivePreview(): Promise<void> {
         typeof AbortController === 'function' ? new AbortController() : null;
     previewAbort = controller;
     previewLoading.value = true;
+    if (previewResult.value && previewResult.value !== result) {
+        stalePreviewTimer = setTimeout(() => {
+            stalePreviewTimer = null;
+            if (generation === previewGeneration) disposeDisplayedPreview();
+        }, STALE_PREVIEW_HOLD_MS);
+    }
 
     try {
         const hydrated = await coordinator.hydratePreview(result, {
             signal: controller?.signal,
         });
-        if (generation !== previewGeneration) {
+        // Decode before the swap, so the new image lays out at its size at once.
+        const decoding = generation === previewGeneration && scope === getWorkspaceGeneration()
+            ? decodePreviewImage(hydrated.imageObjectUrl) : undefined;
+        if (decoding) await decoding;
+        if (generation !== previewGeneration || scope !== getWorkspaceGeneration()) {
             hydrated.cleanup?.();
             return;
         }
-        preview.value = hydrated;
-        previewCleanup = hydrated.cleanup ?? null;
+        showPreview(result, hydrated, scope);
     } catch {
-        if (generation !== previewGeneration) return;
-        preview.value = {
+        if (generation !== previewGeneration || scope !== getWorkspaceGeneration()) return;
+        showPreview(result, {
             title: result.title,
             categoryId: result.categoryId,
             unavailable: true,
-        };
+        }, scope);
     } finally {
-        if (generation === previewGeneration) previewLoading.value = false;
+        if (generation === previewGeneration) {
+            previewLoading.value = false;
+            if (stalePreviewTimer) clearTimeout(stalePreviewTimer);
+            stalePreviewTimer = null;
+        }
     }
 }
 
@@ -402,6 +468,7 @@ function open(): void {
     }
     // Normally cleared after the leave transition; covers a missed one.
     if (clearQueryOnOpen) clearClosedQuery();
+    disposeDisplayedPreview();
     isOpen.value = true;
     errorMessage.value = null;
     focusToken.value += 1;
@@ -432,7 +499,9 @@ function close(): void {
     hoverLock.value = 'keyboard';
     pointerArmedKey.value = null;
     errorMessage.value = null;
-    releasePreview();
+    // The preview stays painted while the dialog fades out; resetAfterClose
+    // releases it after the leave transition.
+    cancelPreviewRequest();
     const target = previousFocus;
     previousFocus = null;
     if (target?.isConnected) {
@@ -605,6 +674,11 @@ export function useCommandPalette(): CommandPaletteController {
         categories,
         preview,
         previewLoading,
+        /** The result whose preview is displayed; lags activeResult while the next loads. */
+        previewResult: computed(() => previewResult.value ? previewResult.value : activeResult.value),
+        /** True while the previous preview stays shown for a newer selection. */
+        previewStale: computed(() => Boolean(previewResult.value && activeResult.value
+            && previewResult.value.key !== activeResult.value.key)),
         actionTrayOpen,
         secondaryActions,
         announcement,
@@ -613,7 +687,9 @@ export function useCommandPalette(): CommandPaletteController {
         open,
         close,
         resetAfterClose: () => {
-            if (!isOpen.value && clearQueryOnOpen) clearClosedQuery();
+            if (isOpen.value) return;
+            disposeDisplayedPreview();
+            if (clearQueryOnOpen) clearClosedQuery();
         },
         toggle: () => (isOpen.value ? close() : open()),
         setActive: (key: string) => {

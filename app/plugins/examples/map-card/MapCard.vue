@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue';
+import { computed, onMounted, ref, watch } from 'vue';
 import type { ToolCardContext } from '@or3/plugin-sdk/cards';
 import { getKvByName } from '~/db/kv';
 
@@ -9,21 +9,29 @@ const props = defineProps<{
         { latitude: number; longitude: number; place: string }
     >;
 }>();
-const googleKey = ref('');
+const googleKey = ref<string>();
 const feedback = ref('');
 const opening = ref(false);
-onMounted(async () => {
-    try {
-        const setting = await getKvByName('example:map:google-embed-key');
-        if (!props.card.signal.aborted && typeof setting?.value === 'string')
-            googleKey.value = setting.value;
-    } catch {
-        // The default map remains available without an optional Google key.
-    }
+onMounted(() => {
+    watch(() => props.card.signal, async (signal, _, onCleanup) => {
+        let current = true;
+        onCleanup(() => { current = false; });
+        googleKey.value = undefined;
+        try {
+            const setting = await getKvByName('example:map:google-embed-key');
+            if (current && !signal.aborted && typeof setting?.value === 'string') {
+                googleKey.value = setting.value;
+            }
+        } catch {
+            // The default map remains available without an optional Google key.
+        } finally {
+            if (current && !signal.aborted) googleKey.value ??= '';
+        }
+    }, { immediate: true, flush: 'sync' });
 });
 const embedUrl = computed(() => {
     const point = props.card.result;
-    if (!point) return undefined;
+    if (!point || googleKey.value === undefined) return undefined;
     if (googleKey.value)
         return 'https://www.google.com/maps/embed/v1/place?' + new URLSearchParams({
             key: googleKey.value,
@@ -78,6 +86,7 @@ async function openMap() {
             loading="lazy"
             class="block h-[300px] w-full border-0"
         />
+        <div v-else-if="card.result" class="h-[300px]" aria-busy="true" />
         <p v-else class="m-0! p-5">Map unavailable.</p>
         <template #footer>
             <div class="flex flex-wrap items-center justify-between gap-3">

@@ -246,7 +246,7 @@ const unavailable = computed(() => platforms.filter(id => platformStatus.value[i
                             </button>
                         </li>
                     </ul>
-                    <p v-else class="secondary" role="status">{{ loading ? 'Loading models…' : term ? 'No models match “' + query.trim() + '”.' : 'No models in the catalog.' }}</p>
+                    <p v-else class="secondary" :class="{ 'or3-loading-delay': loading }" role="status">{{ loading ? 'Loading models…' : term ? 'No models match “' + query.trim() + '”.' : 'No models in the catalog.' }}</p>
                 </div>
                 <fieldset v-if="curated" class="model-section">
                     <legend>Include a whole service</legend>
@@ -281,7 +281,7 @@ const unavailable = computed(() => platforms.filter(id => platformStatus.value[i
         </div>
         <footer class="model-footer">
             <p role="status" aria-label="Selection summary" class="member-summary">
-                <strong>{{ summaryCount }}</strong>
+                <strong :class="{ 'or3-loading-delay': loading && !catalog.length }">{{ summaryCount }}</strong>
                 <span v-if="summaryDetail" class="secondary truncate" :title="summaryDetail">{{ summaryDetail }}</span>
             </p>
             <div class="footer-actions">

@@ -303,14 +303,22 @@ describe('useCommandPalette', () => {
         expect(executePaletteAction).not.toHaveBeenCalled();
     });
 
-    it('releases image object URLs when the selection changes and on close', async () => {
-        const cleanup = vi.fn();
-        hydratePreview.mockResolvedValue({
-            title: 'Image',
-            categoryId: 'image',
-            imageObjectUrl: 'blob:one',
-            cleanup,
-        } satisfies PalettePreview);
+    it('releases image object URLs after replacement hydrates and after close leave completes', async () => {
+        const cleanupOne = vi.fn();
+        const cleanupTwo = vi.fn();
+        hydratePreview
+            .mockResolvedValueOnce({
+                title: 'Image one',
+                categoryId: 'image',
+                imageObjectUrl: 'blob:one',
+                cleanup: cleanupOne,
+            } satisfies PalettePreview)
+            .mockResolvedValueOnce({
+                title: 'Image two',
+                categoryId: 'image',
+                imageObjectUrl: 'blob:two',
+                cleanup: cleanupTwo,
+            } satisfies PalettePreview);
 
         const palette = useCommandPalette();
         palette.open();
@@ -324,17 +332,25 @@ describe('useCommandPalette', () => {
         expect(palette.preview.value?.imageObjectUrl).toBe('blob:one');
 
         palette.setActive('chat:b');
-        expect(cleanup).toHaveBeenCalledTimes(1);
+        // Previous preview stays painted while the replacement hydrates.
+        expect(cleanupOne).not.toHaveBeenCalled();
+        expect(palette.preview.value?.imageObjectUrl).toBe('blob:one');
 
         await Promise.resolve();
         await Promise.resolve();
+        await Promise.resolve();
+        expect(cleanupOne).toHaveBeenCalledTimes(1);
+        expect(palette.preview.value?.imageObjectUrl).toBe('blob:two');
+
         palette.query.value = 'image';
         palette.close();
-        expect(cleanup).toHaveBeenCalledTimes(2);
-        expect(palette.preview.value).toBeNull();
-        // The query stays for the leave transition, then clears.
+        // Both query and preview stay for the leave transition, then clear.
+        expect(cleanupTwo).not.toHaveBeenCalled();
+        expect(palette.preview.value?.imageObjectUrl).toBe('blob:two');
         expect(palette.query.value).toBe('image');
         palette.resetAfterClose();
+        expect(cleanupTwo).toHaveBeenCalledTimes(1);
+        expect(palette.preview.value).toBeNull();
         expect(palette.query.value).toBe('');
     });
 

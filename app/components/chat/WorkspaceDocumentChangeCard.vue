@@ -27,13 +27,16 @@ let stop: (() => void) | undefined;
 let subscription: { unsubscribe: () => void } | undefined;
 let disposed = false;
 let refreshGeneration = 0;
+const LOADING_CHANGE_STATUS = 'Loading document change…';
 const status = computed(() => !available.value ? 'Document or originating workspace unavailable'
     : requestPrepared.value ? 'Fresh-read request added to your draft · Send it to prepare a new proposal'
     : stale.value ? change.value?.status === 'applied' ? 'Document changed · View history to preserve later edits' : 'Document changed · Update proposal from a new read'
     : change.value?.status === 'applied' ? 'Changes saved locally'
     : change.value?.status === 'undone' ? 'Change undone locally'
     : change.value?.status === 'discarded' ? 'Changes discarded'
-    : pending.value ? 'Review changes before saving' : 'Loading document change…');
+    : pending.value ? 'Review changes before saving' : LOADING_CHANGE_STATUS);
+// Hold the initial loading copy back briefly so a fast read never flashes it.
+const statusLoading = computed(() => status.value === LOADING_CHANGE_STATUS);
 
 function captureOrigin() {
     return captureWorkspaceOperation({ subject: null, workspaceId: props.receipt.workspaceId,
@@ -176,7 +179,7 @@ onBeforeUnmount(() => { disposed = true; refreshGeneration += 1; stop?.(); subsc
 <template>
     <section class="mt-2 rounded-[var(--md-border-radius)] border border-[var(--md-outline-variant)] p-3 text-sm" aria-label="Document changes">
         <p class="font-medium text-[var(--md-on-surface)]">{{ receipt.source.title }}</p>
-        <p role="status" class="mt-1 text-xs text-[var(--md-on-surface-variant)]">{{ status }}</p>
+        <p role="status" class="mt-1 text-xs text-[var(--md-on-surface-variant)]" :class="{ 'or3-loading-delay': statusLoading }">{{ status }}</p>
         <div class="mt-2 flex flex-wrap gap-2">
             <UButton size="touch" v-if="pending" label="Review changes" color="neutral" variant="outline" class="min-h-11" :disabled="busy || !available || stale" @click="review" />
             <UButton size="touch" v-if="pending && stale" label="Update proposal" color="neutral" variant="outline" :disabled="busy || !available || requestPrepared" @click="updateProposal" />

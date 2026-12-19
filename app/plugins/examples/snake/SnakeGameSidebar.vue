@@ -31,7 +31,7 @@
                 </button>
             </div>
 
-            <div v-if="loading" class="loading-state">
+            <div v-if="loading" class="loading-state or3-loading-delay">
                 <p>Loading scores...</p>
             </div>
 
@@ -111,7 +111,6 @@ const {
     items: scores,
     loading,
     error,
-    refresh,
 } = usePostsList('snake-game-score', {
     limit: 100,
 });
@@ -181,8 +180,6 @@ async function clearAllScores() {
         // Also clear localStorage high score
         localStorage.removeItem('snake-high-score');
 
-        // Refresh the list
-        await refresh();
     } catch (err) {
         // Handle clear scores failure
     }

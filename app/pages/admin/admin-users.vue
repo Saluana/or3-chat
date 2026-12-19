@@ -56,6 +56,7 @@
                         <UButton
                             v-if="!user.isAdmin"
                             @click="() => grantAdmin(user.userId, user.email)"
+                            :disabled="pending || !!revokingUserId || !!grantingUserId"
                             :loading="grantingUserId === user.userId"
                             color="primary"
                             size="sm"
@@ -85,7 +86,7 @@
                     </UButton>
                 </div>
 
-                <div class="or3-view-stack">
+                <div class="or3-view-stack" :aria-busy="pending" :inert="pending && hasLoadedAdmins">
                 <Transition name="or3-reveal" @before-leave="makeLeavingInert">
                 <div v-if="showSkeleton" class="or3-loading-delay space-y-2">
                     <div v-for="i in 3" :key="i" class="h-12 bg-[var(--md-surface-container-highest)] rounded animate-pulse" />
@@ -118,6 +119,7 @@
                         
                         <UButton
                             @click="() => revokeAdmin(admin.userId, admin.email)"
+                            :disabled="pending || !!grantingUserId || !!revokingUserId"
                             :loading="revokingUserId === admin.userId"
                             color="error"
                             variant="soft"
@@ -186,23 +188,29 @@ const error = ref<Error | null>(null);
 const hasLoadedAdmins = ref(false);
 
 const showSkeleton = computed(() =>
-    pending.value || (!hasLoadedAdmins.value && !error.value)
+    !hasLoadedAdmins.value && !error.value
 );
 
+let revision = 0;
+onBeforeUnmount(() => { revision++; });
 async function refreshAdmins() {
+    const request = ++revision;
     pending.value = true;
     error.value = null;
     try {
         const response = await $fetch<{ admins: Admin[]; grantsEnforced?: boolean }, '/api/admin/admin-users'>('/api/admin/admin-users', {
             credentials: 'include',
         });
+        if (request !== revision) return;
         admins.value = response.admins ?? [];
         grantsEnforced.value = response.grantsEnforced ?? null;
     } catch (err: unknown) {
+        if (request !== revision) return;
         admins.value = [];
         error.value =
             new Error(getMessage(err, 'Unable to load admins'));
     } finally {
+        if (request !== revision) return;
         hasLoadedAdmins.value = true;
         pending.value = false;
     }

@@ -46,7 +46,7 @@
                 />
             </div>
 
-            <div class="or3-view-stack">
+            <div class="or3-view-stack" :aria-busy="pending" :inert="pending && hasLoaded">
             <Transition name="or3-reveal" @before-leave="makeLeavingInert">
             <!-- Loading State -->
             <div v-if="showSkeleton" class="or3-loading-delay space-y-4">
@@ -102,7 +102,7 @@
                 <!-- Pagination -->
                 <div class="flex flex-col gap-3 pt-4 sm:flex-row sm:items-center sm:justify-between">
                     <div class="text-sm opacity-70">
-                        Showing {{ (page - 1) * perPage + 1 }}–{{ (page - 1) * perPage + workspaces.length }} of {{ total }} workspaces
+                        Showing {{ (displayedPage - 1) * perPage + 1 }}–{{ (displayedPage - 1) * perPage + workspaces.length }} of {{ total }} workspaces
                     </div>
                     <div class="flex gap-2">
                         <UButton
@@ -169,7 +169,7 @@ const hasLoaded = ref(false);
 const { getMessage } = useApiError();
 
 const showSkeleton = computed(() =>
-    pending.value || (!hasLoaded.value && !error.value)
+    !hasLoaded.value && !error.value
 );
 
 // Debounce search
@@ -185,7 +185,11 @@ async function navigateToWorkspace(id: string) {
     }
 }
 
+let revision = 0;
+const displayedPage = ref(1);
+onBeforeUnmount(() => { revision++; });
 async function refreshWorkspaces() {
+    const request = ++revision;
     pending.value = true;
     error.value = null;
     try {
@@ -202,14 +206,18 @@ async function refreshWorkspaces() {
             }
         );
 
+        if (request !== revision) return;
+        displayedPage.value = page.value;
         workspaces.value = response.items ?? [];
         total.value = response.total ?? 0;
     } catch (err: unknown) {
+        if (request !== revision) return;
         workspaces.value = [];
         total.value = 0;
         error.value =
             new Error(getMessage(err, 'Unable to load workspaces'));
     } finally {
+        if (request !== revision) return;
         hasLoaded.value = true;
         pending.value = false;
     }
@@ -222,12 +230,10 @@ onMounted(() => {
 // Reset page when filters change
 watch([debouncedSearch, showDeleted], () => {
     page.value = 1;
-    if (!import.meta.client) return;
-    void refreshWorkspaces();
-});
+}, { flush: 'sync' });
 
-watch([page, perPage], () => {
-    if (!import.meta.client) return;
-    void refreshWorkspaces();
+// Vue batches a filter edit and the resulting page reset into one request.
+watch([debouncedSearch, showDeleted, page, perPage], () => {
+    if (import.meta.client) void refreshWorkspaces();
 });
 </script>

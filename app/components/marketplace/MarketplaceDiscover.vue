@@ -192,7 +192,7 @@ function clearSearch(): void {
 
 async function closeDetail(): Promise<void> {
     const previousPlugin = selectedPluginId.value;
-    selectionGeneration++;
+    const closing = ++selectionGeneration;
     confirmationBusy.value = false;
     selectedPluginId.value = null;
     installRequestId.value = null;
@@ -204,6 +204,7 @@ async function closeDetail(): Promise<void> {
         workspace: undefined, installRequest: undefined, acquisition: undefined, rollout: undefined, setup: undefined } });
     await nextTick();
     await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+    if (closing !== selectionGeneration || selectedPluginId.value) return;
     if (isMobile.value) {
         if (previousPlugin) document.querySelector<HTMLButtonElement>(
             `[data-marketplace-plugin="${CSS.escape(previousPlugin)}"]`
@@ -906,7 +907,7 @@ function blockActionLabel(block: { action: string }): string | null {
 </script>
 
 <template>
-    <div class="dashboard-page-frame" data-testid="marketplace-discover">
+    <div class="dashboard-page-frame or3-view-stack" data-testid="marketplace-discover">
         <section v-if="linkWorkspaceMismatch" class="rounded-lg border border-(--ui-border) p-4 text-sm" role="alert" data-testid="marketplace-workspace-mismatch">
             <p>This plugin link belongs to another workspace. Choose that workspace to continue the same review.</p>
             <UButton size="sm" color="neutral" variant="soft" class="mt-2" @click="navigation.openPage('workspaces', 'manage')">Choose workspace</UButton>

@@ -11,7 +11,7 @@
                 color="error"
                 variant="soft"
                 :loading="bulkDisabling"
-                :disabled="webhooks.length === 0"
+                :disabled="busy || webhooks.length === 0"
                 @click="disableAll"
             >
                 Disable All Webhooks
@@ -22,7 +22,9 @@
         <WebhooksList
             :show-heading="false"
             :webhooks="webhooks"
-            :loading="pending"
+            :loading="initialLoading"
+            :inert="busy"
+            :aria-busy="busy"
             :error-message="errorMessage"
             :testing-id="testingId"
             :test-result="testResult"
@@ -37,6 +39,7 @@
         </div>
 
         <WebhookForm
+            :key="scopeRevision"
             v-model:open="formOpen"
             :webhook="editingWebhook"
             @saved="handleSaved"
@@ -68,7 +71,9 @@ const {
     openCreate,
     openEdit,
     openLogs,
-    pending,
+    busy,
+    initialLoading,
+    scopeRevision,
     sendTestPing,
     testResult,
     testingId,

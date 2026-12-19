@@ -16,7 +16,8 @@
                             </h1>
                         </div>
                         <div
-                            v-if="currentStep"
+                            :class="{ invisible: isLoading || !currentStep }"
+                            :aria-hidden="isLoading || !currentStep"
                             class="flex items-center gap-3"
                         >
                             <span class="text-sm text-[var(--md-secondary)]">
@@ -24,7 +25,8 @@
                             </span>
                             <div class="h-1.5 w-24 overflow-hidden rounded-full bg-[var(--md-border-color)]">
                                 <div
-                                    class="h-full rounded-full bg-[var(--md-primary)] transition-[width] duration-200 ease-out"
+                                    v-if="!isLoading && currentStep"
+                                    class="h-full rounded-full bg-[var(--md-primary)] motion-safe:transition-[width] duration-200 ease-out"
                                     :style="{ width: progressPercent + '%' }"
                                 />
                             </div>
@@ -34,7 +36,7 @@
 
                 <div
                     v-if="isLoading"
-                    class="rounded-[var(--md-border-radius)] border-[length:var(--md-border-width)] border-[color:var(--md-border-color)] bg-[var(--md-surface)] px-5 py-8 text-sm"
+                    class="or3-loading-delay rounded-[var(--md-border-radius)] border-[length:var(--md-border-width)] border-[color:var(--md-border-color)] bg-[var(--md-surface)] px-5 py-8 text-sm"
                 >
                     Loading setup…
                 </div>

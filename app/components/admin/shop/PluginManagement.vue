@@ -32,7 +32,7 @@ onMounted(load);
         <ShopPermissions v-if="plugin.release" :permissions="plugin.release.permissions" />
         <div>
             <h3 class="font-semibold">Recent installations</h3>
-            <p v-if="state === 'loading'">Checking installation history…</p>
+            <p v-if="state === 'loading'" class="or3-loading-delay">Checking installation history…</p>
             <UButton v-else-if="state === 'error'" color="neutral" variant="link" @click="load">Retry loading history</UButton>
             <p v-else-if="!history.length">No installations recorded.</p>
             <details v-for="op in history" :key="op.operationId" class="py-2">

@@ -1,5 +1,8 @@
 <template>
-    <div class="widget-skeleton" data-widget-loading="true" role="status">
+    <!-- Reserves the widget's room at once but stays invisible for its first
+         ~180ms (or3-loading-delay), so fast loads never flash a skeleton. The
+         pulse runs on the bars, so it composes with the root's reveal. -->
+    <div class="widget-skeleton or3-loading-delay" data-widget-loading="true" role="status">
         <span class="sr-only">Loading widget…</span>
         <i aria-hidden="true" /><i aria-hidden="true" /><i aria-hidden="true" />
     </div>
