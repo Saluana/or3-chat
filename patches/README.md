@@ -18,22 +18,6 @@ The patch retains OR3's SVGO optimization for bundled client icons so the
 initial bundle stays within its asset budget. Remove it after qualifying an
 upstream release with equivalent client bundle optimization.
 
-## or3-scroll 0.1.6
-
-Carries the matching upstream scroller fixes: pre-paint measurement settlement,
-immediate observer compensation with deferred row recycling (and pre-paint refill
-for contractions beyond overscan), deferred observation of rows mounted by that
-refill, same-key
-reconciliation avoidance, unclipped row formatting contexts, and cancellable
-smooth navigation that follows a growing bottom. During touch momentum, anchor
-corrections shift the rendered rows until scroll settles so writing scrollTop
-does not stop the gesture. Near the bottom, extend the track to the measured
-height minus the active touch offset so a streaming reply stays reachable
-above the composer without moving the viewport. Defer shrinkage until the
-gesture ends. The intentional non-passive
-wheel listener remains to protect browsing intent. Remove after qualifying an
-upstream release with the native browser scroll canary.
-
 ## streamdown-vue 2.0.0
 
 Carries the matching upstream renderer fixes in both ESM and CommonJS: native

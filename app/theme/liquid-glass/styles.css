@@ -882,11 +882,6 @@ html[data-theme='liquid-glass'] .theme-loader .rl-dots span {
     background: var(--md-on-surface-variant);
 }
 
-/* The in-app Reduced motion preference also removes the button press scale. */
-html[data-theme='liquid-glass'][data-motion-resolved='reduced'] :is(button, a):active {
-    scale: none !important;
-}
-
 /* ── Dark mode overrides ── */
 html[data-theme='liquid-glass'].dark {
     /* The container ladder lives in theme.ts; these two are not registered tokens. */
@@ -1849,19 +1844,6 @@ html[data-theme='liquid-glass'] .document-ai-dialog-settings :is(.tool-group-lis
     padding-inline: 0;
 }
 
-/* Liquid Glass's primary is black/white; the sidebar welcome card uses the brand blue. */
-html[data-theme='liquid-glass'] .sb-welcome {
-    --sb-welcome-accent: var(--liquid-glass-brand-accent);
-    --sb-welcome-on-accent: #ffffff;
-}
-
-/* A solid blue block glares on dark surfaces; use the same tonal fill as the rail's "+". */
-html.dark[data-theme='liquid-glass'] .sb-welcome {
-    --sb-welcome-primary-bg: color-mix(in srgb, var(--liquid-glass-brand-accent) 24%, var(--md-surface));
-    --sb-welcome-primary-fg: color-mix(in srgb, var(--liquid-glass-brand-accent) 50%, #ffffff);
-    --sb-welcome-primary-hover: color-mix(in srgb, var(--liquid-glass-brand-accent) 32%, var(--md-surface));
-}
-
 /* Desktop: the icon rail runs the full sidebar height. The header's first 64px
    is the rail's top slot and holds the collapse toggle, so the toggle stays put
    when the panel collapses; the logo starts on the panel's content edge. */
@@ -1906,6 +1888,13 @@ html.dark[data-theme='liquid-glass'] .sb-welcome {
         --tw-ring-shadow: 0 0 #0000 !important;
         --tw-ring-offset-shadow: 0 0 #0000 !important;
         opacity: 1 !important;
+    }
+
+    /* Keep the focus ring clear of the filled buttons' blue glass. */
+    html[data-theme='liquid-glass'] .welcome-card .welcome-card-connect:focus-visible,
+    html[data-theme='liquid-glass'] .sb-welcome .sb-welcome-primary:focus-visible,
+    html[data-theme='liquid-glass'] .chat-input-main :is(.chat-input-send-btn, .chat-input-stop-btn):focus-visible {
+        outline-offset: var(--app-focus-ring-offset, 2px) !important;
     }
 
     /* Primary row buttons share the visible row's bounds. Secondary actions
@@ -2144,7 +2133,7 @@ html[data-theme='liquid-glass'] :is(.liquid-glass2-chat-dropper.chat-input-main,
 
 /* Pointer light: the glass brightens where the pointer is (behavior.ts sets the point). */
 @media (hover: hover) {
-    html[data-theme='liquid-glass'] :is(.chat-empty-action, .chat-scroll-to-bottom,
+    html[data-theme='liquid-glass']:not([data-motion-resolved='reduced']) :is(.chat-empty-action, .chat-scroll-to-bottom,
         .liquid-glass2-chat-dropper.chat-input-main, .section-card)[data-lg-lit] {
         background-image: radial-gradient(160px circle at var(--lg-px, 50%) var(--lg-py, 50%),
             var(--lg-light), transparent 70%) !important;
@@ -2184,17 +2173,26 @@ html[data-theme='liquid-glass'] :is(.chat-input-attachment-btn > button, .chat-i
     box-shadow: var(--lg-rim), var(--lg-hairline) !important;
 }
 
-/* The send button: tinted glass in the accent, lit from above. */
+/* Tinted glass in the accent, lit from above. */
 html[data-theme='liquid-glass'] .chat-input-send-btn:not(:disabled, [aria-disabled='true']),
 html[data-theme='liquid-glass'] :is(.welcome-card-connect, .sb-welcome-primary) {
-    background: linear-gradient(180deg, color-mix(in srgb, var(--md-primary) 82%, #fff) 0%, var(--md-primary) 55%,
-            color-mix(in srgb, var(--md-primary) 85%, #000) 100%) !important;
+    --lg-action-fill: var(--md-primary);
+    background: linear-gradient(180deg, color-mix(in srgb, var(--lg-action-fill) 82%, #fff) 0%, var(--lg-action-fill) 55%,
+            color-mix(in srgb, var(--lg-action-fill) 85%, #000) 100%) !important;
     box-shadow: inset 0 1px 0 rgb(255 255 255 / 45%), inset 0 -1px 1px rgb(0 0 0 / 12%),
         0 0 0 0.5px color-mix(in srgb, var(--md-primary) 70%, #000), 0 4px 12px -4px
             color-mix(in srgb, var(--md-primary) 65%, transparent) !important;
 }
 html[data-theme='liquid-glass'] :is(.welcome-card-connect, .sb-welcome-primary) {
     border-radius: 999px !important;
+
+    &:enabled:hover { --lg-action-fill: var(--md-primary-hover); }
+}
+/* The white labels need a deeper blue beneath the highlight. */
+html[data-theme='liquid-glass']:not(.dark) :is(.welcome-card-connect, .sb-welcome-primary) {
+    --lg-action-fill: var(--md-primary-hover);
+
+    &:enabled:hover { --lg-action-fill: var(--md-primary-active); }
 }
 /* Text scrolls under the clear composer; a fade to a solid colour would read as a slab. */
 html[data-theme='liquid-glass'] .ai-composer-fade {
@@ -2281,6 +2279,13 @@ html[data-theme='liquid-glass'] :is(.welcome-card, .app-modal--dashboard) {
 }
 html[data-theme='liquid-glass'] .welcome-card {
     max-width: 420px !important;
+}
+html[data-theme='liquid-glass']:not(.dark) .welcome-card {
+    --welcome-link: var(--md-primary-shade);
+}
+/* The blue atmosphere behind the text softens the normal accent too much. */
+html[data-theme='liquid-glass']:not(.dark) :is(.or3-prose a, .unified-sb-item-active .sb-btn-title) {
+    color: var(--md-primary-shade);
 }
 html[data-theme='liquid-glass'] .welcome-card-body { padding: 32px 24px 20px; }
 html[data-theme='liquid-glass'] .welcome-card-intro { padding: 0 12px; }
@@ -2483,8 +2488,12 @@ html[data-theme='liquid-glass'] button[role='switch']:active [data-slot='thumb']
         }
     }
 }
-html[data-theme='liquid-glass'][data-motion-resolved='reduced'] :is(button, a):is(:hover, :active) {
+html[data-theme='liquid-glass'][data-motion-resolved='reduced'] :is(button, a):is(:hover, :active),
+html[data-theme='liquid-glass'][data-motion-resolved='reduced'] button[role='switch']:active [data-slot='thumb'] {
     scale: none !important;
+}
+html[data-theme='liquid-glass'][data-motion-resolved='reduced'] .chat-input-bottom-controls button:active {
+    transform: none !important;
 }
 html[data-theme='liquid-glass'] .chat-input-attachment-image {
     object-fit: contain;
@@ -3040,11 +3049,13 @@ html.dark[data-theme='liquid-glass'] .workspace-tab-wrap.is-visible:not(.is-acti
         }
     }
 }
-/* The editor scroller clipped glyphs that overhang their box (the W of
-   "Write"); 2px of room inside it, pulled back so the text does not move. */
-html[data-theme='liquid-glass'] .liquid-glass2-chat-dropper.chat-input-main--multiline .chat-input-editor-container {
-    padding-inline-start: 2px !important;
-    margin-inline-start: -2px !important;
+/* Give overhanging glyphs room in the scroller only when controls are stacked.
+   On wide desktops the draft still needs the inset beside Attach and Settings. */
+@media (width < 768px), (pointer: coarse) {
+    html[data-theme='liquid-glass'] .liquid-glass2-chat-dropper.chat-input-main--multiline .chat-input-editor-container {
+        padding-inline-start: 2px !important;
+        margin-inline-start: -2px !important;
+    }
 }
 @media (min-width: 768px) {
     @container (max-width: 480px) {
@@ -3130,5 +3141,38 @@ html[data-theme='liquid-glass'] .workspace-chrome--mobile .workspace-chrome-mobi
         --lg-sheen: none;
         background: color-mix(in srgb, var(--md-surface) 85%, var(--lg-pane)) !important;
         box-shadow: var(--lg-hairline), var(--lg-lift-lg) !important;
+    }
+}
+
+/* Preserve the surface hierarchy without sampling content behind it. */
+@media (prefers-reduced-transparency: reduce) {
+    html[data-theme='liquid-glass'] {
+        --lg-clear: var(--md-surface) !important;
+        --lg-clear-hover: var(--md-surface-hover) !important;
+        --lg-card: var(--md-menu-surface, var(--md-surface)) !important;
+        --lg-pane: var(--md-menu-surface, var(--md-surface)) !important;
+        --lg-frost-clear: none;
+        --lg-frost-card: none;
+        --lg-frost-pane: none;
+    }
+
+    /* These controls normally override the shared tint or frost locally. */
+    @layer utilities {
+        html[data-theme='liquid-glass'] :is(
+            .liquid-glass2-chat-dropper.chat-input-main, .document-ai-composer,
+            .workspace-tab-wrap.is-active .workspace-tab, .theme-studio-tab.active, .theme-mode-option.active,
+            .document-inspector .inspector-tabs [role='tablist'] > div.absolute
+        ) {
+            background-color: var(--lg-card) !important;
+        }
+        html[data-theme='liquid-glass'] :is(
+            .workspace-tab-wrap.is-visible, .theme-studio-tab.active, .theme-mode-option.active,
+            .document-inspector .inspector-tabs [role='tablist'] > div.absolute,
+            .fixed.inset-0[data-state]:not([role='dialog']), [data-welcome-backdrop],
+            button[role='switch']:active [data-slot='thumb']
+        ) {
+            -webkit-backdrop-filter: none !important;
+            backdrop-filter: none !important;
+        }
     }
 }

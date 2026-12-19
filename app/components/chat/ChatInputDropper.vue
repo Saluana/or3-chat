@@ -127,6 +127,8 @@
                             @focus="onFallbackFocus"
                             @blur="pendingFocusAfterInit = false"
                             @pointerdown="onFallbackInteract"
+                            @compositionstart="onFallbackComposition"
+                            @compositionend="onFallbackComposition"
                             @input="onFallbackInput"
                             @keydown="onFallbackKeydown"
                             @paste="onFallbackPaste"
@@ -677,10 +679,47 @@ function plainTextDoc(value: string): JSONContent {
     })) };
 }
 
-function readFallbackText(el: HTMLElement): string {
+function readFallbackText(el: HTMLElement, partial = false): string {
+    // Native Enter creates a new paragraph. innerText on their parent adds
+    // two line breaks between paragraphs, inserting a blank line on upgrade.
+    const blocks = Array.from(el.children);
+    if (blocks.length && blocks.length === el.childNodes.length &&
+        blocks.every((block): block is HTMLElement => block instanceof HTMLElement && block.matches('p, div'))) {
+        return blocks.map((block, index) => {
+            const text = block.childElementCount ? block.innerText ?? block.textContent ?? '' : block.textContent ?? '';
+            // The final break holds the caret after Shift+Enter. A range
+            // ending at that caret already excludes this placeholder.
+            return partial && index === blocks.length - 1 ? text : text.replace(/\n$/, '');
+        }).join('\n');
+    }
     const raw = (el.innerText ?? el.textContent ?? '').replace(/\r\n?/g, '\n');
-    if (raw === '\n') return '';
+    if (partial) return raw;
     return raw.endsWith('\n') ? raw.slice(0, -1) : raw;
+}
+
+/** Map the native caret or selection to the paragraphs created by plainTextDoc. */
+function fallbackSelection(el: HTMLElement, text: string) {
+    const selection = el.ownerDocument.getSelection();
+    if (!selection?.anchorNode || !selection.focusNode ||
+        !el.contains(selection.anchorNode) || !el.contains(selection.focusNode)) return;
+    const position = (node: globalThis.Node, offset: number) => {
+        // The common one-line case needs no DOM copy.
+        if (node.nodeValue === text && !text.includes('\n')) return 1 + offset;
+        const range = el.ownerDocument.createRange();
+        range.selectNodeContents(el);
+        range.setEnd(node, offset);
+        const prefix = el.ownerDocument.createElement('div');
+        prefix.append(range.cloneContents());
+        // Detached elements don't include BR in innerText.
+        for (const br of prefix.querySelectorAll('br')) br.replaceWith('\n');
+        const before = readFallbackText(prefix, true);
+        if (!text.startsWith(before)) return;
+        // ProseMirror counts both the closing and opening paragraph boundaries.
+        return 1 + before.length + (before.match(/\n/g)?.length ?? 0);
+    };
+    const from = position(selection.anchorNode, selection.anchorOffset);
+    const to = selection.isCollapsed ? from : position(selection.focusNode, selection.focusOffset);
+    if (from !== undefined && to !== undefined) return { from, to };
 }
 
 function syncFallbackElementText(text: string): void {
@@ -812,6 +851,7 @@ let editorInitPromise: Promise<void> | null = null;
 let idleEditorTimer: ReturnType<typeof setTimeout> | undefined;
 let idleEditorCallbackId: number | undefined;
 let typingUpgradeTimer: ReturnType<typeof setTimeout> | undefined;
+let fallbackComposing = false;
 let pendingFocusAfterInit = false;
 let pendingRestoredEditorJson: Record<string, unknown> | undefined;
 
@@ -831,7 +871,7 @@ function cancelIdleEditorInit(): void {
 }
 
 function ensureEditorInitialized(): Promise<void> {
-    if (!process.client || componentDisposed) return Promise.resolve();
+    if (!process.client || componentDisposed || fallbackComposing) return Promise.resolve();
     if (editor.value && !editor.value.isDestroyed) return Promise.resolve();
     cancelIdleEditorInit();
     if (!editorInitPromise) {
@@ -896,14 +936,22 @@ function scheduleIdleSettingsWarm(): void {
 }
 
 function schedulePostTypingUpgrade(): void {
-    if (!process.client || componentDisposed || editor.value || editorInitPromise) return;
-    if (typingUpgradeTimer !== undefined) clearTimeout(typingUpgradeTimer);
+    if (!process.client || componentDisposed || editor.value || editorInitPromise || fallbackComposing) return;
+    cancelIdleEditorInit();
     typingUpgradeTimer = setTimeout(() => {
         typingUpgradeTimer = undefined;
         if (!componentDisposed && !editor.value && !editorInitPromise) {
             void ensureEditorInitialized();
         }
     }, 450);
+}
+
+// Replacing a live IME composition would insert the provisional text and
+// then insert it again when the input method commits the candidate.
+function onFallbackComposition(event: CompositionEvent): void {
+    fallbackComposing = event.type === 'compositionstart';
+    if (fallbackComposing) cancelIdleEditorInit();
+    else schedulePostTypingUpgrade();
 }
 
 function onFallbackInteract(): void {
@@ -938,7 +986,7 @@ function onFallbackInput(event: Event): void {
 }
 
 function onFallbackKeydown(event: KeyboardEvent): void {
-    if (event.key !== 'Enter' || event.shiftKey || event.isComposing) return;
+    if (event.key !== 'Enter' || event.shiftKey || fallbackComposing || event.isComposing) return;
     if (quotes.value.length || isMobile.value || policyString('workspaceDefaults.composer.desktopEnterBehavior', 'send') === 'newline') return;
     event.preventDefault();
     void handleSend();
@@ -1027,7 +1075,7 @@ async function initializeEditor(replaceExisting = false) {
                 if (next.length) extensions = next;
             }
         } catch {}
-        if (componentDisposed || build !== editorBuild) return;
+        if (componentDisposed || build !== editorBuild || fallbackComposing) return;
 
         const nextEditor = new TipTapEditor({
             extensions,
@@ -1069,6 +1117,8 @@ async function initializeEditor(replaceExisting = false) {
             (document.activeElement === fallbackEl || fallbackEl.contains(document.activeElement))
         );
         const fallbackText = fallbackEl ? readFallbackText(fallbackEl) : '';
+        const nativeSelection = fallbackFocused && fallbackEl && fallbackText && !pendingRestoredEditorJson
+            ? fallbackSelection(fallbackEl, fallbackText) : undefined;
         if (fallbackText && fallbackText !== promptText.value) {
             promptText.value = fallbackText;
         }
@@ -1110,7 +1160,16 @@ async function initializeEditor(replaceExisting = false) {
             if (wasFocused && !componentDisposed && editor.value === nextEditor) {
                 await nextTick();
                 if (!componentDisposed && editor.value === nextEditor && !nextEditor.isDestroyed) {
-                    nextEditor.commands.focus('end');
+                    // A selected passage can coexist with a focused phone
+                    // composer. Refocusing would erase that selection.
+                    const selected = document.getSelection();
+                    if (selected && !selected.isCollapsed && !nextEditor.view.dom.contains(selected.anchorNode)) return;
+                    if (nativeSelection && nextEditor.getText({ blockSeparator: '\n' }) === fallbackText) {
+                        nextEditor.commands.setTextSelection(nativeSelection);
+                        nextEditor.commands.focus();
+                    } else {
+                        nextEditor.commands.focus('end');
+                    }
                 }
             }
         }
@@ -1936,12 +1995,14 @@ const editorContainer = ref<HTMLElement | null>(null);
 const editorMultiline = ref(false);
 const editorOverflowTop = ref(false);
 function updateEditorOverflow() {
-    editorOverflowTop.value = (editorContainer.value?.scrollTop ?? 0) > 1;
+    // A fractional UI scale can leave a couple of pixels of scroll even
+    // when every line fits. Keep the first line legible in that case.
+    editorOverflowTop.value = (editorContainer.value?.scrollTop ?? 0) > 3;
 }
 function updateEditorMultiline() {
     const ed = editor.value;
-    const dom = ed && !ed.isDestroyed ? ed.view.dom as HTMLElement : null;
-    if (!dom?.isConnected || ed!.isEmpty) {
+    const dom = ed && !ed.isDestroyed ? ed.view.dom : fallbackEditorRef.value;
+    if (!dom?.isConnected || (ed ? ed.isEmpty : !promptText.value)) {
         editorMultiline.value = false;
     } else if (!editorMultiline.value) {
         const lineHeight = Number.parseFloat(getComputedStyle(dom).lineHeight) || 24;
@@ -1959,16 +2020,20 @@ watch(showTouchQuote, async (visible, previous) => {
 });
 let editorResizeObserver: ResizeObserver | undefined;
 let multilineFrame = 0;
-watch(editor, async (ed) => {
+// The plain-text editor can wrap long before typing pauses for TipTap.
+// Observe both editors without measuring layout on every keystroke.
+watch([editor, fallbackEditorRef], async ([ed, fallback]) => {
     editorResizeObserver?.disconnect();
     await nextTick();
-    if (!ed || ed !== editor.value || ed.isDestroyed || typeof ResizeObserver === 'undefined') return;
+    if (componentDisposed || ed !== editor.value || fallback !== fallbackEditorRef.value ||
+        ed?.isDestroyed || typeof ResizeObserver === 'undefined') return;
+    const dom = ed?.view.dom ?? fallback;
+    if (!dom) return;
     editorResizeObserver ??= new ResizeObserver(() => {
         cancelAnimationFrame(multilineFrame);
         multilineFrame = requestAnimationFrame(updateEditorMultiline);
     });
-    editorResizeObserver.observe(ed.view.dom);
-    updateEditorMultiline();
+    editorResizeObserver.observe(dom);
 });
 watch(promptText, (text) => { if (!text) updateEditorMultiline(); });
 onBeforeUnmount(() => {

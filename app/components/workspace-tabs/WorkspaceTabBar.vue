@@ -1186,6 +1186,11 @@ watch(
         opacity var(--app-motion-duration-fast, 0.15s)
             var(--app-motion-easing-standard, ease);
 }
+/* The strip sizes to the sum of its titles, then shares that width evenly.
+   Leave room for a wider digit or active border so short titles don't ellipsize. */
+.workspace-tab-bar-shell:not(.workspace-tab-bar-shell--mobile) .workspace-tab {
+    margin-inline-end: 2px;
+}
 .workspace-tab:hover {
     background: var(--or3-tab-bg-hover, var(--md-surface-hover));
     box-shadow: var(

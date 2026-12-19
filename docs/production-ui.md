@@ -124,7 +124,8 @@ off-host success marker and receipt (2 hours for hourly, 27 for daily).
 The VM compares the expected image under a separate deployment lock. Only
 the app is recreated with --no-deps. Expect a short interruption. nginx can
 serve previous top-level chunks for 24 hours and shows a retry page for
-gateway failures. A failed lazy import can reload the tab once per new build.
+gateway failures. If a lazy import fails and a newer build is available, Chat offers Reload.
+The user can save their draft before reloading.
 Open streams can disconnect and unsaved input may be lost.
 
 The VM checks the old app before switching. It checks the new image,

@@ -1026,6 +1026,11 @@ html[data-theme='blank'][data-motion-resolved='reduced'] :is(button, a):active {
     scale: none !important;
 }
 
+/* Composer controls use transform for their own press animation. */
+html[data-theme='blank'][data-motion-resolved='reduced'] .chat-input-bottom-controls button:active {
+    transform: none !important;
+}
+
 /* ── Dark mode overrides ── */
 html[data-theme='blank'].dark {
     /* The container ladder lives in theme.ts; these two are not registered tokens. */
@@ -2895,6 +2900,8 @@ html[data-theme='blank'] .document-ai-dialog-settings :is(.tool-group-list, .too
 html[data-theme='blank'] .sb-welcome {
     --sb-welcome-accent: var(--blank-brand-accent);
     --sb-welcome-on-accent: #ffffff;
+    --sb-welcome-primary-bg: color-mix(in srgb, var(--blank-brand-accent) 80%, black);
+    --sb-welcome-primary-hover: color-mix(in srgb, var(--blank-brand-accent) 70%, black);
 }
 
 /* A solid blue block glares on dark surfaces; use the same tonal fill as the rail's "+". */
@@ -2954,6 +2961,12 @@ html.dark[data-theme='blank'] .sb-welcome {
         --tw-ring-shadow: 0 0 #0000 !important;
         --tw-ring-offset-shadow: 0 0 #0000 !important;
         opacity: 1 !important;
+    }
+
+    /* The solid buttons use the focus colour as their background. */
+    html[data-theme='blank'] .welcome-card .welcome-card-connect:focus-visible,
+    html[data-theme='blank'] .chat-input-main :is(.chat-input-send-btn, .chat-input-stop-btn):focus-visible {
+        outline-offset: var(--app-focus-ring-offset, 2px) !important;
     }
 
     /* Primary row buttons share the visible row's bounds. Secondary actions

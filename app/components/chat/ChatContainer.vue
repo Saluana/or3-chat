@@ -198,6 +198,8 @@
                 v-bind="innerInputContainerProps"
                 :inert="workspaceHomeEditorOpen || undefined"
                 @pointerdown.capture="prewarmComposer"
+                @mousedown.capture="deferMobileButtonFocus"
+                @click.capture="deferMobileButtonFocus"
                 @beforeinput.capture.once="prewarmComposer"
                 :class="[
                     'chat-inner-input-container',
@@ -415,7 +417,7 @@ const model = ref(DEFAULT_CHAT_MODEL);
 const pendingPromptId = ref<string | null>(null);
 // Resize (Req 3.4): useElementSize -> reactive width
 const containerRoot: Ref<HTMLElement | null> = ref(null);
-const { width: containerWidth } = useElementSize(containerRoot);
+const { width: containerWidth, height: containerHeight } = useElementSize(containerRoot);
 // Live height emitted directly from component for more precise padding (especially during dynamic editor growth)
 const mobileNav = inject(mobileChatNavigationKey, null);
 const navigationBar = ref<InstanceType<typeof MobilePaneNavigation> | null>(null);
@@ -429,11 +431,14 @@ const effectiveInputHeight = computed(
     () => (emittedInputHeight.value ?? DEFAULT_INPUT_HEIGHT) + (navigationBar.value ? navigationHeight.value : 0)
 );
 
-// Extra scroll padding so list content isn't hidden behind input; add a little more on mobile
-// Account for action buttons that extend below message containers (translate-y-1/2)
+// Keep the last reply and its actions in view on short landscape phones.
+// Shrink only the extra gap above the composer, leaving room for safe areas.
 const bottomPad = computed(() => {
-    const base = Math.round(effectiveInputHeight.value + 84); // Increased buffer for action buttons
-    return isMobile.value ? base + 24 : base; // 24px approximates safe-area + gap
+    const input = effectiveInputHeight.value;
+    if (!isMobile.value) return Math.round(input + 84);
+    const available = containerHeight.value - input;
+    const gap = containerHeight.value ? Math.min(108, Math.max(32, available - 120)) : 108;
+    return Math.round(input + gap);
 });
 
 // Use typed CSSProperties for template binding
@@ -2106,6 +2111,19 @@ const emptyChatEligible = computed(() =>
 const showMobileNavigation = computed(() =>
     mobileNav && mounted.value && isMobile.value && !workspaceHomeEditorOpen.value,
 );
+// Blurring the editor reveals the phone navigation bar. Let the click land
+// before moving the button, including for mouse events synthesized after a tap.
+function deferMobileButtonFocus(event: MouseEvent) {
+    if (!showMobileNavigation.value || event.button !== 0 || !event.detail) return;
+    const field = document.activeElement;
+    if (!field?.matches('[contenteditable="true"], textarea, input') ||
+        !(event.currentTarget instanceof HTMLElement) || !event.currentTarget.contains(field)) return;
+    const button = event.target instanceof Element ? event.target.closest('button') : null;
+    if (!button || button.disabled || button.closest('[data-quote-control]')) return;
+    if (event.type === 'mousedown') event.preventDefault();
+    else button.focus({ preventScroll: true });
+}
+
 const workspaceHomeSessionReady = computed(() => {
     void delegatedWorkspaceGeneration.value;
     const session = authSessionState.value?.session;

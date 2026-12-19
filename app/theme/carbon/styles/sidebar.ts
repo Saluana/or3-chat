@@ -76,7 +76,7 @@ export const sidebarOverrides = {
     // Rail "+" opens the create menu: Carbon's primary icon button (Blue 60 square).
     'button#sidebar.new-chat': {
         ...SidebarRailButtonConfig,
-        class: `${RailButtonClass} w-[48px]! bg-[var(--cds-button-primary)]! text-[var(--cds-icon-on-color)]! hover:bg-[var(--cds-button-primary-hover)]! active:bg-[var(--cds-button-primary-active)]! focus-visible:shadow-[inset_0_0_0_1px_var(--cds-focus),inset_0_0_0_3px_var(--cds-focus-inset)]!`,
+        class: `${RailButtonClass} w-[48px]! bg-[var(--cds-button-primary)]! text-[var(--cds-icon-on-color)]! hover:bg-[var(--cds-button-primary-hover)]! active:bg-[var(--cds-button-primary-active)]! focus-visible:shadow-[var(--carbon-focus-inset-shadow)]!`,
     },
 
     // List page headers: "Home" is a ghost button, "New …" its $link-primary twin.

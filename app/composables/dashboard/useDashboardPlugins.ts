@@ -19,6 +19,7 @@ import {
     createRegistrationHandle,
     type RegistrationHandle,
 } from '~~/shared/plugins/registration-handle';
+import { loadNavigationCode } from '~/utils/navigation-load';
 import { getPluginGateDecision } from '~/utils/plugins/access-gate';
 import type { IconToken } from '~/config/icon-tokens';
 import { getContributionSurfaceSelection } from '~/composables/plugins/contribution-surface-selection';
@@ -775,7 +776,8 @@ export async function resolveDashboardPluginPageComponent(
         comp = toRaw(comp);
     }
     if (isAsyncLoader(comp)) {
-        const loaded = await comp();
+        const loaded = await loadNavigationCode(comp, () =>
+            getDashboardPluginPage(pluginId, pageId) === page);
         if (getDashboardPluginPage(pluginId, pageId) !== page) return;
         // Handle both { default: Component } and direct Component returns
         comp = (typeof loaded === 'object' && 'default' in loaded ? loaded.default : loaded) as Component;

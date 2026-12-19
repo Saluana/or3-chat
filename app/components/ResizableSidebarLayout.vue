@@ -559,6 +559,9 @@ watch(mobileDrawerOpen, async (isOpen) => {
     drawerFocusMoveFrame = requestAnimationFrame(() => {
         drawerFocusMoveFrame = undefined;
         if (isOpen) {
+            // Search may already have focus while the drawer slides in.
+            // Moving it to the first button would dismiss the keyboard.
+            if (sidebarElement.value?.contains(document.activeElement)) return;
             moveDrawerFocus(findFirstDrawerFocusable());
         } else {
             if (drawerTrigger?.isConnected && drawerTrigger.getClientRects().length) {

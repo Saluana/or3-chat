@@ -29,10 +29,10 @@ export const chatOverrides = {
         'aria-label': 'Scroll to bottom',
     },
     // Message actions: M3 standard icon buttons (on-surface-variant, full corners).
-    // Disabled actions (retry/branch/edit while a reply streams) dim and take no hover
-    // fill, so they read as unavailable rather than as filled buttons.
+    // The shared state layer supplies hover/press. The button recipe already
+    // dims disabled glyphs to 38%, so keep the icon's own opacity intact.
     'button.message': {
-        class: 'flex items-center justify-center bg-transparent disabled:bg-transparent aria-disabled:bg-transparent disabled:hover:bg-transparent aria-disabled:hover:bg-transparent disabled:active:bg-transparent disabled:opacity-38 aria-disabled:opacity-38 text-[var(--md-sys-color-on-surface-variant)] hover:bg-[var(--m3-state-hover)] active:bg-[var(--m3-state-pressed)] border-0 rounded-full',
+        class: 'flex items-center justify-center bg-transparent hover:bg-transparent active:bg-transparent disabled:bg-transparent! aria-disabled:bg-transparent! text-[var(--md-sys-color-on-surface-variant)] border-0 rounded-full',
     },
     // Inline edit actions: a text button beside a filled one.
     'button#message.cancel-edit': {

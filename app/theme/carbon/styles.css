@@ -112,6 +112,9 @@ html[data-theme="carbon"] {
     --cds-focus: var(--md-focus-ring);
     --cds-focus-inset: var(--md-focus-ring-inset);
     --cds-focus-inverse: #ffffff;
+    /* Blue 60 is both the primary fill and the focus color on White. Keep
+       the contrasting line one pixel inside the user's outline width. */
+    --carbon-focus-inset-shadow: inset 0 0 0 calc(var(--app-focus-ring-width, 2px) + 1px) var(--cds-focus-inset);
     --cds-highlight: var(--md-primary-container);
     --cds-overlay: var(--md-dialog-backdrop);
     --cds-toggle-off: #8d8d8d;
@@ -1199,12 +1202,11 @@ html[data-theme="carbon"] {
         align-self: center;
         margin-inline-start: auto;
         padding-inline: 8px;
-        color: var(--md-on-surface-variant);
+        color: var(--cds-text-helper);
         font-size: var(--carbon-text-caption);
         line-height: var(--carbon-leading-caption);
         font-variant-numeric: tabular-nums;
         white-space: nowrap;
-        opacity: 0.65;
         cursor: default;
     }
 
@@ -1744,6 +1746,22 @@ html[data-theme='carbon']
         touch-action: manipulation;
     }
 
+    /* Only the switch button toggles its value. Fill the reserved touch
+       area without changing the small 32×16 or regular 48×24 track. */
+    html[data-theme="carbon"] [data-slot="base"][role="switch"] {
+        position: relative;
+    }
+
+    html[data-theme="carbon"] [data-slot="base"][role="switch"]::before {
+        content: '';
+        position: absolute;
+        top: 50%;
+        left: 50%;
+        translate: -50% -50%;
+        width: max(100%, var(--carbon-mobile-control-min));
+        height: var(--carbon-mobile-control-min);
+    }
+
     /* Keep tiny utility text legible without flattening the whole hierarchy. */
     html[data-theme="carbon"] :where(
         .text-xs,
@@ -2047,13 +2065,11 @@ html[data-theme='carbon']
         }
     }
 
-    /*
-     * Mobile workspace chrome: keep the single header row compact while the
-     * Nuxt UI buttons still meet the 40px touch floor from the theme config.
-     */
+    /* Each control owns its full 48px header slot. Enlarging New chat with
+       a pseudo-element would steal taps from the adjacent overflow menu. */
     html[data-theme="carbon"] .workspace-chrome.workspace-chrome--mobile
         .workspace-chrome-active-title {
-        min-height: var(--carbon-mobile-control-min) !important;
+        min-height: var(--or3-workspace-chrome-mobile-size) !important;
         min-width: 0 !important;
         font-size: var(--carbon-mobile-label-text) !important;
         padding-block: 0 !important;
@@ -2065,25 +2081,13 @@ html[data-theme='carbon']
         font-size: var(--carbon-mobile-label-text) !important;
     }
 
-    /*
-     * New-tab control: paint the compact desktop-sized square and let the
-     * pseudo-element extend the hit region (same pattern as the composer).
-     */
-    html[data-theme="carbon"] .workspace-chrome.workspace-chrome--mobile
-        .workspace-chrome-new-tab .workspace-tab-new {
-        position: relative;
-        width: 32px !important;
-        height: 32px !important;
-        min-width: 32px !important;
-        min-height: 32px !important;
-        padding: 0 !important;
-    }
-
-    html[data-theme="carbon"] .workspace-chrome.workspace-chrome--mobile
-        .workspace-chrome-new-tab .workspace-tab-new::before {
-        content: '';
-        position: absolute;
-        inset: -0.375rem;
+    @layer utilities {
+        html[data-theme="carbon"] .workspace-chrome--mobile
+            .workspace-chrome-mobile-leading > button:not(.workspace-chrome-active-title) {
+            min-width: var(--or3-workspace-chrome-mobile-size) !important;
+            min-height: var(--or3-workspace-chrome-mobile-size) !important;
+            padding: 0 !important;
+        }
     }
 
     html[data-theme="carbon"] .workspace-tab-switcher-option {
@@ -2789,8 +2793,16 @@ html[data-theme='carbon'] .chat-empty-action {
     padding: var(--cds-spacing-05);
     transition: background-color var(--cds-duration-fast-02) var(--cds-easing-standard-productive);
 }
-html[data-theme='carbon'] .chat-empty-action:hover { background: var(--cds-layer-hover-01); box-shadow: none; }
-html[data-theme='carbon'] .chat-empty-action:active { background: var(--cds-layer-active-01); }
+/* The underlying ghost button sets important hover and press fills. */
+@layer utilities {
+    html[data-theme='carbon'] .chat-empty-action:not(:disabled, [aria-disabled='true']):hover {
+        background: var(--cds-layer-hover-01) !important;
+        box-shadow: none;
+    }
+    html[data-theme='carbon'] .chat-empty-action:not(:disabled, [aria-disabled='true']):active {
+        background: var(--cds-layer-active-01) !important;
+    }
+}
 html[data-theme='carbon'] .chat-empty-action:focus-visible { outline-color: var(--cds-focus); }
 html[data-theme='carbon'] .chat-empty-action-label {
     font-size: var(--cds-heading-compact-01-font-size);
@@ -3427,6 +3439,12 @@ html[data-theme='carbon'] .sb-welcome-card :is(.sb-welcome-primary, .sb-welcome-
     color: currentColor !important;
 }
 html[data-theme='carbon'] .sb-welcome-card .sb-welcome-primary > .iconify:last-child { display: none; }
+html[data-theme='carbon'] .sb-welcome-card .sb-welcome-primary:active {
+    background: var(--cds-button-primary-active) !important;
+}
+html[data-theme='carbon'] .sb-welcome-card .sb-welcome-primary:focus-visible {
+    box-shadow: var(--carbon-focus-inset-shadow) !important;
+}
 html[data-theme='carbon'] .sb-welcome-card .sb-welcome-secondary {
     border: 1px solid var(--cds-button-tertiary) !important;
     background: transparent !important;
@@ -3500,6 +3518,22 @@ html[data-theme='carbon'] .sb-welcome-card .sb-welcome-secondary:active {
     html[data-theme='carbon'] .project-root-toggle > .project-label:focus-visible {
         outline: none !important;
     }
+
+    /* The shell stays Gray 100 in both modes. The selected tab alone uses
+       the page surface and the corresponding page focus color. */
+    html[data-theme='carbon'] #top-header button:focus-visible,
+    html[data-theme='carbon'] .workspace-chrome :is(.workspace-chrome-actions, .workspace-chrome-mobile-leading, .workspace-tab-wrap:not(.is-active)) button:focus-visible,
+    html[data-theme='carbon'] .workspace-chrome :is(.workspace-tab-new, .workspace-tab-overflow-button):focus-visible {
+        outline-color: var(--cds-shell-header-focus) !important;
+    }
+
+    html[data-theme='carbon'] .workspace-chrome :is(.workspace-chrome-actions, .workspace-chrome-mobile-leading) button:hover {
+        background: var(--cds-shell-header-hover) !important;
+    }
+
+    html[data-theme='carbon'] .workspace-chrome :is(.workspace-chrome-actions, .workspace-chrome-mobile-leading) button:active {
+        background: var(--cds-shell-header-active) !important;
+    }
 }
 
 /* Blank's sidebar is a solid panel. When the user picks a sidebar background
@@ -3554,11 +3588,6 @@ html[data-theme='carbon'] {
 
     #top-header button:active {
         background: var(--cds-shell-header-active) !important;
-    }
-
-    #top-header button:focus-visible {
-        outline: 2px solid var(--cds-shell-header-focus) !important;
-        outline-offset: -2px !important;
     }
 
     #top-header button .iconify {
@@ -3623,6 +3652,20 @@ html[data-theme='carbon'] {
             color var(--cds-duration-fast-02) var(--cds-easing-standard-productive);
     }
 
+    .workspace-chrome .workspace-tab-overflow-button {
+        color: var(--cds-shell-header-text);
+        font-weight: 400;
+    }
+
+    .workspace-chrome .workspace-tab-overflow-button:hover {
+        background: var(--cds-shell-header-hover);
+        color: var(--cds-shell-header-text-hover);
+    }
+
+    .workspace-chrome .workspace-tab-overflow-button:active {
+        background: var(--cds-shell-header-active);
+    }
+
     .workspace-chrome .workspace-tab:hover {
         color: var(--cds-shell-header-text-hover);
     }
@@ -3635,18 +3678,6 @@ html[data-theme='carbon'] {
     /* A tab visible in another pane: Carbon's selected-but-not-focused cue. */
     .workspace-chrome .workspace-tab-wrap.is-visible:not(.is-active) .workspace-tab {
         box-shadow: inset 0 2px 0 var(--cds-shell-header-text);
-    }
-
-    .workspace-chrome .workspace-tab:focus-visible,
-    .workspace-chrome .workspace-tab-close:focus-visible,
-    .workspace-chrome .workspace-tab-new:focus-visible {
-        outline: 2px solid var(--cds-focus) !important;
-        outline-offset: -2px !important;
-    }
-
-    .workspace-chrome .workspace-tab-wrap:not(.is-active) .workspace-tab:focus-visible,
-    .workspace-chrome .workspace-tab-new:focus-visible {
-        outline-color: var(--cds-shell-header-focus) !important;
     }
 
     .workspace-chrome .workspace-tab-title {
@@ -3719,19 +3750,7 @@ html[data-theme='carbon'] {
         color: var(--cds-shell-header-text-hover) !important;
     }
 
-    .workspace-chrome .workspace-chrome-actions :is(.workspace-chrome-action, .theme-btn, button):hover {
-        background: var(--cds-shell-header-hover) !important;
-    }
-
-    .workspace-chrome .workspace-chrome-actions :is(.workspace-chrome-action, .theme-btn, button):active {
-        background: var(--cds-shell-header-active) !important;
-    }
-
-    .workspace-chrome .workspace-chrome-actions :is(.workspace-chrome-action, .theme-btn, button):focus-visible {
-        outline: 2px solid var(--cds-shell-header-focus) !important;
-        outline-offset: -2px !important;
-    }
-
+    .workspace-chrome .workspace-chrome-mobile-leading > button:not(.workspace-chrome-active-title) .iconify,
     .workspace-chrome .workspace-chrome-actions .iconify,
     .workspace-chrome .workspace-chrome-actions .workspace-chrome-action .iconify {
         width: 20px !important;
@@ -3850,15 +3869,21 @@ html[data-theme='carbon'] {
         color: var(--cds-link-visited);
     }
 
-    /* Carbon skeleton: $skeleton-background with a 3000ms shimmer sweep. */
-    .animate-pulse {
+    /* Only empty placeholders are skeletons. Pulsing text and groups of
+       placeholders must not be covered by a sweep across the whole group. */
+    .animate-pulse:empty {
         position: relative;
         overflow: hidden;
         background: var(--cds-skeleton-background) !important;
-        animation: none !important;
+        animation-name: none !important;
     }
 
-    .animate-pulse::before {
+    /* Preserve the shared anti-flash delay without the second pulse loop. */
+    .animate-pulse:empty.or3-loading-delay {
+        animation-name: or3-loading-reveal !important;
+    }
+
+    .animate-pulse:empty::before {
         content: '';
         position: absolute;
         inset: 0;
@@ -3889,15 +3914,17 @@ html[data-theme='carbon'] {
     100% { transform: rotate(360deg); }
 }
 
+/* Without a sweep, leave only the static skeleton background. */
+html[data-theme='carbon'][data-motion-resolved='reduced'] .animate-pulse:empty::before {
+    content: none;
+}
 @media (prefers-reduced-motion: reduce) {
-    html[data-theme='carbon'] .animate-pulse::before,
     html[data-theme='carbon'] .animate-spin {
         animation: none !important;
     }
 
-    /* Without the sweep, the static fill is $skeleton-background alone. */
-    html[data-theme='carbon'] .animate-pulse::before {
-        display: none;
+    html[data-theme='carbon'] .animate-pulse:empty::before {
+        content: none;
     }
 }
 
@@ -4292,7 +4319,7 @@ html[data-theme='carbon'] {
     .theme-mode-option:focus-visible {
         outline: 2px solid var(--cds-focus) !important;
         outline-offset: -2px !important;
-        box-shadow: inset 0 0 0 3px var(--cds-focus-inset);
+        box-shadow: var(--carbon-focus-inset-shadow);
     }
 }
 
@@ -4314,6 +4341,28 @@ html[data-theme='carbon'] .workspace-chrome .workspace-chrome-active-icon {
 html[data-theme='carbon'] .workspace-chrome.workspace-chrome--mobile :is(button, a):not(.workspace-tab, .workspace-tab-close) {
     color: var(--cds-shell-header-text-hover) !important;
     border-radius: 0 !important;
+}
+
+/* The chat and plugin panes share horizontal navigation. Keep the same
+   hit areas and use Carbon line tabs in place of the shared pill. */
+html[data-theme='carbon'] .chat-mobile-nav button {
+    border-radius: 0;
+    font-size: var(--cds-label-01-font-size);
+    line-height: var(--cds-label-01-line-height);
+    letter-spacing: var(--cds-label-01-letter-spacing);
+    font-weight: 400;
+    color: var(--cds-text-secondary);
+}
+html[data-theme='carbon'] .chat-mobile-nav button:is([aria-current], :active)::before {
+    content: none;
+}
+html[data-theme='carbon'] .chat-mobile-nav button[aria-current] {
+    color: var(--cds-text-primary);
+    font-weight: 600;
+    box-shadow: inset 0 -2px 0 var(--cds-border-interactive);
+}
+html[data-theme='carbon'] .chat-mobile-nav button:active {
+    background: var(--cds-background-active);
 }
 
 /* Phone nav create action: Carbon primary icon button states, no press scale. */

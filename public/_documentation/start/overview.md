@@ -45,7 +45,9 @@ creation and upload controls belong to the active Files view.
 
 After opening OR3 online, you can reopen the installed app and browse locally available work where your workspace permits offline access. The app keeps a limited set of recently read documentation pages and image previews. A visible thumbnail does not guarantee that the full file is on this device. Reconnect to open or download a missing original.
 
-An app update normally waits for the open tabs and installed windows to close. Save your work, close all OR3 windows and reopen the app to use a downloaded update.
+If **Plugins** or **Dashboard** can’t open on your phone, your chat stays visible. OR3 tries again when the connection returns. Choose **Retry** to try sooner or dismiss the notice to stay in the chat.
+
+If OR3 finds a newer version while opening a view, it offers **Reload**. Save your work first. An app update normally waits for the open tabs and installed windows to close. Save your work, close all OR3 windows and reopen the app to use a downloaded update.
 
 ## Keep a backup
 

@@ -482,6 +482,12 @@
                 />
             </div>
         </div>
+        <div v-if="failedView" role="status"
+            class="fixed inset-x-3 top-[calc(env(safe-area-inset-top)+4rem)] z-50 mx-auto flex w-fit max-w-[90vw] items-center gap-2 rounded-xl bg-[var(--md-surface)] px-3 py-2 text-sm text-[var(--md-on-surface)] shadow-lg">
+            Couldn’t load {{ failedView }}.
+            <UButton variant="ghost" size="sm" @click="retryNavigation">Retry</UButton>
+            <UButton variant="ghost" size="sm" icon="i-lucide-x" aria-label="Dismiss" @click="cancelNavigation" />
+        </div>
         <component
             :is="dashboardModalComponent"
             v-if="dashboardEnabled && dashboardModalActivated"
@@ -613,6 +619,8 @@ import type { PanePluginApi } from '~/plugins/pane-plugin-api.client';
 import { usePageShellTheme } from '~/composables/core/usePageShellTheme';
 import { CORE_APP_COMPONENT_DEFAULTS } from '~/theme/_shared/theme-components-registry';
 import { useSidebarPages } from '~/composables/sidebar/useSidebarPages';
+import { useNavigationLoad, withNavigationTimeout } from '~/utils/navigation-load';
+import { prefetchNavigationView } from '~/utils/sidebar/prefetch-view';
 import { loadAsyncComponent, prefetchWhenIdle } from '~/utils/prefetch-when-idle';
 import {
     validateDbRecordWithRetry,
@@ -636,7 +644,7 @@ import {
     useDashboardNavigation,
 } from '~/composables/dashboard/useDashboardPlugins';
 import {
-    ensurePaletteHostContext,
+    getPaletteHostContext,
     setPaletteHostContext,
     useCommandPalette,
 } from '~/composables/search/useCommandPalette';
@@ -697,7 +705,6 @@ provide('or3:dashboard-modal-open', showDashboardModal);
 const dashboardModalActivated = ref(false);
 watch(showDashboardModal, (open) => {
     if (open) {
-        void ensureCoreDashboardRegistered();
         dashboardModalActivated.value = true;
     } else if (route.query.dashboard) {
         const query = { ...route.query };
@@ -2778,15 +2785,16 @@ let coreDashboardPromise: Promise<void> | null = null;
 function ensureCoreDashboardRegistered(): Promise<void> {
     if (!dashboardEnabled.value || coreDashboardRegistered) return Promise.resolve();
     if (!coreDashboardPromise) {
-        coreDashboardPromise = import('~/core/dashboard/core-items')
+        coreDashboardPromise = withNavigationTimeout(() => import('~/core/dashboard/core-items'))
             .then(({ createCoreDashboardItems, registerCoreDashboardPages }) => {
                 const items = createCoreDashboardItems(runtimeConfig.public.ssrAuthEnabled === true);
                 registerCoreDashboardPages(items);
                 useDashboardNavigation({ baseItems: items });
                 coreDashboardRegistered = true;
             })
-            .catch(() => {
+            .catch((error) => {
                 coreDashboardPromise = null;
+                throw error;
             });
     }
     return coreDashboardPromise;
@@ -2801,19 +2809,34 @@ const paletteRailLayout = useRailLayout();
 useCommandPaletteShortcut();
 
 const mobilePane = computed(() => panes.value[activePaneIndex.value]);
+const { failedView, prepare, retry: retryNavigation, cancel: cancelNavigation } = useNavigationLoad();
+// A reconnect must not open a previous workspace's destination or steal a new tab.
+watch([chatPoolWorkspaceGeneration, activePaneIndex, () => workspaceTabs.activeTabId.value,
+    () => mobilePane.value?.threadId, () => route.fullPath], cancelNavigation, { flush: 'sync' });
+onDeactivated(cancelNavigation);
+
 const mobileNavigation: MobileNavigation = {
-    chat: onNewChat,
-    search: openCommandPalette,
+    chat() { cancelNavigation(); onNewChat(); },
+    search() { cancelNavigation(); openCommandPalette(); },
     pluginsAvailable: pluginLibraryAvailable,
     async plugins() {
         if (mobilePane.value?.mode === LIBRARY_PANE_ID) return;
-        const host = await ensurePaletteHostContext();
-        const tab = workspaceTabs.tabs.value.find(({ resource }) =>
-            resource.kind === 'app' && resource.appId === LIBRARY_PANE_ID);
-        const result = tab && host?.openWorkspaceTab
-            ? await host.openWorkspaceTab(tab.id)
-            : await host?.openPaneApp(LIBRARY_PANE_ID, undefined, 'active');
-        if (!result?.ok) toast.add({ title: 'Unable to open plugins', color: 'error' });
+        await prepare('Plugins', async () => {
+            // An idle boot task is consumed even if its imports fail. Re-enter the
+            // same registration path on demand, before changing the active tab.
+            const view = getPaneApp(LIBRARY_PANE_ID)?.component;
+            await Promise.all([ensurePaletteSourcesRegistered(), prefetchNavigationView(view)]);
+            return view;
+        }, async (view) => {
+            if (!pluginLibraryAvailable.value || !view || getPaneApp(LIBRARY_PANE_ID)?.component !== view) return;
+            const host = getPaletteHostContext();
+            const tab = workspaceTabs.tabs.value.find(({ resource }) =>
+                resource.kind === 'app' && resource.appId === LIBRARY_PANE_ID);
+            const result = tab && host?.openWorkspaceTab
+                ? await host.openWorkspaceTab(tab.id)
+                : await host?.openPaneApp(LIBRARY_PANE_ID, undefined, 'active');
+            if (!result?.ok) toast.add({ title: 'Unable to open plugins', color: 'error' });
+        });
     },
     dashboard: toggleDashboard,
     dashboardEnabled,
@@ -2894,9 +2917,22 @@ async function openSystemPromptsFromPalette(options: {
     });
 }
 
+function prepareDashboard(open: () => void | Promise<void>) {
+    return prepare('Dashboard', () => Promise.all([
+        ensureCoreDashboardRegistered(),
+        prefetchNavigationView(dashboardModalComponent.value),
+    ]), () => {
+        if (dashboardEnabled.value) return open();
+    });
+}
+
 function setDashboardOpen(open: boolean) {
-    if (!dashboardEnabled.value) return;
-    showDashboardModal.value = open;
+    if (!open) {
+        cancelNavigation();
+        showDashboardModal.value = false;
+    } else if (dashboardEnabled.value) {
+        void prepareDashboard(() => { showDashboardModal.value = true; });
+    }
 }
 
 /**
@@ -2906,7 +2942,7 @@ function setDashboardOpen(open: boolean) {
  */
 async function consumeDashboardDeepLink(): Promise<void> {
     const link = parseDashboardDeepLink(route.query);
-    if (!link) return;
+    if (!link || !workspaceTabsHydrated.value || !shellActive.value || !paletteHostActive) return;
     const paneId = dashboardShopPaneId.value;
     if (paneId) {
         // Restoring the saved layout can select its previous tab.
@@ -2939,20 +2975,23 @@ async function consumeDashboardDeepLink(): Promise<void> {
         return;
     }
     if (!dashboardEnabled.value) return;
-    await ensureCoreDashboardRegistered();
-    const pageId = dashboardDeepLinkPageId(
-        link,
-        listDashboardPluginPages(link.pluginId).map((page) => page.id)
-    );
-    if (!pageId) return;
-    await openDashboardPage(link.pluginId, pageId);
+    await prepareDashboard(() => {
+        const pageId = dashboardDeepLinkPageId(
+            link,
+            listDashboardPluginPages(link.pluginId).map((page) => page.id)
+        );
+        if (pageId) return showDashboardPage(link.pluginId, pageId);
+    });
 }
 
 async function openDashboardPage(pluginId: string, pageId: string) {
     if (!dashboardEnabled.value) return;
-    await ensureCoreDashboardRegistered();
+    await prepareDashboard(() => showDashboardPage(pluginId, pageId));
+}
+
+async function showDashboardPage(pluginId: string, pageId: string) {
     const opening = dashboardNavigation.openPage(pluginId, pageId);
-    setDashboardOpen(true);
+    showDashboardModal.value = true;
     await opening;
 }
 
@@ -2966,19 +3005,25 @@ async function openNewProjectModal() {
     sideNavExpandedRef.value?.openCreateProject?.();
 }
 
-async function ensurePaletteSourcesRegistered(): Promise<void> {
-    if (!paletteHostActive || paletteSourcesLoaded.value) return;
+let paletteRegistration: Promise<void> | undefined;
+function ensurePaletteSourcesRegistered(): Promise<void> {
+    if (!paletteHostActive || paletteSourcesLoaded.value) return Promise.resolve();
     const epoch = paletteSourcesEpoch;
+    return paletteRegistration ??= registerPaletteSources(epoch).finally(() => {
+        if (epoch === paletteSourcesEpoch) paletteRegistration = undefined;
+    });
+}
+
+async function registerPaletteSources(epoch: number) {
     const [
         { createPaletteHostContext },
         { registerCorePaletteSources },
         { setWorkspaceTabPaletteProvider },
-    ] = await Promise.all([
+    ] = await withNavigationTimeout(() => Promise.all([
         import('~/core/search/command-palette/host-context'),
         import('~/core/search/command-palette/sources/register-core'),
         import('~/core/search/command-palette/sources/workspace-tab-source'),
-        ensureCoreDashboardRegistered(),
-    ]);
+    ]));
     if (!paletteHostActive || epoch !== paletteSourcesEpoch) return;
     disposeWorkspaceTabPaletteProvider?.();
     disposeWorkspaceTabPaletteProvider = setWorkspaceTabPaletteProvider(
@@ -3090,6 +3135,8 @@ function activatePaletteHost(consumeDeepLink = true) {
                 // Fetch the dialog's chunk while idle as well, so the first
                 // shortcut press opens it without waiting for a download.
                 void import('~/components/search/CommandPalette.vue').catch(() => undefined);
+                // Warming Dashboard must not delay or disable the Plugins host.
+                void ensureCoreDashboardRegistered().catch(() => undefined);
                 return ensurePaletteSourcesRegistered();
             }
         });
@@ -3104,6 +3151,7 @@ function activatePaletteHost(consumeDeepLink = true) {
 function deactivatePaletteHost() {
     if (!paletteHostActive) return;
     paletteHostActive = false;
+    paletteRegistration = undefined;
     paletteSourcesEpoch++;
     paletteSourcesLoaded.value = false;
     disposeDeferredPaletteTask?.();
@@ -3145,6 +3193,7 @@ watch(() => emptySession.value?.session?.role, () => {
 watch(
     [
         () => route.query.dashboard,
+        workspaceTabsHydrated,
         shopPaneReady,
         () => route.query.page,
         () => route.query.plugin,
@@ -3249,7 +3298,7 @@ const paneChromeClearanceStyle = computed(() => {
 
 function toggleDashboard() {
     if (!dashboardEnabled.value) return;
-    showDashboardModal.value = !showDashboardModal.value;
+    setDashboardOpen(!showDashboardModal.value);
 }
 function openMobileSidebar() {
     const layout = layoutRef.value as {

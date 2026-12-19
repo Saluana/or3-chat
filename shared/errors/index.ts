@@ -129,6 +129,13 @@ export function parseRetryAfter(
         : undefined;
 }
 
+/** Only browser module transport failures, never arbitrary module evaluation errors. */
+export function isChunkLoadError(input: unknown): boolean {
+    const { name, message } = record(input);
+    return name === 'ChunkLoadError' || (typeof message === 'string' &&
+        /^(?:Importing a module script failed|Failed to fetch dynamically imported module|error loading dynamically imported module|Unable to preload CSS for|Async component timed out after \d+ms)/i.test(message));
+}
+
 export function normalizeError(
     input: unknown,
     context: ErrorContext = {},
@@ -236,8 +243,8 @@ export function normalizeError(
                 (classificationStatus === undefined || classificationStatus === 0) &&
                 record(e.cause).name === 'AbortError')) code = 'ERR_ABORTED';
         else if (
-            e.name === 'TypeError' &&
-            /fetch|network|load failed/i.test(String(e.message))
+            isChunkLoadError(e) || (e.name === 'TypeError' &&
+            /fetch|network|load failed/i.test(String(e.message)))
         )
             code = 'ERR_NETWORK';
         else if (

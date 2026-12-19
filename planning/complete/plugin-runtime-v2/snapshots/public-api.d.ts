@@ -817,11 +817,10 @@ export interface LoadedExtensions {
  * any descriptor that throws during resolution.
  *
  * Constraints:
- * - Resolution is sequential per list
+ * - Factories run concurrently. Promise.all retains registration order.
  * - Errors are logged and not rethrown
  *
  * Non-Goals:
- * - Parallel resolution or batching
  * - Ordering or filtering beyond input ordering
  */
 export declare function loadEditorExtensions(nodeDescriptors: Array<EditorNode | EditorNodeDescriptor>, markDescriptors: Array<EditorMark | EditorMarkDescriptor>, extensionDescriptors: Array<EditorExtension | EditorExtensionDescriptor>): Promise<LoadedExtensions>;

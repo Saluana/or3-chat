@@ -32,6 +32,7 @@ type PerfReport = {
     largeChatSwitchDesktop?: Record<string, unknown>;
     streamingDesktop?: Record<string, unknown>;
     mobileThemes?: Record<string, Record<string, unknown>>;
+    documentSwitchFlash?: Record<string, unknown>;
 };
 
 const reportPath = resolve(
@@ -145,12 +146,13 @@ async function withTrace<T>(
                 .map((e) => ({ name: e.name, url: e.url, selfMs: Math.round((e.us / 1000) * 100) / 100 }));
             console.log(`[CPU PROFILE ${profileLabel}]:`, JSON.stringify(topFunctions));
         }
-        const completed = new Promise<{ stream: string }>((resolve) =>
+        const completed = new Promise<{ stream?: string }>((resolve) =>
             cdp.once('Tracing.tracingComplete', resolve)
         );
         await cdp.send('Tracing.end');
         ended = true;
         const { stream } = await completed;
+        if (!stream) throw new Error('Chrome ended tracing without returning a data stream');
         let raw = '';
         for (;;) {
             const chunk = await cdp.send('IO.read', { handle: stream });
@@ -713,16 +715,17 @@ test.describe.serial('Frontend responsiveness baseline & verification', () => {
 
         const mobileResults: Record<string, Record<string, unknown>> = {};
         try {
-            for (const theme of ['blank', 'retro', 'material', 'liquid-glass']) {
+            for (const theme of ['blank', 'retro', 'material', 'liquid-glass', 'carbon']) {
                 await context.addCookies([
                     { name: 'or3_active_theme', value: theme, domain: '127.0.0.1', path: '/' },
                 ]);
-                await page.addInitScript((t) => {
+                await page.evaluate((t) => {
                     localStorage.setItem('activeTheme', t);
                     localStorage.setItem('theme', 'dark');
                 }, theme);
                 await page.goto(`/chat/${threads[0]!.id}`);
                 await waitForChatReady(page);
+                await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
                 await expect(page.locator('.chat-message-container:visible').first()).toBeVisible({ timeout: 20_000 });
                 await page.waitForTimeout(300);
 
@@ -731,8 +734,10 @@ test.describe.serial('Frontend responsiveness baseline & verification', () => {
                 const { trace: scrollTrace } = await withTrace(cdp, async () => {
                     await page.evaluate(async () => {
                         const scroller = document.querySelector<HTMLElement>('.chat-message-list');
-                        if (!scroller) return;
-                        const maxScroll = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
+                        if (!scroller || scroller.scrollHeight <= scroller.clientHeight) {
+                            throw new Error('Expected a scrollable conversation for the mobile benchmark');
+                        }
+                        const maxScroll = scroller.scrollHeight - scroller.clientHeight;
                         for (let i = 0; i < 16; i++) {
                             const frac = i < 8 ? 1 - i / 8 : (i - 8) / 8;
                             scroller.scrollTop = Math.round(maxScroll * frac);
