@@ -210,7 +210,7 @@ describe('managed Docker profile projection', () => {
             await writeFile(join(migrations, '040_unqualified.js'), '');
             expect(generate().status).not.toBe(0);
             await rm(join(migrations, '040_unqualified.js'));
-            for (const version of ['0.0.31', '0.0.35', '0.0.38']) {
+            for (const version of ['0.0.31', '0.0.35', '0.0.37', '0.0.39']) {
                 await writeFile(join(directory, 'node_modules/or3-provider-sqlite/package.json'), JSON.stringify({ version }));
                 expect(generate().status).not.toBe(0);
             }
