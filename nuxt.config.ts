@@ -981,6 +981,9 @@ export default defineNuxtConfig({
             // Clone the client output: mutating it also changes Nuxt's SSR config.
             Object.assign(config, { build: {
                 ...config.build,
+                // Let the browser fetch each font only when its glyphs are
+                // needed. Workbox already caches the emitted WOFF2 files.
+                assetsInlineLimit: (file: string) => /\.woff2$/i.test(file) ? false : undefined,
                 minify: 'terser',
                 terserOptions: { maxWorkers: 2, compress: { passes: 2 } },
                 rolldownOptions: {
