@@ -111,6 +111,15 @@ it('does not retry in the background after a timed-out import eventually rejects
     nav.dispose();
 });
 
+it('keeps retries safe without a browser event target', async () => {
+    vi.stubGlobal('window', undefined);
+    vi.stubGlobal('navigator', { onLine: false });
+    const nav = scope();
+    await nav.prepare('Dashboard', async () => { throw disconnected; }, vi.fn());
+    expect(nav.failedView.value).toBe('Dashboard');
+    nav.dispose();
+});
+
 it('does not mask programming errors or replay navigation actions', async () => {
     const nav = scope();
     const broken = new TypeError('render failed');

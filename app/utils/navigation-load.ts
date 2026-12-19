@@ -41,6 +41,7 @@ export async function loadNavigationCode<T>(
 
 /** Keep the current pane mounted until the requested destination is usable. */
 export function useNavigationLoad() {
+    const browser = (globalThis as { window?: EventTarget }).window;
     const failedView = ref('');
     let retry: (() => void) | undefined;
     let revision = 0;
@@ -48,7 +49,7 @@ export function useNavigationLoad() {
     function cancel() {
         revision++;
         failedView.value = '';
-        if (retry) window.removeEventListener('online', retry);
+        if (retry) browser?.removeEventListener('online', retry);
         retry = undefined;
     }
     onScopeDispose(cancel);
@@ -69,7 +70,7 @@ export function useNavigationLoad() {
             if (!downloadFailed(error)) throw error;
             failedView.value = label;
             retry = () => { if (request === revision) void prepare(label, load, open); };
-            window.addEventListener('online', retry, { once: true });
+            browser?.addEventListener('online', retry, { once: true });
             return;
         }
         if (current()) await open(view);
