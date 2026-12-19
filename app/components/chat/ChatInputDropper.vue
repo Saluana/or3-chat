@@ -1722,6 +1722,7 @@ async function restoreComposerDraft(tabId: string | undefined, retry: boolean): 
     const noticeId = `${noticePrefix}${revision}`;
     let editedDuringRestore = false;
     let restored = false;
+    let revisionAfterContent: number | undefined;
     try {
         let draft: WorkspaceChatTabDraft | undefined;
         if (tabDrafts.isLoaded(tabId, scope)) {
@@ -1760,6 +1761,9 @@ async function restoreComposerDraft(tabId: string | undefined, retry: boolean): 
             attachments.value = restoreDraftItems(draft?.attachments ?? [], filesBeforeLoad, attachments.value);
             largeTextBlocks.value = restoreDraftItems(draft?.largeTextBlocks ?? [], blocksBeforeLoad, largeTextBlocks.value);
         }
+        // Restoring saved content also advances the revision. Only subsequent
+        // changes belong to the user while default settings are still loading.
+        revisionAfterContent = draftEditRevision;
         if (draft?.missingAttachments?.length) {
             toast.add({
                 title: 'Attach these files again',
@@ -1828,13 +1832,17 @@ async function restoreComposerDraft(tabId: string | undefined, retry: boolean): 
         // A newer restore owns the flag; only the latest one may release it.
         if (revision === draftRestoreRevision) draftContentLoading = false;
         await nextTick();
-        if (!componentDisposed && revision === draftRestoreRevision) {
+        if (!componentDisposed && revision === draftRestoreRevision && props.tabId === tabId) {
             restoringDraft.value = false;
             draftHydrated = restored;
             if (restored) requestConnectorStarter(draftEditRevision === revisionBeforeLoad ? pendingStarter : undefined);
             autoResize();
-            // Capture was paused while loading; what the user typed must still reach the store.
-            if (editedDuringRestore || tabContentRevisions.get(tabId) !== tabRevisionBeforeLoad || (!props.threadId && getPanePendingPrompt(tabId) !== promptBeforeLoad)) {
+            // Publish concurrent edits before another reader can pick up the stale
+            // snapshot. The draft store still batches the IndexedDB write.
+            if (editedDuringRestore || (revisionAfterContent !== undefined && draftEditRevision !== revisionAfterContent)) {
+                clearDraftCaptureTimer();
+                captureDraft(tabId);
+            } else if (tabContentRevisions.get(tabId) !== tabRevisionBeforeLoad || (!props.threadId && getPanePendingPrompt(tabId) !== promptBeforeLoad)) {
                 scheduleDraftCapture(tabId);
             }
         }

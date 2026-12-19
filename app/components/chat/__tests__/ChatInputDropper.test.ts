@@ -526,6 +526,33 @@ describe('ChatInputDropper', () => {
         }
     });
 
+    it('publishes edits as soon as delayed settings settle, even with the editor already mounted', async () => {
+        const settings = deferred<void>();
+        const previous = process.client;
+        process.client = true;
+        const drafts = useWorkspaceTabDrafts();
+        const wrapper = mount(ChatInputDropper, {
+            props: { loading: false },
+            global: { mocks: { $theme: createThemeMock() } },
+        });
+        try {
+            await vi.waitFor(() => expect(wrapper.findComponent(EditorContent).exists()).toBe(true));
+            mockEnsureAiSettingsLoaded.mockReturnValue(settings.promise);
+            const tabId = 'draft-while-settings-load';
+            await wrapper.setProps({ tabId });
+            const editor = wrapper.getComponent(EditorContent).props('editor')!;
+            editor.commands.setContent('typed during restore', { emitUpdate: true });
+            settings.resolve();
+            await flushPromises();
+            expect(drafts.read(tabId)?.text).toBe('typed during restore');
+        } finally {
+            settings.resolve();
+            wrapper.unmount();
+            await clearDraftFixtures();
+            process.client = previous;
+        }
+    });
+
     it('captures a fresh source draft when tab navigation overlaps asynchronous composer settings restoration', async () => {
         const settings = deferred<void>();
         mockEnsureAiSettingsLoaded.mockReturnValue(settings.promise);
