@@ -1,5 +1,5 @@
 {
-  "sha256": "111607bf922a4dfd94c7b3af6bbe3d61bd45487a050e406a592c0b6895bcb22b",
+  "sha256": "d0df1242a63a5eda1a3f8595c2ed022bf9a95afa862437004941723e06eb305d",
   "remove": [
     "node_modules/@emnapi/runtime",
     "node_modules/@tailwindcss/oxide-wasm32-wasi/node_modules/@emnapi/core",
@@ -52,7 +52,7 @@
         "nuxt": "4.6.4",
         "or3-provider-clerk": "0.0.15",
         "or3-provider-s3": "0.0.19",
-        "or3-provider-sqlite": "0.0.37",
+        "or3-provider-sqlite": "0.0.38",
         "or3-scroll": "0.1.7",
         "pathe": "2.0.3",
         "pdfjs-dist": "^6.5.438",

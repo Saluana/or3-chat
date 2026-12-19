@@ -46,7 +46,7 @@
         "or3-provider-convex": "0.0.32",
         "or3-provider-fs": "0.0.20",
         "or3-provider-s3": "0.0.19",
-        "or3-provider-sqlite": "0.0.37",
+        "or3-provider-sqlite": "0.0.38",
         "or3-scroll": "0.1.7",
         "pathe": "2.0.3",
         "pdfjs-dist": "^6.5.438",
@@ -2304,7 +2304,7 @@
 
     "or3-provider-s3": ["or3-provider-s3@0.0.19", "", { "dependencies": { "@aws-sdk/client-s3": "^3.1156.0", "@aws-sdk/s3-request-presigner": "^3.1156.0" }, "peerDependencies": { "@nuxt/kit": "^3.0.0 || ^4.0.0", "nuxt": "^3.0.0 || ^4.0.0" } }, "sha512-LHbSVk6W7U4Csr9FTLF4uS1sgM6mXOOyCPiaw70Ht6bpYqQARx9UMSKXYxes4/GUcJj3aG7y637aPkbGXml69g=="],
 
-    "or3-provider-sqlite": ["or3-provider-sqlite@0.0.37", "", { "dependencies": { "kysely": "^0.28.18" }, "optionalDependencies": { "better-sqlite3": "^13.0.3", "libsql": "^0.5.29" }, "peerDependencies": { "@nuxt/kit": "^3.0.0 || ^4.0.0", "nuxt": "^3.0.0 || ^4.0.0" } }, "sha512-qZaZ2ag7RCVdg95RxE2t0NIujlSAzzwZFgXVDxr3ChmoNQVXwRzcwNFS1GEwI+eTFMKYJyE9ViODIZPg1IQtkA=="],
+    "or3-provider-sqlite": ["or3-provider-sqlite@0.0.38", "", { "dependencies": { "kysely": "^0.28.18" }, "optionalDependencies": { "better-sqlite3": "^13.0.3", "libsql": "^0.5.29" }, "peerDependencies": { "@nuxt/kit": "^3.0.0 || ^4.0.0", "nuxt": "^3.0.0 || ^4.0.0" } }, "sha512-6hyEXs2OGtscX44XIIw8YM8RddDGubZQNhIwkasimJxcslRprhRyRexLyWnEfVZniofkepGnQhjJ0M/ImbUYmg=="],
 
     "or3-scroll": ["or3-scroll@0.1.7", "", { "peerDependencies": { "vue": "^3.3.0" } }, "sha512-KXlM1vIx1csuhHbvLGyVwRQElj5pkQMG+PyEnWuqC2yIfFNpiok2bZq4eJkWPG30tbVRmoGsBAdMaNUTFFFGOA=="],
 

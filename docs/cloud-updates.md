@@ -684,7 +684,7 @@ is neither reset nor migrated. Arbitrary incapable `restore` remains refused.
 
 **Publication remains blocked** until exact provider, native-image, browser
 downgrade-fence and re-upgrade qualification pass together. Earlier SQLite
-0.0.30 profiles remain incarnation-unqualified; the pinned published 0.0.37
+0.0.30 profiles remain incarnation-unqualified; the pinned published 0.0.38
 Basic profile advertises testable capabilities for this mandatory workflow. The code
 and a fake-Docker test are not a release receipt. Clerk/S3 is not qualified.
 
