@@ -13,6 +13,7 @@
 import { defineEventHandler, createError } from 'h3';
 import type { H3Event } from 'h3';
 import { z } from 'zod';
+import { requireExpectedStorageAccount } from '../../storage/gateway/expected-account';
 import { resolveSessionContext } from '../../auth/session';
 import {
     readLimitedJsonBody,
@@ -150,6 +151,7 @@ export default defineEventHandler(async (event) => {
     }
 
     const session = await resolveSessionContext(event);
+    requireExpectedStorageAccount(event, session.user?.id);
     if (!session.authenticated || !session.user) {
         throw createError({ statusCode: 401, statusMessage: 'Unauthorized' });
     }

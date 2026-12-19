@@ -15,7 +15,8 @@
  * - Server-side storage lifecycle management
  */
 import { getDb, getWorkspaceGeneration } from './client';
-import { dbTry, dbRequired } from './dbTry';
+import { dbRequired } from './dbTry';
+import { dbRead } from './read';
 import { useHooks } from '../core/hooks/useHooks';
 import { parseOrThrow, nowSec, getWriteTxTableNames } from './util';
 import {
@@ -184,7 +185,7 @@ async function deleteAttachment(id: string, kind: 'soft' | 'hard'): Promise<void
 export async function getAttachment(id: string) {
     const db = getDb();
     const hooks = useHooks();
-    const res = await dbTry(() => db.attachments.get(id), {
+    const res = await dbRead(db, target => target.attachments.get(id), {
         op: 'read',
         entity: 'attachments',
         action: 'get',

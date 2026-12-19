@@ -171,6 +171,9 @@ export function useDefaultPrompt() {
         const current = () => originDb === getDb() &&
             workspaceGeneration === getWorkspaceGeneration();
         await loadOnce();
+        // A stopped capture bridge cannot safely accept a delayed edit, even
+        // if we switched back to the same named database during the load.
+        if (originDb.requiresCapture && !current()) return;
         const committed = await setKvByName('default_system_prompt_id', id || null, originDb);
         const newId = typeof committed.value === 'string' && committed.value
             ? committed.value : null;

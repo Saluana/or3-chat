@@ -18,6 +18,7 @@ import {
 import { defineEventHandler, createError } from 'h3';
 import { z } from 'zod';
 import { useRuntimeConfig } from '#imports';
+import { requireExpectedStorageAccount } from '../../storage/gateway/expected-account';
 import { resolveSessionContext } from '../../auth/session';
 import { requireCan } from '../../auth/can';
 import { requireStorageWorkspaceAccess } from '../../utils/storage/workspace-access';
@@ -107,6 +108,7 @@ export default defineEventHandler(async (event) => {
     }
 
     const session = await resolveSessionContext(event);
+    requireExpectedStorageAccount(event, session.user?.id);
     if (!session.authenticated || !session.user) {
         throw createError({ statusCode: 401, statusMessage: 'Unauthorized' });
     }

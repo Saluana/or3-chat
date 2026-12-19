@@ -10,12 +10,13 @@
  * - Honors the per-workspace logout policy or the deployment default
  *
  * Constraints:
- * - Uses best-effort deletion and ignores failures
+ * - Retains an account fence if the policy or cache deletion is interrupted
  */
 
+import { nativeConnection, readInterruption, resetDroppedConnection, SHORT_RETRY_DELAYS_MS } from '~/utils/db/connection';
 import Dexie from 'dexie';
-import { OFFLINE_WORKSPACE_OWNER_PREFIX } from '~/composables/auth/offline-workspace';
-import { evictWorkspaceDb, getActiveWorkspaceId, getDefaultDb } from '~/db/client';
+import { OFFLINE_WORKSPACE_OWNER_PREFIX, PENDING_LOGOUT_PREFIX } from '~/composables/auth/offline-workspace';
+import { evictWorkspaceDb, getActiveWorkspaceId, getDefaultDb, getWorkspaceGeneration } from '~/db/client';
 import { getKvByName } from '~/db/kv';
 
 const WORKSPACE_DB_PREFIX = 'or3-db-';
@@ -66,6 +67,8 @@ function clearWorkspaceRecoveryStorage(dbName: string, accountId?: string): void
 export function rememberWorkspaceCacheAccount(workspaceId: string, accountId: string): void {
     try {
         const key = `${CACHE_ACCOUNT_PREFIX}${workspaceId}`;
+        // Do not turn an unresolved, single-owner cache into a shared one.
+        if (localStorage.getItem(PENDING_LOGOUT_PREFIX + workspaceId)) return;
         const previous = localStorage.getItem(key);
         if (previous === accountId || previous === '') return;
         // A workspace database is shared by all accounts that open it on this browser.
@@ -109,6 +112,7 @@ export async function clearWorkspaceDbsOnLogout(
     defaultPolicy: WorkspaceLogoutPolicy = 'keep',
     accountId?: string,
     onActiveDetached?: () => void,
+    onlyWorkspace?: string,
 ): Promise<void> {
     if (!isCurrent()) return;
     const baseDb = getDefaultDb();
@@ -142,13 +146,48 @@ export async function clearWorkspaceDbsOnLogout(
     await Promise.allSettled(
         workspaceDbs.map(async (name) => {
             const workspaceId = name.slice(WORKSPACE_DB_PREFIX.length);
-            if (!workspaceId) return;
-            const policy = await getKvByName(
-                `${LOGOUT_POLICY_PREFIX}${workspaceId}`,
-                baseDb
-            );
-            const selectedPolicy = policy?.value === 'clear' || policy?.value === 'keep' ? policy.value : defaultPolicy;
-            if (!isCurrent() || selectedPolicy !== 'clear') return;
+            if (!workspaceId || onlyWorkspace && workspaceId !== onlyWorkspace) return;
+            const pendingKey = PENDING_LOGOUT_PREFIX + workspaceId;
+            const clearDecision = () => {
+                if (accountId && isCurrent() && canClearAccountCache(workspaceId, accountId)) {
+                    localStorage.removeItem(pendingKey);
+                }
+            };
+            const holdDecision = () => {
+                if (accountId && isCurrent() && canClearAccountCache(workspaceId, accountId)) {
+                    localStorage.setItem(pendingKey, JSON.stringify({ accountId, defaultPolicy }));
+                }
+            };
+            let selectedPolicy: WorkspaceLogoutPolicy | undefined;
+            for (let attempt = 0; isCurrent(); attempt++) {
+                const connection = nativeConnection(baseDb);
+                try {
+                    const policy = await getKvByName(`${LOGOUT_POLICY_PREFIX}${workspaceId}`, baseDb, { required: true });
+                    if (!policy) selectedPolicy = defaultPolicy;
+                    else if (policy.value === 'clear' || policy.value === 'keep') selectedPolicy = policy.value;
+                    break;
+                } catch (error) {
+                    const delay = SHORT_RETRY_DELAYS_MS[attempt];
+                    if (!isCurrent() || delay === undefined || !readInterruption(error)) break;
+                    if (connection) resetDroppedConnection(baseDb, error, connection);
+                    await new Promise(resolve => setTimeout(resolve, delay));
+                }
+            }
+            // Unknown policy is neither a successful "keep" nor permission
+            // to purge. Detach the session and retain the account association.
+            if (!isCurrent()) return;
+            if (!selectedPolicy) {
+                if (getActiveWorkspaceId() === workspaceId) {
+                    evictWorkspaceDb(workspaceId, { force: true });
+                    onActiveDetached?.();
+                }
+                holdDecision();
+                return;
+            }
+            if (selectedPolicy === 'keep') {
+                clearDecision();
+                return;
+            }
             // Purge account-scoped recovery drafts even if another account also shares the DB cache.
             if (accountId) clearWorkspaceRecoveryStorage(name, accountId);
             // Another account can open this workspace while the policy read is in flight.
@@ -156,12 +195,43 @@ export async function clearWorkspaceDbsOnLogout(
             const active = getActiveWorkspaceId() === workspaceId;
             evictWorkspaceDb(workspaceId, { force: true });
             if (active) onActiveDetached?.();
-            if (!isCurrent()) return;
+            if (!isCurrent() || accountId && !canClearAccountCache(workspaceId, accountId)) return;
+            // If deletion is interrupted or the tab closes here, the next
+            // startup must resolve this account's policy before anyone binds.
+            holdDecision();
             await Dexie.delete(name);
             if (!accountId && isCurrent()) clearWorkspaceRecoveryStorage(name);
             if (accountId && isCurrent() && canClearAccountCache(workspaceId, accountId)) {
+                clearDecision();
                 localStorage.removeItem(`${CACHE_ACCOUNT_PREFIX}${workspaceId}`);
             }
         })
     );
+}
+
+/** Finish an unresolved sign-out before the first workspace binding on reload.
+ * Only the original single-account cache can be touched, never an active DB.
+ */
+export async function resumePendingWorkspaceLogout(): Promise<void> {
+    const decisions: Array<[string, string]> = [];
+    try {
+        for (let i = 0; i < localStorage.length; i++) {
+            const key = localStorage.key(i);
+            if (!key?.startsWith(PENDING_LOGOUT_PREFIX)) continue;
+            const raw = localStorage.getItem(key);
+            if (raw) decisions.push([key, raw]);
+        }
+    } catch { return; }
+    for (const [key, raw] of decisions) {
+        try {
+            const workspaceId = key.slice(PENDING_LOGOUT_PREFIX.length);
+            const { accountId, defaultPolicy } = JSON.parse(raw) as { accountId?: unknown; defaultPolicy?: unknown };
+            if (!workspaceId || typeof accountId !== 'string' || !accountId ||
+                (defaultPolicy !== 'keep' && defaultPolicy !== 'clear')) continue;
+            const generation = getWorkspaceGeneration();
+            const current = () => getWorkspaceGeneration() === generation && getActiveWorkspaceId() !== workspaceId &&
+                localStorage.getItem(key) === raw && canClearAccountCache(workspaceId, accountId);
+            if (current()) await clearWorkspaceDbsOnLogout(current, defaultPolicy, accountId, undefined, workspaceId);
+        } catch { /* Keep the decision fenced for a later retry. */ }
+    }
 }

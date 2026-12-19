@@ -15,6 +15,7 @@
  */
 import Dexie, { type Table, type Transaction } from 'dexie';
 import { shallowRef } from 'vue';
+import { readInterruption, SHORT_RETRY_DELAYS_MS } from '~/utils/db/connection';
 import { isBrowser } from '~/utils/env';
 import { installHistoryRevisionTracking } from '~/utils/chat/history-revisions';
 import { installFileCacheInvalidation } from './file-cache-invalidation';
@@ -34,7 +35,7 @@ import type {
 import type { PendingOp, Tombstone, SyncState, SyncRun, SnapshotItem } from '~~/shared/sync/types';
 import type { FileTransfer } from '~~/shared/storage/types';
 import { cleanupCursorManager } from '~/core/sync/cursor-manager';
-import { cleanupHookBridge, getHookBridge } from '~/core/sync/hook-bridge';
+import { cleanupHookBridge, getHookBridge, SYNCED_TABLES } from '~/core/sync/hook-bridge';
 import { cleanupSubscriptionManagersByWorkspace } from '~/core/sync/subscription-registry';
 import { cleanupSyncCircuitBreakers } from '~~/shared/sync/circuit-breaker';
 import {
@@ -162,6 +163,8 @@ export interface SyncQuarantineRow {
     sourceIncarnation?: string;
     scope?: import('~~/shared/sync/types').SyncScope;
     accountId?: string;
+    /** Mixed owners on a shared key. Retain for local repair, never expose by guessing. */
+    ownerUnverified?: true;
     evidenceRef?: string;
     pendingIntent?: PendingOp[];
     /** The operation exactly as found. */
@@ -236,6 +239,26 @@ export interface ImagePreviewRow {
  * - Does not enforce business rules beyond schema definitions.
  */
 export class Or3DB extends Dexie {
+    private retired = false;
+    private detached = false;
+    private capturedWorkspace = false;
+    get requiresCapture() { return this.capturedWorkspace; }
+    get isRetired() { return this.retired; }
+    get upgradeFailed() { return databaseRecoveries.get(this) === 'failed'; }
+
+    retire(): void {
+        this.retired = true;
+        updateDatabaseRecovery(this, null);
+        this.close();
+    }
+
+    markCaptureInstalled(): void { this.capturedWorkspace = true; }
+    detachWorkspace(): void { this.detached = this.capturedWorkspace; }
+    resumeWorkspace(): void {
+        if (this.detached) getHookBridge(this).start();
+        this.detached = false;
+    }
+
     /** Connection origin; local callbacks must refresh views after replacement. */
     syncHistoryAtOpen?: string | null;
     projects!: Table<Project, string>;
@@ -612,16 +635,57 @@ export class Or3DB extends Dexie {
             historyIncarnation: null, phase: 'unbound', resetTarget: null,
             firstBindEligible: true, cursor: 0, lastSyncAt: 0, deviceId: '' }));
 
+        // Protect direct Dexie table writes too. A detached, previously
+        // captured workspace must not accept writes after hook cleanup.
+        const owner = this;
+        this.use({ stack: 'dbcore', name: 'workspace-lifetime', create(core) {
+            return { ...core, table(name) {
+                const target = core.table(name);
+                return { ...target, mutate(request) {
+                    // Unrelated local-only writes such as the departing
+                    // composer's final draft flush still own their target.
+                    if (owner.retired || owner.detached && (SYNCED_TABLES as readonly string[]).includes(logicalStoreName(name))) {
+                        throw new DOMException('Workspace changed', 'AbortError');
+                    }
+                    return target.mutate(request);
+                } };
+            } };
+        } });
+
         const open = this.open.bind(this);
-        this.open = (() => open().then(result => {
+        let opening: ReturnType<typeof open> | undefined;
+        const closed = () => new DOMException('Workspace connection retired', 'AbortError');
+        const attempt = (index: number): ReturnType<typeof open> => open().then(result => {
+            if (this.retired) {
+                this.close();
+                throw closed();
+            }
             updateDatabaseRecovery(this, null);
             return result;
         }).catch(error => {
-            this.close(); // Disable implicit auto-open; retry is a user action.
-            updateDatabaseRecovery(this, 'failed');
+            if (this.retired) throw closed();
+            const delay = SHORT_RETRY_DELAYS_MS[index];
+            const migration = databaseRecoveries.has(this) ||
+                ['VersionError', 'UpgradeError', 'SchemaError'].includes(error?.name);
+            if (migration) {
+                this.close();
+                updateDatabaseRecovery(this, 'failed');
+            } else if (readInterruption(error)) {
+                this.close({ disableAutoOpen: false });
+                if (delay !== undefined) {
+                    return new Dexie.Promise<void>(resolve => setTimeout(resolve, delay)).then(() => {
+                        if (this.retired) throw closed();
+                        return attempt(index + 1);
+                    });
+                }
+            }
             throw error;
-        })) as typeof this.open;
-        this.on('blocked', () => { updateDatabaseRecovery(this, 'blocked'); });
+        }) as ReturnType<typeof open>;
+        this.open = (() => {
+            if (this.retired) return Dexie.Promise.reject(closed());
+            return opening ??= attempt(0).finally(() => { opening = undefined; });
+        }) as typeof this.open;
+        this.on('blocked', () => { if (!this.retired) updateDatabaseRecovery(this, 'blocked'); });
         this.on('versionchange', () => this.close());
         let warnedLegacySink = false;
         this.on('ready', async () => {
@@ -656,10 +720,13 @@ function cleanupWorkspaceResources(dbName: string, workspaceId: string): void {
 }
 
 function closeWorkspaceDb(db: Or3DB, workspaceId: string): void {
-    cleanupWorkspaceResources(db.name, workspaceId);
+    if (db.isRetired) return;
+    const replacement = workspaceDbCache.peek(workspaceId);
+    if (!replacement || replacement === db) cleanupWorkspaceResources(db.name, workspaceId);
+    else cleanupHookBridge(db.name, db);
 
     try {
-        db.close();
+        db.retire();
         if (import.meta.dev) {
             console.debug(
                 `[db:client] Closed evicted workspace DB: ${workspaceId}`
@@ -900,7 +967,7 @@ export async function rebindWorkspaceDb(workspaceId: string, expected: Or3DB): P
     const replacement = new Or3DB(expected.name);
     await replacement.open();
     if (getWorkspaceDb(workspaceId) !== expected) {
-        replacement.close();
+        replacement.retire();
         return getWorkspaceDb(workspaceId);
     }
     // Cache replacement closes the old connection and releases its capture and
@@ -910,6 +977,7 @@ export async function rebindWorkspaceDb(workspaceId: string, expected: Or3DB): P
         activeDb = replacement;
         db = replacement;
     }
+    closeWorkspaceDb(expected, workspaceId);
     workspaceDbCache.set(workspaceId, replacement);
     // Cache replacement releases the previous bridge by database name. Attach
     // the new bridge before listeners can author edits through the new handle.
@@ -997,6 +1065,7 @@ export function setActiveWorkspaceDb(workspaceId: string | null): Or3DB {
 
     if (!workspaceId) {
         if (previousWorkspaceId === null) return activeDb;
+        activeDb.detachWorkspace();
         // Increment generation before notifying so late async work can be ignored.
         workspaceGeneration += 1;
         activeWorkspaceId = null;
@@ -1011,6 +1080,7 @@ export function setActiveWorkspaceDb(workspaceId: string | null): Or3DB {
     }
 
     if (previousWorkspaceId) {
+        activeDb.detachWorkspace();
         cleanupWorkspaceResources(
             `or3-db-${previousWorkspaceId}`,
             previousWorkspaceId
@@ -1020,6 +1090,7 @@ export function setActiveWorkspaceDb(workspaceId: string | null): Or3DB {
     workspaceGeneration += 1;
     activeWorkspaceId = workspaceId;
     activeDb = getWorkspaceDb(workspaceId);
+    activeDb.resumeWorkspace();
     db = activeDb;
     notifyActiveWorkspaceChange(previousWorkspaceId, workspaceId);
     return activeDb;

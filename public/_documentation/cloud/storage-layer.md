@@ -150,6 +150,19 @@ The `FileTransferQueue` (`core/storage/transfer-queue.ts`) manages all network a
     expiring lease, heartbeat, persisted retry time, and stale-running recovery.
     A claim is transactional, so tabs cannot execute the same transfer concurrently.
 
+A queued transfer records the initiating account in `FileTransfer.account_id`.
+The queue passes this account as `expectedUserId` on storage control requests.
+The same-origin gateway sends `x-or3-account-id` on presign, commit and delete.
+A mismatch with the authenticated user returns HTTP 401 before the storage
+provider runs. The header is optional for older clients and grants no access on
+its own. A presigned object-store request never carries this account header.
+
+When a different editor signs in, earlier transfers stay with their owner.
+Unattributed legacy transfers remain held. An interrupted claim or presign
+can resume automatically. A file moved to Trash before its first upload finishes
+keeps its original. The queue verifies the link and sends the metadata before
+the delete so a later backup or restore can still find the bytes.
+
 ### Upload Flow
 1.  **Drafting**: File is computed locally, hash generated, blob stored in `file_blobs`.
 2.  **Queueing**: A `file_transfer` record is created (status: `queued`).

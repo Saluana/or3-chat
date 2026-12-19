@@ -13,7 +13,9 @@ import type {
     SyncSubscribeOptions,
 } from '~~/shared/sync/types';
 import { FULL_HISTORY_PULL_RETENTION } from '~~/shared/sync/types';
-import { listFailedOps, OutboxManager } from '../outbox-manager';
+import { listFailedOps, OutboxManager, retryFailedOps } from '../outbox-manager';
+import { pauseHistoryProtocol, protocolPauseId, readHistory, releaseHistoryProtocol } from '../history-incarnation';
+import { createGatewaySyncProvider } from '../providers/gateway-sync-provider';
 import { _resetSyncCircuitBreaker, getSyncCircuitBreaker } from '~~/shared/sync/circuit-breaker';
 import { isRecentOpId, markRecentOpId } from '../recent-op-cache';
 import { Or3DB } from '~/db/client';
@@ -2188,6 +2190,106 @@ describe('P0-5 fenced outbox on the shared Dexie database', () => {
             expect((await db.pending_ops.get(ops[0]!.id))?.status).toBe('failed_permanent');
             expect((await db.pending_ops.get(ops[1]!.id))?.status).toBe('pending');
         } finally { await db.delete(); }
+    });
+
+    it('quarantines a malformed newer UUID for its owner without displacing a sendable edit', async () => {
+        const { db, ops, provider } = await fresh();
+        try {
+            await db.pending_ops.toCollection().modify({ accountId: 'A' });
+            await db.pending_ops.update(ops[1]!.id, { stamp: { ...ops[1]!.stamp, opId: 'broken' } });
+            provider.push.mockResolvedValue({ historyIncarnation: 'I', serverVersion: 1,
+                results: [{ opId: ops[0]!.stamp.opId, success: true }] });
+            await new OutboxManager(db, provider, { workspaceId: 'ws', principalId: 'A' }).flush();
+            expect(provider.push.mock.calls[0]![0].ops.map(op => op.id)).toEqual([ops[0]!.id]);
+            expect(await db.sync_quarantine.toArray()).toMatchObject([
+                { accountId: 'A', op: { id: ops[1]!.id, stamp: { opId: 'broken' } } },
+            ]);
+        } finally { await db.delete(); }
+    });
+
+    it('preserves failure evidence during a pause, including direct retry-all calls', async () => {
+        const { db, provider } = await fresh();
+        const scope = { workspaceId: 'ws', principalId: 'A' };
+        try {
+            await db.pending_ops.toCollection().modify({ accountId: 'A', status: 'failed_permanent', lastError: 'review',
+                attempts: 5, failedAt: 1, failureKind: 'permanent' });
+            const before = await db.pending_ops.toArray();
+            const manager = new OutboxManager(db, provider, scope);
+            await pauseHistoryProtocol(db, provider.id, scope, null, await readHistory(db));
+            await manager.retryFailed();
+            expect(await retryFailedOps(db, undefined, 'A')).toBe(0);
+            expect(await db.pending_ops.toArray()).toEqual(before);
+            const id = protocolPauseId(provider.id, scope);
+            await releaseHistoryProtocol(db, id, (await db.sync_state.get(id))?.pauseId);
+            await manager.retryFailed();
+            expect(await db.pending_ops.where('status').equals('pending').count()).toBe(2);
+        } finally { await db.delete(); }
+    });
+
+    it('keeps the same frozen intent if a pause commits before a valid ACK', async () => {
+        const { db, ops, manager, provider } = await fresh();
+        const scope = { workspaceId: 'workspace-1' };
+        try {
+            const ack = { historyIncarnation: 'I', serverVersion: 1, results: [{ opId: ops[1]!.stamp.opId, success: true }] };
+            provider.push.mockImplementationOnce(async () => {
+                await pauseHistoryProtocol(db, provider.id, scope, null, await readHistory(db));
+                return ack;
+            }).mockResolvedValueOnce(ack);
+            await manager.flush();
+            expect(await db.pending_ops.count()).toBe(2);
+            expect(await db.pending_ops.get(ops[1]!.id)).toMatchObject({ wireNormalized: true, attempts: 0 });
+            expect(await manager.flush()).toBe(false);
+            const id = protocolPauseId(provider.id, scope);
+            await releaseHistoryProtocol(db, id, (await db.sync_state.get(id))?.pauseId);
+            await db.pending_ops.toCollection().modify({ claimExpiresAt: 0 });
+            await manager.flush();
+            expect(provider.push.mock.calls[1]![0].ops[0]).toMatchObject({
+                stamp: ops[1]!.stamp, payload: provider.push.mock.calls[0]![0].ops[0]!.payload,
+            });
+            expect(await db.pending_ops.count()).toBe(0);
+        } finally { await db.delete(); }
+    });
+
+    it('defers every unsent sibling of nested gateway 413 splits after a 429 and replays exact IDs', async () => {
+        const { db, ops } = await fresh();
+        const provider = createGatewaySyncProvider();
+        const manager = new OutboxManager(db, provider, { workspaceId: 'workspace-1' });
+        const requests: PushBatch[] = [];
+        const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now());
+        try {
+            await db.pending_ops.bulkPut(['x', 'y', 'z'].map(pk => ({
+                ...ops[1]!, id: pk, pk, stamp: { ...ops[1]!.stamp, opId: crypto.randomUUID() },
+                payload: { ...(ops[1]!.payload as object), id: pk, name: pk },
+            })));
+            vi.stubGlobal('fetch', vi.fn(async (_path: string, req: RequestInit) => {
+                const batch = JSON.parse(String(req.body)) as PushBatch;
+                requests.push(batch);
+                if (batch.ops.length > 1) return Response.json({ statusMessage: 'Split sync push batch' }, { status: 413 });
+                if (requests.length === 3) return new Response('', { status: 429, headers: { 'Retry-After': '60' } });
+                return Response.json({ historyIncarnation: 'I', serverVersion: 1,
+                    results: batch.ops.map(op => ({ opId: op.stamp.opId, success: true, applied: true, serverVersion: 1 })) });
+            }));
+            await manager.flush();
+            expect(requests.map(batch => batch.ops.length)).toEqual([4, 2, 1]);
+            const deferred = await db.pending_ops.toArray();
+            expect(deferred).toHaveLength(5);
+            for (const op of deferred) {
+                expect(op).toMatchObject({ status: 'retry_wait', attempts: 0, nextAttemptAt: Date.now() + 60_000 });
+                expect(op.claimId).toBeUndefined();
+            }
+            expect(await manager.flush()).toBe(false);
+            clock.mockReturnValue(Date.now() + 60_001);
+            await manager.flush();
+            expect(requests[3]!.ops.map(op => op.stamp.opId).sort())
+                .toEqual(requests[0]!.ops.map(op => op.stamp.opId).sort());
+            expect(await db.pending_ops.count()).toBe(0);
+        } finally {
+            manager.stop();
+            await provider.dispose();
+            vi.unstubAllGlobals();
+            clock.mockRestore();
+            await db.delete();
+        }
     });
 
     it('does not coalesce a sendable edit behind an out-of-range clock', async () => {

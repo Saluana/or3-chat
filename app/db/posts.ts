@@ -14,7 +14,8 @@
  */
 import { getDb, type Or3DB } from './client';
 
-import { dbTry, dbRequired } from './dbTry';
+import { dbRequired } from './dbTry';
+import { dbRead } from './read';
 import { useHooks } from '../core/hooks/useHooks';
 import { nowSec, parseOrThrow, nextClock, getWriteTxTableNames } from './util';
 import {
@@ -257,7 +258,7 @@ export async function upsertPost(value: Post, scope?: PostWriteScope): Promise<v
  */
 export function getPost(id: string) {
     const hooks = useHooks();
-    return dbTry(() => getDb().posts.get(id), {
+    return dbRead(getDb(), db => db.posts.get(id), {
         op: 'read',
         entity: 'posts',
         action: 'get',
@@ -283,7 +284,7 @@ export function getPost(id: string) {
  */
 export function allPosts() {
     const hooks = useHooks();
-    return dbTry(() => getDb().posts.filter(isPublicPost).toArray(), {
+    return dbRead(getDb(), db => db.posts.filter(isPublicPost).toArray(), {
         op: 'read',
         entity: 'posts',
         action: 'all',
@@ -308,9 +309,10 @@ export function allPosts() {
 export function searchPosts(term: string) {
     const q = term.toLowerCase();
     const hooks = useHooks();
-    return dbTry(
-        () =>
-            getDb().posts
+    return dbRead(
+        getDb(),
+        db =>
+            db.posts
                 .filter(
                     (p) =>
                         isPublicPost(p) && p.title.toLowerCase().includes(q)

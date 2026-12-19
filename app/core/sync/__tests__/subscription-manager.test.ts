@@ -364,7 +364,7 @@ describe('SubscriptionManager', () => {
         expect(provider.updateCursor).not.toHaveBeenCalled();
     });
 
-    it('suppresses echoed changes by opId', async () => {
+    it('restores an acknowledged echo when a snapshot removed the local revision', async () => {
         (cursorManagerModule as unknown as { __cursorState: { cursor: number } }).__cursorState.cursor = 1;
 
         const provider: SyncProvider = makeSubscriptionProvider({
@@ -398,7 +398,7 @@ describe('SubscriptionManager', () => {
 
         const echoed = await messages.get('m-echo');
         const live = await messages.get('m-live');
-        expect(echoed).toBeUndefined();
+        expect(echoed?.id).toBe('m-echo');
         expect(live?.id).toBe('m-live');
     });
 

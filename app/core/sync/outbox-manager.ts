@@ -35,12 +35,13 @@ import { errorDiagnostics, presentError, type ErrorMetadata } from '~~/shared/er
  */
 import Dexie, { type Transaction } from 'dexie';
 import type { Or3DB, SyncQuarantineRow } from '~/db/client';
-import type { SyncProvider, SyncScope, PendingOp, PushWinner } from '~~/shared/sync/types';
+import type { SyncProvider, SyncScope, SyncState, PendingOp, PushWinner } from '~~/shared/sync/types';
 import { observeSyncAction } from './sync-observers';
 import { useHooks } from '~/core/hooks/useHooks';
 import { nowSec } from '~/db/util';
 import { sanitizePayloadForSync, SyncPayloadTooLargeError } from '~~/shared/sync/sanitize';
 import {
+    ChangeStampSchema,
     MAX_SYNC_CLOCK,
     MAX_SYNC_PUSH_BATCH_BYTES,
     PushResultItemSchema,
@@ -357,7 +358,7 @@ export class OutboxManager {
             try {
                 didWork = await this.flush(generation);
             } catch (err) {
-                console.error('[OutboxManager] Flush error:', err);
+                if (import.meta.dev) console.debug('[OutboxManager] Flush interrupted', errorDiagnostics(err, { source: 'sync' }));
             }
 
             // If work was found, retry quickly, otherwise behave like a heartbeat
@@ -466,13 +467,14 @@ export class OutboxManager {
             // Reject malformed persisted revisions before comparison. Preserve
             // the original and local content through the existing quarantine
             // transaction rather than letting one row jam every selected key.
-            const malformed = pendingOps.filter((op) => !hasComparableRevision(op));
+            const malformed = pendingOps.filter((op) => !this.hasValidRevision(op));
             if (malformed.length) await quarantineCorruptOps(this.db, 'manual', malformed, this.scope.principalId);
             if (generation !== this.lifecycleGeneration) return false;
 
             // Selection is optimistic, ownership is not: re-read, coalesce and
             // claim in one IndexedDB write transaction shared by every tab.
-            const batch = await this.claimBatch(pendingOps.filter(hasComparableRevision));
+            const successors: PendingOp[] = [];
+            const batch = await this.claimBatch(pendingOps.filter(op => this.hasValidRevision(op)), successors);
             claimed = batch;
             if (!batch.length) return false;
 
@@ -497,12 +499,23 @@ export class OutboxManager {
             this.lastPushAt = performance.now();
 
             try {
-                const outcome = await this.pushBatchWithSplit(
+                let outcome = await this.pushBatchWithSplit(
                     batch,
                     generation,
                     hooks
                 );
                 if (generation !== this.lifecycleGeneration) return false;
+
+                // Authorization and backup both require the put to be committed
+                // before the delete enters a separate request. Reclaim under the
+                // shared transaction so another tab cannot bypass this dependency.
+                if (successors.length && !outcome.deferred && !outcome.failCount && outcome.successCount &&
+                    !controller.signal.aborted && Date.now() >= this.providerRateLimitedUntil) {
+                    const deletes = await this.claimBatch(successors);
+                    claimed.push(...deletes);
+                    if (generation !== this.lifecycleGeneration) return false;
+                    if (deletes.length) outcome = await this.pushBatchWithSplit(deletes, generation, hooks);
+                }
 
                 if (outcome.deferred) {
                     probe.success();
@@ -577,15 +590,83 @@ export class OutboxManager {
         });
     }
 
-    private async claimBatch(selected: PendingOp[]): Promise<PendingOp[]> {
-        return this.db.transaction('rw', ['pending_ops', 'sync_state'], async () => {
+    private hasValidRevision(op: PendingOp): boolean {
+        // Older direct providers have their own opaque identifiers. A gateway
+        // or history-aware write must satisfy the shared wire stamp contract.
+        return hasComparableRevision(op) && (!(this.historyGuard || this.provider.mode === 'gateway') ||
+            ChangeStampSchema.safeParse(op.stamp).success);
+    }
+
+    private async claimBatch(selected: PendingOp[], successors?: PendingOp[]): Promise<PendingOp[]> {
+        const tables = ['pending_ops', 'sync_state'];
+        if (selected.some(op => op.operation === 'delete' && op.tableName === 'file_meta')) tables.push('file_meta', 'file_transfers');
+        if (selected.some(op => op.operation === 'delete' && (op.tableName === 'file_meta' || op.tableName === 'notifications'))) {
+            tables.push('sync_quarantine');
+        }
+        return this.db.transaction('rw', tables, async () => {
             if (!await this.historyMatches()) return [];
             const current = (await Promise.all(selected.map((op) => this.db.pending_ops.get(op.id))))
                 .filter((op): op is PendingOp => !!op && this.ownsAccount(op) && (op.status === 'pending' || op.status === 'retry_wait')
-                    && getReadyAt(op) <= Date.now() && hasComparableRevision(op));
-            const winners = this.coalesceOps(current);
-            const winnerIds = new Set(winners.map((op) => op.id));
-            const dropped = current.filter((op) => !winnerIds.has(op.id));
+                    && getReadyAt(op) <= Date.now() && this.hasValidRevision(op));
+            const groups = new Map<string, PendingOp[]>();
+            for (const op of current) {
+                const key = `${op.tableName}:${op.pk}`;
+                const group = groups.get(key);
+                if (group) group.push(op);
+                else groups.set(key, [op]);
+            }
+            const winners: PendingOp[] = [];
+            const dropped: PendingOp[] = [];
+            for (const latest of this.coalesceOps(current)) {
+                let winner = latest;
+                let originals = groups.get(`${latest.tableName}:${latest.pk}`)!;
+                if (latest.operation === 'delete' && (latest.tableName === 'notifications' || latest.tableName === 'file_meta')) {
+                    // A predecessor may be outside this scan, backed off or
+                    // already in flight in another tab. Never infer its ACK
+                    // from absence in the due batch.
+                    const rows = await this.db.pending_ops.where('[tableName+pk]').equals([latest.tableName, latest.pk])
+                        .filter(row => row.status !== 'applied' && row.status !== 'discarded' &&
+                            this.hasValidRevision(row) && compareSyncRevision(row.stamp, latest.stamp) < 0).toArray();
+                    let puts = rows.filter(row => this.ownsAccount(row) && row.operation === 'put');
+                    if (latest.tableName === 'file_meta') {
+                        const file = await this.db.file_meta.get(latest.pk);
+                        const linked = puts.filter(row => !!(row.payload as { storage_id?: string } | undefined)?.storage_id);
+                        if (file && !file.storage_id && !linked.length && (usesVersionedUploads() ||
+                            await this.db.file_transfers.where('[hash+direction]').equals([latest.pk, 'upload']).first())) {
+                            // Soft-deleted originals still need upload and linkage.
+                            // The upload will capture a newer linked put + delete.
+                            await this.deferDependency(originals);
+                            continue;
+                        }
+                        // A provisional put is obsolete after linkage, or after
+                        // a physical delete of a never-published placeholder.
+                        if (linked.length || file?.storage_id || (!file && usesVersionedUploads())) puts = linked;
+                    }
+                    const prerequisite = this.coalesceOps(puts)[0];
+                    if (!prerequisite && (rows.some(row => !this.ownsAccount(row) && row.operation === 'put') ||
+                        await this.db.sync_quarantine.where('[tableName+pk]').equals([latest.tableName, latest.pk])
+                            .filter(row => row.status === 'quarantined' && row.accountId === latest.accountId &&
+                                row.variant !== 'history_reset' && (row.op as Partial<PendingOp> | null)?.operation === 'put').first())) {
+                        // Neither an unresolved hold nor another editor's queued
+                        // put proves that this row ever materialized remotely.
+                        await this.deferDependency(originals);
+                        continue;
+                    }
+                    if (prerequisite) {
+                        if (!successors || !['pending', 'retry_wait'].includes(prerequisite.status) ||
+                            getReadyAt(prerequisite) > Date.now()) {
+                            await this.deferDependency([latest]);
+                            continue;
+                        }
+                        winner = prerequisite;
+                        successors.push(latest);
+                        originals = rows.filter(row => this.ownsAccount(row) &&
+                            (row.status === 'pending' || row.status === 'retry_wait') && compareSyncRevision(row.stamp, winner.stamp) < 0);
+                    }
+                }
+                winners.push(winner);
+                dropped.push(...originals.filter(op => op.id !== winner.id));
+            }
             if (!this.historyGuard && dropped.length) await this.db.pending_ops.bulkDelete(dropped.map((op) => op.id));
             const claimId = createRuntimeUuid();
             const batch = this.packDueOps(this.restoreFairOrder(winners)).map((op) => ({
@@ -605,12 +686,22 @@ export class OutboxManager {
         });
     }
 
-    private async historyMatches(store: Or3DB | Transaction = this.db): Promise<boolean> {
-        return !this.historyGuard || sameHistory(await readHistory(store), this.historyGuard);
+    private async deferDependency(ops: PendingOp[]): Promise<void> {
+        const nextAttemptAt = Date.now() + DEFAULT_FLUSH_INTERVAL_MS;
+        await this.db.pending_ops.bulkPut(ops.map(op => ({ ...op, status: 'retry_wait' as const, nextAttemptAt })));
     }
 
-    private async ownsClaim(op: PendingOp, tx?: Transaction): Promise<boolean> {
-        if (!await this.historyMatches(tx)) return false;
+    private async historyMatches(store: Or3DB | Transaction = this.db, release = false): Promise<boolean> {
+        if (!this.historyGuard) return true;
+        if (!sameHistory(await readHistory(store), this.historyGuard)) return false;
+        // A pause that commits first fences even a valid in-flight ACK. Leave
+        // the frozen claim for idempotent replay after checked reconnect.
+        const state = 'sync_state' in store ? store.sync_state : store.table<SyncState, string>('sync_state');
+        return release || !(await state.get(protocolPauseId(this.provider.id, this.scope)))?.protocolPause;
+    }
+
+    private async ownsClaim(op: PendingOp, tx?: Transaction, release = false): Promise<boolean> {
+        if (!await this.historyMatches(tx, release)) return false;
         const pending = tx ? tx.table<PendingOp, string>('pending_ops') : this.db.pending_ops;
         const current = await pending.get(op.id);
         return !!current && this.ownsAccount(op) && this.ownsAccount(current) && !current.supersededBy && current.status === 'in_flight' && !!op.claimId
@@ -635,9 +726,9 @@ export class OutboxManager {
         }
     }
 
-    private async updateClaimedOp(op: PendingOp, update: PendingOp): Promise<boolean> {
+    private async updateClaimedOp(op: PendingOp, update: PendingOp, release = false): Promise<boolean> {
         return this.db.transaction('rw', ['pending_ops', 'sync_state'], async (tx) => {
-            if (!await this.ownsClaim(op)) return false;
+            if (!await this.ownsClaim(op, tx, release)) return false;
             await this.settleSuperseded(op, tx, update.status === 'retry_wait' ? update.nextAttemptAt ?? 0 : undefined);
             const current = (await this.db.pending_ops.get(op.id))!;
             // A cancellation can still hold the pre-normalization claim copy.
@@ -651,8 +742,8 @@ export class OutboxManager {
 
     /**
      * Coalesce multiple ops for same record to latest.
-     * If put -> delete sequence exists, only delete is kept (correct LWW behavior).
-     * This ensures we don't waste bandwidth sending intermediate states.
+     * The claim transaction separately resolves dependencies for deletes
+     * whose authorization or retained original depends on an earlier put.
      */
     private coalesceOps(ops: PendingOp[]): PendingOp[] {
         const byKey = new Map<string, PendingOp>();
@@ -821,8 +912,12 @@ export class OutboxManager {
             }
             let normalized: PendingOp;
             try {
+                // Compact deletes only at capture. Retry-all and imported legacy
+                // rows can both erase evidence of a previous send.
+                const capturedDelete = op.operation === 'delete' && op.tableName === 'messages';
                 normalized = op.wireNormalized === true ? op : {
-                    ...op, payload: sanitizePayloadForSync(op.tableName, op.payload, op.operation), wireNormalized: true,
+                    ...op, payload: capturedDelete ? op.payload : sanitizePayloadForSync(op.tableName, op.payload, op.operation),
+                    wireNormalized: true,
                 };
             } catch (error) {
                 await this.handleFailedOp(op, generation, error instanceof Error ? error.message : String(error),
@@ -983,7 +1078,7 @@ export class OutboxManager {
             if (isHistoryProtocolBoundary(error)) {
                 await pauseHistoryProtocol(this.db, this.provider.id, this.scope, error, this.historyGuard);
                 await this.releaseBatchForDeferredRetry(batch, 0);
-                console.error('[OutboxManager] Sync paused: server history contract is unavailable', error);
+                if (import.meta.dev) console.debug('[OutboxManager] Sync protocol paused', errorDiagnostics(error, { source: 'sync' }));
                 return { successCount: 0, failCount: 0, deferred: true };
             }
             const target = changedHistoryFromError(error);
@@ -1035,6 +1130,10 @@ export class OutboxManager {
                 if (generation !== this.lifecycleGeneration) {
                     return { successCount: 0, failCount: 0, deferred: false };
                 }
+                if (left.deferred || Date.now() < this.providerRateLimitedUntil) {
+                    await this.releaseBatchForDeferredRetry(batch.slice(mid), Math.max(0, this.providerRateLimitedUntil - Date.now()));
+                    return { ...left, failCount: localFailCount + left.failCount, deferred: true };
+                }
                 const right = await this.pushBatchWithSplit(
                     batch.slice(mid),
                     generation,
@@ -1043,7 +1142,7 @@ export class OutboxManager {
                 return {
                     successCount: left.successCount + right.successCount,
                     failCount: localFailCount + left.failCount + right.failCount,
-                    deferred: left.deferred || right.deferred,
+                    deferred: right.deferred,
                     serviceFailure: !!left.serviceFailure || !!right.serviceFailure,
                 };
             }
@@ -1090,7 +1189,7 @@ export class OutboxManager {
                 successCount: 0,
                 failCount,
             });
-            console.error('[OutboxManager] Push error:', error);
+            if (import.meta.dev) console.debug('[OutboxManager] Push interrupted', errorDiagnostics(error, { source: 'sync' }));
             return { successCount: 0, failCount, deferred: false, serviceFailure: !this.isPermanentFailure(undefined, errorDiagnostics(error, { source: 'sync' })) };
         }
     }
@@ -1277,21 +1376,9 @@ export class OutboxManager {
             };
             if (!await this.updateClaimedOp(op, updatedOp)) return;
             if (generation !== this.lifecycleGeneration) return;
-            
-            // Log detailed info for debugging
-            const payloadSize = op.payload ? syncJsonByteLength(op.payload) : 0;
-            console.error(
-                '[OutboxManager] Op failed (permanent):',
-                {
-                    opId: op.stamp.opId,
-                    table: op.tableName,
-                    pk: op.pk,
-                    operation: op.operation,
-                    payloadSizeBytes: payloadSize,
-                    error: details ?? errorDiagnostics(error, { source: 'sync' }),
-                }
-            );
-            
+
+            // Keep each failure in the outbox. The notification listener groups
+            // related failures without printing a private record key per row.
             await observeSyncAction(hooks, 'sync.error:action', { op: updatedOp, error: details ?? error, permanent: isPermanent });
         } else {
             // Schedule retry
@@ -1308,7 +1395,6 @@ export class OutboxManager {
             };
             if (!await this.updateClaimedOp(op, updatedOp)) return;
             if (generation !== this.lifecycleGeneration) return;
-            console.warn('[OutboxManager] Op will retry:', op.stamp.opId, 'attempt', attempts);
             await observeSyncAction(hooks, 'sync.retry:action', { op: updatedOp, attempt: attempts });
         }
     }
@@ -1341,7 +1427,9 @@ export class OutboxManager {
     private async releaseBatchForDeferredRetry(batch: PendingOp[], retryAfterMs: number): Promise<void> {
         const nextAttemptAt = Date.now() + retryAfterMs;
         for (const op of batch) {
-            await this.updateClaimedOp(op, { ...op, status: 'retry_wait', nextAttemptAt });
+            // Relinquishing the same lease without changing the frozen intent
+            // remains safe during a pause. Settlement and retry-all stay fenced.
+            await this.updateClaimedOp(op, { ...op, status: 'retry_wait', nextAttemptAt }, true);
         }
     }
 
@@ -1405,7 +1493,7 @@ export class OutboxManager {
 
     /** Requeue one failed op (by row id or op id), or every failed op. */
     async retryFailed(opId?: string): Promise<void> {
-        await retryFailedOps(this.db, opId, this.scope.principalId);
+        await retryFailedOps(this.db, opId, this.scope.principalId, protocolPauseId(this.provider.id, this.scope));
     }
 
     /** Retain an auditable terminal record of an intentional user discard. */
@@ -1499,10 +1587,21 @@ export async function listFailedOps(db: Or3DB, limit = 50, principalId?: string)
  * one transaction, so a row another tab already settled is never resurrected.
  * Returns the number requeued.
  */
-export function retryFailedOps(db: Or3DB, ref?: FailedOpRef, principalId?: string): Promise<number> {
+export function retryFailedOps(db: Or3DB, ref?: FailedOpRef, principalId?: string, pauseKey?: string): Promise<number> {
     return db.transaction('rw', ['pending_ops', 'sync_state'], async () => {
         const guard = await db.sync_state.get('sync_history');
         if (guard && guard.phase !== 'ready') return 0;
+        if (pauseKey) {
+            if ((await db.sync_state.get(pauseKey))?.protocolPause) return 0;
+        } else if (await db.sync_state.filter(row => {
+            if (!row.protocolPause) return false;
+            // Direct recovery has no provider scope. In this workspace DB,
+            // honor any provider's pause for the requested account.
+            try {
+                const key: unknown = JSON.parse(row.id);
+                return Array.isArray(key) && key[0] === 'sync_protocol' && key[3] === (principalId ?? null);
+            } catch { return false; }
+        }).first()) return 0;
         const failed = ref === undefined ? await readFailedOps(db, principalId) : [await findFailedOp(db, ref, principalId)].filter(isFailedOp);
         if (failed.length) {
             await db.pending_ops.bulkPut(failed.map((op) => ({

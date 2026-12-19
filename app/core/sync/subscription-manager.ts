@@ -15,7 +15,7 @@ import { isStorageQuotaError } from './incoming-evidence';
  * - Perform full rescan when cursor is expired (stale > 24h)
  * - Subscribe to real-time changes from the sync provider
  * - Route incoming changes through the ConflictResolver
- * - Filter echoed changes via the recent-op-cache
+ * - Reconcile echoes against materialized revisions and tombstones
  * - Drain any backlog between subscription cursor and current server version
  * - Re-apply pending local ops after rescan to preserve unsynced work
  * - Handle subscription errors with reconnection (exponential backoff)
@@ -30,7 +30,6 @@ import { isStorageQuotaError } from './incoming-evidence';
  *
  * @see core/sync/conflict-resolver for LWW change application
  * @see core/sync/cursor-manager for cursor persistence
- * @see core/sync/recent-op-cache for echo filtering
  */
 import { subscriptionManagerInstances, getScopeKey } from './subscription-registry';
 import type { Or3DB } from '~/db/client';
@@ -48,12 +47,12 @@ import { getCursorManager, getSyncStateId, type CursorManager } from './cursor-m
 import { observeSyncAction } from './sync-observers';
 import { useHooks } from '~/core/hooks/useHooks';
 import { SYNCED_TABLES, getHookBridge } from './hook-bridge';
-import { isRecentOpId } from './recent-op-cache';
+import { nativeConnection, readInterruption, resetDroppedConnection } from '~/utils/db/connection';
 import { isAbortLikeError } from './providers/gateway-sync-provider';
 import { getSyncCircuitBreaker } from '~~/shared/sync/circuit-breaker';
 import { getPullResponseContractError, HistoryIncarnationSchema, PullResponseSchema } from '~~/shared/sync/schemas';
 import { createPacedCursorAck } from './paced-cursor-ack';
-import { SnapshotStager, applyPendingOp, readSnapshotTail, clearSnapshotTail } from './snapshot-applier';
+import { SnapshotCancelledError, SnapshotStager, applyPendingOp, readSnapshotTail, clearSnapshotTail } from './snapshot-applier';
 import { QUARANTINE_SUPPORT_TABLES, collectReplayableOps, pruneResolvedQuarantineBestEffort } from './sync-quarantine';
 
 /** Default tables to sync */
@@ -76,7 +75,7 @@ class SnapshotIdentityExpiredError extends Error {}
 class SnapshotRecoveryPausedError extends Error {}
 
 function snapshotStatus(error: unknown): number | undefined {
-    const fault = error as { status?: number; statusCode?: number; data?: { code?: string; statusCode?: number } } | null;
+    const fault = error as { code?: string; status?: number; statusCode?: number; data?: { code?: string; statusCode?: number } } | null;
     if (fault?.data?.code === 'OR3_SYNC_SNAPSHOT_UNAVAILABLE' && fault.data.statusCode === 410) return 410;
     return fault?.status ?? fault?.statusCode;
 }
@@ -106,7 +105,7 @@ export interface SubscriptionManagerConfig {
  * Behavior:
  * - Performs bootstrap pull and incremental catch-up using a persisted cursor
  * - Applies remote changes through ConflictResolver in a serialized queue
- * - Filters echoed ops using recent-op-cache
+ * - Applies echoed ops when the local revision is missing
  * - Handles reconnect with exponential backoff
  *
  * Constraints:
@@ -176,7 +175,7 @@ export class SubscriptionManager {
         }
 
         this.cursorManager = getCursorManager(db, this.scope);
-        this.conflictResolver = new ConflictResolver(db);
+        this.conflictResolver = new ConflictResolver(db, scope.principalId);
 
         // Defensive cleanup for browser close/navigation
         const win = this.getWindow();
@@ -324,8 +323,10 @@ export class SubscriptionManager {
                 return;
             }
             if (isHistoryProtocolBoundary(error)) await pauseHistoryProtocol(this.db, this.provider.id, this.scope, error, this.history);
-            console.error('[SubscriptionManager] Failed to start:', error);
-            this.setStatus('error');
+            if (!readInterruption(error)) {
+                console.error('[SubscriptionManager] Failed to start:', error);
+                this.setStatus('error');
+            }
             if (!(error instanceof SnapshotRecoveryPausedError) && !isStorageQuotaError(error) && !isHistoryProtocolBoundary(error)) {
                 this.scheduleReconnect(generation);
             }
@@ -461,11 +462,8 @@ export class SubscriptionManager {
                 await this.conflictResolver.applyChanges([], response.unavailable, undefined, this.history);
                 if (!this.isCurrentGeneration(generation)) return;
                 if (response.changes.length > 0) {
-                    const filtered = this.filterRecentOps(response.changes);
-                    if (filtered.length) {
-                        await this.applyChanges(filtered);
-                        if (!this.isCurrentGeneration(generation)) return;
-                    }
+                    await this.applyChanges(response.changes);
+                    if (!this.isCurrentGeneration(generation)) return;
                     totalPulled += response.changes.length;
                 }
 
@@ -550,7 +548,7 @@ export class SubscriptionManager {
             } catch (error) {
                 if (this.fenceAccountMismatch(error, generation)) throw error;
                 checkAborted();
-                const fault = error as { status?: number; statusCode?: number; retryAfterMs?: number; retryable?: boolean; name?: string } | null;
+                const fault = error as { code?: string; status?: number; statusCode?: number; retryAfterMs?: number; retryable?: boolean; name?: string } | null;
                 const status = snapshotStatus(error);
                 const target = changedHistoryFromError(error);
                 if (target && captured) {
@@ -558,10 +556,11 @@ export class SubscriptionManager {
                     this.history = await readHistory(this.db);
                     throw new SnapshotIdentityExpiredError('History changed during snapshot');
                 }
-                if (isHistoryProtocolBoundary(error)) throw error;
-                const transient = status !== undefined
-                    ? [408, 429, 500, 502, 503, 504].includes(status)
-                    : error instanceof TypeError || fault?.name === 'TimeoutError' || fault?.retryable === true;
+                if (isHistoryProtocolBoundary(error) || error instanceof StaleHistoryError) throw error;
+                const transient = (status === 403 && fault?.code === 'ERR_NETWORK' && fault.retryable === true) ||
+                    (status !== undefined ? [408, 429, 500, 502, 503, 504].includes(status)
+                        : error instanceof TypeError || fault?.name === 'TimeoutError' || fault?.retryable === true ||
+                          !!readInterruption(error));
                 // 410 (invalid/expired identity), authorization and contract
                 // errors escape to recovery; they must never retry this token.
                 if (!transient) throw error;
@@ -632,8 +631,10 @@ export class SubscriptionManager {
         });
         let highWatermark: number;
         let discard = false;
+        let connection: IDBDatabase | undefined;
         try {
-            if (restored?.nextPageToken === null) {
+            if (Date.now() >= expiresAt) throw new SnapshotIdentityExpiredError('Snapshot identity expired');
+            if (!paused && restored?.nextPageToken === null) {
                 // The browser may have closed after the last page, before install.
                 // Revalidate the original completed snapshot under current access.
                 if (!restored.lastPageToken) throw new SnapshotIdentityExpiredError('No token to revalidate a completed snapshot');
@@ -656,6 +657,7 @@ export class SubscriptionManager {
 
                 chainHistory = page.historyIncarnation;
                 state.pendingPage = page;
+                connection = nativeConnection(this.db);
                 await stager.appendPage(page, state.pageToken, isCurrent);
                 state.pendingPage = undefined;
                 state.totalPulled += page.items.length + (page.unavailable?.length ?? 0);
@@ -679,12 +681,21 @@ export class SubscriptionManager {
                 state.pageToken = page.nextPageToken;
             }
 
+            connection = nativeConnection(this.db);
             highWatermark = await stager.apply(
                 this.cursorManager.getDeviceId(),
                 () => this.isCurrentGeneration(generation),
                 replacementTables
             );
         } catch (error) {
+            // A failed write leaves the old receipt authoritative. Keep the
+            // pending page and retry under the same owner after backoff.
+            if (isCurrent() && !signal.aborted && readInterruption(error) && !isStorageQuotaError(error) &&
+                !(error instanceof StaleHistoryError) && !(error instanceof SnapshotCancelledError) && !isHistoryProtocolBoundary(error)) {
+                if (connection) resetDroppedConnection(this.db, error, connection);
+                this.pausedSnapshot = state;
+                throw error;
+            }
             // Quota keeps the staged prefix for an explicit resume (no download loop).
             if (isStorageQuotaError(error)) {
                 this.pausedSnapshot = state;
@@ -725,7 +736,7 @@ export class SubscriptionManager {
             (tail && (tail.snapshotGeneration !== expectedTailGeneration || tail.snapshotBinding !== this.snapshotBinding))) return;
         // The watermark and materialized rows commit atomically. Pull semantics
         // are exclusive, so the first incremental request starts exactly here.
-        const replay = await this.drainBacklog(highWatermark, generation, true);
+        const replay = await this.drainBacklog(highWatermark, generation);
         if (!this.isCurrentGeneration(generation)) return;
         totalPulled += replay.applied + replay.skipped;
 
@@ -898,11 +909,8 @@ export class SubscriptionManager {
                 await this.conflictResolver.applyChanges([], response.unavailable, undefined, this.history);
                 if (!this.isCurrentGeneration(generation)) return;
                 if (response.changes.length) {
-                    const filtered = this.filterRecentOps(response.changes);
-                    if (filtered.length) {
-                        await this.applyChanges(filtered);
-                        if (!this.isCurrentGeneration(generation)) return;
-                    }
+                    await this.applyChanges(response.changes);
+                    if (!this.isCurrentGeneration(generation)) return;
                 }
 
                 // Loop guard
@@ -1044,13 +1052,12 @@ export class SubscriptionManager {
         await this.conflictResolver.applyChanges([], parsed.unavailable, undefined, this.history);
         if (!this.isCurrentGeneration(generation)) return;
         const changes = parsed.changes.filter(change => change.serverVersion > cursor);
-        const filtered = this.filterRecentOps(changes);
         if (changes.length) {
             await observeSyncAction(useHooks(), 'sync.pull:action:received', { scope: this.scope, changeCount: changes.length });
             if (!this.isCurrentGeneration(generation)) return;
         }
-        const result = filtered.length
-            ? await this.applyChanges(filtered)
+        const result = changes.length
+            ? await this.applyChanges(changes)
             : { applied: 0, skipped: 0, conflicts: 0 };
         if (!this.isCurrentGeneration(generation)) return;
         if (parsed.nextCursor > cursor) {
@@ -1094,12 +1101,11 @@ export class SubscriptionManager {
         // Serialize apply cycles to keep cursor accounting correct and avoid races.
         this.changeQueue = this.changeQueue
             .then(() => this.handleChanges(changes, generation))
-            .catch((err) => {
-                if (!this.isCurrentGeneration(generation) || isAbortLikeError(err)) {
+            .catch(async (err) => {
+                if (!this.isCurrentGeneration(generation) || this.requestController.signal.aborted) {
                     return;
                 }
-                console.error('[SubscriptionManager] handleChanges error:', err);
-                this.handleError(err, generation);
+                await this.handleError(err, generation);
             });
 
         return this.changeQueue;
@@ -1119,14 +1125,12 @@ export class SubscriptionManager {
         const currentCursor = await this.cursorManager.getCursor();
         if (!this.isCurrentGeneration(generation)) return;
         const newChanges = changes.filter((c) => c.serverVersion > currentCursor);
-        const filteredChanges = this.filterRecentOps(newChanges);
 
         if (import.meta.dev) {
             console.debug('[sync] subscription changes', {
                 scope: this.scope,
                 incoming: changes.length,
                 newChanges: newChanges.length,
-                filtered: filteredChanges.length,
                 cursor: currentCursor,
             });
         }
@@ -1140,9 +1144,7 @@ export class SubscriptionManager {
             });
             if (!this.isCurrentGeneration(generation)) return;
 
-            const result = filteredChanges.length
-                ? await this.applyChanges(filteredChanges)
-                : { applied: 0, skipped: 0, conflicts: 0 };
+            const result = await this.applyChanges(newChanges);
             if (!this.isCurrentGeneration(generation)) return;
 
             // Update cursor to highest server version (loop-based to avoid spread stack overflow)
@@ -1188,41 +1190,26 @@ export class SubscriptionManager {
                 conflicts: result.conflicts + drainResult.conflicts,
             });
         } catch (error) {
-            if (!this.isCurrentGeneration(generation) || isAbortLikeError(error)) {
+            if (!this.isCurrentGeneration(generation) || this.requestController.signal.aborted) {
                 return;
             }
-            console.error('[SubscriptionManager] Failed to apply changes:', error);
-            await observeSyncAction(useHooks(), 'sync.pull:action:error', {
-                scope: this.scope,
-                error: error instanceof Error ? error.message : String(error),
-            });
+            if (!readInterruption(error)) {
+                await observeSyncAction(useHooks(), 'sync.pull:action:error', {
+                    scope: this.scope,
+                    error: error instanceof Error ? error.message : String(error),
+                });
+            }
             await this.handleError(error, generation);
         }
     }
 
     /**
-     * Apply changes via ConflictResolver
+     * A recent id proves only that this browser authored an edit. A peer
+     * snapshot can replace it. Resolve against the local row and tombstone
+     * inside the write transaction before advancing the cursor.
      */
     private async applyChanges(changes: SyncChange[]) {
         return this.conflictResolver.applyChanges(changes, [], this.requestController.signal, this.history);
-    }
-
-    private filterRecentOps(changes: SyncChange[]): SyncChange[] {
-        // Subscription callbacks can reach echo filtering before stamp validation.
-        const filtered = changes.filter((c: { stamp?: { opId?: string } | null }) => !isRecentOpId(c.stamp?.opId ?? '', { dbName: this.db.name, historyIncarnation: this.history?.historyIncarnation }));
-        if (import.meta.dev) {
-            const dropped = changes
-                .filter((c) => !filtered.includes(c))
-                .map((c) => ({
-                    opId: c.stamp.opId,
-                    table: c.tableName,
-                    pk: c.pk,
-                }));
-            if (dropped.length) {
-                console.debug('[sync] filtered echoed ops', dropped);
-            }
-        }
-        return filtered;
     }
 
     private getBacklogDrainStartCursor(currentCursor: number, changes: SyncChange[]): number {
@@ -1247,7 +1234,7 @@ export class SubscriptionManager {
         return versions[versions.length - 1] ?? currentCursor;
     }
 
-    private async drainBacklog(startCursor: number, generation: number, replayRecent = false) {
+    private async drainBacklog(startCursor: number, generation: number) {
         let cursor = startCursor;
         let hasMore = true;
         const totals = { applied: 0, skipped: 0, conflicts: 0, cursor };
@@ -1278,10 +1265,7 @@ export class SubscriptionManager {
                 (change) => change.serverVersion > cursor
             );
             if (newChanges.length) {
-                const filtered = replayRecent ? newChanges : this.filterRecentOps(newChanges);
-                const result = filtered.length
-                    ? await this.applyChanges(filtered)
-                    : { applied: 0, skipped: 0, conflicts: 0 };
+                const result = await this.applyChanges(newChanges);
                 if (!this.isCurrentGeneration(generation)) break;
                 totals.applied += result.applied;
                 totals.skipped += result.skipped;
@@ -1318,18 +1302,18 @@ export class SubscriptionManager {
     }
 
     private async handleError(error: unknown, generation: number, captured = this.history): Promise<void> {
-        if (!this.isCurrentGeneration(generation) || isAbortLikeError(error)) {
+        if (!this.isCurrentGeneration(generation) || this.requestController.signal.aborted) {
             return;
         }
         if (this.fenceAccountMismatch(error, generation)) return;
         if (isHistoryProtocolBoundary(error)) await pauseHistoryProtocol(this.db, this.provider.id, this.scope, error, captured);
         if (!this.isCurrentGeneration(generation)) return;
-        console.error('[SubscriptionManager] Subscription error:', error);
+        if (!readInterruption(error)) console.error('[SubscriptionManager] Subscription error:', error);
         if (this.unsubscribe) {
             this.unsubscribe();
             this.unsubscribe = null;
         }
-        this.setStatus('error');
+        if (!readInterruption(error)) this.setStatus('error');
         if (!(error instanceof SnapshotRecoveryPausedError) && !isStorageQuotaError(error) && !isHistoryProtocolBoundary(error)) {
             this.scheduleReconnect(generation);
         }

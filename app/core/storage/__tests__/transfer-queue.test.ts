@@ -91,6 +91,9 @@ class TableStub<T extends Record<string, any>> {
                 return {
                     filter: (predicate: (row: T) => boolean) => ({
                         limit: (n: number) => ({ toArray: async () => matches.filter(predicate).slice(0, n) }),
+                        delete: async () => {
+                            for (const row of matches.filter(predicate)) this.rows.delete(String(row[this.keyField]));
+                        },
                     }),
                     limit: (n: number) => ({
                         toArray: async () => matches.slice(0, n),
@@ -733,6 +736,7 @@ describe('FileTransferQueue', () => {
         transfer.lease_token = 'captured-claim';
         await reopenedDb.file_transfers.put(transfer);
 
+        (queue as any).rememberClaim(transfer);
         await (queue as any).requeueTransferAfterDatabaseClose(transfer, {
             workspaceId: 'ws-evicted',
             dbName: 'or3-db-ws-evicted',
@@ -947,7 +951,11 @@ describe('FileTransferQueue', () => {
         await db.file_transfers.put(transfer);
         (queue as any).doUpload = vi.fn()
             .mockRejectedValueOnce(new Error('offline'))
-            .mockResolvedValueOnce(undefined);
+            .mockImplementationOnce(async () => {
+                // Completion now shares the verified metadata transaction.
+                await db.file_transfers.update(transfer.id, { state: 'done' });
+                return 'verified-original';
+            });
 
         await (queue as any).processTransfer(transfer);
         expect(await db.file_transfers.get(transfer.id)).toMatchObject({

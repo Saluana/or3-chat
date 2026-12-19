@@ -234,6 +234,8 @@ export function inspectSyncSemantics(Database, databasePath, { requireHistoryInc
       identity('change_log', row); revision('change_log', row, true);
       if (!safe(row.server_version) || row.server_version === 0) fault('change_log', row, 'invalid_server_version');
       if (previousLogVersion?.[0] === row.workspace_id && previousLogVersion[1] === row.server_version) fault('change_log', row, 'duplicate_server_version');
+      // Retention may remove any prefix, never a hole within the retained suffix.
+      if (previousLogVersion?.[0] === row.workspace_id && row.server_version > previousLogVersion[1] + 1) fault('change_log', row, 'missing_server_version');
       previousLogVersion = [row.workspace_id, row.server_version];
       if (typeof row.device_id !== 'string' || !text(row.device_id.trim()) || row.device_id.trim().length > 256) fault('change_log', row, 'invalid_device_id');
       if (!text(row.workspace_id)) fault('change_log', row, 'invalid_workspace');
@@ -285,7 +287,8 @@ export function inspectSyncSemantics(Database, databasePath, { requireHistoryInc
     scan('server_version_counter', ['workspace_id', 'value'], row => {
       if (!safe(row.value)) fault('server_version_counter', row, 'invalid_counter');
       else if (row.value === Number.MAX_SAFE_INTEGER) fault('server_version_counter', row, 'exhausted_counter');
-      if (row.value < row.log_head) fault('server_version_counter', row, 'counter_below_log');
+      else if (row.value < row.log_head) fault('server_version_counter', row, 'counter_below_log');
+      else if (row.log_head !== null && row.value > row.log_head) fault('server_version_counter', row, 'missing_log_head');
     }, ",(SELECT MAX(CASE WHEN typeof(l.server_version) IN ('integer','real') THEN l.server_version END) FROM change_log l WHERE l.workspace_id=t.workspace_id) AS log_head");
     let historyIncarnation;
     if (requireHistoryIncarnation) {

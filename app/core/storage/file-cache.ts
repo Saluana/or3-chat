@@ -1,4 +1,5 @@
 import Dexie from 'dexie';
+import { getLocalWorkspaceSession } from '~/composables/auth/useLocalWorkspaceSession';
 import { readHistory, sameHistory } from '~/core/sync/history-incarnation';
 import { withStorageDeadline } from './storage-request';
 import { isCurrentCachePolicy } from './file-policy';
@@ -202,7 +203,7 @@ export async function usableFileBlob(row?: FileBlobRow, db?: Or3DB): Promise<Blo
 
 /** Called only after verified commit and completion of this upload. */
 export async function markUploadedFileCached(db: Or3DB, workspaceId: string, providerId: string, hash: string,
-    assertCurrent?: Guard, storageId?: string): Promise<void> {
+    assertCurrent?: Guard, storageId?: string, accountId?: string): Promise<void> {
     const locks = cacheLocks();
     const complete = () => db.transaction('rw', db.file_blobs, db.file_meta, db.file_transfers, async () => {
         const row = await db.file_blobs.get(hash);
@@ -211,7 +212,8 @@ export async function markUploadedFileCached(db: Or3DB, workspaceId: string, pro
         await assertCurrent?.();
         // A verified retry resolved prior failures for these exact immutable bytes.
         await db.file_transfers.where('hash').equals(hash)
-            .filter(transfer => transfer.workspace_id === workspaceId && transfer.direction === 'upload' && transfer.state === 'failed')
+            .filter(transfer => transfer.workspace_id === workspaceId && transfer.account_id === accountId &&
+                transfer.direction === 'upload' && transfer.state === 'failed')
             .modify({ state: 'done', last_error: undefined });
         if (!locks || !row || row.blob.size !== meta.size_bytes || await hasUnfinishedUpload(db, hash)) return;
         // An idempotent retry must not rewrite a file-backed Blob or reset its age.
@@ -276,7 +278,10 @@ async function eligible(db: Or3DB, row: FileBlobRow, workspaceId: string, provid
 
 /** Verify actual current remote bytes, never just a metadata pointer or old receipt. */
 async function verifyRemote(row: FileBlobRow, workspaceId: string, provider: CacheProvider, signal: AbortSignal, guard?: Guard): Promise<boolean> {
-    const presign = await provider.getPresignedDownloadUrl({ workspaceId, hash: row.hash, storageId: row.cache_storage_id, verifyContent: true, signal });
+    const expectedUserId = getLocalWorkspaceSession()?.user?.id;
+    const presign = await provider.getPresignedDownloadUrl({
+        workspaceId, expectedUserId, hash: row.hash, storageId: row.cache_storage_id, verifyContent: true, signal,
+    });
     signal.throwIfAborted();
     await guard?.();
     if (presign.storageId !== row.cache_storage_id) return false;

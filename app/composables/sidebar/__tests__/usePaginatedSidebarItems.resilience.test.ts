@@ -8,7 +8,9 @@ type Query = { read(): Promise<unknown>; next(value: unknown): void; error(cause
 const queries: Query[] = [];
 const batch = vi.fn();
 const individual = vi.fn();
+const native = {};
 const db = {
+    backendDB: () => native,
     isOpen: vi.fn(() => true),
     close: vi.fn(),
     kv: { where: () => ({ anyOf: () => ({ toArray: batch }) }) },

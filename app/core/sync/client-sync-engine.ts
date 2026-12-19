@@ -12,6 +12,7 @@ import {
     getActiveSyncProvider,
     setActiveSyncProvider,
 } from '~/core/sync/sync-provider-registry';
+import { nativeConnection, readInterruption, resetDroppedConnection } from '~/utils/db/connection';
 import { getHookBridge, cleanupHookBridge } from '~/core/sync/hook-bridge';
 import { OutboxManager } from '~/core/sync/outbox-manager';
 import { createSubscriptionManager, cleanupSubscriptionManager, getScopeKey } from '~/core/sync/subscription-manager';
@@ -70,7 +71,7 @@ function scheduleAuthRetry(scope: SyncScope, generation: number, attempt = 1): v
     authRetryTimeout = setTimeout(() => {
         authRetryTimeout = null;
         if (generation !== lifecycleGeneration) return;
-        void requestEngine(scope, true, desiredAuthorizationRevision, desiredSnapshotAuthorization).catch(error => {
+        void requestEngine(scope, true, desiredAuthorizationRevision, desiredSnapshotAuthorization, attempt + 1).catch(error => {
             console.error('[sync-engine] Auth retry failed:', error);
             if (generation === lifecycleGeneration) scheduleAuthRetry(scope, generation, attempt + 1);
         });
@@ -99,10 +100,10 @@ async function hasDirectProviderToken(provider: SyncProvider): Promise<boolean> 
  * Capture belongs to the active DB, even while an Admin route pauses
  * transport. Workspace/account departure and DB eviction release it.
  */
-function releaseCapture(dbName: string, scope: SyncScope): void {
+function releaseCapture(db: SyncEngineState['db'], scope: SyncScope): void {
     const session = getLocalWorkspaceSession();
     if (getActiveDbWorkspaceId() !== scope.workspaceId || !session?.authenticated
-        || session.user?.id !== scope.principalId) cleanupHookBridge(dbName);
+        || session.user?.id !== scope.principalId) cleanupHookBridge(db.name, db);
 }
 
 async function disposeEngine(state: SyncEngineState): Promise<void> {
@@ -115,13 +116,13 @@ async function disposeEngine(state: SyncEngineState): Promise<void> {
         catch (error) { console.warn('[sync-engine] Provider dispose failed:', error); }
         cleanupSubscriptionManager(getScopeKey(state.scope));
         cleanupCursorManager(state.db.name, state.scope);
-        releaseCapture(state.db.name, state.scope);
+        releaseCapture(state.db, state.scope);
     }
 }
 
 /** Serialize all ownership changes; only the newest desired scope may publish. */
 function requestEngine(scope: SyncScope | null, force = false, authorizationRevision?: number,
-    snapshotAuthorization?: string): Promise<void> {
+    snapshotAuthorization?: string, attempt = 1): Promise<void> {
     const same = (scope ? getScopeKey(scope) : null) ===
         (desiredScope ? getScopeKey(desiredScope) : null)
         && authorizationRevision === desiredAuthorizationRevision && snapshotAuthorization === desiredSnapshotAuthorization;
@@ -137,6 +138,7 @@ function requestEngine(scope: SyncScope | null, force = false, authorizationRevi
     // teardown. A hanging old request must never hold a workspace switch hostage.
     void cancelStartup?.().catch(error => console.warn('[sync-engine] Startup cancellation failed:', error));
     reconcilePending = true;
+    let opening: { db: Or3DB; connection: IDBDatabase } | undefined;
     const operation = lifecycleQueue.catch(() => {}).then(async () => {
         if (generation !== lifecycleGeneration) return;
         if (engineState) {
@@ -147,11 +149,13 @@ function requestEngine(scope: SyncScope | null, force = false, authorizationRevi
         if (!scope || generation !== lifecycleGeneration) return;
         const provider = getActiveSyncProvider();
         if (!provider || !await hasDirectProviderToken(provider)) {
-            if (generation === lifecycleGeneration) scheduleAuthRetry(scope, generation);
+            if (generation === lifecycleGeneration) scheduleAuthRetry(scope, generation, attempt);
             return;
         }
         if (generation !== lifecycleGeneration) return;
         let db = createWorkspaceDb(scope.workspaceId);
+        const connection = nativeConnection(db);
+        if (connection) opening = { db, connection };
         if (provider.capabilities?.historyIncarnation !== 'v1') throw new Error('Selected sync mode requires separate history incarnation qualification');
         await db.transaction('rw', ['sync_state'], async () => {
             if (!await db.sync_state.get('sync_history')) await db.sync_state.put({ id: 'sync_history',
@@ -193,7 +197,7 @@ function requestEngine(scope: SyncScope | null, force = false, authorizationRevi
                 await stopSubscription();
                 cleanupSubscriptionManager(getScopeKey(scope));
                 cleanupCursorManager(db.name, scope);
-                releaseCapture(db.name, scope);
+                releaseCapture(db, scope);
                 return;
             }
             // Viewers subscribe normally, but must not submit local startup
@@ -210,12 +214,19 @@ function requestEngine(scope: SyncScope | null, force = false, authorizationRevi
             await (stopSubscription ? stopSubscription() : subscriptionManager.stop());
             cleanupSubscriptionManager(getScopeKey(scope));
             cleanupCursorManager(db.name, scope);
-            releaseCapture(db.name, scope);
-            if (generation === lifecycleGeneration && !isHistoryProtocolBoundary(error)) scheduleAuthRetry(scope, generation);
+            releaseCapture(db, scope);
+            if (generation === lifecycleGeneration && !isHistoryProtocolBoundary(error) && !readInterruption(error)) scheduleAuthRetry(scope, generation, attempt);
             throw error;
         } finally {
             if (cancelStartup === cancel) cancelStartup = null;
         }
+    }).catch(error => {
+        if (!scope || generation !== lifecycleGeneration) return;
+        if (!readInterruption(error) || isHistoryProtocolBoundary(error)) throw error;
+        if (opening) resetDroppedConnection(opening.db, error, opening.connection);
+        // Includes the very first history transaction, before any manager
+        // exists. Newer lifecycle requests cancel this single retry timer.
+        scheduleAuthRetry(scope, generation, attempt);
     });
     lifecycleQueue = operation;
     void operation.finally(() => {
@@ -394,6 +405,29 @@ export async function setupSyncEngine(): Promise<void> {
         { immediate: true }
     );
 
+    // A support export can outlive the account that started it. Check the
+    // live session as well as the lifecycle queue, including before Vue runs
+    // its session watcher and while the previous manager is being disposed.
+    async function readEvidence<T>(read: (outbox: OutboxManager) => Promise<T>, empty: T): Promise<T> {
+        const state = engineState;
+        if (!state?.outboxManager) return empty;
+        const generation = lifecycleGeneration;
+        const current = () => {
+            const access = sessionData.value;
+            const session = access?.session;
+            return !reconcilePending && state === engineState && generation === lifecycleGeneration &&
+                !state.db.isRetired && state.scope.workspaceId === getActiveDbWorkspaceId() &&
+                session?.authenticated === true && access?.appAccessAllowed !== false &&
+                (!ssrAuthEnabled || session.workspace?.id === state.scope.workspaceId) &&
+                session.user?.id === state.scope.principalId &&
+                session.authorizationRevision === desiredAuthorizationRevision &&
+                (!session.expiresAt || Date.parse(session.expiresAt) > Date.now());
+        };
+        if (!current()) return empty;
+        const result = await read(state.outboxManager);
+        return current() ? result : empty;
+    }
+
     // Expose sync control functions for advanced callers
     nuxtApp.provide('syncEngine', {
         start: startSyncEngine,
@@ -414,8 +448,8 @@ export async function setupSyncEngine(): Promise<void> {
         quarantineCorruptOps: async () => {
             return engineState?.outboxManager?.quarantineCorruptOps() ?? { quarantined: 0, repaired: 0 };
         },
-        getQuarantined: async () => engineState?.outboxManager?.getQuarantined() ?? [],
-        exportQuarantined: async () => engineState?.outboxManager?.exportQuarantined() ?? null,
+        getQuarantined: () => readEvidence(outbox => outbox.getQuarantined(), []),
+        exportQuarantined: () => readEvidence(outbox => outbox.exportQuarantined(), null),
         discardQuarantined: async (id: string) => engineState?.outboxManager?.discardQuarantined(id) ?? false,
     });
 

@@ -125,6 +125,15 @@ describe('POST /api/storage/presign-download', () => {
         });
     });
 
+    it('rejects a grant captured by another editor before dispatch', async () => {
+        const handler = (await import('../presign-download.post')).default as (event: H3Event) => Promise<unknown>;
+        const event = makeEvent();
+        event.node.req.headers['x-or3-account-id'] = 'previous-editor';
+        readBodyMock.mockResolvedValue(makeValidBody());
+        await expect(handler(event)).rejects.toMatchObject({ statusCode: 401 });
+        expect(getActiveStorageGatewayAdapterMock).not.toHaveBeenCalled();
+    });
+
     it('returns 404 when auth or storage flags are disabled', async () => {
         const handler = (await import('../presign-download.post')).default as (event: H3Event) => Promise<unknown>;
 

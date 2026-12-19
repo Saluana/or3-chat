@@ -17,6 +17,8 @@ vi.mock('dexie', async original => ({
     liveQuery: () => ({ subscribe: () => ({ unsubscribe: vi.fn() }) }),
 }));
 vi.mock('~/core/sync/sync-quarantine', () => ({
+    captureHistoryReview: async (_db: unknown, _scope: unknown, _item: unknown, history: string) => ({ history }),
+    visibleQuarantineEntry: () => true,
     LEGACY_EVIDENCE_STORES: [], recoverHistoryPut: (...args: unknown[]) => recover(...args),
     discardQuarantined: (...args: unknown[]) => discard(...args),
 }));

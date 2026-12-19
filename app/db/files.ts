@@ -59,14 +59,17 @@ import { usableFileBlob } from '~/core/storage/file-cache';
 import { warmSelectedImage } from '~/utils/files/image-previews';
 import { reclaimImagePreviewBytes } from './image-previews';
 import { captureImageOwner } from '~/utils/files/image-originals';
+import { getLocalWorkspaceSession } from '~/composables/auth/useLocalWorkspaceSession';
 import { getOfflineWorkspace } from '~/composables/auth/offline-workspace';
 
 /** Capture the owner before extension callbacks can yield or switch workspaces. */
 function captureFileWrite() {
     const db = getDb();
     const generation = getWorkspaceGeneration();
+    const accountId = getLocalWorkspaceSession()?.user?.id;
     return { db, assertCurrent() {
-        if (getDb() !== db || getWorkspaceGeneration() !== generation) {
+        if (getDb() !== db || getWorkspaceGeneration() !== generation ||
+            getLocalWorkspaceSession()?.user?.id !== accountId) {
             throw new Error('The workspace changed while updating files.');
         }
     } };
@@ -214,7 +217,7 @@ export async function changeFileRefRows(hash: string, delta: number, db = getDb(
     if (!meta) return undefined;
     const reviving = restore && meta.deleted;
     if ((isGenerationStorageId(meta.storage_id) && (reviving || uploaded) && uploaded?.storage_id !== meta.storage_id) ||
-        (isGenerationStorageId(uploaded?.storage_id) && meta.storage_id && uploaded?.storage_id !== meta.storage_id)) {
+        (isGenerationStorageId(uploaded?.storage_id) && meta.storage_id && uploaded.storage_id !== meta.storage_id)) {
         throw new Error('The Cloud file changed. Refresh before restoring it.');
     }
     const tombstone = reviving ? await db.tombstones.get(`file_meta:${hash}`) : undefined;
@@ -225,7 +228,7 @@ export async function changeFileRefRows(hash: string, delta: number, db = getDb(
         kind: resolveStoredFileKind(meta),
         ref_count: Math.max(reviving ? 1 : 0, meta.ref_count + delta),
         updated_at: nowSec(),
-        clock: nextClock(Math.max(meta.clock ?? 0, tombstone?.clock ?? 0)),
+        clock: nextClock(Math.max((meta as Partial<FileMeta>).clock ?? 0, tombstone?.clock ?? 0)),
     };
     await db.file_meta.put(next);
     const notification: CoreHookPayloadMap['db.files.refchange:action:after'][0] = {
@@ -311,7 +314,7 @@ export async function createOrRefFileWithStatus(
 ): Promise<{ meta: FileMeta; created: boolean }> {
     const warning = localStorageWarning();
     const { db, assertCurrent } = captureFileWrite();
-    const imageOwner = file.type?.startsWith('image/') ? captureImageOwner(db) : undefined;
+    const imageOwner = (file as Partial<Blob>).type?.startsWith('image/') ? captureImageOwner(db) : undefined;
     const assertCurrentDb = () => {
         owner?.assertCurrent();
         assertCurrent();
@@ -347,7 +350,8 @@ export async function createOrRefFileWithStatus(
     if (file.size > maxUploadBytes) throw err('ERR_FILE_TOO_LARGE', 'File exceeds the upload size limit.', { source: 'storage' });
     const direct = Boolean(!offline && policy && file.size > policy.maxCachedFileBytes);
     const queueContext = workspaceId && (cloud || offlineWorkspaceId)
-        ? { db, workspaceId, assertLocalUpload: offlineWorkspaceId ? assertCurrentDb : undefined } : null;
+        ? { db, workspaceId, accountId: offlineWorkspaceId ? offline?.userId : getLocalWorkspaceSession()?.user?.id,
+            assertLocalUpload: offlineWorkspaceId ? assertCurrentDb : undefined } : null;
     // Only direct Cloud uploads require a File. Keep the original Blob for
     // local storage, hashing and the verified preview handoff.
     const upload = direct && owner?.generatedMedia && typeof File !== 'undefined' && !(file instanceof File)
@@ -421,7 +425,7 @@ export async function createOrRefFileWithStatus(
                 await requireDeleteSynced(existing.hash, db);
                 assertCurrentDb();
             }
-            uploaded = await queue!.uploadDirect(existing, upload, { db, workspaceId: workspaceId! }, assertCurrentDb);
+            uploaded = await queue!.uploadDirect(existing, upload, { db, workspaceId: workspaceId!, accountId: queueContext?.accountId }, assertCurrentDb);
             assertCurrentDb();
         } else if (existing.deleted && isGenerationStorageId(existing.storage_id)) {
             await reserveFileRestore(existing, db, assertCurrentDb);
@@ -517,7 +521,7 @@ export async function createOrRefFileWithStatus(
     let mergedMeta = parseOrThrow(FileMetaSchema, applyFileEntityToMeta(seededMeta, actionPayload.entity));
     if (direct) {
         owner?.onDirectUpload?.();
-        mergedMeta = await queue!.uploadDirect(mergedMeta, upload, { db, workspaceId: workspaceId! }, assertCurrentDb);
+        mergedMeta = await queue!.uploadDirect(mergedMeta, upload, { db, workspaceId: workspaceId!, accountId: queueContext?.accountId }, assertCurrentDb);
     }
     assertCurrentDb();
     await db.transaction(
@@ -699,7 +703,7 @@ async function reserveFileRestore(meta: FileMeta, db: ReturnType<typeof getDb>, 
     if (!isCloudFileStorageEnabled() || !queue || !workspaceId || workspaceId !== getActiveWorkspaceId()) {
         throw new Error('Connect to your Cloud workspace before restoring this file.');
     }
-    await queue.reserveRestore(meta, { db, workspaceId }, assertCurrent);
+    await queue.reserveRestore(meta, { db, workspaceId, accountId: getLocalWorkspaceSession()?.user?.id }, assertCurrent);
 }
 
 /**
@@ -728,18 +732,27 @@ export async function restoreMany(hashes: string[]): Promise<string[]> {
         await hooks.doAction('db.files.restore:action:before', toFileEntity(meta));
         await reserveFileRestore(meta, db, assertCurrent);
     }
+    const repairQueue = metas.some(meta => !meta.storage_id) && isCloudFileStorageEnabled()
+        ? (await import('~/core/storage/transfer-queue')).getStorageTransferQueue() : null;
+    const workspaceId = repairQueue?.getWorkspaceId();
+    const accountId = getLocalWorkspaceSession()?.user?.id;
     assertCurrent();
-    const updates = await db.transaction('rw', getWriteTxTableNames(db, 'file_meta'), async () => {
+    const updates = await db.transaction('rw', getWriteTxTableNames(db, 'file_meta', {
+        include: ['file_blobs', 'file_transfers'],
+    }), async () => {
         const updates: FileMeta[] = [];
         for (const meta of metas) {
             const current = await db.file_meta.get(meta.hash);
             assertCurrent();
             assertFileUnchanged(current, meta);
+            if (!meta.storage_id && repairQueue && workspaceId && accountId && workspaceId === getActiveWorkspaceId()) {
+                // Check existing provenance before writing the new restore op.
+                await repairQueue.repairRetainedUpload(meta.hash, { db, workspaceId, accountId }, true);
+            }
             const tombstone = await db.tombstones.get(`file_meta:${meta.hash}`);
             updates.push({ ...meta, deleted: false, deleted_at: undefined, updated_at: nowSec(),
                 // Older stored rows can lack a clock.
-                // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
-                clock: nextClock(Math.max(meta.clock ?? 0, tombstone?.clock ?? 0)),
+                clock: nextClock(Math.max((meta as Partial<FileMeta>).clock ?? 0, tombstone?.clock ?? 0)),
             });
         }
         await db.file_meta.bulkPut(updates);

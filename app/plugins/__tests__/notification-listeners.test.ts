@@ -52,11 +52,16 @@ vi.mock('~/core/notifications/notification-service', () => ({
 }));
 
 vi.mock('~/core/notifications/notification-user', () => ({
-    resolveNotificationUserId: () => 'user-1',
+    resolveNotificationUserId: () => accountId,
 }));
 
+const db = {};
+let workspaceId = 'workspace-1';
+let accountId = 'user-1';
 vi.mock('~/db/client', () => ({
-    getDb: () => ({}),
+    getDb: () => db,
+    getActiveWorkspaceId: () => workspaceId,
+    getWorkspaceGeneration: () => 1,
 }));
 
 vi.mock('~/db/util', () => ({
@@ -76,13 +81,17 @@ vi.mock('#imports', () => ({
 }));
 
 vi.mock('~/composables/auth/useSessionContext', () => ({
-    useSessionContext: () => ({ data: { value: { session: null } } }),
+    useSessionContext: () => ({ data: { get value() {
+        return { session: { authenticated: true, workspace: { id: workspaceId }, user: { id: accountId } } };
+    } } }),
 }));
 
 describe('notification listeners plugin', () => {
     beforeEach(() => {
         vi.resetModules();
         handlers.clear();
+        accountId = 'user-1';
+        workspaceId = 'workspace-1';
         engine = createHookEngine();
         addActionMock.mockClear();
         createMock.mockClear();
@@ -120,6 +129,29 @@ describe('notification listeners plugin', () => {
             await notify('during-again');
             expect(createMock).toHaveBeenCalledTimes(1);
         } finally { release?.(); }
+    });
+
+    it('groups a permanent rejection across rows while keeping notifications isolated by account and workspace', async () => {
+        setClient(true);
+        runtimeConfigRef.value = { public: { ssrAuthEnabled: true, sync: { enabled: true } } };
+        await import('~/plugins/notification-listeners.client');
+        const notify = (pk: string, owner = accountId, permanent = true) => handlers.get('sync.error:action')?.({
+            op: { tableName: 'messages', pk, accountId: owner }, error: 'invalid', permanent,
+        });
+        await notify('transient', accountId, false);
+        await notify('foreign', 'other');
+        expect(createMock).not.toHaveBeenCalled();
+        await Promise.all(Array.from({ length: 100 }, (_, n) => notify('private-row-' + n)));
+        expect(createMock).toHaveBeenCalledOnce();
+        const options = createMock.mock.calls[0]![1] as { idempotencyKey: string; isCurrent(): boolean };
+        expect(options.idempotencyKey).not.toContain('private-row');
+        expect(options.isCurrent()).toBe(true);
+        accountId = 'user-2';
+        expect(options.isCurrent()).toBe(false);
+        await notify('current');
+        workspaceId = 'workspace-2';
+        await notify('current');
+        expect(createMock).toHaveBeenCalledTimes(3);
     });
 
     it('is a no-op outside the client runtime', async () => {

@@ -110,6 +110,18 @@ export function sanitizePayloadForSync(
     if (tableName === 'messages' && operation === 'put') {
         return compactMessagePayloadForSync(wirePayload);
     }
+    if (tableName === 'messages' && operation === 'delete' &&
+        getPayloadSizeBytes(wirePayload) > MAX_SYNC_PAYLOAD_BYTES) {
+        // A soft delete can include all local workflow outputs. Only send the
+        // tombstone's identity, revision and times. Leave the local row intact.
+        const tombstone: Record<string, unknown> = { deleted: true };
+        for (const field of ['id', 'thread_id', 'op_id', 'clock', 'created_at', 'updated_at', 'deleted_at']) {
+            if (wirePayload[field] !== undefined) tombstone[field] = wirePayload[field];
+        }
+        const size = getPayloadSizeBytes(tombstone);
+        if (size > MAX_SYNC_PAYLOAD_BYTES) throw new SyncPayloadTooLargeError('messages', size, MAX_SYNC_PAYLOAD_BYTES);
+        return tombstone;
+    }
 
     return wirePayload;
 }

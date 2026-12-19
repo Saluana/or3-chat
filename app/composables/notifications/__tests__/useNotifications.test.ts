@@ -37,6 +37,40 @@ async function waitFor(predicate: () => boolean): Promise<void> {
 }
 
 describe('useNotifications', () => {
+    it('keeps the last good result through an interrupted query and catches up on its own', async () => {
+        const workspace = crypto.randomUUID();
+        const db = setActiveWorkspaceDb(workspace);
+        const scope = effectScope();
+        sessionDataRef.value = { session: { authenticated: true, user: { id: 'owner' }, workspace: { id: workspace } } };
+        const row = { id: 'first', user_id: 'owner', type: 'system.warning' as const, title: 'First',
+            deleted: false, created_at: 1, updated_at: 1, clock: 1 };
+        try {
+            await db.notifications.put(row);
+            const state = scope.run(() => useNotifications())!;
+            await vi.waitFor(() => expect(state.notifications.value).toHaveLength(1));
+            const interrupted = vi.spyOn(db.notifications, 'where').mockImplementationOnce(() => {
+                throw new DOMException('Read interrupted', 'AbortError');
+            }).mockImplementationOnce(() => {
+                throw new DOMException('Read interrupted', 'AbortError');
+            });
+            await db.notifications.put({ ...row, id: 'second', created_at: 2 });
+            await vi.waitFor(() => expect(interrupted).toHaveBeenCalledTimes(2));
+            expect(state.notifications.value.map(item => item.id)).toEqual(['first']);
+            expect(state.unreadCount.value).toBe(1);
+            await vi.waitFor(() => {
+                expect(state.notifications.value.map(item => item.id)).toEqual(['second', 'first']);
+                expect(state.unreadCount.value).toBe(2);
+            }, { timeout: 3000 });
+        } finally {
+            scope.stop();
+            vi.restoreAllMocks();
+            sessionDataRef.value = { session: null };
+            setActiveWorkspaceDb(null);
+            evictWorkspaceDb(workspace);
+            await Dexie.delete(db.name);
+        }
+    });
+
     for (const action of ['muteThread', 'unmuteThread'] as const) {
         for (const transition of ['workspace', 'account', 'logout', 'workspace-return', 'unchanged'] as const) {
             it(`keeps suspended ${action} persistence in its origin across ${transition} transition`, async () => {

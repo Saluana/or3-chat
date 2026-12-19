@@ -334,3 +334,12 @@ it('stops fallback body checks as soon as verified capacity covers the deficit',
     expect(await db.file_blobs.get(nextHash)).toBeDefined();
     expect(await db.file_blobs.get(incoming)).toBeDefined();
 });
+
+it('resolves failed upload evidence only for the editor who verified the retry', async () => {
+    for (const account_id of ['A', 'B', undefined]) {
+        await db.file_transfers.put({ id: account_id ?? 'legacy', account_id, hash, workspace_id: 'workspace', direction: 'upload',
+            state: 'failed', bytes_total: 0, bytes_done: 0, attempts: 1, created_at: 1, updated_at: 1 });
+    }
+    await markUploadedFileCached(db, 'workspace', 'fs', hash, undefined, 'object-1', 'A');
+    expect((await db.file_transfers.bulkGet(['A', 'B', 'legacy'])).map(row => row?.state)).toEqual(['done', 'failed', 'failed']);
+});

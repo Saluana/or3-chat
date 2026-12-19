@@ -361,7 +361,10 @@ describe('durable storage recovery contracts', () => {
         const transfer = await executor.enqueue(hash, 'download');
         await until(async () => (await db.file_transfers.get(transfer!.id))?.attempts === 1);
         executor.setWorkspaceId('ws', 'account-b');
-        await until(async () => (await db.file_transfers.get(transfer!.id))?.state === 'done');
+        const second = await executor.enqueue(hash, 'download');
+        expect(second?.id).not.toBe(transfer!.id);
+        await until(async () => (await db.file_transfers.get(second!.id))?.state === 'done');
+        expect(await db.file_transfers.get(transfer!.id)).toMatchObject({ account_id: 'account-a', state: 'queued' });
         expect(ranges).toEqual([null, null]);
     });
 
@@ -713,7 +716,7 @@ describe('durable storage recovery contracts', () => {
         expect(await db.file_transfers.get(transfer!.id)).toMatchObject({ state: 'running', lease_owner: 'replacement', bytes_done: 2 });
     });
 
-    it('does not commit an upload when its local file was deleted while bytes were in flight', async () => {
+    it.each(['trash', 'purge'])('preserves only retained originals when %s wins while uploading', async action => {
         const db = setActiveWorkspaceDb(`delete-during-upload-${crypto.randomUUID()}`);
         databases.push(db); await db.open(); await original(db);
         const bytes = deferred<Response>(); vi.stubGlobal('fetch', vi.fn(() => bytes.promise));
@@ -721,14 +724,23 @@ describe('durable storage recovery contracts', () => {
         const transfer = await executor.enqueue(hash, 'upload');
         await until(() => vi.mocked(fetch).mock.calls.length === 1);
 
-        await softDeleteFile(hash);
+        if (action === 'trash') await softDeleteFile(hash);
+        else await db.transaction('rw', getWriteTxTableNames(db, 'file_meta', { include: ['file_blobs'] }), async () => {
+            await db.file_meta.delete(hash);
+            await db.file_blobs.delete(hash);
+        });
         bytes.resolve(new Response('', { status: 200 }));
         await until(async () => ['done', 'failed'].includes((await db.file_transfers.get(transfer!.id))?.state ?? ''));
 
-        expect(storage.commitUpload).not.toHaveBeenCalled();
-        expect(await db.file_meta.get(hash)).toMatchObject({ deleted: true });
-        expect((await db.file_meta.get(hash))?.storage_id).toBeUndefined();
-        expect((await db.file_blobs.get(hash))?.blob.size).toBe(5);
+        if (action === 'purge') {
+            expect(storage.commitUpload).not.toHaveBeenCalled();
+            expect(await db.file_meta.get(hash)).toBeUndefined();
+            expect(await db.file_blobs.get(hash)).toBeUndefined();
+        } else {
+            expect(storage.commitUpload).toHaveBeenCalledOnce();
+            expect(await db.file_meta.get(hash)).toMatchObject({ deleted: true, storage_id: 'verified-original' });
+            expect((await db.file_blobs.get(hash))?.blob.size).toBe(5);
+        }
     });
 
     it('aborts an outstanding request when lease renewal discovers replacement ownership', async () => {
@@ -793,7 +805,11 @@ describe('durable storage recovery contracts', () => {
         await original(nextDb);
         let activeDb = previousDb;
         const storage = provider();
-        const executor = queue(previousDb, storage, { dbResolver: () => activeDb });
+        // An orphan must be attributable without relying on the active session.
+        await nextDb.pending_ops.put({ id: crypto.randomUUID(), accountId: 'account', tableName: 'file_meta', pk: hash,
+            operation: 'put', payload: meta(), attempts: 0, status: 'pending', createdAt: 1,
+            stamp: { opId: crypto.randomUUID(), deviceId: 'local', clock: 1, hlc: '1:0:local' } });
+        const executor = queue(previousDb, storage, { dbResolver: () => activeDb, requireSyncHistory: false });
         // Complete the real IndexedDB read after changing the queue's binding.
         previousDb.file_meta.hook('reading', row => {
             activeDb = nextDb;

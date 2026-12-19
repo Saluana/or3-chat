@@ -28,6 +28,7 @@ export async function copyLegacyWorkspaceData(
     baseDb: Or3DB,
     targetDb: Or3DB,
     assertCurrent: () => void = () => {},
+    accountId?: string,
 ): Promise<LegacyStats> {
     const [
         projects,
@@ -86,7 +87,7 @@ export async function copyLegacyWorkspaceData(
         ]);
         const values = rows.map((row, index) => ({
             ...row,
-            clock: nextSyncClock(Math.max(row.clock ?? 0, existing[index]?.clock ?? 0, tombstones[index]?.clock ?? 0)),
+            clock: nextSyncClock(Math.max((row as { clock?: number }).clock ?? 0, existing[index]?.clock ?? 0, tombstones[index]?.clock ?? 0)),
         }));
         await table.bulkPut(values);
         await targetDb.tombstones.bulkDelete(tombstoneIds.filter((_, i) => !!tombstones[i]));
@@ -128,16 +129,16 @@ export async function copyLegacyWorkspaceData(
             for (const { hash, storage_id } of fileMeta) {
                 if (storage_id || !uploads.has(hash)) continue;
                 if (queue) {
-                    await queue.enqueue(hash, 'upload', { db: targetDb, workspaceId, assertLocalUpload: assertCurrent });
+                    await queue.enqueue(hash, 'upload', { db: targetDb, workspaceId, accountId, assertLocalUpload: assertCurrent });
                     continue;
                 }
                 // No provider is running yet. Persist the intent for its next startup.
                 const pending = await targetDb.file_transfers.where('[hash+direction]').equals([hash, 'upload'])
-                    .filter(row => row.workspace_id === workspaceId && row.state !== 'done' && row.state !== 'failed').first();
+                    .filter(row => row.workspace_id === workspaceId && row.account_id === accountId && row.state !== 'done' && row.state !== 'failed').first();
                 if (pending) continue;
                 const now = Math.floor(Date.now() / 1000);
                 await targetDb.file_transfers.add({
-                    id: createRuntimeUuid(), hash, workspace_id: workspaceId, direction: 'upload',
+                    id: createRuntimeUuid(), hash, workspace_id: workspaceId, account_id: accountId, direction: 'upload',
                     state: 'queued', bytes_total: 0, bytes_done: 0, attempts: 0, consecutive_deferrals: 0,
                     retry_at: 0, created_at: now, updated_at: now,
                 });
@@ -213,7 +214,7 @@ export function useWorkspaceLegacyImport(baseDb: Or3DB, sessionData: Readonly<Re
             }
         };
         assertCurrent();
-        await copyLegacyWorkspaceData(baseDb, target.db, assertCurrent);
+        await copyLegacyWorkspaceData(baseDb, target.db, assertCurrent, target.accountId);
     }
 
     return {

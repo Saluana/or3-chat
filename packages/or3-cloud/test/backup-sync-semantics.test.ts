@@ -76,6 +76,7 @@ async function fixture(sql = '', through?: number) {
 }
 
 test.each([
+  ['missing log head', 'UPDATE server_version_counter SET value=2', 'server_version_counter', 'missing_log_head'],
   ['invalid UUID', "UPDATE change_log SET op_id='not-a-uuid'", 'change_log', 'invalid_op_id'],
   ['legacy incident UUID', `UPDATE change_log SET op_id='background-tool:${'a'.repeat(64)}'`, 'change_log', 'invalid_op_id'],
   ...(['s_kv', 'tombstones', 'sync_snapshot_items'] as const).map(table => [
@@ -110,6 +111,15 @@ test.each([
   expect(createHash('sha256').update(await readFile(f.archive)).digest('hex')).toBe(f.checksum);
 });
 
+test('a gap inside retained history identifies the first discontinuous row without exposing its content', async () => {
+  const f = await fixture(`INSERT INTO change_log(id,workspace_id,server_version,table_name,pk,op,clock,hlc,device_id,op_id)
+      VALUES('third','workspace',3,'kv','k','delete',3,'h','d','12345678-1234-4234-8234-123456789abd');
+      UPDATE server_version_counter SET value=3`);
+  expect(f.audit()).toMatchObject({ healthy: false, complete: true, degraded: false,
+    faults: [{ table: 'change_log', rowid: '2', serverVersion: '3', reason: 'missing_server_version' }] });
+  expect(f.nodeAudit()).toEqual(f.audit());
+});
+
 test('clean backup and legitimate historical snapshot revisions pass; audit never mutates bytes', async () => {
   const f = await fixture('', 32);
   const before = await readFile(f.path);
@@ -117,7 +127,7 @@ test('clean backup and legitimate historical snapshot revisions pass; audit neve
   expect(await readFile(f.path)).toEqual(before);
   const db = new Database(f.path);
   // Snapshot items are immutable historical captures, not today's winner.
-  db.exec("UPDATE s_kv SET clock=2; UPDATE server_version_counter SET value=2; UPDATE sync_snapshot_items SET op_id='legacy:kv:private-key:1',hlc='legacy:0'");
+  db.exec("UPDATE s_kv SET clock=2; UPDATE server_version_counter SET value=2; UPDATE change_log SET server_version=2; UPDATE sync_snapshot_items SET op_id='legacy:kv:private-key:1',hlc='legacy:0'");
   db.close();
   expect(f.audit()).toMatchObject({ healthy: true, complete: true, faults: [] });
 });

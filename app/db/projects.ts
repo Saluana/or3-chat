@@ -12,7 +12,8 @@
  * - Workspace management or authorization
  */
 import { getDb, getActiveWorkspaceId, type Or3DB } from './client';
-import { dbTry, dbRequired } from './dbTry';
+import { dbRequired } from './dbTry';
+import { dbRead } from './read';
 import { useHooks } from '../core/hooks/useHooks';
 import { parseOrThrow, nowSec, nextClock, getWriteTxTableNames } from './util';
 import { ProjectSchema, type Project } from './schema';
@@ -151,7 +152,7 @@ export async function hardDeleteProject(id: string): Promise<void> {
  */
 export async function getProject(id: string) {
     const hooks = useHooks();
-    const res = await dbTry(() => getDb().projects.get(id), {
+    const res = await dbRead(getDb(), db => db.projects.get(id), {
         op: 'read',
         entity: 'projects',
         action: 'get',

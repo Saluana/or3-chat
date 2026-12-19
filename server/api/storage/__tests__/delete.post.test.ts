@@ -54,6 +54,14 @@ async function handler() {
 }
 
 describe('POST /api/storage/delete', () => {
+    it('rejects a delete from a previous account before dispatch', async () => {
+        const route = await handler();
+        readBodyMock.mockResolvedValue({ workspace_id: 'ws-1', hash: 'sha256:' + 'a'.repeat(64) });
+        const stale = { context: {}, node: { req: { headers: { 'x-or3-account-id': 'previous-editor' } } } } as unknown as H3Event;
+        await expect(route(stale)).rejects.toMatchObject({ statusCode: 401 });
+        expect(deleteObjectMock).not.toHaveBeenCalled();
+    });
+
     it('normalizes the canonical digest and rechecks access before dispatch', async () => {
         readBodyMock.mockResolvedValue({ workspace_id: 'ws-1', hash: 'SHA256:' + 'A'.repeat(64) });
         const route = await handler();

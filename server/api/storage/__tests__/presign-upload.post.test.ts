@@ -133,6 +133,15 @@ describe('POST /api/storage/presign-upload', () => {
         });
     });
 
+    it('rejects a grant captured by another editor before dispatch', async () => {
+        const handler = (await import('../presign-upload.post')).default as (event: H3Event) => Promise<unknown>;
+        const event = makeEvent();
+        event.node.req.headers['x-or3-account-id'] = 'previous-editor';
+        readBodyMock.mockResolvedValue(makeValidBody());
+        await expect(handler(event)).rejects.toMatchObject({ statusCode: 401 });
+        expect(getActiveStorageGatewayAdapterMock).not.toHaveBeenCalled();
+    });
+
     it('reserves the final upload slot across concurrent policy reads', async () => {
         const limiter = await vi.importActual<typeof import('../../../utils/sync/rate-limiter')>('../../../utils/sync/rate-limiter');
         limiter.resetSyncRateLimits();

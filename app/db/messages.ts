@@ -21,6 +21,7 @@ import {
 } from '~~/shared/chat/tool-card-data';
 import { getDb, type Or3DB } from './client';
 import { dbTry, dbRequired, dbBestEffort } from './dbTry';
+import { dbRead } from './read';
 import { useHooks } from '../core/hooks/useHooks';
 import { DEFAULT_PROMPT_SELECTION } from '~/utils/chat/prompt-utils';
 import {
@@ -505,10 +506,10 @@ export async function prepareMessagePatchInDb(...args: Parameters<typeof patchMe
  */
 export function messagesByThread(threadId: string, db?: Or3DB) {
     const hooks = useHooks();
-    return dbTry(
-        () =>
-            (db ?? getDb())
-                .messages.where('[thread_id+index]')
+    return dbRead(
+        db ?? getDb(),
+        target =>
+            target.messages.where('[thread_id+index]')
                 .between([threadId, Dexie.minKey], [threadId, Dexie.maxKey])
                 .toArray(),
         { op: 'read', entity: 'messages', action: 'byThread' }
@@ -537,7 +538,7 @@ export function messagesByThread(threadId: string, db?: Or3DB) {
  */
 export function getMessage(id: string) {
     const hooks = useHooks();
-    return dbTry(() => getDb().messages.get(id), {
+    return dbRead(getDb(), db => db.messages.get(id), {
         op: 'read',
         entity: 'messages',
         action: 'get',
@@ -563,8 +564,9 @@ export function getMessage(id: string) {
  */
 export function messageByStream(streamId: string) {
     const hooks = useHooks();
-    return dbTry(
-        () => getDb().messages.where('stream_id').equals(streamId).first(),
+    return dbRead(
+        getDb(),
+        db => db.messages.where('stream_id').equals(streamId).first(),
         { op: 'read', entity: 'messages', action: 'byStream' }
     ).then((res) =>
         hooks.applyFilters('db.messages.byStream:filter:output', res)
