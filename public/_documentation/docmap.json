@@ -14,7 +14,7 @@
                     "category": "Start here",
                     "categoryOrder": 0,
                     "order": 0,
-                    "summary": "Start with conversations, documents, projects and workspaces. Learn what you can open offline, when app updates take effect and why backups matter."
+                    "summary": "Start with conversations, documents, projects and workspaces. Learn what works offline, how to retry navigation after a disconnect, when app updates take effect and why backups matter."
                 },
                 {
                     "name": "first-chat.md",

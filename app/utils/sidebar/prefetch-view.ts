@@ -1,4 +1,5 @@
 import { defineAsyncComponent, type Component } from 'vue';
+import { downloadFailed, loadNavigationCode, withNavigationTimeout } from '~/utils/navigation-load';
 import { loadAsyncComponent } from '~/utils/prefetch-when-idle';
 
 // Key by the registered wrapper so replacement, HMR and disposal need no
@@ -7,16 +8,17 @@ const imports = new WeakMap<Component, () => Promise<Component>>();
 
 export function lazyNavigationView(loader: () => Promise<Component>, suspensible: boolean) {
     let pending: Promise<Component> | undefined;
-    const load = () => pending ??= loader().catch(error => {
+    const load = () => pending ??= withNavigationTimeout(loader).catch(error => {
         pending = undefined;
         throw error;
     });
     const view = defineAsyncComponent({
-        loader: load,
+        loader: () => loadNavigationCode(load),
         timeout: 15000,
         suspensible,
-        onError(_error, retry, fail, attempts) {
-            if (attempts <= 2) retry();
+        onError(error, retry, fail, attempts) {
+            // Preserve the registry contract for non-network plugin factories.
+            if (!downloadFailed(error) && attempts <= 2) retry();
             else fail();
         },
     });

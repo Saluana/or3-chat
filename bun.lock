@@ -47,7 +47,7 @@
         "or3-provider-fs": "0.0.20",
         "or3-provider-s3": "0.0.19",
         "or3-provider-sqlite": "0.0.37",
-        "or3-scroll": "0.1.6",
+        "or3-scroll": "0.1.7",
         "pathe": "2.0.3",
         "pdfjs-dist": "^6.5.438",
         "reka-ui": "2.11.0",
@@ -2306,7 +2306,7 @@
 
     "or3-provider-sqlite": ["or3-provider-sqlite@0.0.37", "", { "dependencies": { "kysely": "^0.28.18" }, "optionalDependencies": { "better-sqlite3": "^13.0.3", "libsql": "^0.5.29" }, "peerDependencies": { "@nuxt/kit": "^3.0.0 || ^4.0.0", "nuxt": "^3.0.0 || ^4.0.0" } }, "sha512-qZaZ2ag7RCVdg95RxE2t0NIujlSAzzwZFgXVDxr3ChmoNQVXwRzcwNFS1GEwI+eTFMKYJyE9ViODIZPg1IQtkA=="],
 
-    "or3-scroll": ["or3-scroll@0.1.6", "", { "peerDependencies": { "vue": "^3.3.0" } }, "sha512-6ypwWXWTiavfYIimgHajoWi7cQbTpmipsioX4/V+uBcAtDiNZ+j6u2sOy0XjhrZ5XRr0ySzCqhWRLbg906VQug=="],
+    "or3-scroll": ["or3-scroll@0.1.7", "", { "peerDependencies": { "vue": "^3.3.0" } }, "sha512-KXlM1vIx1csuhHbvLGyVwRQElj5pkQMG+PyEnWuqC2yIfFNpiok2bZq4eJkWPG30tbVRmoGsBAdMaNUTFFFGOA=="],
 
     "orderedmap": ["orderedmap@2.1.1", "", {}, "sha512-TvAWxi0nDe1j/rtMcWcIj94+Ffe6n7zhow33h40SKxmsmozs6dz/e+EajymfoFcHd7sxNn8yHM8839uixMOV6g=="],
 
