@@ -129,6 +129,30 @@ describe('ChatWelcomeCard a11y', () => {
         wrapper.unmount();
     });
 
+    it('connects through the existing OAuth action', async () => {
+        const wrapper = mountCard();
+        await wrapper.get('.welcome-card-connect').trigger('click');
+        expect(startLogin).toHaveBeenCalledOnce();
+        expect(persistUserApiKey).not.toHaveBeenCalled();
+        wrapper.unmount();
+    });
+
+    it('keeps an entered key when the sheet is pulled down or the backdrop is tapped', async () => {
+        const wrapper = mountCard();
+        await wrapper.get('[aria-controls="chat-welcome-existing-key"]').trigger('click');
+        const input = wrapper.get<HTMLInputElement>('input');
+        await input.setValue('sk-or-test-only');
+        wrapper.vm.dismissFromBackdrop();
+        expect(wrapper.emitted('dismiss')).toBeUndefined();
+        expect(input.element.value).toEqual('sk-or-test-only');
+        expect(persistUserApiKey).not.toHaveBeenCalled();
+
+        await input.setValue('');
+        wrapper.vm.dismissFromBackdrop();
+        expect(wrapper.emitted('dismiss')).toHaveLength(1);
+        wrapper.unmount();
+    });
+
     it('confirms a saved key without reporting an error', async () => {
         persistUserApiKey.mockResolvedValue(undefined);
         const wrapper = mountCard();

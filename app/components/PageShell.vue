@@ -395,6 +395,7 @@
                     <CachedChatPane
                         v-for="entry in chatPanePools.get(pane.id)?.entries"
                         :key="entry.key"
+                        :data-tab-id="entry.tabId"
                         :active="chatPanePools.get(pane.id)?.active === entry && (!isMobile || i === activePaneIndex)"
                         :covered="Boolean(deepLinkProgress) && i === activePaneIndex"
                     >
@@ -472,6 +473,12 @@
                         @swap="onSwapAdjacentPanes"
                     />
                 </div>
+                <div v-if="isMobile" data-swipe-placeholder aria-hidden="true" inert>
+                    <div v-if="swipeHint" class="workspace-swipe-hint">
+                        <UIcon :name="swipeIcon(swipeHint, workspaceTabIcons.get(swipeHint.id))" class="size-9 text-(--md-primary)" />
+                        <span class="max-w-64 truncate">{{ workspaceTabTitle(swipeHint, workspaceTabs.tabs.value) }}</span>
+                    </div>
+                </div>
             </div>
             <!-- Chat measures its own bar with the floating composer. Other panes
                  reserve a flex row so the editor and plugin controls stay clear. -->
@@ -543,7 +550,10 @@ import { provideCachedViewActivity } from '~/composables/core/useCachedViewActiv
 import { useWorkspaceTabHost } from '~/composables/core/useWorkspaceTabHost';
 import { useDocumentSaveHooks } from '~/composables/core/useDocumentSaveHooks';
 import type { WorkspaceTabScrollState } from '~/core/workspace-tabs/types';
+import { useWorkspaceTabIcon } from '~/composables/core/useWorkspaceTabIcon';
+import { workspaceTabTitle } from '~/core/workspace-tabs/display';
 import { useWorkspaceTabs } from '~/composables/core/useWorkspaceTabs';
+import { useMobileTabSwipe } from '~/composables/core/useMobileTabSwipe';
 import { getWorkspaceTabsStorageKey } from '~/composables/core/useWorkspaceTabPersistence';
 import { useEmptyChatActions } from '~/composables/chat/useEmptyChatActions';
 import { useProjectSidebar } from '~/composables/sidebar/useProjectSidebar';
@@ -1576,13 +1586,13 @@ function onSwapAdjacentPanes(leftIndex: number): void {
 function onWorkspaceTabActivate(
     tabId: string,
     reason: 'pointer' | 'keyboard'
-): void {
+): Promise<boolean> {
     const pane = panes.value[activePaneIndex.value];
     // The /docs landing view has no resource of its own. Its restored tab
     // remains selected, so clicking that tab must rebind its actual resource.
     const showingDocumentsLanding = pane?.mode === 'doc' && !pane.documentId;
     deepLinkGate.cancel();
-    void workspaceTabs.activateTab(tabId, reason, showingDocumentsLanding);
+    return workspaceTabs.activateTab(tabId, reason, showingDocumentsLanding);
 }
 
 function onWorkspaceTabClose(tabId: string): void {
@@ -2256,8 +2266,8 @@ function updateUrl(force = false, replace = false) {
     const invite = params.get('invite');
     const query = dashboardQuery ?? (invite ? { invite } : {});
     // A new chat or document receiving its id, the boot rewrite and the
-    // same tab re-recording its entry replace it. Moving between resources
-    // adds an entry, so Back/Forward stay in the app (see onRouteTarget).
+    // same tab re-recording its entry replace it. Desktop navigation
+    // between resources adds a Back/Forward entry (see onRouteTarget).
     const binding = currentPath === '/' || (currentPath === newPath && (!entryTabId || entryTabId === tabId)) ||
         (entryTabId === tabId && currentPath === base && newPath.startsWith(`${base}/`));
     const location = {
@@ -2267,7 +2277,9 @@ function updateUrl(force = false, replace = false) {
         state: { or3TabId: tabId, or3ReloadTab: null },
         force: true,
     };
-    void (force || replace || binding ? router.replace(location) : router.push(location));
+    // Avoid a second history stack of tab selections on mobile.
+    const replaceEntry = (isMobile.value && workspaceTabsEnabled.value) || force || replace || binding;
+    void (replaceEntry ? router.replace(location) : router.push(location));
 }
 
 // Back/Forward and links (notifications, plugins) change the route of this
@@ -2860,6 +2872,19 @@ const {
     open: openSystemPromptsModal,
     notifySelected: notifySystemPromptSelected,
 } = useSystemPromptsModal();
+const swipeIcon = useWorkspaceTabIcon();
+const swipeHint = useMobileTabSwipe({
+    container: paneContainerRef,
+    mobile: () => isMobile.value && shellActive.value,
+    available: () => workspaceTabsEnabled.value && workspaceTabsHydrated.value &&
+        !workspaceTabsTransitioning.value && !workspaceTabSelectionPending.value &&
+        !mobileSidebarOpen.value && !commandPaletteOpen.value && !showDashboardModal.value &&
+        !systemPromptsModalOpen.value && !deepLinkProgress.value,
+    tabs: () => workspaceTabs.tabs.value,
+    active: () => workspaceTabs.activeTabId.value,
+    activate: id => onWorkspaceTabActivate(id, 'pointer'),
+});
+
 // Keep the library open across navigation, but never apply its selection
 // to a different tab or to a chat that has since replaced the preview.
 const systemPromptTarget = computed(() => {
@@ -3609,6 +3634,41 @@ useEventListener(window, 'or3:compact-thread', async (event: Event) => {
     flex-direction: column;
     min-height: 0;
     min-width: 0;
+}
+
+.pane-container--mobile-header {
+    overflow-x: clip;
+    overscroll-behavior-x: none;
+}
+
+[data-swipe-placeholder] {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    z-index: 3;
+}
+
+[data-swipe-reveal] {
+    background: var(--md-surface);
+}
+
+.workspace-swipe-hint {
+    display: flex;
+    height: 100%;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 12px;
+    font-size: 1rem;
+    font-weight: 600;
+    color: var(--md-on-surface);
+}
+
+.workspace-pane-cached-hidden[data-swipe-preview] {
+    z-index: 2;
+}
+.workspace-pane-cached-hidden[data-swipe-preview] :is(.home-mobile-scroll, .chat-message-list) {
+    visibility: visible;
 }
 
 .workspace-pane-cached-hidden {
