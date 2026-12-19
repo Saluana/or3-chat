@@ -95,7 +95,8 @@ async function resolve(job: BackgroundJob, step: DurableStep, ref: string, kind:
 }
 
 export async function resolveMediaInputs(job: BackgroundJob, step: DurableStep, plugin: MediaPlugin,
-    check: () => Promise<H3Event>, model: MediaModel, args: Record<string, unknown>) {
+    check: () => Promise<H3Event>, model: MediaModel, args: Record<string, unknown>,
+    previousJob?: (hash: string) => string | undefined) {
     const requested = new Map<string, MediaKind>();
     try {
         plugin.build(args, (ref, kind) => { requested.set(ref, kind); return ''; });
@@ -123,6 +124,14 @@ export async function resolveMediaInputs(job: BackgroundJob, step: DurableStep, 
         Promise.all(sources.map(source => liveMetadata(context, workspaceId, source.hash))),
     ]);
     const [entries, metadata] = await inspect(event);
+    // History grants + live storage metadata are still required on a cache hit.
+    // No source bytes need to cross the network for native continuation.
+    if (args.action === 'extend' && sources.length === 1 && sources[0]?.kind === 'video' &&
+        sources[0].ref === args.source && metadata[0]?.storageId && (sources[0].attached || entries?.get(sources[0].id))) {
+        const previous = previousJob?.(sources[0].hash);
+        if (previous) return { refs, parents: [sources[0].id], event, previous };
+    }
+    let scene: Uint8Array | undefined;
     let remaining = MAX_REFERENCE_BYTES;
     // Reserve the total budget before starting any concurrent reads.
     const inputs = sources.map((source, i) => {
@@ -174,8 +183,9 @@ export async function resolveMediaInputs(job: BackgroundJob, step: DurableStep, 
             try { checkReferenceSize(model, width, height); }
             catch (error) { throw new MediaFailure((error as Error).message, 400); }
         }
+        if (ref === args.appendTo && kind === 'video') scene = bytes;
         refs[ref] = 'data:' + type + ';base64,' + Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString('base64');
         parents.push(id);
     }
-    return { refs, parents, event: verified };
+    return { refs, parents, event: verified, scene };
 }

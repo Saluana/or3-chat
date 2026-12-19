@@ -25,14 +25,15 @@ export function openVideo(credential: string, user: string, workspace: string, t
 }
 
 // A user's access to the instance key does not confer access to every job on it.
-export function videoProof(key: string, user: string, workspace: string, poll: string, expires: number, model?: string) {
-    const identity = model ? ['or3-video-v2', user, workspace, poll, expires, model] : ['or3-video-v1', user, workspace, poll, expires];
+export function videoProof(key: string, user: string, workspace: string, poll: string, expires: number, model?: string, appendHash?: string) {
+    const identity = appendHash ? ['or3-scene-v1', user, workspace, poll, expires, model, appendHash]
+        : model ? ['or3-video-v2', user, workspace, poll, expires, model] : ['or3-video-v1', user, workspace, poll, expires];
     return createHmac('sha256', key).update(JSON.stringify(identity)).digest('hex');
 }
 
 export function verifyVideoProof(key: string, user: string, workspace: string,
-    receipt: { poll: string; expires: number; proof: string; model?: string }) {
-    const expected = videoProof(key, user, workspace, receipt.poll, receipt.expires, receipt.model);
+    receipt: { poll: string; expires: number; proof: string; model?: string; appendHash?: string }) {
+    const expected = videoProof(key, user, workspace, receipt.poll, receipt.expires, receipt.model, receipt.appendHash);
     return receipt.expires > Date.now() && /^[a-f0-9]{64}$/.test(receipt.proof)
         && timingSafeEqual(Buffer.from(expected), Buffer.from(receipt.proof));
 }

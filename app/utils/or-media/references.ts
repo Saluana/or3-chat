@@ -78,7 +78,7 @@ function inline(blob: Blob): Promise<string> {
 // Resolve authorized labels without fetching originals here. The model-specific builder below
 // remains authoritative for which originals may be downloaded and encoded.
 export function prepareReferenceAccess(scope: WorkspaceOperationScope, context: ToolExecutionContext, args: Record<string, unknown>) {
-    const refs = [args.source, args.videoReference, args.firstFrame, args.lastFrame,
+    const refs = [args.source, args.appendTo, args.videoReference, args.firstFrame, args.lastFrame,
         ...(Array.isArray(args.references) ? args.references as unknown[] : [])].filter(ref => typeof ref === 'string');
     return refs.length ? portableChatFileAccess(scope, context, refs, { allowThreadUploads: true }) : undefined;
 }

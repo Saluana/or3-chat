@@ -17,8 +17,10 @@ import { prepareMediaArgs } from '~~/shared/or-media/tools';
 import { publicCatalog } from '~~/shared/or-media/catalog';
 import { chargeMediaRequest } from '../../utils/or-media/limits';
 import { openVideo, videoProof, verifyVideoProof } from '../../utils/or-media-receipt';
+import { continueVideo, videoHash, videoHistory } from '../../utils/or-media/continuation';
+import { checkSceneSource, joinScene } from '../../utils/or-media/scenes';
 import { build } from '~~/shared/or-media/operations';
-import { buildRequest, requestMedia, mediaType, routerBase, MediaFailure } from '~~/shared/or-media/provider';
+import { buildRequest, requestMedia, mediaType, routerBase, MediaFailure, MAX_REFERENCE_BYTES } from '~~/shared/or-media/provider';
 
 const schema = z.object({
     workspaceId: z.string().min(1).max(200),
@@ -28,7 +30,8 @@ const schema = z.object({
     refs: z.record(z.string(), z.string()),
     catalog: z.boolean().optional(),
     recovery: z.string().min(1).max(2048).optional(),
-    receipt: z.object({ ready: z.literal(true).optional(), poll: z.string().max(512), expires: z.number(), proof: z.string(), model: z.string().min(1).max(180).optional() }).strict().optional(),
+    sceneOnly: z.literal(true).optional(),
+    receipt: z.object({ appendHash: z.string().regex(/^sha256:[a-f0-9]{64}$/).optional(), ready: z.literal(true).optional(), poll: z.string().max(512), expires: z.number(), proof: z.string(), model: z.string().min(1).max(180).optional() }).strict().optional(),
 }).strict();
 
 export default defineEventHandler(async event => {
@@ -79,7 +82,8 @@ export default defineEventHandler(async event => {
     }
     // A key lookup is rate-limited. Keep it after package authorization and
     // catalog validation, and overlap it with model selection and policy.
-    const live = recovery ? await (await import('../../utils/or-media/admission')).mediaCredential(event, session) : undefined;
+    if (parsed.data.sceneOnly && !parsed.data.receipt?.appendHash) throw createError({ statusCode: 400 });
+    const live = recovery || (cloud && kind === 'video') ? await (await import('../../utils/or-media/admission')).mediaCredential(event, session) : undefined;
     const credentials = live ?? resolveOpenRouterCredential(event, session);
     const id = args.model === undefined ? fallback : args.model;
     const selected = catalog && typeof id === 'string' ? catalog.find(row => row.id === id || row.canonicalSlug === id) : undefined;
@@ -94,15 +98,32 @@ export default defineEventHandler(async event => {
     if (parsed.data.receipt && (kind !== 'video' || !verifyVideoProof(apiKey, user, workspaceId, parsed.data.receipt)))
         throw createError({ statusCode: 403 });
     let body;
+    let original: Buffer | undefined;
+    let appendHash = parsed.data.receipt?.appendHash;
+    const clip = (value: string | undefined) => {
+        if (!value?.startsWith('data:video/mp4;base64,')) throw new Error('Expected MP4.');
+        const bytes = Buffer.from(value.slice('data:video/mp4;base64,'.length), 'base64');
+        if (bytes.length > MAX_REFERENCE_BYTES) throw new Error('Clip too large.');
+        mediaType('video', bytes);
+        return bytes;
+    };
     try {
         if (receipt) {
             if (!receipt.model && !fallback) throw new Error('Missing video model.');
             body = { model: receipt.model ?? fallback };
+            if (appendHash && refs.original) {
+                original = clip(refs.original);
+                if (videoHash(original) !== appendHash) throw new Error('Changed source.');
+            }
         } else {
             if (!catalog) throw new Error('Missing model catalog');
             if (!selected) throw new Error('Invalid model');
             body = buildRequest({ build: (input, resolve) => build(kind, input, resolve, fallback) },
                 prepareMediaArgs(kind, selected, args), refs);
+            if (kind === 'video' && typeof args.appendTo === 'string') {
+                original = clip(refs[args.appendTo]);
+                appendHash = videoHash(original);
+            }
         }
     } catch { throw createError({ statusCode: 400, statusMessage: 'Invalid media request.' }); }
     if (cloud) {
@@ -113,17 +134,36 @@ export default defineEventHandler(async event => {
         const block = await uploads;
         if (block) return fail(503, block);
     }
+    const history = live && kind === 'video' && body.model
+        ? videoHistory(live.credential, user, workspaceId, base, body.model) : undefined;
     await chargeMediaRequest(event, user, kind, !!receipt);
+    if (!receipt && original) {
+        try { await checkSceneSource(original, AbortSignal.timeout(15000)); }
+        catch (err) { return fail(400, err instanceof MediaFailure ? err.message : 'Could not prepare the original MP4.'); }
+    }
+    const previous = !receipt && history && args.action === 'extend' && typeof args.source === 'string'
+        ? history.lookup(videoHash(clip(refs[args.source]))) : undefined;
     try {
-        const result = await requestMedia(apiKey, base, AbortSignal.timeout(180_000), receipt ? { poll: receipt.poll } : { kind, body });
+        const result = await requestMedia(apiKey, base, AbortSignal.timeout(180_000), receipt
+            ? { poll: receipt.poll, waitForOriginal: !!appendHash && !original && !parsed.data.sceneOnly }
+            : { kind, body: continueVideo(body, previous) });
         if (result.bytes) {
+            if (appendHash) {
+                if (original) {
+                    try { result.bytes = await joinScene(original, result.bytes, AbortSignal.timeout(110000)); }
+                    catch { setResponseHeader(event, 'X-OR3-Scene', 'separate'); }
+                } else setResponseHeader(event, 'X-OR3-Scene', 'separate');
+            } else if (receipt && history) {
+                history.remember(receipt.poll, result.bytes, receipt.expires);
+            }
             setResponseHeader(event, 'Content-Type', mediaType(kind, result.bytes));
             setResponseHeader(event, 'X-Content-Type-Options', 'nosniff');
             return Buffer.from(result.bytes.buffer, result.bytes.byteOffset, result.bytes.byteLength);
         }
         const expires = receipt?.expires ?? Date.now() + 86400000;
         return { poll: result.poll, expires, model: body.model, ...(result.ready && { ready: true }),
-            proof: videoProof(apiKey, user, workspaceId, result.poll, expires, body.model) };
+            ...(appendHash && { appendHash }), ...(result.needsOriginal && { needsOriginal: true }),
+            proof: videoProof(apiKey, user, workspaceId, result.poll, expires, body.model, appendHash) };
     } catch (error) {
         if (error instanceof MediaFailure && error.retryAfter) setResponseHeader(event, 'Retry-After', error.retryAfter);
         return error instanceof MediaFailure ? fail(error.status, error.message)

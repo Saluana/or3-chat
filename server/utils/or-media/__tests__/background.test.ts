@@ -1,6 +1,7 @@
 import { fixtures } from '~~/shared/or-media/__tests__/fixtures';
 import { openVideo } from '../../or-media-receipt';
 import { uploadRef } from '~~/shared/chat/upload-references';
+import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { H3Event } from 'h3';
@@ -33,7 +34,7 @@ vi.mock('../../../auth/store/registry', () => ({ getAuthWorkspaceStore: () => ({
 vi.mock('../../account-deletion/registry', () => ({ assertAccountOpen: vi.fn() }));
 vi.mock('../../../cloud/access', () => ({ requireCloudAccess: vi.fn() }));
 vi.mock('../../chat/project-policy', () => ({ assertServerProjectExecutionSupported: vi.fn() }));
-vi.mock('../../chat/workspace-models', () => ({ requireWorkspaceModel: vi.fn() }));
+vi.mock('../../chat/workspace-models', () => ({ requireWorkspaceModel: vi.fn(), readWorkspaceModels: async () => ({}) }));
 vi.mock('../limits', () => ({ chargeMediaRequest: vi.fn() }));
 vi.mock('../admission', () => ({
     mediaCredential: async () => ({ apiKey: 'test-secret', credential: env.credential }),
@@ -54,7 +55,8 @@ vi.mock('../../../api/storage/commit.post', () => ({ default: env.commit }));
 vi.mock('~~/shared/or-media/catalog', async load => ({
     ...await load<Record<string, unknown>>(), publicCatalog: async (kind: string) => [{
         id: 'fixture/' + kind, audio: 'automatic', parameters: env.parameters, inputs: ['image', 'text'], frames: ['first_frame'], required: [],
-    }],
+    }, ...(kind === 'video' ? [{ id: 'google/gemini-omni-1.2-flash', inputs: ['video', 'text'], inlineVideo: true,
+        required: [], frames: [], parameters: { task: { values: ['extend'] }, duration: { values: [5] } } }] : [])],
 }));
 
 const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAAB';
@@ -464,6 +466,35 @@ it.each([true, false])('verifies same-chat references and rejects a different pa
     expect(body.input_references).toBeUndefined();
     if (signed) expect(requests('/original')[0]?.[1]).toMatchObject({ credentials: 'omit', redirect: 'error' });
 });
+
+it.skipIf(!process.env.OR3_FFMPEG_TEST)('extends a private video and saves a paid scene separately if joining fails', async () => {
+    const bytes = execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'color=c=red:s=160x90:r=24:d=1',
+        '-c:v', 'libx264', '-movflags', 'frag_keyframe+empty_moov', '-f', 'mp4', 'pipe:1']);
+    const digest = 'sha256:' + createHash('sha256').update(bytes).digest('hex');
+    const id = 'workspace-file-' + digest.replace(':', '-');
+    const result = JSON.stringify({ kind: 'video', workspaceId: 'space', fileId: id });
+    proofs.push({ message: 'old', call: 'original', result });
+    const stored = await prepareToolResultStorage(result, { threadId: 'thread', parentAssistantId: 'old', callId: 'original' });
+    env.prior.push({ id: 'old', role: 'assistant', thread_id: 'thread', data: { tool_calls: [
+        { id: 'original', name: 'render_clip', status: 'complete', result: stored.result },
+    ] } });
+    env.reference.mockImplementation(async () => new Response(new Uint8Array(bytes)));
+    env.snapshot.mockResolvedValue(JSON.parse(JSON.stringify(snapshot()).replaceAll(fileId, id).replaceAll(hash, digest)));
+    env.lookup.mockResolvedValue({ items: [{ hash: digest, storageId: 'old-object', kind: 'metadata', sizeBytes: bytes.length }] });
+    const extended = await run([call('walk', 'video', { action: 'extend', source: 'latest:video', aspectRatio: '9:16', resolution: '720p' })]);
+    expect(extended.get('walk')?.error).toBeFalsy();
+    expect(requests('/videos')).toHaveLength(1);
+    const body = JSON.parse(requests('/videos')[0]![1].body as string);
+    expect(body).toMatchObject({ model: 'google/gemini-omni-1.2-flash', task: 'extend', duration: 5 });
+    expect(body).not.toHaveProperty('aspect_ratio');
+    expect(body).not.toHaveProperty('resolution');
+    journal = [];
+    // The provider fixture is an MP4-shaped stub which cannot be joined.
+    const next = await run([call('cut', 'video', { appendTo: 'latest:video' })]);
+    expect(requests('/videos')).toHaveLength(2);
+    expect(requests('/videos')[1]![1].body).not.toContain('base64');
+    expect(next.get('cut')?.result).toContain('"separateScene":true');
+}, 20000);
 
 it.each([false, true])('preserves existing Files metadata and Trash on duplicate output (trashed=%s)', async trashed => {
     env.lookup.mockResolvedValue({ items: [{ hash, storageId: 'object', kind: 'metadata', sizeBytes: image.length }] });

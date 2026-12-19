@@ -1007,7 +1007,7 @@
                     "category": "Reference",
                     "categoryOrder": 3,
                     "order": 1,
-                    "summary": "Find supported SDK operations and permissions for trusted OpenRouter media tools, host UI, package-owned isolated panes, microphone capture, playback, capture metadata, file transfers, chat file references, storage, networking, and hooks."
+                    "summary": "Find supported SDK operations and permissions for trusted OpenRouter media tools, video extension and scene joining, host UI, package-owned isolated panes, microphone capture, playback, capture metadata, file transfers, chat file references, storage, networking, and hooks."
                 },
                 {
                     "name": "plugin-sdk-cli.md",
@@ -1070,7 +1070,7 @@
                     "category": "Using plugins",
                     "categoryOrder": 1,
                     "order": 9,
-                    "summary": "Install managed image and video tools, choose default chat tools, find OpenRouter models and settings, set defaults, check image and video limits, generate mockups and videos in parallel or in the background, track elapsed generation time, use attached pictures and clips automatically with text-only tool models, animate an image with frame or reference guidance, check automatic audio, reload previews without generating again, handle upload pauses, recover interrupted uploads, resume interrupted videos with the original OpenRouter connection, find and rename media in Files, use full-screen video, prepare edits with Modify, check local storage limits, share files and preview or download unsaved results."
+                    "summary": "Install managed image and video tools, choose default chat tools, find OpenRouter models and settings, set defaults, check image and video limits, generate mockups and videos in parallel or in the background, track elapsed generation time, use attached pictures and clips automatically with text-only tool models, animate an image with frame or reference guidance, continue a shot or append a new scene, check automatic audio, reload previews without generating again, handle upload pauses, recover interrupted uploads, resume interrupted videos with the original OpenRouter connection, find and rename media in Files, use full-screen video, prepare edits with Modify, check local storage limits, share files and preview or download unsaved results."
                 },
                 {
                     "name": "tool-cards.md",

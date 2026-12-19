@@ -18,7 +18,9 @@ function delay(signal: AbortSignal, ms: number) {
 }
 
 export async function generate(plugin: MediaPlugin, args: Record<string, unknown>, refs: Record<string, string>,
-    scope: WorkspaceOperationScope, storageKey: string, resume: boolean | string = false) {
+    scope: WorkspaceOperationScope, storageKey: string, resume: boolean | string = false,
+    delivery?: { separateScene?: boolean }) {
+    let sendOriginal = false;
     const { apiKey } = useUserApiKey();
     const generation = getUserApiKeyGeneration();
     const signal = scope.signal;
@@ -32,7 +34,7 @@ export async function generate(plugin: MediaPlugin, args: Record<string, unknown
         receipt = readReceipt(storageKey);
         if (!receipt || kind !== 'video') throw new Error('No unexpired video job in this tab.');
     }
-    const request = async (): Promise<Partial<Receipt> & { ready?: boolean; bytes?: Uint8Array<ArrayBuffer> }> => {
+    const request = async (): Promise<Partial<Receipt> & { ready?: boolean; needsOriginal?: boolean; bytes?: Uint8Array<ArrayBuffer> }> => {
         if (import.meta.env.OR3_STATIC_BUILD) {
             if (!key) throw new Error('Connect OpenRouter to generate media.');
             return requestMedia(key, routerBase, signal, receipt ? { poll: receipt.poll } : { kind, body: buildRequest(plugin, args, refs) });
@@ -42,7 +44,9 @@ export async function generate(plugin: MediaPlugin, args: Record<string, unknown
             headers: { 'Content-Type': 'application/json', 'x-or3-cloud-intent': 'mutation',
                 ...(key && { 'x-or3-openrouter-key': key }) },
             body: JSON.stringify({ workspaceId: scope.workspaceId, kind, tool: plugin.tool.name,
-                args: receipt || recovery ? {} : args, refs: receipt || recovery ? {} : refs, receipt, recovery }),
+                args: receipt || recovery ? {} : args,
+                refs: sendOriginal && args.appendTo ? { original: refs[String(args.appendTo)] } : receipt || recovery ? {} : refs,
+                ...(resume && receipt?.appendHash && { sceneOnly: true }), receipt, recovery }),
         });
         if (!response.ok) {
             const payload = await response.json().catch(() => null) as { mediaError?: string } | null;
@@ -58,6 +62,7 @@ export async function generate(plugin: MediaPlugin, args: Record<string, unknown
         }
         if (response.headers.get('content-type')?.includes('application/json'))
             return JSON.parse(new TextDecoder().decode(await boundedBytes(response, 2048))) as Receipt;
+        if (delivery && response.headers.get('X-OR3-Scene') === 'separate') delivery.separateScene = true;
         return { bytes: await boundedBytes(response, MAX_RESULT_BYTES) };
     };
     let failures = 0;
@@ -86,9 +91,14 @@ export async function generate(plugin: MediaPlugin, args: Record<string, unknown
         }
         if (!result.poll || kind !== 'video') throw new Error('No media returned.');
         recovery = undefined;
-        receipt = { poll: result.poll, proof: result.proof, expires: result.expires ?? receipt?.expires ?? Date.now() + 86_400_000,
+        receipt = { ...(result.appendHash && { appendHash: result.appendHash }), poll: result.poll, proof: result.proof, expires: result.expires ?? receipt?.expires ?? Date.now() + 86_400_000,
             model: result.model ?? receipt?.model ?? (typeof args.model === 'string' ? args.model : undefined) };
         try { sessionStorage.setItem(storageKey, JSON.stringify(receipt)); } catch { /* Polling can continue without tab recovery. */ }
+        if (result.needsOriginal) {
+            if (!receipt.appendHash || !args.appendTo || sendOriginal) throw new Error('Could not recover the original clip.');
+            sendOriginal = true;
+            continue;
+        }
         // A repeated ready response must not create an unbounded request loop.
         if (result.ready === true && !immediate) { immediate = true; continue; }
         await delay(signal, [1000, 1000, 1500, 1500][polls++] ?? 2000);

@@ -12,6 +12,7 @@ import MediaPreview from './MediaPreview.vue';
 import type { ToolCardContext } from '@or3/plugin-sdk/cards';
 import { retryLiveQuery } from '~/utils/db/live-query-retry';
 import { reloadCardResultKey } from '~/utils/chat/tool-card-context';
+import { appendHomePrompt, paneHasMediaTool } from '~/composables/chat/useChatInputBridge';
 import { mediaPaneKey, useToolCardChatBridge } from '~/composables/chat/tool-card-chat-bridge';
 import { readPortableWorkspaceFile } from '~/composables/plugins/portable-workspace-files';
 import { getActiveWorkspaceId, subscribeActiveWorkspaceDb } from '~/db/client';
@@ -30,7 +31,7 @@ const pane = inject(mediaPaneKey, null);
 const binding = computed(() => registeredMedia().find(plugin => plugin.tool.name === props.card.tool));
 const kind = computed(() => binding.value?.kind ?? (resultRecord(props.card.result).kind === 'video' ? 'video' : 'image'));
 // Tool failures also contain instructions for the assistant. Keep those out of the card.
-const failure = computed<{ label: string; message: string; details?: string; openFiles?: boolean; duplicate?: boolean }>(() => {
+const failure = computed<{ label: string; message: string; details?: string; openFiles?: boolean; duplicate?: boolean; alternatives?: boolean }>(() => {
     const reason = (props.card.error || '').replace(/^\S+ — /, '')
         .replace(/\s*Do not retry(?: automatically)?\..*$/i, '')
         .replace(/\s*Check get_media_model_rules\./g, '').trim();
@@ -47,6 +48,12 @@ const failure = computed<{ label: string; message: string; details?: string; ope
                 message: 'The prompt was ' + count + ' characters. The limit is ' + limit + '. No generation request was sent.' };
         }
         return { label: name + ' · Invalid settings', message: 'No generation request was sent.', details: raw };
+    }
+    if (kind.value === 'video' && (args.value.action === 'extend' || args.value.appendTo) &&
+        /^(OpenRouter HTTP 400\b|Cannot join this MP4|Adding a scene needs|Use appendTo|.*requires a hosted video URL|.*does not support this |.*supports duration values)/.test(raw)) {
+        return { alternatives: true, label: args.value.appendTo ? 'Couldn’t add scene' : 'Couldn’t extend video',
+            message: 'Your original clip is unchanged. Choose another approach to draft a new request.',
+            details: raw };
     }
     // Missing attachments have a specific recovery action.
     if (raw === 'Attach the file or include its saved file ID in your message before running this tool.' ||
@@ -186,6 +193,25 @@ watch(() => pending.value && binding.value?.kind === 'video' && pane?.() && !bri
 }, { immediate: true, flush: 'post' });
 
 const args = computed(() => resultRecord(props.card.args));
+const sceneSeparate = computed(() => resultRecord(props.card.result).separateScene === true ||
+    resultRecord(props.card.state).separateScene === true);
+const operation = computed(() => kind.value !== 'video' ? undefined : args.value.appendTo ? 'Adding a scene'
+    : args.value.action === 'extend' ? 'Extending video' : undefined);
+const canDraft = computed(() => {
+    const target = pane?.();
+    return !!target && !!origin.value?.writable && !bridge?.busy.value &&
+        paneHasMediaTool(target.paneId, target.tabId, props.card.tool);
+});
+async function draftAlternative(separate: boolean) {
+    const target = pane?.();
+    const scope = origin.value;
+    if (!target || !scope || !canDraft.value) return;
+    scope.assertCurrent('write');
+    const instruction = separate ? 'Generate just the next scene as a separate clip. Leave the original unchanged.'
+        : 'Use another compatible model for the same video request. Keep my default unchanged.';
+    const prompt = typeof args.value.prompt === 'string' ? args.value.prompt : '';
+    await appendHomePrompt(target.paneId, target.tabId, instruction + (prompt ? '\n' + prompt : ''));
+}
 const model = computed(() => String(resultRecord(props.card.result).model || resultRecord(props.card.state).model || args.value.model || ''));
 const ready = ref(false);
 const retry = ref(0);
@@ -326,9 +352,10 @@ async function recover() {
             const { saveMedia } = await import('./runtime');
             const plugin = binding.value;
             if (plugin?.kind !== 'video') throw new Error('Video tool unavailable.');
-            const blob = await generate(plugin, {}, {}, scope, key, receipt ? true : retryToken.value ?? true);
+            const delivery: { separateScene?: boolean } = {};
+            const blob = await generate(plugin, {}, {}, scope, key, receipt ? true : retryToken.value ?? true, delivery);
             const id = await saveMedia(scope, blob, key, plugin.label);
-            const saved = await props.card.setState({ recoveredFileId: id, model: model ?? '', workspaceId: scope.workspaceId });
+            const saved = await props.card.setState({ recoveredFileId: id, ...(delivery.separateScene && { separateScene: true }), model: model ?? '', workspaceId: scope.workspaceId });
             scope.assertCurrent('write');
             recovered.value = id;
             replySaveFailed.value = !saved.ok;
@@ -382,7 +409,14 @@ async function recover() {
             :class="{ 'text-error': !failure.duplicate }" :tool-calls="[]"
             :activity="{ label: failure.label, icon: 'i-lucide-circle-alert', expanded: false, running: false }">
             <p class="wrap-anywhere">{{ failure.message }}</p>
-            <p v-if="failure.details" class="text-xs text-muted wrap-anywhere">{{ failure.details }}</p>
+            <div v-if="failure.alternatives && operation && canDraft" class="flex flex-wrap gap-2">
+                <UButton v-if="!args.appendTo" color="neutral" variant="outline" size="sm" @click="draftAlternative(false)">Try another model</UButton>
+                <UButton color="neutral" variant="outline" size="sm" @click="draftAlternative(true)">Generate next scene</UButton>
+            </div>
+            <details v-if="failure.details && operation" class="text-xs text-muted wrap-anywhere">
+                <summary class="cursor-pointer">Details</summary>{{ failure.details }}
+            </details>
+            <p v-else-if="failure.details" class="text-xs text-muted wrap-anywhere">{{ failure.details }}</p>
             <UButton v-if="failure.openFiles" size="sm" color="neutral"
                 variant="outline" :loading="openingFiles" @click="openFiles">Open Files</UButton>
         </ToolCallIndicator>
@@ -391,7 +425,7 @@ async function recover() {
                  animate inside it) and keeps the full width its size is based on. -->
             <div v-if="!ready && !delayed" class="or3-loading-delay flex w-full justify-center">
                 <MediaLoading :class="{ restoring: card.status === 'complete' && cache }" :label="binding?.label" :saving="saving" :kind="kind" :running="card.status === 'running' && !fileId"
-                    :model="model" :aspect-ratio="args.aspectRatio" />
+                    :model="model" :operation="operation" :duration="args.duration" :aspect-ratio="args.aspectRatio" />
             </div>
             <div v-if="preview && origin" class="media-result flex w-full justify-center"
                 :class="{ waiting: !ready, warm: preview.warm }" :inert="!ready">
@@ -402,6 +436,7 @@ async function recover() {
         </template>
         <UButton v-if="!fileId && !unsaved && !recovering && recoveryEnded" size="sm" color="neutral"
             variant="outline" :loading="openingFiles" @click="openFiles">Open Files</UButton>
+        <p v-if="sceneSeparate && fileId" role="status" class="text-sm text-muted">New scene saved separately. The original clip is unchanged.</p>
         <p v-if="replySaveFailed" role="alert" class="text-error">Video saved in Files. Could not update this reply.</p>
         <p v-if="filesError" role="status" class="text-muted">{{ filesError }}</p>
         <p v-if="error && !unsaved" role="alert" class="text-muted">{{ error }}</p>

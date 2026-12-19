@@ -1,5 +1,5 @@
 import { uploadHashes } from '~~/shared/chat/upload-references';
-import { kindField, searchDefinition, rulesDefinition } from '~~/shared/or-media/tools';
+import { compatibleVideoDefault, kindField, searchDefinition, rulesDefinition } from '~~/shared/or-media/tools';
 import { getKvByName, setKvByName } from '~/db/kv';
 import { defineTool, useToolRegistry } from '~/utils/chat/tools-public';
 import { captureWorkspaceOperation, type WorkspaceOperationScope } from '~/utils/chat/workspace-access';
@@ -43,10 +43,13 @@ export async function availableModels(scope: WorkspaceOperationScope, kind: Medi
     return models;
 }
 
-export async function resolveMediaModel(scope: WorkspaceOperationScope, kind: MediaKind, model?: string, fallback?: string) {
+export async function resolveMediaModel(scope: WorkspaceOperationScope, kind: MediaKind, model?: string, fallback?: string,
+    args?: Record<string, unknown>) {
     const [rows, id] = await Promise.all([availableModels(scope, kind), model ?? defaultModel(scope, kind, fallback)]);
     if (!id) throw new Error("No default media model.");
-    return selectModel(rows, id);
+    const selected = selectModel(rows, id);
+    return kind === 'video' && !model && fallback && args
+        ? compatibleVideoDefault(rows, selected, fallback, args) : selected;
 }
 
 const search = defineTool<{ kind: MediaKind; query?: string; provider?: string; offset?: number }>(searchDefinition);

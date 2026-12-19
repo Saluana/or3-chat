@@ -8,6 +8,7 @@ export function prepareMediaArgs(kind: MediaKind, model: MediaModel, args: Recor
     const input: Record<string, unknown> = { ...args, model: model.id };
     // Empty arrays are a common tool default, not a second source of guidance.
     if (kind === 'video' && Array.isArray(input.references) && !input.references.length) delete input.references;
+    if (kind === 'video' && input.appendTo && input.source) throw new Error('Use appendTo without source.');
     if (kind === 'video' && (input.action === undefined || input.action === 'generate') && input.source) {
         if (input.firstFrame !== undefined || input.videoReference !== undefined || input.references !== undefined)
             throw new Error('Choose a firstFrame image or references. Omit source for a new video.');
@@ -17,6 +18,23 @@ export function prepareMediaArgs(kind: MediaKind, model: MediaModel, args: Recor
         delete input.source;
     }
     if (kind === 'video') {
+        if (input.action === 'extend') {
+            // The extension inherits framing. Do not send generation defaults.
+            delete input.aspectRatio;
+            delete input.resolution;
+            for (const key of ['quality', 'seed', 'generateAudio']) {
+                const field = key === 'generateAudio' ? 'generate_audio' : key;
+                if (!model.parameters[field]) delete input[key];
+            }
+        }
+        if ((input.action === 'extend' || input.action === 'edit') &&
+            model.id.startsWith('google/gemini-omni-') && input.duration === undefined) {
+            const duration = toolOptions(model.parameters).duration;
+            const values = duration?.values?.map(Number);
+            if (duration) input.duration = values?.length
+                ? values.includes(5) ? 5 : Math.min(...values)
+                : Math.max(duration.min ?? 1, Math.min(5, duration.max ?? 20));
+        }
         if (typeof input.generateAudio === 'boolean' && (model.audio === 'automatic' ||
             (model.audio === 'unavailable' && !input.generateAudio))) delete input.generateAudio;
 
@@ -53,10 +71,27 @@ export function prepareMediaArgs(kind: MediaKind, model: MediaModel, args: Recor
     return input;
 }
 
+// Only the package's declared fallback can replace a saved default. Callers
+// supply the policy-filtered catalog. An explicit model is always binding.
+export function compatibleVideoDefault(rows: MediaModel[], preferred: MediaModel, fallback: string,
+    args: Record<string, unknown>) {
+    if (args.model !== undefined || (args.action !== 'extend' && args.action !== 'edit') || !args.source)
+        return preferred;
+    const supports = (m: MediaModel) => m.inlineVideo && m.inputs.includes('video') &&
+        m.parameters.task?.values?.includes(String(args.action));
+    if (supports(preferred)) return preferred;
+    const alternative = rows.find(m => m.id === fallback && supports(m));
+    if (!alternative) return preferred;
+    // Both execution paths validate the selected model immediately afterwards.
+    return alternative;
+}
+
 export const savedMediaSummary = 'Saved to Files and displayed in chat. Use fileId for follow-up edits.';
 
 export function mediaResultSummary(original: Record<string, unknown>, input: Record<string, unknown>, model: MediaModel) {
     const notes = [savedMediaSummary];
+    if (original.appendTo) notes.push('The new scene was joined to the original in a separate file. The original is unchanged.');
+    if (original.action === 'extend') notes.push('Extended the source clip using its framing.');
     if ((original.firstFrame || original.source) && (!Array.isArray(original.references) || !original.references.length) && input.references)
         notes.push('The image guided the video. The opening frame may differ.');
     if (original.generateAudio === false && model.audio === 'automatic')
@@ -68,7 +103,7 @@ export function independentMedia(kind: MediaKind, args: Record<string, unknown>)
     // Numbered edits always read the previous turn, never a sibling.
     if (kind === 'image' && Number.isInteger(args.imageIndex)) return true;
     const refs: unknown[] = Array.isArray(args.references) ? args.references : [];
-    return ![...refs, args.firstFrame, args.lastFrame, args.source, args.videoReference]
+    return ![...refs, args.firstFrame, args.lastFrame, args.source, args.videoReference, args.appendTo]
         .some(ref => typeof ref === 'string' && ref.startsWith('latest:'));
 }
 

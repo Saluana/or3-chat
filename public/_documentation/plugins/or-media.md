@@ -35,6 +35,13 @@ OR3 uses equivalent model settings where possible, such as converting a 32:18 ra
 - Ask “Animate the snowy image with a slow push in.” Defaults depend on the installed tool and model. Video generation accepts durations of 1–20 seconds where supported. To animate one picture, Chat uses it as the first frame when supported. On models like Muse Video 2, it guides the scene instead, so the opening frame may differ. If you specify both start and end frames, choose a model that supports both. For subject or style guidance, ask to use up to four reference images instead of specifying frames. Video generation also accepts one reference clip. A model may support fewer references than OR3 allows. Private MP4 input needs a model supporting inline video, currently Gemini Omni.
 - Ask “Extend the last clip by three seconds” or “Edit that video to add fog.” Editing and extension use a single MP4 source. The original stays in Files. Identical results reuse the existing file and preserve its title. Restore a file from Trash before referencing it.
 
+### Continue a shot or add a scene
+
+- “Keep this shot going for five more seconds” uses **extend**. The duration is additional time. The source determines framing. If your saved default cannot extend a private MP4, OR3 can use the tool’s compatible, permitted default for this request. Name a model to pin it. Prices can differ.
+- “Cut to him walking home” creates a **new shot** with a compatible tool on a hosted server. The original stays in Files. OR3 sends the new prompt and selected image guidance to the provider and joins the shots locally on the server. Mention which character references to reuse. You can add another shot to the joined copy within the input limits.
+- The original MP4 must be at most 120 seconds and fit the combined 20 MiB reference limit. The host needs FFmpeg and FFprobe. If joining fails after generation, OR3 tries to save the new shot separately. Retrieving an interrupted scene can also return just that shot.
+- Expand an unsuccessful video operation for details. **Try another model** and **Generate next scene** prepare an editable draft. Review and send to start a new request. If a submission is uncertain, check Files first.
+
 ## Generate several results together
 
 Ask for several mockups or an image and an independent video in one message. When the chat model issues the calls together, up to five independent generations can run at once. Each result appears as it finishes and keeps its place in the reply. An animation that uses the latest image waits for the preceding generation. Numbered variations use the same original image.

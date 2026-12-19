@@ -2,18 +2,21 @@ import { images, videos, registerFixtures } from '~~/shared/or-media/__tests__/f
 import { flushPromises, mount } from '@vue/test-utils';
 import type { ToolCardContext } from '@or3/plugin-sdk/cards';
 import { beforeEach, expect, it, vi } from 'vitest';
+import { mediaPaneKey } from '~/composables/chat/tool-card-chat-bridge';
 import MediaCard from '../MediaCard.vue';
 import MediaPreview from '../MediaPreview.vue';
 
 beforeEach(() => registerFixtures());
 
+const draft = vi.hoisted(() => vi.fn());
+vi.mock('~/composables/chat/useChatInputBridge', () => ({ paneHasMediaTool: () => true, appendHomePrompt: draft }));
 const read = vi.hoisted(() => vi.fn());
 vi.mock('~/composables/chat/tool-card-chat-bridge', () => ({
     mediaPaneKey: Symbol('mediaPane'),
-    useToolCardChatBridge: () => ({ threadId: { value: 'thread' } }),
+    useToolCardChatBridge: () => ({ busy: { value: false }, threadId: { value: 'thread' } }),
 }));
 vi.mock('~/composables/plugins/portable-workspace-files', () => ({ readPortableWorkspaceFile: read }));
-vi.mock('~/utils/chat/workspace-access', () => ({ workspaceFilesAvailable: () => true, captureWorkspaceOperation: () => ({ workspaceId: 'space', assertCurrent() {} }) }));
+vi.mock('~/utils/chat/workspace-access', () => ({ workspaceFilesAvailable: () => true, captureWorkspaceOperation: () => ({ workspaceId: 'space', writable: true, assertCurrent() {} }) }));
 vi.mock('~/db/client', () => ({ getActiveWorkspaceId: () => 'space', subscribeActiveWorkspaceDb: () => () => {} }));
 vi.mock('~/composables/chat/useWorkspaceToolReceipts', () => ({ useWorkspaceToolReceipts: () => ({ value: [] }) }));
 vi.mock('~/db/files', () => ({ getFileBlob: vi.fn() }));
@@ -76,6 +79,29 @@ it('restores the saved video from card state even when the result still contains
     await wrapper.setProps({ card: { ...card, state: { workspaceId: 'other', recoveredFileId: 'workspace-file-other' } } });
     expect(read).not.toHaveBeenCalled();
     expect(wrapper.text()).toContain('Retrieve existing video');
+    wrapper.unmount();
+});
+
+it('offers drafts for rejected extensions and avoids replay on unknown outcomes', async () => {
+    const card = { tool: videos.tool.name, status: 'error', messageId: 'message', callId: 'rejection',
+        signal: new AbortController().signal, args: { action: 'extend', prompt: 'Keep walking' },
+        error: 'OpenRouter HTTP 400: aspect_ratio is not supported for extend. Do not retry automatically.',
+    } as unknown as ToolCardContext;
+    const wrapper = mount(MediaCard, { props: { card }, global: {
+        provide: { [mediaPaneKey]: () => ({ paneId: 'origin', tabId: 'tab' }) },
+        stubs: { UIcon: true, UButton: { template: '<button><slot /></button>' } },
+    } });
+    expect(wrapper.get('summary').text()).toBe('Couldn’t extend video');
+    expect(wrapper.get('details').attributes('open')).toBeUndefined();
+    const buttons = wrapper.findAll('button');
+    await buttons.find(b => b.text() === 'Try another model')!.trigger('click');
+    expect(draft).toHaveBeenCalledWith('origin', 'tab', expect.stringContaining('another compatible model'));
+    await buttons.find(b => b.text() === 'Generate next scene')!.trigger('click');
+    expect(draft).toHaveBeenCalledWith('origin', 'tab', expect.stringContaining('separate clip'));
+    expect(generate).not.toHaveBeenCalled();
+    await wrapper.setProps({ card: { ...card, error: 'The provider outcome is unknown. Check Files.' } });
+    expect(wrapper.text()).not.toContain('Try another model');
+    expect(wrapper.text()).not.toContain('Generate next scene');
     wrapper.unmount();
 });
 
@@ -158,7 +184,7 @@ it.each([false, true])('clears the receipt only after successful card persistenc
     } } });
     await wrapper.get('button').trigger('click');
     await vi.waitFor(() => expect(setState).toHaveBeenCalledOnce());
-    expect(generate).toHaveBeenCalledWith(videos, {}, {}, expect.anything(), 'key', 'token');
+    expect(generate).toHaveBeenCalledWith(videos, {}, {}, expect.anything(), 'key', 'token', {});
     expect(saveMedia).toHaveBeenCalledWith(expect.anything(), expect.any(Blob), 'key', videos.label);
     expect(clear).not.toHaveBeenCalled();
     pending.resolve({ ok });

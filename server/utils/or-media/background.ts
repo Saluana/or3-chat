@@ -23,6 +23,9 @@ import { mediaCredential } from './admission';
 import { resolveMediaInputs } from './references';
 import { mediaUploadBlock } from './preflight';
 import { pendingRead } from './parallel';
+import { videoHistory, continueVideo } from './continuation';
+import { checkSceneSource, joinScene } from './scenes';
+import { compatibleVideoDefault } from '~~/shared/or-media/tools';
 import { mediaSlot } from './slots';
 import { chargeMediaRequest } from './limits';
 
@@ -112,6 +115,7 @@ export function backgroundMediaTools(job: BackgroundJob, assertLease: () => Prom
         let parents = state.parents as string[] | undefined;
         let index = state.imageIndex;
         let summary = typeof state.summary === 'string' ? state.summary : savedMediaSummary;
+        let separateScene = state.separateScene === true;
         let phase = 'preparing';
         let previous: Workspace['session'] | undefined;
         async function check<T>(input?: WorkspaceInput, read?: Read<T>) {
@@ -133,9 +137,9 @@ export function backgroundMediaTools(job: BackgroundJob, assertLease: () => Prom
         const recover = (handle: string, saving = false) => {
             const expires = startedAt + 86_400_000;
             const recovery = sealVideo(credential, job.userId, workspaceId, handle, model, expires);
-            const summary = (saving ? 'Video finished but could not be saved.' : 'Video polling interrupted.')
+            const summary = (step.args.appendTo ? 'Retrieve the new scene separately. ' : '') + (saving ? 'Video finished but could not be saved.' : 'Video polling interrupted.')
                 + ' Use Retrieve existing video in chat. Do not submit another generation.';
-            return { result: JSON.stringify({ kind, workspaceId, model, recovery, expires, summary }), modelResult: summary };
+            return { result: JSON.stringify({ kind, workspaceId, model, recovery, expires, summary, ...(step.args.appendTo ? { separateScene: true } : {}) }), modelResult: summary };
         };
         try {
             const catalog = !state.poll && !state.upload && !state.submitted
@@ -147,12 +151,20 @@ export function backgroundMediaTools(job: BackgroundJob, assertLease: () => Prom
             if (state.upload) phase = 'saving';
             let fileId = state.upload ? await saveToolFile(job, step, check) : undefined;
             if (!fileId) {
+                let scene: Uint8Array | undefined;
                 let ready = false;
                 let bytes: Uint8Array<ArrayBuffer> | undefined;
                 let poll = typeof state.poll === 'string' ? state.poll : undefined;
                 if (!poll) {
                     if (state.submitted || state.upload) return { error: 'The provider outcome is unknown. Check Files before trying again. Do not retry automatically.' };
-                    const chosen = selectModel(await catalog!, model);
+                    const rows = await catalog!;
+                    let chosen = selectModel(rows, model);
+                    if (kind === 'video' && preference && !step.args.model &&
+                        (step.args.action === 'edit' || step.args.action === 'extend')) {
+                        const policy = await readWorkspaceModels(initial.event, workspaceId);
+                        chosen = compatibleVideoDefault(rows.filter(row => !isModelHidden(policy, row.id)),
+                            chosen, plugin.defaultModel, step.args);
+                    }
                     const changedModel = model !== chosen.id;
                     model = chosen.id;
                     let args;
@@ -161,7 +173,13 @@ export function backgroundMediaTools(job: BackgroundJob, assertLease: () => Prom
                     } catch (error) {
                         throw new MediaFailure(redactErrorText((error as Error).message, 260), 400);
                     }
-                    const inputs = await resolveMediaInputs(job, step, plugin, async () => (await check()).event, chosen, args);
+                    const history = videoHistory(credential, job.userId, workspaceId, base, model);
+                    const inputs = await resolveMediaInputs(job, step, plugin, async () => (await check()).event, chosen, args, history.lookup);
+                    if (args.appendTo) {
+                        if (!inputs.scene) throw new MediaFailure('Choose an original MP4 to add a scene.', 400);
+                        await checkSceneSource(inputs.scene, signal);
+                        scene = inputs.scene;
+                    }
                     // Use the post-download event so a pause during a long
                     // reference transfer still blocks the paid submission.
                     const verified = !inputs.event && !changedModel ? initial : undefined;
@@ -169,7 +187,9 @@ export function backgroundMediaTools(job: BackgroundJob, assertLease: () => Prom
                     const uploadBlock = verified && initial.extra && args.outputFormat === step.args.outputFormat
                         ? initial.extra : pendingRead(mediaUploadBlock(event, kind, args.outputFormat));
                     parents = inputs.parents;
-                    const body = buildRequest(plugin, args, inputs.refs, 'server-encoded');
+                    const body = inputs.previous
+                        ? continueVideo(plugin.build(args, () => ''), inputs.previous)
+                        : buildRequest(plugin, args, inputs.refs, 'server-encoded');
                     const limit = Math.min(MAX_IMAGES_PER_REPLY, execution.chatLimits?.generatedImages ?? MAX_IMAGES_PER_REPLY);
                     summary = mediaResultSummary(step.args, args, chosen);
                     const block = await uploadBlock;
@@ -214,14 +234,37 @@ export function backgroundMediaTools(job: BackgroundJob, assertLease: () => Prom
                 }
                 if (!bytes) throw new MediaFailure('The provider returned no output.');
                 phase = 'saving';
+                if (kind === 'video' && step.args.appendTo && !separateScene) {
+                    try {
+                        if (!scene) {
+                            // A resumed worker must re-resolve the same authorized source.
+                            const chosen = selectModel(await publicCatalog(kind, base), model);
+                            const inputs = await resolveMediaInputs(job, step, plugin, async () => (await check()).event,
+                                chosen, prepareMediaArgs(kind, chosen, step.args));
+                            if (!parents || parents[0] !== inputs.parents[0]) throw new Error('Source changed.');
+                            scene = inputs.scene;
+                        }
+                        if (!scene) throw new Error('Missing original clip.');
+                        bytes = await joinScene(scene, bytes, signal);
+                    } catch {
+                        signal.throwIfAborted();
+                        // Never request another paid scene after a local processing failure.
+                        await check();
+                        separateScene = true;
+                        summary = 'Saved the new scene separately. Joining failed. The original is unchanged. Do not resubmit.';
+                        await step.checkpoint({ summary, separateScene });
+                    }
+                }
                 const type = mediaType(kind, bytes);
                 const name = plugin.label + '-' + startedAt + '.' + type.split('/')[1];
                 fileId = await saveToolFile(job, step, check, {
                     bytes: Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength), type, name,
                 });
                 if (!fileId) throw new Error('Missing media file.');
+                if (poll && kind === 'video' && !step.args.appendTo)
+                    videoHistory(credential, job.userId, workspaceId, base, model).remember(poll, bytes, startedAt + 86_400_000);
             }
-            return { result: JSON.stringify({ kind, imageIndex: index, fileId, model, parents, workspaceId, summary }) };
+            return { result: JSON.stringify({ kind, imageIndex: index, fileId, model, parents, workspaceId, summary, ...(separateScene && { separateScene }) }) };
         } catch (error) {
             signal.throwIfAborted();
             const status = Number((error as { statusCode?: number } | null)?.statusCode);

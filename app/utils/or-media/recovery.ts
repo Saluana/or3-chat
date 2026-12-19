@@ -70,7 +70,7 @@ export function clearReceipt(key: string) {
     try { sessionStorage.removeItem(key); } catch { /* optional */ }
 }
 
-export interface Receipt { poll: string; proof?: string; expires?: number; model?: string }
+export interface Receipt { appendHash?: string; poll: string; proof?: string; expires?: number; model?: string }
 export function readReceipt(key: string): Receipt | undefined {
     try {
         const saved = sessionStorage.getItem(key);

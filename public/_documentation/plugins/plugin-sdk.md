@@ -268,6 +268,10 @@ Direct OpenAI image requests use `ctx.openai.images.generate()`. They require `a
 
 ### Trusted OpenRouter media operations
 
+Video v2 tools can declare the optional `appendTo` field using the same reference schema as `videoReference` on hosts with scene support. Deploy the updated host before enabling this field. Use `generate` and describe only the new scene. The host resolves the original MP4 under chat file grants and joins it with the new output. Omit `source` and `videoReference`. Check `separateScene` before describing a joined result. Static clients cannot join clips.
+
+For continuous motion, use `extend` with one `source`, additional seconds and no framing parameters. Leave `model` unset unless the user picked one. The server can reuse a recent matching job for a supported model. The cache is process-local and scoped to the credential, user, workspace, provider, model and content hash. A cache miss uses the authorized inline MP4. Never accept job IDs from chat or automatically resubmit a failed request.
+
 A reviewed trusted client can register a managed chat tool. Require `or3-trusted-host-v2` and the matching feature, with `tools.register.client`, `chat.tool.card`, `ai.provider` and `jobs.background`. Include two JSON files at the archive root. Use the same contents in the bundled client.
 
 | SDK registration | Feature | provider-tool.json operation |

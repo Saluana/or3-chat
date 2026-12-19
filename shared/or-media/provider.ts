@@ -119,7 +119,7 @@ function completeMp4(bytes: Uint8Array): boolean {
 }
 
 export async function requestMedia(apiKey: string, base: string, signal: AbortSignal,
-    request: { poll: string } | { kind: MediaKind; body: Record<string, unknown> }) {
+    request: { poll: string; waitForOriginal?: boolean } | { kind: MediaKind; body: Record<string, unknown> }) {
     const send = async (url: string, body?: Record<string, unknown>) => {
         const response = await fetch(url, {
             headers: { Authorization: 'Bearer ' + apiKey, 'Content-Type': 'application/json' },
@@ -176,6 +176,7 @@ export async function requestMedia(apiKey: string, base: string, signal: AbortSi
     if (data.status === 'completed' && 'kind' in request && data.polling_url)
         return { poll: videoUrl(data.polling_url, base), ready: true };
     if (data.status === 'completed') {
+        if ('poll' in request && request.waitForOriginal) return { poll: request.poll, needsOriginal: true };
         const job = 'poll' in request ? request.poll : data.polling_url;
         const url = videoUrl(data.unsigned_urls?.[0] ?? videoUrl(job, base) + '/content?index=0', base, true);
         if (job && new URL(url).pathname !== new URL(videoUrl(job, base)).pathname + '/content')

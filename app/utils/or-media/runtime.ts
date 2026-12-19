@@ -45,13 +45,15 @@ export function registerMediaPlugin({ plugin, execute }: MediaRegistration, asse
             const args = execute(structuredClone(original));
             if (!context.messageId || !context.threadId || !workspaceFilesAvailable())
                 throw new Error('Open a chat with Workspace Files enabled.');
+            if (import.meta.env.OR3_STATIC_BUILD && args.appendTo)
+                throw new Error('Adding a scene needs the video server. Generate a separate clip instead.');
             const scope = captureWorkspaceOperation(context);
             scope.assertCurrent('write');
             const selectable = Object.hasOwn(plugin.tool.parameters.properties ?? {}, 'model');
             const [chosen, access] = await Promise.all([
                 resolveMediaModel(scope, kind, selectable
                     ? typeof args.model === 'string' ? args.model : undefined
-                    : plugin.defaultModel, plugin.defaultModel),
+                    : plugin.defaultModel, plugin.defaultModel, args),
                 prepareReferenceAccess(scope, context, args),
             ]);
             const input = prepareMediaArgs(kind, chosen, args);
@@ -67,12 +69,15 @@ export function registerMediaPlugin({ plugin, execute }: MediaRegistration, asse
                 // Cloud validates the declared fields before repeating provider normalization.
                 const request = import.meta.env.OR3_STATIC_BUILD ? input :
                     selectable ? { ...args, model } : args;
-                const blob = await generate(plugin, request, refs, scope, key);
+                const delivery: { separateScene?: boolean } = {};
+                const blob = await generate(plugin, request, refs, scope, key, false, delivery);
                 await context.assertToolAuthorized?.();
                 const fileId = await saveMedia(scope, blob, key, label);
                 clearReceipt(key);
                 return JSON.stringify({ kind, imageIndex, fileId, model, parents, workspaceId: scope.workspaceId,
-                    summary: mediaResultSummary(args, input, chosen) });
+                    ...(delivery.separateScene && { separateScene: true }),
+                    summary: delivery.separateScene ? 'Saved the new scene separately. Joining failed. The original is unchanged. Do not resubmit.'
+                        : mediaResultSummary(args, input, chosen) });
             }), image);
         } catch (error) {
             const detail = error instanceof Error ? error.message : 'Unknown generation error.';

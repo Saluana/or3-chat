@@ -24,6 +24,7 @@ export function operationParameters(kind: MediaKind, legacy = false) {
             background: { type: 'string', maxLength: 32 },
             outputFormat: { type: 'string', enum: ['png', 'jpeg', 'webp'] },
         } : {
+            ...(!legacy && { appendTo: reference(false, 'video') }),
             source: reference(legacy, '(image|video)'), videoReference: reference(legacy, 'video'),
             firstFrame: reference(legacy, 'image'), lastFrame: reference(legacy, 'image'),
             duration: { type: 'integer', minimum: 1, maximum: 20 },
@@ -75,6 +76,15 @@ export function build(kind: MediaKind, args: Record<string, unknown>, resolve: P
     } = parsed.value;
     if (typeof prompt !== 'string' || !prompt.trim()) throw new Error('Describe the video or edit.');
     if (!Array.isArray(references)) throw new Error('Provide a list of image references.');
+    const appendTo = parsed.value.appendTo;
+    if (typeof appendTo === 'string') {
+        if (action !== 'generate' || source || videoReference || references.includes(appendTo) ||
+            firstFrame === appendTo || lastFrame === appendTo)
+            throw new Error('Use appendTo with a new scene, without source or videoReference.');
+        // Resolve through the usual chat grants, but never forward the private
+        // original to a generation provider for a hard cut.
+        resolve(appendTo, 'video');
+    }
     if (action !== 'generate') {
         if (!source || source === 'latest:image') throw new Error('Choose a source video to edit or extend. Use firstFrame to animate an image.');
         if (references.length || videoReference || firstFrame || lastFrame)
@@ -101,13 +111,13 @@ export function build(kind: MediaKind, args: Record<string, unknown>, resolve: P
         model: selected,
         ...(selected === omni || source || videoReference ? { task: action } : {}),
         prompt: prompt.trim(),
-        ...(selected === omni && { duration: 5, resolution: '720p' }),
+        ...(selected === omni && { duration: 5, ...(action === 'generate' && { resolution: '720p' }) }),
         ...(duration !== undefined && { duration }),
-        ...(resolution !== undefined && { resolution }),
+        ...(action !== 'extend' && resolution !== undefined && { resolution }),
         ...(quality !== undefined && { quality }),
         ...(generateAudio !== undefined && { generate_audio: generateAudio }),
         ...(seed !== undefined && { seed }),
-        ...(aspectRatio !== undefined && { aspect_ratio: aspectRatio }),
+        ...(action !== 'extend' && aspectRatio !== undefined && { aspect_ratio: aspectRatio }),
         ...(frames.length > 0 && { frame_images: frames }),
         ...(inputs.length > 0 && { input_references: inputs }),
     };

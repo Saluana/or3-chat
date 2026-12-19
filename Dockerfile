@@ -203,7 +203,10 @@ RUN echo '23a6f8a774d5dceda5f759b4ecdcdd652dfbefbf8271912e6a7ab0ee3250dc75  /zst
     cp /zstd/control/control /runtime/var/lib/dpkg/status.d/libzstd1 && \
     cp /zstd/control/md5sums /runtime/var/lib/dpkg/status.d/libzstd1.md5sums
 
+# Static, multi-architecture video tools. No shell or package manager in runtime.
+FROM mwader/static-ffmpeg:8.1.2@sha256:33f770f812cbfc3de96c547157fc9faf8bd95a36481753439ffa761045167585 AS video-tools
 FROM gcr.io/distroless/base-nossl-debian13:nonroot@sha256:a6d287ece9070d33e24682f426e24c95f3ee30ca5a5ffc0826d6be87aba0441b AS runtime
+COPY --from=video-tools /ffmpeg /ffprobe /usr/local/bin/
 COPY --from=node-distribution /nodejs /nodejs
 COPY --from=node-libraries /runtime/ /
 COPY --from=patched-zlib /zlib/root/ /

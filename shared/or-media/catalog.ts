@@ -145,7 +145,7 @@ export function searchModels(kind: MediaKind, rows: MediaModel[], query = '', pr
         const parameters = Object.fromEntries(Object.entries(rules.options).map(([name, param]) => [
             name, param.values ?? (param.min != null || param.max != null ? param : param.type),
         ]));
-        (providers[group] ??= []).push({ ...model, parameters, actions: rules.actions, references: rules.references });
+        (providers[group] ??= []).push({ ...model, parameters, actions: rules.actions, ...('actionRules' in rules && rules.actionRules && { actionRules: rules.actionRules }), references: rules.references });
     }
     return { total: matches.length, nextOffset: offset + page.length < matches.length ? offset + page.length : null,
         maxCombinedReferenceMiB: 20, providers };
@@ -184,7 +184,13 @@ export function modelRules(kind: MediaKind, model: MediaModel) {
     const guidance = frames.includes('first_frame')
         ? 'Animate with firstFrame. Use lastFrame only if listed. Use references separately for subject or style.'
         : max ? 'Use references for image guidance. Exact opening frames are unavailable.' : 'Image guidance is unavailable.';
+    const extension = kind === 'video' && actions.includes('extend') ? {
+        extend: { source: 'one private MP4', duration: 'added seconds', omit: ['aspectRatio', 'resolution'],
+            options: Object.fromEntries(Object.entries(toolOptions(parameters))
+                .filter(([key]) => key !== 'aspectRatio' && key !== 'resolution')) },
+    } : undefined;
     return { kind, model: id, name, inputs, required, options: toolOptions(parameters), actions,
+        ...(extension && { actionRules: extension }),
         references: { ...refs, min: refs?.min ?? 0, max, providerMax: refs?.max ?? null },
         maxCombinedReferenceMiB: 20,
         ...(kind === 'video' ? { frames, inlineVideo, audio: model.audio, requiresHostedVideo: inputs.includes('video') && !inlineVideo,
@@ -227,4 +233,5 @@ export function checkCapabilities(model: MediaModel, args: Record<string, unknow
         if (!param || (typeof value === 'number' && (value < (param.min ?? -Infinity) || value > (param.max ?? Infinity)))) invalid(key);
     }
     if (args.source && !parameters.task?.values?.some(value => value === args.action)) invalid('video task');
+    if (args.appendTo && parameters.task?.values && !parameters.task.values.includes('generate')) invalid('video task');
 }

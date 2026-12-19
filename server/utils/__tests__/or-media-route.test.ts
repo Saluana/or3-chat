@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { setResponseStatus, type H3Event } from 'h3';
 
@@ -22,6 +23,8 @@ vi.mock('~~/shared/or-media/catalog', async load => ({
     publicCatalog: async (kind: string) => (kind === 'video' ? ['google/gemini-omni-1.2-flash', 'other/video']
         : ['bytedance-seed/seedream-4.5', 'google/gemini-nano-banana-3']).map(id => ({
             id, parameters: {}, required: [], inputs: ['text'], frames: [], audio: 'automatic',
+            ...(id === 'google/gemini-omni-1.2-flash' && { inlineVideo: true, inputs: ['text', 'video'],
+                parameters: { task: { values: ['generate', 'extend'] }, duration: { values: [5] } } }),
         })),
 }));
 vi.mock('../security/limited-json-body', () => ({ MODEL_REQUEST_BODY_LIMIT_BYTES: 10000, readLimitedJsonBody: async () => state.body }));
@@ -150,6 +153,33 @@ it('prevents cross-user polling on the site credential without exposing it', asy
     expect(state.fetch).toHaveBeenCalledOnce();
 });
 
+it.skipIf(!process.env.OR3_FFMPEG_TEST)('binds a join to the original and only submits the new scene once', async () => {
+    const clip = (color: string) => execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i',
+        'color=c=' + color + ':s=160x90:r=24:d=1', '-c:v', 'libx264', '-pix_fmt', 'yuv420p',
+        '-movflags', 'frag_keyframe+empty_moov', '-f', 'mp4', 'pipe:1']);
+    const original = 'data:video/mp4;base64,' + clip('red').toString('base64');
+    const scene = clip('blue');
+    state.body.kind = 'video';
+    state.body.args = { prompt: 'Next shot', appendTo: 'latest:video' };
+    state.body.refs = { 'latest:video': original };
+    state.fetch.mockResolvedValueOnce(Response.json({ status: 'pending', polling_url: 'https://openrouter.ai/api/v1/videos/cut' }))
+        .mockResolvedValueOnce(Response.json({ status: 'completed' }))
+        .mockResolvedValueOnce(Response.json({ status: 'completed' }))
+        .mockResolvedValueOnce(new Response(new Uint8Array(scene)));
+    const receipt = await route(event);
+    expect(receipt).toHaveProperty('appendHash');
+    expect(state.fetch.mock.calls[0]![1].body).not.toContain('base64');
+    Object.assign(state.body, { args: {}, refs: {}, receipt });
+    await expect(route(event)).resolves.toMatchObject({ needsOriginal: true });
+    state.body.refs = { original: 'data:video/mp4;base64,' + scene.toString('base64') };
+    await expect(route(event)).rejects.toMatchObject({ statusCode: 400 });
+    state.body.refs = { original };
+    const result = await route(event);
+    expect(Buffer.isBuffer(result)).toBe(true);
+    expect(result).not.toEqual(scene);
+    expect(state.fetch.mock.calls.filter(([, init]) => init.method === 'POST')).toHaveLength(1);
+}, 20000);
+
 it('does not automatically replay a paid submission on upstream failure', async () => {
     state.fetch.mockRejectedValue(new Error('secret'));
     await expect(route(event)).resolves.toMatchObject({ mediaError: expect.stringContaining('outcome is unknown') as unknown });
@@ -206,6 +236,30 @@ it('normalizes stale video audio flags before the hosted route makes its only su
     await expect(route(event)).resolves.toMatchObject({ model: 'other/video' });
     expect(state.fetch).toHaveBeenCalledOnce();
     expect(JSON.parse(state.fetch.mock.calls[0]![1].body)).toEqual({ model: 'other/video', prompt: 'snow' });
+});
+
+it('extends the exact returned clip by job handle and uses inline data after an account change', async () => {
+    const poll = 'https://openrouter.ai/api/v1/videos/prior';
+    const clip = Buffer.from('\0\0\0\x10ftypisom\0\0\0\0\0\0\0\x09moovx\0\0\0\x09mdatx');
+    state.body.kind = 'video';
+    state.fetch.mockResolvedValueOnce(Response.json({ status: 'completed', polling_url: poll }))
+        .mockResolvedValueOnce(Response.json({ status: 'completed' }))
+        .mockResolvedValueOnce(new Response(new Uint8Array(clip)))
+        .mockImplementation(async () => Response.json({ status: 'pending', polling_url: poll + '2' }));
+    state.body.receipt = await route(event);
+    expect(await route(event)).toEqual(clip);
+    delete state.body.receipt;
+    state.body.args = { prompt: 'Continue', action: 'extend', source: 'latest:video', aspectRatio: '9:16' };
+    state.body.refs = { 'latest:video': 'data:video/mp4;base64,' + clip.toString('base64') };
+    await route(event);
+    expect(JSON.parse(state.fetch.mock.calls[3]![1].body)).toEqual({
+        task: 'extend', prompt: 'Continue', previous_job_id: 'prior', model: 'google/gemini-omni-1.2-flash', duration: 5,
+    });
+    state.user = 'other';
+    await route(event);
+    const body = JSON.parse(state.fetch.mock.calls[4]![1].body);
+    expect(body).not.toHaveProperty('previous_job_id');
+    expect(body.input_references).toHaveLength(1);
 });
 
 it('round-trips the immediate completion hint without bypassing video proof verification', async () => {
