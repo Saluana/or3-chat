@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApp, createRouter, toWebHandler } from 'h3';
 import { createHash } from 'node:crypto';
-import { S3Client, GetObjectCommand } from '@aws-sdk/client-s3';
+import { S3Client, GetObjectCommand, HeadObjectCommand } from '@aws-sdk/client-s3';
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import type { SessionContext, WorkspaceRole } from '~/core/hooks/hook-types';
@@ -144,20 +144,35 @@ describe('filesystem download HTTP isolation and signed-link lifetime', () => {
     it('rejects a foreign S3 object key before any provider I/O, while a scoped key reaches object verification', async () => {
         const { S3StorageGatewayAdapter } = await import('../../../../node_modules/or3-provider-s3/dist/runtime/server/storage/s3-storage-gateway-adapter.js');
         const { buildS3ObjectKey, buildS3MarkerKey } = await import('../../../../node_modules/or3-provider-s3/dist/runtime/server/storage/s3-keys.js');
-        const send = vi.fn(async (_command: unknown) => { throw new Error('synthetic object verification failure; no network'); });
+        const key = (workspaceId: string) => buildS3ObjectKey({ keyPrefix: 'synthetic-prefix/', workspaceId, hash });
+        let pending = 0;
+        let overlap = false;
+        const send = vi.fn(async (command: unknown) => {
+            // Keep each HEAD pending for one microtask, without relying on wall-clock timing.
+            if (++pending === 2) overlap = true;
+            await Promise.resolve();
+            pending--;
+            if (command instanceof HeadObjectCommand && command.input.Key === key('ws-b')) {
+                throw Object.assign(new Error('missing blob'), { $metadata: { httpStatusCode: 404 } });
+            }
+            throw new Error('synthetic marker verification failure; no network');
+        });
         const adapter = new S3StorageGatewayAdapter({ region: 'synthetic-region', bucket: 'synthetic-bucket',
             accessKeyId: 'synthetic-key', secretAccessKey: 'synthetic-secret', endpoint: 'https://synthetic.invalid',
             forcePathStyle: true, keyPrefix: 'synthetic-prefix/', urlTtlSeconds: 60, requireChecksum: true }, { client: { send } });
-        const key = (workspaceId: string) => buildS3ObjectKey({ keyPrefix: 'synthetic-prefix/', workspaceId, hash });
         const requestFor = (storageId: string) => toWebHandler(createApp().use(event => adapter.presignDownload(event,
             { workspaceId: 'ws-b', hash, storageId, mimeType: 'text/plain' })))(new Request('http://synthetic.test/provider'));
         const foreign = await requestFor(key('ws-a'));
         expect(foreign.status).toBe(400);
         expect(send).not.toHaveBeenCalled();
         const scoped = await requestFor(key('ws-b'));
-        expect(scoped.status).toBe(502);
-        expect(send).toHaveBeenCalledOnce();
-        expect(send).toHaveBeenCalledWith(expect.objectContaining({ input: expect.objectContaining({ Key: buildS3MarkerKey(key('ws-b')) }) }));
+        expect(scoped.status).toBe(502); // The marker failure takes precedence over the missing blob.
+        expect(send).toHaveBeenCalledTimes(2);
+        expect(overlap).toBe(true);
+        for (const [command] of send.mock.calls) expect(command).toBeInstanceOf(HeadObjectCommand);
+        for (const Key of [buildS3MarkerKey(key('ws-b')), key('ws-b')]) {
+            expect(send).toHaveBeenCalledWith(expect.objectContaining({ input: { Bucket: 'synthetic-bucket', Key } }));
+        }
     });
 
     it('presigns legacy downloads without reading the object even when verification is requested', async () => {

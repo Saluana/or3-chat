@@ -16,7 +16,7 @@ import { S3Client, CreateBucketCommand, PutObjectCommand, GetObjectCommand, Dele
 import { captureRemoteObjects, checkRemoteReferences, reconcileReferences } from '../docker/remote-objects.mjs';
 import { verifyArchive, withVerifiedArchive } from '../docker/remote-archive.mjs';
 import { readDockerLock } from '../docker/profile-lock.mjs';
-import { HISTORY_MIGRATIONS } from '../docker/backup-inspect.mjs';
+import { HISTORY_MIGRATIONS, S3_INSPECTION_PROFILE } from '../docker/backup-inspect.mjs';
 
 const receipt = resolve('test-results/cloud-recovery-s3/helper-minio-native.json');
 // A failed rerun must never leave an earlier passing result looking current.
@@ -88,7 +88,7 @@ try {
   await mkdir(helperDirectory, { mode: 0o700 });
   for (const name of ['backup-inspect.mjs', 'remote-archive.mjs', 'remote-objects.mjs']) await copyFile(new URL(`../docker/${name}`, import.meta.url), join(helperDirectory, name));
   await symlink(new URL('../../node_modules', import.meta.url), join(helperDirectory, 'node_modules'), 'dir');
-  await writeFile(join(helperDirectory, 'backup-inspection-profile.json'), JSON.stringify({ contract: 2, sqlite: '0.0.38', s3: '0.0.19' }), { mode: 0o600 });
+  await writeFile(join(helperDirectory, 'backup-inspection-profile.json'), JSON.stringify(S3_INSPECTION_PROFILE), { mode: 0o600 });
   const Database = require('better-sqlite3');
   const databasePath = join(temporary, 'sync.sqlite');
   const imageId = '14eef8d4-c317-4feb-9af1-3842ae4d0c59';

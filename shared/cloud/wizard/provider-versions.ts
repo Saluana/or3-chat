@@ -7,6 +7,6 @@ export const QUALIFIED_PROVIDER_VERSIONS: Readonly<Record<string, string>> = {
     'or3-provider-clerk': '0.0.15',
     'or3-provider-convex': '0.0.32',
     'or3-provider-fs': '0.0.20',
-    'or3-provider-s3': '0.0.19',
+    'or3-provider-s3': '0.0.20',
     'or3-provider-sqlite': '0.0.38',
 };

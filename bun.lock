@@ -45,7 +45,7 @@
         "or3-provider-clerk": "0.0.15",
         "or3-provider-convex": "0.0.32",
         "or3-provider-fs": "0.0.20",
-        "or3-provider-s3": "0.0.19",
+        "or3-provider-s3": "0.0.20",
         "or3-provider-sqlite": "0.0.38",
         "or3-scroll": "0.1.7",
         "pathe": "2.0.3",
@@ -2302,7 +2302,7 @@
 
     "or3-provider-fs": ["or3-provider-fs@0.0.20", "", { "dependencies": { "jsonwebtoken": "^9.0.3" }, "peerDependencies": { "@nuxt/kit": "^3.0.0 || ^4.0.0", "nuxt": "^3.0.0 || ^4.0.0" } }, "sha512-7cT/nkZnlID89XdL01mUlx6BTkHnUxtnglDs4ulU5xQXOZqZnxVixOIt5foNxFFCddKUR65erw93IM1Se/O/pg=="],
 
-    "or3-provider-s3": ["or3-provider-s3@0.0.19", "", { "dependencies": { "@aws-sdk/client-s3": "^3.1156.0", "@aws-sdk/s3-request-presigner": "^3.1156.0" }, "peerDependencies": { "@nuxt/kit": "^3.0.0 || ^4.0.0", "nuxt": "^3.0.0 || ^4.0.0" } }, "sha512-LHbSVk6W7U4Csr9FTLF4uS1sgM6mXOOyCPiaw70Ht6bpYqQARx9UMSKXYxes4/GUcJj3aG7y637aPkbGXml69g=="],
+    "or3-provider-s3": ["or3-provider-s3@0.0.20", "", { "dependencies": { "@aws-sdk/client-s3": "^3.1156.0", "@aws-sdk/s3-request-presigner": "^3.1156.0" }, "peerDependencies": { "@nuxt/kit": "^3.0.0 || ^4.0.0", "nuxt": "^3.0.0 || ^4.0.0" } }, "sha512-iSq1TZCRmbV6syUSshWCLEuIsQpd8j73RHxZh4tkNEEKSl6E2nUXKxhAcdg03u7gp+smQ6dWWaVVofK6Bek2MA=="],
 
     "or3-provider-sqlite": ["or3-provider-sqlite@0.0.38", "", { "dependencies": { "kysely": "^0.28.18" }, "optionalDependencies": { "better-sqlite3": "^13.0.3", "libsql": "^0.5.29" }, "peerDependencies": { "@nuxt/kit": "^3.0.0 || ^4.0.0", "nuxt": "^3.0.0 || ^4.0.0" } }, "sha512-6hyEXs2OGtscX44XIIw8YM8RddDGubZQNhIwkasimJxcslRprhRyRexLyWnEfVZniofkepGnQhjJ0M/ImbUYmg=="],
 

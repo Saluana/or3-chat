@@ -232,7 +232,7 @@
         "or3-provider-clerk": "0.0.15",
         "or3-provider-convex": "0.0.32",
         "or3-provider-fs": "0.0.20",
-        "or3-provider-s3": "0.0.19",
+        "or3-provider-s3": "0.0.20",
         "or3-provider-sqlite": "0.0.38",
         "or3-scroll": "0.1.7",
         "pathe": "2.0.3",
