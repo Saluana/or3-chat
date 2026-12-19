@@ -1129,7 +1129,7 @@
     },
     {
       "source": "app/composables/dashboard/useDashboardPlugins.ts",
-      "apiSha256": "bd97b870ecdccc8b56664cc9ad4374014508ab1d063cd531cdeac912e46c68f0",
+      "apiSha256": "b5884e415b16f32a87de9067731c4c80165231d45553214c30aacd068e53d2d9",
       "runtime": "client",
       "publicPaths": [
         "~/composables/dashboard/useDashboardPlugins"
@@ -1207,7 +1207,7 @@
           "declarations": [
             {
               "source": "app/composables/dashboard/useDashboardPlugins.ts",
-              "line": 47,
+              "line": 48,
               "syntaxKind": "InterfaceDeclaration",
               "text": "export interface DashboardPlugin {\n    /** Unique id across all dashboard plugins */\n    id: string;\n    /** Icon name (Iconify) shown in the grid */\n    icon: string;\n    /** Optional theme token; resolves at render time instead of registration. */\n    iconToken?: IconToken;\n    /** Optional validated app image URL. The Iconify icon remains the fallback. */\n    image?: string;\n    /** Short label shown under the icon */\n    label: string;\n    /** Optional longer description (tooltip or detail panel later) */\n    description?: string;\n    /** Optional order (lower = earlier). Defaults to 200. */\n    order?: number;\n    /** Optional click handler when user activates the icon. */\n    handler?: (ctx: { id: string }) => void | Promise<void>;\n    /** Optional pages declared inline on registration (normalized into page registry). */\n    pages?: DashboardPluginPage[];\n    /**\n     * Optional capability declarations for permission-based access control.\n     * Standard capabilities:\n     * - 'canReadMessages': Read chat messages/history\n     * - 'canWriteDocs': Create/modify documents\n     * - 'canSend': Send messages or trigger AI operations\n     * - 'canReadFiles': Access file attachments\n     * - 'canWriteFiles': Upload or modify files\n     * - 'canManageThreads': Create/delete/modify threads\n     * - 'canAccessSettings': Read or modify app settings\n     */\n    capabilities?: string[];\n    /** Optional access gate policy for this plugin. */\n    access?: PluginGatePolicy;\n    /** Owning installable plugin id used for workspace policy lookup. */\n    pluginId?: string;\n}"
             }
@@ -1221,7 +1221,7 @@
           "declarations": [
             {
               "source": "app/composables/dashboard/useDashboardPlugins.ts",
-              "line": 84,
+              "line": 85,
               "syntaxKind": "InterfaceDeclaration",
               "text": "export interface DashboardPluginPage {\n    /** Unique within the plugin. */\n    id: string;\n    /** Display title. */\n    title: string;\n    /** Optional icon for page navigation lists. */\n    icon?: string;\n    /** Optional theme token for the page's navigation icon. */\n    iconToken?: IconToken;\n    /** Optional validated app image URL. */\n    image?: string;\n    /** Ordering (lower first). Defaults to 200. */\n    order?: number;\n    /** Optional description used in landing list. */\n    description?: string;\n    /** Component or async factory returning component (lazy loaded). */\n    component: Component | (() => Promise<{ default?: Component } | Component>);\n    /** Optional access gate policy for this page. */\n    access?: PluginGatePolicy;\n    /** Whether this page is currently available in the active client. */\n    isAvailable?: () => boolean;\n}"
             }
@@ -1238,7 +1238,7 @@
               "resolvedReturnType": "DashboardPluginPage | undefined",
               "declaration": {
                 "source": "app/composables/dashboard/useDashboardPlugins.ts",
-                "line": 718,
+                "line": 719,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function getDashboardPluginPage(\n    pluginId: string,\n    pageId: string\n): DashboardPluginPage | undefined;"
               }
@@ -1247,7 +1247,7 @@
           "declarations": [
             {
               "source": "app/composables/dashboard/useDashboardPlugins.ts",
-              "line": 718,
+              "line": 719,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function getDashboardPluginPage(\n    pluginId: string,\n    pageId: string\n): DashboardPluginPage | undefined;"
             }
@@ -1290,7 +1290,7 @@
               "resolvedReturnType": "DashboardPlugin | undefined",
               "declaration": {
                 "source": "app/composables/dashboard/useDashboardPlugins.ts",
-                "line": 316,
+                "line": 317,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function getRegisteredDashboardPlugin(\n    pluginId: string\n): DashboardPlugin | undefined;"
               }
@@ -1299,7 +1299,7 @@
           "declarations": [
             {
               "source": "app/composables/dashboard/useDashboardPlugins.ts",
-              "line": 316,
+              "line": 317,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function getRegisteredDashboardPlugin(\n    pluginId: string\n): DashboardPlugin | undefined;"
             }
@@ -1394,7 +1394,7 @@
               "resolvedReturnType": "DashboardPluginPage[]",
               "declaration": {
                 "source": "app/composables/dashboard/useDashboardPlugins.ts",
-                "line": 687,
+                "line": 688,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function listDashboardPluginPages(\n    pluginId: string\n): DashboardPluginPage[];"
               }
@@ -1403,7 +1403,7 @@
           "declarations": [
             {
               "source": "app/composables/dashboard/useDashboardPlugins.ts",
-              "line": 687,
+              "line": 688,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function listDashboardPluginPages(\n    pluginId: string\n): DashboardPluginPage[];"
             }
@@ -1420,7 +1420,7 @@
               "resolvedReturnType": "string[]",
               "declaration": {
                 "source": "app/composables/dashboard/useDashboardPlugins.ts",
-                "line": 518,
+                "line": 519,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function listRegisteredDashboardPluginIds(): string[];"
               }
@@ -1429,7 +1429,7 @@
           "declarations": [
             {
               "source": "app/composables/dashboard/useDashboardPlugins.ts",
-              "line": 518,
+              "line": 519,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function listRegisteredDashboardPluginIds(): string[];"
             }
@@ -1446,7 +1446,7 @@
               "resolvedReturnType": "RegistrationHandle",
               "declaration": {
                 "source": "app/composables/dashboard/useDashboardPlugins.ts",
-                "line": 378,
+                "line": 379,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function registerDashboardPlugin(plugin: DashboardPlugin): RegistrationHandle;"
               }
@@ -1455,7 +1455,7 @@
           "declarations": [
             {
               "source": "app/composables/dashboard/useDashboardPlugins.ts",
-              "line": 378,
+              "line": 379,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function registerDashboardPlugin(plugin: DashboardPlugin): RegistrationHandle;"
             }
@@ -1472,7 +1472,7 @@
               "resolvedReturnType": null,
               "declaration": {
                 "source": "app/composables/dashboard/useDashboardPlugins.ts",
-                "line": 549,
+                "line": 550,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function registerDashboardPluginPage(\n    pluginId: string,\n    page: DashboardPluginPage\n);"
               }
@@ -1481,7 +1481,7 @@
           "declarations": [
             {
               "source": "app/composables/dashboard/useDashboardPlugins.ts",
-              "line": 549,
+              "line": 550,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function registerDashboardPluginPage(\n    pluginId: string,\n    page: DashboardPluginPage\n);"
             }
@@ -1498,7 +1498,7 @@
               "resolvedReturnType": "Promise<Component | undefined>",
               "declaration": {
                 "source": "app/composables/dashboard/useDashboardPlugins.ts",
-                "line": 764,
+                "line": 765,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export async function resolveDashboardPluginPageComponent(\n    pluginId: string,\n    pageId: string\n): Promise<Component | undefined>;"
               }
@@ -1507,7 +1507,7 @@
           "declarations": [
             {
               "source": "app/composables/dashboard/useDashboardPlugins.ts",
-              "line": 764,
+              "line": 765,
               "syntaxKind": "FunctionDeclaration",
               "text": "export async function resolveDashboardPluginPageComponent(\n    pluginId: string,\n    pageId: string\n): Promise<Component | undefined>;"
             }
@@ -1524,7 +1524,7 @@
               "resolvedReturnType": "() => void",
               "declaration": {
                 "source": "app/composables/dashboard/useDashboardPlugins.ts",
-                "line": 162,
+                "line": 163,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function subscribeDashboardRegistry(listener: () => void): () => void;"
               }
@@ -1533,7 +1533,7 @@
           "declarations": [
             {
               "source": "app/composables/dashboard/useDashboardPlugins.ts",
-              "line": 162,
+              "line": 163,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function subscribeDashboardRegistry(listener: () => void): () => void;"
             }
@@ -1550,7 +1550,7 @@
               "resolvedReturnType": null,
               "declaration": {
                 "source": "app/composables/dashboard/useDashboardPlugins.ts",
-                "line": 457,
+                "line": 458,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function unregisterDashboardPlugin(id: string);"
               }
@@ -1559,7 +1559,7 @@
           "declarations": [
             {
               "source": "app/composables/dashboard/useDashboardPlugins.ts",
-              "line": 457,
+              "line": 458,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function unregisterDashboardPlugin(id: string);"
             }
@@ -1576,7 +1576,7 @@
               "resolvedReturnType": null,
               "declaration": {
                 "source": "app/composables/dashboard/useDashboardPlugins.ts",
-                "line": 589,
+                "line": 590,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function unregisterDashboardPluginPage(\n    pluginId: string,\n    pageId?: string\n);"
               }
@@ -1585,7 +1585,7 @@
           "declarations": [
             {
               "source": "app/composables/dashboard/useDashboardPlugins.ts",
-              "line": 589,
+              "line": 590,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function unregisterDashboardPluginPage(\n    pluginId: string,\n    pageId?: string\n);"
             }
@@ -1602,7 +1602,7 @@
               "resolvedReturnType": "DashboardNavigationController",
               "declaration": {
                 "source": "app/composables/dashboard/useDashboardPlugins.ts",
-                "line": 821,
+                "line": 823,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function useDashboardNavigation(\n    options: UseDashboardNavigationOptions = {}\n): DashboardNavigationController;"
               }
@@ -1611,7 +1611,7 @@
           "declarations": [
             {
               "source": "app/composables/dashboard/useDashboardPlugins.ts",
-              "line": 821,
+              "line": 823,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function useDashboardNavigation(\n    options: UseDashboardNavigationOptions = {}\n): DashboardNavigationController;"
             }
@@ -1642,7 +1642,7 @@
               "resolvedReturnType": null,
               "declaration": {
                 "source": "app/composables/dashboard/useDashboardPlugins.ts",
-                "line": 654,
+                "line": 655,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function useDashboardPluginPages(pluginId: () => string | undefined);"
               }
@@ -1651,7 +1651,7 @@
           "declarations": [
             {
               "source": "app/composables/dashboard/useDashboardPlugins.ts",
-              "line": 654,
+              "line": 655,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function useDashboardPluginPages(pluginId: () => string | undefined);"
             }
@@ -1668,7 +1668,7 @@
               "resolvedReturnType": "ComputedRef<DashboardPlugin[]>",
               "declaration": {
                 "source": "app/composables/dashboard/useDashboardPlugins.ts",
-                "line": 487,
+                "line": 488,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function useDashboardPlugins(): ComputedRef<DashboardPlugin[]>;"
               }
@@ -1677,7 +1677,7 @@
           "declarations": [
             {
               "source": "app/composables/dashboard/useDashboardPlugins.ts",
-              "line": 487,
+              "line": 488,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function useDashboardPlugins(): ComputedRef<DashboardPlugin[]>;"
             }
@@ -1945,7 +1945,7 @@
     },
     {
       "source": "app/composables/editor/useEditorExtensionLoader.ts",
-      "apiSha256": "8b8effe70c8ce3f4c0704a4227c56239594512dea5b64d203ef2d2a16ff7520a",
+      "apiSha256": "f6e2a3f8710ca0ea91727a4a1d74b1daa26552d7800b0c1efc3863daa01c046b",
       "runtime": "client",
       "publicPaths": [
         "~/composables/editor/useEditorExtensionLoader"
@@ -1969,7 +1969,7 @@
               "resolvedReturnType": "LazyEditorExtensionFactory",
               "declaration": {
                 "source": "app/composables/editor/useEditorExtensionLoader.ts",
-                "line": 300,
+                "line": 262,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function createLazyExtensionFactory(\n    importFn: () => Promise<{ default: Extension } | Extension>\n): LazyEditorExtensionFactory;"
               }
@@ -1978,7 +1978,7 @@
           "declarations": [
             {
               "source": "app/composables/editor/useEditorExtensionLoader.ts",
-              "line": 300,
+              "line": 262,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function createLazyExtensionFactory(\n    importFn: () => Promise<{ default: Extension } | Extension>\n): LazyEditorExtensionFactory;"
             }
@@ -1995,7 +1995,7 @@
               "resolvedReturnType": "LazyEditorMarkFactory",
               "declaration": {
                 "source": "app/composables/editor/useEditorExtensionLoader.ts",
-                "line": 276,
+                "line": 238,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function createLazyMarkFactory(\n    importFn: () => Promise<{ default: Mark } | Mark>\n): LazyEditorMarkFactory;"
               }
@@ -2004,7 +2004,7 @@
           "declarations": [
             {
               "source": "app/composables/editor/useEditorExtensionLoader.ts",
-              "line": 276,
+              "line": 238,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function createLazyMarkFactory(\n    importFn: () => Promise<{ default: Mark } | Mark>\n): LazyEditorMarkFactory;"
             }
@@ -2021,7 +2021,7 @@
               "resolvedReturnType": "LazyEditorNodeFactory",
               "declaration": {
                 "source": "app/composables/editor/useEditorExtensionLoader.ts",
-                "line": 252,
+                "line": 214,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function createLazyNodeFactory(\n    importFn: () => Promise<{ default: Node } | Node>\n): LazyEditorNodeFactory;"
               }
@@ -2030,7 +2030,7 @@
           "declarations": [
             {
               "source": "app/composables/editor/useEditorExtensionLoader.ts",
-              "line": 252,
+              "line": 214,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function createLazyNodeFactory(\n    importFn: () => Promise<{ default: Node } | Node>\n): LazyEditorNodeFactory;"
             }
@@ -2145,7 +2145,7 @@
               "resolvedReturnType": "Promise<LoadedExtensions>",
               "declaration": {
                 "source": "app/composables/editor/useEditorExtensionLoader.ts",
-                "line": 164,
+                "line": 163,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export async function loadEditorExtensions(\n    nodeDescriptors: Array<EditorNode | EditorNodeDescriptor>,\n    markDescriptors: Array<EditorMark | EditorMarkDescriptor>,\n    extensionDescriptors: Array<EditorExtension | EditorExtensionDescriptor>\n): Promise<LoadedExtensions>;"
               }
@@ -2154,7 +2154,7 @@
           "declarations": [
             {
               "source": "app/composables/editor/useEditorExtensionLoader.ts",
-              "line": 164,
+              "line": 163,
               "syntaxKind": "FunctionDeclaration",
               "text": "export async function loadEditorExtensions(\n    nodeDescriptors: Array<EditorNode | EditorNodeDescriptor>,\n    markDescriptors: Array<EditorMark | EditorMarkDescriptor>,\n    extensionDescriptors: Array<EditorExtension | EditorExtensionDescriptor>\n): Promise<LoadedExtensions>;"
             }
@@ -2836,7 +2836,7 @@
     },
     {
       "source": "app/composables/index.ts",
-      "apiSha256": "27aacf6137ab39b67b5c95ede30d9f90c92774e672bbda2ed5a6cb2040b59181",
+      "apiSha256": "e8443716619a5c672549098b3a0ec76794920248e13568adcb85214aa626f850",
       "runtime": "client",
       "publicPaths": [
         "~/composables"
@@ -3301,7 +3301,7 @@
           "declarations": [
             {
               "source": "app/composables/dashboard/useDashboardPlugins.ts",
-              "line": 47,
+              "line": 48,
               "syntaxKind": "InterfaceDeclaration",
               "text": "export interface DashboardPlugin {\n    /** Unique id across all dashboard plugins */\n    id: string;\n    /** Icon name (Iconify) shown in the grid */\n    icon: string;\n    /** Optional theme token; resolves at render time instead of registration. */\n    iconToken?: IconToken;\n    /** Optional validated app image URL. The Iconify icon remains the fallback. */\n    image?: string;\n    /** Short label shown under the icon */\n    label: string;\n    /** Optional longer description (tooltip or detail panel later) */\n    description?: string;\n    /** Optional order (lower = earlier). Defaults to 200. */\n    order?: number;\n    /** Optional click handler when user activates the icon. */\n    handler?: (ctx: { id: string }) => void | Promise<void>;\n    /** Optional pages declared inline on registration (normalized into page registry). */\n    pages?: DashboardPluginPage[];\n    /**\n     * Optional capability declarations for permission-based access control.\n     * Standard capabilities:\n     * - 'canReadMessages': Read chat messages/history\n     * - 'canWriteDocs': Create/modify documents\n     * - 'canSend': Send messages or trigger AI operations\n     * - 'canReadFiles': Access file attachments\n     * - 'canWriteFiles': Upload or modify files\n     * - 'canManageThreads': Create/delete/modify threads\n     * - 'canAccessSettings': Read or modify app settings\n     */\n    capabilities?: string[];\n    /** Optional access gate policy for this plugin. */\n    access?: PluginGatePolicy;\n    /** Owning installable plugin id used for workspace policy lookup. */\n    pluginId?: string;\n}"
             }
@@ -3315,7 +3315,7 @@
           "declarations": [
             {
               "source": "app/composables/dashboard/useDashboardPlugins.ts",
-              "line": 84,
+              "line": 85,
               "syntaxKind": "InterfaceDeclaration",
               "text": "export interface DashboardPluginPage {\n    /** Unique within the plugin. */\n    id: string;\n    /** Display title. */\n    title: string;\n    /** Optional icon for page navigation lists. */\n    icon?: string;\n    /** Optional theme token for the page's navigation icon. */\n    iconToken?: IconToken;\n    /** Optional validated app image URL. */\n    image?: string;\n    /** Ordering (lower first). Defaults to 200. */\n    order?: number;\n    /** Optional description used in landing list. */\n    description?: string;\n    /** Component or async factory returning component (lazy loaded). */\n    component: Component | (() => Promise<{ default?: Component } | Component>);\n    /** Optional access gate policy for this page. */\n    access?: PluginGatePolicy;\n    /** Whether this page is currently available in the active client. */\n    isAvailable?: () => boolean;\n}"
             }
@@ -3854,7 +3854,7 @@
               "resolvedReturnType": "DashboardPluginPage | undefined",
               "declaration": {
                 "source": "app/composables/dashboard/useDashboardPlugins.ts",
-                "line": 718,
+                "line": 719,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function getDashboardPluginPage(\n    pluginId: string,\n    pageId: string\n): DashboardPluginPage | undefined;"
               }
@@ -3863,7 +3863,7 @@
           "declarations": [
             {
               "source": "app/composables/dashboard/useDashboardPlugins.ts",
-              "line": 718,
+              "line": 719,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function getDashboardPluginPage(\n    pluginId: string,\n    pageId: string\n): DashboardPluginPage | undefined;"
             }
@@ -3984,7 +3984,7 @@
               "resolvedReturnType": "DashboardPlugin | undefined",
               "declaration": {
                 "source": "app/composables/dashboard/useDashboardPlugins.ts",
-                "line": 316,
+                "line": 317,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function getRegisteredDashboardPlugin(\n    pluginId: string\n): DashboardPlugin | undefined;"
               }
@@ -3993,7 +3993,7 @@
           "declarations": [
             {
               "source": "app/composables/dashboard/useDashboardPlugins.ts",
-              "line": 316,
+              "line": 317,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function getRegisteredDashboardPlugin(\n    pluginId: string\n): DashboardPlugin | undefined;"
             }
@@ -4262,7 +4262,7 @@
               "resolvedReturnType": "DashboardPluginPage[]",
               "declaration": {
                 "source": "app/composables/dashboard/useDashboardPlugins.ts",
-                "line": 687,
+                "line": 688,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function listDashboardPluginPages(\n    pluginId: string\n): DashboardPluginPage[];"
               }
@@ -4271,7 +4271,7 @@
           "declarations": [
             {
               "source": "app/composables/dashboard/useDashboardPlugins.ts",
-              "line": 687,
+              "line": 688,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function listDashboardPluginPages(\n    pluginId: string\n): DashboardPluginPage[];"
             }
@@ -4392,7 +4392,7 @@
               "resolvedReturnType": "string[]",
               "declaration": {
                 "source": "app/composables/dashboard/useDashboardPlugins.ts",
-                "line": 518,
+                "line": 519,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function listRegisteredDashboardPluginIds(): string[];"
               }
@@ -4401,7 +4401,7 @@
           "declarations": [
             {
               "source": "app/composables/dashboard/useDashboardPlugins.ts",
-              "line": 518,
+              "line": 519,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function listRegisteredDashboardPluginIds(): string[];"
             }
@@ -4959,7 +4959,7 @@
           "declarations": [
             {
               "source": "app/composables/posts/usePostsList.ts",
-              "line": 16,
+              "line": 17,
               "syntaxKind": "InterfaceDeclaration",
               "text": "export interface PostData extends Omit<Post, 'meta'> {\n    meta?: unknown;\n}"
             }
@@ -5268,7 +5268,7 @@
               "resolvedReturnType": "RegistrationHandle",
               "declaration": {
                 "source": "app/composables/dashboard/useDashboardPlugins.ts",
-                "line": 378,
+                "line": 379,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function registerDashboardPlugin(plugin: DashboardPlugin): RegistrationHandle;"
               }
@@ -5277,7 +5277,7 @@
           "declarations": [
             {
               "source": "app/composables/dashboard/useDashboardPlugins.ts",
-              "line": 378,
+              "line": 379,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function registerDashboardPlugin(plugin: DashboardPlugin): RegistrationHandle;"
             }
@@ -5294,7 +5294,7 @@
               "resolvedReturnType": null,
               "declaration": {
                 "source": "app/composables/dashboard/useDashboardPlugins.ts",
-                "line": 549,
+                "line": 550,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function registerDashboardPluginPage(\n    pluginId: string,\n    page: DashboardPluginPage\n);"
               }
@@ -5303,7 +5303,7 @@
           "declarations": [
             {
               "source": "app/composables/dashboard/useDashboardPlugins.ts",
-              "line": 549,
+              "line": 550,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function registerDashboardPluginPage(\n    pluginId: string,\n    page: DashboardPluginPage\n);"
             }
@@ -5825,7 +5825,7 @@
               "resolvedReturnType": "Promise<Component | undefined>",
               "declaration": {
                 "source": "app/composables/dashboard/useDashboardPlugins.ts",
-                "line": 764,
+                "line": 765,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export async function resolveDashboardPluginPageComponent(\n    pluginId: string,\n    pageId: string\n): Promise<Component | undefined>;"
               }
@@ -5834,7 +5834,7 @@
           "declarations": [
             {
               "source": "app/composables/dashboard/useDashboardPlugins.ts",
-              "line": 764,
+              "line": 765,
               "syntaxKind": "FunctionDeclaration",
               "text": "export async function resolveDashboardPluginPageComponent(\n    pluginId: string,\n    pageId: string\n): Promise<Component | undefined>;"
             }
@@ -5943,7 +5943,7 @@
               "resolvedReturnType": "AiSettingsV1",
               "declaration": {
                 "source": "app/composables/chat/useAiSettings.ts",
-                "line": 154,
+                "line": 155,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function sanitizeAiSettings(\n    input: unknown,\n    defaults: AiSettingsV1 = DEFAULT_AI_SETTINGS\n): AiSettingsV1;"
               }
@@ -5952,7 +5952,7 @@
           "declarations": [
             {
               "source": "app/composables/chat/useAiSettings.ts",
-              "line": 154,
+              "line": 155,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function sanitizeAiSettings(\n    input: unknown,\n    defaults: AiSettingsV1 = DEFAULT_AI_SETTINGS\n): AiSettingsV1;"
             }
@@ -6317,7 +6317,7 @@
               "resolvedReturnType": "() => void",
               "declaration": {
                 "source": "app/composables/dashboard/useDashboardPlugins.ts",
-                "line": 162,
+                "line": 163,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function subscribeDashboardRegistry(listener: () => void): () => void;"
               }
@@ -6326,7 +6326,7 @@
           "declarations": [
             {
               "source": "app/composables/dashboard/useDashboardPlugins.ts",
-              "line": 162,
+              "line": 163,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function subscribeDashboardRegistry(listener: () => void): () => void;"
             }
@@ -6449,7 +6449,7 @@
               "resolvedReturnType": null,
               "declaration": {
                 "source": "app/composables/dashboard/useDashboardPlugins.ts",
-                "line": 457,
+                "line": 458,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function unregisterDashboardPlugin(id: string);"
               }
@@ -6458,7 +6458,7 @@
           "declarations": [
             {
               "source": "app/composables/dashboard/useDashboardPlugins.ts",
-              "line": 457,
+              "line": 458,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function unregisterDashboardPlugin(id: string);"
             }
@@ -6475,7 +6475,7 @@
               "resolvedReturnType": null,
               "declaration": {
                 "source": "app/composables/dashboard/useDashboardPlugins.ts",
-                "line": 589,
+                "line": 590,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function unregisterDashboardPluginPage(\n    pluginId: string,\n    pageId?: string\n);"
               }
@@ -6484,7 +6484,7 @@
           "declarations": [
             {
               "source": "app/composables/dashboard/useDashboardPlugins.ts",
-              "line": 589,
+              "line": 590,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function unregisterDashboardPluginPage(\n    pluginId: string,\n    pageId?: string\n);"
             }
@@ -6891,7 +6891,7 @@
               "resolvedReturnType": null,
               "declaration": {
                 "source": "app/composables/chat/useAiSettings.ts",
-                "line": 326,
+                "line": 333,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function useAiSettings();"
               }
@@ -6900,7 +6900,7 @@
           "declarations": [
             {
               "source": "app/composables/chat/useAiSettings.ts",
-              "line": 326,
+              "line": 333,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function useAiSettings();"
             }
@@ -6995,7 +6995,7 @@
               "resolvedReturnType": "DashboardNavigationController",
               "declaration": {
                 "source": "app/composables/dashboard/useDashboardPlugins.ts",
-                "line": 821,
+                "line": 823,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function useDashboardNavigation(\n    options: UseDashboardNavigationOptions = {}\n): DashboardNavigationController;"
               }
@@ -7004,7 +7004,7 @@
           "declarations": [
             {
               "source": "app/composables/dashboard/useDashboardPlugins.ts",
-              "line": 821,
+              "line": 823,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function useDashboardNavigation(\n    options: UseDashboardNavigationOptions = {}\n): DashboardNavigationController;"
             }
@@ -7035,7 +7035,7 @@
               "resolvedReturnType": null,
               "declaration": {
                 "source": "app/composables/dashboard/useDashboardPlugins.ts",
-                "line": 654,
+                "line": 655,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function useDashboardPluginPages(pluginId: () => string | undefined);"
               }
@@ -7044,7 +7044,7 @@
           "declarations": [
             {
               "source": "app/composables/dashboard/useDashboardPlugins.ts",
-              "line": 654,
+              "line": 655,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function useDashboardPluginPages(pluginId: () => string | undefined);"
             }
@@ -7061,7 +7061,7 @@
               "resolvedReturnType": "ComputedRef<DashboardPlugin[]>",
               "declaration": {
                 "source": "app/composables/dashboard/useDashboardPlugins.ts",
-                "line": 487,
+                "line": 488,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function useDashboardPlugins(): ComputedRef<DashboardPlugin[]>;"
               }
@@ -7070,7 +7070,7 @@
           "declarations": [
             {
               "source": "app/composables/dashboard/useDashboardPlugins.ts",
-              "line": 487,
+              "line": 488,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function useDashboardPlugins(): ComputedRef<DashboardPlugin[]>;"
             }
@@ -7663,7 +7663,7 @@
               "resolvedReturnType": null,
               "declaration": {
                 "source": "app/composables/posts/usePostsList.ts",
-                "line": 38,
+                "line": 39,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function usePostsList(\n    postType: string,\n    opts: UsePostsListOptions = {}\n);"
               }
@@ -7672,7 +7672,7 @@
           "declarations": [
             {
               "source": "app/composables/posts/usePostsList.ts",
-              "line": 38,
+              "line": 39,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function usePostsList(\n    postType: string,\n    opts: UsePostsListOptions = {}\n);"
             }
@@ -7686,7 +7686,7 @@
           "declarations": [
             {
               "source": "app/composables/posts/usePostsList.ts",
-              "line": 7,
+              "line": 8,
               "syntaxKind": "InterfaceDeclaration",
               "text": "export interface UsePostsListOptions {\n    /** Maximum number of posts to return */\n    limit?: number;\n    /** Sort order (default: updated_at descending) */\n    sort?: 'updated_at' | 'created_at';\n    /** Sort direction (default: 'desc') */\n    sortDir?: 'asc' | 'desc';\n}"
             }
