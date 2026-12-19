@@ -66,6 +66,7 @@ export interface ObjectStorageProvider {
     getPresignedUploadUrl(input: {
         expectedStorageId?: string;
         workspaceId: string;
+        expectedUserId?: string;
         hash: string;
         mimeType: string;
         sizeBytes: number;
@@ -77,6 +78,7 @@ export interface ObjectStorageProvider {
     getPresignedDownloadUrl(input: {
         verifyContent?: boolean;
         workspaceId: string;
+        expectedUserId?: string;
         hash: string;
         storageId?: string;
         /** Optional; FS gateway uses this to set download Content-Type. */
@@ -88,6 +90,7 @@ export interface ObjectStorageProvider {
 
     commitUpload?(input: {
         workspaceId: string;
+        expectedUserId?: string;
         hash: string;
         storageId: string;
         intentId?: string;
@@ -106,6 +109,7 @@ export interface ObjectStorageProvider {
 
     deleteObject?(input: {
         workspaceId: string;
+        expectedUserId?: string;
         hash: string;
         storageId?: string;
         signal?: AbortSignal;

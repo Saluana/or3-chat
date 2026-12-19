@@ -151,7 +151,7 @@ describe('personal key lifecycle', () => {
         vi.doUnmock('~/db');
         stateRef = ref({ openrouterKey: null as string | null });
         vi.doMock('~/state/global', () => ({ state: stateRef }));
-        vi.doMock('~/utils/workspace-db-logout', () => ({ clearWorkspaceDbsOnLogout: vi.fn() }));
+        vi.doMock('~/utils/workspace-db-logout', () => ({ clearWorkspaceDbsOnLogout: vi.fn(), resumePendingWorkspaceLogout: vi.fn() }));
         vi.doMock('~/composables/plugins/portable-client-runtime', () => ({ stopAllPortableClientsAndAwait: vi.fn() }));
         client = await import('~/db/client');
         const { setHookEngine } = await import('~/core/hooks/useHooks');

@@ -19,7 +19,8 @@ import { toolResultArtifactPrefix } from '~~/shared/chat/tool-result-artifact';
 import { preservedProjectEntries, projectEntryIdentity } from '~/utils/projects/normalizeProjectData';
 import { useRuntimeConfig } from '#imports';
 import { getDb, type Or3DB } from './client';
-import { dbTry, dbRequired } from './dbTry';
+import { dbRequired } from './dbTry';
+import { dbRead } from './read';
 import { useHooks } from '../core/hooks/useHooks';
 import { resolveRootThreadId } from '../utils/chat/compaction/history';
 import { resolveSidebarFamilyId, pruneRetiredFamilyPreference } from '../utils/sidebar/thread-families';
@@ -229,8 +230,9 @@ function rejectGenericCompactionTransition(next: Thread, existing?: Thread | nul
  */
 export function threadsByProject(projectId: string) {
     const hooks = useHooks();
-    const promise = dbTry(
-        () => getDb().threads.where('project_id').equals(projectId).toArray(),
+    const promise = dbRead(
+        getDb(),
+        db => db.threads.where('project_id').equals(projectId).toArray(),
         { op: 'read', entity: 'threads', action: 'byProject' }
     );
     return promise.then((res) =>
@@ -277,7 +279,7 @@ export function searchThreadsByTitle(term: string) {
  */
 export function getThread(id: string) {
     const hooks = useHooks();
-    return dbTry(() => getDb().threads.get(id), {
+    return dbRead(getDb(), db => db.threads.get(id), {
         op: 'read',
         entity: 'threads',
         action: 'get',
@@ -651,7 +653,7 @@ export async function getThreadSystemPrompt(
     threadId: string
 ): Promise<string | null> {
     const hooks = useHooks();
-    const thread = await dbTry(() => getDb().threads.get(threadId), {
+    const thread = await dbRead(getDb(), db => db.threads.get(threadId), {
         op: 'read',
         entity: 'threads',
         action: 'get',

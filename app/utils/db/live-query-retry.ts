@@ -1,27 +1,9 @@
 import { liveQuery, type Subscription } from 'dexie';
+import { nativeConnection, readInterruption, resetDroppedConnection } from './connection';
 import type { Or3DB } from '~/db/client';
 
 export const LIVE_QUERY_RETRY_DELAYS_MS = [180, 600, 1500] as const;
-export const SHORT_RETRY_DELAYS_MS = [180, 600] as const;
-
-function resetDroppedConnection(db: Or3DB, cause: unknown) {
-    try {
-        for (const error of [cause, (cause as { inner?: unknown } | null)?.inner]) {
-            const { name, message } = (error ?? {}) as { name?: string; message?: string };
-            if (typeof message !== 'string') continue;
-            const dropped = name === 'UnknownError'
-                ? /connection to indexed database server lost|database connection is closing/i.test(message)
-                : name === 'InvalidStateError' && /database connection is closing/i.test(message);
-            if (!dropped) continue;
-
-            // WebKit can lose the connection without notifying Dexie. Let the retry reopen it.
-            if (db.isOpen()) db.close({ disableAutoOpen: false });
-            return;
-        }
-    } catch {
-        // A failed close must not prevent the scheduled retry.
-    }
-}
+export { SHORT_RETRY_DELAYS_MS } from './connection';
 
 class InterruptedRead extends Error {
     constructor(readonly reason: unknown) { super('Database read interrupted'); }
@@ -40,12 +22,33 @@ export function retryLiveQuery<T>(
             let timer: ReturnType<typeof setTimeout> | undefined;
             let attempt = 0;
             let stopped = false;
+            let wake: AbortController | undefined;
+            function resumeWhenActive() {
+                const { window, document } = globalThis as {
+                    window?: EventTarget;
+                    document?: EventTarget & { visibilityState: string };
+                };
+                if (!window || !document) return;
+                wake = new AbortController();
+                const resume = () => {
+                    if (document.visibilityState === 'hidden') return;
+                    wake?.abort();
+                    wake = undefined;
+                    if (stopped || !current() || db.isRetired || db.upgradeFailed) return;
+                    attempt = 0;
+                    bind();
+                };
+                for (const event of ['online', 'focus', 'pageshow']) window.addEventListener(event, resume, { signal: wake.signal });
+                document.addEventListener('visibilitychange', resume, { signal: wake.signal });
+            }
             function bind() {
+                let connection: IDBDatabase | undefined;
                 // Dexie suppresses AbortError and DatabaseClosedError before the
                 // observer sees them. Preserve the cause while letting Dexie
                 // discard canceled / superseded reads via its own signal.
                 subscription = liveQuery(async () => {
                     try {
+                        connection = nativeConnection(db);
                         return await read();
                     } catch (cause) {
                         const name = (cause as { name?: string } | null)?.name;
@@ -67,8 +70,11 @@ export function retryLiveQuery<T>(
                         subscription = undefined;
                         if (cause instanceof InterruptedRead) cause = cause.reason;
                         const delay = delays[attempt++];
-                        resetDroppedConnection(db, cause);
-                        if (delay === undefined) return observer.error(cause);
+                        if (connection) resetDroppedConnection(db, cause, connection);
+                        if (delay === undefined) {
+                            if (readInterruption(cause) || (cause as { name?: string } | null)?.name === 'DatabaseClosedError') resumeWhenActive();
+                            return observer.error(cause);
+                        }
                         timer = setTimeout(() => {
                             timer = undefined;
                             if (!stopped && current()) bind();
@@ -80,6 +86,7 @@ export function retryLiveQuery<T>(
             return {
                 unsubscribe() {
                     stopped = true;
+                    wake?.abort();
                     if (timer !== undefined) clearTimeout(timer);
                     subscription?.unsubscribe();
                 },

@@ -1121,13 +1121,13 @@ it('P0-5.9 reopened legacy Dexie cannot mutate, coalesce or launder installed hi
     } finally { spy.mockRestore(); bridge.stop(); old.close(); }
 });
 
-it('clears a later open failure on explicit retry after the one-shot ready hook has run', async () => {
+it('keeps a non-upgrade storage access error out of the migration prompt', async () => {
     const db = createDb(); await db.open(); db.close();
     const unavailable = vi.spyOn(indexedDB, 'open').mockImplementation(() => {
         throw new DOMException('Storage temporarily unavailable', 'SecurityError');
     });
     try { await expect(db.open()).rejects.toBeDefined(); } finally { unavailable.mockRestore(); }
-    expect(databaseRecovery.value?.phase).toBe('failed');
+    expect(databaseRecovery.value).toBeNull();
     await db.open();
     expect(databaseRecovery.value).toBeNull();
 });
@@ -1212,7 +1212,14 @@ it('namespace upgrade preserves every store/index without copying and rolls back
 
 it('P0-5.3 explicit recovery checks parents, creates a new put and retains linked original evidence', async () => {
     setHookEngine(createTypedHookEngine(createHookEngine()));
-    const db = createDb(); await db.open(); db.syncHistoryAtOpen = 'J'; getHookBridge(db).start();
+    const client = await import('~/db/client');
+    const auth = await import('~/composables/auth/useSessionContext');
+    const db = client.setActiveWorkspaceDb('workspace-1');
+    const session = vi.spyOn(auth, 'getCachedSessionContext').mockReturnValue({
+        authenticated: true, workspace: { id: 'workspace-1' }, user: { id: 'user' }, role: 'editor',
+    } as ReturnType<typeof auth.getCachedSessionContext>);
+    try {
+    await db.open(); db.syncHistoryAtOpen = 'J'; getHookBridge(db).start();
     await db.sync_state.put({ id: 'sync_history', historyIncarnation: 'J', phase: 'ready', resetTarget: null, cursor: 0, lastSyncAt: 0, deviceId: '' });
     const provider = { pull: async () => ({ historyIncarnation: 'J', changes: [], nextCursor: 0, hasMore: false, requiresSnapshot: false }) } as unknown as SyncProvider;
     await db.sync_quarantine.put({ id: 'held-parent', variant: 'history_reset', sourceIncarnation: 'I', accountId: 'user',
@@ -1229,6 +1236,11 @@ it('P0-5.3 explicit recovery checks parents, creates a new put and retains linke
     expect(action?.stamp.opId).not.toBe(originalId);
     expect(await db.kv.get('saved')).toMatchObject({ value: 'original' });
     expect(await db.sync_quarantine.get('held-put')).toMatchObject({ status: 'repaired', repairedOpId: action?.id, op: { stamp: { opId: originalId } } });
+    } finally {
+        session.mockRestore();
+        client.evictWorkspaceDb('workspace-1', { force: true });
+        await db.delete();
+    }
 });
 
 

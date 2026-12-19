@@ -45,9 +45,9 @@ describe('copyLegacyWorkspaceData', () => {
             await source.file_meta.put({ hash, name: 'b', mime_type: 'text/plain', size_bytes: 1, kind: 'file',
                 ref_count: 1, created_at: 1, updated_at: 1, deleted: false, clock: 1 });
             await source.file_blobs.put({ hash, blob: new Blob(['b']) });
-            await copyLegacyWorkspaceData(source, target);
+            await copyLegacyWorkspaceData(source, target, () => {}, 'editor');
             expect(schedule).toHaveBeenCalledWith(0);
-            expect(await target.file_transfers.toArray()).toMatchObject([{ hash, state: 'queued' }]);
+            expect(await target.file_transfers.toArray()).toMatchObject([{ hash, state: 'queued', account_id: 'editor' }]);
         } finally {
             getQueue.mockRestore();
             queue.dispose();
@@ -227,6 +227,24 @@ describe('verified import destination', () => {
             expect(importer.destination.value).toBeNull();
             await expect(importer.importLocalData(target)).rejects.toThrow(/access changed/);
         } finally { cleanup(); }
+    });
+
+    it('attributes a pre-start upload to the verified importer even with a different editor’s pending transfer', async () => {
+        const { source, id, importer, cleanup } = fixture();
+        const transfers = await import('~/core/storage/transfer-queue');
+        const queue = vi.spyOn(transfers, 'getStorageTransferQueue').mockReturnValue(null);
+        try {
+            const db = setActiveWorkspaceDb(id);
+            databases.push(db);
+            const hash = 'sha256:' + 'c'.repeat(64);
+            await source.file_meta.put({ hash, name: 'c', kind: 'file', mime_type: 'text/plain', size_bytes: 1,
+                ref_count: 1, created_at: 1, updated_at: 1, deleted: false, clock: 1 });
+            await source.file_blobs.put({ hash, blob: new Blob(['c']) });
+            await db.file_transfers.add({ id: 'old', hash, workspace_id: id, direction: 'upload', account_id: 'prior-editor',
+                bytes_total: 0, bytes_done: 0, state: 'queued', attempts: 0, retry_at: 0, created_at: 1, updated_at: 1 });
+            await importer.importLocalData(importer.destination.value!);
+            expect((await db.file_transfers.toArray()).map(row => row.account_id).sort()).toEqual(['prior-editor', 'user']);
+        } finally { queue.mockRestore(); cleanup(); }
     });
 
     it('rejects a switch away and back while the source is being read', async () => {

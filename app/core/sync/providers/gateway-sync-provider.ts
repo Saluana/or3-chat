@@ -571,6 +571,7 @@ export function createGatewaySyncProvider(
                 }
             };
 
+            const needsAnotherPoll = () => pendingNudge || (notifiedVersion !== undefined && notifiedVersion !== cursor);
             const run = async () => {
                 if (!active || running || !canPoll()) return;
                 if (Date.now() < retry.notBefore) {
@@ -587,7 +588,9 @@ export function createGatewaySyncProvider(
                     retry.failures = 0;
                     retry.notBefore = 0;
                 } catch (error) {
-                    if (isAbortLikeError(error)) return;
+                    // A live receipt can abort in IndexedDB even while the
+                    // transport is healthy. Only our own abort means stop.
+                    if (pollAbortController.signal.aborted) return;
                     if (isHistoryProtocolBoundary(error)) {
                         console.error('[gateway-sync] Sync paused at an incompatible history boundary', error);
                         unsubscribe();
@@ -618,7 +621,7 @@ export function createGatewaySyncProvider(
                             pollIntervalMs * 2 ** (retry.failures - 1),
                             Math.max(pollIntervalMs, MAX_OUTAGE_BACKOFF_MS)
                         );
-                        console.error('[gateway-sync] Poll failed:', error);
+                        if (retry.failures === 1 && !isAbortLikeError(error)) console.warn('[gateway-sync] Retrying poll');
                     }
                 } finally {
                     running = false;
@@ -630,7 +633,7 @@ export function createGatewaySyncProvider(
                 schedule(
                     retry.notBefore > Date.now()
                         ? retry.notBefore - Date.now()
-                        : pendingNudge || (notifiedVersion !== undefined && notifiedVersion !== cursor) ? 0
+                        : needsAnotherPoll() ? 0
                         : channelLive ? Math.max(60_000, pollIntervalMs) : pollIntervalMs + jitter
                 );
             };

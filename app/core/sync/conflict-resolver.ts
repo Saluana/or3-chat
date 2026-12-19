@@ -83,7 +83,7 @@ function tombstoneBlocks(stamp: ChangeStamp, tombstone: Tombstone): boolean {
 export class ConflictResolver {
     private db: Or3DB;
 
-    constructor(db: Or3DB) {
+    constructor(db: Or3DB, private readonly principalId?: string) {
         this.db = db;
     }
 
@@ -123,7 +123,7 @@ export class ConflictResolver {
         // Collect unique table names for the transaction
         const tableNames = Array.from(new Set([...changes, ...defective.map(({ change }) => change), ...unavailable]
             .map(c => c.tableName).filter(isSyncTable)));
-        const tables = [...tableNames, 'tombstones', 'sync_state', ...(defective.length || unavailable.length ? ['sync_quarantine'] : [])];
+        const tables = [...tableNames, 'tombstones', 'sync_state', ...(defective.length || unavailable.length ? ['sync_quarantine', 'pending_ops'] : [])];
 
         // Collect conflicts to emit hooks AFTER transaction completes
         // (calling async hooks inside transaction causes PrematureCommitError)
@@ -143,11 +143,11 @@ export class ConflictResolver {
             getHookBridge(this.db).markSyncTransaction(tx);
 
             for (const { change, reason } of defective) {
-                await retainIncomingEvidenceInTx(tx, { ...change, source: 'incoming_pull',
+                await retainIncomingEvidenceInTx(tx, { ...change, source: 'incoming_pull', principalId: this.principalId,
                     reference: change.serverVersion, reason, record: change });
             }
             for (const marker of unavailable) {
-                await retainIncomingEvidenceInTx(tx, { ...marker, source: 'incoming_pull',
+                await retainIncomingEvidenceInTx(tx, { ...marker, source: 'incoming_pull', principalId: this.principalId,
                     reference: marker.serverVersion, record: marker });
                 result.skipped++;
             }

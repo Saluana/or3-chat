@@ -30,6 +30,7 @@ type OutboxInstance = {
     flush: ReturnType<typeof vi.fn>;
     retryFailed: ReturnType<typeof vi.fn>;
     quarantineCorruptOps: ReturnType<typeof vi.fn>;
+    exportQuarantined: ReturnType<typeof vi.fn>;
 };
 
 type SubscriptionInstance = {
@@ -70,7 +71,7 @@ const routeState = reactive({
 });
 
 const watcherStops: Array<() => void> = [];
-const nuxtAppMock = { provide: vi.fn(), vueApp: { onUnmount: (cleanup: () => void) => { watcherStops.push(cleanup); } } };
+const nuxtAppMock = { runWithContext: (fn: () => unknown) => fn(), provide: vi.fn(), vueApp: { onUnmount: (cleanup: () => void) => { watcherStops.push(cleanup); } } };
 
 const pluginControl = vi.hoisted(() => {
     let release: () => void = () => undefined;
@@ -180,6 +181,7 @@ vi.mock('~/core/sync/outbox-manager', () => ({
             stop: vi.fn(),
             flush: vi.fn(async () => true),
             retryFailed: vi.fn(async () => undefined),
+            exportQuarantined: vi.fn(async () => 'export'),
             quarantineCorruptOps: vi.fn(async () => ({ quarantined: 0, repaired: 0 })),
         };
         outboxInstances.push(instance);
@@ -236,7 +238,7 @@ vi.mock('~/utils/logout-cleanup', () => ({
 }));
 vi.mock('~/composables/plugins/workspace-plugin-coordinator', () => ({ stopWorkspacePluginsAndAwait: vi.fn() }));
 vi.mock('~/core/auth/useUserApiKey', () => ({ clearPersistedUserApiKey: vi.fn() }));
-vi.mock('~/utils/workspace-db-logout', () => ({ rememberWorkspaceCacheAccount: vi.fn() }));
+vi.mock('~/utils/workspace-db-logout', () => ({ rememberWorkspaceCacheAccount: vi.fn(), resumePendingWorkspaceLogout: vi.fn() }));
 
 vi.mock('vue', async () => {
     const actual = await vi.importActual<typeof import('vue')>('vue');
@@ -437,6 +439,56 @@ describe('sync engine plugin', () => {
         finish(true);
         await flushPluginAsyncWork();
         expect(setActiveWorkspaceDb.mock.calls).toEqual(transition === 'unmount' ? [['ws-1']] : [['ws-1'], ['ws-2']]);
+    });
+
+    it.each(['mounted', 'disposed'])('recovers an interrupted engine download only while %s', async lifecycle => {
+        const setupSyncEngine = vi.fn(async () => {});
+        const interrupted = vi.fn(() => { throw new TypeError('Network interrupted'); });
+        vi.doMock('~/core/sync/client-sync-engine', interrupted);
+        try {
+            await (await import('~/plugins/convex-sync.client')).default;
+            await vi.dynamicImportSettled();
+            expect(interrupted).toHaveBeenCalledOnce();
+            expect(vi.getTimerCount()).toBe(1);
+            if (lifecycle === 'disposed') for (const stop of watcherStops.splice(0)) stop();
+            vi.doMock('~/core/sync/client-sync-engine', () => ({ setupSyncEngine }));
+            await vi.advanceTimersByTimeAsync(500);
+            await vi.dynamicImportSettled();
+            expect(setupSyncEngine).toHaveBeenCalledTimes(lifecycle === 'mounted' ? 1 : 0);
+            expect(vi.getTimerCount()).toBe(0);
+        } finally { vi.doUnmock('~/core/sync/client-sync-engine'); }
+    });
+
+    it('retries an interrupted initial history read without waiting for another session event', async () => {
+        const db = createWorkspaceDb('ws-1');
+        const attempt = vi.spyOn(db.sync_state, 'get').mockRejectedValueOnce(
+            new DOMException('Connection to indexed database server lost', 'UnknownError'));
+        await startSyncPlugin();
+        await nextTick();
+        await vi.advanceTimersByTimeAsync(499);
+        expect(attempt).toHaveBeenCalled();
+        expect(subscriptionInstances).toHaveLength(0);
+        await vi.advanceTimersByTimeAsync(1);
+        expect(subscriptionInstances).toHaveLength(1);
+        expect(outboxInstances[0]?.start).toHaveBeenCalledOnce();
+    });
+
+    it('does not return an in-flight support export to the next account in the same workspace', async () => {
+        sessionState.value = { session: { authenticated: true, user: { id: 'a' }, workspace: { id: 'ws-1' } } };
+        await startSyncPlugin();
+        await flushPluginAsyncWork();
+        const control = nuxtAppMock.provide.mock.calls.find(([key]) => key === 'syncEngine')![1] as
+            { exportQuarantined(): Promise<string | null> };
+        await expect(control.exportQuarantined()).resolves.toBe('export');
+        let finish!: (value: string) => void;
+        outboxInstances[0]!.exportQuarantined.mockImplementationOnce(() => new Promise<string>(resolve => { finish = resolve; }));
+        const pending = control.exportQuarantined();
+        sessionState.value = { session: { authenticated: true, user: { id: 'b' }, workspace: { id: 'ws-1' } } };
+        const stale = control.exportQuarantined();
+        finish('private evidence');
+        await expect(pending).resolves.toBeNull();
+        await expect(stale).resolves.toBeNull();
+        expect(outboxInstances[0]!.exportQuarantined).toHaveBeenCalledTimes(2);
     });
 
     it('starts sync engine when provider and workspace are available', async () => {

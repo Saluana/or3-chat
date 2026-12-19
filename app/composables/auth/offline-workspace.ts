@@ -4,6 +4,7 @@ import { ref } from 'vue';
 import type { SessionPayload } from './useSessionContext';
 
 export const OFFLINE_WORKSPACE_KEY = 'or3:offline-workspace:v1';
+export const PENDING_LOGOUT_PREFIX = 'or3:workspace-pending-logout:';
 export const OFFLINE_WORKSPACE_OWNER_PREFIX = `${OFFLINE_WORKSPACE_KEY}:owner:`;
 
 const workspaceSchema = z.object({
@@ -91,6 +92,7 @@ function workspaceOwnerKey(workspaceId: string): string {
 export function canUseOfflineWorkspaceDb(workspaceId: string, userId: string | undefined): boolean {
     if (!import.meta.client) return true;
     try {
+        if (localStorage.getItem(PENDING_LOGOUT_PREFIX + workspaceId)) return false;
         const owner = localStorage.getItem(workspaceOwnerKey(workspaceId));
         return owner === null || owner === userId;
     } catch {

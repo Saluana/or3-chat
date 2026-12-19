@@ -1,7 +1,10 @@
 import { normalizeError, presentError, parseRetryAfter, errorDiagnostics } from '~~/shared/errors';
 /** Persistent, workspace-scoped upload and download execution queue. */
 import Dexie, { liveQuery } from 'dexie';
-import { invalidateFirstBindEligibility } from '~/core/sync/history-incarnation';
+import { useRuntimeConfig } from '#imports';
+import { getLocalWorkspaceSession } from '~/composables/auth/useLocalWorkspaceSession';
+import { invalidateFirstBindEligibility, readHistory, assertHistory, type HistoryGuard } from '~/core/sync/history-incarnation';
+import { nativeConnection, readInterruption, resetDroppedConnection } from '~/utils/db/connection';
 import { getDb, getWorkspaceDb } from '~/db/client';
 import type { FileBlobRow, Or3DB } from '~/db/client';
 import { nowSec, nextClock, getWriteTxTableNames } from '~/db/util';
@@ -56,6 +59,7 @@ type BoundQueueContext = {
     workspaceId: string;
     db: Or3DB;
     scopeGeneration?: number;
+    accountId?: string;
 };
 
 type PartialDownload = { blob: Blob; etag: string; total: number; storageId: string; hash: string };
@@ -73,8 +77,9 @@ function isAbortError(error: unknown): boolean {
         && (error as { name?: unknown }).name === 'AbortError';
 }
 
+class TransferCancelled extends Error {}
 function createAbortError(): Error {
-    const error = new Error('Transfer cancelled');
+    const error = new TransferCancelled('Transfer cancelled');
     error.name = 'AbortError';
     return error;
 }
@@ -112,14 +117,24 @@ export class FileTransferQueue {
     private admissions = new Map<string, PressureAdmission>();
     private directUploads = 0;
     private leaseRenewals = new Map<string, ReturnType<typeof setInterval>>();
-    private claimTokens = new Map<string, string>();
+    private claims = new Map<string, { token: string; accountId?: string; workspaceId: string }>();
+    private readonly requireSyncHistory?: boolean;
+    private localDeferrals = 0;
     private recoveryCursor: string | undefined;
     private recoveryComplete = false;
     private processing = false;
     private processAgain = false;
     private readonly onOnline = () => this.scheduleProcessQueue(0);
+    private readonly onVisibility = () => {
+        if (this.activity.document?.visibilityState === 'visible') this.scheduleProcessQueue(0);
+    };
     private readonly onOffline = () => this.pauseRunning(OFFLINE_ABORT);
     private readonly activity = globalThis as {
+        document?: {
+            visibilityState?: string;
+            addEventListener?: (type: string, callback: () => void) => void;
+            removeEventListener?: (type: string, callback: () => void) => void;
+        };
         addEventListener?: (type: string, callback: () => void) => void;
         removeEventListener?: (type: string, callback: () => void) => void;
     };
@@ -129,6 +144,7 @@ export class FileTransferQueue {
         private provider: ObjectStorageProvider,
         config: FileTransferQueueConfig = {}
     ) {
+        this.requireSyncHistory = config.requireSyncHistory;
         this.concurrency = config.concurrency ?? getDefaultConcurrency();
         this.maxAttempts = config.maxAttempts ?? DEFAULT_MAX_ATTEMPTS;
         this.backoffBaseMs = config.backoffBaseMs ?? DEFAULT_BACKOFF_BASE_MS;
@@ -138,6 +154,9 @@ export class FileTransferQueue {
         this.dbResolver = config.dbResolver;
         this.workspaceDbResolver = config.workspaceDbResolver ?? getWorkspaceDb;
         this.activity.addEventListener?.('online', this.onOnline);
+        this.activity.addEventListener?.('pageshow', this.onOnline);
+        this.activity.addEventListener?.('focus', this.onOnline);
+        this.activity.document?.addEventListener?.('visibilitychange', this.onVisibility);
         this.activity.addEventListener?.('offline', this.onOffline);
     }
 
@@ -148,6 +167,7 @@ export class FileTransferQueue {
         this.accountId = accountId;
         if (scopeChanged) {
             this.scopeGeneration++;
+            this.localDeferrals = 0;
             this.admissions.clear();
             this.partialDownloads.clear();
             this.recoveryCursor = undefined;
@@ -182,8 +202,9 @@ export class FileTransferQueue {
         if (enabled && this.workspaceId) {
             const db = this.db;
             const workspaceId = this.workspaceId;
+            const accountId = this.accountId ?? undefined;
             // Admission failures are resumable; validation failures stay failed.
-            void db.file_transfers.filter(row => row.workspace_id === workspaceId && row.direction === 'upload' &&
+            void db.file_transfers.filter(row => row.workspace_id === workspaceId && row.account_id === accountId && row.direction === 'upload' &&
                 ['queued', 'failed'].includes(row.state) &&
                 (row.last_error_details?.status === 402 || row.last_error_details?.code === 'ERR_STORAGE_QUOTA_EXCEEDED'))
                 .modify({ state: 'queued', attempts: 0, consecutive_deferrals: 0, retry_at: 0 })
@@ -196,6 +217,8 @@ export class FileTransferQueue {
         return this.workspaceId;
     }
 
+    private canUpload(): boolean { return this.uploadsEnabled; }
+
     hasDirectUploads(): boolean { return this.directUploads > 0; }
 
     /** Reopening deleted metadata requires a fresh quota reservation even without local bytes. */
@@ -206,25 +229,31 @@ export class FileTransferQueue {
         if (!this.uploadsEnabled || !isGenerationStorageId(meta.storage_id)) {
             throw new Error('Cloud file restore is unavailable.');
         }
+        const history = await this.uploadHistory(context.db);
+        this.assertBoundContext(bound);
         const result = await withStorageDeadline(signal => this.provider.getPresignedUploadUrl({
+            expectedUserId: this.accountId ?? undefined,
             workspaceId: context.workspaceId, hash: meta.hash, mimeType: normalizeTransferMime(meta.mime_type),
             sizeBytes: meta.size_bytes, expectedStorageId: meta.storage_id, signal,
         }));
+        if (history) await assertHistory(context.db, history);
         this.assertBoundContext(bound);
         assertCurrent();
-        if (!this.uploadsEnabled || !result.reused || result.storageId !== meta.storage_id || result.url !== '') {
+        if (!this.canUpload() || !result.reused || result.storageId !== meta.storage_id || result.url !== '') {
             throw new Error('Cloud file restore could not verify the original version.');
         }
     }
 
     /** Large user-selected files remain outside IndexedDB and are published after commit. */
     async uploadDirect(meta: FileMeta, blob: Blob, context: BoundQueueContext, assertCurrent: () => void): Promise<FileMeta> {
+        context = { ...context, scopeGeneration: this.scopeGeneration };
         this.assertBoundContext(context);
         assertCurrent();
         if (!this.uploadsEnabled) throw new Error('Cloud uploads are paused.');
         if (!this.provider.commitUpload) throw new Error('Verified Cloud uploads are unavailable for this provider.');
         const controller = new AbortController();
         const transfer = { id: createRuntimeUuid(), hash: meta.hash, workspace_id: context.workspaceId,
+            account_id: this.accountId ?? undefined,
             direction: 'upload', state: 'running', attempts: 0, created_at: nowSec(), updated_at: nowSec() } as FileTransfer;
         this.abortControllers.set(transfer.id, controller);
         this.running.add(transfer.id);
@@ -235,7 +264,7 @@ export class FileTransferQueue {
                 { ...context, dbName: context.db.name }, { meta, blob }), controller.signal, transferDeadlineMs(blob.size));
             this.assertBoundContext(context);
             assertCurrent();
-            if (isCloudFileStorageEnabled()) await markUploadedFileCached(context.db, context.workspaceId, this.provider.id, meta.hash, assertCurrent, storageId).catch(() => {});
+            if (isCloudFileStorageEnabled()) await markUploadedFileCached(context.db, context.workspaceId, this.provider.id, meta.hash, assertCurrent, storageId, transfer.account_id).catch(() => {});
             return { ...meta, storage_id: storageId, storage_provider_id: this.provider.id,
                 ...(isGenerationStorageId(storageId) ? { mime_type: normalizeTransferMime(meta.mime_type) } : {}) };
         } finally {
@@ -289,6 +318,9 @@ export class FileTransferQueue {
         for (const timer of this.leaseRenewals.values()) clearInterval(timer);
         this.leaseRenewals.clear();
         this.activity.removeEventListener?.('online', this.onOnline);
+        this.activity.removeEventListener?.('pageshow', this.onOnline);
+        this.activity.removeEventListener?.('focus', this.onOnline);
+        this.activity.document?.removeEventListener?.('visibilitychange', this.onVisibility);
         this.activity.removeEventListener?.('offline', this.onOffline);
         for (const [id] of this.waiters) {
             this.rejectWaiters(id, 'Transfer queue disposed');
@@ -309,14 +341,16 @@ export class FileTransferQueue {
         // Offline intake is already scoped to the local DB. It may record an
         // intent before a verified session is available to run the transfer.
         const localUpload = direction === 'upload' ? boundContext?.assertLocalUpload : undefined;
+        const accountId = localUpload ? boundContext?.accountId : this.accountId ?? undefined;
+        const captured = { workspaceId, db, scopeGeneration: this.scopeGeneration, ...boundContext };
         const assertCurrent = () => {
             if (localUpload) localUpload();
-            else if (boundContext) this.assertBoundContext(boundContext);
+            else this.assertBoundContext(captured);
         };
         assertCurrent();
 
         const transfer = await db.transaction('rw', db.file_transfers, async () => {
-            const existing = await this.findExistingTransfer(hash, direction, db, workspaceId);
+            const existing = await this.findExistingTransfer(hash, direction, db, workspaceId, accountId);
             assertCurrent();
             if (existing) {
                 // Prior 404 / pre-commit races park here; re-queue so later success can proceed.
@@ -341,6 +375,7 @@ export class FileTransferQueue {
                 id: createRuntimeUuid(),
                 hash,
                 workspace_id: workspaceId,
+                account_id: accountId,
                 direction,
                 bytes_total: 0,
                 bytes_done: 0,
@@ -366,7 +401,7 @@ export class FileTransferQueue {
 
     async waitForTransfer(id: string, timeoutMs = 60_000, db = this.db, verified?: (blob: Blob) => void): Promise<void> {
         const current = await db.file_transfers.get(id);
-        if (!current) throw new Error('Transfer not found');
+        if (!current || !this.owns(current)) throw new Error('Transfer not found');
         if (current.state === 'done') return;
         if (current.state === 'failed') throw Object.assign(new Error(current.last_error || 'Transfer failed'), current.last_error_details);
         if (current.state === 'pending_upload' || current.state === 'remote_missing')
@@ -386,7 +421,7 @@ export class FileTransferQueue {
             // Observe the persisted row, including writes committed by another tab.
             const subscription = liveQuery(() => db.file_transfers.get(id)).subscribe({
                 next: transfer => {
-                    if (!transfer) this.rejectWaiters(id, new Error('Transfer not found'));
+                    if (!transfer || !this.owns(transfer)) this.rejectWaiters(id, new Error('Transfer not found'));
                     else if (transfer.state === 'done') this.resolveWaiters(id);
                     else if (transfer.state === 'failed' || transfer.state === 'pending_upload' || transfer.state === 'remote_missing') {
                         const message = transfer.last_error || 'Transfer failed';
@@ -410,7 +445,7 @@ export class FileTransferQueue {
         const transfer = await db.file_transfers.get(id);
         if (boundContext) this.assertBoundContext(boundContext);
         if (
-            !transfer ||
+            !transfer || !this.owns(transfer) ||
             (transfer.state !== 'pending_upload' && transfer.state !== 'remote_missing')
         ) {
             return false;
@@ -418,7 +453,7 @@ export class FileTransferQueue {
         if (boundContext) this.assertBoundContext(boundContext);
         await db.transaction('rw', db.file_transfers, async () => {
             const current = await db.file_transfers.get(id);
-            if (!current || (current.state !== 'pending_upload' && current.state !== 'remote_missing')) return;
+            if (!current || !this.owns(current) || (current.state !== 'pending_upload' && current.state !== 'remote_missing')) return;
             await db.file_transfers.update(id, { state: 'queued', consecutive_deferrals: 0, retry_at: 0, last_error: undefined, updated_at: nowSec() });
         });
         if (boundContext) this.assertBoundContext(boundContext);
@@ -455,7 +490,7 @@ export class FileTransferQueue {
             // authorized and hash-verified download path as non-admitted originals.
             const now = nowSec();
             return this.readFreshDownload({
-                id: createRuntimeUuid(), hash, workspace_id: workspaceId, direction: 'download',
+                id: createRuntimeUuid(), hash, workspace_id: workspaceId, account_id: this.accountId ?? undefined, direction: 'download',
                 state: 'queued', created_at: now, updated_at: now,
                 attempts: 0, bytes_total: 0, bytes_done: 0,
             }, capturedContext, existing);
@@ -540,8 +575,15 @@ export class FileTransferQueue {
         }
     }
 
+    private owns(row: FileTransfer): boolean {
+        if ((queueInstance === this || this.requireSyncHistory) && (!this.accountId || !this.workspaceId)) return false;
+        return row.account_id === (this.accountId ?? undefined) &&
+            (!this.workspaceId || row.workspace_id === this.workspaceId);
+    }
+
     private isBoundContextCurrent(context: BoundQueueContext): boolean {
         return this.db === context.db && this.workspaceId === context.workspaceId &&
+            (context.accountId === undefined || context.accountId === this.accountId) &&
             (context.scopeGeneration === undefined || this.scopeGeneration === context.scopeGeneration);
     }
 
@@ -555,15 +597,16 @@ export class FileTransferQueue {
         hash: string,
         direction: FileTransferDirection,
         db = this.db,
-        workspaceId = this.workspaceId
+        workspaceId = this.workspaceId,
+        accountId?: string
     ): Promise<FileTransfer | undefined> {
         try {
             const existing = await db.file_transfers
                 .where('[hash+direction]')
                 .equals([hash, direction])
                 .toArray();
-            return existing.find(transfer => transfer.workspace_id === workspaceId && transfer.state !== 'done' && transfer.state !== 'failed')
-                ?? existing.find(transfer => transfer.workspace_id === workspaceId && transfer.state === 'failed');
+            return existing.find(transfer => transfer.workspace_id === workspaceId && transfer.account_id === accountId && transfer.state !== 'done' && transfer.state !== 'failed')
+                ?? existing.find(transfer => transfer.workspace_id === workspaceId && transfer.account_id === accountId && transfer.state === 'failed');
         } catch (error) {
             if (!this.isDatabaseClosedError(error)) {
                 throw error;
@@ -582,20 +625,77 @@ export class FileTransferQueue {
             : await context.db.file_meta.orderBy(':id').limit(50).toArray();
         for (const meta of rows) {
             if (!this.isBoundContextCurrent(context)) return;
-            if (meta.deleted || meta.storage_id) continue;
-            await context.db.transaction('rw', context.db.file_meta, context.db.file_blobs, context.db.file_transfers, async () => {
-                const current = await context.db.file_meta.get(meta.hash);
-                const original = await context.db.file_blobs.get(meta.hash);
-                if (!current || current.deleted || current.storage_id || !original || original.cache_accessed_at) return;
-                if ((await context.db.file_transfers.where('[hash+direction]').equals([meta.hash, 'upload']).toArray())
-                    .some(row => row.workspace_id === context.workspaceId && row.state !== 'done')) return;
-                if (this.isBoundContextCurrent(context)) await this.enqueue(meta.hash, 'upload', context);
-            });
+            if (meta.storage_id) continue;
+            await context.db.transaction('rw', ['file_meta', 'file_blobs', 'file_transfers', 'pending_ops'],
+                () => this.repairRetainedUpload(meta.hash, context));
         }
         if (!this.isBoundContextCurrent(context)) return;
         this.recoveryCursor = rows.at(-1)?.hash;
         this.recoveryComplete = rows.length < 50;
         if (!this.recoveryComplete) this.scheduleProcessQueue(0);
+    }
+
+    /** Run in the same transaction as a restore or orphan scan. A retained
+     * blob alone is never evidence that the active editor selected it. */
+    async repairRetainedUpload(hash: string, context: BoundQueueContext, restore = false): Promise<void> {
+        if (!this.isBoundContextCurrent(context)) return;
+        const { db, workspaceId } = context;
+        const current = await db.file_meta.get(hash);
+        const original = await db.file_blobs.get(hash);
+        if (!current || current.storage_id || !original || original.cache_accessed_at) return;
+        const previous = (await db.file_transfers.where('[hash+direction]').equals([hash, 'upload']).toArray())
+            .filter(row => row.workspace_id === workspaceId);
+        if (previous.some(row => !this.owns(row) || (row.state !== 'done' && !(restore && row.state === 'failed')))) return;
+        if (this.accountId && !previous.length) {
+            const puts = await db.pending_ops.where('[tableName+pk]').equals(['file_meta', hash])
+                .filter(op => op.operation === 'put').toArray();
+            if (!puts.length || puts.some(op => op.accountId !== this.accountId)) return;
+        }
+        if (this.isBoundContextCurrent(context)) await this.enqueue(hash, 'upload', context);
+    }
+
+    private async configuredHistory(db: Or3DB): Promise<HistoryGuard | undefined> {
+        // The app passes an explicit deployment flag. Standalone executors
+        // sharing a sync outbox must also preserve its first-bind proof.
+        if (this.requireSyncHistory === false || (this.requireSyncHistory === undefined &&
+            (!this.accountId || !await db.pending_ops.filter(op => op.accountId === this.accountId).first()))) return;
+        return readHistory(db);
+    }
+
+    private async uploadHistory(db: Or3DB, directSignal?: AbortSignal): Promise<HistoryGuard | undefined> {
+        const history = await this.configuredHistory(db);
+        if (!history || (history.phase === 'ready' && history.historyIncarnation)) return history;
+        if (!directSignal) throw new DOMException('Waiting for workspace sync', 'AbortError');
+        // A direct file cannot be left in IndexedDB. Keep it local until the
+        // authorized handshake completes or the caller's deadline expires.
+        return new Promise<HistoryGuard>((resolve, reject) => {
+            const finish = () => {
+                subscription.unsubscribe();
+                directSignal.removeEventListener('abort', abort);
+            };
+            const abort = () => { finish(); reject(directSignal.reason); };
+            const subscription = liveQuery(() => readHistory(db)).subscribe({
+                next: current => {
+                    if (current.phase !== 'ready' || !current.historyIncarnation) return;
+                    finish();
+                    resolve(current);
+                },
+                error: error => { finish(); reject(error); },
+            });
+            directSignal.addEventListener('abort', abort, { once: true });
+            if (directSignal.aborted) abort();
+        });
+    }
+
+    private retryLocalFailure(error: unknown, context: BoundQueueContext, connection?: IDBDatabase): boolean {
+        if (!this.isBoundContextCurrent(context)) return true;
+        if (this.isDatabaseClosedError(error)) this.rebindDb();
+        else if (!readInterruption(error)) return false;
+        else if (connection) resetDroppedConnection(context.db, error, connection);
+        // One wake per live queue, with a cap even when the browser repeatedly
+        // drops its connection. Database failure never spends a network attempt.
+        this.scheduleProcessQueue(Math.min(30_000, 250 * 2 ** Math.min(this.localDeferrals++, 7)));
+        return true;
     }
 
     private async processQueue(): Promise<void> {
@@ -610,47 +710,59 @@ export class FileTransferQueue {
             db: this.db,
             scopeGeneration: this.scopeGeneration,
         };
+        let connection: IDBDatabase | undefined;
         try {
-            await this.cleanupOldTransfers();
-            if (!this.isBoundContextCurrent(context)) return;
+            connection = nativeConnection(context.db);
             await this.recoverOrphanUploads(context);
+            if (!this.isBoundContextCurrent(context)) return;
+            await this.cleanupOldTransfers();
             if (!this.isBoundContextCurrent(context) || isBrowserOffline()) return;
+            // A first commit would destroy the proof that startup edits have
+            // never left this device. Capture immediately, publish after binding.
+            const history = await this.configuredHistory(context.db);
+            const waitingForHistory = !!history && (history.phase !== 'ready' || !history.historyIncarnation);
+            if (!this.isBoundContextCurrent(context)) return;
             const available = this.concurrency - this.running.size;
-            const candidates = await this.claimQueuedTransfers(context, available);
+            const candidates = await this.claimQueuedTransfers(context, available, waitingForHistory);
 
             if (!candidates.length) {
-                await this.scheduleNextPersistedRetry(context);
+                await this.scheduleNextPersistedRetry(context, waitingForHistory);
+                this.localDeferrals = 0;
                 return;
             }
 
+            this.localDeferrals = 0;
             for (const transfer of candidates) {
                 if (!this.isBoundContextCurrent(context) || isBrowserOffline() ||
                     (transfer.direction === 'upload' && !this.uploadsEnabled)) {
                     await this.safeUpdateTransfer(transfer.id, { state: 'queued', retry_at: 0,
                         lease_owner: undefined, lease_token: undefined, lease_expires_at: undefined }, context.db, transfer.lease_token);
-                    this.claimTokens.delete(transfer.id);
+                    this.claims.delete(transfer.id);
                     continue;
                 }
                 this.running.add(transfer.id);
                 if (transfer.direction === 'upload') this.runningUploads.add(transfer.id);
-                void this.processTransfer(transfer, context).finally(() => {
+                void this.processTransfer(transfer, context).catch(error => {
+                    // A second claim read or settlement can also lose the DB.
+                    // Leave the lease recoverable and avoid unhandled rejections.
+                    if (!this.retryLocalFailure(error, context, connection)) {
+                        reportError(error, { tags: { domain: 'storage', stage: 'transfer' }, silent: true });
+                    }
+                }).finally(() => {
+                    this.abortControllers.delete(transfer.id);
+                    if (this.claims.get(transfer.id)?.token === transfer.lease_token) this.claims.delete(transfer.id);
                     this.running.delete(transfer.id);
                     this.runningUploads.delete(transfer.id);
-                    this.scheduleProcessQueue(0);
+                    if (!this.localDeferrals) this.scheduleProcessQueue(0);
                 });
             }
         } catch (error) {
-            if (!this.isDatabaseClosedError(error)) {
-                if (!this.isBoundContextCurrent(context)) return;
-                throw error;
-            }
-            this.rebindDb();
-            this.scheduleProcessQueue(50);
+            if (!this.retryLocalFailure(error, context, connection)) throw error;
         } finally {
             this.processing = false;
             if (this.processAgain) {
                 this.processAgain = false;
-                this.scheduleProcessQueue(0);
+                if (!this.localDeferrals) this.scheduleProcessQueue(0);
             }
         }
     }
@@ -672,7 +784,9 @@ export class FileTransferQueue {
 
         const claimed = await context.db.transaction('rw', context.db.file_transfers, async () => {
             const current = await context.db.file_transfers.get(transfer.id);
-            if (!current) return;
+            if (!current || !this.owns(current) || current.account_id !== transfer.account_id ||
+                current.workspace_id !== context.workspaceId || current.hash !== transfer.hash ||
+                current.direction !== transfer.direction) return;
             if (current.state === 'queued' && (current.retry_at ?? 0) <= Date.now()) {
                 const next = this.claim(current);
                 await context.db.file_transfers.put(next);
@@ -684,7 +798,7 @@ export class FileTransferQueue {
         });
         if (!claimed) { this.abortControllers.delete(transfer.id); return; }
         transfer = claimed;
-        this.claimTokens.set(transfer.id, transfer.lease_token!);
+        this.rememberClaim(transfer);
         this.startLeaseRenewal(transfer.id, context.db, transfer.lease_token!);
         // One fresh policy read per operation, shared by admission and maintenance.
         // Start it alongside I/O; policy failure cannot fail verified file bytes.
@@ -710,18 +824,11 @@ export class FileTransferQueue {
                 }
             }, controller.signal, transferDeadlineMs(size));
 
-            const latest = await context.db.file_transfers.get(transfer.id);
-            const markedDone = await this.safeUpdateTransfer(transfer.id, {
-                state: 'done',
-                bytes_done: latest?.bytes_total ?? transfer.bytes_total,
-                consecutive_deferrals: 0,
-                retry_at: 0,
-                lease_owner: undefined,
-                lease_expires_at: undefined,
-                lease_token: undefined,
-            }, context.db, transfer.lease_token);
-            if (!markedDone) {
-                return;
+            // Upload completion is atomic with the verified metadata below.
+            if (transfer.direction === 'download') {
+                const latest = await context.db.file_transfers.get(transfer.id);
+                if (!await this.safeUpdateTransfer(transfer.id, this.completed(latest?.bytes_total ?? transfer.bytes_total),
+                    context.db, transfer.lease_token)) return;
             }
             const underPressure = !!admission.work;
             if (admission.work) {
@@ -735,7 +842,7 @@ export class FileTransferQueue {
                     if (!isCloudFileStorageEnabled() || (queueInstance === this && getActiveStorageProvider() !== this.provider)) throw createAbortError();
                 };
                 if (this.provider.commitUpload && uploadedId) {
-                    await markUploadedFileCached(context.db, context.workspaceId, this.provider.id, transfer.hash, guard, uploadedId);
+                    await markUploadedFileCached(context.db, context.workspaceId, this.provider.id, transfer.hash, guard, uploadedId, transfer.account_id);
                 }
                 const settings = await policy;
                 if (!settings) return;
@@ -754,7 +861,7 @@ export class FileTransferQueue {
             // Handle abort specially - don't retry aborted transfers
             // Chromium can surface an aborted fetch as `TypeError: Failed to fetch`
             // instead of an AbortError. The signal is the authoritative source.
-            if (controller.signal.aborted || isAbortError(error)) {
+            if (controller.signal.aborted || error instanceof TransferCancelled) {
                 if (this.requeueOnAbort.delete(transfer.id)) {
                     await this.safeUpdateTransfer(transfer.id, {
                         state: 'queued',
@@ -800,12 +907,13 @@ export class FileTransferQueue {
             const admissionDeferred = transfer.direction === 'upload' && (metadata.status === 402 || metadata.code === 'ERR_STORAGE_QUOTA_EXCEEDED');
             const offline = isBrowserOffline();
             const errorName = (error as Error | undefined)?.name;
-            const networkError = error instanceof TypeError || errorName === 'NetworkError';
+            const networkError = error instanceof TypeError || errorName === 'NetworkError' || isAbortError(error) ||
+                errorName === 'UnknownError' || errorName === 'TransactionInactiveError';
             // Leave offline-only failures due so the next online event (or
             // startup) can resume them. Offline pumps exit before claiming work.
             const offlineOnly = offline && (networkError || metadata.code === 'ERR_NETWORK') &&
                 !admissionDeferred && (metadata.status ?? 0) === 0 && metadata.retryAfterMs === undefined;
-            const deferred = admissionDeferred || offline ||
+            const deferred = admissionDeferred || offline || metadata.status === 401 ||
                 metadata.status === 429 || metadata.status === 408 || (metadata.status !== undefined && metadata.status >= 500) ||
                 networkError || errorName === 'TimeoutError';
             const attempts = transfer.attempts + (deferred ? 0 : 1);
@@ -820,11 +928,11 @@ export class FileTransferQueue {
                 'retryable' in error && 
                 (error as { retryable?: boolean }).retryable === false;
 
-            const failed = (!admissionDeferred && isNonRetryable) || (!deferred && attempts >= this.maxAttempts);
+            const failed = !deferred && (isNonRetryable || attempts >= this.maxAttempts);
             const delay = failed || offlineOnly ? 0 : Math.max(
                 this.getBackoffDelay(Math.max(1, deferred ? consecutiveDeferrals : attempts)),
                 metadata.retryAfterMs ?? 0,
-                admissionDeferred ? 60_000 : 0
+                admissionDeferred ? 60_000 : metadata.status === 401 ? 30_000 : 0
             );
             const updated = await this.safeUpdateTransfer(transfer.id, {
                 state: failed ? 'failed' : 'queued',
@@ -857,24 +965,25 @@ export class FileTransferQueue {
             this.requeueOnAbort.delete(transfer.id);
             this.stopLeaseRenewal(transfer.id);
             this.abortControllers.delete(transfer.id);
-            if (this.claimTokens.get(transfer.id) === transfer.lease_token) this.claimTokens.delete(transfer.id);
+            if (this.claims.get(transfer.id)?.token === transfer.lease_token) this.claims.delete(transfer.id);
         }
     }
 
     private async claimQueuedTransfers(
         context: TransferExecutionContext,
-        limit: number
+        limit: number,
+        waitingForHistory = false
     ): Promise<FileTransfer[]> {
         if (limit <= 0) return [];
         const now = Date.now();
-        return context.db.transaction('rw', context.db.file_transfers, async () => {
+        const transfers = await context.db.transaction('rw', context.db.file_transfers, async () => {
             const expired = await context.db.file_transfers
                 .where('[state+workspace_id+lease_expires_at]')
                 .between(
                     ['running', context.workspaceId, Dexie.minKey],
                     ['running', context.workspaceId, now], true, true
                 )
-                .filter(row => this.uploadsEnabled || row.direction === 'download')
+                .filter(row => this.owns(row) && ((this.uploadsEnabled && !waitingForHistory) || row.direction === 'download'))
                 .limit(limit)
                 .toArray();
             const queued = await context.db.file_transfers
@@ -883,14 +992,16 @@ export class FileTransferQueue {
                     ['queued', context.workspaceId, Dexie.minKey],
                     ['queued', context.workspaceId, now], true, true
                 )
-                .filter(row => this.uploadsEnabled || row.direction === 'download')
+                .filter(row => this.owns(row) && ((this.uploadsEnabled && !waitingForHistory) || row.direction === 'download'))
                 .limit(limit)
                 .toArray();
             const candidates = [...expired, ...queued].slice(0, limit);
             const claimed: FileTransfer[] = [];
             for (const candidate of candidates) {
                 const current = await context.db.file_transfers.get(candidate.id);
-                if (!current) continue;
+                if (!current || !this.owns(current) || current.workspace_id !== context.workspaceId ||
+                    (context.scopeGeneration !== undefined && !this.isBoundContextCurrent(context)) ||
+                    (current.direction === 'upload' && (!this.uploadsEnabled || waitingForHistory))) continue;
                 const queuedAndDue =
                     current.state === 'queued' && (current.retry_at ?? 0) <= now;
                 const abandoned =
@@ -898,32 +1009,41 @@ export class FileTransferQueue {
                 if (!queuedAndDue && !abandoned) continue;
                 const next = this.claim(current);
                 await context.db.file_transfers.put(next);
-                this.claimTokens.set(next.id, next.lease_token!);
                 claimed.push(next);
             }
             return claimed;
         });
+        for (const row of transfers) this.rememberClaim(row);
+        return transfers;
     }
 
-    private async scheduleNextPersistedRetry(context: TransferExecutionContext): Promise<void> {
-        const now = Date.now();
+    private async scheduleNextPersistedRetry(context: TransferExecutionContext, waitingForHistory = false): Promise<void> {
+        // Include already due rows: time can advance between the claim and this read.
+        if (waitingForHistory && this.uploadsEnabled && await context.db.file_transfers
+            .where('[state+workspace_id]').anyOf([['queued', context.workspaceId], ['running', context.workspaceId]])
+            .filter(row => row.direction === 'upload' && this.owns(row)).first() &&
+            this.isBoundContextCurrent(context)) this.scheduleProcessQueue(2_000);
         const [future, leases] = await Promise.all([context.db.file_transfers
             .where('[state+workspace_id+retry_at]')
             .between(
-                ['queued', context.workspaceId, now],
+                ['queued', context.workspaceId, Dexie.minKey],
                 ['queued', context.workspaceId, Dexie.maxKey]
             )
-            .filter(row => this.uploadsEnabled || row.direction === 'download')
+            .filter(row => this.owns(row) && ((this.uploadsEnabled && !waitingForHistory) || row.direction === 'download'))
             .limit(1)
             .toArray(), context.db.file_transfers
             .where('[state+workspace_id+lease_expires_at]')
-            .between(['running', context.workspaceId, now], ['running', context.workspaceId, Dexie.maxKey])
-            .filter(row => this.uploadsEnabled || row.direction === 'download')
+            .between(['running', context.workspaceId, Dexie.minKey], ['running', context.workspaceId, Dexie.maxKey])
+            .filter(row => this.owns(row) && ((this.uploadsEnabled && !waitingForHistory) || row.direction === 'download'))
             .limit(1).toArray()]);
         const next = Math.min(future[0]?.retry_at ?? Infinity, leases[0]?.lease_expires_at ?? Infinity);
-        if (Number.isFinite(next)) {
-            this.scheduleProcessQueue(Math.max(0, next - now));
+        if (Number.isFinite(next) && this.isBoundContextCurrent(context)) {
+            this.scheduleProcessQueue(Math.max(1, next - Date.now()));
         }
+    }
+
+    private rememberClaim(row: FileTransfer): void {
+        this.claims.set(row.id, { token: row.lease_token!, workspaceId: row.workspace_id, accountId: row.account_id });
     }
 
     private claim(current: FileTransfer): FileTransfer {
@@ -950,17 +1070,19 @@ export class FileTransferQueue {
         this.leaseRenewals.delete(id);
     }
 
-    private async renewLease(id: string, db: Or3DB, token = this.claimTokens.get(id)): Promise<boolean> {
+    private async renewLease(id: string, db: Or3DB, token = this.claims.get(id)?.token): Promise<boolean> {
         return db.transaction('rw', db.file_transfers, async () => {
             const current = await db.file_transfers.get(id);
+            const claim = this.claims.get(id);
             if (
-                !current ||
+                !current || !claim || !this.owns(current) || claim.token !== token ||
+                current.workspace_id !== claim.workspaceId || current.account_id !== claim.accountId ||
                 current.state !== 'running' ||
                 current.lease_owner !== this.workerId || !token || current.lease_token !== token ||
                 (current.lease_expires_at ?? 0) <= Date.now()
             ) {
                 this.stopLeaseRenewal(id);
-                if (this.claimTokens.get(id) === token) this.abortControllers.get(id)?.abort(leaseLostError());
+                if (this.claims.get(id)?.token === token) this.abortControllers.get(id)?.abort(leaseLostError());
                 return false;
             }
             await db.file_transfers.update(id, {
@@ -1013,6 +1135,7 @@ export class FileTransferQueue {
         },
         source?: { meta: FileMeta; blob: Blob }
     ): Promise<string> {
+        const history = await this.uploadHistory(context.db, source ? signal : undefined);
         const meta = source?.meta ?? await context.db.file_meta.get(transfer.hash);
         const initialRow = source ? await context.db.file_meta.get(transfer.hash) : meta;
         const blobRow = source ? { blob: source.blob } : await context.db.file_blobs.get(transfer.hash);
@@ -1064,7 +1187,9 @@ export class FileTransferQueue {
         const presign = await (async () => {
             for (let attempt = 0; ; attempt++) {
                 await this.assertTransferActive(transfer, context.db, signal);
+                if (history) await assertHistory(context.db, history);
                 try { return await this.provider.getPresignedUploadUrl({
+                    expectedUserId: transfer.account_id,
                     workspaceId: transfer.workspace_id, hash: meta.hash,
                     ...(expectedStorageId ? { expectedStorageId } : {}),
                     mimeType: meta.mime_type, sizeBytes: meta.size_bytes,
@@ -1084,6 +1209,7 @@ export class FileTransferQueue {
         })();
         await this.assertTransferActive(transfer, context.db, signal);
 
+        if (history) await assertHistory(context.db, history);
         if (expectedStorageId && (!presign.reused || presign.storageId !== expectedStorageId)) {
             throw new Error('The remote file version changed. Refresh before retrying.');
         }
@@ -1096,17 +1222,21 @@ export class FileTransferQueue {
         if (this.provider.commitUpload) {
             await this.assertTransferActive(transfer, context.db, signal);
             const current = await context.db.file_meta.get(meta.hash);
-            if ((initialRow && !current) || (current?.deleted && initialRow?.deleted !== true) ||
+            if ((initialRow && !current) || (source && current?.deleted && initialRow?.deleted !== true) ||
                 (managed && current?.storage_id !== initialRow?.storage_id && current?.storage_id !== storageId)) {
                 throw createAbortError();
             }
             await this.assertTransferActive(transfer, context.db, signal);
             // Storage commit authors canonical sync metadata without a history
             // envelope. A lost response must not preserve local-only provenance.
-            await context.db.transaction('rw', ['sync_state'], () => invalidateFirstBindEligibility(context.db));
+            await context.db.transaction('rw', ['sync_state'], async () => {
+                if (history) await assertHistory(context.db, history);
+                await invalidateFirstBindEligibility(context.db);
+            });
             await this.assertTransferActive(transfer, context.db, signal);
             if (!presign.reused) {
                 const commit = {
+                    expectedUserId: transfer.account_id,
                     workspaceId: transfer.workspace_id,
                     hash: meta.hash,
                     storageId,
@@ -1131,16 +1261,18 @@ export class FileTransferQueue {
                     const live = await context.db.file_meta.get(meta.hash);
                     if (live?.clock !== initialRow?.clock || live?.storage_id !== initialRow?.storage_id ||
                         live?.deleted !== initialRow?.deleted || live?.created_at !== initialRow?.created_at ||
-                        !this.uploadsEnabled || !this.isBoundContextCurrent(context) ||
+                        !this.canUpload() || !this.isBoundContextCurrent(context) ||
                         (queueInstance === this && getActiveStorageProvider() !== this.provider)) throw error;
                     await this.assertTransferActive(transfer, context.db, signal);
+                    if (history) await assertHistory(context.db, history);
                     await this.provider.commitUpload(commit);
                 }
             }
         }
 
         await this.assertTransferActive(transfer, context.db, signal);
-        if (!source) await this.persistUploadMetadata(meta, storageId, context.db, transfer, signal);
+        if (!source) await this.persistUploadMetadata(meta, storageId, context.db, transfer, signal, history);
+        else if (history) await assertHistory(context.db, history);
 
         await hooks.doAction('storage.files.upload:action:after', {
             hash: meta.hash,
@@ -1292,7 +1424,9 @@ export class FileTransferQueue {
             }
         );
 
+        await this.assertTransferActive(transfer, context.db, signal);
         const presign = await this.provider.getPresignedDownloadUrl({
+            expectedUserId: transfer.account_id,
             workspaceId: transfer.workspace_id,
             hash: meta.hash,
             storageId: meta.storage_id,
@@ -1337,6 +1471,7 @@ export class FileTransferQueue {
             partial = undefined;
             // A fresh grant rechecks access before restarting the safe GET.
             const fresh = await this.provider.getPresignedDownloadUrl({
+                expectedUserId: transfer.account_id,
                 workspaceId: transfer.workspace_id, hash: meta.hash, storageId: meta.storage_id,
                 mimeType: meta.mime_type, expiresInMs: urlOptions.expiry_ms,
                 disposition: urlOptions.disposition, signal,
@@ -1435,7 +1570,7 @@ export class FileTransferQueue {
             // Only the executing tab can hand verified bytes directly to previews.
             // Keep the lease, durable completion and other waiters on the normal path.
             this.assertBoundContext(context);
-            if (!signal.aborted && isCloudFileStorageEnabled() &&
+            if (isCloudFileStorageEnabled() &&
                 (queueInstance !== this || getActiveStorageProvider() === this.provider)) {
                 for (const waiter of this.waiters.get(transfer.id) ?? []) {
                     if (!waiter.verified) continue;
@@ -1462,7 +1597,7 @@ export class FileTransferQueue {
                 // The verified download is usable even when cache admission fails.
             }
         } else if (!repair) {
-            await context.db.transaction('rw', context.db.file_blobs, context.db.file_transfers, async () => {
+            await context.db.transaction('rw', context.db.file_blobs, context.db.file_transfers, context.db.pending_ops, async () => {
                 await this.assertTransferActive(transfer, context.db, signal);
                 await context.db.file_blobs.put({ hash: meta.hash, blob });
             });
@@ -1657,30 +1792,61 @@ export class FileTransferQueue {
         }
     }
 
+    private completed(bytes: number): Partial<FileTransfer> {
+        return { state: 'done', bytes_done: bytes, consecutive_deferrals: 0, retry_at: 0,
+            lease_owner: undefined, lease_expires_at: undefined, lease_token: undefined };
+    }
+
     private async persistUploadMetadata(
         meta: FileMeta,
         storageId: string,
         db: Or3DB,
         transfer: FileTransfer,
         signal: AbortSignal,
+        history?: HistoryGuard,
     ): Promise<void> {
         await db.transaction(
             'rw',
             getWriteTxTableNames(db, 'file_meta', { include: ['file_transfers'] }),
             async () => {
                 await this.assertTransferActive(transfer, db, signal);
+                if (history) await assertHistory(db, history);
                 const existing = await db.file_meta.get(meta.hash);
-                if (!existing || existing.deleted) return;
-                if (isGenerationStorageId(storageId) && existing.storage_id !== meta.storage_id &&
-                    existing.storage_id !== storageId) throw createAbortError();
-                await db.file_meta.put({
+                if (!existing || (existing.storage_id !== meta.storage_id && existing.storage_id !== storageId)) {
+                    throw createAbortError();
+                }
+                const assertOwner = () => {
+                    if (!transfer.account_id) return;
+                    const session = getLocalWorkspaceSession();
+                    if ((session || history || queueInstance === this) && (!session?.authenticated ||
+                        session.user?.id !== transfer.account_id ||
+                        (session.workspace && session.workspace.id !== transfer.workspace_id))) {
+                        throw new DOMException('Storage account changed', 'AbortError');
+                    }
+                };
+                assertOwner();
+                // Trash retains its original. Capture a verified metadata put
+                // followed by a newer tombstone in one transaction: the file is
+                // never locally visible as restored, even if the process exits.
+                const tombstone = existing.deleted ? await db.tombstones.get('file_meta:' + existing.hash) : undefined;
+                const linked = {
                     ...existing,
+                    ...(existing.deleted && { deleted: false, deleted_at: undefined }),
                     ...(isGenerationStorageId(storageId) ? { mime_type: normalizeTransferMime(meta.mime_type) } : {}),
                     storage_id: storageId,
                     storage_provider_id: this.provider.id,
                     updated_at: nowSec(),
-                    clock: nextClock(existing.clock),
-                });
+                    clock: nextClock(Math.max((existing as Partial<FileMeta>).clock ?? 0, tombstone?.clock ?? 0)),
+                };
+                await db.file_meta.put(linked);
+                if (existing.deleted) {
+                    await db.file_meta.put({ ...linked, deleted: true,
+                        deleted_at: existing.deleted_at ?? nowSec(), clock: nextClock(linked.clock) });
+                }
+                await this.assertTransferActive(transfer, db, signal);
+                await this.updateTransfer(transfer.id, this.completed(meta.size_bytes), db, transfer.lease_token);
+                signal.throwIfAborted();
+                assertOwner();
             });
     }
 
@@ -1693,7 +1859,7 @@ export class FileTransferQueue {
         // Direct uploads/downloads have no durable row to mutate.
         if (!claimToken) return;
         await db.transaction('rw', db.file_transfers, async () => {
-            await this.assertClaim(id, claimToken, db);
+            await this.assertClaim(id, claimToken, db, patch.state === 'queued');
             await db.file_transfers.update(id, {
                 ...patch,
                 updated_at: nowSec(),
@@ -1701,14 +1867,20 @@ export class FileTransferQueue {
         });
     }
 
-    private async assertClaim(id: string, token: string, db: Or3DB): Promise<void> {
+    private async assertClaim(id: string, token: string, db: Or3DB, releasing = false): Promise<void> {
         const row = await db.file_transfers.get(id);
-        if (!row || row.state !== 'running' || row.lease_owner !== this.workerId ||
+        const claim = this.claims.get(id);
+        // A retired worker may release only its own original claim. A new
+        // account or lease may neither settle nor inherit that row.
+        if (!row || !claim || token !== claim.token || row.account_id !== claim.accountId ||
+            row.workspace_id !== claim.workspaceId || (!releasing && !this.owns(row)) ||
+            row.state !== 'running' || row.lease_owner !== this.workerId ||
             row.lease_token !== token || (row.lease_expires_at ?? 0) <= Date.now()) throw leaseLostError();
     }
 
     private async assertTransferActive(transfer: FileTransfer, db: Or3DB, signal: AbortSignal): Promise<void> {
         signal.throwIfAborted();
+        if (this.db !== db || !this.owns(transfer)) throw leaseLostError();
         if (transfer.lease_token) await this.assertClaim(transfer.id, transfer.lease_token, db);
         signal.throwIfAborted();
     }
@@ -1743,6 +1915,9 @@ export class FileTransferQueue {
         await this.db.file_transfers
             .where('[state+created_at]')
             .between(['done', 0], ['done', cutoff])
+            // An old completion can be the only provenance available to the
+            // paged repair scan. Keep it until that scan has finished.
+            .filter(row => this.owns(row) && (row.direction === 'download' || !this.accountId || this.recoveryComplete))
             .delete();
         // Failed uploads remain visible and protect their staging originals.
     }
@@ -1838,6 +2013,7 @@ export function getStorageTransferQueue(): FileTransferQueue | null {
 
     queueInstance = new FileTransferQueue(getDb(), provider, {
         dbResolver: getDb,
+        requireSyncHistory: (useRuntimeConfig().public as { sync?: { enabled?: boolean } }).sync?.enabled === true,
     });
     return queueInstance;
 }

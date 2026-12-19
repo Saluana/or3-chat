@@ -193,7 +193,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from 'vue';
 import { liveQuery, type Subscription } from 'dexie';
-import { discardQuarantined, recoverHistoryPut, inspectLegacyEvidence, exportLegacyAttachment, LEGACY_EVIDENCE_STORES } from '~/core/sync/sync-quarantine';
+import { captureHistoryReview, visibleQuarantineEntry, discardQuarantined, recoverHistoryPut, inspectLegacyEvidence, exportLegacyAttachment, LEGACY_EVIDENCE_STORES } from '~/core/sync/sync-quarantine';
 import { protocolPauseId } from '~/core/sync/history-incarnation';
 import { getActiveSyncProvider } from '~/core/sync/sync-provider-registry';
 import type { SyncQuarantineRow } from '~/db/client';
@@ -260,8 +260,11 @@ const held = shallowRef<SyncQuarantineRow[]>([]);
 const heldCount = ref(0);
 const heldReview = ref('');
 const heldError = ref('');
-const reviewed = new Map<string, string>();
+const reviewed = new Map<string, 'discard' | Awaited<ReturnType<typeof captureHistoryReview>>>();
 function inspectHeld(entry: SyncQuarantineRow) {
+    const current = scope.value;
+    if (!current || !isCurrent(revision, current.db) || !held.value.includes(entry) ||
+        !visibleQuarantineEntry(entry, current.account, getActiveWorkspaceId() ?? undefined)) return;
     const url = URL.createObjectURL(new Blob([JSON.stringify(entry, null, 2)], { type: 'application/json' }));
     const anchor = document.createElement('a'); anchor.href = url; anchor.download = 'or3-saved-history.json'; anchor.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
@@ -275,17 +278,20 @@ async function reviewHeld(entry: SyncQuarantineRow) {
         const history = (await current.db.sync_state.get('sync_history'))?.historyIncarnation;
         if (!isCurrent(token, current.db)) return;
         if (!history) throw new Error('Sync history is unavailable. Reconnect and try again.');
-        if (reviewed.get(entry.id) !== history) {
-            reviewed.set(entry.id, history);
+        const review = reviewed.get(entry.id);
+        if (!review || review === 'discard' || review.history !== history) {
+            const decision = await captureHistoryReview(current.db, { workspaceId: getActiveWorkspaceId()!, principalId: current.account }, entry, history);
+            if (!isCurrent(token, current.db)) return;
+            reviewed.set(entry.id, decision);
             heldReview.value = `Review the exported content and current ${entry.tableName} record. Select Recover again to create a new put; deletes and unsupported items stay saved.`;
             return;
         }
         const provider = getActiveSyncProvider();
         const sessionContext = session.data.value?.session;
         if (!provider || !sessionContext?.role || !['owner', 'admin', 'editor'].includes(sessionContext.role)) throw new Error('Current workspace write permission is required.');
-        const recovered = await recoverHistoryPut(current.db, provider, { workspaceId: getActiveWorkspaceId()!, principalId: sessionContext.user?.id }, entry.id, history);
-        if (!isCurrent(token, current.db)) return;
         reviewed.delete(entry.id);
+        const recovered = await recoverHistoryPut(current.db, provider, { workspaceId: getActiveWorkspaceId()!, principalId: sessionContext.user?.id }, entry.id, history, review);
+        if (!isCurrent(token, current.db)) return;
         heldReview.value = recovered
             ? 'Created a new current-history change. The original evidence remains saved.'
             : 'This item is no longer recoverable or was already resolved.';
@@ -521,7 +527,7 @@ function bind() {
     const account = session.data.value?.session?.user?.id;
     scope.value = { db, account, generation: getWorkspaceGeneration() };
     subscription = liveQuery(async () => {
-        const query = db.sync_quarantine.filter(entry => (entry.variant === 'history_reset' || entry.variant === 'stored_record') && entry.status === 'quarantined' && (!entry.accountId || entry.accountId === account));
+        const query = db.sync_quarantine.filter(entry => (entry.variant === 'history_reset' || entry.variant === 'stored_record') && entry.status === 'quarantined' && visibleQuarantineEntry(entry, account, getActiveWorkspaceId() ?? undefined));
         const providerId = getActiveSyncProvider()?.id ?? 'gateway';
         const [failed, waiting, savedCount, saved, pause] = await Promise.all([
             listFailedOps(db, LIST_LIMIT, account),
