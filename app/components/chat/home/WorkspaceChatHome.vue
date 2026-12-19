@@ -28,6 +28,7 @@ const PortableChatHomeWidget = defineAsyncComponent({
 const props = defineProps<{
     layout: WorkspaceHomeLayout;
     phone?: boolean;
+    initialLayout?: boolean;
     canvasWidth?: number;
     appearance?: ResolvedChatEmptyState | null;
     mediaVariants?: { light: ResolvedChatEmptyState | null; dark: ResolvedChatEmptyState | null };
@@ -87,6 +88,13 @@ onBeforeUnmount(cancelHold);
 const { width: measuredWidth } = useElementSize(root, { width: desktopCanvasWidth, height: 0 });
 // Observe only the available track. A hidden live pane retains its last size.
 const paneWidth = ref(desktopCanvasWidth);
+// Switch from CSS to measured phone rows in the same paint. The regular
+// observer deliberately defers subsequent resizes by one frame.
+watch([root, () => props.phone], ([element, phone]) => {
+    if (!phone || props.canvasWidth || !element) return;
+    const available = element.clientWidth;
+    if (available) paneWidth.value = available;
+}, { flush: 'post' });
 watch(measuredWidth, (next, _, cleanup) => {
     if (!next || next === paneWidth.value) return;
     // Reflow outside ResizeObserver delivery. The editor's explicit width stays immediate.
@@ -218,7 +226,13 @@ function variantArt(block: Extract<WorkspaceHomeBlock, { kind: 'artwork' }>, var
                         <span class="chat-empty-action-description"><slot name="action-text" :block="block" field="description" :text="action(block).description ?? ''" /></span>
                     </template>
                     <template v-else>
-                        <span class="chat-empty-action-label">{{ shortcutLabel(block, square) }}</span>
+                        <span class="chat-empty-action-label">
+                            <template v-if="initialLayout">
+                                <span class="wide-label">{{ shortcutLabel(block) }}</span>
+                                <span class="square-label">{{ shortcutLabel(block, true) }}</span>
+                            </template>
+                            <template v-else>{{ shortcutLabel(block, square) }}</template>
+                        </span>
                         <span v-if="action(block).description" class="chat-empty-action-description">{{ action(block).description }}</span>
                     </template>
                 </span>
@@ -269,11 +283,11 @@ function variantArt(block: Extract<WorkspaceHomeBlock, { kind: 'artwork' }>, var
     <section
         ref="root" v-bind="rootProps" :style="canvasWidth ? { width: canvasWidth + 'px' } : undefined" @pointerdown="startHold" @pointermove="trackHold"
         @pointerup="cancelHold" @pointercancel="cancelHold" @pointerleave="cancelHold"
-        class="chat-empty-state workspace-chat-home" :class="{ 'workspace-chat-home--editing': editing, 'workspace-chat-home--widgets': hasWidgets }"
+        class="chat-empty-state workspace-chat-home" :class="{ 'home-initial': initialLayout, 'workspace-chat-home--editing': editing, 'workspace-chat-home--widgets': hasWidgets }"
         :data-layout="!phone && appearance?.layout !== 'compact' ? 'desktop' : appearance?.layout ?? 'cards'" aria-label="Workspace start screen"
     >
         <HomeGrid :class="{ 'simulated-phone': phone && canvasWidth }" :layout="layout" :pane-width="width" :compact="!!phone" :editing="editing" :selected="selected"
-            :visible="isVisible" :typing="typing" :label="blockLabel"
+            :initial-layout="initialLayout" :visible="isVisible" :typing="typing" :label="blockLabel"
             @arrange="(tiles, compact, id) => emit('arrange', tiles, compact, id)"
             @projection="(tiles, compact) => emit('projection', tiles, compact)"
             @select="(block, controls) => emit('select', block, controls)" @pick="emit('pick', $event)"
@@ -564,6 +578,9 @@ function variantArt(block: Extract<WorkspaceHomeBlock, { kind: 'artwork' }>, var
 .workspace-chat-home {
     min-width: 0;
     overflow-wrap: anywhere;
+}
+@media (width < 768px) {
+    .workspace-chat-home.home-initial { container-type: inline-size; }
 }
 .workspace-chat-home[data-layout="desktop"] {
     max-width: none;

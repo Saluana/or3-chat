@@ -13,7 +13,7 @@ async function openFreshWorkspace(page: Page, info: TestInfo) {
     await expect(composer(page)).toBeVisible({ timeout: 60_000 });
 }
 
-async function openShortcutWorkspace(page: Page, info: TestInfo, label?: string) {
+async function openShortcutWorkspace(page: Page, info: TestInfo, label?: string, phoneSquares = false) {
     const origin = new URL(info.project.use.baseURL!).origin;
     await registerAccount(page.request, origin);
     const { session: { workspace: { id: workspaceId } } } = await (await page.request.get('/api/auth/session')).json();
@@ -24,7 +24,11 @@ async function openShortcutWorkspace(page: Page, info: TestInfo, label?: string)
         rows: [{ id: 'row', columns: 1, cells: [{ id: 'cell', span: 1, blocks }] }],
         grid: blocks.map(({ id }, i) => ({ id, x: 0, y: 2 * i, w: 12, h: 2 })),
         compactColumns: 3,
-        compactGrid: blocks.map(({ id }, i) => ({ id, x: 0, y: i, w: 12, h: 1 })),
+        compactGrid: blocks.map(({ id }, i) => {
+            if (!phoneSquares) return { id, x: 0, y: i, w: 12, h: 1 };
+            const cell = [4, 0, 1, 3, 5, 2][i]!;
+            return { id, x: (cell % 3) * 4, y: Math.floor(cell / 3), w: 4, h: 1 };
+        }),
     };
     const response = await page.request.post('/api/workspaces/home', {
         headers: { origin, 'x-or3-cloud-intent': 'mutation' },
@@ -899,6 +903,53 @@ test.describe('Workspace chat home', () => {
 
     test.describe('on a phone', () => {
         test.use({ viewport: { width: 390, height: 844 }, hasTouch: true });
+
+        test('saved phone grid is visible before hydration and stays in place', async ({ page }, info) => {
+            await page.addInitScript(() => localStorage.setItem('activeTheme', 'material'));
+            await openShortcutWorkspace(page, info, undefined, true);
+            const errors: string[] = [];
+            page.on('console', message => {
+                if (/hydration.*mismatch/i.test(message.text())) errors.push(message.text());
+            });
+            let release!: () => void;
+            const paused = new Promise<void>(resolve => { release = resolve; });
+            await page.route('**/_nuxt/**', async route => {
+                if (route.request().resourceType() === 'script') await paused;
+                await route.continue();
+            });
+            const actions = page.locator('.workspace-chat-home-action');
+            const grid = () => actions.evaluateAll(nodes => nodes.map(el => {
+                const { x, y, width, height } = el.getBoundingClientRect();
+                return { label: (el as HTMLElement).innerText.trim(), x, y, width, height };
+            }).sort((a, b) => a.y - b.y || a.x - b.x));
+            await page.reload({ waitUntil: 'commit' });
+            try {
+                await expect(actions).toHaveCount(6);
+                await expect(page.locator('.home-grid.phone')).toHaveCount(0);
+                await expect(actions.first()).toBeVisible();
+                await page.evaluate(() => document.fonts.ready);
+                const first = await grid();
+                expect(first[0]!.width).toBeGreaterThan(100);
+                expect(first.map(a => a.label)).toEqual(['Prompts', 'Dashboard', 'New project', 'New chat', 'Images', 'New doc']);
+                expect(new Set(first.map(a => a.y)).size).toBe(2);
+                expect(new Set(first.map(a => a.x)).size).toBe(3);
+                for (const a of first) expect(Math.abs(a.width - a.height)).toBeLessThan(1);
+                release();
+                await expect(page.locator('.home-grid.phone')).toBeVisible();
+                await page.evaluate(() => new Promise<void>(resolve =>
+                    requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+                const after = await grid();
+                for (const [i, a] of after.entries()) {
+                    for (const key of ['x', 'y', 'width', 'height'] as const) {
+                        expect(Math.abs(a[key] - first[i]![key]), a.label + ' ' + key).toBeLessThan(1);
+                    }
+                }
+                expect(after.map(a => a.label)).toEqual(first.map(a => a.label));
+                expect(errors).toEqual([]);
+            } finally {
+                release();
+            }
+        });
 
         test('docked editing toolbar fits one row on touch screens', async ({ page }, info) => {
             await page.addInitScript(() => localStorage.setItem('activeTheme', 'material'));

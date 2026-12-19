@@ -181,6 +181,7 @@
                         :key="JSON.stringify([authSessionState?.session?.user?.id, activeWorkspaceHomeId])"
                         :layout="shownHome.home ?? emptyThemeLayout"
                         :phone="mounted && isMobile"
+                        :initial-layout="!mounted"
                         :appearance="emptyAppearance"
                         :media-variants="emptyMediaVariants"
                         :available-actions="availableEmptyActionIds"
@@ -2458,10 +2459,12 @@ html[data-or3-tab-restore] .chat-container--empty > * { visibility: hidden; }
 }
 /* Give the home its own scrollport. The available width comes from the
    pane alone, and loading or stacking another row cannot move the composer. */
-.chat-container--empty:not(.chat-container--mobile-home) .chat-input-wrapper:has(.home-desktop-scroll) {
-    overflow: hidden;
-    gap: 16px;
-    padding: 0 16px var(--chat-composer-bottom, 24px) !important;
+@media (width >= 768px) {
+    .chat-container--empty:not(.chat-container--mobile-home) .chat-input-wrapper:has(.home-desktop-scroll) {
+        overflow: hidden;
+        gap: 16px;
+        padding: 0 16px var(--chat-composer-bottom, 24px) !important;
+    }
 }
 .home-desktop-scroll {
     display: flex;
@@ -2513,6 +2516,19 @@ html[data-or3-tab-restore] .chat-container--empty > * { visibility: hidden; }
 
 /* The same viewport holds both the live grid and the editor. Only its
    contents scroll. Keep the compose controls and shell outside the scroller. */
+/* Before hydration the inner wrapper owns scrolling. Match the phone
+   scrollport from first paint, including the space for Customize. */
+@media (width < 768px) {
+    .home-desktop-scroll {
+        justify-content: flex-start;
+        padding-block: 48px 18px;
+        scrollbar-gutter: auto;
+    }
+    .chat-container--empty .chat-input-wrapper:has(.home-desktop-scroll) {
+        padding-top: 0 !important;
+        gap: 0;
+    }
+}
 .chat-container--mobile-home.chat-container--empty .chat-input-wrapper {
     overflow: hidden;
     padding-top: 0 !important;

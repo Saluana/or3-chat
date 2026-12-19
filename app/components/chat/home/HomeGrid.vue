@@ -14,6 +14,7 @@ import {
 const props = defineProps<{
     layout: WorkspaceHomeLayout;
     compact: boolean;
+    initialLayout?: boolean;
     paneWidth: number;
     editing?: boolean;
     selected?: string;
@@ -40,8 +41,7 @@ const projection = computed(() => {
     if (props.editing || props.compact) return { tiles, stacked: new Set<string>() };
     return desktopProjection(tiles, props.paneWidth, id => blocks.value.get(id)!.kind);
 });
-const tiles = computed(() => {
-    const visible = projection.value.tiles;
+function sizeTiles(visible: HomeTile[], compact: boolean, stacked?: Set<string>) {
     // Buttons and artwork fill their cells. Measuring them back into the
     // grid would freeze their old height across rotation or a return to Auto.
     const sizes = new Map<string, number>();
@@ -50,11 +50,11 @@ const tiles = computed(() => {
         // Legacy rows provision four tracks for an unmeasured design. Start
         // live Home at the skeleton's actual track count on SSR and hydration.
         // Saved layouts, phone squares and editor projections keep their sizing.
-        const height = pixels.value.get(t.id) ?? (kind === 'generated' && !props.compact &&
+        const height = pixels.value.get(t.id) ?? (kind === 'generated' && !compact &&
             !props.editing && !props.layout.grid ? initialWidgetHeight : undefined);
-        if (projection.value.stacked.has(t.id)) {
+        if (stacked?.has(t.id)) {
             sizes.set(t.id, 1);
-        } else if (props.compact && (kind === 'action' || kind === 'artwork')) {
+        } else if (compact && (kind === 'action' || kind === 'artwork')) {
             sizes.set(t.id, kind === 'action' ? 1 : 2);
         } else if (height && kind !== 'artwork') {
             const rows = Math.ceil((height + gridGap) / step.value);
@@ -62,6 +62,14 @@ const tiles = computed(() => {
         }
     }
     return measureTiles(visible, sizes);
+}
+const tiles = computed(() => sizeTiles(projection.value.tiles, props.compact, projection.value.stacked));
+// SSR cannot know the viewport. Send the saved phone positions on the same
+// nodes so CSS can select them before hydration, without mounting widgets twice.
+const initialPhone = computed(() => {
+    if (!props.initialLayout) return;
+    const phone = screenTiles(props.layout, true, id => blocks.value.has(id));
+    return new Map(sizeTiles(phone, true).map(t => [t.id, t]));
 });
 // Stacked shortcuts occupy a full row on their own. Let CSS fit that row
 // exactly, including wrapped labels and fractional borders, without rounding
@@ -153,7 +161,12 @@ const entries = computed(() => {
         const style = props.compact
             ? { ...phoneStyle(box), ...(cursor && { top: cursor.top + 'px', left: cursor.left + 'px' }) }
             : { ...desktopStyle(box), ...(cursor && { translate: cursor.left + 'px ' + cursor.top + 'px' }) };
-        return { tile: logical.get(tile.id)!, block: blocks.value.get(tile.id)!, style };
+        const phone = initialPhone.value?.get(tile.id);
+        if (phone) {
+            const { gridRow, gridColumn } = desktopStyle(phone);
+            Object.assign(style, { '--phone-row': gridRow, '--phone-column': gridColumn });
+        }
+        return { tile: logical.get(tile.id)!, block: blocks.value.get(tile.id)!, style, phoneSpan: phone?.w };
     });
 });
 const bottom = computed(() => Math.max(gridBottom(current.value), gridBottom(tiles.value)));
@@ -359,7 +372,7 @@ function vacant(event: MouseEvent) {
 </script>
 
 <template>
-    <div ref="root" class="home-grid" :class="{ arranging: editing, moving: preview, phone: compact }"
+    <div ref="root" class="home-grid" :class="{ arranging: editing, moving: preview, phone: compact, 'initial-grid': initialLayout }"
         :style="{ '--step': gridStep + 'px', '--gap': gridGap + 'px', '--tracks': columns,
             gridTemplateRows: desktopRows,
             minHeight: Math.max(0, bottomPx + (editing ? gridStep : 0) - gridGap) + 'px' }"
@@ -368,7 +381,7 @@ function vacant(event: MouseEvent) {
         @lostpointercapture="event => { if (gesture?.pointer === event.pointerId) cancel(); }" @pointercancel="cancel"
         @touchmove="event => { if (preview && event.cancelable) event.preventDefault(); }">
         <div v-if="dropTarget" class="tile-destination" :style="compact ? phoneStyle(dropTarget) : desktopStyle(dropTarget)" aria-hidden="true" />
-        <div v-for="{ tile, block, style } in entries" :key="tile.id"
+        <div v-for="{ tile, block, style, phoneSpan } in entries" :data-phone-span="phoneSpan" :key="tile.id"
             class="workspace-chat-home-block home-grid-tile" :data-block="tile.id"
             :data-surface="tile.style?.surface" :data-spacing="tile.style?.spacing"
             :data-stacked="projection.stacked.has(tile.id) || undefined"
@@ -422,6 +435,33 @@ function vacant(event: MouseEvent) {
     min-width: 0;
     isolation: isolate;
     --tile-radius: var(--md-border-radius-large, 16px);
+}
+.initial-grid :deep(.square-label) { display: none; }
+@media (width < 768px) {
+    .home-grid.initial-grid {
+        min-height: 0 !important;
+        grid-template-rows: none !important;
+        grid-auto-rows: calc((100cqw + var(--gap)) / 3 - var(--gap));
+    }
+    .home-grid-tile[data-phone-span] {
+        grid-column: var(--phone-column) !important;
+        grid-row: var(--phone-row) !important;
+    }
+    .home-grid-tile[data-phone-span][data-kind="action"] :is(.tile-scroll, .tile-content),
+    .home-grid-tile[data-phone-span][data-kind="action"] :deep(.workspace-chat-home-block-body) { height: 100%; }
+    @layer utilities {
+        .home-grid-tile[data-phone-span] :deep(.workspace-chat-home-action) {
+            height: 100% !important; min-height: 0 !important;
+        }
+        .home-grid-tile[data-phone-span="4"] :deep(.workspace-chat-home-action) {
+            padding: 4px !important; gap: 8px !important;
+        }
+    }
+    .home-grid-tile[data-phone-span="4"] :deep(.wide-label) { display: none; }
+    .home-grid-tile[data-phone-span="4"] :deep(.square-label) { display: inline; }
+    .home-grid-tile[data-phone-span="4"] :deep(.chat-empty-action-label) {
+        font-size: 13px; line-height: 1.2; letter-spacing: -.01em;
+    }
 }
 .home-grid.phone { display: block; }
 .home-grid.phone > :is(.home-grid-tile, .grid-add) { position: absolute; }
