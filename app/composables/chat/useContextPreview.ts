@@ -1,6 +1,6 @@
 import { maxChatModelImages } from '~~/shared/chat/attachment-limits';
 import { openRouterToolCapability } from '~~/shared/openrouter/selection';
-import { shallowRef, toValue, watch, onScopeDispose, type MaybeRefOrGetter } from 'vue';
+import { computed, shallowRef, toValue, watch, onScopeDispose, type MaybeRefOrGetter } from 'vue';
 import { getDb, getWorkspaceGeneration, getActiveWorkspaceId, subscribeActiveWorkspaceDb } from '~/db/client';
 import { countTokensApprox } from '~/utils/chat/tokens';
 import { useAiSettings } from './useAiSettings';
@@ -35,6 +35,9 @@ export function useContextPreview(options: {
     const chatTools = options.toolPreferences ?? useChatToolPreferences({
         threadId: () => toValue(options.threadId), draftId: () => toValue(options.draftId),
     });
+    // Model readiness can reload favorites and recreate an identical reasoning
+    // config. Only a change in its wire values should cancel the pending estimate.
+    const reasoningKey = computed(() => JSON.stringify(toValue(options.reasoning)));
     const workspaceRevision = shallowRef(getWorkspaceGeneration());
     let sequence = 0; let timer: ReturnType<typeof setTimeout> | undefined; let controller: AbortController | undefined;
     const memo = new Map<string, number>();
@@ -45,7 +48,7 @@ export function useContextPreview(options: {
     const unsubscribe = subscribeActiveWorkspaceDb(() => { historyBase = undefined; memo.clear(); workspaceRevision.value = getWorkspaceGeneration(); });
     const stop = watch(() => toValue(options.enabled) === false ? false : [toValue(options.threadId), toValue(options.draftId), toValue(options.model), toValue(options.text),
         toValue(options.extraText), toValue(options.attachments)?.map((file) => [file.kind, file.hash, file.meta?.width, file.meta?.height]), toValue(options.promptSelection),
-        toValue(options.revision), toValue(options.reasoning), tools.listTools.value.map((tool) => [tool.definition, tool.enabled.value]),
+        toValue(options.revision), reasoningKey.value, tools.listTools.value.map((tool) => [tool.definition, tool.enabled.value]),
         preferences.settings.value, chatTools.preferences.value, chatTools.ready.value, workspaceRevision.value], (inputs) => {
         if (import.meta.server) return;
         const token = ++sequence; controller?.abort(); if (timer) clearTimeout(timer);

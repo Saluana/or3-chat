@@ -1,5 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import Dexie from 'dexie';
+import { computed, effectScope, ref } from 'vue';
+import { resolveReasoningConfig } from '~~/shared/openrouter/reasoning';
+import { useContextPreview } from '../useContextPreview';
+import { useAiSettings } from '../useAiSettings';
 import { getDb, setActiveWorkspaceDb, evictWorkspaceDb } from '~/db/client';
 import { kv } from '~/db';
 import { setHookEngine, useHooks } from '~/core/hooks/useHooks';
@@ -47,6 +51,7 @@ afterEach(async () => {
     testRuntimeConfig.value.public.ssrAuthEnabled = true;
     const name = getDb().name;
     setActiveWorkspaceDb(null);
+    await useAiSettings().ensureLoaded();
     evictWorkspaceDb(workspace);
     await Dexie.delete(name);
     setHookEngine(null);
@@ -264,6 +269,47 @@ describe('existing catalog context readiness', () => {
         useModelStore().catalog.value[0]!.context_length = 99;
         expect(result.metadata.context_length).toBe(1_000_000);
         expect(Object.isFrozen(result.metadata)).toBe(true);
+    });
+
+    it('finishes the preview without a saved AI settings row', async () => {
+        const store = useModelStore();
+        await store.addFavoriteModel(sdkModelToLocal(sdkModel()));
+        const scope = effectScope();
+        try {
+            const preview = scope.run(() => useContextPreview({
+                threadId: undefined, model: 'catalog/model', text: 'hello',
+            }))!;
+            await vi.waitFor(() => expect(preview.state.value).toMatchObject({
+                pending: false, admission: { ok: true },
+            }), { timeout: 3000 });
+            expect(list).not.toHaveBeenCalled();
+        } finally { scope.stop(); }
+    });
+
+    it('settles when reloading incomplete model metadata recreates the same reasoning config', async () => {
+        await kv.set('ai_settings', JSON.stringify({ version: 1 }));
+        const invalid = sdkModel(0);
+        invalid.topProvider.contextLength = 0;
+        invalid.supportedParameters = ['reasoning'];
+        list.mockImplementation(async () => pages(invalid));
+        const store = useModelStore();
+        await store.addFavoriteModel(sdkModelToLocal(invalid));
+        const scope = effectScope();
+        const effort = ref('low');
+        try {
+            const preview = scope.run(() => useContextPreview({
+                threadId: undefined, model: invalid.id, text: 'hello',
+                reasoning: computed(() => resolveReasoningConfig({
+                    model: store.resolveKnownModel(invalid.id).model, enabled: true, effort: effort.value,
+                })),
+            }))!;
+            await vi.waitFor(() => expect(preview.state.value).toMatchObject({
+                pending: false, admission: { ok: false, code: 'model_metadata_unavailable' },
+            }), { timeout: 3000 });
+            list.mockImplementation(async () => pages());
+            effort.value = 'high';
+            await vi.waitFor(() => expect(preview.state.value.admission?.ok).toBe(true), { timeout: 3000 });
+        } finally { scope.stop(); }
     });
 
     it('keeps invalid capacity recoverable through a later explicit refresh', async () => {

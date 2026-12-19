@@ -132,6 +132,20 @@ describe('useAiSettings', () => {
         } finally { setActiveWorkspaceDb(workspace); evictWorkspaceDb(otherId); await Dexie.delete(other.name); }
     });
 
+    it('keeps unsaved defaults stable on retry and picks up tool overrides arriving through sync', async () => {
+        const api = useAiSettings();
+        await api.ensureLoaded();
+        const defaults = api.settings.value;
+        await api.ensureLoaded();
+        expect(api.settings.value).toBe(defaults);
+        await setKvByName('ai_settings', JSON.stringify({
+            ...DEFAULT_AI_SETTINGS, defaultToolOverrides: { example: false },
+        }));
+        await api.ensureLoaded();
+        expect(api.settings.value.defaultToolOverrides).toEqual({ example: false });
+        expect(defaults.defaultToolOverrides).toEqual({});
+    });
+
     it('persists and loads settings', async () => {
         const { set, load, settings, ensureLoaded } = useAiSettings();
         await ensureLoaded();

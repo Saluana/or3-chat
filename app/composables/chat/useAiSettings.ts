@@ -57,7 +57,7 @@ import { DEFAULT_OPENROUTER_DECISION_MODEL, OpenRouterDecisionModelSchema } from
  * Stores AI-related settings (master prompt, model defaults) in KV for sync.
  * Includes migration from legacy localStorage storage.
  */
-import { ref, computed } from 'vue';
+import { ref, computed, toRaw } from 'vue';
 import { DEFAULT_CHAT_TOOL_PREFERENCES, sanitizeToolOverrides } from '~/utils/chat/tool-preferences';
 import { getDb, getWorkspaceGeneration, subscribeActiveWorkspaceDb, type Or3DB } from '~/db/client';
 import { setKvByName, getKvRecordByName } from '~/db/kv';
@@ -245,7 +245,9 @@ async function loadSettings(): Promise<void> {
             const loaded = next ?? DEFAULT_AI_SETTINGS;
             // Missing-row retries must not invalidate context preview when the
             // effective preferences are unchanged (otherwise it reloads forever).
-            if (Object.entries(loaded).some(([key, value]) => _settings.value[key as keyof AiSettingsV1] !== value)) {
+            // Compare the nested tool overrides against their raw default, not Vue's proxy.
+            const previous = toRaw(_settings.value);
+            if (Object.entries(loaded).some(([key, value]) => previous[key as keyof AiSettingsV1] !== value)) {
                 _settings.value = { ...loaded };
             }
             // A missing row can arrive through sync after workspace activation.
