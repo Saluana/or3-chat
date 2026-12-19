@@ -1,4 +1,4 @@
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -13,7 +13,7 @@ afterEach(() => {
     for (const directory of directories.splice(0)) rmSync(directory, { recursive: true, force: true });
 });
 
-it('preserves grammar values through a real client build', async () => {
+it('compacts grammars and themes without changing their values in the client build', async () => {
     const root = mkdtempSync(join(tmpdir(), 'or3-generated-data-'));
     directories.push(root);
     const grammarDirectory = join(root, 'node_modules/@shikijs/langs/dist');
@@ -27,9 +27,14 @@ it('preserves grammar values through a real client build', async () => {
         JSON.stringify(Array.from({ length: 1000 }, () => ({ name: 'repeated grammar name', match: 'repeated long grammar expression' }))) + '}';
     const largeFixture = join(grammarDirectory, 'large.mjs');
     writeFileSync(largeFixture, `export default Object.freeze(JSON.parse(${JSON.stringify(largeJson)}));`);
+    const themeDir = join(root, 'node_modules/@shikijs/themes/dist');
+    mkdirSync(themeDir, { recursive: true });
+    const theme = join(themeDir, 'fixture.mjs');
+    writeFileSync(theme, `export default Object.freeze(JSON.parse(${JSON.stringify(largeJson)}));`);
     const languageUrl = import.meta.resolve('@shikijs/langs/typescript');
     const entry = join(root, 'entry.mjs');
     writeFileSync(entry, `export {default as fixture} from ${JSON.stringify(fixture)};
+export {default as theme} from ${JSON.stringify(theme)};
 export {default as largeFixture} from ${JSON.stringify(largeFixture)};
 export {default as language} from ${JSON.stringify(fileURLToPath(languageUrl))};`);
     await build({
@@ -43,12 +48,17 @@ export {default as language} from ${JSON.stringify(fileURLToPath(languageUrl))};
             lib: { entry, formats: ['cjs'], fileName: () => 'entry.cjs' },
         },
     });
+    expect(readFileSync(join(root, 'dist/entry.cjs'), 'utf8')).not.toContain('repeated grammar name');
     const result = createRequire(import.meta.url)(join(root, 'dist/entry.cjs')) as {
         fixture: { patterns: { match: string }[]; negativeZero: number };
         largeFixture: { patterns: { match: string }[]; negativeZero: number };
         language: unknown;
+        theme: unknown;
     };
     expect(result.language).toStrictEqual(originalLanguage);
+    expect(result.theme).toStrictEqual(JSON.parse(largeJson));
+    expect(Object.isFrozen(result.theme)).toBe(true);
+    expect(result.theme).not.toBe(result.largeFixture);
     for (const [fixture, expected] of [[result.fixture, json], [result.largeFixture, largeJson]] as const) {
         expect(fixture).toStrictEqual(JSON.parse(expected));
         expect(Object.isFrozen(fixture)).toBe(true);

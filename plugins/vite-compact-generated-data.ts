@@ -17,7 +17,7 @@ export function compactGeneratedDataPlugin(): Plugin {
         transform(source, id) {
             if (debug) return null;
             const path = id.replaceAll('\\', '/').replaceAll(/%2F/gi, '/');
-            if (!/\/(?:node_modules\/@shikijs\/langs\/dist|or3\/theme-icons)\/[^/]+\.mjs$/.test(path)) return null;
+            if (!/\/(?:node_modules\/@shikijs\/(?:langs|themes)\/dist|or3\/theme-icons)\/[^/]+\.mjs$/.test(path)) return null;
             const match = source.match(jsonExpression);
             if (!match?.[1] || match[1].length < 2048) return null;
             const json = JSON.parse(match[1]) as string;
