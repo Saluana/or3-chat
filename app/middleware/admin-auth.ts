@@ -49,7 +49,7 @@ function resolveAdminLanding(kind: AdminSessionKind): string {
 export default defineNuxtRouteMiddleware(async (to) => {
     // Consume the SSR proof once. A missing route, changed identity or
     // subsequent navigation always requires a fresh credentialed request.
-    const route = to.fullPath?.split('#')[0];
+    const route = typeof to.fullPath === 'string' ? to.fullPath.split('#')[0] : undefined;
     const proof = route
         ? useNuxtData<{ route: string; session: AdminSession; kind: AdminSessionKind }>('admin:auth:validated-route').data
         : undefined;
@@ -65,9 +65,9 @@ export default defineNuxtRouteMiddleware(async (to) => {
         const cached = session.value;
         const app = import.meta.client && validated ? useNuxtApp() : null;
         const hydration = app?.isHydrating && app.payload.serverRendered &&
-            validated && validated.route === route && validated.session === cached &&
-            cached?.authenticated === true && validated.kind === cached.kind &&
-            (cached.kind === 'super_admin' || cached.kind === 'workspace_admin');
+            validated && validated.route === route && cached?.authenticated === true &&
+            validated.session === cached && validated.kind === cached.kind &&
+            ['super_admin', 'workspace_admin'].includes(cached.kind);
         const data = hydration ? cached : await useRequestFetch()<AdminSession>('/api/admin/auth/session', {
             credentials: 'include',
             cache: 'no-store',

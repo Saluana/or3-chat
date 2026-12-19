@@ -157,7 +157,7 @@ async function fetchOpenRouterModelCatalog(opts?: CatalogOptions): Promise<Model
     const ttlMs = opts?.ttlMs ?? CATALOG_TTL_MS;
     const scope = modelCatalogIdentity();
     const { apiKey } = useUserApiKey();
-    const runtimeConfig = useRuntimeConfig();
+    const runtimeConfig: { public?: { ssrAuthEnabled?: boolean; openRouter?: { baseUrl?: string } } } = useRuntimeConfig();
     await hydrateUserApiKeyFromKv();
     if (epoch !== cacheEpoch || scope.memory !== modelCatalogIdentity().memory) throw new DOMException('Connection changed', 'AbortError');
     const key = apiKey.value;

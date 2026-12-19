@@ -42,7 +42,7 @@ function clerkSecret() {
 /** Persist only a one-way binding. A different DB or Clerk deployment must
  * never turn a missing identity in the wrong store into a successful retry. */
 export function accountIdentityBinding(providerId: string): string {
-    const config = useRuntimeConfig();
+    const config: Partial<ReturnType<typeof useRuntimeConfig>> = useRuntimeConfig();
     if (!config.auth?.enabled || config.auth.provider !== providerId) unavailable();
     const scope = providerId === 'basic-auth' ? basicFile()
         : providerId === 'clerk' ? clerkSecret() : unavailable();
@@ -115,7 +115,7 @@ async function clerk(kind: 'sessions' | 'users', id: string, method: 'GET' | 'DE
             method, redirect: 'error', signal: AbortSignal.timeout(10_000),
             headers: { Authorization: 'Bearer ' + clerkSecret() },
         });
-        const body = await response.json() as Record<string, unknown> & { errors?: { code?: unknown }[] };
+        const body = await response.json() as (Record<string, unknown> & { errors?: { code?: unknown }[] }) | null;
         if (response.status === 404 && Array.isArray(body?.errors) && body.errors.length === 1 &&
             body.errors[0]?.code === 'resource_not_found') return null;
         if (!response.ok || body?.id !== id) unavailable();

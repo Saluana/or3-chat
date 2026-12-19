@@ -59,7 +59,8 @@ function isThemeBehavior(value: unknown): value is ThemeBehavior {
 
 function prefersReducedMotion(root: HTMLElement): boolean {
     if (root.dataset.motionResolved) return root.dataset.motionResolved === 'reduced';
-    return globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
+    return typeof globalThis.matchMedia === 'function' &&
+        globalThis.matchMedia('(prefers-reduced-motion: reduce)').matches;
 }
 
 interface ActiveBehavior {

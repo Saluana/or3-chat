@@ -100,7 +100,7 @@ export async function imagePreview(hash: string, width: PreviewWidth,
     const current = () => !options.signal?.aborted && owner.current() && (options.current?.() ?? true);
     if (!current()) return;
     const { db } = owner;
-    const canStore = !options.trash && !!db.image_previews && db.isOpen() && isValidHash(hash) &&
+    const canStore = !options.trash && typeof db.image_previews !== 'undefined' && db.isOpen() && isValidHash(hash) &&
         (!isCloudFileStorageConfigured() || !!owner.user);
     let meta: FileMeta | undefined;
     if (canStore) {

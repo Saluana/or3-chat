@@ -1,5 +1,5 @@
 import { accountScopes, forgetScope, verifyVaultInventory } from '../../secrets/account-catalog';
-import { accountVaultInventory, getActiveSecretStore, type SecretScope, type ServerSecretStore } from '../../secrets/registry';
+import { accountVaultInventory, getActiveSecretStore, type SecretMeta, type SecretScope, type ServerSecretStore } from '../../secrets/registry';
 import { isAccountClosed } from './registry';
 import type { ClosurePrincipal, ClosureScope } from './sqlite';
 
@@ -14,6 +14,10 @@ export function requireVaultClosureReady(): void {
     verifyVaultInventory(binding);
 }
 
+function verifyEntry(entry: Partial<SecretMeta>) {
+    proof(entry.name && entry.ref?.id && Number.isSafeInteger(entry.ref.revision) && entry.ref.revision > 0);
+}
+
 /** OR3 Secrets supports only exact scope metadata queries. Never resolve a
  * credential during erasure. Deleted tombstones may also occupy list pages. */
 async function sweep(store: ServerSecretStore, scope: SecretScope, remove: boolean, budget: { mutations: number }) {
@@ -25,9 +29,10 @@ async function sweep(store: ServerSecretStore, scope: SecretScope, remove: boole
         const page = await store.list({ scope, after, limit: 100 }, context);
         proof(Array.isArray(page.items) && page.items.length <= 100);
         for (const entry of page.items) {
-            proof(entry.name && entry.ref?.id && Number.isSafeInteger(entry.ref.revision) && entry.ref.revision > 0);
-            if (entry.state === 'deleted') continue;
-            proof(remove && entry.state === 'available' && isAccountClosed(scope.ownerUserId) && budget.mutations-- > 0);
+            const state: unknown = entry.state;
+            verifyEntry(entry);
+            if (state === 'deleted') continue;
+            proof(remove && state === 'available' && isAccountClosed(scope.ownerUserId) && budget.mutations-- > 0);
             const deleted = await store.delete({ scope, name: entry.name, expectedRevision: entry.ref.revision }, context);
             proof(deleted.state === 'deleted' && deleted.name === entry.name && deleted.ref.id === entry.ref.id &&
                 deleted.ref.revision === entry.ref.revision + 1);

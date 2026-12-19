@@ -54,7 +54,7 @@ function inventory(db: ClosureDb, principal: ClosurePrincipal) {
     const identity = db.prepare(`SELECT a.id,a.provider,a.provider_user_id,u.created_at
         FROM auth_accounts a JOIN users u ON u.id=a.user_id WHERE a.user_id=? LIMIT 2`).all(userId) as
         Array<{ id: string; provider: string; provider_user_id: string }>;
-    check(identity.length === 1 && identity[0]?.provider === providerId && identity[0]?.provider_user_id === providerUserId);
+    check(identity.length === 1 && identity[0]?.provider === providerId && identity[0].provider_user_id === providerUserId);
     if (db.prepare("SELECT 1 FROM connect_environments WHERE user_id=? AND status='provisioning'").get(userId)) {
         throw createError({ statusCode: 409, statusMessage: 'Wait for OR3 Connect provisioning to finish before deleting your account.',
             data: { code: 'CONNECT_PROVISIONING' } });

@@ -367,6 +367,7 @@ export function useMultiPane(
     const paneLoadGenerations = new Map<string, number>();
     let workspaceReadGeneration = 0;
     let disposed = false;
+    const isDisposed = () => disposed;
     const closingPaneIds = new Set<string>();
     const pendingPaneCreations = ref(0);
 
@@ -939,7 +940,7 @@ export function useMultiPane(
             loadedMessages = await loadMessagesFor(requested);
         }
         if (
-            disposed ||
+            isDisposed() ||
             paneLoadGenerations.get(pane.id) !== loadGeneration ||
             workspaceGeneration !== workspaceReadGeneration ||
             pane.threadId !== oldId || options.isCurrent?.() === false ||

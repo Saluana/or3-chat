@@ -26,7 +26,7 @@ export function catalogConnectionChanged() {
 }
 
 export function modelCatalogIdentity() {
-    const config = useRuntimeConfig().public;
+    const config: { ssrAuthEnabled?: boolean; openRouter?: { baseUrl?: string } } = useRuntimeConfig().public;
     const cloud = config.ssrAuthEnabled === true;
     const session = cloud ? getLocalWorkspaceSession() : null;
     const endpoint = config.openRouter?.baseUrl?.replace(/\/+$/, '') || 'https://openrouter.ai/api/v1';

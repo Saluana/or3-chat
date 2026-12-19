@@ -59,9 +59,8 @@ export async function runDeletionTurn(context: WorkerContext) {
     }).immediate();
     if (!job) return false;
     const id = job.request_id;
-    let failure: string | null = null;
+    const turn: { failure: string | null; progress: boolean } = { failure: null, progress: false };
     let retryDelay = 15_000;
-    let progress = false;
     const leased = () => {
         proof(db === context.getDb() && db.prepare(`SELECT 1 FROM account_deletions WHERE request_id=? AND lease=?
             AND lease_until>? AND details_digest=? AND completed_at IS NULL`).get(id, token, Date.now(), job.details_digest));
@@ -82,7 +81,7 @@ export async function runDeletionTurn(context: WorkerContext) {
         // Failure in one processor never suppresses revocation in another.
         async function step(label: string, work: () => Promise<void>) {
             try { fenced(); await work(); }
-            catch { failure ??= label; }
+            catch { turn.failure ??= label; }
         }
         async function component(name: 'identity_done' | 'billing_done' | 'connect_done' | 'secrets_done', work: () => Promise<void>) {
             if (job![name]) return;
@@ -91,7 +90,7 @@ export async function runDeletionTurn(context: WorkerContext) {
                 fenced();
                 db.prepare('UPDATE account_deletions SET ' + name + '=1 WHERE request_id=? AND lease=?').run(id, token);
                 job![name] = 1;
-                progress = true;
+                turn.progress = true;
             });
         }
         const billing = async () => {
@@ -133,7 +132,7 @@ export async function runDeletionTurn(context: WorkerContext) {
                 assertFenced();
                 const result = await eraseAccountGenerationBatch({ workspaceId, fencedAt, assertFenced, deps: context.deps });
                 if (result.state === 'complete') update('generations_done=1');
-                if (result.state !== 'waiting') progress = true;
+                if (result.state !== 'waiting') turn.progress = true;
             });
             if (!target.legacy_done) await step('legacy', async () => {
                 // A timed-out provider request invalidates a prior empty observation.
@@ -141,7 +140,7 @@ export async function runDeletionTurn(context: WorkerContext) {
                 if (target.empty_since !== null) update('empty_since=NULL');
                 const result = await eraseLegacyWorkspaceBatch({ ...source, emptySince: target.empty_since ?? undefined });
                 update('legacy_done=?,empty_since=?', Number(result.state === 'complete'), result.emptySince ?? null);
-                if (result.state !== 'waiting') progress = true;
+                if (result.state !== 'waiting') turn.progress = true;
             });
             if (!target.templates_done) await step('templates', async () => {
                 const media = () => closureTemplateMedia(db, subject, scope, id)
@@ -158,7 +157,7 @@ export async function runDeletionTurn(context: WorkerContext) {
                     if (result.state !== 'complete') return;
                 }
                 update('template_cursor=?,templates_done=?', cursor + Number(!!item), Number(cursor + 1 >= items.length));
-                progress = true;
+                turn.progress = true;
             });
         }
         const ready = () => {
@@ -167,7 +166,7 @@ export async function runDeletionTurn(context: WorkerContext) {
             proof(totals.n === scope.privateWorkspaceIds.length);
             return totals.pending === 0;
         };
-        if (!failure && ready() && job.billing_done && job.identity_done && job.connect_done && job.secrets_done) {
+        if (!turn.failure && ready() && job.billing_done && job.identity_done && job.connect_done && job.secrets_done) {
             // External processors may have taken days. Revisit every previously
             // completed target in a bounded final pass. A new legacy version
             // resets its quiet period before the final pass can finish.
@@ -192,7 +191,7 @@ export async function runDeletionTurn(context: WorkerContext) {
             }
             await step('billing_done', billing);
             await step('secrets_done', secrets);
-            proof(!failure);
+            proof(!turn.failure);
             db.transaction(() => {
                 fenced();
                 proof(ready());
@@ -205,17 +204,17 @@ export async function runDeletionTurn(context: WorkerContext) {
             context.journal.seal(id);
             return true;
         }
-        if (!progress) retryDelay = 60_000;
-    } catch { failure ??= 'verification'; }
-    if (failure) {
+        if (!turn.progress) retryDelay = 60_000;
+    } catch { turn.failure ??= 'verification'; }
+    if (turn.failure) {
         retryDelay = Math.min(3_600_000, 30_000 * 2 ** Math.min(job.attempts, 7));
         // Progress on another provider should continue even during a billing delay.
-        if (progress) retryDelay = 15_000;
-        console.warn('[account-deletion] Retrying incomplete operation', { receipt: id, stage: failure });
+        if (turn.progress) retryDelay = 15_000;
+        console.warn('[account-deletion] Retrying incomplete operation', { receipt: id, stage: turn.failure });
     }
     // No provider response text, keys, user fields or signed URLs enter logs.
     db.prepare(`UPDATE account_deletions SET lease=NULL, lease_until=NULL, retry_at=?, attempts=?, last_error=?
         WHERE request_id=? AND lease=? AND lease_until>?`)
-        .run(Date.now() + retryDelay, failure ? job.attempts + 1 : 0, failure, id, token, Date.now());
+        .run(Date.now() + retryDelay, turn.failure ? job.attempts + 1 : 0, turn.failure, id, token, Date.now());
     return true;
 }

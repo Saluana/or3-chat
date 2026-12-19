@@ -23,6 +23,10 @@ type SessionResponse = {
     wizardToken?: string;
 };
 
+function hasSession(response?: Partial<SessionResponse> | null): response is SessionResponse {
+    return Boolean(response?.session?.id);
+}
+
 type TestConnectionResponse = {
     result: WizardConnectionTestResult;
 };
@@ -749,11 +753,11 @@ export function useWizardSession() {
             if (storedSessionId) {
                 try {
                     saved = await loadSession(storedSessionId);
-                    if (!saved?.session?.id) throw new Error('Setup session unavailable.');
+                    if (!hasSession(saved)) throw new Error('Setup session unavailable.');
                 } catch (error) {
                     // The wizard rejects an unknown session with 400. Preserve
                     // the saved id on network, authorization or server failure.
-                    if (![400, 404].includes((error as { statusCode?: number })?.statusCode ?? 0)) throw error;
+                    if (![400, 404].includes((error as { statusCode?: number } | null)?.statusCode ?? 0)) throw error;
                 }
                 if (!saved || (requestedInstanceDir && saved.session.answers.instanceDir !== requestedInstanceDir)) {
                     removeSessionStorageItem(SESSION_STORAGE_KEY);
@@ -762,7 +766,7 @@ export function useWizardSession() {
                 }
             }
             const response = saved ?? await loadSession();
-            if (!response?.session?.id) throw new Error('Setup session unavailable.');
+            if (!hasSession(response)) throw new Error('Setup session unavailable.');
             session.value = response.session;
             setSessionStorageItem(SESSION_STORAGE_KEY, response.session.id);
             if (response.wizardToken?.trim()) {

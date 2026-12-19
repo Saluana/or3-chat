@@ -58,12 +58,12 @@ export function useManagedWebhooks(options: UseManagedWebhooksOptions) {
     const scopeRevision = ref(0);
     const resolved = ref(false);
     // Return both reactive requests immediately. Selector options can arrive later.
-    const webhookRequest = useFetch<{ webhooks: ManagedWebhook[] }>(options.endpoint, {
+    const webhookRequest = useFetch<{ webhooks?: ManagedWebhook[] } | null>(options.endpoint, {
         credentials: 'include',
         default: () => ({ webhooks: [] }),
     });
     const workspaceRequest = options.workspaceOptions
-        ? useFetch<{ items: Array<{ id: string; name: string }> }>(
+        ? useFetch<{ items?: Array<{ id: string; name: string }> } | null>(
               options.workspaceOptions.endpoint,
               {
                   credentials: 'include',

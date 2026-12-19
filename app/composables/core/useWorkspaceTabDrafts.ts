@@ -161,7 +161,11 @@ function toPersisted(draft: WorkspaceChatTabDraft): PersistedWorkspaceTabDraft |
     return JSON.parse(serialized) as PersistedWorkspaceTabDraft;
 }
 
-type UntrustedPersistedDraft = Omit<PersistedWorkspaceTabDraft, 'version' | 'attachments'> & { version?: unknown; attachments?: Array<PersistedWorkspaceTabDraft['attachments'][number] | null | undefined> };
+type UntrustedPersistedDraft = Omit<PersistedWorkspaceTabDraft, 'version' | 'attachments' | 'quotes'> & {
+    version?: unknown;
+    attachments?: Array<PersistedWorkspaceTabDraft['attachments'][number] | null | undefined>;
+    quotes?: Array<PassageQuote | null | undefined>;
+};
 function fromPersisted(value: UntrustedPersistedDraft | null | undefined): WorkspaceChatTabDraft | null {
     if (
         !value || value.version !== 1 || typeof value.text !== 'string'
@@ -174,7 +178,7 @@ function fromPersisted(value: UntrustedPersistedDraft | null | undefined): Works
         attachments: [],
         attachmentRefs: value.attachments.filter((ref): ref is PersistedWorkspaceTabDraft['attachments'][number] => typeof ref?.hash === 'string' && Boolean(ref.hash)),
         largeTextBlocks: value.largeTextBlocks,
-        quotes: Array.isArray(value.quotes) ? value.quotes.filter(q =>
+        quotes: Array.isArray(value.quotes) ? value.quotes.filter((q): q is PassageQuote =>
             typeof q?.id === 'string' && typeof q.text === 'string' && typeof q.comment === 'string') : undefined,
         composer: value.composer,
         updatedAt: typeof value.updatedAt === 'number' ? value.updatedAt : Date.now(),

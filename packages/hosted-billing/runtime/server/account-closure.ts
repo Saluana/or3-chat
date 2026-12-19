@@ -3,7 +3,7 @@ import type Stripe from 'stripe';
 import type { BillingAccount, BillingStore } from './store';
 
 type Session = Stripe.Checkout.Session;
-type List<T> = { data: T[]; has_more: boolean };
+type List<T> = { data: T[]; has_more: unknown };
 const terminal = (status: string) => ['canceled', 'incomplete_expired'].includes(status);
 const pending = () => new Error('Account billing closure requires verification.');
 const id = (resource: string | { id: string } | null) => typeof resource === 'string' ? resource : resource?.id;

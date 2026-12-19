@@ -38,6 +38,7 @@ export function useProConnection() {
     const { confirm } = useConfirmDialog();
     let timer: ReturnType<typeof setTimeout> | undefined;
     let disposed = false;
+    const isDisposed = () => disposed;
 
     async function request(
         action: '' | 'connect' | 'poll' | 'disconnect',
@@ -58,7 +59,7 @@ export function useProConnection() {
                 retry: 0,
                 ...(action ? { body: { revision: view.value?.revision, ...body } } : {}),
             });
-            if (disposed) return;
+            if (isDisposed()) return;
             if (!connection.value && data.state !== 'unconfigured' && data.link) {
                 role.value = data.link.role;
                 label.value = data.link.label;
@@ -72,7 +73,7 @@ export function useProConnection() {
                 timer = setTimeout(() => void request('poll'), Math.max(1000, delay));
             }
         } catch (cause) {
-            if (disposed) return;
+            if (isDisposed()) return;
             const response = cause as { status?: number; data?: { error?: ProFailure } };
             if (response.status === 404) {
                 connection.value = { state: 'unconfigured' };

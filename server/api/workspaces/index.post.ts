@@ -17,6 +17,10 @@ const BodySchema = z.object({
     restore: z.literal(true).optional(),
 }).strict();
 
+function provisioningWarnings(result?: { warnings?: string[] }) {
+    return result?.warnings ?? [];
+}
+
 export default defineEventHandler(async (event) => {
     requireCloudMutation(event);
     const session = await requireWorkspaceSession(event);
@@ -61,7 +65,7 @@ export default defineEventHandler(async (event) => {
         const resultDefaults = await provisionWorkspaceDefaults(event, result.workspaceId, {
             ownerUserId: session.user.id, name, ...(body.restore ? { restore: true } : {}),
         });
-        warnings = resultDefaults?.warnings ?? [];
+        warnings = provisioningWarnings(resultDefaults);
     }
     catch { warnings = [`Plugin defaults could not be applied to workspace ${result.workspaceId}; review its plugin settings.`]; }
 

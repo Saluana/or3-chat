@@ -22,7 +22,7 @@ import { CLOUD_MUTATION_INTENT } from '~~/shared/sync/types';
  *   user reads a different binding and never sees this one.
  */
 
-import { computed, onScopeDispose, ref, watch } from 'vue';
+import { computed, onScopeDispose, ref, unref, watch } from 'vue';
 import { useSessionContext } from '~/composables/auth/useSessionContext';
 
 export type LibraryLinkState =
@@ -261,9 +261,9 @@ export function useLibraryLink({ autoLoad = false } = {}) {
                 failure.value = null;
             });
         } catch (error) {
-            if (!disposed && owner === generation) failure.value = failureFrom(error);
+            if (!isDisposed() && owner === generation) failure.value = failureFrom(error);
         } finally {
-            if (!disposed && owner === generation) loading.value = false;
+            if (!isDisposed() && owner === generation) loading.value = false;
         }
     }
 
@@ -278,9 +278,9 @@ export function useLibraryLink({ autoLoad = false } = {}) {
                 failure.value = null;
             });
         } catch (error) {
-            if (!disposed && owner === generation) failure.value = failureFrom(error);
+            if (!isDisposed() && owner === generation) failure.value = failureFrom(error);
         } finally {
-            if (!disposed && owner === generation) busy.value = false;
+            if (!isDisposed() && owner === generation) busy.value = false;
         }
     }
 
@@ -295,15 +295,15 @@ export function useLibraryLink({ autoLoad = false } = {}) {
                 failure.value = null;
             });
         } catch (error) {
-            if (!disposed && owner === generation) failure.value = failureFrom(error);
+            if (!isDisposed() && owner === generation) failure.value = failureFrom(error);
         } finally {
-            if (!disposed && owner === generation) busy.value = false;
+            if (!isDisposed() && owner === generation) busy.value = false;
         }
     }
 
     /** A response that arrives after the identity changed is discarded. */
     // A pending session without an identity cannot own a link read.
-    const owner = computed(() => userId.value ?? (session.pending?.value ? undefined : null));
+    const owner = computed(() => userId.value ?? (unref(session.pending) ? undefined : null));
     watch([
         owner,
         () => session.data.value?.session?.workspace?.id,

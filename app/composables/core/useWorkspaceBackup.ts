@@ -190,7 +190,7 @@ function validateDexieEnvelope(text: string, db: ReturnType<typeof getDb>, repla
         expected.set(logical, rowCount);
         declared.add(name);
     }
-    for (const block of blocks as Array<{ tableName?: unknown; inbound?: unknown; rows?: unknown }>) {
+    for (const block of blocks as Array<{ tableName?: unknown; inbound?: unknown; rows?: unknown } | null>) {
         if (typeof block?.tableName !== 'string' || !declared.delete(block.tableName) || block.inbound !== true || !Array.isArray(block.rows) ||
             block.rows.length !== expected.get(logicalStoreName(block.tableName))) {
             throw new Error('Invalid or incomplete Dexie backup table.');

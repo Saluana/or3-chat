@@ -168,9 +168,10 @@ export default defineEventHandler(async event => {
     // A destroyed, never-read generator does not enter its finally block.
     const dispose = () => { void cleanup().catch(() => console.warn('[backup] Temporary directory cleanup failed')); };
     output.once('close', dispose).once('error', dispose);
-    event.node?.res?.once?.('close', () => output.destroy());
+    const transport: { node?: { res?: Partial<typeof event.node.res> } } = event;
+    transport.node?.res?.once?.('close', () => output.destroy());
     try {
-        if (event.node?.res?.destroyed) throw createError({ statusCode: 499 });
+        if (transport.node?.res?.destroyed) throw createError({ statusCode: 499 });
         setResponseHeader(event, 'Content-Type', 'application/octet-stream');
         setResponseHeader(event, 'Content-Disposition', 'attachment; filename="or3-cloud-workspace.or3cloud"');
         return await sendStream(event, output);

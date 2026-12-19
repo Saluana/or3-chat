@@ -27,9 +27,13 @@ function isStrictMode(): boolean {
     });
 }
 
-export default defineNitroPlugin(() => {
-    const completeConfig = useRuntimeConfig();
-    if (import.meta.prerender) return;
+// Older and partial deployments can omit optional runtime sections.
+function validateStorageMode(completeConfig: {
+    public?: { storage?: { versionedUploads?: boolean } };
+    auth?: { enabled?: boolean };
+    sync?: { enabled?: boolean; provider?: string };
+    storage?: { enabled?: boolean; provider?: string };
+}) {
     const versioned = readVersionedStorageMode(env);
     if (Boolean(versioned) !== (completeConfig.public?.storage?.versionedUploads === true)
         || (versioned && (!completeConfig.auth?.enabled || !completeConfig.sync?.enabled
@@ -41,6 +45,12 @@ export default defineNitroPlugin(() => {
         && (!completeConfig.sync.enabled || !completeConfig.storage?.enabled || completeConfig.storage.provider !== 's3')) {
         requireUnenrolledStorage(env);
     }
+}
+
+export default defineNitroPlugin(() => {
+    const completeConfig = useRuntimeConfig();
+    if (import.meta.prerender) return;
+    validateStorageMode(completeConfig);
     const secrets = completeConfig.secrets as typeof completeConfig.secrets | undefined;
     if (secrets?.provider === 'or3-secrets') {
         const rawUid: unknown = secrets.serviceUid;

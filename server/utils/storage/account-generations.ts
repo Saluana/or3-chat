@@ -26,9 +26,10 @@ export async function eraseAccountGenerationBatch(input: Input): Promise<Progres
     const { workspaceId, fencedAt, deps, assertFenced } = input;
     const { coordinator, store, namespaceId } = deps;
     const now = Math.floor(Date.now() / 1000);
+    const quotaVersion: unknown = coordinator.retainedGenerationQuotaVersion;
     requireProof(/^[a-zA-Z0-9_-]{1,128}$/.test(workspaceId) && Number.isSafeInteger(fencedAt)
         && fencedAt > 0 && fencedAt <= now && deps.cleanupEnabled && deps.sync.id === 'sqlite'
-        && coordinator.storageProviderId === 's3' && coordinator.retainedGenerationQuotaVersion === 1
+        && coordinator.storageProviderId === 's3' && quotaVersion === 1
         && store.namespaceId === namespaceId);
     const db = deps.getRawDb();
     async function authorize() {

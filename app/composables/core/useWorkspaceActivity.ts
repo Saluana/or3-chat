@@ -20,7 +20,7 @@ export function useWorkspaceActivity(
     const visibility = useDocumentVisibility();
     const viewing = computed(() => visibility.value === 'visible' ? focusedThread() : undefined);
     const scope = computed(() => JSON.stringify([workspace() ?? 'local', user()]));
-    const results = useSessionStorage<Record<string, Result>>(
+    const results = useSessionStorage<Record<string, unknown>>(
         computed(() => 'or3:chat-activity:' + scope.value), {}, { writeDefaults: false }
     );
     const approvals = reactive(new Map<string, string>());

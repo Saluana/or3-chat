@@ -860,7 +860,7 @@ export async function importWorkspaceStream({
                     importedRowsByTable.set(currentTable, nextRowCount);
                     if (internalTables.has(currentTable)) continue;
                     const name = currentTable;
-                    entry.rows = entry.rows.filter(raw => portable(name, inbound ? raw : (raw as { value?: unknown })?.value));
+                    entry.rows = entry.rows.filter(raw => portable(name, inbound ? raw : (raw as { value?: unknown } | null)?.value));
                     // Use the actual table key path, never the header's claim.
                     // JSONL keys are numbers, strings, or arrays of those values.
                     // IndexedDB validation rejects missing/invalid identities; the

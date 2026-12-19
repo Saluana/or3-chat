@@ -82,7 +82,7 @@ export async function trimImagePreviews(db: Or3DB, policy: FilePolicy) {
 /** Give a local original priority over optional pixels. Only discard rows
  * when doing so can actually cover the reported shortfall in this workspace. */
 export async function reclaimImagePreviewBytes(db: Or3DB, needed: number, assertCurrent: () => void) {
-    if (!db.image_previews || !Number.isFinite(needed) || needed <= 0 || needed > 16 * MIB) return 0;
+    if (typeof db.image_previews === 'undefined' || !Number.isFinite(needed) || needed <= 0 || needed > 16 * MIB) return 0;
     return db.transaction('rw', db.image_previews, async () => {
         let keys: IndexKey[];
         try {
@@ -109,7 +109,7 @@ export function liveImage(meta?: FileMeta): meta is FileMeta {
     return !!meta && !meta.deleted && isTrustedRasterMeta(meta);
 }
 
-function usable(row: ImagePreviewRow, meta?: FileMeta) {
+function usable(row: Omit<ImagePreviewRow, 'blob'> & { blob?: Blob }, meta?: FileMeta) {
     const policy = currentPolicy();
     return liveImage(meta) && row.hash === meta.hash && row.source_type === meta.mime_type &&
         row.source_created_at === meta.created_at && row.source_bytes === meta.size_bytes &&

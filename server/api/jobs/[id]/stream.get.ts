@@ -261,9 +261,10 @@ export default defineEventHandler(async (event) => {
             let suppressedTerminal: StreamEventPayload['status'] | null = null;
             let suppressedTerminalBytes = 0;
 
-            const res = event.node.res;
+            const transport: { res?: Partial<typeof event.node.res> } = event.node;
+            const res = transport.res;
             const onClientClose = () => {
-                if (!res.writableFinished) closeStream();
+                if (!res?.writableFinished) closeStream();
             };
             const closeStream = () => {
                 if (isClosed()) return;
@@ -356,7 +357,8 @@ export default defineEventHandler(async (event) => {
             };
 
             // Send initial snapshot
-            if (initialOffset === 0 || initialJob.status !== 'streaming') {
+            const isStreaming = () => initialJob.status === 'streaming';
+            if (initialOffset === 0 || !isStreaming()) {
                 write({
                     event: 'snapshot',
                     status: serializeJobStatus(initialJob, {
@@ -385,7 +387,7 @@ export default defineEventHandler(async (event) => {
             lastContentLength = initialJob.content.length;
             lastReasoningLength = (initialJob.reasoning).length;
             // The authorized snapshot already contains the terminal answer.
-            if (initialJob.status !== 'streaming') {
+            if (!isStreaming()) {
                 closeStream();
                 return;
             }
@@ -868,7 +870,7 @@ export default defineEventHandler(async (event) => {
                 }
             };
 
-            if (initialJob.status === 'streaming') {
+            if (isStreaming()) {
                 disposeLive = registerJobStream(jobId, (liveEvent) => {
                     const liveState = getJobLiveState(jobId);
                     const frozen = structuredClone({

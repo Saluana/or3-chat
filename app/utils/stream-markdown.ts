@@ -19,7 +19,7 @@ import {
     CODE_COPIED_MS, copyCodeToClipboard, downloadCodeFile, installCodeIconStyle, installDualThemeStyles,
     setCodeCopyState, type CodeIcons,
 } from './markdown/code-html';
-import { fenceCode, getCachedHighlightHtml, prefetchCodeHighlight, resolveHighlightTheme } from './markdown/highlight-worker-pool';
+import { fenceCode, getCachedHighlightHtml, highlightColorScheme, prefetchCodeHighlight, resolveHighlightTheme } from './markdown/highlight-worker-pool';
 
 const referenceDefinition = /^[ \t]*(?:>[ \t]*|[-+*][ \t]+|\d{1,9}[.)][ \t]+)*\[[^\]\n]+\]:/;
 const containerLine = /^(?: {4}| {0,3}\t| {0,3}(?:>|(?:[-+*]|\d{1,9}[.)])(?:[ \t]|$)))/;
@@ -145,7 +145,7 @@ function hasDefaultFenceComponents(components: Record<string, unknown>) {
 
 function useStaticCodeIcons() {
     const appConfig = useAppConfig();
-    const nuxtApp = useNuxtApp();
+    const nuxtApp: Partial<ReturnType<typeof useNuxtApp>> = useNuxtApp();
     const copy = useIcon('ui.copy');
     const copied = useIcon('ui.check');
     const download = useIcon('ui.download');
@@ -207,7 +207,7 @@ export const StreamMarkdown = defineComponent({
         const systemTheme = shallowRef<ShikiThemeConfig>();
         watch(() => !props.shikiTheme, (usesSystemTheme, _, onCleanup) => {
             if (!usesSystemTheme || typeof window === 'undefined') return;
-            const media = window.matchMedia?.('(prefers-color-scheme: dark)');
+            const media = highlightColorScheme();
             const update = () => { systemTheme.value = media?.matches ? 'github-dark' : 'github-light'; };
             update();
             media?.addEventListener('change', update);
@@ -230,9 +230,10 @@ export const StreamMarkdown = defineComponent({
         }
         onBeforeUnmount(() => mountStaticContent(null));
 
+        const ownsButton = (button: HTMLButtonElement) => staticRoot?.contains(button);
         async function handleCodeAction(event: MouseEvent, fences: MarkdownFence[], icons?: CodeIcons) {
             const button = event.target instanceof Element ? event.target.closest<HTMLButtonElement>(codeActionSelector) : null;
-            if (!button || !staticRoot?.contains(button)) return;
+            if (!button || !ownsButton(button)) return;
             const fence = fences[Number(button.dataset.or3CodeIndex)];
             if (!fence) return;
             const code = fenceCode(fence.code);
@@ -240,7 +241,7 @@ export const StreamMarkdown = defineComponent({
                 downloadCodeFile(code, fence.language);
                 return;
             }
-            if (!await copyCodeToClipboard(code) || !staticRoot?.contains(button)) return;
+            if (!await copyCodeToClipboard(code) || !ownsButton(button)) return;
             clearTimeout(copiedTimers.get(button));
             setCodeCopyState(button, true, icons);
             copiedTimers.set(button, setTimeout(() => {

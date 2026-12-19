@@ -35,12 +35,17 @@ export interface VersionedStorageDependencies {
 type Runtime = Parameters<typeof validateS3StorageConfig>[0];
 type Prepared = Omit<VersionedStorageDependencies, 'legacy' | 'sync' | 'gateway'>;
 
+function vaultBinding(vault?: Partial<Runtime['secrets']>) {
+    return deletionDigest(JSON.stringify([vault?.provider ?? '', vault?.namespace,
+        vault?.vaultId, process.env.OR3_ACCOUNT_DELETION_VAULT_CATALOG_PATH]));
+}
+
 function installPairing(deps: Prepared) {
     const original = getActiveSyncGatewayAdapter();
     // A locally substituted provider may have its own DB singleton. Never
     // coordinate a different connection from the one used by canonical sync.
     if (!(original instanceof SqliteSyncGatewayAdapter) || original.id !== 'sqlite' ||
-        !original.queryCanonicalStorage || original.storageGenerationCoordinator) {
+        typeof original.queryCanonicalStorage !== 'function' || original.storageGenerationCoordinator) {
         throw new Error('S3 generations require the matching installed SQLite sync provider.');
     }
     const push = guardedPush(original, deps.getRawDb);
@@ -165,14 +170,12 @@ export async function prepareVersionedStorage(runtime: Runtime) {
                     enabled: true, cleanupEnabled: true,
                     resolve: () => ({ ...privateDeps, sync, syncProviderId: sync.id }),
                 });
-                const vault = runtime.secrets;
                 const stop = account.installAccountDeletion({
                     getDb: deps.getRawDb, journal: accountJournal.accounts,
                     providerId: runtime.auth.provider, accepting, keyPrefix, bucket, client,
                     deps: { ...privateDeps, sync, gateway, legacy },
                     billingEnabled: runtime.public.hostedBillingEnabled === true,
-                    vaultBinding: deletionDigest(JSON.stringify([vault?.provider ?? '', vault?.namespace,
-                        vault?.vaultId, process.env.OR3_ACCOUNT_DELETION_VAULT_CATALOG_PATH])),
+                    vaultBinding: vaultBinding(runtime.secrets),
                 });
                 return async () => { try { await stop(); } finally { finish(); } };
             } catch (error) {

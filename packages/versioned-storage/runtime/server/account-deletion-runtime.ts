@@ -12,12 +12,13 @@ export function installAccountDeletion(context: WorkerContext) {
     const { controller } = getShutdownRuntime();
     let running: Promise<void> | undefined;
     let stopped = false;
+    const canRun = () => !stopped && controller.canStartWork();
     const wake = () => {
-        if (stopped || running || !controller.canStartWork()) return;
+        if (running || !canRun()) return;
         running = controller.track((async () => {
             // Leave a turn for other workers. Multiple processes coordinate
             // through the durable SQLite lease, never a shared JS timer.
-            for (let n = 0; n < 4 && !stopped && controller.canStartWork(); n++) {
+            for (let n = 0; n < 4 && canRun(); n++) {
                 if (!await runDeletionTurn(context)) break;
             }
         })()).catch(() => {
