@@ -31,10 +31,11 @@
                         :is="item.component"
                     />
 
-                    <!-- Page links: slim rows so content starts higher -->
+                    <!-- Leave a pixel inside the scroll clip for the focus
+                         outline when phone UI zoom rounds fractional edges. -->
                     <nav
                         v-else-if="item.type === 'page-links'"
-                        class="sidebar-page-links flex flex-col gap-0.5 mb-2"
+                        class="sidebar-page-links flex flex-col gap-0.5 mb-2 max-md:px-px"
                         aria-label="Browse"
                     >
                         <SidebarPageLink

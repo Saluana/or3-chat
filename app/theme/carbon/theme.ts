@@ -548,10 +548,10 @@ export default defineTheme({
             },
             compoundVariants: [
                 // Carbon primary / secondary / danger: solid fills with token hovers.
-                { color: 'primary', variant: 'solid', class: 'bg-[var(--cds-button-primary)] hover:bg-[var(--cds-button-primary-hover)] active:bg-[var(--cds-button-primary-active)] text-[var(--cds-text-on-color)] focus-visible:shadow-[inset_0_0_0_1px_var(--cds-focus),inset_0_0_0_3px_var(--cds-focus-inset)]!' },
-                { color: 'secondary', variant: 'solid', class: 'bg-[var(--cds-button-secondary)] hover:bg-[var(--cds-button-secondary-hover)] active:bg-[var(--cds-button-secondary-active)] text-[var(--cds-text-on-color)] focus-visible:shadow-[inset_0_0_0_1px_var(--cds-focus),inset_0_0_0_3px_var(--cds-focus-inset)]!' },
-                { color: 'neutral', variant: 'solid', class: 'bg-[var(--cds-button-secondary)] hover:bg-[var(--cds-button-secondary-hover)] active:bg-[var(--cds-button-secondary-active)] text-[var(--cds-text-on-color)] focus-visible:shadow-[inset_0_0_0_1px_var(--cds-focus),inset_0_0_0_3px_var(--cds-focus-inset)]!' },
-                { color: 'error', variant: 'solid', class: 'bg-[var(--cds-button-danger-primary)] hover:bg-[var(--cds-button-danger-hover)] active:bg-[var(--cds-button-danger-active)] text-[var(--cds-text-on-color)] focus-visible:shadow-[inset_0_0_0_1px_var(--cds-focus),inset_0_0_0_3px_var(--cds-focus-inset)]!' },
+                { color: 'primary', variant: 'solid', class: 'bg-[var(--cds-button-primary)] hover:bg-[var(--cds-button-primary-hover)] active:bg-[var(--cds-button-primary-active)] text-[var(--cds-text-on-color)] focus-visible:shadow-[var(--carbon-focus-inset-shadow)]!' },
+                { color: 'secondary', variant: 'solid', class: 'bg-[var(--cds-button-secondary)] hover:bg-[var(--cds-button-secondary-hover)] active:bg-[var(--cds-button-secondary-active)] text-[var(--cds-text-on-color)] focus-visible:shadow-[var(--carbon-focus-inset-shadow)]!' },
+                { color: 'neutral', variant: 'solid', class: 'bg-[var(--cds-button-secondary)] hover:bg-[var(--cds-button-secondary-hover)] active:bg-[var(--cds-button-secondary-active)] text-[var(--cds-text-on-color)] focus-visible:shadow-[var(--carbon-focus-inset-shadow)]!' },
+                { color: 'error', variant: 'solid', class: 'bg-[var(--cds-button-danger-primary)] hover:bg-[var(--cds-button-danger-hover)] active:bg-[var(--cds-button-danger-active)] text-[var(--cds-text-on-color)] focus-visible:shadow-[var(--carbon-focus-inset-shadow)]!' },
                 // Ghost buttons: $link-primary for primary, $text-primary for neutral.
                 { color: 'primary', variant: 'ghost', class: 'text-[var(--cds-link-primary)]' },
                 { color: 'neutral', variant: 'ghost', class: 'text-[var(--cds-text-primary)]' },

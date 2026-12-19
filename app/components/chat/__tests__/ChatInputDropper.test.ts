@@ -968,6 +968,99 @@ describe('ChatInputDropper', () => {
         }
     });
 
+    async function mountDuringEditorStartup() {
+        const previous = process.client;
+        process.client = true;
+        const gate = deferred<void>();
+        const entered = deferred<void>();
+        editorExtensionsAction.apply = async () => { entered.resolve(); await gate.promise; };
+        const wrapper = mount(ChatInputDropper, {
+            attachTo: document.body, props: { loading: false },
+            global: { mocks: { $theme: createThemeMock() } },
+        });
+        await entered.promise;
+        return {
+            wrapper,
+            input: wrapper.get<HTMLElement>('[contenteditable="true"]'),
+            resume: gate.resolve,
+            dispose() {
+                gate.resolve();
+                editorExtensionsAction.apply = undefined;
+                wrapper.unmount();
+                process.client = previous;
+            },
+        };
+    }
+
+    it('keeps paragraph breaks and the backward selection when the rich editor takes over', async () => {
+        const { wrapper, input, resume, dispose } = await mountDuringEditorStartup();
+        // ProseMirror scrolls to the focused selection. jsdom has no layout.
+        const scroll = vi.spyOn(window, 'scrollBy').mockImplementation(() => {});
+        const needsRects = !Range.prototype.getClientRects;
+        if (needsRects) Object.defineProperty(Range.prototype, 'getClientRects', {
+            configurable: true, value: () => [new DOMRect(0, 0, 1, 20)],
+        });
+        try {
+            input.element.focus();
+            input.element.innerHTML = '<p>First</p><p>Next line</p>';
+            await input.trigger('input');
+            const line = input.element.lastChild!.firstChild!;
+            document.getSelection()!.setBaseAndExtent(line, 4, line, 0);
+            resume();
+            await vi.waitFor(() => {
+                const editor = wrapper.getComponent(EditorContent).props('editor')!;
+                expect(editor.getText({ blockSeparator: '\n' })).toBe('First\nNext line');
+                expect(editor.state.selection).toMatchObject({ anchor: 12, head: 8 });
+            });
+        } finally {
+            dispose();
+            if (needsRects) Reflect.deleteProperty(Range.prototype, 'getClientRects');
+            scroll.mockRestore();
+        }
+    });
+
+    it('does not reclaim the selection from an assistant passage on editor startup', async () => {
+        const { wrapper, input, resume, dispose } = await mountDuringEditorStartup();
+        const passage = document.createElement('p');
+        passage.textContent = 'local markets';
+        document.body.append(passage);
+        try {
+            input.element.focus();
+            document.getSelection()!.selectAllChildren(passage);
+            resume();
+            await vi.waitFor(() => expect(wrapper.findComponent(EditorContent).exists()).toBe(true));
+            await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
+            expect(document.getSelection()?.toString()).toBe('local markets');
+        } finally {
+            dispose();
+            passage.remove();
+        }
+    });
+
+    it('leaves an active IME candidate in the native editor until composition ends', async () => {
+        const { wrapper, input, resume, dispose } = await mountDuringEditorStartup();
+        try {
+            await input.trigger('compositionstart');
+            input.element.innerHTML = '<p>にほんご</p>';
+            await input.trigger('input');
+            // A candidate-confirmation keydown can lack the composing flag.
+            const confirm = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true });
+            input.element.dispatchEvent(confirm);
+            expect(confirm.defaultPrevented).toBe(false);
+            resume();
+            await flushPromises();
+            expect(wrapper.findComponent(EditorContent).exists()).toBe(false);
+            input.element.innerHTML = '<p>日本語</p>';
+            await input.trigger('compositionend');
+            await input.trigger('input');
+            await vi.waitFor(() => {
+                expect(wrapper.getComponent(EditorContent).props('editor')!.getText()).toBe('日本語');
+            }, { timeout: 2000 });
+        } finally {
+            dispose();
+        }
+    });
+
     it('clears the outgoing fallback text when the destination tab has no draft', async () => {
         const previous = process.client; process.client = true;
         const gate = deferred<void>();

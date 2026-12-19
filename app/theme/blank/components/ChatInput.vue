@@ -373,14 +373,23 @@ defineOptions({ inheritAttrs: false });
         padding: 0 !important;
     }
 
+    /* 40 × 44px hit areas. Split the 4px gap and use the free space on the outside. */
     :deep(.blank2-chat-dropper.chat-input-main .chat-input-bottom-controls-left .chat-input-attachment-btn > button::before),
     :deep(.blank2-chat-dropper.chat-input-main .chat-input-bottom-controls-left .chat-input-settings-btn button::before) {
         content: '';
         position: absolute;
-        inset: -6px -2px;
+        inset: -6px;
         width: auto;
         height: auto;
         transform: none;
+    }
+
+    :deep(.blank2-chat-dropper.chat-input-main .chat-input-bottom-controls-left .chat-input-attachment-btn > button::before) {
+        inset-inline-end: -2px;
+    }
+
+    :deep(.blank2-chat-dropper.chat-input-main .chat-input-bottom-controls-left .chat-input-settings-btn button::before) {
+        inset-inline-start: -2px;
     }
 
     :deep(.blank2-chat-dropper.chat-input-main .chat-input-bottom-controls-right .chat-input-send-btn),

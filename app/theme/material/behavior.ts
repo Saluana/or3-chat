@@ -32,13 +32,21 @@ function durationToken(style: CSSStyleDeclaration, name: string, fallbackMs: num
     return Number(match[1]) * (match[2] === 's' ? 1000 : 1);
 }
 
+// Pointer coordinates and the bounding box are both in viewport pixels.
+// Fractions keep the ripple under the pointer at any interface scale, even
+// during a transform. Extended touch targets can land outside the paint.
+function rippleOrigin(offset: number, size: number): string {
+    if (size <= 0) return '50%';
+    return `${Math.max(0, Math.min(100, (offset / size) * 100))}%`;
+}
+
 export default defineThemeBehavior({
     setup({ root, signal, onCleanup, prefersReducedMotion }) {
         const style = getComputedStyle(root);
         const minPress = durationToken(style, '--md-sys-motion-duration-short4', 200);
         const releaseFade = durationToken(style, '--md-sys-motion-duration-medium2', 300);
         const pending = new Map<HTMLElement, number | undefined>();
-        const activePresses = new Set<HTMLElement>();
+        const activePresses = new Map<HTMLElement, { pointerId: number; pressedAt: number }>();
 
         // Contenteditable matches :focus-visible even after a click. Show the
         // composer ring on Tab navigation, then let the caret take over on edit.
@@ -76,12 +84,26 @@ export default defineThemeBehavior({
             );
         };
 
+        // Listen once per activation. Capture releases before menu or drag
+        // handlers stop propagation. A window switch can swallow pointerup.
+        const end = (event: PointerEvent | FocusEvent) => {
+            if (!activePresses.size) return;
+            for (const [target, press] of activePresses) {
+                if ('pointerId' in event && event.pointerId !== press.pointerId) continue;
+                activePresses.delete(target);
+                release(target, press.pressedAt);
+            }
+        };
+        window.addEventListener('pointerup', end, { capture: true, signal });
+        window.addEventListener('pointercancel', end, { capture: true, signal });
+        window.addEventListener('blur', end, { signal });
+
         root.addEventListener(
             'pointerdown',
             (event) => {
                 clearTabFocus();
                 if (event.button !== 0 || prefersReducedMotion()) return;
-                const target = (event.target as Element | null)?.closest?.(RIPPLE_TARGETS);
+                const target = event.target instanceof Element ? event.target.closest(RIPPLE_TARGETS) : null;
                 if (!(target instanceof HTMLElement) || !root.contains(target)) return;
                 if (target.matches(':disabled, [aria-disabled="true"]')) return;
 
@@ -89,9 +111,18 @@ export default defineThemeBehavior({
                 const wasPressed = target.hasAttribute('data-m3-pressed');
                 window.clearTimeout(pending.get(target));
                 pending.set(target, undefined);
-                activePresses.add(target);
-                target.style.setProperty('--m3-ripple-x', `${event.clientX - rect.left}px`);
-                target.style.setProperty('--m3-ripple-y', `${event.clientY - rect.top}px`);
+                activePresses.set(target, {
+                    pointerId: event.pointerId,
+                    pressedAt: performance.now(),
+                });
+                target.style.setProperty(
+                    '--m3-ripple-x',
+                    rippleOrigin(event.clientX - rect.left, rect.width)
+                );
+                target.style.setProperty(
+                    '--m3-ripple-y',
+                    rippleOrigin(event.clientY - rect.top, rect.height)
+                );
                 target.setAttribute('data-m3-rippling', '');
                 if (wasPressed) {
                     target.removeAttribute('data-m3-pressed');
@@ -101,17 +132,6 @@ export default defineThemeBehavior({
                 } else {
                     target.setAttribute('data-m3-pressed', '');
                 }
-
-                const pressedAt = performance.now();
-                const end = (endEvent: PointerEvent) => {
-                    if (endEvent.pointerId !== event.pointerId) return;
-                    window.removeEventListener('pointerup', end);
-                    window.removeEventListener('pointercancel', end);
-                    activePresses.delete(target);
-                    release(target, pressedAt);
-                };
-                window.addEventListener('pointerup', end, { signal });
-                window.addEventListener('pointercancel', end, { signal });
             },
             { capture: true, passive: true, signal }
         );

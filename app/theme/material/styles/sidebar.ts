@@ -24,9 +24,10 @@ const SidebarRailButtonConfig = {
 };
 // Rail FAB: 40dp with a 24dp icon on the primary color (a 56dp FAB dwarfs
 // this 64px rail). It opens the create menu as an M3 Expressive FAB menu; the
-// open state and menu styling live in styles.css ("FAB menu").
+// open state and menu styling live in styles.css ("FAB menu"). The shared
+// state layer already draws the hover and press tints over the primary fill.
 const RailFabClass =
-    'size-10 my-2 shrink-0 flex items-center justify-center p-0! border-0! rounded-full! bg-[var(--md-sys-color-primary)]! text-[var(--md-sys-color-on-primary)]! shadow-none! hover:bg-[color-mix(in_srgb,var(--md-sys-color-on-primary)_8%,var(--md-sys-color-primary))]! active:bg-[color-mix(in_srgb,var(--md-sys-color-on-primary)_10%,var(--md-sys-color-primary))]! focus-visible:outline-[length:3px]! focus-visible:outline-[color:var(--md-sys-color-secondary)]! focus-visible:outline-offset-[2px]!';
+    'size-10 my-2 shrink-0 flex items-center justify-center p-0! border-0! rounded-full! bg-[var(--md-sys-color-primary)]! text-[var(--md-sys-color-on-primary)]! shadow-none! focus-visible:outline-[length:3px]! focus-visible:outline-[color:var(--md-sys-color-secondary)]! focus-visible:outline-offset-[2px]!';
 
 export const sidebarOverrides = {
     'div#sidebar.header:collapsed': {

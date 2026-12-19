@@ -1603,8 +1603,8 @@ const streamMdClasses = [
         opacity: 1 !important;
     }
 
-    /* Match the layer of theme size utilities; the 44px floor is provided by
-       the hit region rather than the painted strip. */
+    /* Compact themes keep narrower buttons. Extend their hit regions
+       vertically without covering a neighboring action such as Retry. */
     @layer utilities {
         .cm-action-group :deep(button),
         .cm-version-arrow {
@@ -1628,9 +1628,13 @@ const streamMdClasses = [
         position: absolute;
         top: 50%;
         left: 50%;
-        width: 44px;
+        width: min(100%, 44px);
         height: 44px;
         transform: translate(-50%, -50%);
+    }
+
+    .cm-version-arrow::before {
+        width: 44px;
     }
 }
 
@@ -1674,7 +1678,7 @@ const streamMdClasses = [
         position: absolute;
         top: 50%;
         left: 50%;
-        width: 44px;
+        width: min(100%, 44px);
         height: 44px;
         transform: translate(-50%, -50%);
     }

@@ -2395,6 +2395,11 @@ html[data-theme='material'] .home-gallery-content .gallery-item > :first-child {
     color: inherit;
 }
 
+/* The phone grid clips each shortcut and its button to the same corner. */
+html[data-theme='material'] .home-grid.phone .home-grid-tile[data-kind='action'] {
+    --tile-radius: var(--md-sys-shape-corner-medium);
+}
+
 html[data-theme='material'] .chat-empty-action {
     position: relative;
     isolation: isolate;
@@ -3174,6 +3179,8 @@ html[data-theme='material'] .document-ai-dialog-settings :is(.tool-group-list, .
 html[data-theme='material'] .sb-welcome {
     --sb-welcome-accent: var(--md-sys-color-primary);
     --sb-welcome-on-accent: var(--md-sys-color-on-primary);
+    /* The shared state layer tints the button on hover and press. */
+    --sb-welcome-primary-hover: var(--md-sys-color-primary);
 }
 
 /* The welcome actions are a filled button over two tonal buttons, all full-corner. */
@@ -3250,11 +3257,18 @@ html[data-theme='material'] .sb-welcome {
         opacity: 1 !important;
     }
 
-    html[data-theme='material'] :is(.workspace-tab-wrap, .sidebar-scroll, .or3-palette, [data-slot='list'], .cm-action-group, .or3-action-menu) :is(button, a[href], [role='button'], [role='tab']):focus-visible,
+    html[data-theme='material'] .home-grid.phone .workspace-chat-home-action:focus-visible,
+    html[data-theme='material'] :is(.workspace-tab-wrap, .workspace-chrome-mobile-row, .sidebar-scroll, .or3-palette, [data-slot='list'], .cm-action-group, .or3-action-menu) :is(button, a[href], [role='button'], [role='tab']):focus-visible,
     html[data-theme='material'] .unified-sb-item:has(> button:first-child:focus-visible),
     html[data-theme='material'] .project-root-toggle:has(> .project-label:focus-visible) {
         outline: calc(var(--app-focus-ring-width, 2px) + 1px) solid var(--md-focus-ring) !important;
         outline-offset: calc(-1 * (var(--app-focus-ring-width, 2px) + 1px)) !important;
+    }
+
+    /* Unlike the virtual rows, these buttons have room for an outer ring.
+       An inset primary ring disappears against the primary action's fill. */
+    html[data-theme='material'] .sidebar-scroll .sb-welcome-card button:focus-visible {
+        outline-offset: var(--md-sys-state-focus-indicator-outer-offset) !important;
     }
 
     html[data-theme='material'] .unified-sb-item > button:first-child:focus-visible,
@@ -3497,12 +3511,23 @@ html[data-theme='material'] #mobile-bottom-nav :is(.m3-nav-bar-item, #mobile-nav
     -webkit-tap-highlight-color: transparent;
 }
 
+/* The chat and plugin panes share the same indicator and label treatment
+   in their existing compact footer. */
+html[data-theme='material'] .chat-mobile-nav button {
+    position: relative;
+    isolation: isolate;
+    justify-content: flex-start;
+    gap: 4px;
+    color: var(--md-sys-color-on-surface-variant);
+    border-radius: var(--md-sys-shape-corner-medium);
+}
+
+html[data-theme='material'] .chat-mobile-nav button[type='button']::before,
 html[data-theme='material'] #mobile-bottom-nav .m3-nav-bar-item::before {
     content: '';
     position: absolute;
     z-index: -1;
-    top: 0;
-    left: 50%;
+    inset: 0 auto auto 50%;
     width: min(64px, 100%);
     height: 32px;
     translate: -50% 0;
@@ -3514,22 +3539,26 @@ html[data-theme='material'] #mobile-bottom-nav .m3-nav-bar-item::before {
         background-color var(--md-sys-motion-duration-short2) var(--md-sys-motion-easing-standard);
 }
 
+html[data-theme='material'] .chat-mobile-nav button:hover::before,
 html[data-theme='material'] #mobile-bottom-nav .m3-nav-bar-item:hover::before {
     scale: 1;
     background: color-mix(in srgb, var(--md-sys-color-on-surface) 8%, transparent);
 }
 
+html[data-theme='material'] .chat-mobile-nav button:active::before,
 html[data-theme='material'] #mobile-bottom-nav .m3-nav-bar-item:active::before {
     scale: 1;
     background: color-mix(in srgb, var(--md-sys-color-on-surface) 10%, transparent);
 }
 
+html[data-theme='material'] .chat-mobile-nav button[aria-current]::before,
 html[data-theme='material'] #mobile-bottom-nav .m3-nav-bar-item--active::before,
 html[data-theme='material'] #mobile-bottom-nav .m3-nav-bar-item--active:is(:hover, :active)::before {
     scale: 1;
     background: var(--md-sys-color-secondary-container);
 }
 
+html[data-theme='material'] .chat-mobile-nav button > .iconify,
 html[data-theme='material'] #mobile-bottom-nav .mobile-nav-icon {
     width: 24px;
     height: 24px;
@@ -3537,14 +3566,17 @@ html[data-theme='material'] #mobile-bottom-nav .mobile-nav-icon {
     margin-bottom: 4px;
 }
 
+html[data-theme='material'] .chat-mobile-nav button[aria-current],
 html[data-theme='material'] #mobile-bottom-nav .m3-nav-bar-item--active {
     color: var(--md-sys-color-on-surface) !important;
 }
 
+html[data-theme='material'] .chat-mobile-nav button[aria-current] > .iconify,
 html[data-theme='material'] #mobile-bottom-nav .m3-nav-bar-item--active .mobile-nav-icon {
     color: var(--md-sys-color-on-secondary-container);
 }
 
+html[data-theme='material'] .chat-mobile-nav button,
 html[data-theme='material'] #mobile-bottom-nav .mobile-nav-label {
     font-size: var(--md-sys-typescale-label-medium-size) !important;
     line-height: var(--md-sys-typescale-label-medium-line-height) !important;
@@ -3552,6 +3584,7 @@ html[data-theme='material'] #mobile-bottom-nav .mobile-nav-label {
     font-weight: var(--md-sys-typescale-label-medium-weight);
 }
 
+html[data-theme='material'] .chat-mobile-nav button[aria-current],
 html[data-theme='material'] #mobile-bottom-nav .m3-nav-bar-item--active .mobile-nav-label {
     font-weight: 700;
 }
@@ -3563,6 +3596,7 @@ html[data-theme='material'] #mobile-bottom-nav #mobile-nav-create .mobile-nav-cr
 }
 
 @media (prefers-reduced-motion: reduce) {
+    html[data-theme='material'] .chat-mobile-nav button[type='button']::before,
     html[data-theme='material'] #mobile-bottom-nav .m3-nav-bar-item::before {
         transition: none;
     }
