@@ -14,6 +14,7 @@
  * - Server-side synchronization
  */
 import Dexie from 'dexie';
+import { isRetryFinalization, type MessageRevision } from './retry-revision';
 import { parseToolResultArtifact, prepareToolResultStorage, readToolResultStorage, type ToolResultArtifactRow } from '~~/shared/chat/tool-result-artifact';
 import {
     jsonCardValue,
@@ -630,7 +631,7 @@ export async function appendMessage(input: MessageCreate): Promise<Message> {
 /**
  * Append a message in an explicitly captured workspace database.
  */
-export type MessageRevision = Pick<Message, 'id' | 'clock' | 'hlc'>;
+export type { MessageRevision } from './retry-revision';
 
 export async function appendMessageToDb(
     db: Or3DB,
@@ -693,8 +694,10 @@ async function appendMessageGroupToDb(
     const replacements: { expected: MessageRevision; row: Message }[] = [];
     for (const [index, expected] of (options.replace ?? []).entries()) {
         const old = originals[index];
-        if (!old || old.deleted || old.thread_id !== prepared.value.thread_id
-            || old.clock !== expected.clock || old.hlc !== expected.hlc)
+        if (!old || old.deleted || old.thread_id !== prepared.value.thread_id)
+            throw new Error('Retry target changed; reload the conversation.');
+        const changed = old.clock !== expected.clock || old.hlc !== expected.hlc;
+        if (changed && !isRetryFinalization(expected, old))
             throw new Error('Retry target changed; reload the conversation.');
         const archive = { superseded_by: prepared.value.id, ...(groupId && retryUser
             ? answerRevisionData(groupId, retryUser.id) : { generation_state: 'superseded' }) };
@@ -703,7 +706,9 @@ async function appendMessageGroupToDb(
             data: { ...dataRecord(filtered.data), ...archive },
             updated_at: nowSec(), clock: nextClock(old.clock), hlc: generateHLC() });
         await hooks.doAction('db.messages.upsert:action:before', { entity: toMessageEntity(row), tableName: 'messages' });
-        replacements.push({ expected, row });
+        // A finalization already incorporated into the archive must now
+        // match exactly, even if the row changes again while hooks run.
+        replacements.push({ expected: changed ? old : expected, row });
     }
     let promptThread: Thread | undefined;
     const [message, assistant] = await db.transaction(
@@ -719,11 +724,22 @@ async function appendMessageGroupToDb(
                     throw new Error('Only the latest turn can be retried.');
                 if (groupId && versionId) selection = nextAnswerSelection(rows, groupId, versionId);
             }
-            for (const { expected } of replacements) {
+            for (const { expected, row } of replacements) {
                 const current = await db.messages.get(expected.id);
-                if (!current || current.deleted || current.thread_id !== prepared.value.thread_id
-                    || current.clock !== expected.clock || current.hlc !== expected.hlc)
+                if (!current || current.deleted || current.thread_id !== prepared.value.thread_id)
                     throw new Error('Retry target changed; reload the conversation.');
+                if (current.clock === expected.clock && current.hlc === expected.hlc) continue;
+                if (!isRetryFinalization(expected, current))
+                    throw new Error('Retry target changed; reload the conversation.');
+                // Sync can finish during the before-hooks as well. Retain the
+                // server ordering and advance from the actual committed clock.
+                const data = dataRecord(row.data);
+                delete data.background_job_id;
+                delete data.background_job_attempt;
+                row.order_key = current.order_key;
+                row.op_id = current.op_id;
+                row.clock = nextClock(current.clock);
+                row.hlc = generateHLC();
             }
             for (const { row } of replacements) {
                 if (row.id === retryUser?.id && selection) row.data = { ...dataRecord(row.data), ...selection };

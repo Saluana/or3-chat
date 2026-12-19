@@ -4,6 +4,7 @@ import type { NativeSendMessageParams } from '~/utils/chat/native-recovery';
 import { hasDurableSendAcceptance } from '~/utils/chat/types';
 import { storedMessagesToCanonicalTranscript, projectTranscriptForOpenRouter } from '~/utils/chat/transcript';
 import { resolveThreadProjection } from '~/utils/chat/compaction/history';
+import { captureRetryRevision } from '~/db/retry-revision';
 import { getDb, getWorkspaceGeneration } from '~/db/client';
 import { compareMessageOrder, latestRetryUser, messagesByThread } from '~/db/messages';
 import { parseFileHashes } from '~/db/files-util';
@@ -128,7 +129,7 @@ export async function retryMessageImpl(
             online: false,
             historyOverride: retryHistory,
             retryExcludedMessageIds: [...selectedIds],
-            retryReplacement: selectedTurn.map(row => ({ id: row.id, clock: row.clock, hlc: row.hlc })),
+            retryReplacement: selectedTurn.map(captureRetryRevision),
             ...(uncertain.length ? { retryReadOnly: true } : {}),
         });
         const supersededIds = hasDurableSendAcceptance(result) ? [...selectedIds] : [];
