@@ -366,6 +366,10 @@ export function useModelStore() {
             return current() ? fetchModels(opts) : [];
         }
 
+        // Capture the last published rows before this refresh can replace them.
+        // They belong to the current workspace/connection, even if its cache write is still pending.
+        const previousCatalog = catalog.value;
+        const previousOrigins = catalogOrigins;
         const fetchPromise = (async () => {
             const ownsRequest = () => current() && latestCatalogRequest === pending;
             if (import.meta.dev) {
@@ -377,7 +381,13 @@ export function useModelStore() {
                 // Never resurrect a disconnected provider or extend its timestamp.
                 let stale: ReturnType<typeof decodeCatalog> | undefined;
                 const fallback = async (platform: Platform): Promise<ModelCatalogResult | undefined> => {
-                    if (!canUseDexie() || !ownsRequest()) return;
+                    if (!ownsRequest()) return;
+                    const previousOrigin = previousOrigins[platform];
+                    if (previousOrigin?.fetchedAt != null && isFresh(previousOrigin.fetchedAt, CATALOG_MAX_STALE_MS)) {
+                        const data = previousCatalog.filter(row => modelPlatform(row.id) === platform);
+                        if (data.length) return { ...cachedOrigin(data[0]!.id, previousOrigin.fetchedAt), data, stale: true };
+                    }
+                    if (!canUseDexie()) return;
                     stale ??= (async () => {
                         const record = await kv.get(MODELS_CACHE_KEY, db);
                         if (!record?.updated_at || !isFresh(record.updated_at * 1000, CATALOG_MAX_STALE_MS) ||
