@@ -1,7 +1,7 @@
 // The placeholder and first grid projection need to agree before measurement.
 export const initialWidgetHeight = 112;
 
-type WidgetColors = { color: string; primary: string };
+type WidgetColors = { color: string; primary: string; scheme: string };
 const palettes = new Map<Element, WidgetColors>();
 const subscribers = new Set<() => void>();
 let observer: MutationObserver | undefined;
@@ -33,7 +33,11 @@ export function widgetColors(frame: HTMLIFrameElement): WidgetColors {
     const cached = palettes.get(scope);
     if (cached) return cached;
     const style = getComputedStyle(frame);
-    const colors = { color: style.color, primary: style.getPropertyValue('--md-primary') };
+    const colors = {
+        color: style.color,
+        primary: style.getPropertyValue('--md-primary'),
+        scheme: style.colorScheme === 'dark' ? 'dark' : 'light',
+    };
     if (!palettes.size) queueMicrotask(() => palettes.clear());
     palettes.set(scope, colors);
     return colors;

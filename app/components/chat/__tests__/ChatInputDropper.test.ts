@@ -1377,7 +1377,77 @@ describe('ChatInputDropper', () => {
         wrapper.unmount();
     });
 
-    it('clears the draft after durable acceptance without waiting for the stream', async () => {
+    it.each(['accepted', 'rejected', 'edited', 'thrown', 'switched', 'returned'] as const)(
+        'clears the editor and photo together before the send hook and protects the draft on %s', async outcome => {
+            const client = process.client; process.client = true;
+            const hook = deferred<void>();
+            const acceptance = deferred<SendResult>();
+            beforeSendAction.apply = () => hook.promise;
+            vi.mocked(persistAttachment).mockImplementationOnce(async file => {
+                file.hash = 'saved-photo'; file.status = 'ready';
+            });
+            const tabId = 'optimistic-' + outcome;
+            const wrapper = mount(ChatInputDropper, {
+                props: { loading: false, tabId, threadId: 'thread' },
+                attrs: { onSend: (payload: { registerResult(t: Promise<SendResult>, a: Promise<SendResult>): void }) => {
+                    payload.registerResult(Promise.resolve({ status: 'accepted', requestId: 'r', userMessageId: 'u' }), acceptance.promise);
+                } },
+                global: { mocks: { $theme: createThemeMock() }, stubs: { transitionGroup: false } },
+            });
+            const drafts = useWorkspaceTabDrafts();
+            try {
+                await vi.waitFor(() => expect(wrapper.findComponent(EditorContent).exists()).toBe(true));
+                const editor = wrapper.getComponent(EditorContent).props('editor')!;
+                const vm = wrapper.vm as unknown as { attachFile(file: File): Promise<boolean>; triggerSend(): Promise<SendResult>; captureDraft(): void };
+                editor.commands.setContent('<p><strong>Photo</strong> draft</p>');
+                const original = editor.getJSON();
+                await vm.attachFile(new File(['photo'], 'photo.png', { type: 'image/png' }));
+                await waitForSendEnabled(wrapper);
+                const thumbnail = '.chat-input-attachment-image-container';
+                expect(wrapper.find(thumbnail).exists()).toBe(true);
+                const sending = vm.triggerSend();
+                await wrapper.vm.$nextTick();
+                expect(editor.getText()).toBe('');
+                expect(wrapper.find(thumbnail).exists()).toBe(false);
+                vm.captureDraft();
+                expect(drafts.read(tabId)?.text).toBe('Photo draft');
+                hook.resolve();
+                await vi.waitFor(() => expect(wrapper.emitted('send')).toHaveLength(1));
+                expect(wrapper.emitted('send')![0]![0]).toMatchObject({
+                    text: 'Photo draft', editorDoc: original, attachments: [{ hash: 'saved-photo' }],
+                });
+                if (outcome === 'switched' || outcome === 'returned') await wrapper.setProps({ tabId: 'another-draft' });
+                if (outcome === 'returned') {
+                    await wrapper.setProps({ tabId });
+                    await flushPromises();
+                }
+                if (outcome === 'edited' || outcome === 'switched') editor.commands.setContent('New draft');
+                if (outcome === 'thrown') acceptance.reject(new Error('Send interrupted'));
+                else acceptance.resolve(outcome === 'accepted' || outcome === 'returned'
+                    ? { status: 'accepted', requestId: 'r', userMessageId: 'u' }
+                    : { status: 'rejected', reason: 'filtered' });
+                await sending;
+                await flushPromises();
+                if (outcome === 'rejected' || outcome === 'thrown') {
+                    expect(editor.getJSON()).toEqual(original);
+                    expect(wrapper.find(thumbnail).exists()).toBe(true);
+                } else {
+                    expect(editor.getText()).toBe(outcome === 'accepted' || outcome === 'returned' ? '' : 'New draft');
+                    expect(wrapper.find(thumbnail).exists()).toBe(false);
+                    if (outcome === 'accepted') expect(drafts.read(tabId)?.text).toBeFalsy();
+                    if (outcome === 'switched') expect(drafts.read(tabId)?.text).toBe('Photo draft');
+                }
+            } finally {
+                beforeSendAction.apply = undefined;
+                hook.resolve();
+                acceptance.resolve({ status: 'rejected', reason: 'filtered' });
+                wrapper.unmount(); drafts.discard(tabId); drafts.discard('another-draft');
+                process.client = client;
+            }
+        }
+    );
+
+    it('discards the saved draft after durable acceptance without waiting for the stream', async () => {
         const terminal = deferred<SendResult>();
         const accepted = deferred<SendResult>();
         let sentText = '';

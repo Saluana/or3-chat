@@ -3,10 +3,11 @@ import { generatedAssetIds, workspaceHomeAssetPath, type WorkspaceHomeLayout } f
 import type { WorkspaceHomeSettings } from '~~/shared/workspace-chat-home/settings';
 import { privateCacheEpoch } from '~/utils/private-cache-reset';
 
-// Cached panes already stay in the DOM. Preserve their sandbox documents
-// across tab changes. Embedded apps still follow their own active lifecycle.
-export function homeForPane(layout: WorkspaceHomeLayout | null | undefined, active: boolean) {
-    return active || (layout && generatedAssetIds(layout).size) ? layout : null;
+// A phone swipe exposes the cached pane before activating it. Keep the saved
+// layout in place during the gesture. Desktop only needs to retain sandbox frames.
+export function homeForPane(layout: WorkspaceHomeLayout | null | undefined, active: boolean, phone = false) {
+    if (!layout) return null;
+    return active || phone || generatedAssetIds(layout).size ? layout : null;
 }
 
 // The authenticated settings snapshot is replaced on sign-out, refresh and

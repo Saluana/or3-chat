@@ -156,7 +156,11 @@ it('updates frame colors and width without rebuilding controls or losing progres
     expect(port.postMessage).toHaveBeenCalledWith({ keys: ['done'] });
     port.onmessage!({ data: { state: { done: true } } });
     const button = root.querySelector('button');
-    port.onmessage!({ data: { color: 'red', primary: 'yellow', width: 247 } });
+    const canvas = root.ownerDocument.documentElement;
+    port.onmessage!({ data: { scheme: 'dark' } });
+    expect(canvas.style.colorScheme).toBe('dark');
+    port.onmessage!({ data: { scheme: 'light', color: 'red', primary: 'yellow', width: 247 } });
+    expect(canvas.style.colorScheme).toBe('light');
     expect(root.style.color).toBe('red');
     expect(root.style.getPropertyValue('--primary')).toBe('yellow');
     expect(root.style.maxWidth).toBe('247px');

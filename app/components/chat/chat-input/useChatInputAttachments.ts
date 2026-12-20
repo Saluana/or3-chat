@@ -36,7 +36,7 @@ function makePreviewUrl(file: File): string {
     }
 }
 
-function releaseAttachment(attachment: UploadedImage) {
+export function releaseAttachment(attachment: UploadedImage) {
     try {
         if (attachment.url && attachment.url.startsWith('blob:')) {
             URL.revokeObjectURL(attachment.url);

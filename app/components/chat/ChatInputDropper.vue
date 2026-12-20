@@ -346,6 +346,7 @@
         <TransitionGroup
             tag="div"
             name="or3-reveal"
+            :key="attachmentTrayRevision"
             ref="attachmentGroup"
             :class="{ 'can-scroll-left': canScrollLeft, 'can-scroll-right': canScrollRight }"
             @scroll.passive="measureAttachmentScroll"
@@ -566,7 +567,7 @@ import {
 } from '~/composables/chat/useChatInputBridge';
 import type { ImageSettings, UploadedImage } from '~/components/chat/chat-input/types';
 import type { ChatInputSendPayload } from './chat-input/send-payload';
-import { useChatInputAttachments } from '~/components/chat/chat-input/useChatInputAttachments';
+import { releaseAttachment, useChatInputAttachments } from '~/components/chat/chat-input/useChatInputAttachments';
 import { importChatTextAttachment, type StoredAttachmentSource } from '~/components/chat/file-upload-utils';
 import { FileOriginalUnavailableError } from '~/db/files-util';
 import AttachmentCompatibilityPopover from './AttachmentCompatibilityPopover.vue';
@@ -1382,7 +1383,6 @@ const {
     isDragging,
     removeImage,
     removeTextBlock,
-    clearAll,
     releaseAll,
     releaseLeftPreviews,
     dispose: disposeAttachmentIntake,
@@ -1484,6 +1484,9 @@ let draftRestoreNoticeId: string | undefined;
 // only the revision it submitted, so text typed while it was being prepared
 // survives even if it later matches the submitted text.
 let composerRevision = 0;
+// While admission is pending, pagehide, tab changes and autosave must not
+// overwrite the recoverable draft with the temporarily empty composer.
+let pendingClear: { tabId?: string; revision: number } | undefined;
 const tabContentRevisions = new Map<string, number>();
 const restoringDraft = ref(false);
 // Empty editor bookkeeping must not compete with a saved buffer being restored.
@@ -1595,6 +1598,7 @@ function draftComposerSettings(tabId: string) {
 }
 
 function captureDraft(tabId = props.tabId): void {
+    if (pendingClear && pendingClear.tabId === tabId && pendingClear.revision === composerRevision) return;
     // Protect unread drafts unless the user edited this load's composer.
     if (!tabId || (draftContentLoading && draftEditRevision === loadingEditRevision)) return;
     // Preserve unread content before initialization, while retaining files or
@@ -1894,6 +1898,7 @@ function holdLeavingAttachment(element: Element) {
 // The last attachment fades out in place. Close the tray's height and margin
 // over the same leave, and keep the composer's attachment layout until it has
 // closed, so the composer and timeline do not drop ~94px in one frame.
+const attachmentTrayRevision = ref(0);
 const attachmentTrayCollapsing = ref(false);
 let attachmentTrayCollapse: Animation | undefined;
 function collapseAttachmentTray() {
@@ -2281,6 +2286,25 @@ watch([() => props.threadId, () => props.contextRevision, selectedModel, modelVa
 // Attachment processing mutates the existing array and its pending/hash fields.
 // A shallow ref watch misses those changes and leaves an obsolete decision visible.
 watch([quotes, attachments, largeTextBlocks, imageSettings], invalidateContextDecision, { deep: true });
+function clearSubmittedDraft() {
+    clearDraftCaptureTimer();
+    if (isMobile.value && inputActive.value && editor.value?.isFocused) editor.value.view.dom.blur();
+    quotes.value = [];
+    clearSelection();
+    pendingRestoredEditorJson = undefined;
+    promptText.value = '';
+    if (editor.value) editor.value.commands.clearContent(false);
+    else syncFallbackElementText('');
+    // Sending removes the whole tray in the same patch as the text. Only
+    // manual removals should play a leave transition. Keep the blobs for retry.
+    if (attachments.value.length || largeTextBlocks.value.length || attachmentTrayCollapsing.value) {
+        finishAttachmentTrayCollapse();
+        attachmentTrayRevision.value++;
+        replaceDraft([], []);
+    }
+    void autoResize();
+}
+
 async function handleSend(decision: { inspectLossyRequest?: boolean; lossyConfirmation?: import('~/utils/chat/lossy-request').LossyRequestPreview } = {}, explicitText?: string): Promise<SendResult> {
     const result = await performSend(decision, explicitText);
     if (explicitText !== undefined) return result;
@@ -2368,18 +2392,14 @@ const performSend = async (decision: { inspectLossyRequest?: boolean; lossyConfi
         // can extract structured mentions before the text is flattened.
         // Programmatic text is literal text, never editor HTML or the user's mentions.
         const submittedText = independent ? explicitText : promptText.value;
-        const editorJson = independent ? undefined : editor.value?.getJSON();
+        const editorJson = independent ? undefined : editor.value?.getJSON() ?? pendingRestoredEditorJson;
         const submittedEditorDoc = structuredClone(editorJson ?? plainTextDoc(submittedText));
         const submittedQuotes = independent ? [] : quotes.value.slice();
         const messageText = independent ? explicitText : [quotedText.value, submittedText].filter(Boolean).join('\n\n');
         const submittedAttachments = independent ? [] : attachments.value.slice();
         const submittedLargeTexts = independent ? [] : largeTextBlocks.value.slice();
         const submittedTabId = props.tabId; const submittedThreadId = props.threadId;
-        const submittedRevision = composerRevision;
-        const submittedTabRevision = submittedTabId ? tabContentRevisions.get(submittedTabId) ?? 0 : 0;
         const submittedScope = draftScope;
-        const submittedContent = JSON.stringify({ quotes: submittedQuotes, text: submittedText, editorJson,
-            attachments: submittedAttachments, largeTextBlocks: submittedLargeTexts });
         const submittedWorkspaceGeneration = getWorkspaceGeneration();
         const submittedSettings = {
             model: selectedModel.value,
@@ -2388,102 +2408,104 @@ const performSend = async (decision: { inspectLossyRequest?: boolean; lossyConfi
             thinkingEnabled: thinkingEnabled.value && modelSupportsThinking.value,
             reasoningEffort: thinkingEnabled.value && modelSupportsThinking.value ? reasoningEffort.value ?? null : null,
         };
-        try {
-            // Fire as an action to avoid transforming data; listeners can stash it
-            if (!decision.inspectLossyRequest) {
-                await hooks.doAction('ui.chat.editor:action:before_send', structuredClone(submittedEditorDoc));
+        // Programmatic sends and context previews never own the user's draft.
+        const ownsDraft = !independent && !decision.inspectLossyRequest;
+        if (ownsDraft) {
+            captureDraft();
+            clearSubmittedDraft();
+        }
+        const cleared = { tabId: submittedTabId, revision: composerRevision };
+        if (ownsDraft) pendingClear = cleared;
+        const saved = ownsDraft ? tabDrafts.peek(submittedTabId, submittedScope) : undefined;
+        const tabRevision = submittedTabId && tabContentRevisions.get(submittedTabId);
+        const submission: { result?: Promise<SendResult>; acceptance?: Promise<SendResult> } = {};
+        const admit = async (): Promise<SendResult> => {
+            try {
+                // Fire as an action to avoid transforming data; listeners can stash it
+                if (!decision.inspectLossyRequest) {
+                    await hooks.doAction('ui.chat.editor:action:before_send', structuredClone(submittedEditorDoc));
+                }
+            } catch (e) {
+                // Silently handle editor JSON dispatch failure
             }
-        } catch (e) {
-            // Silently handle editor JSON dispatch failure
-        }
 
-        if (componentDisposed || getWorkspaceGeneration() !== submittedWorkspaceGeneration
-            || submittedScope.key !== tabDrafts.scope().key
-            || props.tabId !== submittedTabId || props.threadId !== submittedThreadId) {
-            return { status: 'rejected', reason: 'filtered' };
-        }
+            if (componentDisposed || getWorkspaceGeneration() !== submittedWorkspaceGeneration
+                || submittedScope.key !== tabDrafts.scope().key
+                || props.tabId !== submittedTabId || props.threadId !== submittedThreadId) {
+                return { status: 'rejected', reason: 'filtered' };
+            }
 
-        const submission: { result: Promise<SendResult> | null; acceptance: Promise<SendResult> | null } = { result: null, acceptance: null };
-        // A new chat's first send creates its thread; that chat keeps this composer's explicit model.
-        if (!props.threadId) armNewChatSelection();
-        emit('send', {
-            ...decision,
-            ...submittedSettings,
-            editorDoc: submittedEditorDoc,
-            text: messageText,
-            images: submittedAttachments, // backward compatibility
-            attachments: submittedAttachments,
-            largeTexts: submittedLargeTexts,
-            registerResult: (result, acceptance = result) => {
-                submission.result = result;
-                submission.acceptance = acceptance;
-            },
-        });
-        // A parent that cannot accept the request leaves the draft untouched.
-        const sendResult = submission.result;
-        if (!sendResult) {
-            return {
-                status: 'failed',
-                requestId: 'composer-send',
-                reason: 'stream_error',
-                error: 'No chat submission handler accepted the request.',
-            };
-        }
-        let acceptance: SendResult;
-        try {
-            acceptance = await (submission.acceptance ?? sendResult);
-        } catch (error) {
-            return {
-                status: 'failed',
-                requestId: 'composer-send',
-                reason: 'stream_error',
-                error: error instanceof Error ? error.message : String(error),
-            };
-        }
-        if (!hasDurableSendAcceptance(acceptance) || acceptance.status === 'failed' || acceptance.status === 'aborted') return acceptance;
-        // Admission can finish after the composer has moved to another tab.
-        // Clear the saved original only if it still matches the submitted turn.
-        if (getWorkspaceGeneration() !== submittedWorkspaceGeneration || submittedScope.key !== tabDrafts.scope().key) {
-            return await sendResult;
-        }
-        void previewModels.recordRecentModel(submittedSettings.model).catch(() => {});
-        // A plugin submission has no ownership of the user's current or saved draft.
-        if (independent) return await sendResult;
-        const sameView = props.tabId === submittedTabId && (!submittedThreadId || props.threadId === submittedThreadId);
-        if (!sameView || composerRevision !== submittedRevision) {
-            if (!submittedTabId || (tabContentRevisions.get(submittedTabId) ?? 0) !== submittedTabRevision) return await sendResult;
-            const saved = tabDrafts.read(submittedTabId, submittedScope);
-            const currentContent = sameView
-                ? { quotes: quotes.value, text: promptText.value, editorJson: editor.value?.getJSON(), attachments: attachments.value, largeTextBlocks: largeTextBlocks.value }
-                : saved && { quotes: saved.quotes ?? [], text: saved.text, editorJson: saved.editorJson, attachments: saved.attachments, largeTextBlocks: saved.largeTextBlocks };
-            if (!currentContent || JSON.stringify(currentContent) !== submittedContent) return await sendResult;
-            if (!sameView) {
+            // A new chat's first send creates its thread; that chat keeps this composer's explicit model.
+            if (!props.threadId) armNewChatSelection();
+            emit('send', {
+                ...decision,
+                ...submittedSettings,
+                editorDoc: submittedEditorDoc,
+                text: messageText,
+                images: submittedAttachments, // backward compatibility
+                attachments: submittedAttachments,
+                largeTexts: submittedLargeTexts,
+                registerResult: (result, acceptance = result) => {
+                    submission.result = result;
+                    submission.acceptance = acceptance;
+                },
+            });
+            // A parent that cannot accept the request returns the draft.
+            const sendResult = submission.result;
+            if (!sendResult) {
+                return {
+                    status: 'failed',
+                    requestId: 'composer-send',
+                    reason: 'stream_error',
+                    error: 'No chat submission handler accepted the request.',
+                };
+            }
+            return submission.acceptance ?? sendResult;
+        };
+        const acceptance = await admit().catch((error: unknown): SendResult => ({
+            status: 'failed', requestId: 'composer-send', reason: 'stream_error',
+            error: error instanceof Error ? error.message : String(error),
+        }));
+        const accepted = hasDurableSendAcceptance(acceptance) && acceptance.status !== 'failed' && acceptance.status !== 'aborted';
+        const sameScope = getWorkspaceGeneration() === submittedWorkspaceGeneration && submittedScope.key === tabDrafts.scope().key;
+        const sameView = sameScope && !componentDisposed && props.tabId === submittedTabId &&
+            (!submittedThreadId || props.threadId === submittedThreadId);
+        const untouched = sameView && composerRevision === cleared.revision;
+        if (pendingClear === cleared) pendingClear = undefined;
+        if (ownsDraft && (sameScope || !submittedTabId)) {
+            // Save intervening edits before releasing previews from the submitted draft.
+            if (sameView && !untouched && submittedTabId && tabContentRevisions.get(submittedTabId) !== tabRevision)
+                captureDraft();
+            const current = tabDrafts.peek(submittedTabId, submittedScope);
+            if (!accepted && untouched && (!saved || current === saved)) {
+                quotes.value = submittedQuotes;
+                promptText.value = submittedText;
+                if (editor.value) editor.value.commands.setContent(submittedEditorDoc, { emitUpdate: false });
+                else {
+                    pendingRestoredEditorJson = submittedEditorDoc;
+                    syncFallbackElementText(submittedText);
+                }
+                replaceDraft(submittedAttachments, submittedLargeTexts);
+                void autoResize();
+            } else if (accepted && saved && current === saved) {
+                // A tab can leave and return during admission. Clear a restored
+                // copy only if the user hasn't edited it in the meantime.
+                if (sameView && !untouched && submittedTabId && tabContentRevisions.get(submittedTabId) === tabRevision)
+                    clearSubmittedDraft();
                 tabDrafts.discard(submittedTabId, submittedScope);
-                return await sendResult;
+            } else if (!current || current !== saved) {
+                // Detached attachment URLs no longer belong to a saved draft.
+                for (const file of submittedAttachments) {
+                    if (!current?.attachments.some(item => item.url === file.url) &&
+                        !attachments.value.some(item => item.url === file.url)) releaseAttachment(file);
+                }
             }
         }
-        clearDraftCaptureTimer();
-        tabDrafts.discard(submittedTabId, submittedScope);
-        // Touch release submits before iOS can move the target. Dismiss the
-        // mobile keyboard only once this composer owns a durable acceptance.
-        if (isMobile.value && editor.value?.isFocused) editor.value.view.dom.blur();
-        quotes.value = [];
-        clearSelection();
-        // Reset local state and editor content so placeholder shows again
-        promptText.value = '';
-        pendingRestoredEditorJson = undefined;
-        try {
-            if (editor.value) {
-                editor.value.commands.clearContent();
-            } else {
-                syncFallbackElementText('');
-            }
-        } catch (e) {
-            // noop
-        }
-        // Release any blob URLs to avoid leaking when clearing attachments
-        clearAll();
-        autoResize();
+        if (!accepted || !submission.result) return acceptance;
+        const sendResult = submission.result;
+        if (!sameScope) return await sendResult;
+        void previewModels.recordRecentModel(submittedSettings.model).catch(() => {});
+        if (!ownsDraft || !untouched) return await sendResult;
         const clearedRevision = composerRevision;
         const clearedThread = props.threadId;
         try {

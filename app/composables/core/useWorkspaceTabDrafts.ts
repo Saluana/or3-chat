@@ -518,6 +518,11 @@ function needsUnloadConfirmation(): boolean {
 export function useWorkspaceTabDrafts() {
     bindPageLifecycle();
 
+    // Send completion may inspect a closed tab without undoing its scheduled disposal.
+    function peek(tabId: string | undefined, scope = currentWorkspaceDraftScope()) {
+        return tabId ? drafts.get(memoryKey(scope, tabId))?.draft : undefined;
+    }
+
     function read(
         tabId: string | undefined,
         scope = currentWorkspaceDraftScope()
@@ -696,7 +701,7 @@ export function useWorkspaceTabDrafts() {
     }
 
     return {
-        read, load, isLoaded, write, discard, discardAfter, clear, listVersions, restoreVersion, discardVersion,
+        read, peek, load, isLoaded, write, discard, discardAfter, clear, listVersions, restoreVersion, discardVersion,
         versionsRevision: readonly(versionsRevision),
         hasSaveFailure: (tabId: string | undefined, scope = currentWorkspaceDraftScope()) =>
             Boolean(tabId && failedDrafts.has(memoryKey(scope, tabId))),

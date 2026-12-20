@@ -28,6 +28,18 @@ it('retains the same Home when its pane is cached and releases it on logout', ()
     expect(homeForPane({ version: 1, rows: [] }, false)).toBeNull();
 });
 
+it('keeps a shortcut-only phone Home during a swipe, including a cancelled swipe', () => {
+    const layout: WorkspaceHomeSettings['layout'] = { version: 1, rows: [
+        { id: 'r', columns: 1, cells: [{ id: 'c', span: 1, blocks: [
+            { id: 'prompts', kind: 'action', actionId: 'open-system-prompts', label: 'My prompts' },
+        ] }] },
+    ] };
+    expect(homeForPane(layout, false, true)).toBe(layout);
+    expect(homeForPane(layout, true, true)).toBe(layout);
+    expect(homeForPane(layout, false, false)).toBeNull();
+    expect(homeForPane(undefined, false, true)).toBeNull();
+});
+
 it('only coalesces accessible design reads within one authenticated settings snapshot', async () => {
     const fetch = vi.fn().mockResolvedValue('<div>Clock</div>');
     vi.stubGlobal('$fetch', fetch);

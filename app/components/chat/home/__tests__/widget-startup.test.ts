@@ -28,7 +28,9 @@ vi.mock('#imports', () => ({ useNuxtApp: () => ({ $theme: { current: theme } }) 
 vi.mock('~/composables/auth/useSessionContext', () => ({ useSessionContext: () => ({ data: session }) }));
 vi.mock('~/composables/core/useCachedViewActivity', () => ({ useCachedViewActivity: () => active }));
 vi.mock('~/composables/plugins/useChatHomeWidgets', () => ({
-    useChatHomeWidgets: () => ref([]), useChatHomeWidgetSourcesReady: () => ref(true),
+    useChatHomeWidgets: () => ref([{ pluginId: 'example.clock', id: 'clock', component: () => h('span', 'Clock running') }]),
+    useChatHomeWidgetSourcesReady: () => ref(true),
+    chatHomeWidgetSettings: () => ({}),
 }));
 vi.mock('~/composables/useIcon', () => ({ useIcon: () => ref('') }));
 vi.mock('~/composables/useThemeResolver', () => ({ useThemeOverrides: () => ref({}) }));
@@ -156,6 +158,40 @@ it('sends display tiles immediately while batching just the two control tiles in
         session.value.workspaceHome = original;
         vi.restoreAllMocks();
         vi.unstubAllGlobals();
+    }
+});
+
+it('reserves the phone widget slot during a peek without mounting the plugin', async () => {
+    const mixed: WorkspaceHomeLayout = { version: 1, rows: [
+        { id: 'r', columns: 1, cells: [{ id: 'c', span: 1, blocks: [
+            { id: 'clock', kind: 'widget', pluginId: 'example.clock', widgetId: 'clock' },
+            { id: 'my-chat', kind: 'action', actionId: 'start-chat', label: 'My shortcut' },
+        ] }] },
+    ] };
+    const wrapper = mount(WorkspaceChatHome, {
+        props: { layout: mixed, phone: true, owner: true, canvasWidth: 390 },
+        global: { stubs: {
+            UButton: { template: '<button><slot /></button>' }, UIcon: true,
+            NuxtErrorBoundary: { template: '<slot />' },
+        } },
+    });
+    try {
+        const shortcut = wrapper.get('[data-block="my-chat"]').element;
+        const slot = wrapper.get('[data-block="clock"]').element;
+        expect(slot.textContent).toContain('Clock running');
+        active.value = false;
+        await nextTick();
+        expect(wrapper.get('[data-block="clock"]').element).toBe(slot);
+        expect(wrapper.get('.workspace-chat-home-widget').text()).toBe('');
+        expect(wrapper.get('[data-block="my-chat"]').text()).toContain('My shortcut');
+        active.value = true;
+        await nextTick();
+        expect(slot.textContent).toContain('Clock running');
+        expect(wrapper.get('[data-block="my-chat"]').element).toBe(shortcut);
+        expect(wrapper.get('[data-block="clock"]').element).toBe(slot);
+    } finally {
+        wrapper.unmount();
+        active.value = true;
     }
 });
 
@@ -334,11 +370,12 @@ it('shows nine skeletons at mount and renders and reflows all nine without netwo
         expect(ports[1]!.postMessage).toHaveBeenLastCalledWith({ width: 247 });
         expect(ports[1]!.postMessage).toHaveBeenCalledTimes(2);
         expect(widths).toHaveBeenCalledTimes(9);
+        frames[0]!.element.style.colorScheme = 'dark';
         frames[0]!.element.style.setProperty('--md-primary', 'red');
         theme.value = 'dark';
         await nextTick();
         expect(colorReads()).toHaveLength(3);
-        expect(ports[0]!.postMessage).toHaveBeenLastCalledWith(expect.objectContaining({ primary: 'red' }));
+        expect(ports[0]!.postMessage).toHaveBeenLastCalledWith(expect.objectContaining({ primary: 'red', scheme: 'dark' }));
         expect(ports[1]!.postMessage).toHaveBeenLastCalledWith(expect.objectContaining({ primary: '' }));
         document.documentElement.classList.add('test-theme');
         await Promise.resolve();

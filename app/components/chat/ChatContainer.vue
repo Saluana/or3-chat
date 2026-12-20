@@ -2141,7 +2141,7 @@ const workspaceHomeSessionReady = computed(() => {
 });
 const workspaceHome = computed(() => workspaceHomeSessionReady.value ? authSessionState.value?.workspaceHome : undefined);
 const activeWorkspaceHome = computed(() =>
-    emptyChatEligible.value ? homeForPane(workspaceHome.value?.layout, viewActive.value) : null,
+    emptyChatEligible.value ? homeForPane(workspaceHome.value?.layout, viewActive.value, mounted.value && isMobile.value) : null,
 );
 const activeWorkspaceHomeId = computed(() => authSessionState.value?.session?.workspace?.id);
 const canCustomizeWorkspaceHome = computed(() => workspaceHome.value?.canEdit === true

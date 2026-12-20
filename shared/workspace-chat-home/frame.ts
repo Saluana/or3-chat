@@ -94,6 +94,9 @@ ${frameBindings}
         try {
             if (Number.isFinite(data.width) && data.width > 0)
                 root.style.maxWidth = data.width + 'px';
+            // A mismatched scheme makes WebKit paint an opaque canvas behind transparent designs.
+            if (data.scheme === 'dark' || data.scheme === 'light')
+                document.documentElement.style.colorScheme = data.scheme;
             if (typeof data.color === 'string') root.style.color = data.color;
             if (typeof data.primary === 'string' && !Object.hasOwn(fields ?? {}, 'primary'))
                 root.style.setProperty('--primary', data.primary);
@@ -175,7 +178,7 @@ button[data-check]::before{content:'○  '}button[aria-pressed=true]::before{con
 
 // Pin the exact fixed script, like the portable relay. The delivery test
 // recomputes this digest from the script in the actual document.
-const scriptHash = 'sha256-ZobN84mwr4vfesqfjcLETxYBOkohABr/pshdkecgwag=';
+const scriptHash = 'sha256-5XjBmrGYgxJWK7VuliseCvT7ORMyAl4vSfX/1gIdwZU=';
 let rendererDocument: string | undefined;
 
 /** Only host-owned bytes belong here. The design travels over a private port.

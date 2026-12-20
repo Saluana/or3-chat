@@ -11,7 +11,7 @@ For example, this JSON API returns a sprite at sprites.front_default on a differ
 Up to four PNG or JPEG images, each up to 256 KiB, 2048 pixels per side and 2 megapixels. The user approves the source and image host together. If the image fails, check the field, hostname, format and size.
 
 ## theming
-Inherit text color. Use var(--primary) for accents and a transparent background. Check dark and light contrast. Expose an editable accent as a color field and use var(--accent) when its key is accent. Use labels or symbols alongside color.
+Inherit text and link colors. Keep backgrounds transparent. For subtle fills and borders use color-mix(in srgb, currentColor 10%, transparent). Use var(--primary) for accents. If a custom surface needs specific colors, pair the surface and text with light-dark() for both app modes. Avoid fixed light panels or faint text. Expose an editable accent as a color field and use var(--accent) when its key is accent. Use labels or symbols alongside color.
 
 ## data
 Prefer structured fields for custom layouts. Plain data-bind renders literal text by default. For Markdown from a connector or public JSON string, use <div data-bind="text" data-format="markdown"></div> with the actual path. This supports headings, paragraphs, flat lists, emphasis, inline and fenced code and pipe tables. HTML, images and links stay inert. Use short excerpts.

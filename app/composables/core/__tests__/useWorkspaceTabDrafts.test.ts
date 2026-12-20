@@ -43,6 +43,7 @@ describe('useWorkspaceTabDrafts', () => {
         expect(revokeObjectURL).not.toHaveBeenCalled();
 
         drafts.discardAfter('tab-a', 1000);
+        expect(drafts.peek('tab-a')?.text).toBe('draft');
         vi.advanceTimersByTime(1000);
         expect(drafts.read('tab-a')).toBeUndefined();
         expect(revokeObjectURL).toHaveBeenCalledWith('blob:preview-a');

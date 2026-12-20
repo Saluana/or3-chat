@@ -117,7 +117,7 @@ function widgetAvailable(block: Extract<WorkspaceHomeBlock, { kind: 'widget' }>)
 
 function isVisible(block: WorkspaceHomeBlock) {
     if (props.editing || block.kind === 'generated') return true;
-    if (block.kind === 'widget') return active.value && (props.owner || props.preview || !widgetSourcesReady.value || widgetAvailable(block));
+    if (block.kind === 'widget') return (active.value || props.phone === true) && (props.owner || props.preview || !widgetSourcesReady.value || widgetAvailable(block));
     if (block.kind === 'action') return (props.availableActions ?? EMPTY_CHAT_ACTION_IDS).includes(block.actionId);
     if (block.kind === 'artwork') return Boolean(block.image || block.image === undefined && block.themeSlot && props.appearance?.[block.themeSlot]);
     return Boolean(block.text ?? (block.kind === 'heading' ? props.appearance?.heading : props.appearance?.description));
@@ -242,6 +242,8 @@ function variantArt(block: Extract<WorkspaceHomeBlock, { kind: 'artwork' }>, var
             </UButton>
             <GeneratedHomeWidget v-else-if="block.kind === 'generated'" in-grid :block="block" :html="draftWidgetHtml(draftImages?.[block.assetId])"
                 :preview="editing || preview" :preview-workspace-id="previewWorkspaceId" :can-edit="canEdit" @prompt="emit('prompt', $event)" />
+            <!-- Reserve the tile during a swipe without running an inactive plugin. -->
+            <div v-else-if="block.kind === 'widget' && !active" class="workspace-chat-home-widget" aria-hidden="true" />
             <div v-else-if="block.kind === 'widget'" class="workspace-chat-home-widget">
                 <NuxtErrorBoundary v-if="widgetAvailable(block)">
                     <!-- Trusted plugins draw their own Vue widget; portable ones send UI data. -->
