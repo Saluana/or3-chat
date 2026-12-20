@@ -1899,7 +1899,7 @@ function activeTabShows(resource: WorkspaceResource): boolean {
         pane.mode === 'doc' && pane.documentId === resource.documentId;
 }
 
-async function initInitial(preserveWorkspaceRestore = false, linkedValidation?: LinkedValidation) {
+async function initInitial(preserveWorkspaceRestore = false, linkedValidation?: LinkedValidation, reloadTabId?: string) {
     if (!process.client) {
         hasSyncedInitial.value = true;
         return;
@@ -1917,7 +1917,7 @@ async function initInitial(preserveWorkspaceRestore = false, linkedValidation?: 
          getWorkspaceGeneration() === initialGeneration);
     const initialThreadId = props.initialThreadId;
     const initialDocumentId = props.initialDocumentId;
-    if (props.routeSync && workspaceTabsEnabled.value && resumeReloadedTab(preserveWorkspaceRestore)) {
+    if (preserveWorkspaceRestore && reloadTabId && reloadTabId === workspaceTabs.activeTabId.value) {
         hasSyncedInitial.value = true;
         updateUrl();
         return;
@@ -2208,16 +2208,16 @@ function rememberReloadTab(tabId?: string): void {
     }
 }
 
-function resumeReloadedTab(restored: boolean): boolean {
+function takeReloadTabId(): string | undefined {
     const history = router.options.history;
     const intent = history.state.or3ReloadTab;
-    if (!intent || typeof intent !== 'object' || Array.isArray(intent)) return false;
+    if (!intent || typeof intent !== 'object' || Array.isArray(intent)) return;
     history.replace(history.location, { or3ReloadTab: null });
     const [navigation] = performance.getEntriesByType('navigation') as PerformanceNavigationTiming[];
     const scope = `${workspaceScopeId.value ?? 'local'}\0${resolvedProfile.value.id}`;
-    return restored && navigation?.type === 'reload' &&
+    return navigation?.type === 'reload' &&
         intent.path === window.location.pathname && intent.scope === scope &&
-        intent.tabId === workspaceTabs.activeTabId.value;
+        typeof intent.tabId === 'string' ? intent.tabId : undefined;
 }
 
 /** `replace` keeps focus moves between visible split panes out of history. */
@@ -3476,6 +3476,7 @@ onMounted(async () => {
             const result = await waitForLinkedRecord(props.initialThreadId ? 'chat' : 'doc', initialLink);
             applyInitialRoute = result !== 'cancelled' && startPath === route.path && startBinding === deepLinkScopeKey.value;
         }
+        const reloadTabId = props.routeSync && workspaceTabsEnabled.value ? takeReloadTabId() : undefined;
         let restoredWorkspaceTabs = false;
         let linkedValidation: LinkedValidation | undefined;
         if (workspaceTabsEnabled.value) {
@@ -3489,6 +3490,7 @@ onMounted(async () => {
             const linkStillCurrent = () => startPath === route.path && startBinding === deepLinkScopeKey.value &&
                 linkRestoreGeneration === getWorkspaceGeneration();
             restoredWorkspaceTabs = await workspaceTabs.restore({
+                reloadTabId,
                 linked: props.routeSync && applyInitialRoute && linkKind && initialLink ? async () => {
                     const result = !props.validateInitial ? Promise.resolve<ValidationStatus>('found')
                         : linkKind === 'chat' ? validateThread(initialLink) : validateDocument(initialLink);
@@ -3521,7 +3523,7 @@ onMounted(async () => {
         // Only a linked item depends on the account and workspace it was checked in.
         const linkGeneration = getWorkspaceGeneration();
         if (applyInitialRoute && startPath === route.path && (!initialLink || startBinding === deepLinkScopeKey.value))
-            await initInitial(restoredWorkspaceTabs, linkedValidation);
+            await initInitial(restoredWorkspaceTabs, linkedValidation, reloadTabId);
         hasSyncedInitial.value = true;
         syncTheme();
         ensureAtLeastOne();

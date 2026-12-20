@@ -684,6 +684,19 @@ describe('tab restoration lookup ownership', () => {
         return bound;
     }
 
+    it.each([
+        ['saved', 'saved'],
+        ['stale', 'linked'],
+    ] as const)('honors reload selection %s only when it matches the saved active tab', async (reloadTabId, expected) => {
+        const fake = createHost();
+        const bound = recordBinds(fake);
+        const storage = { getItem: () => savedChats(['saved', 'linked', 'stale'], 'saved'), setItem() {} };
+        const tabs = createTabs(fake, { storage });
+        await tabs.restore({ reloadTabId, linked: async () => ({ kind: 'chat', threadId: 'linked' }) });
+        expect(tabs.activeTabId.value).toBe(expected);
+        expect(bound).toEqual([['pane-a', { kind: 'chat', threadId: expected }]]);
+    });
+
     it('binds a linked record in place of the saved active tab, which never binds', async () => {
         const fake = createHost();
         const bound = recordBinds(fake);

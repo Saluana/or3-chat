@@ -4386,3 +4386,44 @@ test.describe('mobile chat navigation', () => {
         await expect(nav).toHaveCount(0);
     });
 });
+
+for (const target of ['chat', 'docs'] as const) {
+    test(`immediate refresh restores the selected ${target} tab`, async ({ page }) => {
+        test.setTimeout(120_000);
+        await page.goto(`${chatPage}?workspace=1&model=plain&imagehistory=1`);
+        await expect(page.getByTestId('production-chat-journey')).toBeVisible({ timeout: 45_000 });
+        const ids = await page.evaluate(() => ({
+            chat: localStorage.getItem('or3:e2e:production-chat-thread'),
+            docs: localStorage.getItem('or3:e2e:workspace-document'),
+        }));
+        expect(ids.chat && ids.docs).toBeTruthy();
+        const source = target === 'chat' ? 'docs' : 'chat';
+        const title = { chat: 'Image conversation', docs: 'Workspace evidence' };
+        const content = {
+            chat: page.getByText('It is a single dark pixel.', { exact: true }),
+            docs: page.getByText('The saffron decision is to preserve the original source.', { exact: true }),
+        };
+        for (const kind of [target, source]) {
+            await page.goto(`/${kind}/${ids[kind]}`);
+            await expect(content[kind].first()).toBeVisible({ timeout: 25_000 });
+            const welcome = page.getByRole('button', { name: 'Dismiss welcome' });
+            if (await welcome.isVisible()) await welcome.click();
+        }
+        const tab = page.locator('.workspace-tab').filter({ hasText: title[target] });
+        await expect(tab).toHaveAttribute('aria-selected', 'false');
+        // Reload inside the renderer. A round trip to the test runner can let the router catch up.
+        await tab.evaluate(button => {
+            const observer = new MutationObserver(() => {
+                if (button.getAttribute('aria-selected') !== 'true') return;
+                observer.disconnect();
+                location.reload();
+            });
+            observer.observe(button, { attributes: true, attributeFilter: ['aria-selected'] });
+        });
+        await Promise.all([page.waitForEvent('domcontentloaded', { timeout: 15_000 }), tab.click()]);
+        expect(await page.evaluate(() => (performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming).type)).toBe('reload');
+        await expect(tab).toHaveAttribute('aria-selected', 'true', { timeout: 15_000 });
+        await expect(content[target].first()).toBeVisible();
+        expect(new URL(page.url()).pathname).toBe(`/${target}/${ids[target]}`);
+    });
+}

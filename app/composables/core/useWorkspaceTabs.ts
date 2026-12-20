@@ -145,6 +145,8 @@ export interface WorkspaceTabsOptions {
 }
 
 export interface WorkspaceTabsRestoreOptions {
+    /** Selection recorded on this history entry while the previous URL was still visible. */
+    reloadTabId?: string;
     /**
      * A linked record (for example `/chat/:id`) to show in the active pane
      * instead of the saved active tab, so the saved tab never paints first.
@@ -667,7 +669,10 @@ export function useWorkspaceTabs(options: WorkspaceTabsOptions) {
             paneLimit: options.paneLimit.value,
             isMobile: options.isMobile.value,
         });
-        if (linked) restored = showLinkedResource(restored, linked);
+        // Check the validated layout before the old URL can replace its active tab.
+        if (linked && restored.activeTabId !== restoreOptions.reloadTabId) {
+            restored = showLinkedResource(restored, linked);
+        }
         commit(restored);
         restoreOptions.onCommitted?.();
         if (restored.activePaneId) options.host.focusPane(restored.activePaneId);
