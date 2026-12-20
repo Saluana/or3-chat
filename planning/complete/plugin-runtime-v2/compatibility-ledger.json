@@ -2836,7 +2836,7 @@
     },
     {
       "source": "app/composables/index.ts",
-      "apiSha256": "26571ca195160bdf321ad16ff3d28ac03cfa2b67eb95b7baec978e23bddc10e3",
+      "apiSha256": "11b320f1bdb64f862fed55ddd1dc11976811237cc4489341ea5f44bdcd9456c8",
       "runtime": "client",
       "publicPaths": [
         "~/composables"
@@ -6891,7 +6891,7 @@
               "resolvedReturnType": null,
               "declaration": {
                 "source": "app/composables/chat/useAiSettings.ts",
-                "line": 333,
+                "line": 335,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function useAiSettings();"
               }
@@ -6900,7 +6900,7 @@
           "declarations": [
             {
               "source": "app/composables/chat/useAiSettings.ts",
-              "line": 333,
+              "line": 335,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function useAiSettings();"
             }
