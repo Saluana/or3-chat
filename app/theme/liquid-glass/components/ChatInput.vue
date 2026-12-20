@@ -168,9 +168,11 @@ defineOptions({ inheritAttrs: false });
     transition-property: background-color, box-shadow, opacity, transform;
 }
 
-/* Hover softens the fill instead of growing the button. */
-:deep(.liquid-glass2-chat-dropper .chat-input-send-btn:hover:not(:disabled)) {
-    background: color-mix(in srgb, var(--md-primary) 80%, var(--md-surface)) !important;
+/* Keep the glass gradient opaque throughout the hover transition. */
+@media (hover: hover) {
+    :deep(.liquid-glass2-chat-dropper .chat-input-send-btn:hover:not(:disabled, [aria-disabled='true'])) {
+        --lg-action-fill: var(--md-primary-hover);
+    }
 }
 
 :deep(.liquid-glass2-chat-dropper .chat-input-stop-btn:hover) {
