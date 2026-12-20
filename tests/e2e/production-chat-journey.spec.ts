@@ -4612,3 +4612,31 @@ test('sole blank chat keeps its draft without asking to discard', async ({ page 
     await expect(input).toHaveText('keep this draft');
     expect(questions).toEqual([]);
 });
+
+test('composer drag selection survives release over the left controls', async ({ page }) => {
+    await page.goto(`${chatPage}?workspace=1&model=plain`);
+    const input = page.getByRole('textbox', { name: 'Message input' });
+    await input.click();
+    await expect(input).toHaveClass(/ProseMirror/);
+    for (const control of ['.chat-input-settings-btn', '.chat-input-attachment-btn']) {
+        await input.fill('hello friend');
+        const start = await input.evaluate(el => {
+            const range = document.createRange();
+            range.selectNodeContents(el.querySelector('p')!);
+            const rect = range.getBoundingClientRect();
+            return { x: rect.right + 2, y: rect.top + rect.height / 2 };
+        });
+        const button = await page.locator(control).boundingBox();
+        if (!button) throw new Error('Missing composer control');
+        await page.mouse.move(start.x, start.y);
+        await page.mouse.down();
+        await page.mouse.move(button.x + button.width / 2, button.y + button.height / 2, { steps: 12 });
+        await page.mouse.up();
+        // Let the editor finish processing the click, including deferred focus.
+        await page.evaluate(() => new Promise<void>(resolve =>
+            requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+        expect(await page.evaluate(() => window.getSelection()?.toString())).toBe('hello friend');
+        await page.keyboard.type('replacement');
+        await expect(input).toHaveText('replacement');
+    }
+});

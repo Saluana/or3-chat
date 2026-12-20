@@ -2115,6 +2115,11 @@ const handleContainerClick = (event: MouseEvent) => {
         el = el.parentElement;
     }
 
+    // A drag from the editor to a toolbar button clicks their common ancestor.
+    // Focusing the end here would collapse the selection on the next frame.
+    const selection = window.getSelection();
+    if (selection && !selection.isCollapsed && editorContainer.value?.contains(selection.anchorNode)) return;
+
     // Focus the editor
     if (editor.value) {
         editor.value.commands.focus('end');
