@@ -1,7 +1,7 @@
 <template>
     <!-- Tooltips open on hover or keyboard focus, not when a dialog hands focus back to its trigger. -->
     <UApp
-        :toaster="{ position: 'top-right' }"
+        :toaster="{ position: 'top-right', ui: { viewport: 'mt-(--or3-safe-top)' } }"
         :tooltip="{ ignoreNonKeyboardFocus: true }"
     >
         <UTheme :props="componentDefaults">

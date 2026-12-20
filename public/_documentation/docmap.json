@@ -23,7 +23,7 @@
                     "category": "Start here",
                     "categoryOrder": 0,
                     "order": 1,
-                    "summary": "Swipe between mobile tabs, use navigation and composer controls while drafting, connect OpenRouter, choose a model, send a message, enable decision-model system prompt selection, configure per-chat plugin and connector switches, pin chats and documents, and recover drafts and saved work."
+                    "summary": "Swipe to close the mobile sidebar or switch tabs, use navigation and composer controls while drafting, connect OpenRouter, choose a model, send a message, enable decision-model system prompt selection, configure per-chat plugin and connector switches, pin chats and documents, and recover drafts and saved work."
                 },
                 {
                     "name": "command-palette.md",
@@ -681,7 +681,7 @@
                     "title": "Workspace start screen",
                     "category": "Workspaces",
                     "order": 2,
-                    "summary": "Add widgets, preview desktop and phone layouts, close the editor with a private draft or publish to your workspace. Save widgets and resolve draft conflicts. Learn when widgets are ready, how sandboxed designs load, what requires a connection and how to manage local progress, live sources, alerts, connectors and tools."
+                    "summary": "Add widgets, preview desktop and phone layouts, close the editor with a private draft or publish to your workspace. Save widgets, review external links and resolve draft conflicts. Learn when widgets are ready, how sandboxed designs load, what requires a connection and how to manage local progress, live sources, alerts, connectors and tools."
                 },
                 {
                     "name": "provider-sqlite.md",

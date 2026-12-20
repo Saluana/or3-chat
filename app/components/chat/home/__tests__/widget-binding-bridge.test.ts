@@ -18,12 +18,13 @@ vi.mock('@vueuse/core', async original => ({
     ...await original<typeof import('@vueuse/core')>(), useElementVisibility: () => ref(true),
 }));
 
-it('relays approved values into the ready frame and clears them on disconnect', async () => {
+it.each([true, false])('confirms approved links and clears them on disconnect (mobile=%s)', async mobile => {
+    vi.stubGlobal('matchMedia', () => ({ matches: mobile, addEventListener: vi.fn(), removeEventListener: vi.fn() }));
     const send = vi.fn();
     const port = { postMessage: send, close: vi.fn(), onmessage: (_e: { data: unknown }) => {} };
     vi.stubGlobal('MessageChannel', class { port1 = port; port2 = { close: vi.fn() }; });
     vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
-    const values = { ':price': [17], ':page': ['https://example.org/story'] };
+    const values = { ':price': [17], ':page': ['https://example.org/story', 'https://example.org/other'] };
     const fetch = vi.fn().mockResolvedValue({ rows: [], values });
     vi.stubGlobal('$fetch', fetch);
     const html = '<a data-href="page" data-bind="price"></a>';
@@ -32,7 +33,12 @@ it('relays approved values into the ready frame and clears them on disconnect', 
         assetId: crypto.randomUUID(), id: crypto.randomUUID() });
     const wrapper = mount(GeneratedHomeWidget, {
         props: { block, html, preview: true, previewWorkspaceId: 'ws' },
-        global: { stubs: { UButton: { template: '<button><slot /></button>' }, UPopover: true } },
+        global: { stubs: {
+            UButton: { props: ['to'], template: '<a v-if="to" :href="to"><slot /></a><button v-else><slot /></button>' },
+            UPopover: true, UIcon: true,
+            UModal: { template: '<section data-modal><slot name="content" /></section>' },
+            USlideover: { template: '<section data-sheet><slot name="content" /></section>' },
+        } },
     });
     try {
         const sandbox = wrapper.get('iframe').element;
@@ -58,11 +64,18 @@ it('relays approved values into the ready frame and clears them on disconnect', 
         expect(wrapper.find('a').exists()).toBe(false);
         port.onmessage({ data: { link: 'https://example.org/story' } });
         await nextTick();
+        const surface = wrapper.get(mobile ? '[data-sheet]' : '[data-modal]');
+        expect(surface.text()).toContain('Open external link?');
+        expect(surface.text()).toContain('example.org');
+        port.onmessage({ data: { link: 'https://example.org/other' } });
+        await nextTick();
+        expect(wrapper.get('a').attributes('target')).toBe('_blank');
         expect(wrapper.get('a').attributes('href')).toBe('https://example.org/story');
         expect(wrapper.get('a').attributes('rel')).toBe('noopener noreferrer');
         const frame = wrapper.get('iframe').element;
         active.value = false;
         await nextTick();
+        expect(wrapper.find('a').exists()).toBe(false);
         active.value = true;
         await nextTick();
         expect(wrapper.get('iframe').element).toBe(frame);

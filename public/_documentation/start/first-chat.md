@@ -6,6 +6,8 @@ If you start on the OR3 website, type a question and press **Enter** or the blue
 
 With workspace tabs enabled, `/chat#or3-draft-SGVsbG8gdGhlcmU` opens “Hello there” as a draft. The fragment contains up to 2,000 characters of single-line plain text encoded as unpadded Base64url (UTF-8). The link never sends a message automatically. Anyone who can see the link can read the draft, so keep sensitive details out of it.
 
+To close the sidebar on a phone, swipe left from the right edge. Drag back toward the edge before lifting your finger to keep the sidebar open.
+
 On phones with multiple workspace tabs open, swipe left for the next tab or right for the previous one. Swipe across the tab title if you're editing text, scrolling sideways, or using an embedded app. A short, slow drag snaps back. The first and last tabs stay at the ends.
 
 Switching tabs on mobile updates the current browser history entry. You can still use the browser's navigation buttons to visit earlier pages.

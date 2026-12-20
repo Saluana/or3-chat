@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { publicWidgetUrl, type BindingValues } from '~~/shared/workspace-chat-home/source';
+import WidgetLinkDialog from './WidgetLinkDialog.vue';
 import SaveHomeWidget from './SaveHomeWidget.vue';
 import HomeSource from './HomeSource.vue';
 import { useNuxtApp } from '#imports';
@@ -75,6 +76,7 @@ const documentKey = ref(0);
 const serializedFields = computed(() => props.block.fields?.length ? JSON.stringify(props.block.fields) : '');
 watch([scope, revision, () => identity.value?.userId, () => identity.value?.workspaceId,
     () => props.html, () => props.block.id, () => props.block.assetId, serializedFields], () => {
+    destination.value = '';
     documentKey.value++;
     ready.value = false;
     measuredHeight.value = initialWidgetHeight;
@@ -224,7 +226,7 @@ function startFrame(host: HTMLIFrameElement, loaded = false) {
             }
         } else if (typeof event.data?.link === 'string') {
             const url = publicWidgetUrl(event.data.link);
-            if (url && visible.value && viewActive.value && props.block.source?.bindings?.some(b =>
+            if (!destination.value && url && visible.value && viewActive.value && props.block.source?.bindings?.some(b =>
                 b.link && liveValues.value?.[(b.repeat ?? '') + ':' + b.path]?.includes(url))) destination.value = url;
             return;
         }
@@ -304,11 +306,7 @@ function startFrame(host: HTMLIFrameElement, loaded = false) {
         </div>
         <UButton v-if="!inGrid && ready && measuredHeight > 480" size="xs" variant="ghost"
             :aria-expanded="expanded" @click="expanded = !expanded">{{ expanded ? 'Collapse widget' : 'Expand widget' }}</UButton>
-        <div v-if="destination" class="flex flex-wrap items-center gap-2 text-sm" role="status">
-            <a class="break-all underline" :href="destination" target="_blank" rel="noopener noreferrer"
-                @click="destination = ''">Open {{ destination }} ↗</a>
-            <button type="button" @click="destination = ''">Cancel</button>
-        </div>
+        <WidgetLinkDialog v-if="destination" :destination="destination" @close="destination = ''" />
         <!-- Start approved data reads alongside the frame. Keep the source
              mounted during eviction, and reveal its controls with the design. -->
         <div v-if="rendered || (admitted && !failed)" v-show="ready" :inert="!ready || undefined">

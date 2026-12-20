@@ -180,6 +180,7 @@
 import { disclosureMotionDuration, makeLeavingInert } from '~/utils/motion';
 import { ref, computed, onMounted, onBeforeUnmount, watch, nextTick, provide, type CSSProperties } from 'vue';
 import { useResizeObserver, useEventListener, useMediaQuery } from '@vueuse/core';
+import { bindDrawerSwipe } from '~/utils/sidebar/drawer-swipe';
 import { standalonePhoneHeight } from '~/utils/standalone-phone-height';
 import SidebarHeader from './sidebar/SidebarHeader.vue';
 import ResizeHandle from './sidebar/ResizeHandle.vue';
@@ -531,6 +532,10 @@ function onSidebarKeydown(event: KeyboardEvent): void {
         }
     }
 }
+
+watch(() => mobileDrawerOpen.value && props.side === 'left' && sidebarElement.value, (drawer, _, cleanup) => {
+    if (drawer) cleanup(bindDrawerSwipe(drawer, close));
+});
 
 watch(mobileDrawerOpen, async (isOpen) => {
     clearTimeout(mobileDrawerTransitionTimer);
