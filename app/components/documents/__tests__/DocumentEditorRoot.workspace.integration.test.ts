@@ -269,7 +269,7 @@ describe('mounted document editor workspace lifecycle', () => {
                 expect((await dbA.posts.get(documentId))?.content).toContain('First pane committed body plus the second pane');
                 await vi.waitFor(() => expect(firstEditor.getText()).toBe('First pane committed body plus the second pane'));
             } else {
-                await expect(second.ensureLocalDurability()).rejects.toThrow(/another pane/i);
+                await expect(second.ensureLocalDurability()).rejects.toThrow(/another tab or pane/i);
                 expect(peerEditor.getText()).toBe('A original body with an independent draft');
                 expect((await dbA.posts.get(documentId))?.content).toContain('First pane committed body');
                 expect(peer.get('[role="alert"]').text()).toContain('Save a local copy');
