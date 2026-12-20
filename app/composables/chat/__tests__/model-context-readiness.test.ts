@@ -165,6 +165,49 @@ describe('existing catalog context readiness', () => {
         }
     });
 
+    it('keeps a published provider catalog through a failed refresh before the cache write finishes', async () => {
+        testRuntimeConfig.value.public.ssrAuthEnabled = true;
+        const direct = sdkModelToLocal(sdkModel(32_000, '@openai/gpt-5.4-mini'));
+        const routed = sdkModelToLocal(sdkModel(64_000, 'catalog/model'));
+        let refreshing = false;
+        let releaseWrite!: () => void;
+        let writing!: () => void;
+        const writeGate = new Promise<void>(resolve => { releaseWrite = resolve; });
+        const writeStarted = new Promise<void>(resolve => { writing = resolve; });
+        const originalSet = kv.set;
+        const set = vi.spyOn(kv, 'set').mockImplementation(async (...args) => {
+            if (args[0] === MODELS_CACHE_KEY) { writing(); await writeGate; }
+            return originalSet(...args);
+        });
+        const failed = () => new Response('', { status: 503 });
+        vi.stubGlobal('fetch', vi.fn(async (url: string) => url === '/api/openai/models'
+            ? (refreshing ? failed() : Response.json([direct]))
+            : (refreshing ? Response.json([routed]) : failed())));
+        try {
+            const store = useModelStore();
+            await store.fetchModels({ force: true });
+            await writeStarted;
+            expect(await kv.get(MODELS_CACHE_KEY)).toBeUndefined();
+            const original = await store.resolveContextModel(direct.id);
+            expect(original).toMatchObject({ ok: true, source: 'openai-live' });
+
+            refreshing = true;
+            await store.fetchModels({ force: true });
+            await vi.waitFor(() => {
+                expect(store.catalog.value.map(row => row.id).sort()).toEqual([direct.id, routed.id].sort());
+                expect(store.platformStatus.value).toMatchObject({ openai: 'stale', openrouter: 'ready' });
+            });
+            expect(await store.resolveContextModel(direct.id)).toMatchObject({
+                ok: true, source: 'openai-cache', fetchedAt: original.ok ? original.fetchedAt : null,
+            });
+        } finally {
+            releaseWrite();
+            await Promise.allSettled(set.mock.results.map(result => result.value));
+            set.mockRestore();
+            vi.unstubAllGlobals();
+        }
+    });
+
     it('preserves each platform timestamp through a slow stale merge and cache reload', async () => {
         testRuntimeConfig.value.public.ssrAuthEnabled = true;
         const fetchedAt = Date.now() - 3_600_001;
