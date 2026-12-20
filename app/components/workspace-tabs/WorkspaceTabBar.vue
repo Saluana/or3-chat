@@ -108,6 +108,7 @@
         >
             <button
                 type="button"
+                ref="overflowTrigger"
                 class="workspace-tab-overflow-button"
                 :aria-label="`All tabs (${tabs.length})`"
                 :title="`All tabs (${tabs.length})`"
@@ -119,7 +120,10 @@
                 <div
                     class="or3-action-menu flex flex-col gap-0.5 p-1.5 w-[300px] max-h-[60vh] overflow-y-auto"
                     role="menu"
+                    ref="overflowMenu"
                     aria-label="All tabs"
+                    @keydown.esc.stop.prevent="closeOverflowMenu"
+                    @keydown="onMenuKeydown"
                 >
                     <button
                         v-for="tab in tabs"
@@ -159,7 +163,7 @@
                 :style="contextMenuStyle"
                 role="menu"
                 :aria-label="`Actions for ${contextMenuTitle}`"
-                @keydown="onContextMenuKeydown"
+                @keydown="onMenuKeydown"
             >
                 <button role="menuitem" type="button" @click="runContext('close')">Close tab</button>
                 <button role="menuitem" type="button" @click="runContext('close-other')">Close other tabs</button>
@@ -832,6 +836,16 @@ if (typeof window !== 'undefined') {
 const hiddenStart = ref(false);
 const hiddenEnd = ref(false);
 const overflowOpen = ref(false);
+const overflowMenu = ref<HTMLElement | null>(null);
+const overflowTrigger = ref<HTMLButtonElement | null>(null);
+function closeOverflowMenu() {
+    overflowOpen.value = false;
+    overflowTrigger.value?.focus();
+}
+// Reopening during the exit transition reuses the menu, skipping mount autofocus.
+watch([overflowOpen, overflowMenu], ([open, menu]) => {
+    if (open && menu) contextMenuItems(menu)[0]?.focus();
+}, { flush: 'post' });
 function selectOverflowTab(tabId: string): void {
     overflowOpen.value = false;
     emit('activate', tabId, 'pointer');
@@ -886,16 +900,16 @@ function openContextMenu(event: MouseEvent, tabId: string): void {
     contextMenu.value = { tabId, x: event.clientX, y: event.clientY };
 }
 
-function contextMenuItems(): HTMLButtonElement[] {
+function contextMenuItems(menu = contextMenuElement.value): HTMLButtonElement[] {
     return Array.from(
-        contextMenuElement.value?.querySelectorAll<HTMLButtonElement>(
+        menu?.querySelectorAll<HTMLButtonElement>(
             '[role="menuitem"]:not(:disabled)'
         ) ?? []
     );
 }
 
-function onContextMenuKeydown(event: KeyboardEvent): void {
-    const items = contextMenuItems();
+function onMenuKeydown(event: KeyboardEvent): void {
+    const items = contextMenuItems(event.currentTarget as HTMLElement);
     if (!items.length) return;
     const currentIndex = items.indexOf(
         document.activeElement as HTMLButtonElement

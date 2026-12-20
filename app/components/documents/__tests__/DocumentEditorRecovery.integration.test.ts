@@ -15,13 +15,13 @@ import DocumentInspector from '~/components/documents/DocumentInspector.vue';
 import { getActiveDocumentEditorSession } from '~/composables/documents/useDocumentEditorSessions';
 import ToolbarButton from '~/components/documents/ToolbarButton.vue';
 
-const controls = vi.hoisted(() => ({ checkpoint: vi.fn(), status: undefined as any }));
+const controls = vi.hoisted(() => ({ checkpoint: vi.fn(), status: undefined as any, pending: undefined as unknown as import('vue').Ref<number> }));
 vi.mock('~/composables/useIcon', () => ({ useIcon: (name: string) => ref(name) }));
 vi.mock('~/composables/core/useResponsiveState', () => ({ useResponsiveState: () => ({ isMobile: ref(false), hydrated: ref(true) }) }));
 vi.mock('~/db/document-revisions', () => ({ createDocumentRevision: controls.checkpoint }));
 vi.mock('~/composables/documents/useDocumentAiAgent', () => ({ useDocumentAiAgent: () => ({
     status: controls.status = ref('idle'), error: ref(''), tokenEstimate: ref(0), proposal: ref(null),
-    stale: ref(false), accepting: ref(false), agentStatus: ref(''), pendingHunkCount: ref(0), focusedHunkId: ref(null),
+    stale: ref(false), accepting: ref(false), agentStatus: ref(''), pendingHunkCount: controls.pending = ref(0), focusedHunkId: ref(null),
     reset() {}, abort() {}, syncScopeHighlight() {},
 }) }));
 
@@ -75,6 +75,21 @@ it('preserves intervening typing while history restore prepares its checkpoint',
     expect(editor.getText()).toContain('NEW TYPING WHILE RESTORING');
     expect((await db.posts.get(id))?.content).not.toContain('Historical body');
     expect(JSON.stringify(controls.checkpoint.mock.calls[0]![0])).not.toContain('NEW TYPING');
+});
+
+it('warns on unload only while AI edits await review and never commits the proposal', async () => {
+    await mountEditor();
+    const unload = () => window.dispatchEvent(new Event('beforeunload', { cancelable: true }));
+    expect(unload()).toBe(true);
+    controls.status.value = 'preview';
+    controls.pending.value = 1;
+    await nextTick();
+    expect(unload()).toBe(false);
+    expect((await db.posts.get(id))?.content).toContain('Current saved body');
+    controls.pending.value = 0;
+    controls.status.value = 'idle';
+    await nextTick();
+    expect(unload()).toBe(true);
 });
 
 it('refuses toolbar mutations while the AI preview has locked the editor', async () => {
@@ -145,6 +160,7 @@ it('recovers a stale buffer into a separate copy, preserves the remote save and 
     const copies = await db.posts.where('postType').equals('doc').and(row => row.id !== id).toArray();
     expect(copies).toHaveLength(1);
     expect(copies[0]!.content).toContain('My unsaved local draft');
+    expect(wrapper.get('a[target="_blank"]').attributes('href')).toBe('/docs/' + copies[0]!.id);
     editor.commands.setTextSelection(editor.state.doc.content.size - 1);
     editor.commands.insertContent(' continued editing');
     await getActiveDocumentEditorSession(id, 'audit-tab')!.ensureLocalDurability();

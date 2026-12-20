@@ -3,6 +3,9 @@
         <Transition name="or3-fade">
         <div v-show="!detailModel" class="settings-page-view" :inert="Boolean(detailModel)">
             <div class="settings-page-toolbar">
+                <p v-if="props.setsChatDefault" class="mb-2 text-sm">
+                    Your choice applies to this chat and sets the default. Other chats with a chat or project override keep their model.
+                </p>
                 <UInput
                     v-model="query"
                     v-bind="theme.searchProps.value"
@@ -205,6 +208,7 @@ const props = defineProps<{
     selectedModel?: string;
     detailId?: string | null;
     disabled?: boolean;
+    setsChatDefault?: boolean;
     modelFilter?: (model: OpenRouterModel) => boolean;
 }>();
 

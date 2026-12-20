@@ -260,7 +260,7 @@ describe('ChatSettingsPopover options layout', () => {
     it('opens the Models page from the current-model row and returns after a choice', async () => {
         const wrapper = mountPopover({ containerWidth: 360 });
         const trigger = wrapper.find('[aria-label="Current model"]');
-        expect(trigger.text()).toContain('Current model for this chat');
+        expect(trigger.text()).toContain('Also sets the default model');
 
         await trigger.trigger('click');
         expect(wrapper.find('.chat-settings-title').text()).toBe('Models');

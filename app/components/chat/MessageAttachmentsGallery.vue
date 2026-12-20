@@ -73,23 +73,33 @@
                         thumbs[h]?.status === 'ready'
                     "
                 >
-                    <img
-                        :id="`attachment-image-${index}`"
-                        :src="thumbs[h].url"
-                        :data-file-hash="h"
-                        :width="thumbs[h].width"
-                        :height="thumbs[h].height"
-                        :style="
-                            thumbs[h].width && thumbs[h].height
-                                ? {
-                                      aspectRatio: `${thumbs[h].width} / ${thumbs[h].height}`,
-                                  }
-                                : undefined
-                        "
-                        :alt="fileName(h, index) || 'file ' + h.slice(0, 8)"
-                        class="message-attachment-image object-cover w-full h-full"
-                        draggable="false"
-                    />
+                    <div class="flex flex-col items-center w-full h-full">
+                        <img
+                            :id="`attachment-image-${index}`"
+                            :src="thumbs[h].url"
+                            :data-file-hash="h"
+                            :width="thumbs[h].width"
+                            :height="thumbs[h].height"
+                            :style="
+                                thumbs[h].width && thumbs[h].height
+                                    ? {
+                                          aspectRatio: `${thumbs[h].width} / ${thumbs[h].height}`,
+                                      }
+                                    : undefined
+                            "
+                            :alt="fileName(h, index) || 'file ' + h.slice(0, 8)"
+                            class="message-attachment-image object-contain w-full min-h-0 flex-1"
+                            draggable="false"
+                        />
+                        <button
+                            type="button"
+                            class="shrink-0 underline underline-offset-2 px-1 py-1.5 text-xs font-medium"
+                            :disabled="downloading[h]"
+                            @click.stop="downloadAttachment(h, index)"
+                        >
+                            {{ downloading[h] ? 'Downloading…' : 'Download original' }}
+                        </button>
+                    </div>
                 </template>
                 <template v-else-if="thumbs[h]?.status === 'error'">
                     <div

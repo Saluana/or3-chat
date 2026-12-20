@@ -1803,3 +1803,21 @@ test('documents created from project chat messages join the project', async ({ p
     await writeFile(path, JSON.stringify(await membership(), null, 2));
     await info.attach('project-message-document', { path, contentType: 'application/json' });
 });
+
+test('project context survives reload on a document and respects returning to the list', async ({ page }) => {
+    await page.goto('/chat');
+    await page.getByRole('button', { name: 'Dismiss welcome' }).click({ timeout: 45000 });
+    await page.getByRole('complementary', { name: 'Navigation' })
+        .getByRole('button', { name: 'Projects', exact: true }).click();
+    await createProject(page, 'Reload project');
+    const projects = page.getByRole('region', { name: 'Projects', exact: true });
+    await projects.getByRole('button', { name: 'New in Reload project' }).click();
+    await page.getByRole('menuitem', { name: 'New document', exact: true }).click();
+    await expect(page).toHaveURL(/\/docs\/.+/);
+    await page.reload();
+    await expect(page.getByRole('textbox', { name: 'Document title' })).toBeVisible();
+    await expect(projects.getByRole('heading', { name: 'Reload project' })).toBeVisible();
+    await openAllProjects(page);
+    await page.reload();
+    await expect(projects.getByRole('button', { name: 'New project', exact: true })).toBeVisible();
+});

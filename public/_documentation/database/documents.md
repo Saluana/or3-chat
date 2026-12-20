@@ -29,7 +29,8 @@ The original stored content is preserved, with **Download original document** an
 **Try again** controls. A failed IndexedDB read remains a retryable error.
 
 When a save conflicts, **Save local copy and reload** first saves the local draft
-as a separate document in Files, then reloads the original. It preserves the
+as a separate document in Files, then reloads the original with the other tab
+or pane’s saved edits. Use **Open recovered copy** to review your local edits. It preserves the
 committed version and other panes' pending drafts. If the copy cannot be saved or
 the draft changes during recovery, the original pending draft remains retained.
 
@@ -41,6 +42,9 @@ missing image fails the export visibly instead of producing an incomplete copy.
 
 While Document AI works, its status appears above the input. The document gently
 pulses unless reduced motion is enabled. Use **Stop AI** to cancel.
+
+Review suggestions before leaving. Refreshing discards unreviewed suggestions
+and keeps the saved document unchanged. The browser may ask for confirmation.
 
 AI proposals retain the version and workspace/account identity of their frozen
 snapshot. Newer edits require regeneration. Partial approvals apply in proposal

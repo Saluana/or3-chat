@@ -80,6 +80,7 @@ describe('mounted thumbnail workspace consumers', () => {
         wrappers.push(wrapper);
         await vi.waitFor(() => expect(wrapper.get('img[alt^="file-hash:"]').attributes('src')).toBe('blob:original'));
         await vi.waitFor(() => expect(wrapper.get('.message-attachment-image').attributes('src')).toBe('blob:small'));
+        expect(wrapper.get('.message-attachment-image').classes()).toContain('object-contain');
     });
 
     it('hydrates a streaming inline image when its thumbnail becomes ready during a quiet throttle window', async () => {

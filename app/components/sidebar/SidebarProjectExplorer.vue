@@ -380,8 +380,30 @@ function saveFolder() {
         folderDialog.value = false;
     });
 }
-function requestRename(node: Node) {
-    if (node.folder) { openFolderDialog(node.folder, 'rename'); return; }
+// The menu item unmounts before the modal closes. Resolve the owning row
+// by its stable key because virtualization can replace the button meanwhile.
+let renameMenuOwner: Node | undefined;
+function restoreRenameFocus(event: Event) {
+    const owner = renameMenuOwner;
+    renameMenuOwner = undefined;
+    if (!owner) return; // F2 uses the dialog's normal opener restoration.
+    event.preventDefault();
+    requestAnimationFrame(() => {
+        const root = viewport.value;
+        if (!root?.isConnected || titleDialog.value || folderDialog.value) return;
+        const active = document.activeElement;
+        if (active && active !== document.body && !active.closest('[data-state="closed"]')) return;
+        const button = root.querySelector<HTMLButtonElement>(`[data-project-row="${CSS.escape(owner.key)}"] .tree-more`);
+        if (button && !button.disabled) button.focus({ preventScroll: true });
+        else void focusNode(owner);
+    });
+}
+function requestRename(node: Node, fromMenu = false) {
+    if (node.folder) {
+        renameMenuOwner = fromMenu ? node : undefined;
+        openFolderDialog(node.folder, 'rename');
+        return;
+    }
     if (!node.item) return;
     const item = node.item;
     void run(async () => {
@@ -389,6 +411,7 @@ function requestRename(node: Node) {
             : await origin.db.posts.get(item.item_id);
         origin.assertCurrent('write');
         if (!row || row.deleted) throw new Error('This item is unavailable.');
+        renameMenuOwner = fromMenu ? node : undefined;
         renameTarget.value = row;
         newTitle.value = row.title ?? '';
         titleDialog.value = true;
@@ -658,7 +681,7 @@ function menu(node: Node): MenuEntry[][] {
     }
     if (!origin.writable) return [items];
     if (node.item && single) {
-        items.push({ label: 'Rename', icon: editIcon.value, onSelect: () => requestRename(node) });
+        items.push({ label: 'Rename', icon: editIcon.value, onSelect: () => requestRename(node, true) });
         const child: ProjectTreeChild = { value: node.item.item_id, label: node.label, icon: node.icon,
             parentId: props.projectId, kind: node.item.kind === 'document' ? 'doc' : node.item.kind };
         for (const action of extensionActions.value) {
@@ -685,7 +708,7 @@ function menu(node: Node): MenuEntry[][] {
             ...(!props.compact ? [{ label: 'Add file', ariaLabel: 'Add file' + within, icon: uploadIcon.value, onSelect: () => emit('addFile', folder) }] : []),
             { label: 'New folder', ariaLabel: 'New folder' + within, icon: newFolderIcon.value, onSelect: () => openFolderDialog(folder) },
         );
-        items.push({ label: 'Rename folder', icon: editIcon.value, onSelect: () => openFolderDialog(folder, 'rename') });
+        items.push({ label: 'Rename folder', icon: editIcon.value, onSelect: () => requestRename(node, true) });
         removal.push({ label: 'Remove folder', ariaLabel: 'Remove folder, keep contents', icon: 'i-lucide-folder-minus', onSelect: () => requestRemoval(folder) });
     }
     return [create, items, removal].filter(group => group.length);
@@ -824,7 +847,7 @@ function recoveredLocation(node: Node) {
                 <UButton size="workspace" label="Remove from project" color="error" :loading="busy" @click="removeSelectedContents" />
             </template>
         </AppModal>
-        <AppModal v-model:open="folderDialog" :title="dialogMode === 'rename' ? 'Rename folder in ' + scopeLabel : 'New folder in ' + (folderTarget?.payload.name || projectName)">
+        <AppModal v-model:open="folderDialog" :content="{ onCloseAutoFocus: restoreRenameFocus }" :title="dialogMode === 'rename' ? 'Rename folder in ' + scopeLabel : 'New folder in ' + (folderTarget?.payload.name || projectName)">
             <form :id="folderFormId" @submit.prevent="saveFolder">
                 <UInput v-model="folderName" aria-label="Folder name" class="w-full" size="workspace" />
                 <UAlert v-if="error" role="alert" :description="error" color="error" variant="soft" class="mt-3" />
@@ -835,7 +858,7 @@ function recoveredLocation(node: Node) {
                     type="submit" :disabled="!folderName.trim()" :loading="busy" />
             </template>
         </AppModal>
-        <AppModal v-model:open="titleDialog" :title="'Rename item in ' + scopeLabel">
+        <AppModal v-model:open="titleDialog" :content="{ onCloseAutoFocus: restoreRenameFocus }" :title="'Rename item in ' + scopeLabel">
             <form :id="titleFormId" @submit.prevent="saveContentTitle">
                 <p class="mb-3 text-sm text-muted">This changes the shared title wherever the item appears.</p>
                 <UInput v-model="newTitle" aria-label="Item title" class="w-full" size="workspace" />

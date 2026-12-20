@@ -424,6 +424,12 @@ describe('ChatInputDropper', () => {
                 .largeTextBlocks[0]?.wordCount).toBe(600);
             expect(editor.getJSON()).toEqual(original);
             expect(editor.state.selection.toJSON()).toEqual(selection);
+            const inline = wrapper.findAll('button').find(button => button.text() === 'Show in text field');
+            await inline!.trigger('click');
+            await flushPromises();
+            expect(editor.getText()).toContain('word '.repeat(600) + 'Read this');
+            expect(editor.state.doc.firstChild?.firstChild?.attrs.id).toBe('retained-file');
+            expect(editor.state.doc.firstChild?.lastChild?.marks[0]?.type.name).toBe('bold');
         } finally {
             wrapper.unmount();
             process.client = client;

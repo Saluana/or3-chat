@@ -290,6 +290,7 @@ export function useWorkspaceTabs(options: WorkspaceTabsOptions) {
             const outgoingTabId = before.paneBindings.get(paneId);
             let settleOutgoing: (() => void) | undefined;
             let outgoingSettled: Promise<void> | undefined;
+            let capturingOutgoing = false;
             let boundIncoming = false;
             if (outgoingTabId && outgoingTabId !== tabId) {
                 // The manifest already points at the incoming tab, but the
@@ -301,7 +302,9 @@ export function useWorkspaceTabs(options: WorkspaceTabsOptions) {
             }
             try {
                 if (outgoingTabId && outgoingTabId !== tabId) {
+                    capturingOutgoing = true;
                     await options.captureOutgoing?.(outgoingTabId, paneId, activation);
+                    capturingOutgoing = false;
                     if (!activation.isCurrent()) return abandonActivation(tabId);
                 }
                 await bindResourceToPane(
@@ -336,7 +339,12 @@ export function useWorkspaceTabs(options: WorkspaceTabsOptions) {
                     }
                     if (!activation.isCurrent()) return abandonActivation(tabId);
                 }
-                updateRuntime(tabId, {
+                // A refused save never attempted to load the destination.
+                const previous = before.runtime.get(tabId);
+                updateRuntime(tabId, capturingOutgoing ? {
+                    status: previous?.status === 'error' ? 'error' : 'idle',
+                    errorMessage: previous?.errorMessage,
+                } : {
                     status: 'error',
                     errorMessage:
                         error instanceof Error

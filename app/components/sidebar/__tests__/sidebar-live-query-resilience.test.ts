@@ -52,7 +52,7 @@ vi.mock('~/composables/sidebar/useSidebarProjectDisplay', () => ({
     useSidebarProjectDisplay: () => ({ displayProjects: ref([]) }),
 }));
 vi.mock('~/composables/sidebar/useProjectSidebar', () => ({
-    useProjectSidebar: () => ({ projectId: ref(''), returnTo: ref('home'), settingsRequest: ref(null) }),
+    useProjectSidebar: () => ({ syncProjectLocation: vi.fn(), projectId: ref(''), returnTo: ref('home'), settingsRequest: ref(null) }),
 }));
 vi.mock('~/utils/chat/tool-registry', () => ({ useToolRegistry: () => ({ listTools: ref([]) }) }));
 vi.mock('~/composables/chat/useModelStore', () => ({ useModelStore: () => ({ catalog: ref([]), favoriteModels: ref([]) }) }));

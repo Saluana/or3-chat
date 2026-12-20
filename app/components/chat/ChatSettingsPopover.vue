@@ -83,7 +83,7 @@
                                 {{ selectedModelLabel }}
                             </span>
                             <span class="chat-settings-row-description truncate">
-                                Current model for this chat
+                                Also sets the default model
                             </span>
                         </span>
                         <UIcon :name="iconChevronRight" class="chat-settings-option-chevron size-4 shrink-0" aria-hidden="true" />
@@ -274,6 +274,7 @@
         <Transition name="chat-settings-view" @before-leave="makeLeavingInert">
         <ChatSettingsModelsPage
             v-if="libraryPage === 'models'"
+            sets-chat-default
             :selected-model="selectedModel"
             :detail-id="detailModelId"
             :disabled="loading"

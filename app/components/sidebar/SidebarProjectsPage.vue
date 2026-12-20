@@ -107,7 +107,7 @@ function clearExplorerSearch() {
     query.value = '';
     if (props.sidebarQuery !== undefined) emit('update:sidebar-query', '');
 }
-const { projectId: id, returnTo, settingsRequest } = useProjectSidebar();
+const { projectId: id, returnTo, settingsRequest, syncProjectLocation } = useProjectSidebar();
 const { setActivePage } = useActiveSidebarPage();
 const config = useRuntimeConfig().public;
 const localSession = useLocalWorkspaceSession();
@@ -452,6 +452,7 @@ function openScope(): boolean {
     if (!signedOut) {
         try {
             scope = captureProjectOperation(controller.signal);
+            syncProjectLocation(scope.db.name);
             return true;
         } catch {
             connectionFailed.value = true;

@@ -185,7 +185,11 @@
 .editor-layout { position: relative; flex: 1; min-height: 0; display: flex; }
 .editor-scroll { position: relative; flex: 1; min-width: 0; overflow-y: auto; scroll-behavior: smooth; }
 .document-content--readonly :deep(.image-controls) { display: none; }
-.document-canvas { position: relative; width: min(var(--editor-canvas), calc(100% - 3rem)); min-height: 100%; margin: 0 auto; padding: clamp(2.5rem, 7cqw, 5.5rem) 0 12rem; }
+/* Share one row so the sticky composer also reaches the bottom on short documents. */
+.editor-scroll { display: grid; grid-template-columns: minmax(0, 1fr); }
+.document-canvas, .ai-composer-fade, .ai-composer-dock { grid-area: 1 / 1; }
+.ai-composer-fade, .ai-composer-dock { align-self: end; }
+.document-canvas { position: relative; width: min(var(--editor-canvas), calc(100% - 3rem)); margin: 0 auto; padding: clamp(2.5rem, 7cqw, 5.5rem) 0 12rem; }
 .document-title-field { width: 100%; font-size: clamp(2rem, 5cqw, 3rem); }
 /* Themes floor every textarea at 16px with !important; the title inherits its larger size from the field. */
 .document-title-field :deep(#document-title) { font-size: inherit !important; }
@@ -306,7 +310,7 @@
 .table-dialog-actions { width: 100%; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 0.5rem; }
 
 /* Match document-canvas width + centering at every container size. */
-.ai-composer-dock { position: sticky; z-index: 18; bottom: 1rem; width: min(var(--editor-canvas), calc(100% - 3rem)); margin: -10rem auto 1rem; pointer-events: none; }
+.ai-composer-dock { position: sticky; z-index: 18; bottom: 1rem; width: min(var(--editor-canvas), calc(100% - 3rem)); margin: 0 auto 1rem; pointer-events: none; }
 .ai-composer-dock > * { pointer-events: auto; }
 .ai-composer-dock > .document-ai-status {
     position: absolute;
@@ -346,7 +350,7 @@
 @keyframes document-ai-content-pulse { 50% { opacity: 0.92; } }
 /* Fade text into the composer instead of cutting it off at its edge. Spans the
    text column (themes may narrow the composer) and takes no space in the flow. */
-.ai-composer-fade { position: sticky; z-index: 17; bottom: 0; width: min(var(--editor-canvas), calc(100% - 3rem)); height: 7rem; margin: -7rem auto 0; background: linear-gradient(to bottom, transparent, var(--md-surface) 2.5rem); pointer-events: none; }
+.ai-composer-fade { position: sticky; z-index: 17; bottom: 0; width: min(var(--editor-canvas), calc(100% - 3rem)); height: 7rem; margin: 0 auto; background: linear-gradient(to bottom, transparent, var(--md-surface) 2.5rem); pointer-events: none; }
 .ai-composer-loading { padding: 0.8rem 1rem; border: var(--md-border-width) solid var(--md-border-color); border-radius: var(--chat-composer-border-radius, var(--md-border-radius-large, var(--md-border-radius))); background: var(--md-surface); color: var(--md-on-surface-variant); font-size: 0.72rem; box-shadow: 0 12px 35px rgb(0 0 0 / 10%); }
 
 .inspector-backdrop { display: none; }

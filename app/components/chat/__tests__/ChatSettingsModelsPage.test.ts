@@ -138,6 +138,14 @@ describe('ChatSettingsModelsPage', () => {
         store.loadPolicy.mockImplementation(async () => {});
     });
 
+    it('explains the shared default only for the chat picker', async () => {
+        const wrapper = mountPage();
+        expect(wrapper.text()).not.toContain('sets the default');
+        await wrapper.setProps({ setsChatDefault: true });
+        expect(wrapper.text()).toContain('sets the default');
+        wrapper.unmount();
+    });
+
     it('groups favorites, recent, and remaining chat models without counts', async () => {
         const wrapper = mountPage();
         await flushPromises();

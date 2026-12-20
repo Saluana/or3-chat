@@ -1,7 +1,7 @@
 <template>
     <div ref="rootElement" v-theme="'document.editor'" class="document-editor-root" data-context="document" :inert="externalWrite || switchingDocument || undefined">
         <div v-if="documentLoaded && (paneConflict || state.status === 'error' && (state.pendingTitle !== undefined || state.pendingContent !== undefined))" class="document-status-banner" role="alert">
-            <p>{{ paneConflict ? 'This document changed in another pane. Save a local copy to preserve your edits and reload the saved version.' : 'Your changes have not been saved locally.' }}</p>
+            <p>{{ paneConflict || state.lastError instanceof DocumentConflictError ? 'This document changed in another tab or pane. The original keeps the latest saved version. Save a local copy to keep your edits in a separate document.' : 'Your changes have not been saved locally.' }}</p>
             <UButton color="neutral" variant="soft" label="Discard local edits" :disabled="restoring || !!state.flushPromise" @click="discardLocalEdits" />
             <UButton color="neutral" variant="soft" label="Retry document save" :disabled="restoring" @click="retryLocalSave" />
             <UButton color="neutral" variant="soft" label="Save local copy and reload" :loading="restoring" @click="recoverLocalCopy" />
@@ -33,7 +33,10 @@
             <UButton v-if="state.status === 'error' || loadError" color="neutral" variant="soft" label="Try again" @click="loadActiveDocument(documentId)" />
             <UButton v-if="state.status === 'error' || loadError" color="neutral" variant="soft" label="Download original document" @click="downloadOriginalDocument" />
         </div>
-        <div v-if="recoveryMessage" class="document-status-banner" role="status">{{ recoveryMessage }}</div>
+        <div v-if="recoveryMessage" class="document-status-banner" role="status">
+            <span>{{ recoveryMessage }}</span>
+            <a v-if="recoveredId" :href="'/docs/' + encodeURIComponent(recoveredId)" target="_blank" rel="noopener" class="underline">Open recovered copy</a>
+        </div>
         <div v-if="restoreError" class="document-status-banner" role="alert">{{ restoreError }}</div>
         <template v-if="documentLoaded">
         <div
@@ -244,9 +247,12 @@
                 <div class="ai-composer-fade" aria-hidden="true" />
                 <div ref="aiComposerDock" class="ai-composer-dock" @focusin="aiComposerFocused = true" @focusout="onAiComposerFocusOut">
                     <div class="document-ai-status" role="status" aria-atomic="true">
-                        <span v-if="aiWorking" class="document-ai-status-pill">
-                            <span class="document-ai-status-spinner" aria-hidden="true" />
-                            {{ ai.agentStatus.value || (ai.status.value === 'preparing' ? 'Preparing your request…' : 'Working on your document…') }}
+                        <span v-if="aiWorking || aiEditingLocked" class="document-ai-status-pill">
+                            <span v-if="aiWorking || ai.accepting.value" class="document-ai-status-spinner" aria-hidden="true" />
+                            <span>
+                                <template v-if="aiWorking">{{ ai.agentStatus.value || (ai.status.value === 'preparing' ? 'Preparing your request…' : 'Working on your document…') }}</template>
+                                <span v-if="aiEditingLocked" class="block">{{ aiLockHint }}</span>
+                            </span>
                         </span>
                     </div>
                     <Suspense>
@@ -391,7 +397,7 @@ import {
 } from '~/composables/editor/useEditorToolbar';
 import { useHooks } from '~/core/hooks/useHooks';
 import { loadDocumentEditorExtensions } from '~/utils/documents/document-editor-schema';
-import { DEFAULT_DOCUMENT_TITLE } from '~/db/documents';
+import { DEFAULT_DOCUMENT_TITLE, DocumentConflictError } from '~/db/documents';
 import { changeRefCount, createOrRefFile } from '~/db/files';
 import { createDocumentRevision, type CompleteDocumentRevision } from '~/db/document-revisions';
 import { emptyDocument, normalizedContent } from '~/utils/documents/document-content';
@@ -516,6 +522,7 @@ const tableHeaderRow = ref(true);
 const restoring = ref(false);
 const restoreError = ref('');
 const recoveryMessage = ref('');
+const recoveredId = ref<string>();
 const loadError = ref('');
 const exportError = ref('');
 const tooLargeToSync = ref(false);
@@ -649,7 +656,7 @@ function captureContent(id = props.documentId, db = editorDb.value): void {
 async function ensureLocalDurability(id = props.documentId, db = editorDb.value): Promise<void> {
     captureContent(id, db);
     if (db === editorDb.value && loadedDocumentId === id && paneConflict.value) {
-        throw new Error('This document changed in another pane. Your draft is retained; reconcile it before saving.');
+        throw new DocumentConflictError('This document changed in another tab or pane. Your draft is retained; reconcile it before saving.');
     }
     await flush(id, db);
     const currentState = useDocumentState(id, db);
@@ -672,6 +679,7 @@ async function recoverLocalCopy() {
     const owner = paneConflict.value ? conflictKey() : undefined;
     const isCurrent = () => origin.isCurrent() && current.state.doc === document && titleDraft.value === title;
     restoring.value = true;
+    recoveredId.value = undefined;
     recoveryMessage.value = '';
     try {
         const copy = await saveDocumentRecoveryCopy(origin.id, { title, content: document.toJSON() }, { conflictOwner: owner, isCurrent }, origin.db);
@@ -687,7 +695,10 @@ async function recoverLocalCopy() {
             // mistake that owned refresh for intervening user typing.
             await nextTick();
         }
-        if (editorDb.value === origin.db && props.documentId === origin.id) recoveryMessage.value = `Your local edits were saved as “${copy.title}” in Files. The original has been reloaded.`;
+        if (editorDb.value === origin.db && props.documentId === origin.id) {
+            recoveredId.value = copy.id;
+            recoveryMessage.value = `Your local edits were saved as “${copy.title}” in Files. The original has been reloaded.`;
+        }
     } catch (caught) {
         if (origin.isCurrent()) recoveryMessage.value = presentError(caught, { fallbackMessage: 'The copy could not be saved. Your draft is still retained.' }).message;
     } finally {
@@ -717,10 +728,12 @@ function onBeforePageUnload(event: BeforeUnloadEvent): void {
     // unload-time IndexedDB write alone is not a durability acknowledgement.
     captureContent();
     const currentState = useDocumentState(props.documentId, editorDb.value);
-    if (!paneConflict.value && currentState.pendingTitle === undefined && currentState.pendingContent === undefined) return;
+    const needsSave = paneConflict.value || currentState.pendingTitle !== undefined || currentState.pendingContent !== undefined;
+    // Pending suggestions belong to the review session, never the saved document.
+    if (!needsSave && !ai.pendingHunkCount.value) return;
     event.preventDefault();
     event.returnValue = '';
-    retryLocalSave();
+    if (needsSave) retryLocalSave();
 }
 
 function onDocumentVisibilityChange(): void {
@@ -742,6 +755,12 @@ const editorLocked = computed(() => shouldLockDocumentAiEditor({
     readOnly: documentReadOnly.value || restoring.value, status: ai.status.value, accepting: ai.accepting.value,
 }));
 watch([editor, editorLocked], () => editor.value?.setEditable(!editorLocked.value, false), { flush: 'sync' });
+const aiEditingLocked = computed(() => editorLocked.value && !documentReadOnly.value && !restoring.value);
+const aiLockHint = computed(() => {
+    if (ai.accepting.value) return 'Read-only while applying changes.';
+    if (ai.status.value === 'preview') return 'Read-only until you accept or reject all changes.';
+    return 'Read-only until you stop AI or finish reviewing changes.';
+});
 const aiWorking = computed(() => ai.status.value === 'preparing' || ai.status.value === 'streaming');
 const aiPanelState = computed(() => ({
     status: ai.status.value,
@@ -1215,6 +1234,7 @@ async function loadActiveDocument(id: string) {
         imageIntakeFailed.value = false;
         loadError.value = '';
         exportError.value = '';
+        recoveredId.value = undefined;
         recoveryMessage.value = '';
         // Read the latest buffer after lazy extension loading, which can cross a committed Apply.
         titleDraft.value = state.value.pendingTitle ?? state.value.record?.title ?? '';

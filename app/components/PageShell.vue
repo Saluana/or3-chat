@@ -552,6 +552,7 @@ import { useDocumentSaveHooks } from '~/composables/core/useDocumentSaveHooks';
 import type { WorkspaceTabScrollState } from '~/core/workspace-tabs/types';
 import { useWorkspaceTabIcon } from '~/composables/core/useWorkspaceTabIcon';
 import { workspaceTabTitle } from '~/core/workspace-tabs/display';
+import { isOnlyBlankChat } from '~/composables/core/workspace-tab-transitions';
 import { useWorkspaceTabs } from '~/composables/core/useWorkspaceTabs';
 import { useMobileTabSwipe } from '~/composables/core/useMobileTabSwipe';
 import { getWorkspaceTabsStorageKey } from '~/composables/core/useWorkspaceTabPersistence';
@@ -579,7 +580,7 @@ import {
     getDb,
     subscribeActiveWorkspaceDb,
 } from '~/db/client';
-import { prepareDocumentCreate } from '~/db/documents';
+import { DocumentConflictError, prepareDocumentCreate } from '~/db/documents';
 import { getWriteTxTableNames } from '~/db/util';
 import { useHookEffect } from '~/composables/core/useHookEffect';
 import {
@@ -942,6 +943,15 @@ const workspaceTabs = useWorkspaceTabs({
             .map((tab) => tab.id);
     },
     onError(error, context) {
+        if (error instanceof DocumentConflictError) {
+            toast.add({
+                id: 'workspace-document-conflict',
+                title: 'Save your edits before leaving',
+                description: 'Choose “Save local copy and reload” in the document, then select the tab again.',
+                color: 'warning',
+            });
+            return;
+        }
         console.error(`[workspace-tabs] ${context.action} failed`, error);
         toast.add({
             title: context.action === 'close' ? 'Could not close tab' : 'Tab switch failed',
@@ -1596,22 +1606,41 @@ function onWorkspaceTabActivate(
 }
 
 function onWorkspaceTabClose(tabId: string): void {
-    void workspaceTabs.closeTab(tabId).then((closed) => {
-        if (!closed) return;
-        clearPanePendingPromptAfter(tabId, 6000);
-        workspaceTabDrafts.discardAfter(tabId, 6000);
-
-    });
+    void closeWorkspaceTabs([tabId]);
 }
 
 async function closeWorkspaceTabs(tabIds: readonly string[]): Promise<void> {
+    const scope = workspaceTabDrafts.scope();
     for (const tabId of tabIds) {
+        const tab = workspaceTabs.tabs.value.find(item => item.id === tabId);
+        if (!tab || isOnlyBlankChat(workspaceTabs.state.value, tabId)) continue;
+        if (tab.resource.kind === 'chat') {
+            try {
+                if (!workspaceTabDrafts.isLoaded(tabId, scope)) await workspaceTabDrafts.load(tabId, scope);
+                const current = workspaceTabDrafts.scope();
+                if (current.key !== scope.key || current.db !== scope.db) return;
+                if (isOnlyBlankChat(workspaceTabs.state.value, tabId)) continue;
+                const paneId = [...workspaceTabs.state.value.paneBindings].find(([, id]) => id === tabId)?.[0];
+                if (paneId) getPaneComponentRef(paneId)?.captureDraft?.();
+                const draft = workspaceTabDrafts.read(tabId, scope);
+                // The native editor can contain an edit before its first
+                // input transaction or persisted draft reaches the store.
+                const panel = document.querySelector(`.workspace-pane-cached-view[data-tab-id="${CSS.escape(tabId)}"]`);
+                const liveText = panel?.querySelector('.chat-input-editor [contenteditable="true"]')?.textContent?.trim();
+                const unsent = liveText || getPanePendingPrompt(tabId) || draft?.text.trim() || draft?.attachments.length ||
+                    draft?.attachmentRefs?.length || draft?.missingAttachments?.length || draft?.largeTextBlocks.length ||
+                    draft?.quotes?.length || draft?.composer?.pendingPromptId;
+                if (unsent && !window.confirm('Discard the unsent draft in “' + (tab.cachedTitle || 'New chat') + '” and close this tab? Cancel keeps the draft open.')) return;
+            } catch {
+                toast.add({ title: 'Could not check the draft', description: 'The tab was kept open to protect your edits.', color: 'warning' });
+                return;
+            }
+        }
         if (await workspaceTabs.closeTab(tabId)) {
             clearPanePendingPromptAfter(tabId, 6000);
             workspaceTabDrafts.discardAfter(tabId, 6000);
         }
     }
-
 }
 
 function closeOtherWorkspaceTabs(tabId: string): void {

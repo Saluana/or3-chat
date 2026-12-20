@@ -2,6 +2,7 @@ import { mount, flushPromises } from '@vue/test-utils';
 import { defineComponent, h } from 'vue';
 import { EditorContent } from '@tiptap/vue-3';
 import { expect, it, vi } from 'vitest';
+import { serializeError } from '~~/shared/errors';
 import ChatMessage from '../ChatMessage.vue';
 import MessageEditor from '../MessageEditor.vue';
 
@@ -39,3 +40,23 @@ it.each(['beforeunload', 'unmount'])('recovers the final debounced inline input 
 });
 
 vi.mock('~/utils/stream-markdown', () => ({ StreamMarkdown: {}, streamMarkdownComponents: {} }));
+
+it.each([undefined, 'ERR_RATE_LIMIT', 'ERR_STREAM_FAILURE'] as const)(
+    'keeps interruption guidance accurate for %s', async code => {
+        const wrapper = mount(ChatMessage, {
+            props: {
+                message: { id: 'partial', text: 'Incomplete', role: 'assistant', error: 'stream_interrupted',
+                    errorEnvelope: code && serializeError(new Error('failure'), { code }) },
+                threadId: 'thread', canRetry: false,
+            },
+            global: { stubs: { ThreadChildLinks: true, ProjectMessageContext: true } },
+        });
+        try {
+            expect(wrapper.text()).toContain('Choose Continue');
+            expect(wrapper.text()).not.toMatch(/reply saved|Try sending your message again|or Retry/i);
+            expect(wrapper.text().includes('Please wait a moment')).toBe(code === 'ERR_RATE_LIMIT');
+            await wrapper.setProps({ canRetry: true });
+            expect(wrapper.text()).toContain('or Retry');
+        } finally { wrapper.unmount(); }
+    },
+);

@@ -221,7 +221,7 @@
                     </p>
                 </div>
                 <p
-                    v-if="!responseError && responseNotice && completionNotice !== 'output_limit'"
+                    v-if="responseNotice && completionNotice !== 'output_limit'"
                     role="status"
                     class="mb-3 text-sm opacity-70"
                 >
@@ -385,6 +385,9 @@
                     @submit="saveEdit"
                     @cancel="wrappedCancelEdit"
                 />
+                <p v-if="props.message.role === 'user'" class="mt-2 text-sm">
+                    Save changes only the prompt text. Existing replies and later messages stay the same.
+                </p>
                 <div v-if="editor.conflict.value" role="alert" class="mt-2 text-sm">
                     This message changed elsewhere. Review the latest version before replacing it.
                     <pre class="max-h-40 overflow-auto whitespace-pre-wrap">{{ editor.conflict.value.content }}</pre>
@@ -770,7 +773,7 @@ import LoadingGenerating from './LoadingGenerating.vue';
 import { disclosureMotionDuration, makeLeavingInert } from '~/utils/motion';
 import MessageAttachmentsGallery from './MessageAttachmentsGallery.vue';
 import { useToast } from '#imports';
-import { presentError } from '~~/shared/errors';
+import { normalizeError, presentError } from '~~/shared/errors';
 import { forkThread } from '~/db/branching';
 import { getWorkspaceGeneration } from '~/db/client';
 import type { UiChatMessagePart } from '~/utils/chat/uiMessages';
@@ -811,6 +814,10 @@ const toast = messageView?.toast ?? useToast();
 const completionNotice = computed(() => readAiCompletionNotice(props.message.error));
 const responseNotice = computed(() => {
     if (!props.message.error || props.message.pending || props.message.role !== 'assistant') return null;
+    if (props.message.error === 'stream_interrupted' && hasContent.value) {
+        return 'Response interrupted. Choose Continue to pick up where it stopped' +
+            (props.canRetry ? ' or Retry for a new response.' : '.');
+    }
     switch (completionNotice.value) {
         case 'output_limit': return 'Output limit reached.';
         case 'provider_refused': return 'The provider refused or filtered this response.';
@@ -835,9 +842,17 @@ function bindAnswerVersions(element: unknown) {
     }));
 }
 
-const responseError = computed(() => props.message.error && !props.message.pending &&
-    props.message.role === 'assistant' && !responseNotice.value
-    ? presentError(props.message.errorEnvelope ?? props.message.error, { code: 'ERR_STREAM_FAILURE' }).message : null);
+const responseError = computed(() => {
+    const { error, errorEnvelope, pending, role } = props.message;
+    if (!error || pending || role !== 'assistant') return null;
+    if (responseNotice.value) {
+        if (error !== 'stream_interrupted' || !errorEnvelope) return null;
+        const failure = normalizeError(errorEnvelope);
+        if (failure.code === 'ERR_STREAM_FAILURE') return null;
+        return presentError(failure).message;
+    }
+    return presentError(errorEnvelope ?? error, { code: 'ERR_STREAM_FAILURE' }).message;
+});
 const projectMessageContext = ref<InstanceType<typeof ProjectMessageContext>>();
 const customMessageRenderer = computed(
     () => resolveMessageRenderer(props.message)?.component ?? null

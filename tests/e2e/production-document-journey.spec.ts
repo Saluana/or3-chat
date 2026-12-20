@@ -414,6 +414,7 @@ test.describe('local document recovery faults', () => {
             }), requestId);
         }, { sessionsURL, id });
         const review = page.locator('.review-bar');
+        await expect(page.locator('.document-ai-status-pill')).toContainText('Read-only until you accept or reject');
         const expectInlineDecisions = async (title: string) => {
             const hunk = body.locator('.document-ai-hunk.is-active');
             await expect(hunk.locator('.document-ai-hunk-title')).toHaveText(title);
@@ -432,6 +433,15 @@ test.describe('local document recovery faults', () => {
         await expectInlineDecisions('Reviewing second');
         await review.getByRole('button', { name: 'Previous', exact: true }).click();
         await expectInlineDecisions('Reviewing first');
+        await expect(review.getByText(/discards unaccepted suggestions/)).toBeVisible();
+        const unload = page.waitForEvent('dialog');
+        const reloading = page.reload();
+        const warning = await unload;
+        await warning.accept();
+        expect(warning.type()).toBe('beforeunload');
+        await reloading;
+        await expect(body.locator('h2')).toHaveText(['First change', 'Second change']);
+        await expect(review).toHaveCount(0);
     });
 
     for (const control of ['inline', 'dock', 'all'] as const) test(`AI review ${control} acceptance saves a recoverable checkpoint and keeps rich formatting`, async ({ page }, info) => {
@@ -707,6 +717,8 @@ test.describe('local document recovery faults', () => {
             await page.getByRole('button', { name: 'Send to document AI', exact: true }).click();
             await expect(status).toBeVisible();
             await expect(stop).toBeVisible();
+            await expect(status).toContainText('Read-only until');
+            await expect(body.locator('.ProseMirror')).toHaveAttribute('contenteditable', 'false');
             await expect(body).toHaveCSS('animation-name', /^document-ai-content-pulse/);
             await expect.poll(() => body.evaluate(el => Number(getComputedStyle(el).opacity))).toBeLessThan(0.98);
             const assertLayout = async () => {
@@ -961,7 +973,7 @@ test.describe('local document recovery faults', () => {
             await expect(other.getByTestId('persisted-document-body')).toHaveText('First tab committed content');
             await expect(otherBody).toContainText('Second tab unsaved content');
             await other.getByRole('button', { name: 'Retry document save', exact: true }).click();
-            await expect(other.getByText('Your changes have not been saved locally.', { exact: true })).toBeVisible();
+            await expect(other.getByText(/another tab or pane.*original keeps the latest saved version/)).toBeVisible();
             await expect(page.getByTestId('persisted-document-body')).toHaveText('First tab committed content');
             await other.getByRole('button', { name: 'Save local copy and reload', exact: true }).click();
             await expect(otherBody).toContainText('First tab committed content');
@@ -1145,19 +1157,7 @@ test('document quick action edits persist after leaving the fields and reloading
 });
 
 test('document AI settings share the model picker and keep the phone sheet stable', async ({ page }, info) => {
-    await page.addInitScript(() => {
-        const model = (id: string, name: string, supported_parameters: string[]) => ({
-            id, canonical_slug: id, name, description: name, context_length: 32000, created: 1,
-            default_parameters: null, per_request_limits: {}, supported_voices: null, endpoints: ['/api/v1/chat/completions'],
-            links: {}, supported_parameters, top_provider: { context_length: 32000, max_completion_tokens: 8192, is_moderated: false },
-            architecture: { modality: 'text->text', input_modalities: ['text'], output_modalities: ['text'] },
-            pricing: { prompt: '0', completion: '0' },
-        });
-        localStorage.setItem('openrouter_model_catalog_v1', JSON.stringify({ fetchedAt: Date.now(), data: [
-            model('fixture/document-tools', 'Document Tools Fixture', ['tools']),
-            model('fixture/no-tools', 'No Tools Fixture', []),
-        ] }));
-    });
+    const storeURL = page.waitForResponse(response => /\/useModelStore\.ts(?:\?|$)/.test(response.url())).then(response => response.url());
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto('/__or3-document-journey-test');
     await expect(page.getByRole('textbox', { name: 'Document body' })).toBeVisible();
@@ -1170,6 +1170,23 @@ test('document AI settings share the model picker and keep the phone sheet stabl
     await settings.getByRole('button', { name: 'Document AI model', exact: true }).click();
     const modelSearch = settings.getByRole('textbox', { name: 'Search models', exact: true });
     await expect(modelSearch).toBeVisible();
+    // Seed the picker in memory. Legacy localStorage catalogs are ignored.
+    const seedPicker = async () => page.evaluate(async url => {
+        const { useModelStore } = await import(url);
+        const model = (id: string, name: string, supported_parameters: string[]) => ({
+            id, canonical_slug: id, name, description: name, context_length: 32000, created: 1,
+            default_parameters: null, per_request_limits: {}, supported_voices: null, endpoints: ['/api/v1/chat/completions'],
+            links: {}, supported_parameters, top_provider: { context_length: 32000, max_completion_tokens: 8192, is_moderated: false },
+            architecture: { modality: 'text->text', input_modalities: ['text'], output_modalities: ['text'] },
+            pricing: { prompt: '0', completion: '0' },
+        });
+        useModelStore().catalog.value = [
+            model('fixture/document-tools', 'Document Tools Fixture', ['tools']),
+            model('fixture/no-tools', 'No Tools Fixture', []),
+        ];
+    }, await storeURL);
+    await seedPicker();
+    await expect(settings.getByText(/Your choice applies to this chat/)).toHaveCount(0);
     await expect(modelSearch).not.toBeFocused();
     await expect(settings.getByRole('button', { name: /No Tools Fixture/ })).toHaveCount(0);
     await modelSearch.fill('Document Tools');
@@ -1189,6 +1206,7 @@ test('document AI settings share the model picker and keep the phone sheet stabl
     await page.reload();
     await expect(page.getByRole('textbox', { name: 'Document body' })).toBeVisible();
     await page.setViewportSize({ width: 1440, height: 900 });
+    await seedPicker();
     await trigger.click();
     await expect(settings.getByRole('button', { name: 'Document AI model', exact: true })).toContainText('Document Tools Fixture');
     await page.screenshot({ path: info.outputPath('document-settings-desktop.png'), animations: 'disabled' });
@@ -1489,6 +1507,12 @@ test('opening the docked inspector preserves desktop editor typography and spaci
         const composer = getComputedStyle(element.querySelector('.ai-composer-dock')!);
         return { title: title.fontSize, canvas: canvas.paddingTop, byline: byline.marginBottom, composer: composer.bottom };
     });
+    const bottomGap = await pane.evaluate(element => {
+        const dock = element.querySelector('.ai-composer-dock')!;
+        return element.getBoundingClientRect().bottom - dock.getBoundingClientRect().bottom
+            - parseFloat(getComputedStyle(dock).bottom);
+    });
+    expect(Math.abs(bottomGap)).toBeLessThan(2);
     const before = await desktopStyles();
     await toggle.click();
     await expect(editorRoot.getByLabel('Document inspector')).toBeVisible();

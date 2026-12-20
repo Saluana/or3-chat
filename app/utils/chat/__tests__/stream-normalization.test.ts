@@ -77,6 +77,19 @@ describe('stream message normalization', () => {
         expect(normalizer.finish()).toBe('!');
     });
 
+    it.each([
+        ['The blue washer blinked.\n\nM', 'ara stood', 'ara stood'],
+        ['The blue washer blinked.', 'Mara stood', ' Mara stood'],
+        ['A', 'blue washer', ' blue washer'],
+        ['I', 'stood', ' stood'],
+        ['M', ' stood', ' stood'],
+    ])('joins a split stream after %s', (previous, next, expected) => {
+        const stream = createContinuationDeltaNormalizer(previous);
+        const result = stream.push('>') + stream.push('>' + next.slice(0, 1))
+            + stream.push(next.slice(1)) + stream.finish();
+        expect(result).toBe(expected);
+    });
+
     it('adds continuation boundary spacing exactly once across chunks', () => {
         const normalizer = createContinuationDeltaNormalizer('Hello');
 

@@ -50,6 +50,7 @@ function mountBar() {
         attachTo: document.body,
         global: {
             stubs: {
+                UPopover: { template: '<div><slot /><slot name="content" /></div>' },
                 UIcon: { template: '<span />' },
             },
         },
@@ -63,6 +64,22 @@ function contextMenu(): HTMLElement | null {
 describe('WorkspaceTabBar', () => {
     afterEach(() => {
         document.body.innerHTML = '';
+    });
+
+    it('moves focus within the overflow menu without activating a tab', async () => {
+        const wrapper = mountBar();
+        const strip = wrapper.get('.workspace-tab-bar');
+        Object.defineProperty(strip.element, 'scrollWidth', { value: 1000 });
+        await strip.trigger('scroll');
+        await vi.waitFor(() => expect(wrapper.findAll('.workspace-tab-overflow-item')).toHaveLength(2));
+        const items = wrapper.findAll<HTMLButtonElement>('.workspace-tab-overflow-item');
+        items[0]!.element.focus();
+        for (const [key, index] of [['ArrowDown', 1], ['Home', 0], ['End', 1], ['ArrowUp', 0], ['ArrowUp', 1], ['ArrowDown', 0]] as const) {
+            document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }));
+            expect(document.activeElement).toBe(items[index]!.element);
+        }
+        expect(wrapper.emitted('activate')).toBeUndefined();
+        wrapper.unmount();
     });
 
     it('uses a roving tablist and activates adjacent tabs from the keyboard', async () => {

@@ -73,6 +73,9 @@
                 </details>
             </div>
             <!-- A notice sits in its own panel above the draft, so it never reads as part of the message. -->
+            <div v-if="modelCannotReadAttachments && !streaming" role="status" class="chat-composer-notice text-sm">
+                {{ attachmentWarningMessage }}
+            </div>
             <div v-if="!modelCannotReadAttachments && toolCompatibilityMessage" ref="compatibilityNotice" role="status" aria-live="polite" class="chat-composer-notice">
                 <div class="flex items-start gap-2.5">
                     <UIcon :name="iconNotice" class="mt-px size-4 shrink-0 text-(--md-on-surface-variant)" aria-hidden="true" />
@@ -423,7 +426,7 @@
                 v-for="(block, tIndex) in largeTextBlocks"
                 :key="'txt-' + block.id"
                 :class="[
-                    'chat-input-attachment-text-container relative group aspect-square overflow-hidden flex items-center justify-center bg-(--md-surface-container-low) p-2 text-center',
+                    'chat-input-attachment-text-container relative group col-span-2 rounded-xl overflow-hidden flex items-center justify-center bg-(--md-surface-container-low) p-2 text-center',
                     attachmentTextContainerProps?.class || '',
                 ]"
                 :data-theme-target="
@@ -434,23 +437,18 @@
                 "
             >
                 <div
-                    class="chat-input-attachment-text-inner flex flex-col items-center justify-center w-full h-full"
+                    class="chat-input-attachment-text-inner flex flex-col items-start justify-center min-w-0 w-full pr-4 text-left"
                     @click.stop
                 >
-                    <span
-                        class="chat-input-attachment-text-inner-label text-[10px] font-semibold tracking-wide uppercase bg-black text-white px-1 py-0.5 rounded mb-1"
-                        >TXT</span
-                    >
-                    <span
-                        class="chat-input-attachment-text-inner-name text-[11px] leading-snug line-clamp-2 px-1 wrap-break-word"
-                        :title="block.previewFull"
-                    >
-                        {{ block.preview }}
-                    </span>
-                    <span
-                        class="chat-input-attachment-text-inner-wordcount mt-1 text-[10px] opacity-70 whitespace-nowrap"
-                        >{{ block.wordCount.toLocaleString() }} {{ block.wordCount === 1 ? 'word' : 'words' }}</span
-                    >
+                    <span class="w-full truncate text-xs font-medium" :title="block.previewFull">{{ block.preview }}</span>
+                    <span class="text-[11px]">TXT · {{ block.wordCount.toLocaleString() }} words</span>
+                    <button
+                        type="button"
+                        class="text-xs underline underline-offset-2 py-1"
+                        :disabled="loading || restoringDraft"
+                        @mousedown.prevent
+                        @click.stop="showInTextField(block.id)"
+                    >Show in text field</button>
                 </div>
                 <UButton
                     v-bind="attachmentRemoveBtnProps"
@@ -2539,6 +2537,41 @@ function handleSendClick(): void {
 }
 
 // Imperative bridge API (used by programmatic pane plugin sends)
+async function showInTextField(id: string) {
+    const tab = props.tabId;
+    const fallback = fallbackEditorRef.value;
+    const range = !editor.value && fallback
+        ? fallbackSelection(fallback, readFallbackText(fallback)) : undefined;
+    await ensureEditorInitialized();
+    const current = editor.value;
+    const index = largeTextBlocks.value.findIndex(block => block.id === id);
+    const block = largeTextBlocks.value[index];
+    if (!block || componentDisposed || tab !== props.tabId || loading.value || restoringDraft.value) return;
+    if (!current?.isEditable || current.isDestroyed) {
+        toast.add({ title: 'Editor unavailable', description: 'Your pasted text is still attached.', color: 'warning' });
+        return;
+    }
+    // Paragraphs serialize with two newlines. Inline breaks keep the original
+    // spacing and text nodes keep markup literal.
+    const content: JSONContent[] = [];
+    for (const [i, line] of block.text.split(/\r\n?|\n/).entries()) {
+        if (i) content.push({ type: 'hardBreak' });
+        if (line) content.push({ type: 'text', text: line });
+    }
+    const paragraph = current.schema.nodeFromJSON({ type: 'paragraph', content });
+    const slice = paragraph.slice(0, paragraph.content.size);
+    const chain = current.chain();
+    if (range) chain.setTextSelection(range);
+    const inserted = chain.command(({ tr }) => {
+        tr.replaceSelection(slice).scrollIntoView();
+        return tr.docChanged;
+    }).focus().run();
+    if (inserted) {
+        removeTextBlock(index);
+        captureDraft();
+    }
+}
+
 function setText(t: string) {
     const previousText = promptText.value;
     promptText.value = t;

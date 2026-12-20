@@ -39,6 +39,9 @@
                     <UButton class="review-accept-all" color="neutral" size="sm" :label="proposal.applied ? 'Retry save' : 'Accept all'" :disabled="readOnly || stale || (!proposal.applied && pendingHunkCount === 0) || accepting" @click="$emit('accept')" />
                 </div>
             </div>
+            <p v-if="pendingHunkCount && !accepting" class="text-xs leading-snug">
+                Refreshing or leaving this document discards unaccepted suggestions.
+            </p>
             <p v-if="stale" class="error-message review-bar-error">The document changed. Regenerate from the latest version.</p>
             <p v-else-if="accepting" class="review-bar-error" aria-live="polite">Applying change…</p>
         </div>

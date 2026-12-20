@@ -292,6 +292,27 @@ test.describe('Project explorer scrolling', () => {
     }
 });
 
+test('project rename restores the document actions button after Escape', async ({ page }) => {
+    await page.addLocatorHandler(page.getByRole('button', { name: 'Dismiss welcome' }), button => button.click());
+    await page.goto('/chat');
+    await expect(page.getByRole('textbox', { name: 'Message input' }).first()).toBeVisible({ timeout: 45_000 });
+    const projects = await createProject(page, 'Rename test');
+    await projects.getByRole('button', { name: 'New in Rename test', exact: true }).click();
+    await page.getByRole('menuitem', { name: 'New document', exact: true }).click();
+    await expect(page.getByRole('textbox', { name: 'Document title' })).toBeVisible();
+    const actions = projects.getByRole('button', { name: 'More actions for Untitled', exact: true });
+    await actions.press('Enter');
+    await page.getByRole('button', { name: 'Rename', exact: true }).press('Enter');
+    const dialog = page.getByRole('dialog', { name: /Rename item in/ });
+    await dialog.getByRole('textbox', { name: 'Item title' }).fill('Cancelled edit');
+    await page.keyboard.press('Tab');
+    await page.keyboard.press('Escape');
+    await expect(dialog).toBeHidden();
+    await expect(actions).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(page.getByRole('button', { name: 'Rename', exact: true })).toBeVisible();
+});
+
 test('Project Home opens its explorer and creates a document in a folder', async ({ page }, info) => {
     await page.goto('/chat');
     await expect(page.getByRole('textbox', { name: 'Message input' }).first()).toBeVisible({ timeout: 45_000 });

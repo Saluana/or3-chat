@@ -13,6 +13,11 @@ function needsContinuationBoundarySpace(
     if (!previous || !next || /\s$/.test(previous) || /^\s/.test(next)) {
         return false;
     }
+    // A lone paragraph-initial capital is often a cut-off name. Keep
+    // standalone English words A and I and any explicit whitespace intact.
+    if (/(?:^|\n)[ \t]*[B-HJ-Z]$/.test(previous) && /^[a-z]/.test(next)) {
+        return false;
+    }
     const last = previous.slice(-1);
     const first = next[0] ?? '';
     if ('([{<«“‘"`/\\-–—'.includes(last)) return false;

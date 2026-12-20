@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { writeFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 import { completeWelcomeOnboarding } from '../../scripts/release/browser-onboarding.mjs';
 
 test.skip(
@@ -1236,8 +1236,14 @@ for (const resizeFails of [false, true]) {
         });
         await card.click();
         const image = pane.locator('.message-attachment-image');
+        await expect(image).toHaveCSS('object-fit', 'contain');
         await expect.poll(() => image.evaluateAll(images =>
             (images[0] as HTMLImageElement | undefined)?.naturalWidth || 0)).toBeGreaterThanOrEqual(resizeFails ? 1200 : 480);
+        const pending = page.waitForEvent('download');
+        await pane.getByRole('button', { name: 'Download original', exact: true }).click();
+        const download = await pending;
+        expect(download.suggestedFilename()).toBe('expand-preview.png');
+        expect((await readFile(await download.path())).equals(Buffer.from(base64, 'base64'))).toBe(true);
     });
 }
 
@@ -2610,6 +2616,9 @@ async function editTurn(page: Page, oldText: string, newText: string, action = '
     await row.getByRole('button', { name: 'Edit message', exact: true }).click();
     // The original text leaves the DOM while editing.
     const editor = page.locator('.cm-editor-actions').locator('..');
+    if (oldText === 'First turn') {
+        await expect(editor.getByText(/Existing replies and later messages/)).toBeVisible();
+    }
     await editor.locator('[contenteditable="true"]').fill(newText);
     await editor.getByRole('button', { name: action, exact: true, disabled: false }).click();
 }
@@ -2996,6 +3005,7 @@ test.describe('production chat journey', () => {
         const warning = page.getByRole('button', { name: 'Attachment compatibility' });
         await expect(page.getByText('Attachment needs another model', { exact: true })).toBeVisible();
         await expect(sendButton).toBeDisabled();
+        await expect(page.locator('.chat-composer-notice').filter({ hasText: /can’t read images/ })).toBeVisible();
         await input.press('Enter');
         await warning.click();
         await expect(page.getByRole('dialog').getByText(/can’t read images/)).toBeVisible();
@@ -3432,6 +3442,7 @@ test.describe('production chat journey', () => {
         await expect(page.getByText('Partial response before refresh. Ready to recover.')).toBeVisible({ timeout: 30_000 });
         await expect(page.getByRole('button', { name: 'Continue generation', exact: true }).last()).toBeVisible({ timeout: 35_000 });
         await expect(page.getByRole('button', { name: 'Send message' })).toBeVisible();
+        await expect(page.getByText(/Response interrupted.*Continue/)).toBeVisible();
         await expect(page.getByText(/Late response from the old page/)).toHaveCount(0);
     });
     for (const fault of ['quota', 'abort'] as const) test(`${fault} during user turn persistence keeps the draft and retries once without duplicate messages`, async ({ page }, info) => {
@@ -4392,6 +4403,9 @@ for (const target of ['chat', 'docs'] as const) {
         test.setTimeout(120_000);
         await page.goto(`${chatPage}?workspace=1&model=plain&imagehistory=1`);
         await expect(page.getByTestId('production-chat-journey')).toBeVisible({ timeout: 45_000 });
+        // The shell can appear before the fixture has persisted both items.
+        await page.waitForFunction(() => localStorage.getItem('or3:e2e:production-chat-thread')
+            && localStorage.getItem('or3:e2e:workspace-document'));
         const ids = await page.evaluate(() => ({
             chat: localStorage.getItem('or3:e2e:production-chat-thread'),
             docs: localStorage.getItem('or3:e2e:workspace-document'),
@@ -4427,3 +4441,174 @@ for (const target of ['chat', 'docs'] as const) {
         expect(new URL(page.url()).pathname).toBe(`/${target}/${ids[target]}`);
     });
 }
+
+test('large paste card inserts literal editable text at the current caret', async ({ page }) => {
+    await page.goto(`${chatPage}?workspace=1&model=plain`);
+    const input = page.getByRole('textbox', { name: 'Message input' });
+    await input.fill('beforeafter');
+    const text = Array.from({ length: 34 }, (_, i) => [i, '\n\n  <b>literal</b>', ...Array(16).fill('word')].join(' ')).join('\n');
+    await input.evaluate((el, block) => {
+        const clipboardData = new DataTransfer();
+        clipboardData.setData('text/plain', block);
+        el.dispatchEvent(new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true }));
+    }, text);
+    const action = page.getByRole('button', { name: 'Show in text field', exact: true });
+    await expect(action).toBeVisible();
+    await expect(input).toHaveText('beforeafter');
+    await input.press('End');
+    for (let i = 0; i < 5; ++i) await input.press('ArrowLeft');
+    await action.click();
+    await expect(action).toHaveCount(0);
+    await expect(input).toHaveText('before' + text + 'after', { useInnerText: true });
+    await page.keyboard.type('!');
+    await expect(input).toContainText('!after');
+    await page.getByRole('button', { name: 'Send message', exact: true }).click();
+    await expect.poll(() => page.evaluate(() =>
+        JSON.parse(localStorage.getItem('or3:e2e:plain-requests') ?? '[]').at(-1)?.text.at(-1)
+    )).toBe('before' + text + '!after');
+});
+
+for (const conflict of [false, true]) {
+    test(`New chat from a peer document tab with conflict=${conflict}`, async ({ context, page }) => {
+        test.setTimeout(100_000);
+        await page.goto(`${chatPage}?workspace=1&model=plain&imagehistory=1`);
+        const id = await (await page.waitForFunction(() => localStorage.getItem('or3:e2e:workspace-document'))).jsonValue();
+        const other = await context.newPage();
+        try {
+            for (const tab of [page, other]) {
+                await tab.goto('/docs/' + id);
+                await expect(tab.getByRole('textbox', { name: 'Document body' })).toContainText('saffron', { timeout: 25000 });
+                const welcome = tab.getByRole('button', { name: 'Dismiss welcome' });
+                if (await welcome.isVisible()) await welcome.click();
+            }
+            const body = other.getByRole('textbox', { name: 'Document body' });
+            if (conflict) {
+                // Hold B's draft dirty so A wins the save deterministically.
+                await other.evaluate(() => {
+                    const put = IDBObjectStore.prototype.put;
+                    IDBObjectStore.prototype.put = function (...args: Parameters<typeof put>) {
+                        if (this.name === 'current_posts') throw new DOMException('Hold B', 'QuotaExceededError');
+                        return put.apply(this, args);
+                    };
+                    window.addEventListener('release-draft', () => { IDBObjectStore.prototype.put = put; }, { once: true });
+                });
+                await body.fill('Draft in B');
+                await expect(other.getByRole('button', { name: 'Retry document save' })).toBeVisible();
+            }
+            const original = page.getByRole('textbox', { name: 'Document body' });
+            await original.fill('Saved in A');
+            await expect.poll(() => page.evaluate(async documentId => {
+                for (const { name } of await indexedDB.databases()) {
+                    if (!name?.startsWith('or3-db')) continue;
+                    const db = await new Promise<IDBDatabase>((resolve, reject) => {
+                        const request = indexedDB.open(name);
+                        request.onsuccess = () => resolve(request.result);
+                        request.onerror = () => reject(request.error);
+                    });
+                    try {
+                        if (!db.objectStoreNames.contains('current_posts')) continue;
+                        const saved = await new Promise<boolean>((resolve, reject) => {
+                            const request = db.transaction('current_posts').objectStore('current_posts').get(documentId!);
+                            request.onsuccess = () => resolve(String(request.result?.content).includes('Saved in A'));
+                            request.onerror = () => reject(request.error);
+                        });
+                        if (saved) return true;
+                    } finally { db.close(); }
+                }
+                return false;
+            }, id)).toBe(true);
+            if (conflict) {
+                await other.evaluate(() => window.dispatchEvent(new Event('release-draft')));
+                await other.getByRole('button', { name: 'Retry document save' }).click();
+                await expect(other.getByText(/another tab or pane/)).toBeVisible();
+            }
+            await other.locator('.workspace-tab-new').click();
+            if (conflict) {
+                await expect(other.getByText('Save your edits before leaving', { exact: true })).toBeVisible();
+                await expect(body).toContainText('Draft in B');
+                const destination = other.locator('.workspace-tab').filter({ hasText: 'New chat' }).last();
+                await expect(destination).not.toContainText('Error');
+                const popup = other.waitForEvent('popup');
+                await other.getByRole('button', { name: 'Save local copy and reload' }).click();
+                await expect(body).toContainText('Saved in A');
+                await other.getByRole('link', { name: 'Open recovered copy' }).click();
+                const copy = await popup;
+                await expect(copy.getByRole('textbox', { name: 'Document body' })).toContainText('Draft in B');
+                await copy.close();
+                await destination.click();
+            }
+            await expect(other.getByRole('textbox', { name: 'Message input' })).toBeVisible();
+        } finally { await other.close(); }
+    });
+}
+
+test('overflow menu moves focus, activates with Enter and returns focus on Escape', async ({ page }) => {
+    test.setTimeout(90000);
+    await page.setViewportSize({ width: 1080, height: 840 });
+    await page.goto('/chat');
+    await page.getByRole('button', { name: 'Dismiss welcome' }).click({ timeout: 45000 });
+    const tabs = page.locator('.workspace-tab');
+    await expect(tabs).toHaveCount(1);
+    for (let count = 2; count <= 16; count++) {
+        await page.locator('.workspace-tab-new').click();
+        await expect(tabs).toHaveCount(count);
+    }
+    const trigger = page.getByRole('button', { name: 'All tabs (16)', exact: true });
+    await trigger.press('Enter');
+    const items = page.getByRole('menu', { name: 'All tabs' }).getByRole('menuitem');
+    await expect(items.first()).toBeFocused();
+    for (const [key, index] of [['ArrowDown', 1], ['End', 15], ['Home', 0], ['ArrowUp', 15]] as const) {
+        await page.keyboard.press(key);
+        await expect(items.nth(index)).toBeFocused();
+    }
+    await page.keyboard.press('Home');
+    await page.keyboard.press('Enter');
+    await expect(tabs.first()).toHaveAttribute('aria-selected', 'true');
+    await trigger.press('Enter');
+    await expect(items.first()).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(trigger).toBeFocused();
+});
+
+test('closing a chat protects an unsent draft until explicit discard', async ({ page }) => {
+    await page.goto(`${chatPage}?workspace=1&model=plain&imagehistory=1`);
+    await page.waitForFunction(() => localStorage.getItem('or3:e2e:production-chat-thread'));
+    await page.goto('/chat/' + await page.evaluate(() => localStorage.getItem('or3:e2e:production-chat-thread')));
+    await expect(page.getByText('It is a single dark pixel.').first()).toBeAttached();
+    const welcome = page.getByRole('button', { name: 'Dismiss welcome' });
+    if (await welcome.isVisible()) await welcome.click();
+    const input = page.getByRole('textbox', { name: 'Message input' });
+    const draft = 'UNSENT QA45: protect the silver timetable.';
+    await input.fill(draft);
+    await expect(input).toHaveText(draft);
+    const close = page.locator('.workspace-tab-wrap.is-active [data-tab-close]');
+    for (const discard of [false, true]) {
+        let question = '';
+        page.once('dialog', async dialog => {
+            question = dialog.message();
+            if (discard) await dialog.accept();
+            else await dialog.dismiss();
+        });
+        await close.click({ timeout: 5000 });
+        await expect.poll(() => question).toContain('Discard the unsent draft');
+        if (!discard) await expect(input).toHaveText(draft);
+    }
+    await expect(input).toHaveText('');
+});
+
+test('sole blank chat keeps its draft without asking to discard', async ({ page }) => {
+    await page.goto('/chat');
+    const input = page.getByRole('textbox', { name: 'Message input' });
+    await expect(input).toBeVisible();
+    const welcome = page.getByRole('button', { name: 'Dismiss welcome' });
+    if (await welcome.isVisible()) await welcome.click();
+    await input.fill('keep this draft');
+    const questions: string[] = [];
+    page.on('dialog', async dialog => {
+        questions.push(dialog.message());
+        await dialog.accept();
+    });
+    await page.locator('.workspace-tab-wrap.is-active [data-tab-close]').click();
+    await expect(input).toHaveText('keep this draft');
+    expect(questions).toEqual([]);
+});

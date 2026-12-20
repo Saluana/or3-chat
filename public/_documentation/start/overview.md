@@ -25,6 +25,15 @@ Open tabs are restored separately for each workspace and layout profile. If you 
 
 Tab title caches also reset when the workspace changes. Tabs with the same identifiers in different workspaces use their own saved titles while fresh metadata loads; late lookups from an earlier workspace cannot replace them.
 
+Closing a chat tab with a draft asks you to confirm discarding it. Choose **Cancel**
+to keep the draft open. The last blank chat stays open without a prompt.
+In **All tabs**, use the arrow keys, Home or End to move and Enter to switch.
+
+Long pastes appear as text cards. Position the cursor in your draft and choose
+**Show in text field** to edit the pasted text there. If a response stops partway
+through, **Continue** picks up from the partial reply and **Retry** starts a new answer
+when available.
+
 When several unsent chats are open, their tabs are numbered in creation order
 so you can distinguish drafts. A restored app keeps its app identity while its
 plugin loads; an unavailable app shows an explanation instead of a chat composer.
