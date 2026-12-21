@@ -146,6 +146,7 @@ const LUCIDE_ICON_TOKENS: Record<string, IconToken> = {
     mail: 'connectors.send',
     map: 'glyph.map',
     'map-pin': 'glyph.map-pin',
+    'maximize-2': 'ui.fullscreen',
     menu: 'ui.menu',
     'message-circle': 'ui.chat',
     'message-circle-warning': 'connectors.alert',
