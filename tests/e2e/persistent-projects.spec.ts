@@ -697,7 +697,7 @@ test('Projects stays in the sidebar while browsing, creating, pinning and search
         projects.getByRole('button', { name: 'Overview', exact: true }),
     ).toHaveCount(1);
     await expect(
-        projects.getByRole('textbox', { name: 'Note title' }),
+        page.getByRole('textbox', { name: 'Note title' }),
     ).toHaveCount(0);
     await projects
         .getByRole('button', { name: 'Add source', exact: true })
@@ -706,13 +706,13 @@ test('Projects stays in the sidebar while browsing, creating, pinning and search
         .getByRole('dialog', { name: 'Add source', exact: true })
         .getByRole('button', { name: 'Write a note', exact: true })
         .click();
-    await projects
+    await page
         .getByRole('textbox', { name: 'Note title' })
         .fill('Project note');
-    await projects
+    await page
         .getByRole('textbox', { name: 'Note text' })
         .fill('Project document activity marker.');
-    await projects
+    await page
         .getByRole('button', { name: 'Add note', exact: true })
         .click();
     await openProjectSection(page, 'Memory');
@@ -720,15 +720,15 @@ test('Projects stays in the sidebar while browsing, creating, pinning and search
         projects.getByRole('heading', { name: 'Memory', exact: true }),
     ).toBeVisible();
     await expect(
-        projects.getByRole('textbox', { name: 'New project memory' }),
+        page.getByRole('textbox', { name: 'New project memory' }),
     ).toHaveCount(0);
     await projects
         .getByRole('button', { name: 'Add memory', exact: true })
         .click();
-    await projects
+    await page
         .getByRole('textbox', { name: 'New project memory' })
         .fill('A saved memory remains editable.');
-    await projects
+    await page
         .getByRole('button', { name: 'Save memory', exact: true })
         .click();
     await expect(
@@ -742,10 +742,10 @@ test('Projects stays in the sidebar while browsing, creating, pinning and search
     await page
         .getByRole('menuitem', { name: 'Edit memory', exact: true })
         .click();
-    await projects
+    await page
         .getByLabel('Edit saved memory')
         .fill('An edited memory persists.');
-    await projects
+    await page
         .getByRole('button', { name: 'Save changes', exact: true })
         .click();
     await expect(
@@ -761,10 +761,10 @@ test('Projects stays in the sidebar while browsing, creating, pinning and search
         await projects
             .getByRole('button', { name: 'Add memory', exact: true })
             .click();
-        await projects
+        await page
             .getByRole('textbox', { name: 'New project memory' })
             .fill(text);
-        await projects
+        await page
             .getByRole('button', { name: 'Save memory', exact: true })
             .click();
         await expect(projects.getByText(text, { exact: true })).toBeVisible();
@@ -779,12 +779,7 @@ test('Projects stays in the sidebar while browsing, creating, pinning and search
         .getByRole('menuitem', { name: 'Delete memory', exact: true })
         .press('Enter');
     await expect(disposableMemory).toHaveCount(0);
-    await expect(
-        projects.getByRole('heading', {
-            name: 'Saved memories 5',
-            exact: true,
-        }),
-    ).toBeVisible();
+    await expect(projects.getByRole('article')).toHaveCount(5);
     await projects
         .getByRole('heading', { name: 'Memory', exact: true })
         .scrollIntoViewIfNeeded();
@@ -1029,25 +1024,30 @@ test('persistent projects retain settings, extract files, preserve failed replac
     });
     const source = page.locator('article').filter({ hasText: 'saffron.pdf' });
     await expect(source).toContainText('ready', { timeout: 45000 });
-    await source.getByRole('button', { name: 'Preview', exact: true }).click();
+    await source.getByRole('button', { name: 'Preview saffron.pdf', exact: true }).click();
     await expect(
         page
             .getByRole('region', { name: 'Projects', exact: true })
             .locator('pre'),
     ).toContainText('Saffron PDF acceptance marker');
-    await source.getByText(/History and actions/).click();
-    await source.getByRole('button', { name: 'Replace', exact: true }).click();
+    await page.getByRole('button', { name: 'Back to Knowledge' }).click();
+    const actions = source.getByRole('button', { name: 'Actions for saffron.pdf' });
+    await actions.click();
+    await page.getByRole('menuitem', { name: 'Replace', exact: true }).click();
     await upload.setInputFiles({
         name: 'broken.pdf',
         mimeType: 'application/pdf',
         buffer: Buffer.from('not a PDF'),
     });
     await expect(source).toContainText('failed', { timeout: 45000 });
-    await expect(source).toContainText('Current · ready');
+    await actions.click();
+    await page.getByRole('menuitem', { name: 'Revision history' }).click();
+    const history = page.getByRole('dialog', { name: 'Revision history' });
+    await expect(history).toContainText('Current · ready');
     const beforeRetry = (await projectState(page)).sources.find(
         (row) => JSON.parse(row.content).title === 'saffron.pdf',
     )!.clock;
-    await source.getByRole('button', { name: 'Retry', exact: true }).click();
+    await history.getByRole('button', { name: 'Retry', exact: true }).click();
     await expect
         .poll(
             async () =>
@@ -1056,7 +1056,8 @@ test('persistent projects retain settings, extract files, preserve failed replac
                 )?.clock,
         )
         .toBeGreaterThan(beforeRetry);
-    await expect(source).toContainText('Current · ready');
+    await expect(history).toContainText('Current · ready');
+    await history.getByRole('button', { name: 'Close', exact: true }).click();
 
     const docx = zipSync({
         '[Content_Types].xml': strToU8(
@@ -1246,7 +1247,7 @@ test('project backup restores memories and extracted revision bytes', { tag: '@w
     await page
         .locator('article')
         .filter({ hasText: 'retained.pdf' })
-        .getByRole('button', { name: 'Preview', exact: true })
+        .getByRole('button', { name: 'Preview retained.pdf', exact: true })
         .click();
     await expect(
         page

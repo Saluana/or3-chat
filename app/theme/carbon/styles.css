@@ -903,6 +903,7 @@ html[data-theme="carbon"] {
 
     /* Project Explorer rows use the chat rows' icon size, tone and spacing. */
     .project-explorer .explorer-row {
+        --row-inset: var(--carbon-sb-inset);
         --row-icon: var(--carbon-sb-row-icon);
         --row-gap: 0.5rem;
     }

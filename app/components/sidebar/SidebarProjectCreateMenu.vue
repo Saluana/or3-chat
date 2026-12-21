@@ -48,13 +48,26 @@ const items = computed<DropdownMenuItem[]>(() => {
             size="sm"
             color="primary"
             variant="ghost"
-            class="project-create-trigger shrink-0 whitespace-nowrap pointer-coarse:min-h-[44px]!"
+            class="project-create-trigger shrink-0 whitespace-nowrap"
         />
     </UDropdownMenu>
 </template>
 
 <style scoped>
 .project-create-trigger {
+    position: relative;
+    min-height: 34px !important;
+    padding: 5px 10px !important;
+    border-radius: var(--md-border-radius-small, var(--md-border-radius));
+    background: color-mix(in srgb, var(--project-accent) 9%, transparent);
     color: color-mix(in srgb, var(--project-accent) 78%, var(--md-on-surface));
+}
+.project-create-trigger::before {
+    content: '';
+    position: absolute;
+    inset: -5px 0;
+}
+.project-create-trigger:is(:hover, [aria-expanded="true"]) {
+    background: color-mix(in srgb, var(--project-accent) 16%, transparent);
 }
 </style>
