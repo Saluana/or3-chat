@@ -55,6 +55,7 @@ const deviceKey = JSON.stringify([origin.subject ?? 'local', origin.workspaceId,
 const view = useLocalStorage<'automatic' | 'recent' | 'explorer'>(
     'or3:project-explorer:view:' + deviceKey, 'automatic',
 );
+const siblingOrders = useLocalStorage<Record<string, string[]>>('or3:project-explorer:order:' + deviceKey, {});
 const expanded = useLocalStorage<string[]>('or3:project-explorer:expanded:' + deviceKey, []);
 const organization = shallowRef<Awaited<ReturnType<typeof readExplorerOrganization>>>();
 const items = shallowRef<Node[]>();
@@ -183,7 +184,11 @@ const tree = computed(() => {
             path: projection!.path(folder.id).map(projection!.label).join(' / '),
             children: nodes(folder.id),
         })).sort(byName);
-        return [...folders, ...(byParent.get(parent) ?? []).sort(byName)];
+        const siblings = [...folders, ...(byParent.get(parent) ?? []).sort(byName)];
+        const order = siblingOrders.value[parent ?? ''];
+        if (!Array.isArray(order)) return siblings;
+        const rank = new Map(order.map((key, index) => [key, index]));
+        return siblings.sort((a, b) => (rank.get(a.key) ?? order.length) - (rank.get(b.key) ?? order.length));
     }
     return nodes(null);
 });
@@ -246,7 +251,7 @@ const scrollTrack = computed(() => props.compact
     : null);
 const touchRows = useMediaQuery('(hover: none)');
 const treeScale = ref(1);
-const rowHeight = computed(() => (touchRows.value ? 40 : 36) * treeScale.value);
+const rowHeight = computed(() => (touchRows.value ? 50 : 36) * treeScale.value);
 const scrollMargin = ref(0);
 function measureTreeGeometry() {
     if (!props.compact) return;
@@ -545,11 +550,46 @@ function acceptsDrop(destination: string | null) {
     for (const key of selected.value) if ((parentOf.value.get(key) ?? null) !== destination) return true;
     return false;
 }
+// Manual order is a device preference, scoped like expansion. Only reorder
+// siblings, so a line never silently changes a project's folder membership.
+const reorderGroup = computed(() => {
+    if (activeQuery.value?.trim() || !selected.value.size) return;
+    const parents = new Set([...selected.value].map(key => parentOf.value.get(key)));
+    const parent = parents.values().next().value;
+    if (parents.size !== 1 || parent === undefined) return;
+    const keys = visibleNodes.value.map(node => node.key).filter(key => parentOf.value.get(key) === parent);
+    return { parent, keys, moving: keys.filter(key => selected.value.has(key)) };
+});
+function canInsert(key: string, after: boolean) {
+    const group = reorderGroup.value;
+    if (!group || selected.value.has(key) || parentOf.value.get(key) !== group.parent) return false;
+    if (after && expanded.value.includes(key) && organization.value?.tree.folderLocations.has(key)) return false;
+    const index = group.keys.indexOf(key);
+    const start = after ? index + 1 : index - group.moving.length;
+    return index >= 0 && group.moving.some((id, i) => group.keys[start + i] !== id);
+}
+function insert(key: string, after: boolean) {
+    const group = reorderGroup.value;
+    if (!group || !canInsert(key, after)) return;
+    const keys = group.keys.filter(id => !selected.value.has(id));
+    keys.splice(keys.indexOf(key) + Number(after), 0, ...group.moving);
+    siblingOrders.value = { ...siblingOrders.value, [group.parent ?? '']: keys };
+    clearSelection();
+    showLanded(group.moving);
+}
 const toolbarBeforeDrag = ref(false);
+let beforeHold: Set<string> | undefined;
 const { directive: vExplorerDrag, announcement, dragging, over } = useExplorerDrag({
     enabled: computed(() => explorer.value && !busy.value && origin.writable),
     viewport: scrollOwner,
+    touch: {
+        canInsert, insert,
+        cancel: () => {
+            if (beforeHold) selected.value = beforeHold;
+        },
+    },
     start: key => {
+        beforeHold = selected.value;
         toolbarBeforeDrag.value = selected.value.size > 1 || selectMode.value;
         if (!selected.value.has(key)) { clearSelection(); choose(key); }
     },
@@ -787,6 +827,7 @@ function recoveredLocation(node: Node) {
                         destination: parentOf.get(item.key) ?? null, target: item.path || projectName }"
                         class="explorer-row group" :class="{
                             'is-selected': selected.has(item.key),
+                            'unified-sb-item-active': selected.has(item.key) && !dragging,
                             'or3-list-enter': enteringRows.has(item.key),
                             'or3-list-leave': leavingRows.has(item.key),
                         }"
@@ -811,7 +852,7 @@ function recoveredLocation(node: Node) {
                         <button type="button" class="project-explorer-activate tree-name" :class="{ 'tree-name--folder': item.folder }" :title="item.label"
                             @click.stop="activate(item, $event)" @keydown.enter.stop>
                             <UIcon v-if="!item.folder" :name="item.icon" class="explorer-icon" data-explorer-drag-handle />
-                            <span class="tree-label">{{ item.label }}</span>
+                            <span class="tree-label sb-btn-title">{{ item.label }}</span>
                             <span v-if="activeQuery" class="tree-path" :title="item.path">{{ item.path || 'Project root' }}</span>
                         </button>
                         <UTooltip v-if="recoveredLocation(item)" :text="recoveredLocation(item)">
@@ -885,15 +926,23 @@ function recoveredLocation(node: Node) {
 </template>
 
 <style scoped>
-.project-explorer-header { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:2px 8px; min-height:32px; margin-bottom:6px; border-radius:var(--md-border-radius-small,var(--md-border-radius)); }
-.explorer-views { display:flex; align-items:center; gap:2px; }
+.project-explorer-header { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:2px 8px; min-height:44px; margin-bottom:6px; border-radius:var(--md-border-radius-small,var(--md-border-radius)); }
+.explorer-views {
+    display:flex; align-items:center; gap:2px; padding:3px;
+    border-radius:var(--md-border-radius-medium,var(--md-border-radius));
+    background:var(--md-surface-hover);
+}
+.project-explorer :is(.explorer-tool,.tree-more) { color:var(--md-on-surface-variant); }
+.project-explorer :is(.explorer-tool,.tree-more):is(:hover,:focus-visible,[data-state="open"]) { color:var(--md-on-surface); }
+.project-explorer :is(.explorer-tool,.tree-more) :deep(.iconify) { width:16px; height:16px; }
 .explorer-view {
-    height:28px; padding-inline:10px; border-radius:var(--md-border-radius-small,var(--md-border-radius));
+    position:relative; height:30px; padding-inline:10px; border-radius:var(--md-border-radius-small,var(--md-border-radius));
     font-size:13px; font-weight:500; color:var(--md-on-surface-variant);
     transition:background-color var(--app-motion-duration-fast,150ms) var(--app-motion-easing-standard,ease), color var(--app-motion-duration-fast,150ms) var(--app-motion-easing-standard,ease);
 }
+.explorer-view::before { content:""; position:absolute; inset:-7px 0; }
 .explorer-view:hover { color:var(--md-on-surface); background:var(--md-surface-hover); }
-.explorer-view[aria-pressed="true"] { color:var(--md-on-surface); background:var(--md-surface-active,var(--md-surface-hover)); }
+.explorer-view[aria-pressed="true"] { color:var(--md-on-surface); background:var(--md-surface); box-shadow:0 1px 3px color-mix(in srgb,var(--md-on-surface) 14%,transparent); }
 .explorer-tools { display:flex; align-items:center; gap:2px; color:var(--md-on-surface-variant); }
 .explorer-tool[aria-pressed="true"] { color:var(--md-primary); background:color-mix(in srgb,var(--md-primary) 10%,transparent); }
 .explorer-selection {
@@ -905,14 +954,25 @@ function recoveredLocation(node: Node) {
 .explorer-note { padding:2px 10px 6px; font-size:12px; color:var(--md-on-surface-variant); }
 .explorer-empty { padding:16px 10px; font-size:13px; color:var(--md-on-surface-variant); }
 
-/* Themes tune row geometry through --row-icon and --row-gap. */
+.project-switcher { container-type:inline-size; }
+@container (max-width: 255px) {
+    .project-explorer-header { column-gap:4px; }
+    .explorer-views { padding:2px; }
+    .explorer-view { padding-inline:5px; font-size:12px; }
+    .explorer-tools { gap:0; }
+    @media (hover:hover) {
+        .project-explorer .explorer-tool { width:24px; padding-inline:4px; }
+    }
+}
+.project-explorer:not(.project-explorer--compact) .explorer-viewport { margin-inline:-.5rem; }
+/* Themes share row insets, icons and spacing with Recent. */
 .project-explorer { --row-icon:18px; --row-gap:10px; }
 .explorer-row {
-    --indent:16px; --base:10px;
+    --indent:16px; --base:var(--row-inset,10px);
     position:relative; display:flex; align-items:center; gap:0; min-width:0; height:36px;
     padding-inline:calc(var(--base) + var(--depth) * var(--indent)) 4px;
     border-radius:var(--md-border-radius-small,var(--md-border-radius));
-    color:var(--md-on-surface); user-select:none;
+    color:var(--md-on-surface); user-select:none; -webkit-touch-callout:none;
     transition:background-color var(--app-motion-duration-fast,150ms) var(--app-motion-easing-standard,ease), opacity 150ms ease;
 }
 .project-explorer--compact .explorer-row { --base:38px; }
@@ -946,18 +1006,18 @@ function recoveredLocation(node: Node) {
 .explorer-row:is(:hover,:focus-within) .tree-more, .tree-more[data-state="open"] { opacity:1; }
 @media (hover:none) {
     .tree-more { opacity:1; }
-    .explorer-row { height:40px; }
+    .explorer-row { height:50px; }
     .explorer-disclosure .explorer-icon--rest { opacity:0; }
     .explorer-disclosure .explorer-icon--hover { opacity:1; }
 }
 /* Drag and drop: the moving rows fade, and the destination reads as one block with an accent edge. */
-.explorer-row[data-dragged] { opacity:.4; background:transparent; }
+.explorer-row[data-dragged] { opacity:.4; background:transparent !important; }
 .project-explorer[data-explorer-dragging] .explorer-row:hover:not([data-drop]) { background:transparent; }
 .project-explorer[data-explorer-dragging] .tree-more { opacity:0; }
 .explorer-row::after {
     /* The fill and edges overlap by 1px so fractional row edges leave no seams. */
-    --drop-fill:color-mix(in srgb,var(--md-primary) 5%,var(--md-surface));
-    --drop-edge:color-mix(in srgb,var(--md-primary) 40%,var(--md-surface));
+    --drop-fill:color-mix(in srgb,var(--project-accent,var(--md-primary)) 8%,var(--md-surface));
+    --drop-edge:color-mix(in srgb,var(--project-accent,var(--md-primary)) 55%,var(--md-surface));
     --drop-radius:var(--md-border-radius-small,var(--md-border-radius));
     content:''; position:absolute; inset:0 0 -1px; pointer-events:none;
     border:1.5px solid var(--drop-edge);
@@ -972,6 +1032,16 @@ function recoveredLocation(node: Node) {
 .explorer-row[data-drop-edge~="first"]::after { border-top-color:var(--drop-edge); border-start-start-radius:var(--drop-radius); border-start-end-radius:var(--drop-radius); }
 .explorer-row[data-drop-edge~="last"]::after { bottom:0; border-bottom-color:var(--drop-edge); border-end-start-radius:var(--drop-radius); border-end-end-radius:var(--drop-radius); }
 .explorer-row[data-drop] .explorer-icon { color:var(--md-on-surface); }
+.explorer-row[data-insert]::after {
+    inset-block: 1px auto;
+    inset-inline-start: calc(var(--base) + var(--depth) * var(--indent));
+    height: 3px;
+    background: var(--project-accent, var(--md-primary));
+    border: 0;
+    border-radius: var(--md-border-radius-small);
+    opacity: 1;
+}
+.explorer-row[data-insert="after"]::after { inset-block: auto 1px; }
 /* After a move, the rows glow briefly where they landed. */
 .explorer-row[data-landed] { animation:explorer-landed 1.2s var(--app-motion-easing-standard,ease-out); }
 @keyframes explorer-landed {

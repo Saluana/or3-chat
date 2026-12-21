@@ -662,6 +662,7 @@ html[data-theme="material"] {
     }
 
     .project-explorer .explorer-row {
+        --row-inset: var(--m3-sb-inset);
         --row-icon: 20px;
         --row-gap: 0.75rem;
         border-radius: var(--md-sys-shape-corner-full);
