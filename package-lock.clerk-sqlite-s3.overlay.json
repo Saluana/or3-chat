@@ -1,5 +1,5 @@
 {
-  "sha256": "7a563c35b29504f0312384331c5f3101acedd171164fb6f5e75a3da2ac71d47e",
+  "sha256": "7b300093b856c6d6862ffaa604ee4c03f2a1696f939d695eaad0b92e90ee1e01",
   "remove": [
     "node_modules/or3-provider-basic-auth",
     "node_modules/or3-provider-fs"
@@ -122,7 +122,7 @@
         "vue-tsc": "3.4.4"
       },
       "engines": {
-        "node": "^24.22.1"
+        "node": "^24.24.0"
       }
     },
     "node_modules/better-sqlite3": {

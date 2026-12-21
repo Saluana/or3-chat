@@ -71,8 +71,8 @@ if(process.argv[2]==='save') {
 }
 console.log(JSON.stringify({ok:true,vaultId:config.vaultId}));
 `);
-    await writeFile(join(dir, 'Dockerfile'), `FROM oven/bun:1.5.0@sha256:01967713f1169462f5d7a800801b3371a1061262bb44b9425a9049cee5d8eed8 AS bun
-FROM gcr.io/distroless/nodejs24-debian13:nonroot@sha256:9eeb7f5887d0e239e78264b06f7f11d2e14be534050481803a9e4728fcdd278e
+    await writeFile(join(dir, 'Dockerfile'), `FROM oven/bun:1.3.14@sha256:e10577f0db68676a7024391c6e5cb4b879ebd17188ab750cf10024a6d700e5c4 AS bun
+FROM gcr.io/distroless/nodejs24-debian13:nonroot@sha256:5fdb66b60fd1637afb585b529db7d4a3c58df77d6deecae93e6fb918844497fe
 COPY --from=bun /usr/local/bin/bun /usr/local/bin/bun
 COPY . /app/vault/
 ENTRYPOINT ["/nodejs/bin/node","/app/vault/entrypoint.mjs"]
@@ -139,7 +139,7 @@ ENTRYPOINT ["/nodejs/bin/node","/app/vault/entrypoint.mjs"]
     await writeFile('test-results/cloud-vault/receipt.json', JSON.stringify({
         commit: execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(),
         command: 'bun scripts/test/run-cloud-vault-e2e.ts', checks, exitCode, fixtureDirectoryRemoved: true, resourcesRemoved,
-        profile: 'Pinned production distroless Node + Bun 1.5.0, single Docker host; no production qualification claim',
+        profile: 'Pinned production distroless Node + Bun 1.3.14, single Docker host; no production qualification claim',
     }, null, 2));
 }
 process.exitCode = exitCode;

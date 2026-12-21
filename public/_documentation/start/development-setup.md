@@ -4,7 +4,7 @@ Use this path to change OR3 itself or work on a trusted source extension. To run
 
 ## Install and start
 
-The repository requires Git, Node.js 24.22.1 or newer on the 24.x line, and Bun. The package manager version is pinned in `package.json` (currently Bun 1.5.0). Use Bun for repository commands. Use Node.js 24.24.0 from `.node-version` to match CI and the container images.
+The repository requires Git, Node.js 24.24.0 or newer on the 24.x line, and Bun. The package manager version is pinned in `package.json` (currently Bun 1.5.0). Use Bun for repository commands. Use Node.js 24.24.0 from `.node-version` to match CI and the container images.
 
 ```bash
 git clone https://github.com/Saluana/or3-chat.git

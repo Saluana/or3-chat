@@ -1,4 +1,5 @@
 /** Real published CLI, Unix socket, token and persistence checks; no provider mocks. */
+import { vaultRuntime } from '../../shared/dev/vault-runtime';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { execFileSync, spawn, spawnSync, type ChildProcess } from 'node:child_process';
@@ -208,7 +209,7 @@ try {
     const socket = configured.NUXT_SECRETS_SOCKET_PATH!;
     const custody = join(root, '.or3/secrets');
     const vaultCli = resolve('node_modules/@or3/secrets/dist/cli.js');
-    const crashed = spawn('bun', ['--no-env-file', vaultCli, 'serve', '--vault-dir', join(custody, 'vault'),
+    const crashed = spawn(vaultRuntime(), ['--no-env-file', vaultCli, 'serve', '--vault-dir', join(custody, 'vault'),
         '--key-file', join(custody, 'master.key'), '--socket', socket], { env: base, stdio: ['ignore', 'pipe', 'pipe'] });
     children.push(crashed);
     let crashOutput = '';
@@ -234,7 +235,9 @@ try {
     assert.equal(await hash(), initialHash);
     passed.push('SIGKILL stale-socket recovery and simultaneous launchers preserve credentials/key, share one vault, and await cleanup');
 
-    const live = createServer(connection => connection.end());
+    // This listener only proves reachability. Close both halves of every probe
+    // so server.close() cannot wait on an unauthenticated idle socket.
+    const live = createServer(connection => connection.destroy());
     await new Promise<void>(resolve => live.listen(socket, resolve));
     await chmod(socket, 0o600);
     const liveIdentity = await lstat(socket);

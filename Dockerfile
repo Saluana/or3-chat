@@ -172,7 +172,7 @@ RUN if [ "$OR3_DOCKER_PROFILE" = clerk-sqlite-s3 ]; then \
 
 # The separately mounted vault uses the same immutable release image. Only its
 # container receives database/master/operator volumes. No target-platform build.
-FROM oven/bun:1.5.0@sha256:01967713f1169462f5d7a800801b3371a1061262bb44b9425a9049cee5d8eed8 AS vault-runtime
+FROM oven/bun:1.3.14@sha256:e10577f0db68676a7024391c6e5cb4b879ebd17188ab750cf10024a6d700e5c4 AS vault-runtime
 
 # Node supplies its own TLS. Start the application with Distroless base-nossl
 # and add the Node distribution and Debian native libraries from the matching

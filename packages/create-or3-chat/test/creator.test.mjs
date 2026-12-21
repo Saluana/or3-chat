@@ -216,7 +216,8 @@ test('generated template has registry-clean first-party dependencies', async () 
         )
     );
     assert.equal(manifest.private, true);
-    assert.equal(manifest.engines.node, '^24.22.1');
+    assert.equal(manifest.engines.node, '^24.24.0');
+    assert.equal(manifest.optionalDependencies['@oven/bun-linux-x64-baseline'], '1.3.14');
     assert.equal((await readFile(new URL('.node-version', templateUrl), 'utf8')).trim(), '24.24.0');
     assert.equal(manifest.scripts.start, 'node scripts/cli/start.mjs');
     // Generated projects must receive the dependency fix as well as its runner.

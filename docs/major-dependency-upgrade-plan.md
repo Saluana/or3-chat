@@ -10,7 +10,7 @@ These seven direct updates were identified by `bun outdated`. See the [checklist
 | --- | --- | --- | --- |
 | 1 | cross-spawn 7.1.2 → 8.0.0 | Migrated on macOS | Small, identifiable API change. Windows coverage needed. |
 | 2 | @vueuse/core 14.4.0 → 15.1.0 | Tested in isolation, release held for size budgets | Shared state and timer behavior need inspection. Nuxt UI still requests 14.x. |
-| 3 | Bun and bun-types 1.3.14 → 1.5.0 | Implemented, container drill pending | New build and test defaults affect CI, scripts and lockfiles. |
+| 3 | Bun and bun-types 1.3.14 → 1.5.0 | Implemented with Bun 1.3.14 isolated to the vault | New build and test defaults affect CI, scripts and lockfiles. |
 | 4 | @vite-pwa/nuxt 1.1.1 → 2.0.5 | Implemented and tested locally | A service worker can outlive a rollback. |
 | 5 | Node 24 and @types/node 24.19.5 → Node 26 and 26.6.12 types | Retain 24 until a parallel CI lane passes | Runtime, native SQLite and deployment images must agree. |
 | 6 | TypeScript 5.9.3 → 7.1.2 | Implemented with a separate 6.0.3 API dependency | The parser excludes 7 and Vue tooling and build scripts import the JS compiler. |
@@ -45,7 +45,7 @@ The [v15 notes](https://github.com/vueuse/vueuse/releases/tag/v15.0.0) change tr
 
 - Use a project-local trial binary. Inspect changes from each intervening release. Run 1.3.14 and the candidate against the same checkout before changing pins. Compare frozen installs, lifecycle script handling, patch application, generated CLI output and lock churn.
 - Review `Bun.serve` in test servers and `bun build` in the cloud CLI. Explicitly select development behavior for fixtures that need it. Check async assertions and temporary-server teardown. Test Bun SQLite and the Node SQLite path separately.
-- Move the package manager field, bun-types, provider pins, CI setup, installer constraints and digest-pinned Docker Bun stage together only after both builds, wizard, marketplace tests, provider tests and artifact checks pass. Keep an old-runner lane until a clean rollback is proven.
+- Keep the vault runtime pinned separately until a published `@or3/secrets` release supports the project Bun version. Verify source custody, backup and recovery before changing either vault binary. Keep an old-runner lane until a clean rollback is proven.
 
 ## 4. PWA and offline updates
 

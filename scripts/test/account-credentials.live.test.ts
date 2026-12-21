@@ -1,5 +1,6 @@
 /** Local integration only. A new disposable vault with synthetic values and
  * identities, no deployment environment or third-party network credentials. */
+import { vaultRuntime } from '../../shared/dev/vault-runtime';
 import { spawn, execFileSync, type ChildProcess } from 'node:child_process';
 import { once } from 'node:events';
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
@@ -21,10 +22,10 @@ it.runIf(process.env.RUN_LIVE_TESTS === '1')('erases the requested account in a 
     const vault = join(dir, 'vault'), operator = join(dir, 'operator'), tokenFile = join(dir, 'service');
     const socketPath = join(dir, 'run/socket'), receipt = join(dir, 'receipt'), catalog = join(dir, 'ledger/scopes.sqlite');
     const options = ['--vault-dir', vault, '--key-file', join(dir, 'master')];
-    const cli = (...args: string[]) => execFileSync('bun', [...executable, ...args], { env, encoding: 'utf8' });
+    const cli = (...args: string[]) => execFileSync(vaultRuntime(), [...executable, ...args], { env, encoding: 'utf8' });
     let server: ChildProcess | undefined, closed = false;
     async function start() {
-        server = spawn('bun', [...executable, 'serve', ...options, '--socket', socketPath], { env, stdio: 'ignore' });
+        server = spawn(vaultRuntime(), [...executable, 'serve', ...options, '--socket', socketPath], { env, stdio: 'ignore' });
         for (let i = 0; i < 200 && server.exitCode === null && !existsSync(socketPath); i++) await sleep(25);
         expect(existsSync(socketPath)).toBe(true);
     }
