@@ -442,6 +442,7 @@ html[data-theme="blank"] {
 
     /* Project Explorer rows use the chat rows' icon size, tone and spacing. */
     .project-explorer .explorer-row {
+        --row-inset: var(--blank-sb-inset);
         --row-icon: var(--blank-sb-row-icon);
         --row-gap: 0.5rem;
     }
