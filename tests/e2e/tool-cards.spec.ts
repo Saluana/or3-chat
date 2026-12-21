@@ -478,11 +478,9 @@ test("verified frame mounts, resizes and receives live theme changes", async ({
     "via Frame fixture",
   );
   await frame.getByRole("button", { name: "Navigate frame" }).click();
-  await expect(
-    page.getByText("Frame fixture card unavailable (frame-navigated)", {
-      exact: true,
-    }),
-  ).toBeVisible();
+  const fallback = page.getByText("Frame fixture preview unavailable.");
+  await expect(fallback).toBeVisible();
+  await expect(fallback).toContainText("frame-navigated");
   await expect(page.locator('iframe[title="Frame fixture"]')).toHaveCount(0);
 });
 
