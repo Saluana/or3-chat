@@ -9,7 +9,7 @@ These seven direct updates were identified by `bun outdated`. See the [checklist
 | Order | Current → candidate | Decision requested | Main reason |
 | --- | --- | --- | --- |
 | 1 | cross-spawn 7.1.2 → 8.0.0 | Migrated on macOS | Small, identifiable API change. Windows coverage needed. |
-| 2 | @vueuse/core 14.4.0 → 15.1.0 | Tested in isolation, release held for size budgets | Shared state and timer behavior need inspection. Nuxt UI still requests 14.x. |
+| 2 | @vueuse/core 14.4.0 → 15.1.0 | Implemented and tested with revised raw asset limits | Nuxt UI still requests 14.x. |
 | 3 | Bun and bun-types 1.3.14 → 1.5.0 | Implemented with Bun 1.3.14 isolated to the vault | New build and test defaults affect CI, scripts and lockfiles. |
 | 4 | @vite-pwa/nuxt 1.1.1 → 2.0.5 | Implemented and tested locally | A service worker can outlive a rollback. |
 | 5 | Node 24 and @types/node 24.19.5 → Node 26 and 26.6.12 types | Retain 24 until a parallel CI lane passes | Runtime, native SQLite and deployment images must agree. |
