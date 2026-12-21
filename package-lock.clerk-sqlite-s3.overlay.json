@@ -1,5 +1,5 @@
 {
-  "sha256": "7b300093b856c6d6862ffaa604ee4c03f2a1696f939d695eaad0b92e90ee1e01",
+  "sha256": "c7f6507c78a84efe3c0787f0f4e6385f5dbee8926c25cfccccfbba0034773e89",
   "remove": [
     "node_modules/or3-provider-basic-auth",
     "node_modules/or3-provider-fs"
@@ -50,7 +50,7 @@
         "or3-provider-clerk": "0.0.15",
         "or3-provider-s3": "0.0.20",
         "or3-provider-sqlite": "0.0.38",
-        "or3-scroll": "0.1.7",
+        "or3-scroll": "0.1.8",
         "pathe": "2.0.3",
         "pdfjs-dist": "^6.5.438",
         "reka-ui": "2.12.0",

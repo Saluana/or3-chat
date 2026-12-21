@@ -234,7 +234,7 @@
         "or3-provider-fs": "0.0.20",
         "or3-provider-s3": "0.0.20",
         "or3-provider-sqlite": "0.0.38",
-        "or3-scroll": "0.1.7",
+        "or3-scroll": "0.1.8",
         "pathe": "2.0.3",
         "pdfjs-dist": "^6.5.438",
         "reka-ui": "2.12.0",
