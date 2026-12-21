@@ -115,10 +115,13 @@ it.each(['paint_picture', 'render_clip'])('keeps %s out of the short-lived backg
         parameters: { type: 'object', properties: {} } } }, () => 'unused', { runtime: 'client', enabled: true });
     try {
         const result = await chat(thread.id).sendMessage('Use media', { model: 'fixture/model' });
-        const catalogs = vi.mocked(fetch).mock.calls.filter(([url]) => url === '/api/openrouter/media');
-        expect(catalogs.map(([, init]) => JSON.parse(init?.body as string))).toEqual([
-            { workspaceId: workspace, kind: name === 'paint_picture' ? 'image' : 'video', catalog: true, args: {}, refs: {} },
-        ]);
+        // The catalog warms in the background. A quick reply can finish first.
+        await vi.waitFor(() => {
+            const catalogs = vi.mocked(fetch).mock.calls.filter(([url]) => url === '/api/openrouter/media');
+            expect(catalogs.map(([, init]) => JSON.parse(init?.body as string))).toEqual([
+                { workspaceId: workspace, kind: name === 'paint_picture' ? 'image' : 'video', catalog: true, args: {}, refs: {} },
+            ]);
+        }, { timeout: 5000 });
         expect(external.bodies[0]?.tools).toMatchObject([{ function: { name } }]);
         expect(external.bodies[0]?._background).toBeFalsy();
         expect(result.status, JSON.stringify(result)).toBe('complete');
