@@ -1,5 +1,6 @@
 import { resolve } from 'node:path';
 import { scanExports } from 'unimport';
+import { filterPortableClientReexport } from '~~/shared/config/auto-imports';
 import { expect, expectTypeOf, it, vi } from 'vitest';
 import type { PortableClientSource } from '~/composables/plugins/portable-client-runtime';
 import type { PortableClientSource as Source } from '~/composables/plugins/portable-client-sources';
@@ -59,6 +60,7 @@ it('keeps both direct type imports but only one Nuxt auto-import for PortableCli
     const files = ['runtime', 'sources'].map(name =>
         resolve(import.meta.dirname, '../../composables/plugins/portable-client-' + name + '.ts'));
     const imports = (await Promise.all(files.map(file => scanExports(file, true)))).flat();
+    filterPortableClientReexport(imports);
     expect(imports.filter(item => item.name === 'PortableClientSource')).toEqual([
         expect.objectContaining({ from: files[1], type: true }),
     ]);

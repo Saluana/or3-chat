@@ -1,7 +1,10 @@
 import { readFileSync } from 'node:fs';
-import type { IncomingMessage, Server } from 'node:http';
+import type { IncomingMessage, Server as HttpServer } from 'node:http';
+import type { Http2SecureServer } from 'node:http2';
 import { createServer, type Server as HttpsServer } from 'node:https';
 import type { Duplex } from 'node:stream';
+
+type Server = HttpServer | HttpsServer | Http2SecureServer;
 
 const httpsListener = Symbol.for('or3.dev.https-listener');
 const upgradeDeadline = Symbol.for('or3.dev.upgrade-deadline');

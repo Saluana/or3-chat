@@ -21,7 +21,9 @@ export default {
     height: solar.height,
     icons: Object.fromEntries(
         [...names].map((name) => {
-            const icon = sourceIcons[name];
+            // Solar 1.2.18 moved several add icons to aliases with identical SVGs.
+            const alias = (solar.aliases as Record<string, { parent: string }>)[name];
+            const icon = sourceIcons[alias?.parent ?? name];
             if (!icon) throw new Error(`Unknown Blank Solar icon: ${name}`);
             return [
                 name,

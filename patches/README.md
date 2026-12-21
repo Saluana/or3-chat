@@ -62,3 +62,11 @@ integrity checks, and failed-install behavior. Do not switch to unlimited
 concurrency (Workbox issue #2528). Remove this patch once the pinned Workbox
 version supports bounded precache concurrency and passes the offline browser
 journey.
+
+## @mapbox/node-pre-gyp 2.0.3
+
+The tar 8 security override removes the callback form of archive creation and
+the writable stream returned by extraction. The patch waits for creation and
+passes each download or local file stream as extraction input. Remove it with
+the override once the parent supports a patched tar release. Run the local
+round trip in `scripts/__tests__/node-pre-gyp-archive.test.ts` after upgrades.

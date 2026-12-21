@@ -8,6 +8,7 @@ import { basename, dirname, join, resolve, sep } from 'path';
 import { or3CloudConfig } from './config.or3cloud';
 import { or3Config } from './config.or3';
 import { printStartupBanner as printOr3StartupBanner } from './shared/dev/startup-banner';
+import { filterPortableClientReexport } from './shared/config/auto-imports';
 import { attachDevHttpsListener } from './shared/dev/https-listener';
 import { discoverNonCorePlugins } from './shared/plugins/safe-mode';
 import { requiredProviderModules } from './shared/cloud/provider-compatibility';
@@ -826,7 +827,6 @@ export default defineNuxtConfig({
                 '@tiptap/suggestion',
                 '@tiptap/vue-3',
                 '@tiptap/vue-3/menus',
-                '@vue/devtools-core',
                 '@vue/devtools-kit',
                 '@vueuse/core',
                 'ajv',
@@ -914,6 +914,7 @@ export default defineNuxtConfig({
         // at runtime via isAdminEnabled() check in server/middleware/admin-gate.ts.
     ].filter(Boolean) as string[],
     hooks: {
+        'imports:extend': filterPortableClientReexport,
         // Nuxt cleans its build directory after nitro:init. Emit this worker
         // dependency into the final assets after copying, for both presets.
         'nitro:build:public-assets'(nitro) {

@@ -46,7 +46,7 @@ async function project(dir, cwd, env) {
     await edit('client.mjs', text => text + '\nexport const sourceMarker = true;\n');
     // Keep the SDK's unused Vue peer offline even during frozen qualification.
     await mkdir(join(cwd, '.vendor/vue'));
-    await write('.vendor/vue/package.json', JSON.stringify({ name: 'vue', version: '3.5.46' }));
+    await write('.vendor/vue/package.json', JSON.stringify({ name: 'vue', version: '3.5.48' }));
     const pkg = await json(join(cwd, 'package.json'));
     pkg.overrides = { vue: 'file:./.vendor/vue' };
     pkg.devDependencies.vue = pkg.overrides.vue;

@@ -140,6 +140,9 @@ test('the decision model chooses a saved, default, or disabled system prompt for
     await page.getByRole('button', { name: 'Open project Workspace fixture project', exact: true }).click();
     await page.getByRole('button', { name: 'New in Workspace fixture project', exact: true }).click();
     await page.getByRole('menuitem', { name: 'New chat', exact: true }).click();
+    // Project chat creation persists asynchronously. Wait for the new pane
+    // before typing so the previous conversation cannot receive this turn.
+    await expect(page.getByRole('tab', { name: 'New chat', exact: true, selected: true })).toBeVisible();
     expect(await sendAndReadSystem('Help this project recover from an outage.')).toContain('Use the incident checklist.');
     expect(decisions).toHaveLength(5);
 
@@ -422,15 +425,16 @@ test.describe('chat draft storage recovery faults', () => {
             if (text) await page.getByRole('textbox', { name: 'Message input' }).fill(text);
             await page.getByRole('button', { name: 'Settings', exact: true }).click();
             await page.getByRole('button', { name: 'System prompt for this chat', exact: true }).click();
-            await page.getByRole('option', { name: /Disabled Send no system prompt/ }).click();
+            await page.getByRole('button', { name: /Disabled Send no system prompt/ }).click();
+            await page.getByRole('button', { name: 'Switch to no system prompt', exact: true }).click();
             await page.getByRole('button', { name: 'Close chat settings', exact: true }).click();
             await page.reload();
             const input = page.getByRole('textbox', { name: 'Message input' });
             await expect(input).toHaveText(text, { timeout: 60_000 });
             await page.getByRole('button', { name: 'Settings', exact: true }).click();
             await page.getByRole('button', { name: 'System prompt for this chat', exact: true }).click();
-            await expect(page.getByRole('option', { name: /Disabled Send no system prompt/ }))
-                .toHaveAttribute('aria-selected', 'true');
+            await expect(page.getByRole('button', { name: /Disabled Send no system prompt/ }))
+                .toHaveAttribute('aria-current', 'true');
         });
     }
 
