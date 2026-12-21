@@ -2,7 +2,7 @@
 
 Updated 21 December 2026 · Approved trials for cross-spawn 8, VueUse 15, Nuxt PWA 2, Bun 1.5 and TypeScript 7
 
-**Recommendation** — Keep Node 24. Use Bun 1.5.0 and TypeScript 7.1.2 for native checks. Keep the 6.0.3 compiler API for Vue, ESLint and generation until those tools support 7. Wait for a coordinated server upgrade before switching H3.
+**Recommendation** — Keep Node 24.24.0. Use Bun 1.5.0 and TypeScript 7.1.2 for native checks. Keep the 6.0.3 compiler API for Vue, ESLint and generation until those tools support 7. Wait for a coordinated server upgrade before switching H3.
 
 These seven direct updates were identified by `bun outdated`. See the [checklist](dependency-upgrade-checklist.md) for completed checks. Recheck versions and advisories before starting each change.
 

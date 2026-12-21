@@ -1,6 +1,6 @@
 # Back up and check a Pro package offline
 
-Use a prepared copy of the same Chat checkout with its dependencies and Node 24.22.1. Each verified Pro ZIP download during review or installation saves a private copy under `$OR3_EXTENSIONS_ROOT/.pro-evidence/<acquisitionId>` (default root `./extensions`). Allow space for each distinct acquisition and one temporary copy during writes. A saved download can precede approval. For an older installation with missing evidence, reconnect to the same site, open **Included versions → Previously saved** and review the exact version again.
+Use a prepared copy of the same Chat checkout with its dependencies and Node 24.24.0. Each verified Pro ZIP download during review or installation saves a private copy under `$OR3_EXTENSIONS_ROOT/.pro-evidence/<acquisitionId>` (default root `./extensions`). Allow space for each distinct acquisition and one temporary copy during writes. A saved download can precede approval. For an older installation with missing evidence, reconnect to the same site, open **Included versions → Previously saved** and review the exact version again.
 
 ## Prepare the backup
 
@@ -37,7 +37,7 @@ Without a complete site snapshot, reconnect to the existing site and use **Previ
 
 ## Disposable compiled rehearsal
 
-From the Chat checkout with Node 24.22.1 first on PATH, run `bun run test:e2e:pro`. The runner uses a loopback HTTPS registry, Basic Auth, SQLite and local files. Allow the runner to finish both Playwright invocations. Each uses one worker.
+From the Chat checkout with Node 24.24.0 first on PATH, run `bun run test:e2e:pro`. The runner uses a loopback HTTPS registry, Basic Auth, SQLite and local files. Allow the runner to finish both Playwright invocations. Each uses one worker.
 
 - The owner pairs after three simulated years without coverage. Keyboard checks cover pairing, the renewal link, excluded publications, included and saved versions, approval and a failed upgrade report for Chat 0.4.0. The fixture signs the packages locally. Its compatibility data is synthetic.
 - During a registry outage, two members each open 50 distinct tool tabs, save text and check that the input survives rendering. The test compares request counters before and after and checks member access restrictions.

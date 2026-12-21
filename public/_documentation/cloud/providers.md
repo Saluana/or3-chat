@@ -73,7 +73,7 @@ separate cloud database. Relay selection is independent and configured with
 
 ## Install Providers
 
-The host and all six first-party providers require Node.js 24.22.1 or newer on the 24.x line. Their `.node-version` files and CI pin 24.22.1. Providers run in the host process; updating an npm provider alone does not update Node or the container image.
+The host and all six first-party providers require Node.js 24.22.1 or newer on the 24.x line. The host, Clerk, S3 and SQLite pin Node.js 24.24.0 for development and CI. Providers run in the host process. Updating an npm provider alone leaves Node and the container image unchanged.
 
 For an editable source checkout, install only the packages selected by your configuration. Each provider page explains its credentials and persistent data paths:
 

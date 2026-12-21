@@ -4,7 +4,7 @@ Use this path to change OR3 itself or work on a trusted source extension. To run
 
 ## Install and start
 
-The repository requires Git, Node.js 24.22.1 or newer on the 24.x line, and Bun. The package manager version is pinned in `package.json` (currently Bun 1.5.0). Use Bun for repository commands. Development and CI pin Node.js 24.22.1 in `.node-version`; the application, provider packages, Cloud installer, and container images share this patched Node 24 baseline.
+The repository requires Git, Node.js 24.22.1 or newer on the 24.x line, and Bun. The package manager version is pinned in `package.json` (currently Bun 1.5.0). Use Bun for repository commands. Use Node.js 24.24.0 from `.node-version` to match CI and the container images.
 
 ```bash
 git clone https://github.com/Saluana/or3-chat.git
@@ -327,7 +327,7 @@ It starts an isolated local server on port 3131, blocks AI generation, and saves
 repeatable model-selection, touch-control, prompt-editor, and draft-restoration screenshots across
 Blank, Retro, and Cyberpunk in `test-results/ui-audit`.
 
-Run `bun run test:e2e:connectors` with Node 24.22.1 and installed Playwright
+Run `bun run test:e2e:connectors` with Node 24.24.0 and installed Playwright
 Chromium (`bunx playwright install chromium`) to qualify
 [chat connectors](/documentation/plugins/chat-connectors). It generates the static
 site, serves only the generated files, and uses disposable local MCP services

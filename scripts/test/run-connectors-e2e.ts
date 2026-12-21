@@ -18,7 +18,8 @@ function git(...args: string[]) {
 }
 
 const node = Bun.spawnSync(['node', '--version']).stdout.toString().trim();
-if (node !== 'v24.22.1') throw new Error('Use Node 24.22.1 (nvm use 24.22.1) for connector qualification.');
+const pinnedNode = (await readFile(new URL('../../.node-version', import.meta.url), 'utf8')).trim();
+if (node !== `v${pinnedNode}`) throw new Error(`Use Node ${pinnedNode} (nvm use ${pinnedNode}) for connector qualification.`);
 
 const commit = git('rev-parse', 'HEAD');
 const dirty = Boolean(git('status', '--porcelain'));

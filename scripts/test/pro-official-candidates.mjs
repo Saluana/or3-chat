@@ -1,4 +1,4 @@
-// Run from Chat with Bun 1.5.0 and Node 24.22.1.
+// Run from Chat with Bun 1.5.0 and Node 24.24.0.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { cpSync, mkdtempSync, rmSync } from 'node:fs';

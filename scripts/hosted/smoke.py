@@ -29,7 +29,7 @@ r.APP = project + '-app-1'
 r.GATE = project + '-gate-1'
 r.COMPOSE[2:2] = ['-p', project]
 r.tag = lambda rev: project + ':' + rev
-node = 'node:24-bookworm-slim@sha256:55fb5f5a527ea2c5c4a95f963e48ef90aa38c7b346054fdc8ee9957a2b55d205'
+node = 'node:24-bookworm-slim@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202'
 nginx = 'nginx@sha256:f0727776f9401cbf050049551a438f4a5343b007220b14c9432af54a0bb9a849'
 Path('app.js').write_text("""
 const fs=require('fs'), http=require('http')
