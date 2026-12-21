@@ -541,7 +541,8 @@ describe('mounted sidebar workspace isolation', () => {
             SidebarCreateProjectModal: true, SidebarAddToProjectModal: true,
         } } });
         const child = () => wrapper!.find(view === 'explorer' ? '[role=treeitem] .tree-label' : '[data-shortcut]');
-        await vi.waitFor(() => expect(child().text()).toBe('Saved project file'));
+        // The first mount loads the real tree and takes over a second on a busy runner.
+        await vi.waitFor(() => expect(child().text()).toBe('Saved project file'), { timeout: 5000 });
         await db.projects.update('file-project', { data: [{ kind: 'file', id: 'project-file', name: 'Project alias' }] });
         const expectedName = view === 'explorer' ? 'Saved project file' : 'Project alias';
         await vi.waitFor(() => expect(child().text()).toBe(expectedName));
