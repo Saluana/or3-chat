@@ -1191,10 +1191,10 @@ watch(
     { immediate: true }
 );
 
-// Keep enough rows mounted for smooth touch flings without synchronously
-// mounting dozens of markdown messages on every mobile thread switch.
+// Mount extra pixels above and below the viewport for fast touch flings
+// so image-heavy rows have more time to render before they come into view.
 const finePointer = useMediaQuery('(hover: hover) and (pointer: fine)');
-const chatOverscan = computed(() => finePointer.value ? 700 : 450);
+const chatOverscan = computed(() => finePointer.value ? 700 : 1200);
 
 // Media prefetch looks farther ahead than the mounted row buffer.
 const mediaPrefetch = createMessageMediaPrefetchController({ concurrency: 4 });
