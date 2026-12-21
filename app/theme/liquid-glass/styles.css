@@ -2031,7 +2031,8 @@ html[data-theme='liquid-glass'] .document-editor-root .editor-topbar {
 @media (min-width: 768px) {
     html[data-theme='liquid-glass'] #sidebar {
         background: transparent !important;
-        padding: 8px 0 8px 8px;
+        --sidebar-body-inset: 8px;
+        padding: 8px 0 8px var(--sidebar-body-inset);
     }
     html[data-theme='liquid-glass'] #sidebar-container-outer {
         border: 0 !important;

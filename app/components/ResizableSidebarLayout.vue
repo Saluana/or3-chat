@@ -87,7 +87,7 @@
                     <div
                         class="sidebar-expanded-body transition-opacity duration-200"
                         :class="collapsed ? 'sidebar-expanded-body--collapsed absolute inset-y-0 start-0' : 'flex-1 h-full'"
-                        :style="collapsed || resizingSidebarBody ? { width: `calc(${width}px - var(--md-border-width, 0px))` } : undefined"
+                        :style="collapsed || resizingSidebarBody ? { width: `calc(${width}px - var(--sidebar-body-inset, var(--md-border-width, 0px)))` } : undefined"
                         :inert="collapsed"
                     >
                         <slot name="sidebar-expanded">
