@@ -527,12 +527,19 @@ test('SQLite admin grants apply and revoke to cached workspace sessions', async 
     } })).ok()).toBe(true);
     expect(await (await page.request.get('/api/admin/admin-users')).json()).toMatchObject({ grantsEnforced: true });
     const member = await browser.newContext({ baseURL: origin });
+    let grantActive = false;
+    const revokeGrant = async () => {
+        const response = await page.request.post('/api/admin/admin-users/revoke', { headers: adminHeaders, data: { userId: account.user.id } });
+        expect(response.ok()).toBe(true);
+        grantActive = false;
+    };
     try {
         expect((await member.request.post('/api/basic-auth/sign-in', { headers: cloudHeaders, data: credentials })).ok()).toBe(true);
         expect(await (await member.request.get(marketplace)).json()).toEqual({ canInstall: false });
         expect((await member.request.get('/api/admin/auth/session')).status()).toBe(401);
         expect((await member.request.post('/api/admin/workspace/models', { headers: adminHeaders, data: { workspaceId, policy: { hidden: [], pinned: [], defaultModel: null } } })).status()).toBe(401);
         expect((await page.request.post('/api/admin/admin-users/grant', { headers: adminHeaders, data: { userId: account.user.id } })).ok()).toBe(true);
+        grantActive = true;
         const adminSession = await member.request.get('/api/admin/auth/session');
         expect(await adminSession.json()).toMatchObject({ authenticated: true, kind: 'workspace_admin', workspace: { id: workspaceId } });
         expect(await (await member.request.get(marketplace)).json()).toEqual({ canInstall: false });
@@ -575,6 +582,8 @@ test('SQLite admin grants apply and revoke to cached workspace sessions', async 
         await expect(saveModels).toBeVisible();
         await settingsPage.getByLabel('Workspace default model', { exact: true }).click();
         await settingsPage.getByRole('option', { name: 'Use personal preference', exact: true }).click();
+        // Wait for the closing menu to unmount before reopening the same selector.
+        await expect(settingsPage.getByRole('listbox', { includeHidden: true })).toHaveCount(0);
         await saveModels.click();
         await expect(settingsPage.getByText('Workspace models saved.', { exact: true })).toBeVisible();
         expect(await (await member.request.get('/api/workspaces/models')).json()).toEqual({ ...policy, defaultModel: null });
@@ -638,14 +647,19 @@ test('SQLite admin grants apply and revoke to cached workspace sessions', async 
             expect((await member.request.post('/api/workspaces/active', { headers: cloudHeaders, data: { id: workspaceId } })).ok()).toBe(true);
             expect((await member.request.get('/api/admin/auth/session')).status()).toBe(200);
         } finally { await other.close(); }
-        expect((await page.request.post('/api/admin/admin-users/revoke', { headers: adminHeaders, data: { userId: account.user.id } })).ok()).toBe(true);
+        await revokeGrant();
         expect((await member.request.get('/api/admin/auth/session')).status()).toBe(401);
         expect((await member.request.get('/api/admin/workspace/model-catalog')).status()).toBe(401);
         expect((await member.request.post(endpoint, { headers: adminHeaders, data: { scope: 'workspace', workspaceId, limits: { toolIterations: 1, generatedImages: 0 } } })).status()).toBe(401);
         expect((await (await page.request.get(`${endpoint}?workspaceId=${encodeURIComponent(workspaceId)}`)).json()).workspace)
             .toEqual({ toolIterations: 3, generatedImages: 2 });
         await writeFile(resolve(process.env.OR3_OPENAI_E2E_OUTPUT!, 'sqlite-admin-grants-receipt.json'), JSON.stringify({ workspaceId, grant: 'allowed', unavailableStore: 'denied', crossProcessRevocation: 'denied', crossProcessGrant: 'allowed', crossWorkspace: 'denied', viewer: 'denied', editor: 'denied', ungranted: 'denied', instance: 'denied', csrf: 'denied', revoke: 'denied' }, null, 2));
-    } finally { await member.close(); }
+    } finally {
+        // The next test signs in with the same fixture account.
+        try {
+            if (grantActive) await revokeGrant();
+        } finally { await member.close(); }
+    }
 });
 
 test('an admin-only browser can curate models and recover catalog failures', async ({ page, browser }, info) => {

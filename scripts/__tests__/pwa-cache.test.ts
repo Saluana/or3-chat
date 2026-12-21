@@ -1,13 +1,13 @@
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { PwaModuleOptions } from '@vite-pwa/nuxt';
+import type { ModuleOptions } from '@vite-pwa/nuxt';
 import { loadNuxtConfig } from '@nuxt/kit';
-import { generateSW } from 'workbox-build';
+import { generateClassicSW } from '@vite-pwa/workbox-build';
 import { runInNewContext } from 'node:vm';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
-    documentationIndex, publicAsset, publicDocument, publicResponse, pwaRuntimeCaching,
+    documentationIndex, publicAsset, publicDocument, publicResponse, pwaRuntimeCaching, staticPayloadAliases,
 } from '../../shared/config/pwa-cache';
 
 function input(path: string, destination: RequestDestination = 'image', headers = {}) {
@@ -21,33 +21,50 @@ afterEach(() => vi.unstubAllGlobals());
 
 describe('public service worker routes', () => {
     it('builds a worker that waits for open clients and retains explicit activation', async () => {
-        const config = await loadNuxtConfig({ cwd: process.cwd() }) as { pwa?: PwaModuleOptions };
+        const config = await loadNuxtConfig({ cwd: process.cwd() }) as { pwa?: ModuleOptions };
         expect(config.pwa?.registerType).toBe('prompt');
         const dir = mkdtempSync(join(tmpdir(), 'or3-worker-'));
         try {
             writeFileSync(join(dir, '200.html'), 'shell');
             const swDest = join(dir, 'sw.js');
-            await generateSW({
-                ...config.pwa!.workbox, globDirectory: dir, globPatterns: ['*.html'], swDest,
+            await generateClassicSW({
+                ...config.pwa!.generateSW, globDirectory: dir, globPatterns: ['*.html'], swDest,
             });
             const source = readFileSync(swDest, 'utf8');
+            const workboxCall = vi.fn(function () {});
             const skipWaiting = vi.fn();
             const listeners: Record<string, (event: unknown) => void> = {};
             const self = {
-                define: (_deps: unknown, init: (workbox: unknown) => void) =>
-                    init(new Proxy({}, { get: () => function () {} })),
+                // The classic runtime exports minified helper names.
+                workbox: { workbox: new Proxy({}, { get: () => workboxCall }) },
                 skipWaiting,
                 addEventListener: (name: string, listener: (event: unknown) => void) => {
                     listeners[name] = listener;
                 },
             };
-            runInNewContext(source, { self, define: self.define, importScripts: vi.fn() });
+            runInNewContext(source, { self, importScripts: vi.fn() });
+            expect(workboxCall).toHaveBeenCalledWith(
+                [expect.objectContaining({ url: '200.html' })],
+                expect.objectContaining({ parallel: { enabled: true, concurrency: 8 } }),
+            );
             expect(skipWaiting).not.toHaveBeenCalled();
             listeners.message!({ data: { type: 'SKIP_WAITING' } });
             expect(skipWaiting).toHaveBeenCalledOnce();
         } finally {
             rmSync(dir, { recursive: true, force: true });
         }
+    });
+
+    it('matches build-versioned static payloads without stripping other query data', () => {
+        const build = '?_b=094b4ebf-9166-41ef-ac8c-e62801fff43c';
+        for (const path of ['/_payload.json', '/openrouter-callback/_payload.json']) {
+            const { url } = input(path + build);
+            expect(staticPayloadAliases({ url }).map(alias => alias.pathname + alias.search)).toEqual([path]);
+            expect(url.search).toBe(build);
+            expect(staticPayloadAliases(input(path + build + '&code=secret'))).toEqual([]);
+        }
+        expect(staticPayloadAliases(input('/api/session' + build))).toEqual([]);
+        expect(staticPayloadAliases(input('/_payload.json?_b=anything'))).toEqual([]);
     });
 
     it('only admits same-origin public requests with the expected destination and query', () => {

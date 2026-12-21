@@ -174,6 +174,9 @@ test('Web search remains a provider tool through a local tool round', async ({ p
 
 test('documentation help preserves its fixed model and documentation tool request', async ({ page }, info) => {
     await open(page, []);
+    // Nuxt's development warning badge overlaps the launcher and Send button.
+    // Keep the badge visible outside the chat panel during this browser test.
+    await page.evaluate(() => localStorage.setItem('my-bad:overlay:dock', 'bottom-left'));
     await page.goto('/documentation');
     await expect(async () => {
         const launcher = page.getByRole('button', { name: 'Open help chat', exact: true });

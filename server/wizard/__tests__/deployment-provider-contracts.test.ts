@@ -2,7 +2,7 @@ import { EventEmitter } from 'node:events';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
-import crossSpawn from 'cross-spawn';
+import { spawn as crossSpawn } from 'cross-spawn';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createDefaultAnswers } from '../../../shared/cloud/wizard/catalog';
 import { createDependencyInstallPlan, executeDependencyInstallPlan } from '../../../shared/cloud/wizard/install-plan';
@@ -10,7 +10,7 @@ import { runWizardDeploy, useWebWizardApi } from '../index';
 
 // Exercise real planning, applying and deployment with process execution blocked.
 vi.mock('cross-spawn', () => ({
-    default: vi.fn(() => {
+    spawn: vi.fn(() => {
         const child = Object.assign(new EventEmitter(), {
             stdout: new EventEmitter(), stderr: new EventEmitter(),
         });

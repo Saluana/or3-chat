@@ -13,6 +13,17 @@ async function signIn(page: Page, headers: Record<string, string>) {
 }
 
 // Run against a locally built production server: development mode has no precache.
+test('the app links one installable web manifest', async ({ page }) => {
+  await page.goto('/', { waitUntil: 'networkidle' });
+  const link = page.locator('head link[rel="manifest"]');
+  await expect(link).toHaveCount(1);
+  const url = await link.evaluate((element: HTMLLinkElement) => element.href);
+  expect(new URL(url).origin).toBe(new URL(page.url()).origin);
+  const response = await page.request.get(url);
+  expect(response.ok()).toBe(true);
+  expect(await response.json()).toMatchObject({ start_url: '/', display: 'standalone' });
+});
+
 test('Cyberpunk theme images remain available offline', async ({ page, context }, testInfo) => {
   await page.goto('/', { waitUntil: 'networkidle' });
   await page.evaluate(() => navigator.serviceWorker.ready);

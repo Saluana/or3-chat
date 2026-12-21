@@ -1,4 +1,4 @@
-// Run from Chat with Bun 1.3.14 and Node 24.22.1.
+// Run from Chat with Bun 1.5.0 and Node 24.24.0.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { cpSync, mkdtempSync, rmSync } from 'node:fs';
@@ -19,7 +19,7 @@ const host = JSON.parse(execFileSync('node', ['--import', 'tsx', '--input-type=m
 `], { env: { ...process.env, TSX_TSCONFIG_PATH: 'tsconfig.eslint.json' }, encoding: 'utf8' }));
 
 const development = process.argv.includes('--development');
-assert.equal(Bun.version, '1.3.14');
+assert.equal(Bun.version, '1.5.0');
 const sdk = hashSdkArtifact('packages/plugin-sdk');
 assert.deepEqual(hashSdkArtifact('node_modules/@or3/plugin-sdk'), sdk);
 const scratch = mkdtempSync(join(tmpdir(), 'or3-official-'));

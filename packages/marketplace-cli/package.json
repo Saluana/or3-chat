@@ -13,6 +13,6 @@
     "prepack": "bun run build",
     "test": "bun test --isolate --max-concurrency=1 --timeout=30000 ./test"
   },
-  "dependencies": { "vue": "3.5.46" },
-  "devDependencies": { "acorn": "8.19.0" }
+  "dependencies": { "vue": "3.5.48" },
+  "devDependencies": { "acorn": "8.19.2" }
 }

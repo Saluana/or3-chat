@@ -261,7 +261,7 @@ test('a vendored SDK candidate qualifies in both CLI distributions, as does the 
         await cp(pack(tempSdk), join(root, '.vendor/or3-plugin-sdk.tgz'));
         // A local Vue peer keeps the simple JS entry and its installation offline.
         await mkdir(join(root, '.vendor/vue'));
-        await write('.vendor/vue/package.json', JSON.stringify({ name: 'vue', version: '3.5.46' }));
+        await write('.vendor/vue/package.json', JSON.stringify({ name: 'vue', version: '3.5.48' }));
         await write('package.json', JSON.stringify({ ...await json(join(root, 'package.json')), overrides: { vue: 'file:./.vendor/vue' }, devDependencies: {
             '@or3/plugin-sdk': 'file:./.vendor/or3-plugin-sdk.tgz', vue: 'file:./.vendor/vue',
         } }));

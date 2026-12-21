@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import crossSpawn from 'cross-spawn';
+import { spawn as crossSpawn } from 'cross-spawn';
 import {
     cp,
     mkdtemp,

@@ -553,6 +553,7 @@ if (process.env.OR3_WORKSPACE_CLOUD_E2E === 'true') {
         const editor = page.getByRole('dialog', { name: 'Edit page' });
         await editor.getByRole('textbox', { name: 'Headline' }).fill('A smaller model menu');
         await editor.getByRole('button', { name: 'Close editor' }).click();
+        await expect(editor).toBeHidden();
         await page.getByRole('button', { name: 'Publish', exact: true }).click();
         const published = page.waitForResponse(response => response.url().endsWith('/api/workspace-templates/publish'));
         await page.getByRole('dialog').getByRole('button', { name: 'Publish', exact: true }).click();
@@ -873,13 +874,13 @@ if (process.env.OR3_WORKSPACE_CLOUD_E2E === 'true') {
         await panelHex.press('Escape');
         await editor.getByRole('button', { name: 'Features layout' }).click();
         await page.getByRole('menuitemcheckbox', { name: 'Compact list' }).click();
-        if (await page.getByRole('menu').isVisible()) await page.keyboard.press('Escape');
+        await expect(page.getByRole('menu')).toBeHidden();
         await editor.getByRole('button', { name: 'How it works layout' }).click();
         await page.getByRole('menuitemcheckbox', { name: 'Vertical timeline' }).click();
-        if (await page.getByRole('menu').isVisible()) await page.keyboard.press('Escape');
+        await expect(page.getByRole('menu')).toBeHidden();
         await editor.getByRole('button', { name: 'Testimonials layout' }).click();
         await page.getByRole('menuitemcheckbox', { name: 'Single quote' }).click();
-        if (await page.getByRole('menu').isVisible()) await page.keyboard.press('Escape');
+        await expect(page.getByRole('menu')).toBeHidden();
         await editor.getByRole('button', { name: 'Add testimonial' }).click();
         await editor.getByRole('textbox', { name: 'Testimonial', exact: true }).fill('The entire crew uses it.');
         await editor.getByRole('textbox', { name: 'Name', exact: true }).fill('Jamie');
@@ -905,7 +906,7 @@ if (process.env.OR3_WORKSPACE_CLOUD_E2E === 'true') {
         await media.getByRole('button', { name: 'Apply', exact: true }).click();
         await media.getByRole('button', { name: 'Image and text layout' }).click();
         await page.getByRole('menuitemcheckbox', { name: 'Image right' }).click();
-        if (await page.getByRole('menu').isVisible()) await page.keyboard.press('Escape');
+        await expect(page.getByRole('menu')).toBeHidden();
         await editor.getByRole('button', { name: 'Header settings' }).click();
         await page.getByRole('combobox', { name: 'Second button' }).click();
         await page.getByRole('option', { name: 'Take a look' }).click();

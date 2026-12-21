@@ -221,6 +221,7 @@ export function rewriteTemplateManifest(manifest) {
         },
         dependencies,
         devDependencies,
+        optionalDependencies: manifest.optionalDependencies,
         overrides: manifest.overrides,
         trustedDependencies: manifest.trustedDependencies,
     };

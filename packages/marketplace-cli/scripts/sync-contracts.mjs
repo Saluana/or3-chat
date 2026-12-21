@@ -8,7 +8,7 @@ const args = process.argv.slice(2);
 if (args.length && (args.length !== 1 || args[0] !== '--check')) {
     throw new Error('Usage: bun packages/marketplace-cli/scripts/sync-contracts.mjs [--check]');
 }
-if (Bun.version !== '1.3.14') throw new Error('Use Bun 1.3.14 for deterministic Marketplace validator generation.');
+if (Bun.version !== '1.5.0') throw new Error('Use Bun 1.5.0 for deterministic Marketplace validator generation.');
 const marketplace = resolve(import.meta.dirname, '../../../../or3-marketplace');
 const output = resolve(import.meta.dirname, '../src/contracts.mjs');
 if (!existsSync(resolve(marketplace, 'shared/validation/submission-files.ts'))) {
@@ -42,7 +42,7 @@ if (new Bun.Transpiler({ loader: 'js' }).scanImports(code).length ||
     code.includes(marketplace) || code.includes('node_modules/')) {
     throw new Error('Marketplace validators must be self-contained, portable first-party code.');
 }
-const snapshot = '// Generated from or3-marketplace with Bun 1.3.14. Do not edit.\n' +
+const snapshot = '// Generated from or3-marketplace with Bun 1.5.0. Do not edit.\n' +
     '// Regenerate with bun packages/marketplace-cli/scripts/sync-contracts.mjs in or3-chat.\n' +
     code;
 if (args.includes('--check')) {

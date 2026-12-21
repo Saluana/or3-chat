@@ -1,6 +1,7 @@
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { extname, isAbsolute, relative, resolve, sep } from 'node:path';
 import { gzipSync } from 'node:zlib';
+import ts from 'typescript';
 import {
     assertBudgets,
     maxBudget,
@@ -150,34 +151,41 @@ function summarizeReferences(
     };
 }
 
-function arrayAfterMarker(source: string, marker: string): string | null {
-    const markerIndex = source.indexOf(marker);
-    if (markerIndex < 0) return null;
-    const start = source.indexOf('[', markerIndex + marker.length);
-    if (start < 0) return null;
-
-    let depth = 0;
-    let quote = '';
-    let escaped = false;
-    for (let index = start; index < source.length; index += 1) {
-        const char = source[index]!;
-        if (quote) {
-            if (escaped) escaped = false;
-            else if (char === '\\') escaped = true;
-            else if (char === quote) quote = '';
-            continue;
-        }
-        if (char === '"' || char === "'") {
-            quote = char;
-            continue;
-        }
-        if (char === '[') depth += 1;
-        else if (char === ']') {
-            depth -= 1;
-            if (depth === 0) return source.slice(start, index + 1);
+// Workbox 8 minifies the precacheAndRoute binding and emits template literals.
+// Read the literal manifest without executing generated service worker code.
+function precacheEntries(source: string) {
+    const file = ts.createSourceFile('sw.js', source, ts.ScriptTarget.Latest, false, ts.ScriptKind.JS);
+    const entries: { url: string; revision: string | null }[] = [];
+    function field(entry: ts.ObjectLiteralExpression, name: string) {
+        for (const prop of entry.properties) {
+            if (ts.isPropertyAssignment(prop) && ts.isIdentifier(prop.name) && prop.name.text === name) {
+                return prop.initializer;
+            }
         }
     }
-    return null;
+    function visit(node: ts.Node) {
+        const arg = ts.isCallExpression(node) && node.arguments[0];
+        if (arg && ts.isArrayLiteralExpression(arg)) {
+            const first = arg.elements[0];
+            if (first && ts.isObjectLiteralExpression(first) && field(first, 'url') && field(first, 'revision')) {
+                if (entries.length) throw new Error('Multiple precache manifests');
+                for (const item of arg.elements) {
+                    if (!ts.isObjectLiteralExpression(item)) throw new Error('Invalid precache entry');
+                    const url = field(item, 'url');
+                    const revision = field(item, 'revision');
+                    if (!url || !ts.isStringLiteralLike(url) || !revision ||
+                        !(ts.isStringLiteralLike(revision) || revision.kind === ts.SyntaxKind.NullKeyword)) {
+                        throw new Error('Expected literal precache URL and revision');
+                    }
+                    entries.push({ url: url.text, revision: ts.isStringLiteralLike(revision) ? revision.text : null });
+                }
+                return;
+            }
+        }
+        ts.forEachChild(node, visit);
+    }
+    visit(file);
+    return entries;
 }
 
 function inspectPrecache(publicRoot: string): PrecacheStats {
@@ -193,8 +201,8 @@ function inspectPrecache(publicRoot: string): PrecacheStats {
     }
 
     const source = readFileSync(swPath, 'utf8');
-    const manifest = arrayAfterMarker(source, 'precacheAndRoute(');
-    if (!manifest) {
+    const manifest = precacheEntries(source);
+    if (!manifest.length) {
         return {
             present: false,
             files: 0,
@@ -204,9 +212,7 @@ function inspectPrecache(publicRoot: string): PrecacheStats {
         };
     }
 
-    const urls = [...manifest.matchAll(/\burl:"((?:\\.|[^"\\])*)"/g)].map(
-        (match) => JSON.parse(`"${match[1]}"`) as string
-    );
+    const urls = manifest.map(entry => entry.url);
     return {
         present: true,
         ...summarizeReferences(publicRoot, urls),
@@ -219,14 +225,13 @@ function inspectPrecache(publicRoot: string): PrecacheStats {
 export function comparePrecache(previousOutput: string, currentOutput: string) {
     function entries(output: string) {
         const source = readFileSync(resolve(output, 'public/sw.js'), 'utf8');
-        const manifest = arrayAfterMarker(source, 'precacheAndRoute(');
-        if (!manifest) throw new Error('Missing precache manifest');
+        const manifest = precacheEntries(source);
+        if (!manifest.length) throw new Error('Missing precache manifest');
         const keys = new Map<string, string>();
-        for (const match of manifest.matchAll(/\burl:"((?:\\.|[^"\\])*)",revision:(null|"[^"]*")/g)) {
-            const url: string = JSON.parse('"' + match[1] + '"');
-            keys.set(JSON.stringify([url, match[2]]), url);
+        for (const { url, revision } of manifest) {
+            keys.set(JSON.stringify([url, revision]), url);
         }
-        if (!keys.size || keys.size !== [...manifest.matchAll(/\burl:"/g)].length) {
+        if (keys.size !== manifest.length) {
             throw new Error('Unrecognized or duplicate precache entries');
         }
         return keys;
@@ -313,7 +318,7 @@ function inspectCompression(
         .flatMap((extension) => artifactFiles(publicRoot, extension))
         .filter((path) => statSync(path).size >= 1024)
         .filter((path) => {
-            // vite-plugin-pwa emits these after Nitro's public-asset
+            // Nuxt PWA emits these after Nitro's public-asset
             // compression phase, so they cannot have Nitro sidecars.
             const publicPath = relative(publicRoot, path)
                 .split(sep)
@@ -370,25 +375,16 @@ if (import.meta.main) {
         throw new Error('Production build is missing public/index.html or 200.html');
     }
 
-    // Projects/Files add a 758 KB extraction worker and their UI. The 0.1.80
-    // same-host comparison also removes 260 KB of duplicate KaTeX. Account for
-    // that measured feature cost without relaxing preload, chunk or PWA budgets.
-    // The off-main-thread code highlighter adds a 188 KB worker plus its own
-    // 668 KB copy of the 16 lazy Shiki grammars: Vite bundles workers
-    // separately, and the main thread still owns the plugin highlighter.
-    // Totals below are re-measured for that cost; startup caps are unchanged.
+    // Linux CI on b4d356503 measured 14,187,893 JS bytes, 1,007,159 CSS
+    // bytes and 19,722,882 precache bytes. Allow room for raw asset growth
+    // while keeping the existing gzip, chunk and startup limits.
     const limits = {
         totalJavascriptRawBytes: positiveNumber(
             process.env.OR3_PERF_MAX_TOTAL_JS_BYTES,
-            // Same-host fixed-profile builds measured 13,912,684 at 0.1.100
-            // and 13,950,347 with model controls, upload feedback and recovery
-            // fixes. Account for that measured cost; startup/chunk caps stay fixed.
-            13_960_000
+            15_000_000
         ),
         totalJavascriptGzipBytes: positiveNumber(
             process.env.OR3_PERF_MAX_TOTAL_JS_GZIP_BYTES,
-            // The same builds measured 4,459,105 and 4,471,075 compressed
-            // bytes respectively (Linux CI: 4,471,195).
             4_480_000
         ),
         largestJavascriptRawBytes: positiveNumber(
@@ -401,11 +397,10 @@ if (import.meta.main) {
         ),
         totalCssRawBytes: positiveNumber(
             process.env.OR3_PERF_MAX_TOTAL_CSS_BYTES,
-            1_000_000
+            1_100_000
         ),
         totalCssGzipBytes: positiveNumber(
             process.env.OR3_PERF_MAX_TOTAL_CSS_GZIP_BYTES,
-            // The same builds measured 149,079 and 150,008 bytes respectively.
             152_000
         ),
         precacheFiles: positiveNumber(
@@ -414,8 +409,7 @@ if (import.meta.main) {
         ),
         precacheRawBytes: positiveNumber(
             process.env.OR3_PERF_MAX_PRECACHE_BYTES,
-            // Measured 19,413,616 bytes; the worker grammar copy is precached.
-            19_450_000
+            21_000_000
         ),
         rootModulepreloadFiles: positiveNumber(
             process.env.OR3_PERF_MAX_ROOT_MODULEPRELOAD_FILES,

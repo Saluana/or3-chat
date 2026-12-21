@@ -65,7 +65,11 @@ if (modeArg === 'static' && !existsSync(resolve(publicRoot, 'index.html'))) {
 // installing. Verify the final output, including every current guide digest.
 const docs = documentationIndex(publicRoot);
 const worker = readFileSync(resolve(publicRoot, 'sw.js'), 'utf8');
-if (!worker.includes('/' + docs.filename) || !existsSync(resolve(publicRoot, docs.filename)) ||
+if (!worker.startsWith(`importScripts("/${docs.filename}", "/sw-bypass-streamsaver.js");`) ||
+    !existsSync(resolve(publicRoot, 'sw-bypass-streamsaver.js'))) {
+    fail('the worker must load the documentation index and StreamSaver bypass before Workbox');
+}
+if (!existsSync(resolve(publicRoot, docs.filename)) ||
     readFileSync(resolve(publicRoot, docs.filename), 'utf8') !== docs.source) {
     fail('service worker is missing its matching documentation index');
 }

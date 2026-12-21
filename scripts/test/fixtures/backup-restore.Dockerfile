@@ -1,7 +1,7 @@
 # Local-only image for run-backup-restore-drill.ts. Build the current SSR app
 # first; this fixture copies its output rather than installing dependencies.
 FROM busybox:1.37.0-uclibc@sha256:8d7b1636e974e0adfd8d945955fca609304f0a56c18799dfd032d6e661382d84 AS tools
-FROM gcr.io/distroless/nodejs24-debian13:nonroot@sha256:78f07ef1b5ea71ad7c055df15d0dd8997f2d288f9158623c4d4ae3d765b7d50d AS distroless
+FROM gcr.io/distroless/nodejs24-debian13:nonroot@sha256:5fdb66b60fd1637afb585b529db7d4a3c58df77d6deecae93e6fb918844497fe AS distroless
 ARG SOURCE_REVISION
 ARG OR3_VERSION
 LABEL org.opencontainers.image.source="https://github.com/Saluana/or3-chat"

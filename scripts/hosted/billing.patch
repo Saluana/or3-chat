@@ -3,9 +3,9 @@
 @@ -114,4 +114,10 @@
 +COPY packages/hosted-billing/bun.lock packages/hosted-billing/bun.lock
 +RUN --mount=type=cache,target=/root/.npm mkdir -p packages/hosted-billing/node_modules/stripe && \
-+    npm pack stripe@23.3.0 --ignore-scripts --silent && \
-+    node -e 'const fs=require("fs"); const digest=require("crypto").createHash("sha512").update(fs.readFileSync("stripe-23.3.0.tgz")).digest("base64"); if(!fs.readFileSync("packages/hosted-billing/bun.lock","utf8").includes("sha512-"+digest))process.exit(1)' && \
-+    tar xzf stripe-23.3.0.tgz --strip-components=1 -C packages/hosted-billing/node_modules/stripe
++    npm pack stripe@23.4.0 --ignore-scripts --silent && \
++    node -e 'const fs=require("fs"); const digest=require("crypto").createHash("sha512").update(fs.readFileSync("stripe-23.4.0.tgz")).digest("base64"); if(!fs.readFileSync("packages/hosted-billing/bun.lock","utf8").includes("sha512-"+digest))process.exit(1)' && \
++    tar xzf stripe-23.4.0.tgz --strip-components=1 -C packages/hosted-billing/node_modules/stripe
  COPY . .
 +ENV OR3_HOSTED_BILLING_ENABLED=true
  # npm ci deliberately skips lifecycle scripts; apply the same checked-in

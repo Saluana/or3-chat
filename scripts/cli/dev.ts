@@ -12,7 +12,7 @@
  * - If the port is busy, explains what is likely wrong and offers to start
  *   on the next free port (interactive) or exits with instructions (CI).
  */
-import crossSpawn from 'cross-spawn';
+import { spawnSync } from 'cross-spawn';
 import { existsSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import readline from 'node:readline/promises';
@@ -57,7 +57,7 @@ function enabled(value: string | undefined): boolean {
 
 function probeRuntime(runtime: string, source: string, label: string): void {
     // Explicit exit also covers Bun versions that lose uncaught CJS errors in -e.
-    const result = crossSpawn.sync(runtime, ['-e', `
+    const result = spawnSync(runtime, ['-e', `
         try { ${source} } catch (error) {
             console.error(error instanceof Error ? error.message : String(error));
             process.exit(1);

@@ -16,10 +16,10 @@
     "dist"
   ],
   "engines": {
-    "node": "^24.22.1"
+    "node": "^24.24.0"
   },
   "dependencies": {
-    "cross-spawn": "^7.1.2"
+    "cross-spawn": "^8.0.0"
   },
   "scripts": {
     "build": "node scripts/build-template.mjs",

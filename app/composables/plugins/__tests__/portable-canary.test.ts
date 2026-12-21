@@ -36,6 +36,8 @@ async function check(setup: (context: PluginContext) => unknown, approved = ['co
         '~~/shared/plugins/isolation/containment-policy': {},
         '~~/shared/plugins/isolation/portable-frame-transport': {},
         '/api/admin/plugins/packages/fixture.canary/canary/entry?ticketId=ticket': {
+            // The synthetic entry is already an ES module namespace.
+            __esModule: true,
             default: { manifest: { id: 'fixture.canary', version: definitionVersion, trust: 'trusted-host', manifestVersion: 2, features: { required } }, setup },
         },
     };

@@ -11,7 +11,7 @@ import {
     setHeader,
     type H3Event,
 } from 'h3';
-import crossSpawn from 'cross-spawn';
+import { spawn as crossSpawn } from 'cross-spawn';
 import { lookup } from 'node:dns/promises';
 import { Socket } from 'node:net';
 import { Or3CloudWizardApi } from '../../shared/cloud/wizard/api';

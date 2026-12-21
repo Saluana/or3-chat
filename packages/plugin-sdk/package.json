@@ -4,7 +4,7 @@
     "type": "module",
     "license": "GPL-3.0",
     "engines": {
-        "node": "^24.22.1"
+        "node": "^24.24.0"
     },
     "bin": {
         "or3-plugin": "./bin/or3-plugin.mjs"
@@ -94,11 +94,12 @@
         "postpack": "node scripts/publish-manifest.mjs --restore"
     },
     "devDependencies": {
-        "typescript": "^5.9.3",
-        "react": "^19.0.0",
-        "react-dom": "^19.0.0",
-        "@types/react": "^19.0.0",
-        "@types/react-dom": "^19.0.0"
+        "@types/node": "^24.19.5",
+        "typescript": "7.1.2",
+        "react": "^19.3.1",
+        "react-dom": "^19.3.1",
+        "@types/react": "^19.3.4",
+        "@types/react-dom": "^19.3.0"
     },
     "peerDependencies": {
         "vue": "^3.5.0",

@@ -29,6 +29,11 @@ export function inactiveDockerProviders(profile) {
 
 export function prepareDockerManifest(input, profile = dockerProfile()) {
     const manifest = structuredClone(input);
+    // Docker copies the vault runtime from a digest-pinned image.
+    for (const name of Object.keys(manifest.optionalDependencies ?? {})) {
+        if (name.startsWith('@oven/bun-')) delete manifest.optionalDependencies[name];
+    }
+    if (!Object.keys(manifest.optionalDependencies ?? {}).length) delete manifest.optionalDependencies;
     for (const [name, version] of Object.entries(qualifiedVersions)) {
         if (name in (manifest.dependencies ?? {})) {
             manifest.dependencies[name] = version;

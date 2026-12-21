@@ -135,6 +135,16 @@ describe('production build performance inspection', () => {
         expect(stats.css.files).toBe(0);
     });
 
+    test('reads minified Workbox 8 calls and rejects dynamic manifest entries', () => {
+        const root = fixture();
+        const worker = resolve(root, 'public/sw.js');
+        writeFileSync(resolve(root, 'public/200.html'), 'shell');
+        writeFileSync(worker, 'i([{url:`200.html`,revision:`abc`}],{parallel:{enabled:!0,concurrency:8}});');
+        expect(inspectProductionBuild(root).precache).toMatchObject({ files: 1, rawBytes: 5, missing: [] });
+        writeFileSync(worker, 'i([{url:buildUrl(),revision:null}],{});');
+        expect(() => inspectProductionBuild(root)).toThrow('Expected literal precache URL');
+    });
+
     test('rejects a missing production output', () => {
         const root = resolve(
             process.cwd(),

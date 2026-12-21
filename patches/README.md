@@ -53,12 +53,10 @@ applicable generated Vite cache (`node_modules/.cache/vite` for normal dev or
 copy can retain an old Vue CSS scope while loading the new stylesheet. Clean
 installs and production builds do not reuse this development cache.
 
-## workbox-precaching 7.4.1
+## @mapbox/node-pre-gyp 2.0.3
 
-The worker used to fetch every precache entry serially, leaving a new browser
-unprotected against offline reloads while hundreds of files queued. Fetch assets
-in bounded batches of eight, while keeping the same full manifest, cache keys,
-integrity checks, and failed-install behavior. Do not switch to unlimited
-concurrency (Workbox issue #2528). Remove this patch once the pinned Workbox
-version supports bounded precache concurrency and passes the offline browser
-journey.
+The tar 8 security override removes the callback form of archive creation and
+the writable stream returned by extraction. The patch waits for creation and
+passes each download or local file stream as extraction input. Remove it with
+the override once the parent supports a patched tar release. Run the local
+round trip in `scripts/__tests__/node-pre-gyp-archive.test.ts` after upgrades.

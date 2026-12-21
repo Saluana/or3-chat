@@ -57,7 +57,7 @@ Use this walkthrough when both tools are available. It needs no model key or mod
 1. After a verified download, record the Chat version, site, acquisition and release IDs, plugin version and digest independently. Match them to the receipt in `$OR3_EXTENSIONS_ROOT/.pro-evidence/<acquisitionId>/evidence.json` (default root `./extensions`). If missing, review the exact saved version again while connected.
 2. Keep the trusted registry origin and release keys separately. While connected, save the registry’s `/api/v1/catalog/trust/receipt-keys` response as protected `receipt-keys.json`. Refresh it when key status changes. Never trust keys supplied by a package.
 3. Pause writes and package operations. Encrypt a consistent snapshot of the full extensions volume including hidden files, admin and Shop data, provider databases, workspaces and file storage. Protect configuration, instance ID and credentials separately. Keep the pre-upgrade snapshot.
-4. Copy only `package.zip` and `evidence.json` from that acquisition into a new private export directory. From the matching prepared Chat checkout with Node 24.22.1 and trusted registry settings exported, set the paths and expected IDs below. Use the installed extensions root for `ROOT`.
+4. Copy only `package.zip` and `evidence.json` from that acquisition into a new private export directory. From the matching prepared Chat checkout with Node 24.24.0 and trusted registry settings exported, set the paths and expected IDs below. Use the installed extensions root for `ROOT`.
 
    ```sh
    TSX_TSCONFIG_PATH=tsconfig.eslint.json node --import tsx scripts/cli/verify-pro-backup.ts \

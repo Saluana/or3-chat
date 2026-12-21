@@ -1,6 +1,6 @@
 import { operator } from './shared/config/source-env';
 // https://nuxt.com/docs/api/configuration/nuxt-config
-import { useRuntimeConfig as useBuildRuntimeConfig } from '@nuxt/kit';
+import { useNuxt, useRuntimeConfig as useBuildRuntimeConfig } from '@nuxt/kit';
 import type { Plugin } from 'vite';
 import { writeFileSync, existsSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
 import { brotliCompressSync, gzipSync } from 'node:zlib';
@@ -8,6 +8,7 @@ import { basename, dirname, join, resolve, sep } from 'path';
 import { or3CloudConfig } from './config.or3cloud';
 import { or3Config } from './config.or3';
 import { printStartupBanner as printOr3StartupBanner } from './shared/dev/startup-banner';
+import { filterPortableClientReexport } from './shared/config/auto-imports';
 import { attachDevHttpsListener } from './shared/dev/https-listener';
 import { discoverNonCorePlugins } from './shared/plugins/safe-mode';
 import { requiredProviderModules } from './shared/cloud/provider-compatibility';
@@ -22,7 +23,7 @@ import { mermaidFramePlugin } from './plugins/vite-mermaid-frame.mjs';
 import { resolveDevProviderModule } from './shared/dev/local-providers';
 import { resolveLocalPackageAliases } from './shared/dev/local-packages';
 import { hostEsmFacadeImportMapScript, HOST_ESM_FACADE_IMPORTS } from './shared/plugins/host-esm-facade';
-import { documentationIndex, pwaRuntimeCaching } from './shared/config/pwa-cache';
+import { documentationIndex, pwaRuntimeCaching, staticPayloadAliases } from './shared/config/pwa-cache';
 import { renderOfflineShell } from './shared/config/offline-shell';
 import materialIcons from './app/theme/_shared/material-icon-collection';
 import { DEFAULT_ICONS } from './app/config/icon-tokens';
@@ -551,6 +552,8 @@ export default defineNuxtConfig({
         typescript: {
             tsConfig: {
                 compilerOptions: {
+                    // Shared chat and SDK declarations refer to MouseEvent and HTMLElement.
+                    lib: ['dom'],
                     preserveSymlinks: true,
                 },
             },
@@ -604,7 +607,7 @@ export default defineNuxtConfig({
         // Download updates automatically, then let existing tabs finish on their
         // own manifest. No forced reload while editing or importing lazy features.
         registerType: 'prompt',
-        // Enable PWA in dev so you can install/test while developing
+        // Keep development sessions free of service worker caches
         devOptions: {
             enabled: false,
             suppressWarnings: true,
@@ -615,16 +618,16 @@ export default defineNuxtConfig({
             registerPlugin: true,
             periodicSyncForUpdates: 60 * 60, // Check every 1 hour (reduced from 12 hours for faster updates)
         },
-        // Basic offline support; let Workbox handle common assets
-        workbox: {
+        swType: 'classic',
+        maximumFileSizeToCacheInBytes: 4 * 1024 * 1024,
+        generateSW: {
+            // Limit parallel installation to the same eight requests as the former Workbox patch.
+            parallel: { enabled: true, concurrency: 8 },
             skipWaiting: false, // activate after the last controlled client closes
             clientsClaim: true, // control pages right away
             cleanupOutdatedCaches: true,
-            // The app bundle currently exceeds Workbox's 2 MiB default during
-            // production preview/E2E builds. Raise the cap so local preview and
-            // Playwright can boot instead of hard-failing the build.
-            maximumFileSizeToCacheInBytes: 4 * 1024 * 1024,
-            // Only build-versioned theme stylesheets use a query alias.
+            // Only static payloads and versioned theme stylesheets have query aliases.
+            ...(isStaticGenerateBuild && { urlManipulation: staticPayloadAliases }),
             ignoreURLParametersMatching: [/^v$/],
             // Never serve the generic SPA fallback for these routes.
             // /openrouter-callback uses a dedicated runtime rule below with
@@ -633,7 +636,7 @@ export default defineNuxtConfig({
                 /\/openrouter-callback(?:[?/].*)?$/,
                 /\/streamsaver(?:\/.*)?$/,
             ],
-            // Explicitly set null for SSR builds to disable vite-plugin-pwa's default fallback.
+            // Explicitly set null for SSR builds to disable the default navigation fallback.
             navigateFallback: pwaNavigateFallback,
             // Install local features before first use. Lazy imports remain lazy
             // at execution time, including editor, search and extraction workers.
@@ -680,7 +683,6 @@ export default defineNuxtConfig({
                 'logos/app-icon-maskable.svg',
                 'logos/logo-1024.webp',
             ],
-            importScripts: ['/' + docsIndex.filename, '/sw-bypass-streamsaver.js'],
             runtimeCaching: pwaRuntimeCaching(
                 pwaOpenRouterCallbackFallback,
                 isStaticGenerateBuild ? undefined : pwaOfflineShell,
@@ -768,7 +770,7 @@ export default defineNuxtConfig({
             // These nested copies satisfy the root versions' declared ranges.
             // Share their state and helpers across Nuxt UI, Reka and Nuxt.
             // VueUse must keep each major's own shared helpers: vaul-vue still
-            // uses v10 APIs that the root v14 no longer exports.
+            // uses v10 APIs that newer versions no longer export.
             dedupe: [
                 'katex', '@floating-ui/core', '@floating-ui/dom',
                 '@floating-ui/utils', 'ufo', 'ohash', '@shikijs/langs',
@@ -826,7 +828,6 @@ export default defineNuxtConfig({
                 '@tiptap/suggestion',
                 '@tiptap/vue-3',
                 '@tiptap/vue-3/menus',
-                '@vue/devtools-core',
                 '@vue/devtools-kit',
                 '@vueuse/core',
                 'ajv',
@@ -914,6 +915,28 @@ export default defineNuxtConfig({
         // at runtime via isAdminEnabled() check in server/middleware/admin-gate.ts.
     ].filter(Boolean) as string[],
     hooks: {
+        'imports:extend': filterPortableClientReexport,
+        // Nuxt adds these globs even for server builds without payloads and
+        // when update metadata is explicitly excluded. Keep strict matching
+        // for the actual offline assets.
+        'pwa:beforeBuildServiceWorker'({ generateSW }) {
+            if (!generateSW?.globPatterns) return;
+            generateSW.globPatterns = generateSW.globPatterns.filter(pattern =>
+                pattern !== '_nuxt/builds/**/*.json' &&
+                (isStaticGenerateBuild || pattern !== '**/_payload.json'),
+            );
+        },
+        // Register after the PWA module. Workbox 8 no longer takes importScripts.
+        // StreamSaver must see fetch events before Workbox registers its routes.
+        'modules:done'() {
+            const nuxt = useNuxt();
+            if (nuxt.options.dev) return;
+            nuxt.hook('nitro:build:public-assets', (nitro) => {
+                const worker = join(nitro.options.output.publicDir, 'sw.js');
+                const imports = `importScripts("/${docsIndex.filename}", "/sw-bypass-streamsaver.js");\n`;
+                writeFileSync(worker, imports + readFileSync(worker, 'utf8'));
+            });
+        },
         // Nuxt cleans its build directory after nitro:init. Emit this worker
         // dependency into the final assets after copying, for both presets.
         'nitro:build:public-assets'(nitro) {
