@@ -4,6 +4,7 @@
     "module": "ESNext",
     "moduleResolution": "Bundler",
     "strict": true,
+    "types": ["node"],
     "declaration": true,
     "declarationMap": true,
     "isolatedModules": true,

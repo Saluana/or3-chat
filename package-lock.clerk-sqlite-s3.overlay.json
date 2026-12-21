@@ -1,5 +1,5 @@
 {
-  "sha256": "580e32f63e43fadbafcc7ff78fe56e6ebecb55f10f6f2a69d94687021489cd8c",
+  "sha256": "7a563c35b29504f0312384331c5f3101acedd171164fb6f5e75a3da2ac71d47e",
   "remove": [
     "node_modules/or3-provider-basic-auth",
     "node_modules/or3-provider-fs"
@@ -113,8 +113,9 @@
         "svgo": "4.1.0",
         "tailwindcss": "4.3.5",
         "terser": "5.51.4",
+        "tsc7": "npm:typescript@7.1.2",
         "tsx": "^4.23.16",
-        "typescript": "^5.9.3",
+        "typescript": "6.0.3",
         "vite": "8.4.4",
         "vite-bundle-visualizer": "^1.2.1",
         "vitest": "5.1.2",

@@ -50,7 +50,7 @@
                     "category": "Development",
                     "categoryOrder": 1,
                     "order": 0,
-                    "summary": "Install Bun 1.5.0 and Node 24, run OR3 from source, qualify static chat connectors, select affected release checks, and troubleshoot development."
+                    "summary": "Install Bun 1.5.0 and Node 24, check TypeScript 7 and Vue projects, run OR3 from source, qualify static chat connectors, select affected release checks, and troubleshoot development."
                 },
                 {
                     "name": "plugin-quickstart.md",

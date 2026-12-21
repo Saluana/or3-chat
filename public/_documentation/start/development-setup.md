@@ -160,6 +160,16 @@ For provider configuration, use the [source setup wizard](/documentation/cloud/o
 
 `bun run type-check` is safe while `bun run dev` runs in the same checkout: it finds the dev server through `.nuxt/nuxt.lock` and checks the types that server keeps current instead of regenerating `.nuxt`, which would force the server to rebuild and can exhaust its heap. Without a running dev server it runs `nuxt typecheck` as usual.
 
+The native TypeScript 7.1.2 compiler is installed as `tsc7` in the root manifest. The
+server and Node project checks run it after Nuxt finishes. The plugin SDK and
+contract checks also use TypeScript 7. To check the native compiler version,
+run `node node_modules/tsc7/bin/tsc --version`.
+
+Keep the separate `typescript` dependency at 6.0.3 for the JavaScript compiler
+API used by Vue single-file components, ESLint and contract generators. Run
+`bun run type-check` to include Vue components. A standalone native check of
+the root solution cannot infer their props or exposed methods.
+
 ## Build and launch source output
 
 The build wrapper defaults Node's old-space heap limit to 4096 MiB and preserves

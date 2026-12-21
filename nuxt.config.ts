@@ -552,6 +552,8 @@ export default defineNuxtConfig({
         typescript: {
             tsConfig: {
                 compilerOptions: {
+                    // Shared chat and SDK declarations refer to MouseEvent and HTMLElement.
+                    lib: ['dom'],
                     preserveSymlinks: true,
                 },
             },

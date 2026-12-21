@@ -2,7 +2,7 @@
 
 Updated 21 December 2026 · Approved trials for cross-spawn 8, VueUse 15, Nuxt PWA 2, Bun 1.5 and TypeScript 7
 
-**Recommendation** — Keep Node 24 and TypeScript 5.9 for now. Bun 1.5.0 passed local checks. Give the PWA its own offline and update tests. Wait for a coordinated server upgrade before switching H3.
+**Recommendation** — Keep Node 24. Use Bun 1.5.0 and TypeScript 7.1.2 for native checks. Keep the 6.0.3 compiler API for Vue, ESLint and generation until those tools support 7. Wait for a coordinated server upgrade before switching H3.
 
 These seven direct updates were identified by `bun outdated`. See the [checklist](dependency-upgrade-checklist.md) for completed checks. Recheck versions and advisories before starting each change.
 
@@ -13,7 +13,7 @@ These seven direct updates were identified by `bun outdated`. See the [checklist
 | 3 | Bun and bun-types 1.3.14 → 1.5.0 | Implemented, container drill pending | New build and test defaults affect CI, scripts and lockfiles. |
 | 4 | @vite-pwa/nuxt 1.1.1 → 2.0.5 | Implemented and tested locally | A service worker can outlive a rollback. |
 | 5 | Node 24 and @types/node 24.19.5 → Node 26 and 26.6.12 types | Retain 24 until a parallel CI lane passes | Runtime, native SQLite and deployment images must agree. |
-| 6 | TypeScript 5.9.3 → 6.0.x → 7.1.2 | Approve research branch only after tooling review | Current parser excludes 7 and build scripts import the JS compiler. |
+| 6 | TypeScript 5.9.3 → 7.1.2 | Implemented with a separate 6.0.3 API dependency | The parser excludes 7 and Vue tooling and build scripts import the JS compiler. |
 | 7 | H3 1.15.11 → 2.1.2 | Defer | The running Nitro 2.14.0 stack resolves H3 ^1.15.11. |
 
 ## Verification and rollback
@@ -68,9 +68,11 @@ The [Node release schedule](https://nodejs.org/en/about/previous-releases) lists
 
 The [6.0 migration notes](https://www.typescriptlang.org/docs/handbook/release-notes/typescript-6-0.html) and [7.1 announcement](https://devblogs.microsoft.com/typescript/announcing-typescript-7-1/) describe the transition. The installed `@typescript-eslint/parser` 8.76.0 declares >=4.8.4 and <6.1.0. The [7.1.2 package](https://registry.npmjs.org/typescript/7.1.2) ships platform-specific compiler binaries.
 
-- First qualify the latest 6.0 patch in isolation. Make configuration defaults explicit where required. Check project references, Nuxt-generated types, Vue SFC diagnostics, plugin SDK declarations, hosted billing and provider contract builds.
-- Inventory compiler API consumers including `scripts/generate-provider-host-contracts.ts` and `scripts/plugin-runtime/` snapshot generation, conformance checks and codemods. Compare generated contracts, diagnostics and public declarations byte for byte. Investigate any differences.
-- Admit 7 only with supported ESLint and Vue tooling and a verified API migration or a separately pinned legacy generator. Do not bypass peer checks. Run the compatibility ledger, plugin fixture builds and clean CI on every supported native platform.
+Bun 1.5.0 fixed the alias resolution failure reproduced on 1.3.14. The first side-by-side layout still selected the version 6 `tsc` after `npm ci`. With the native package aliased as `tsc7`, clean Bun installs and both npm profiles selected 7.1.2. The host scripts call its CLI by path to avoid relying on which package links the binary first.
+
+- `bun run type-check` runs the Vue-aware Nuxt check followed by native checks for the generated server and Node projects. Plugin contracts, the minimal consumer and SDK declarations use 7.1.2. The SDK also pins 7.1.2 for independent installs.
+- Keep `typescript` pinned to 6.0.3 for `vue-tsc`, ESLint, provider contract generation and plugin tooling. Removing this pin requires compatible Vue and parser releases and a migration of the JavaScript API consumers. Retain the Vue check for component props and methods.
+- The compatibility ledger and public API snapshots passed unchanged. Recheck native binaries on supported CI platforms before release. See the [verification record](dependency-upgrade-checklist.md#typescript-and-bun-verification).
 
 ## 7. H3 and Nitro
 

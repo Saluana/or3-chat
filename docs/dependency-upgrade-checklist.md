@@ -1,6 +1,6 @@
 # OR3 Chat dependency upgrade checklist
 
-Snapshot from 20 December 2026. The root Bun lockfile had 60 outdated direct entries. Of those, 26 had an update within the declared range. Recheck open targets before installing. Four of the seven follow-up trials are implemented as of 21 December. Node, TypeScript and H3 remain deferred in the [major upgrade plan](major-dependency-upgrade-plan.md).
+Snapshot from 20 December 2026. The root Bun lockfile had 60 outdated direct entries. Of those, 26 had an update within the declared range. Recheck open targets before installing. Five of the seven follow-up trials are implemented as of 21 December. Node and H3 remain deferred in the [major upgrade plan](major-dependency-upgrade-plan.md).
 
 ## 1. Security fixes first
 
@@ -99,7 +99,7 @@ Evaluate each separately. Record a reason for any deferral.
 - [x] Trial [VueUse 15](https://github.com/vueuse/vueuse/releases/tag/v15.0.0) with `@vueuse/core` 15.1.0 in the app and 14.4.0 retained for Nuxt UI, Reka and integrations. Verified HelpChat throttle settings, debounce cancellation and shop events. Frozen install, both Docker locks, typecheck, 10,235 tests (14 skipped), 31 Chromium journeys and both builds passed. Welcome and desktop images match with the Nuxt dev badge excluded. Six mobile illustration pixels differ. See local `output/playwright/dependency-upgrades/vueuse-*.png`.
 - [ ] Resolve production size limits before release. `bun run performance:production-build:check` already failed on the saved static baseline (14,147,624 JS bytes and 19,525,362 precache bytes). VueUse trial static totals rose by 7,143 bytes each. SSR measured 14,179,365 JS bytes, 1,000,144 CSS bytes and 19,706,662 precache bytes. The limits remain unchanged.
 - [x] Upgrade `@vite-pwa/nuxt` 1.1.1 → 2.0.5. Replace the Workbox 7 patch with native eight-request batches in `@vite-pwa/workbox-build` 8.0.15 and remove the old Vite plugin override. See verification below.
-- [ ] Evaluate `typescript` 5.9.3 → 7.1.2 against generated Nuxt types, Vue tooling, ESLint and the plugin SDK.
+- [x] Upgrade `tsc` from 5.9.3 to 7.1.2 for server, Node, SDK and contract checks. Retain the TypeScript 6.0.3 JavaScript API for Vue, ESLint and generators. See [verification](#typescript-and-bun-verification).
 - [ ] Confirm Nitro compatibility before the [H3 migration](https://h3.dev/migration) from `h3` 1.15.11 → 2.1.2. Review native request access and test authentication, error responses and streaming.
 
 ## 7. Separate package manifests
@@ -117,6 +117,15 @@ Changes are local. The host continues to require the existing published provider
 - [x] SQLite 0.0.38 source — update Kysely to 0.28.21 and optional better-sqlite3 to 13.2.0. 749 tests passed and 11 skipped. The live host contract passed. The separate integration suite verified its required clean host commit `2f3468214` with 355 passing and two skipped.
 - [x] All three — frozen install, Nuxt 4.7.1, build, standalone and project typechecks. S3 and SQLite lint passed. Each provider audit went from one critical, 21 high and eight moderate to five moderate. Each development install uses the tar override with a prepare-time compatibility patch.
 - [x] Install the three local tarballs together in a disposable host copy. Typecheck and run the storage, wizard, webhook, maintenance and job authorization suites. All 410 selected tests passed. No live credentials, paid calls, production writes or provider publication were needed.
+
+## TypeScript and Bun verification
+
+- [x] Check `tsc --version` on macOS arm64 with Bun 1.5.0 and Node 24.22.1. A clean frozen Bun install and npm 11.6.2 installs for Basic/SQLite/filesystem and Clerk/SQLite/S3 selected 7.1.2. Both lock-drift checks passed. The host Bun audit reported seven moderate and one low finding. Neither npm profile reported high or critical findings.
+- [x] Run `bun run type-check`, hosted billing checks, targeted ESLint, the SDK build, plugin contracts, minimal SDK consumer, example builds, provider host fixtures and compatibility checks. The ledger verified 39 modules, 620 exports, 293 callables and 310 auto-imports. Public API snapshots were unchanged.
+- [x] Run `bun run test:changed --bail=0 --maxWorkers=4`. All 10,237 active tests passed and 14 were skipped. A gallery pagination test timed out on the first run. All 21 gallery tests passed in isolation and again in the full rerun.
+- [x] Rebuild and typecheck Clerk, S3 and SQLite with Bun 1.5.0. Across those three worktrees 1,049 tests passed and 21 were skipped.
+- [x] Run `bun run build` and `bun run generate:static`. Both passed. Playwright screenshots for welcome, desktop light and dark, and mobile dark matched the previous PWA build pixel for pixel. All 15 CSS and 27 WOFF2 assets under `_nuxt` matched byte for byte. Local evidence is under `output/playwright/dependency-upgrades/majors/typescript-bun/`.
+- [ ] The existing production size check still fails. Static JavaScript stayed at 14,155,985 bytes. The 374 precache entries grew by 157 bytes to 19,535,634 bytes, from two documentation JSON files and five HTML files. Limits are unchanged.
 
 ## Nuxt PWA 2 verification
 
