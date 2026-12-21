@@ -544,6 +544,41 @@ it.each(['image', 'video'] as const)('reveals an already loaded %s once per sour
     } finally { wrapper.unmount(); }
 });
 
+it.each([true, false])('takes a video still from a painted frame when the browser reports one (%s)', async reportsFrames => {
+    const draw = vi.fn();
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({ drawImage: draw } as never);
+    vi.spyOn(HTMLCanvasElement.prototype, 'toDataURL').mockReturnValue('data:image/jpeg;base64,AA==');
+    vi.spyOn(HTMLMediaElement.prototype, 'readyState', 'get').mockReturnValue(4);
+    vi.spyOn(HTMLVideoElement.prototype, 'videoWidth', 'get').mockReturnValue(1280);
+    vi.spyOn(HTMLVideoElement.prototype, 'videoHeight', 'get').mockReturnValue(720);
+    const prototype = HTMLVideoElement.prototype as Partial<HTMLVideoElement>;
+    const original = [prototype.requestVideoFrameCallback, prototype.cancelVideoFrameCallback] as const;
+    const frames = new Map<number, () => void>();
+    const cancel = vi.fn((id: number) => { frames.delete(id); });
+    let id = 0;
+    prototype.requestVideoFrameCallback = reportsFrames
+        ? callback => { frames.set(++id, () => callback(0, {} as VideoFrameCallbackMetadata)); return id; } : undefined;
+    prototype.cancelVideoFrameCallback = cancel;
+    const poster: { src?: string; ratio?: number } = {};
+    const wrapper = mount(MediaPreview, { props: { kind: 'video', blob: new Blob(['fixture']), cachedUrl: 'blob:one', poster, filename: 'test',
+        fileId: 'workspace-file-test', scope: operation(), model: '' }, global: globalOptions });
+    try {
+        await nextTick();
+        // Drawing here freezes WebKit for a second and saves a blank picture.
+        await wrapper.get('video').trigger('loadeddata');
+        expect(draw).toHaveBeenCalledTimes(reportsFrames ? 0 : 1);
+        await wrapper.setProps({ cachedUrl: 'blob:two' });
+        for (const paint of frames.values()) paint();
+        expect(draw).toHaveBeenCalledTimes(1);
+        expect(poster).toEqual({ src: 'data:image/jpeg;base64,AA==', ratio: 1280 / 720 });
+        if (reportsFrames) expect(cancel).toHaveBeenCalledWith(1);
+    } finally {
+        wrapper.unmount();
+        [prototype.requestVideoFrameCallback, prototype.cancelVideoFrameCallback] = original;
+        vi.restoreAllMocks();
+    }
+});
+
 it('uses a named File only for direct Cloud transfer and preserves the verified handoff', async () => {
     vi.spyOn(policy, 'isCloudFileStorageEnabled').mockReturnValue(true);
     vi.spyOn(policy, 'loadFilePolicy').mockResolvedValue({ ...DEFAULT_FILE_POLICY, maxCachedFileBytes: 1 });

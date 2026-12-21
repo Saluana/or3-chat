@@ -51,10 +51,20 @@ function measureVideo() {
     const video = inline.value;
     if (video?.videoHeight) videoRatio.value = video.videoWidth / video.videoHeight;
 }
-function videoLoaded() {
-    videoReady();
+function keepPoster() {
     if (inline.value && props.poster) rememberVideoPoster(inline.value, props.poster);
 }
+function videoLoaded() {
+    videoReady();
+    if (typeof inline.value?.requestVideoFrameCallback !== 'function') keepPoster();
+}
+// Take the still from a painted frame. Loaded data is not enough in WebKit:
+// drawing too early can freeze the page for a second and save a blank picture.
+watch([inline, url], ([video], _, onCleanup) => {
+    if (typeof video?.requestVideoFrameCallback !== 'function' || props.poster?.src) return;
+    const frame = video.requestVideoFrameCallback(keepPoster);
+    onCleanup(() => video.cancelVideoFrameCallback(frame));
+}, { flush: 'post' });
 function videoReady() {
     measureVideo();
     markReady();
