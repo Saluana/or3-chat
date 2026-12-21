@@ -769,7 +769,7 @@ export default defineNuxtConfig({
             // These nested copies satisfy the root versions' declared ranges.
             // Share their state and helpers across Nuxt UI, Reka and Nuxt.
             // VueUse must keep each major's own shared helpers: vaul-vue still
-            // uses v10 APIs that the root v14 no longer exports.
+            // uses v10 APIs that newer versions no longer export.
             dedupe: [
                 'katex', '@floating-ui/core', '@floating-ui/dom',
                 '@floating-ui/utils', 'ufo', 'ohash', '@shikijs/langs',

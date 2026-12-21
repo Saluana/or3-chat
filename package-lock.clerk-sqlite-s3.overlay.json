@@ -1,5 +1,5 @@
 {
-  "sha256": "2a1aa71ffd7c25e6a8a137fb23a62bb9ad326f5eaf21a7f952a6983c2c0862aa",
+  "sha256": "b5ff8ceb5ec4cd4d9b59d704338f212d8724e15a7a32206e0bba6604fffacbe5",
   "remove": [
     "node_modules/or3-provider-basic-auth",
     "node_modules/or3-provider-fs"
@@ -31,7 +31,7 @@
         "@tiptap/starter-kit": "3.35.3",
         "@tiptap/suggestion": "3.35.3",
         "@tiptap/vue-3": "3.35.3",
-        "@vueuse/core": "14.4.0",
+        "@vueuse/core": "15.1.0",
         "ajv": "^8.20.0",
         "bcryptjs": "^3.0.3",
         "cross-spawn": "^8.0.0",
