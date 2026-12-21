@@ -1,8 +1,8 @@
 # Major dependency decisions for OR3
 
-Updated 21 December 2026 · Approved trials for cross-spawn 8, VueUse 15 and Nuxt PWA 2
+Updated 21 December 2026 · Approved trials for cross-spawn 8, VueUse 15, Nuxt PWA 2, Bun 1.5 and TypeScript 7
 
-**Recommendation** — Keep Node 24 and TypeScript 5.9 for now. Qualify Bun separately. Give the PWA its own offline and update tests. Wait for a coordinated server upgrade before switching H3.
+**Recommendation** — Keep Node 24 and TypeScript 5.9 for now. Bun 1.5.0 passed local checks. Give the PWA its own offline and update tests. Wait for a coordinated server upgrade before switching H3.
 
 These seven direct updates were identified by `bun outdated`. See the [checklist](dependency-upgrade-checklist.md) for completed checks. Recheck versions and advisories before starting each change.
 
@@ -10,7 +10,7 @@ These seven direct updates were identified by `bun outdated`. See the [checklist
 | --- | --- | --- | --- |
 | 1 | cross-spawn 7.1.2 → 8.0.0 | Migrated on macOS | Small, identifiable API change. Windows coverage needed. |
 | 2 | @vueuse/core 14.4.0 → 15.1.0 | Tested in isolation, release held for size budgets | Shared state and timer behavior need inspection. Nuxt UI still requests 14.x. |
-| 3 | Bun and bun-types 1.3.14 → 1.5.0 | Schedule a toolchain trial | New build and test defaults affect CI, scripts and lockfiles. |
+| 3 | Bun and bun-types 1.3.14 → 1.5.0 | Implemented, container drill pending | New build and test defaults affect CI, scripts and lockfiles. |
 | 4 | @vite-pwa/nuxt 1.1.1 → 2.0.5 | Implemented and tested locally | A service worker can outlive a rollback. |
 | 5 | Node 24 and @types/node 24.19.5 → Node 26 and 26.6.12 types | Retain 24 until a parallel CI lane passes | Runtime, native SQLite and deployment images must agree. |
 | 6 | TypeScript 5.9.3 → 6.0.x → 7.1.2 | Approve research branch only after tooling review | Current parser excludes 7 and build scripts import the JS compiler. |
@@ -87,4 +87,4 @@ The [H3 migration guide](https://h3.dev/migration) changes the request model and
 - Keep SQLite on Kysely 0.28.21 until reviewing 0.29 as a potentially breaking pre-1.0 change. Test migrations, query output, ordering, transactions and recovery against copied databases. Do not bundle it with a runtime migration.
 - Reassess the temporary tar override and node-pre-gyp patch when its parent supports tar 8. Verify the packed consumer install and local archive round trip before removal.
 
-**Approval boundary** — Only the three named trials are approved. Other migrations, publishing, deployment and production testing require separate approval.
+**Approval boundary** — Only the five named trials are approved. Other migrations, publishing, deployment and production testing require separate approval.

@@ -1,4 +1,4 @@
-// Generated from or3-marketplace with Bun 1.3.14. Do not edit.
+// Generated from or3-marketplace with Bun 1.5.0. Do not edit.
 // Regenerate with bun packages/marketplace-cli/scripts/sync-contracts.mjs in or3-chat.
 // shared/contracts/manifest.ts
 var MANIFEST_FILES = {
@@ -863,10 +863,10 @@ function findEndOfCentralDirectory(bytes, view) {
   }
   return -1;
 }
-function readDirectory(bytes, view, fail2 = invalid) {
+function readDirectory(bytes, view, fail = invalid) {
   const eocd = findEndOfCentralDirectory(bytes, view);
   if (eocd < 0) {
-    fail2(422, "package-not-a-zip", "The uploaded package is not a readable ZIP archive.", {
+    fail(422, "package-not-a-zip", "The uploaded package is not a readable ZIP archive.", {
       action: "repack-package"
     });
   }
@@ -876,12 +876,12 @@ function readDirectory(bytes, view, fail2 = invalid) {
   const directorySize = reader.u32();
   const directoryOffset = reader.u32();
   if (count > UPLOAD_LIMITS.maxExtractedFiles) {
-    fail2(422, "package-too-many-files", "The package contains too many files.", {
+    fail(422, "package-too-many-files", "The package contains too many files.", {
       action: "repack-package"
     });
   }
   if (directoryOffset + directorySize > eocd) {
-    fail2(422, "package-directory-invalid", "The package directory is out of bounds.", {
+    fail(422, "package-directory-invalid", "The package directory is out of bounds.", {
       action: "repack-package"
     });
   }
@@ -889,12 +889,12 @@ function readDirectory(bytes, view, fail2 = invalid) {
   reader.seek(directoryOffset);
   for (let index = 0;index < count; index += 1) {
     if (reader.position + 46 > bytes.byteLength) {
-      fail2(422, "package-directory-truncated", "The package directory is truncated.", {
+      fail(422, "package-directory-truncated", "The package directory is truncated.", {
         action: "repack-package"
       });
     }
     if (reader.u32() !== CENTRAL_SIGNATURE) {
-      fail2(422, "package-directory-invalid", "The package directory is malformed.", {
+      fail(422, "package-directory-invalid", "The package directory is malformed.", {
         action: "repack-package"
       });
     }
@@ -909,24 +909,24 @@ function readDirectory(bytes, view, fail2 = invalid) {
     reader.skip(8);
     const localOffset = reader.u32();
     if (reader.position + nameLength + extraLength + commentLength > directoryOffset + directorySize) {
-      fail2(422, "package-directory-truncated", "The package directory is truncated.", { action: "repack-package" });
+      fail(422, "package-directory-truncated", "The package directory is truncated.", { action: "repack-package" });
     }
     const nameBytes = bytes.subarray(reader.position, reader.position + nameLength);
     const name = new TextDecoder().decode(nameBytes);
     reader.skip(nameLength + extraLength + commentLength);
     if (localOffset + 30 > directoryOffset || view.getUint32(localOffset, true) !== LOCAL_SIGNATURE) {
-      fail2(422, "package-entry-invalid", "A package entry has a malformed local header.", { action: "repack-package" });
+      fail(422, "package-entry-invalid", "A package entry has a malformed local header.", { action: "repack-package" });
     }
     const localNameLength = view.getUint16(localOffset + 26, true);
     const localExtraLength = view.getUint16(localOffset + 28, true);
     const localName = bytes.subarray(localOffset + 30, localOffset + 30 + localNameLength);
-    if (localNameLength !== nameLength || !nameBytes.every((byte, index2) => localName[index2] === byte) || view.getUint16(localOffset + 8, true) !== method || localOffset + 30 + localNameLength + localExtraLength + compressedSize > directoryOffset) {
-      fail2(422, "package-entry-invalid", "A package entry disagrees with its directory.", { action: "repack-package" });
+    if (localNameLength !== nameLength || !nameBytes.every((byte, index) => localName[index] === byte) || view.getUint16(localOffset + 8, true) !== method || localOffset + 30 + localNameLength + localExtraLength + compressedSize > directoryOffset) {
+      fail(422, "package-entry-invalid", "A package entry disagrees with its directory.", { action: "repack-package" });
     }
     entries.push({ name, method, compressedSize, uncompressedSize, localOffset });
   }
   if (reader.position !== directoryOffset + directorySize) {
-    fail2(422, "package-directory-invalid", "The package directory does not match its declared size.", { action: "repack-package" });
+    fail(422, "package-directory-invalid", "The package directory does not match its declared size.", { action: "repack-package" });
   }
   return entries;
 }
@@ -938,7 +938,7 @@ function isNormalizedPath(name) {
   const segments = (name.endsWith("/") ? name.slice(0, -1) : name).split("/");
   return segments.every((segment) => segment !== "" && segment !== "." && segment !== "..");
 }
-async function countExpanded(data, ceiling, format, fail2, output, visit) {
+async function countExpanded(data, ceiling, format, fail, output, visit) {
   const stream = new Blob([data]).stream().pipeThrough(new DecompressionStream(format));
   const reader = stream.getReader();
   let total = 0;
@@ -953,7 +953,7 @@ async function countExpanded(data, ceiling, format, fail2, output, visit) {
         await reader.cancel().catch(() => {
           return;
         });
-        fail2(422, "package-entry-too-large", "A package entry expands beyond the extraction limit.", {
+        fail(422, "package-entry-too-large", "A package entry expands beyond the extraction limit.", {
           action: "repack-package"
         });
       }
@@ -971,16 +971,16 @@ async function countExpanded(data, ceiling, format, fail2, output, visit) {
   }
   return total;
 }
-async function inflateBounded(data, ceiling, format, fail2 = invalid) {
+async function inflateBounded(data, ceiling, format, fail = invalid) {
   const output = new Uint8Array(ceiling);
-  const total = await countExpanded(data, ceiling, format, fail2, output);
+  const total = await countExpanded(data, ceiling, format, fail, output);
   return output.subarray(0, total);
 }
-function entryData(bytes, view, entry, fail2) {
+function entryData(bytes, view, entry, fail) {
   const reader = new ByteReader(view);
   reader.seek(entry.localOffset);
   if (reader.u32() !== LOCAL_SIGNATURE) {
-    fail2(422, "package-entry-invalid", "A package entry has a malformed local header.", {
+    fail(422, "package-entry-invalid", "A package entry has a malformed local header.", {
       action: "repack-package"
     });
   }
@@ -1015,68 +1015,68 @@ async function verifyEntrySizes(bytes, view, entries, inspect) {
       visit?.(data);
   }
 }
-async function readEntry(bytes, view, entry, ceiling, fail2 = invalid) {
-  const data = entryData(bytes, view, entry, fail2);
+async function readEntry(bytes, view, entry, ceiling, fail = invalid) {
+  const data = entryData(bytes, view, entry, fail);
   if (entry.method === 0) {
     if (data.byteLength !== entry.uncompressedSize) {
-      fail2(422, "package-entry-size-mismatch", "A package entry does not match its declared size.", {
+      fail(422, "package-entry-size-mismatch", "A package entry does not match its declared size.", {
         action: "repack-package"
       });
     }
     if (data.byteLength > ceiling) {
-      fail2(422, "package-entry-too-large", "A package entry exceeds the extraction limit.", {
+      fail(422, "package-entry-too-large", "A package entry exceeds the extraction limit.", {
         action: "repack-package"
       });
     }
     return data;
   }
   if (entry.method !== 8) {
-    fail2(422, "package-compression-unsupported", "The package uses an unsupported compression method.", {
+    fail(422, "package-compression-unsupported", "The package uses an unsupported compression method.", {
       action: "repack-package"
     });
   }
   const entryCeiling = Math.min(ceiling, entry.uncompressedSize);
-  const inflated = await inflateBounded(data, entryCeiling, "deflate-raw", fail2);
+  const inflated = await inflateBounded(data, entryCeiling, "deflate-raw", fail);
   if (inflated.byteLength !== entry.uncompressedSize) {
-    fail2(422, "package-entry-size-mismatch", "A package entry does not match its declared size.", {
+    fail(422, "package-entry-size-mismatch", "A package entry does not match its declared size.", {
       action: "repack-package"
     });
   }
   return inflated;
 }
-function validateDirectory(entries, bytes, fail2 = invalid) {
+function validateDirectory(entries, bytes, fail = invalid) {
   let totalDeclared = 0;
   const seen = new Set;
   for (const entry of entries) {
     if (!isNormalizedPath(entry.name)) {
-      fail2(422, "package-path-invalid", "The package contains a non-normalized path.", {
+      fail(422, "package-path-invalid", "The package contains a non-normalized path.", {
         action: "repack-package"
       });
     }
     const path = entry.name.replace(/\/$/, "");
     if (seen.has(path)) {
-      fail2(422, "package-path-duplicate", "The package contains a duplicate path.", { action: "repack-package" });
+      fail(422, "package-path-duplicate", "The package contains a duplicate path.", { action: "repack-package" });
     }
     seen.add(path);
     if (entry.name.endsWith("/") && entry.uncompressedSize !== 0) {
-      fail2(422, "package-path-invalid", "A package directory entry contains file data.", {
+      fail(422, "package-path-invalid", "A package directory entry contains file data.", {
         action: "repack-package"
       });
     }
     totalDeclared += entry.uncompressedSize;
     if (entry.uncompressedSize > UPLOAD_LIMITS.maxExtractedBytes) {
-      fail2(422, "package-entry-too-large", "A package entry exceeds the extraction limit.", {
+      fail(422, "package-entry-too-large", "A package entry exceeds the extraction limit.", {
         action: "repack-package"
       });
     }
   }
   if (totalDeclared > UPLOAD_LIMITS.maxExtractedBytes) {
-    fail2(422, "package-expansion-limit", "The package expands beyond the allowed size.", {
+    fail(422, "package-expansion-limit", "The package expands beyond the allowed size.", {
       action: "repack-package"
     });
   }
   if (bytes.byteLength > 0 && totalDeclared / bytes.byteLength > UPLOAD_LIMITS.maxExpansionRatio) {
-    fail2(422, "package-expansion-ratio", "The package expands far more than its compressed size allows.", {
+    fail(422, "package-expansion-ratio", "The package expands far more than its compressed size allows.", {
       action: "repack-package"
     });
   }
@@ -1090,55 +1090,55 @@ async function sourceTar(bytes, inspect) {
   const decoder = new TextDecoder("utf-8", { fatal: true });
   const paths = new Set;
   const files = [];
-  const invalid2 = () => new Error("Cannot safely list this TAR. Repack regular files as a ZIP or USTAR archive.");
+  const invalid = () => new Error("Cannot safely list this TAR. Repack regular files as a ZIP or USTAR archive.");
   if (tar.length % 512 !== 0)
-    throw invalid2();
+    throw invalid();
   let count = 0;
   for (let offset = 0;offset + 512 <= tar.length; ) {
     const block = tar.subarray(offset, offset + 512);
     if (block.every((byte) => !byte)) {
       if (tar.subarray(offset).some(Boolean))
-        throw invalid2();
+        throw invalid();
       return files;
     }
     if (++count > UPLOAD_LIMITS.maxExtractedFiles)
-      throw invalid2();
-    const field = (start2, length) => decoder.decode(block.subarray(start2, start2 + length)).split("\x00")[0] ?? "";
+      throw invalid();
+    const field = (start, length) => decoder.decode(block.subarray(start, start + length)).split("\x00")[0] ?? "";
     const size = field(124, 12).trim();
     const sum = block.reduce((total, byte, i) => total + (i >= 148 && i < 156 ? 32 : byte), 0);
     const checksum = field(148, 8).trim();
     if (!/^[0-7]+$/.test(checksum) || parseInt(checksum, 8) !== sum || !/^[0-7]+$/.test(size))
-      throw invalid2();
+      throw invalid();
     const uncompressedSize = parseInt(size, 8);
     const type = field(156, 1);
     offset += 512;
     const start = offset;
     offset += Math.ceil(uncompressedSize / 512) * 512;
     if (offset > tar.length)
-      throw invalid2();
+      throw invalid();
     if (type === "g" && uncompressedSize < 256 && /^\d+ comment=[0-9a-f]+\n$/.test(decoder.decode(tar.subarray(start, start + uncompressedSize))))
       continue;
     if (!["", "0", "5"].includes(type))
-      throw invalid2();
+      throw invalid();
     const prefix = field(345, 155);
     const name = (prefix ? prefix + "/" : "") + field(0, 100);
     if (type === "5" && (name === "./" || name === ".") && !uncompressedSize)
       continue;
     const path = name.replace(/^\.\//, "").replace(/\/$/, "");
     if (!isNormalizedPath(path) || !isReadablePath(path) || paths.has(path))
-      throw invalid2();
+      throw invalid();
     paths.add(path);
     if (type === "5") {
       if (uncompressedSize)
-        throw invalid2();
+        throw invalid();
     } else {
       if (name.endsWith("/"))
-        throw invalid2();
+        throw invalid();
       inspect?.(path)(tar.subarray(start, start + uncompressedSize));
       files.push({ name: path, uncompressedSize });
     }
   }
-  throw invalid2();
+  throw invalid();
 }
 
 // shared/validation/submission-files.ts
@@ -1168,8 +1168,8 @@ async function inspectArchive(file) {
     };
   };
   if (bytes[0] === 31 && bytes[1] === 139) {
-    const entries2 = await sourceTar(bytes, inspect);
-    return { ...identity, format: "tar", entries: entries2, expanded: entries2.reduce((n, entry) => n + entry.uncompressedSize, 0), problems: [] };
+    const entries = await sourceTar(bytes, inspect);
+    return { ...identity, format: "tar", entries, expanded: entries.reduce((n, entry) => n + entry.uncompressedSize, 0), problems: [] };
   }
   const view = new DataView(buffer);
   const directory = readDirectory(bytes, view);
@@ -1187,7 +1187,7 @@ async function inspectArchive(file) {
     const raw = await readEntry(bytes, view, descriptor, 256 * 1024);
     const result = parseManifestV2(JSON.parse(new TextDecoder().decode(raw)));
     if (!result.ok) {
-      problems.push(...result.issues.map((issue2) => issue2.path + ": " + issue2.message));
+      problems.push(...result.issues.map((issue) => issue.path + ": " + issue.message));
       return archive;
     }
     archive.manifest = result.value;
@@ -1315,19 +1315,19 @@ function portableSdk(value, files) {
 }
 function checkGitHubPackage(pkg, files) {
   const issues = [];
-  const issue2 = (code, message, file = "package.json") => {
+  const issue = (code, message, file = "package.json") => {
     if (!issues.some((item) => item.code === code))
       issues.push({ code, file, message });
   };
   let sdk = null;
   const bytes = files.get("package.json")?.bytes;
   if (!isPlainObject(pkg) || !bytes || bytes > githubMetadataBytes) {
-    issue2("github-package-invalid", "Commit a valid package.json up to 128 KiB in the same directory as the manifest.");
+    issue("github-package-invalid", "Commit a valid package.json up to 128 KiB in the same directory as the manifest.");
   } else {
     if (pkg.workspaces || pkg.overrides || pkg.resolutions || pkg.patchedDependencies) {
-      issue2("github-workspace", "Use a standalone package with its own Bun lockfile. Remove workspaces, overrides, resolutions and patchedDependencies or upload from the CLI.");
+      issue("github-workspace", "Use a standalone package with its own Bun lockfile. Remove workspaces, overrides, resolutions and patchedDependencies or upload from the CLI.");
     }
-    const pinSdk = () => issue2("github-sdk-pin", "Pin one SDK version exactly in @or3/plugin-sdk or run or3-plugin vendor-sdk and commit the SDK archive inside the package.");
+    const pinSdk = () => issue("github-sdk-pin", "Pin one SDK version exactly in @or3/plugin-sdk or run or3-plugin vendor-sdk and commit the SDK archive inside the package.");
     for (const section of ["devDependencies", "dependencies", "optionalDependencies", "peerDependencies"]) {
       const dependencies = pkg[section];
       if (!isPlainObject(dependencies))
@@ -1340,7 +1340,7 @@ function checkGitHubPackage(pkg, files) {
           else
             sdk = pinned;
         } else if (typeof value !== "string" || /[:/\\@]|\.\./.test(value)) {
-          issue2("github-dependency", "Use a standalone package with registry versions. Replace aliases, workspace links and file or Git URLs, or upload from the CLI.");
+          issue("github-dependency", "Use a standalone package with registry versions. Replace aliases, workspace links and file or Git URLs, or upload from the CLI.");
         }
       }
     }
@@ -1349,34 +1349,34 @@ function checkGitHubPackage(pkg, files) {
     const runtime = isPlainObject(pkg.dependencies) ? pkg.dependencies["@or3/plugin-sdk"] : undefined;
     const peer = isPlainObject(pkg.peerDependencies) ? pkg.peerDependencies["@or3/plugin-sdk"] : undefined;
     if (sdk && !isSemverVersion(runtime) && (runtime !== undefined || typeof peer !== "string" || !peer.trim())) {
-      issue2("github-sdk-compatibility", "Keep the SDK archive or exact build version in devDependencies and declare a supported @or3/plugin-sdk range in peerDependencies.");
+      issue("github-sdk-compatibility", "Keep the SDK archive or exact build version in devDependencies and declare a supported @or3/plugin-sdk range in peerDependencies.");
     }
     const scripts = pkg.scripts;
     if (isPlainObject(scripts) && (["preinstall", "install", "postinstall", "prepare", "prebuild", "postbuild"].some((name) => scripts[name]) || scripts.build && scripts.build !== "or3-plugin build .")) {
-      issue2("github-build-scripts", "Remove custom install, prepare and build scripts or use the CLI. GitHub uses the standard or3-plugin build . command.");
+      issue("github-build-scripts", "Remove custom install, prepare and build scripts or use the CLI. GitHub uses the standard or3-plugin build . command.");
     }
   }
   if (files.has("bun.lock") && files.has("bun.lockb")) {
-    issue2("github-lockfiles", "Keep only one Bun lockfile in this package.", "bun.lock");
+    issue("github-lockfiles", "Keep only one Bun lockfile in this package.", "bun.lock");
   }
   const lockfile = ["bun.lock", "bun.lockb"].find((path) => files.get(path)?.bytes) ?? null;
   if (!lockfile)
-    issue2("lockfile-missing", "Run bun install inside this package and commit its Bun lockfile.", "bun.lock");
+    issue("lockfile-missing", "Run bun install inside this package and commit its Bun lockfile.", "bun.lock");
   return { sdk, lockfile, issues };
 }
 export {
-  selectionProblems,
-  selectFiles,
-  scanCredentialText,
-  safeGitHubPath,
-  parseManifestV2,
-  parseListingMetadata,
-  parseDraftListingMetadata,
-  isSemverVersion,
-  isPluginId,
-  githubMetadataBytes,
-  checkGitHubPackage,
-  CATALOG_TAGS,
+  CATALOG_CATEGORIES,
   CATALOG_LIMITS,
-  CATALOG_CATEGORIES
+  CATALOG_TAGS,
+  checkGitHubPackage,
+  githubMetadataBytes,
+  isPluginId,
+  isSemverVersion,
+  parseDraftListingMetadata,
+  parseListingMetadata,
+  parseManifestV2,
+  safeGitHubPath,
+  scanCredentialText,
+  selectFiles,
+  selectionProblems
 };

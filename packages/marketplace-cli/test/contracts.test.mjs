@@ -31,7 +31,7 @@ test('CLI validators run without an app, Marketplace checkout, or node_modules',
 });
 
 test('CLI snapshot matches the neighboring Marketplace contracts', {
-    skip: !existsSync(join(checkout, 'shared/validation/submission-files.ts')) || Bun.version !== '1.3.14',
+    skip: !existsSync(join(checkout, 'shared/validation/submission-files.ts')) || Bun.version !== '1.5.0',
 }, () => {
     execFileSync('bun', ['scripts/sync-contracts.mjs', '--check'], { cwd: cli, stdio: 'pipe' });
 });

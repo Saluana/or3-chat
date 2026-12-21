@@ -1,6 +1,6 @@
 # OR3 Chat dependency upgrade checklist
 
-Snapshot from 20 December 2026. The root Bun lockfile had 60 outdated direct entries. Of those, 26 had an update within the declared range. Recheck open targets before installing. Three of the seven follow-up trials are implemented as of 21 December. Bun, Node, TypeScript and H3 remain deferred in the [major upgrade plan](major-dependency-upgrade-plan.md).
+Snapshot from 20 December 2026. The root Bun lockfile had 60 outdated direct entries. Of those, 26 had an update within the declared range. Recheck open targets before installing. Four of the seven follow-up trials are implemented as of 21 December. Node, TypeScript and H3 remain deferred in the [major upgrade plan](major-dependency-upgrade-plan.md).
 
 ## 1. Security fixes first
 
@@ -94,7 +94,7 @@ Pair Nuxt with Kit. Check the selector parser override and preserve the separate
 Evaluate each separately. Record a reason for any deferral.
 
 - [x] Update `@types/node` 24.19.2 → 24.19.5. Defer 26.6.12 while the runtime is Node 24.
-- [ ] Keep `bun-types` on 1.3.14 until evaluating Bun 1.5.0 with the package manager pin.
+- [x] Upgrade Bun and `bun-types` to 1.5.0. Verified frozen install, both Docker profile locks, Nuxt typecheck, plugin compatibility, 137 marketplace tests, 11 skills tests and eight wizard journeys. The regenerated Nuxt snapshot reorders names while preserving all 310 import bindings. Verified the Docker index digest covers Linux amd64 and arm64. Local Docker daemon unavailable for the vault container drill.
 - [x] Upgrade the app, wizard and installer to `cross-spawn` 8.0.0 with named ESM imports and bundled types. On macOS, typechecking, 155 focused tests, 9 installer tests and all 8 wizard journeys passed. Node and Bun handled spaces, quotes, missing commands, exit codes and signals. Both Docker lock checks and frozen install passed. No high or critical audit findings. Native Windows and Linux still need coverage.
 - [x] Trial [VueUse 15](https://github.com/vueuse/vueuse/releases/tag/v15.0.0) with `@vueuse/core` 15.1.0 in the app and 14.4.0 retained for Nuxt UI, Reka and integrations. Verified HelpChat throttle settings, debounce cancellation and shop events. Frozen install, both Docker locks, typecheck, 10,235 tests (14 skipped), 31 Chromium journeys and both builds passed. Welcome and desktop images match with the Nuxt dev badge excluded. Six mobile illustration pixels differ. See local `output/playwright/dependency-upgrades/vueuse-*.png`.
 - [ ] Resolve production size limits before release. `bun run performance:production-build:check` already failed on the saved static baseline (14,147,624 JS bytes and 19,525,362 precache bytes). VueUse trial static totals rose by 7,143 bytes each. SSR measured 14,179,365 JS bytes, 1,000,144 CSS bytes and 19,706,662 precache bytes. The limits remain unchanged.
