@@ -89,7 +89,7 @@ window.addEventListener('message', function connect(event) {
 });
 })();`;
 export const CONTAINED_VIEW_SCRIPT_HASH =
-    'sha256-U1M0hSFxyPjdtKpX414GNv7fVjGiBmROZNN+gH0X6CM=';
+    'sha256-PjBcxyV2lO2PjMpAfJsX7fNa9E77Axf1lbPid2aALKk=';
 export const CONTAINED_VIEW_DOCUMENT =
     '<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>html,body{margin:0;background:transparent;overflow-x:hidden;font-family:var(--font-sans,sans-serif);color:var(--md-on-surface)}#card{min-width:0;overflow-wrap:anywhere}img,iframe{max-width:100%}</style></head><body><div id="card"></div>' +
     '<script>' +
