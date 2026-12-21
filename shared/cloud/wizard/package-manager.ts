@@ -1,4 +1,4 @@
-import crossSpawn from 'cross-spawn';
+import { spawn as crossSpawn } from 'cross-spawn';
 import { detectPackageManager } from './detect-package-manager';
 export { detectPackageManager } from './detect-package-manager';
 

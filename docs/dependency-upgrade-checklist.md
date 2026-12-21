@@ -6,7 +6,7 @@ Snapshot from 20 December 2026. The root Bun lockfile had 60 outdated direct ent
 
 The baseline from `bun audit` was 2 critical, 33 high, 19 moderate and 9 low findings. Confirm which dependency paths remain affected after each change.
 
-- [x] Update root `cross-spawn` from 7.0.6 to 7.1.2 in both Bun and npm locks. Keep the installer on its existing 7.x range. All eight setup wizard journeys passed. Paths containing spaces passed on macOS. [Windows advisory](https://github.com/advisories/GHSA-ghv9-86vm-4v8m)
+- [x] Update root `cross-spawn` from 7.0.6 to 7.1.2 in both Bun and npm locks. The subsequent v8 trial below also updates the installer. All eight setup wizard journeys passed. Paths containing spaces passed on macOS. [Windows advisory](https://github.com/advisories/GHSA-ghv9-86vm-4v8m)
 - [x] Deduplicate `vite-node → vite` from 8.3.5 onto root Vite 8.3.8. Confirmed dev startup and a CSS hot update without a page reload. [Vite advisory](https://github.com/advisories/GHSA-p4f5-76q4-ffq7)
 - [x] Trace `node-forge` through `listhen` and `tar` through `@mapbox/node-pre-gyp`. Check for patched parent releases before considering overrides.
 - [x] Review remaining affected copies of `css-what`, `glob`, `semver`, `minimatch`, `serialize-javascript`, `ws` and `terser`. Record unresolved paths and residual risk.
@@ -95,7 +95,7 @@ Evaluate each separately. Record a reason for any deferral.
 
 - [x] Update `@types/node` 24.19.2 → 24.19.5. Defer 26.6.12 while the runtime is Node 24.
 - [ ] Keep `bun-types` on 1.3.14 until evaluating Bun 1.5.0 with the package manager pin.
-- [ ] Evaluate `cross-spawn` 8.0.0 after the security fix. Check ESM imports, bundled types and installer compatibility.
+- [x] Upgrade the app, wizard and installer to `cross-spawn` 8.0.0 with named ESM imports and bundled types. On macOS, typechecking, 155 focused tests, 9 installer tests and all 8 wizard journeys passed. Node and Bun handled spaces, quotes, missing commands, exit codes and signals. Both Docker lock checks and frozen install passed. No high or critical audit findings. Native Windows and Linux still need coverage.
 - [ ] Review [VueUse 15 changes](https://github.com/vueuse/vueuse/releases/tag/v15.0.0) before updating `@vueuse/core` 14.4.0 → 15.1.0. Check throttled scrolling in HelpChat.
 - [ ] Evaluate `@vite-pwa/nuxt` 1.1.1 → 2.0.5. Review the `vite-plugin-pwa` override and test offline reload, cache upgrades and SSR fallback.
 - [ ] Evaluate `typescript` 5.9.3 → 7.1.2 against generated Nuxt types, Vue tooling, ESLint and the plugin SDK.

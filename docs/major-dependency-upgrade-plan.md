@@ -1,17 +1,17 @@
 # Major dependency decisions for OR3
 
-Review draft · 20 December 2026 · No migration approved
+Updated 21 December 2026 · Approved trials for cross-spawn 8, VueUse 15 and Nuxt PWA 2
 
-**Recommendation** — Approve a small first batch covering cross-spawn 8 and an isolated VueUse 15 trial. Keep Node 24 and TypeScript 5.9 for now. Qualify Bun separately. Give the PWA its own offline and update tests. Wait for a coordinated server upgrade before switching H3.
+**Recommendation** — Keep Node 24 and TypeScript 5.9 for now. Qualify Bun separately. Give the PWA its own offline and update tests. Wait for a coordinated server upgrade before switching H3.
 
-The seven rows below are the remaining direct updates from `bun outdated`. Versions are research targets. Recheck versions and advisories before starting each change.
+These seven direct updates were identified by `bun outdated`. See the [checklist](dependency-upgrade-checklist.md) for completed checks. Recheck versions and advisories before starting each change.
 
 | Order | Current → candidate | Decision requested | Main reason |
 | --- | --- | --- | --- |
-| 1 | cross-spawn 7.1.2 → 8.0.0 | Approve separately | Small, identifiable API change. Windows coverage needed. |
-| 2 | @vueuse/core 14.4.0 → 15.1.0 | Approve trial | Shared state and timer behavior need inspection. Nuxt UI still requests 14.x. |
+| 1 | cross-spawn 7.1.2 → 8.0.0 | Migrated on macOS | Small, identifiable API change. Windows coverage needed. |
+| 2 | @vueuse/core 14.4.0 → 15.1.0 | Trial approved | Shared state and timer behavior need inspection. Nuxt UI still requests 14.x. |
 | 3 | Bun and bun-types 1.3.14 → 1.5.0 | Schedule a toolchain trial | New build and test defaults affect CI, scripts and lockfiles. |
-| 4 | @vite-pwa/nuxt 1.1.1 → 2.0.5 | Schedule offline qualification | A service worker can outlive a rollback. |
+| 4 | @vite-pwa/nuxt 1.1.1 → 2.0.5 | Trial approved | A service worker can outlive a rollback. |
 | 5 | Node 24 and @types/node 24.19.5 → Node 26 and 26.6.12 types | Retain 24 until a parallel CI lane passes | Runtime, native SQLite and deployment images must agree. |
 | 6 | TypeScript 5.9.3 → 6.0.x → 7.1.2 | Approve research branch only after tooling review | Current parser excludes 7 and build scripts import the JS compiler. |
 | 7 | H3 1.15.11 → 2.1.2 | Defer | The running Nitro 2.14.0 stack resolves H3 ^1.15.11. |
@@ -25,9 +25,9 @@ The seven rows below are the remaining direct updates from `bun outdated`. Versi
 
 ## 1. Process launching
 
-The [v8 release notes](https://github.com/moxystudio/node-cross-spawn/releases/tag/v8.0.0) document named exports and a Node 22.13 minimum. Our Node 24 baseline qualifies. The current 7.1.2 line has the security fixes, so this can wait for native Windows testing.
+The [v8 release notes](https://github.com/moxystudio/node-cross-spawn/releases/tag/v8.0.0) document named exports and a Node 22.13 minimum. Our Node 24 baseline qualifies. Transitive callers retain patched 7.1.2. Windows and Linux verification remain open.
 
-1. Change the default imports in `scripts/cli/{dev,nuxt-task,or3-cloud}.ts`, `server/wizard/index.ts` and `packages/create-or3-chat/src/index.mjs` to named `spawn`. Use `spawnSync` for the synchronous runtime probe. Update the wizard contract mock. Remove the direct DefinitelyTyped package after checking the bundled types.
+1. Change the default imports in `scripts/cli/{dev,nuxt-task,or3-cloud}.ts`, `server/wizard/index.ts` `shared/cloud/wizard/{deploy,package-manager}.ts` and `packages/create-or3-chat/src/index.mjs` to named `spawn`. Use `spawnSync` for the synchronous runtime probe. Update the wizard contract mock. Remove the direct DefinitelyTyped package after checking the bundled types.
 2. Exercise installer and wizard from directories containing spaces on Windows, macOS and Linux. Include npm and Bun shims, arguments with quotes, a missing executable, propagation of nonzero exit codes and termination of the child process. Run `bun run test:e2e:setup-wizard` and the installer package tests.
 3. Keep transitive 7.x consumers on compatible patched versions. Stop if launch behavior changes or requires enabling a shell for untrusted input.
 
@@ -85,4 +85,4 @@ The [H3 migration guide](https://h3.dev/migration) changes the request model and
 - Keep SQLite on Kysely 0.28.21 until reviewing 0.29 as a potentially breaking pre-1.0 change. Test migrations, query output, ordering, transactions and recovery against copied databases. Do not bundle it with a runtime migration.
 - Reassess the temporary tar override and node-pre-gyp patch when its parent supports tar 8. Verify the packed consumer install and local archive round trip before removal.
 
-**Approval boundary** — This plan authorizes no version change, publication, deployment or production test. Review each proposed trial before implementation.
+**Approval boundary** — Only the three named trials are approved. Other migrations, publishing, deployment and production testing require separate approval.

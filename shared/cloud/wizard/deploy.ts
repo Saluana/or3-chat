@@ -29,7 +29,7 @@
  */
 import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
-import crossSpawn from 'cross-spawn';
+import { spawn as crossSpawn } from 'cross-spawn';
 import { deriveEnvFromAnswers } from './derive';
 import {
     hasSelfHostedConvexInputs,

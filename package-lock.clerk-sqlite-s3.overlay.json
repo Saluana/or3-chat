@@ -1,5 +1,5 @@
 {
-  "sha256": "ed8412593dabe3cf9ff7387f2ed22111f7a7c427754c1303699db76e9844fda2",
+  "sha256": "2a1aa71ffd7c25e6a8a137fb23a62bb9ad326f5eaf21a7f952a6983c2c0862aa",
   "remove": [
     "node_modules/or3-provider-basic-auth",
     "node_modules/or3-provider-fs"
@@ -34,7 +34,7 @@
         "@vueuse/core": "14.4.0",
         "ajv": "^8.20.0",
         "bcryptjs": "^3.0.3",
-        "cross-spawn": "^7.1.2",
+        "cross-spawn": "^8.0.0",
         "dexie": "~4.4.7",
         "dexie-export-import": "^4.4.2",
         "es-module-lexer": "3.0.6",
@@ -84,7 +84,6 @@
         "@playwright/test": "^1.66.1",
         "@tailwindcss/typography": "^0.5.20",
         "@types/better-sqlite3": "^9.6.0",
-        "@types/cross-spawn": "^6.0.6",
         "@types/jsonwebtoken": "^9.0.10",
         "@types/node": "^24.19.5",
         "@types/react": "^19.3.4",
