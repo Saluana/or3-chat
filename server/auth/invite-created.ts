@@ -1,6 +1,6 @@
 import type { WorkspaceRole } from '~/core/hooks/hook-types';
 
-type InviteScope = { kind: 'signup' } | { kind: 'workspace'; workspaceId: string; invitedByUserId: string; role: WorkspaceRole };
+type InviteScope = { kind: 'signup' } | { kind: 'workspace'; workspaceId: string; invitedByUserId: string; inviterDisplayName?: string; role: WorkspaceRole };
 type CreatedInvite = InviteScope & { inviteId: string; email: string; expiresAt: number; inviteUrl: string };
 
 declare module 'nitropack' {

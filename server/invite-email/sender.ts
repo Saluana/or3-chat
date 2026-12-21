@@ -30,32 +30,59 @@ function message(invite: Invitation, settings: Settings, appearance: 'teal' | 's
 
     const name = settings.appName;
     const subject = workspace ? `Join a workspace on ${name}` : `Your invitation to ${name}`;
-    const heading = workspace ? 'Join your team' : 'Create your account';
+    const heading = workspace ? 'Join your team' : 'You’re invited';
+    const invitation = workspace && invite.inviterDisplayName
+        ? `${invite.inviterDisplayName} has invited you`
+        : 'You’ve been invited';
     const intro = workspace
-        ? `You’ve been invited to join a workspace on ${name} as ${roles[invite.role]}.`
-        : `You’ve been invited to ${name}. Create your account to get your own private workspace.`;
-    const instruction = 'Use the email address that received this invitation.';
-    const action = workspace ? 'Join workspace' : 'Accept invitation';
-    const code = !workspace && /^[A-HJ-NP-Z2-9]{8}$/.test(token) ? token.slice(0, 4) + '-' + token.slice(4) : '';
-    const expiry = 'This invitation expires on ' + new Date(invite.expiresAt).toUTCString() + '.';
+        ? `${invitation} to join a workspace on ${name} as ${roles[invite.role]}.`
+        : `Create your ${name} account to start chatting in your own private workspace.`;
+    const instruction = workspace
+        ? 'Sign in with the email address that received this invitation.'
+        : 'Use the email address that received this invitation.';
+    const action = workspace ? 'Join workspace' : 'Create account';
+    const code = workspace ? '' : token.slice(0, 4) + '-' + token.slice(4);
+    const expiry = new Intl.DateTimeFormat('en-US', {
+        month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric',
+        minute: '2-digit', timeZone: 'UTC', timeZoneName: 'short',
+    }).format(invite.expiresAt);
     const footer = 'Keep this invitation private. If you weren’t expecting it, you can ignore this email.';
-    const color = appearance === 'teal' ? '#096657' : '#334155';
+    const color = appearance === 'slate' ? '#334155' : '#006ec3';
     const link = escapeHtml(url.href);
+    // Load a single public asset from the validated origin, without the private invite query.
+    const logo = escapeHtml(new URL('/logos/logo-192.png', url.origin).href);
     const text = [heading, intro, instruction, action + '\n' + url.href,
-        code && 'Invite code: ' + code, expiry, footer].filter(Boolean).join('\n\n');
+        code && 'Invite code: ' + code, 'Expires ' + expiry, footer].filter(Boolean).join('\n\n');
     const html = `<!doctype html>
-<html lang="en"><body style="margin:0;background:#f3f5f6;color:#19272d;font:16px/1.55 Arial,sans-serif">
-<div style="max-width:520px;margin:32px auto;padding:32px;background:#fff;border:1px solid #dfe6e8;border-radius:14px">
-<div style="color:${color};font-weight:bold;font-size:15px">${escapeHtml(name)}</div>
-<h1 style="margin:18px 0 12px;font-size:28px;line-height:1.2">${heading}</h1>
-<p>${escapeHtml(intro)} ${instruction}</p>
-<p style="margin:24px 0"><a href="${link}" style="display:inline-block;background:${color};color:#fff;padding:12px 20px;border-radius:7px;font-weight:bold;text-decoration:none">${action}</a></p>
-${code ? `<p>Invite code &nbsp;<strong style="font: bold 18px monospace;letter-spacing:1px">${code}</strong></p>` : ''}
-<p style="font-size:14px">${expiry}</p>
-<hr style="border:0;border-top:1px solid #dfe6e8;margin:24px 0">
-<div style="font-size:13px;color:#4b5b63">If the button doesn’t work, copy this link into your browser.<br>
-<a href="${link}" style="color:${color};word-break:break-all">${link}</a>
-<p style="margin-bottom:0">${footer}</p></div></div></body></html>`;
+<html lang="en"><head><meta name="viewport" content="width=device-width,initial-scale=1"></head>
+<body style="margin:0;padding:0;background:#f2f6fb">
+<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" bgcolor="#f2f6fb">
+<tr><td align="center" style="padding:28px 12px">
+<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" bgcolor="#ffffff"
+    style="max-width:552px;border:1px solid #dae4ef;border-radius:20px;font:16px/1.55 Arial,sans-serif;color:#172b43">
+<tr><td style="padding:26px 6% 22px;border-bottom:1px solid #e5edf5">
+<table role="presentation" cellspacing="0" cellpadding="0" border="0"><tr>
+<td width="50"><img src="${logo}" alt="" width="38" height="38" style="display:block;border:0"></td>
+<td style="font:bold 21px Arial,sans-serif;color:#123455;letter-spacing:-0.5px;word-break:break-word">${escapeHtml(name)}</td>
+</tr></table></td></tr>
+<tr><td style="padding:28px 6% 26px">
+<h1 style="margin:0 0 12px;font:bold 30px/1.2 Arial,sans-serif;letter-spacing:-0.8px">${heading}</h1>
+<p style="margin:0 0 24px;color:#415774;word-break:break-word">${escapeHtml(intro)} ${instruction}</p>
+<table role="presentation" cellspacing="0" cellpadding="0" border="0"><tr>
+<td bgcolor="${color}" style="border-radius:12px;mso-padding-alt:14px 24px">
+<a href="${link}" style="display:inline-block;color:#ffffff;font:bold 16px/20px Arial,sans-serif;padding:14px 24px;text-decoration:none">${action}</a>
+</td></tr></table>
+${code ? `<table role="presentation" cellspacing="0" cellpadding="0" width="100%" border="0" style="margin-top:24px">
+<tr><td bgcolor="#edf6ff" style="padding:14px 18px;border-radius:12px;color:#294f75;font:14px/22px Arial,sans-serif">
+Invite code &nbsp; <strong style="display:inline-block;color:#103d69;font:bold 19px/26px monospace;letter-spacing:1px">${code}</strong>
+</td></tr></table>` : ''}
+<p style="margin:20px 0 0;color:#526780;font-size:14px">Expires ${expiry}</p>
+</td></tr>
+<tr><td style="border-top:1px solid #e5edf5;padding:20px 6% 24px;font:13px/1.6 Arial,sans-serif;color:#536980">
+If the button doesn’t work, copy <a href="${link}" style="color:${color};text-decoration:underline">this invitation link</a> into your browser.
+<p style="margin:8px 0 0">${footer}</p>
+</td></tr></table>
+</td></tr></table></body></html>`;
     return { from: settings.from, to: invite.email, subject, text, html };
 }
 
