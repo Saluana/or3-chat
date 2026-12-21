@@ -9,7 +9,7 @@
             <span class="or3-boot-progress" role="progressbar" aria-label="Loading workspace" />
             <ClientOnly><component :is="billingBanner" v-if="billingBanner" /></ClientOnly>
             <!-- Register the PWA web manifest on all pages -->
-            <VitePwaManifest />
+            <NuxtPwaManifest />
             <ErrorRecovery />
             <ClientOnly><LazyDelegatedChatHost v-if="delegationActive" /></ClientOnly>
             <AccountDeletionReceipt v-if="closureReceipt" />
