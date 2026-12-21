@@ -11,12 +11,12 @@ These seven direct updates were identified by `bun outdated`. See the [checklist
 | 1 | cross-spawn 7.1.2 → 8.0.0 | Migrated on macOS | Small, identifiable API change. Windows coverage needed. |
 | 2 | @vueuse/core 14.4.0 → 15.1.0 | Tested in isolation, release held for size budgets | Shared state and timer behavior need inspection. Nuxt UI still requests 14.x. |
 | 3 | Bun and bun-types 1.3.14 → 1.5.0 | Schedule a toolchain trial | New build and test defaults affect CI, scripts and lockfiles. |
-| 4 | @vite-pwa/nuxt 1.1.1 → 2.0.5 | Trial approved | A service worker can outlive a rollback. |
+| 4 | @vite-pwa/nuxt 1.1.1 → 2.0.5 | Implemented and tested locally | A service worker can outlive a rollback. |
 | 5 | Node 24 and @types/node 24.19.5 → Node 26 and 26.6.12 types | Retain 24 until a parallel CI lane passes | Runtime, native SQLite and deployment images must agree. |
 | 6 | TypeScript 5.9.3 → 6.0.x → 7.1.2 | Approve research branch only after tooling review | Current parser excludes 7 and build scripts import the JS compiler. |
 | 7 | H3 1.15.11 → 2.1.2 | Defer | The running Nitro 2.14.0 stack resolves H3 ^1.15.11. |
 
-## Before the first branch
+## Verification and rollback
 
 - Preserve the tested non-major changes as a separate baseline in each repository. Start each trial from a clean worktree. Keep runtime, framework and provider migrations separate so failures have a clear cause.
 - Record the Node and Bun versions, both Docker profile graphs, audit reports and browser snapshots. Rerun the known failing browser cases listed in the [upgrade checklist](dependency-upgrade-checklist.md) on the same machine. Require a passing comparison for any affected workflow before accepting its migration.
@@ -48,6 +48,8 @@ The [v15 notes](https://github.com/vueuse/vueuse/releases/tag/v15.0.0) change tr
 - Move the package manager field, bun-types, provider pins, CI setup, installer constraints and digest-pinned Docker Bun stage together only after both builds, wizard, marketplace tests, provider tests and artifact checks pass. Keep an old-runner lane until a clean rollback is proven.
 
 ## 4. PWA and offline updates
+
+The trial uses the Workbox 8 generator and its native parallel installer. The [verification record](dependency-upgrade-checklist.md#nuxt-pwa-2-verification) lists successful journeys and the remaining release blockers.
 
 [Nuxt PWA 2.0.5 metadata](https://registry.npmjs.org/@vite-pwa%2fnuxt/2.0.5) lists Kit ^4.7.0, a separate Vite adapter and Workbox build 8. The upgraded host meets the Kit floor. Review the [module release](https://github.com/vite-pwa/nuxt/releases/tag/v2.0.5) and the installed adapter declarations before changing configuration.
 

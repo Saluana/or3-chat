@@ -1,10 +1,18 @@
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { RuntimeCaching } from 'workbox-build';
+import type { RuntimeCaching } from '@vite-pwa/workbox-build/types';
 
 // Workbox serializes these callbacks into sw.js. They must be self-contained.
 type Match = { sameOrigin: boolean; request: Request; url: URL };
+
+// Nuxt requests static payloads with a build ID, while the precache contains
+// their physical paths. Never strip other parameters, especially callback data.
+export function staticPayloadAliases({ url }: { url: URL }): URL[] {
+    if (!url.pathname.endsWith('/_payload.json') ||
+        !/^\?_b=[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(url.search)) return [];
+    return [new URL(url.pathname, url.origin)];
+}
 
 export function publicAsset({ sameOrigin, request, url }: Match) {
     if (!sameOrigin || request.method !== 'GET' || request.headers.has('authorization') ||

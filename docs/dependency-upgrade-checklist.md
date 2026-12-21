@@ -1,6 +1,6 @@
 # OR3 Chat dependency upgrade checklist
 
-Snapshot from 20 December 2026. The root Bun lockfile had 60 outdated direct entries. Of those, 26 had an update within the declared range. Recheck open targets before installing. Seven root entries remain outdated. All seven are deferred in the [major upgrade plan](major-dependency-upgrade-plan.md).
+Snapshot from 20 December 2026. The root Bun lockfile had 60 outdated direct entries. Of those, 26 had an update within the declared range. Recheck open targets before installing. Three of the seven follow-up trials are implemented as of 21 December. Bun, Node, TypeScript and H3 remain deferred in the [major upgrade plan](major-dependency-upgrade-plan.md).
 
 ## 1. Security fixes first
 
@@ -14,7 +14,7 @@ The baseline from `bun audit` was 2 critical, 33 high, 19 moderate and 9 low fin
 - [x] Override `tar` to 8.1.12. The latest `@mapbox/node-pre-gyp` (2.0.3) still requests 7.x. Apply the [compatibility patch](../patches/README.md) and test packing and restoring a local archive.
 - [ ] Verify Windows command launch with spaces on a native Windows runner.
 
-**Residual audit findings** — Bun reports eight moderate and one low. Both Docker npm profiles report 19 moderate findings each, including parent packages. All three report zero high or critical findings. Remaining paths include `svgo → css-select → css-what`, `workbox-build → glob` and `readdir-glob → minimatch`. Review selector parsing and glob resource limits when compatible parents become available. The remaining fixes cross major versions.
+**Residual audit findings** — After Nuxt PWA 2, Bun reports seven moderate and one low. Both Docker npm profiles report 16 moderate findings each, including parent packages. All three report zero high or critical findings. Remaining paths include `svgo → css-select → css-what`, `js-beautify → glob` and `readdir-glob → minimatch`. Review selector parsing and glob resource limits when compatible parents become available. The remaining fixes cross major versions.
 
 ## 2. Routine updates
 
@@ -98,7 +98,7 @@ Evaluate each separately. Record a reason for any deferral.
 - [x] Upgrade the app, wizard and installer to `cross-spawn` 8.0.0 with named ESM imports and bundled types. On macOS, typechecking, 155 focused tests, 9 installer tests and all 8 wizard journeys passed. Node and Bun handled spaces, quotes, missing commands, exit codes and signals. Both Docker lock checks and frozen install passed. No high or critical audit findings. Native Windows and Linux still need coverage.
 - [x] Trial [VueUse 15](https://github.com/vueuse/vueuse/releases/tag/v15.0.0) with `@vueuse/core` 15.1.0 in the app and 14.4.0 retained for Nuxt UI, Reka and integrations. Verified HelpChat throttle settings, debounce cancellation and shop events. Frozen install, both Docker locks, typecheck, 10,235 tests (14 skipped), 31 Chromium journeys and both builds passed. Welcome and desktop images match with the Nuxt dev badge excluded. Six mobile illustration pixels differ. See local `output/playwright/dependency-upgrades/vueuse-*.png`.
 - [ ] Resolve production size limits before release. `bun run performance:production-build:check` already failed on the saved static baseline (14,147,624 JS bytes and 19,525,362 precache bytes). VueUse trial static totals rose by 7,143 bytes each. SSR measured 14,179,365 JS bytes, 1,000,144 CSS bytes and 19,706,662 precache bytes. The limits remain unchanged.
-- [ ] Evaluate `@vite-pwa/nuxt` 1.1.1 → 2.0.5. Review the `vite-plugin-pwa` override and test offline reload, cache upgrades and SSR fallback.
+- [x] Upgrade `@vite-pwa/nuxt` 1.1.1 → 2.0.5. Replace the Workbox 7 patch with native eight-request batches in `@vite-pwa/workbox-build` 8.0.15 and remove the old Vite plugin override. See verification below.
 - [ ] Evaluate `typescript` 5.9.3 → 7.1.2 against generated Nuxt types, Vue tooling, ESLint and the plugin SDK.
 - [ ] Confirm Nitro compatibility before the [H3 migration](https://h3.dev/migration) from `h3` 1.15.11 → 2.1.2. Review native request access and test authentication, error responses and streaming.
 
@@ -117,6 +117,16 @@ Changes are local. The host continues to require the existing published provider
 - [x] SQLite 0.0.38 source — update Kysely to 0.28.21 and optional better-sqlite3 to 13.2.0. 749 tests passed and 11 skipped. The live host contract passed. The separate integration suite verified its required clean host commit `2f3468214` with 355 passing and two skipped.
 - [x] All three — frozen install, Nuxt 4.7.1, build, standalone and project typechecks. S3 and SQLite lint passed. Each provider audit went from one critical, 21 high and eight moderate to five moderate. Each development install uses the tar override with a prepare-time compatibility patch.
 - [x] Install the three local tarballs together in a disposable host copy. Typecheck and run the storage, wizard, webhook, maintenance and job authorization suites. All 410 selected tests passed. No live credentials, paid calls, production writes or provider publication were needed.
+
+## Nuxt PWA 2 verification
+
+- [x] Frozen Bun install, npm 11.6.2 dry-run installs and lock-drift checks for both Docker profiles, typecheck, SSR build and static generation passed. The changed suite passed 10,236 tests with 14 skipped. After adding the static payload fix, reran typecheck, static generation and all 14 worker and performance tests.
+- [x] Check the emitted worker and precache with `bun run performance:production-build:check`. Both builds include the documentation index and StreamSaver bypass before Workbox. All 371 SSR and 374 static precache entries exist. The web manifest is unchanged. The size failures remain open below.
+- [x] Serve each build on localhost and run `tests/e2e/network-assets.offline.spec.ts` with `PW_SKIP_WEB_SERVER=true` and the matching `PW_PORT`. Static Chromium passed offline themes, mobile cold startup, drafts, document recovery, search, file upload and download. The disposable SSR build passed the theme and anonymous lock-screen cases. Authenticated cloud offline sync was not exercised.
+- [x] Compare Chrome screenshots with the previous static build. Welcome, desktop light and dark, and mobile dark matched exactly. On a disposable origin, switch between the previous and next builds with two open tabs. Both directions preserved the old controller until the last tab closed. Clearing the HTTP cache and reopening offline preserved the draft. A failed install left the old worker able to edit and restore a document. Local evidence is under `output/playwright/dependency-upgrades/majors/`.
+- [x] Verify offline callback navigation, theme CSS with a version parameter, documentation and Nuxt payloads. The new static alias accepts a sole UUID build parameter on precached payloads. Adding a second query parameter did not return the cached payload.
+- [ ] Keep release on hold for the existing asset budgets. Final static JS and precache measured 14,155,985 and 19,535,477 bytes. SSR JS, CSS and precache measured 14,180,545, 1,000,144 and 19,708,213 bytes. No limits were increased.
+- [ ] Investigate existing offline hydration and missing build metadata warnings on both sides of the upgrade. Mutable build metadata remains excluded. The disposable SSR server logged `NUXT_E1001` before and after the PWA upgrade while returning HTTP 200.
 
 ## Non-major verification
 

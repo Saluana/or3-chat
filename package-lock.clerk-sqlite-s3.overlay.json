@@ -1,5 +1,5 @@
 {
-  "sha256": "b5ff8ceb5ec4cd4d9b59d704338f212d8724e15a7a32206e0bba6604fffacbe5",
+  "sha256": "a7825e3c0db97e0015f0df5a2a10d6eab25d1aa323026532dafc449c756884a8",
   "remove": [
     "node_modules/or3-provider-basic-auth",
     "node_modules/or3-provider-fs"
@@ -93,7 +93,8 @@
         "@types/streamsaver": "^2.0.5",
         "@typescript-eslint/eslint-plugin": "^8.76.0",
         "@typescript-eslint/parser": "^8.76.0",
-        "@vite-pwa/nuxt": "^1.1.1",
+        "@vite-pwa/nuxt": "^2.0.5",
+        "@vite-pwa/workbox-build": "^8.0.15",
         "@vitejs/plugin-vue": "6.1.2",
         "@vitest/coverage-v8": "5.1.2",
         "@vue/test-utils": "^2.6.0",
@@ -155,7 +156,7 @@
     }
   },
   "insertAfter": {
-    "node_modules/@apideck/better-ajv-errors": {
+    "node_modules/@antfu/install-pkg": {
       "node_modules/@aws-sdk/checksums": {
         "version": "3.1003.0",
         "resolved": "https://registry.npmjs.org/@aws-sdk/checksums/-/checksums-3.1003.0.tgz",

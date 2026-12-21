@@ -1,6 +1,7 @@
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { extname, isAbsolute, relative, resolve, sep } from 'node:path';
 import { gzipSync } from 'node:zlib';
+import ts from 'typescript';
 import {
     assertBudgets,
     maxBudget,
@@ -150,34 +151,41 @@ function summarizeReferences(
     };
 }
 
-function arrayAfterMarker(source: string, marker: string): string | null {
-    const markerIndex = source.indexOf(marker);
-    if (markerIndex < 0) return null;
-    const start = source.indexOf('[', markerIndex + marker.length);
-    if (start < 0) return null;
-
-    let depth = 0;
-    let quote = '';
-    let escaped = false;
-    for (let index = start; index < source.length; index += 1) {
-        const char = source[index]!;
-        if (quote) {
-            if (escaped) escaped = false;
-            else if (char === '\\') escaped = true;
-            else if (char === quote) quote = '';
-            continue;
-        }
-        if (char === '"' || char === "'") {
-            quote = char;
-            continue;
-        }
-        if (char === '[') depth += 1;
-        else if (char === ']') {
-            depth -= 1;
-            if (depth === 0) return source.slice(start, index + 1);
+// Workbox 8 minifies the precacheAndRoute binding and emits template literals.
+// Read the literal manifest without executing generated service worker code.
+function precacheEntries(source: string) {
+    const file = ts.createSourceFile('sw.js', source, ts.ScriptTarget.Latest, false, ts.ScriptKind.JS);
+    const entries: { url: string; revision: string | null }[] = [];
+    function field(entry: ts.ObjectLiteralExpression, name: string) {
+        for (const prop of entry.properties) {
+            if (ts.isPropertyAssignment(prop) && ts.isIdentifier(prop.name) && prop.name.text === name) {
+                return prop.initializer;
+            }
         }
     }
-    return null;
+    function visit(node: ts.Node) {
+        const arg = ts.isCallExpression(node) && node.arguments[0];
+        if (arg && ts.isArrayLiteralExpression(arg)) {
+            const first = arg.elements[0];
+            if (first && ts.isObjectLiteralExpression(first) && field(first, 'url') && field(first, 'revision')) {
+                if (entries.length) throw new Error('Multiple precache manifests');
+                for (const item of arg.elements) {
+                    if (!ts.isObjectLiteralExpression(item)) throw new Error('Invalid precache entry');
+                    const url = field(item, 'url');
+                    const revision = field(item, 'revision');
+                    if (!url || !ts.isStringLiteralLike(url) || !revision ||
+                        !(ts.isStringLiteralLike(revision) || revision.kind === ts.SyntaxKind.NullKeyword)) {
+                        throw new Error('Expected literal precache URL and revision');
+                    }
+                    entries.push({ url: url.text, revision: ts.isStringLiteralLike(revision) ? revision.text : null });
+                }
+                return;
+            }
+        }
+        ts.forEachChild(node, visit);
+    }
+    visit(file);
+    return entries;
 }
 
 function inspectPrecache(publicRoot: string): PrecacheStats {
@@ -193,8 +201,8 @@ function inspectPrecache(publicRoot: string): PrecacheStats {
     }
 
     const source = readFileSync(swPath, 'utf8');
-    const manifest = arrayAfterMarker(source, 'precacheAndRoute(');
-    if (!manifest) {
+    const manifest = precacheEntries(source);
+    if (!manifest.length) {
         return {
             present: false,
             files: 0,
@@ -204,9 +212,7 @@ function inspectPrecache(publicRoot: string): PrecacheStats {
         };
     }
 
-    const urls = [...manifest.matchAll(/\burl:"((?:\\.|[^"\\])*)"/g)].map(
-        (match) => JSON.parse(`"${match[1]}"`) as string
-    );
+    const urls = manifest.map(entry => entry.url);
     return {
         present: true,
         ...summarizeReferences(publicRoot, urls),
@@ -219,14 +225,13 @@ function inspectPrecache(publicRoot: string): PrecacheStats {
 export function comparePrecache(previousOutput: string, currentOutput: string) {
     function entries(output: string) {
         const source = readFileSync(resolve(output, 'public/sw.js'), 'utf8');
-        const manifest = arrayAfterMarker(source, 'precacheAndRoute(');
-        if (!manifest) throw new Error('Missing precache manifest');
+        const manifest = precacheEntries(source);
+        if (!manifest.length) throw new Error('Missing precache manifest');
         const keys = new Map<string, string>();
-        for (const match of manifest.matchAll(/\burl:"((?:\\.|[^"\\])*)",revision:(null|"[^"]*")/g)) {
-            const url: string = JSON.parse('"' + match[1] + '"');
-            keys.set(JSON.stringify([url, match[2]]), url);
+        for (const { url, revision } of manifest) {
+            keys.set(JSON.stringify([url, revision]), url);
         }
-        if (!keys.size || keys.size !== [...manifest.matchAll(/\burl:"/g)].length) {
+        if (keys.size !== manifest.length) {
             throw new Error('Unrecognized or duplicate precache entries');
         }
         return keys;
@@ -313,7 +318,7 @@ function inspectCompression(
         .flatMap((extension) => artifactFiles(publicRoot, extension))
         .filter((path) => statSync(path).size >= 1024)
         .filter((path) => {
-            // vite-plugin-pwa emits these after Nitro's public-asset
+            // Nuxt PWA emits these after Nitro's public-asset
             // compression phase, so they cannot have Nitro sidecars.
             const publicPath = relative(publicRoot, path)
                 .split(sep)
