@@ -124,9 +124,8 @@ useChatMock.mockImplementation(() => {
     return instance;
 });
 
-vi.mock('@vueuse/core', async (importOriginal) => ({
-    ...await importOriginal<typeof import('@vueuse/core')>(),
-    useElementSize: () => ({ width: { value: 1000 }, height: { value: 800 } }),
+vi.mock('~/composables/ui/useObservedElementSize', () => ({
+    useObservedElementSize: () => ({ width: { value: 1000 }, height: { value: 800 } }),
 }));
 
 // Mock child components
@@ -564,6 +563,9 @@ describe('ChatContainer', () => {
     });
 
     it('reopens welcome for an explicit preview and dismisses without saving preferences', async () => {
+        const previousHooks = tryGetHooks();
+        setHookEngine(createTypedHookEngine(createHookEngine()));
+        onTestFinished(() => { setHookEngine(previousHooks); });
         const runtimeConfig = nuxtImports.useRuntimeConfig();
         const config = vi.spyOn(nuxtImports, 'useRuntimeConfig').mockReturnValue({
             ...runtimeConfig,
@@ -607,6 +609,9 @@ describe('ChatContainer', () => {
     });
 
     it('removes the teleported welcome while its chat view is cached', async () => {
+        const previousHooks = tryGetHooks();
+        setHookEngine(createTypedHookEngine(createHookEngine()));
+        onTestFinished(() => { setHookEngine(previousHooks); });
         const runtimeConfig = nuxtImports.useRuntimeConfig();
         const config = vi.spyOn(nuxtImports, 'useRuntimeConfig').mockReturnValue({
             ...runtimeConfig, public: { ...runtimeConfig.public, ssrAuthEnabled: false },
@@ -630,7 +635,7 @@ describe('ChatContainer', () => {
             shown.value = true;
             await nextTick();
             await flushPromises();
-            expect(document.querySelectorAll('[data-welcome-backdrop]')).toHaveLength(1);
+            await vi.waitFor(() => expect(document.querySelectorAll('[data-welcome-backdrop]')).toHaveLength(1));
         } finally {
             wrapper.unmount();
             route.mockRestore();

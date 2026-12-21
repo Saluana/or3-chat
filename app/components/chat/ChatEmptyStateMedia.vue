@@ -121,23 +121,25 @@ const backgroundStyle = computed(() => ({
             />
         </picture>
     </div>
-    <img
-        v-else-if="url && !failed"
-        v-bind="$attrs"
-        :key="url + String(responsiveFailed)"
-        :src="imageSrc"
-        :srcset="artwork?.srcset"
-        :sizes="artwork?.sizes"
-        :loading="loading"
-        :fetchpriority="fetchpriority"
-        :width="width"
-        :height="height"
-        :alt="alt ?? ''"
-        :aria-hidden="!alt ? true : undefined"
-        decoding="async"
-        draggable="false"
-        @error="onImageError"
-    />
+    <picture v-else-if="url && !failed" :key="url + String(responsiveFailed)" class="contents">
+        <source v-if="artwork?.avifSrcset" type="image/avif"
+            :srcset="artwork.avifSrcset" :sizes="artwork.sizes" />
+        <img
+            v-bind="$attrs"
+            :src="imageSrc"
+            :srcset="artwork?.srcset"
+            :sizes="artwork?.sizes"
+            :loading="loading"
+            :fetchpriority="fetchpriority"
+            :width="width"
+            :height="height"
+            :alt="alt ?? ''"
+            :aria-hidden="!alt ? true : undefined"
+            decoding="async"
+            draggable="false"
+            @error="onImageError"
+        />
+    </picture>
 </template>
 
 <style scoped>

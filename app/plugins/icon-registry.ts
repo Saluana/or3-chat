@@ -21,7 +21,7 @@ export default defineNuxtPlugin((nuxtApp) => {
     // Client hydration runs before theme loading in 90.theme.client.ts.
     if (import.meta.server) {
         nuxtApp.hook('app:rendered', () => {
-            nuxtApp.payload.iconRegistry = requestRegistry.state;
+            nuxtApp.payload.iconRegistry = requestRegistry.hydrationState(nuxtApp.$theme?.availableThemes);
         });
     }
 

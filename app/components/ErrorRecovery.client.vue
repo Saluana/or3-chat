@@ -57,7 +57,7 @@
 </template>
 <script setup lang="ts">
 import { computed, defineAsyncComponent, nextTick, ref, watch, onMounted, onUnmounted } from 'vue';
-import { databaseRecovery } from '~/db/client';
+import { databaseRecovery } from '~/db/recovery';
 import { useRuntimeConfig, navigateTo, useRoute } from '#imports';
 import { setErrorRecoveryApi, type ErrorToastDetails } from '~/utils/errors';
 import { resolveAuthUiAdapter } from '~/core/auth-ui/registry';

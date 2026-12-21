@@ -1,3 +1,4 @@
+import { fileURLToPath } from 'node:url';
 import { operator } from './shared/config/source-env';
 // https://nuxt.com/docs/api/configuration/nuxt-config
 import { useNuxt, useRuntimeConfig as useBuildRuntimeConfig } from '@nuxt/kit';
@@ -17,6 +18,8 @@ import { modulePackageName, resolveModuleEntry } from './shared/config/module-re
 import { buildApplicationPlan } from './shared/config/application-plan';
 import { applyDeploymentCredentials } from './server/secrets/runtime-environment.mjs';
 import { stripBrokenOpenRouterSourcemapsPlugin } from './plugins/vite-strip-broken-openrouter-sourcemaps';
+import { pruneEmptyStyles, unresolved } from './plugins/vite-omit-empty-style-dependencies';
+import { unwrapColorMixPlugin } from './plugins/vite-unwrap-color-mix';
 import { compactClientChunksPlugin } from './plugins/vite-compact-client-chunks';
 import { compactGeneratedDataPlugin } from './plugins/vite-compact-generated-data';
 import { mermaidFramePlugin } from './plugins/vite-mermaid-frame.mjs';
@@ -90,6 +93,25 @@ const localPackageAliases = [...localPackages.aliases];
 // Client asset output, recorded at build so the manifest hook can inspect files.
 let clientAssetsDir: string | undefined;
 
+// Nuxt evaluates every client plugin module in one task. Load the list in
+// stages instead. The stages are extra inputs only so the bundler keeps their
+// modules in the startup chunks; build:manifest strips their entry status.
+const bootStages = ['stage-schemas', 'stage-data', 'stage-session', 'stage-plugins'];
+const stagedEntry: Plugin = {
+    name: 'or3:staged-entry',
+    apply: 'build',
+    enforce: 'pre',
+    applyToEnvironment: environment => environment.config.consumer === 'client',
+    transform(code, id) {
+        if (!/\/nuxt\/dist\/app\/entry\.js$/.test(id.replaceAll('\\', '/').split('?')[0]!)) return;
+        const next = code
+            .replace('import plugins from "#build/plugins";', 'import { loadBootPlugins } from "~/boot/stages";')
+            .replaceAll('await applyPlugins(nuxt, plugins)', 'await applyPlugins(nuxt, await loadBootPlugins())');
+        if (!next.includes('await loadBootPlugins()') || next.includes('"#build/plugins"')) this.error('Nuxt entry changed; update or3:staged-entry');
+        return { code: next, map: null };
+    },
+};
+
 // Vite waits for CSS before evaluating a dynamic import. Filtering only the
 // SSR manifest leaves an empty stylesheet in the provider and theme imports,
 // which then fetch it after the app entry runs. Remove the dependency before
@@ -98,20 +120,11 @@ const omitEmptyStyleDependencies: Plugin = {
     name: 'or3:omit-empty-style-dependencies',
     apply: 'build',
     applyToEnvironment: environment => environment.config.consumer === 'client',
-    augmentChunkHash: () => 'or3:omit-empty-style-dependencies:v1',
+    augmentChunkHash: () => 'or3:omit-empty-style-dependencies:v3',
     generateBundle: {
         order: 'pre',
         handler(_output, bundle) {
-            for (const chunk of Object.values(bundle)) {
-                if (chunk.type !== 'chunk' || !chunk.viteMetadata) continue;
-                const { importedCss } = chunk.viteMetadata;
-                for (const file of importedCss) {
-                    const asset = bundle[file];
-                    if (asset?.type !== 'asset' || !file.endsWith('.css')) continue;
-                    const css = typeof asset.source === 'string' ? asset.source : new TextDecoder().decode(asset.source);
-                    if (!css.trim()) importedCss.delete(file);
-                }
-            }
+            pruneEmptyStyles(bundle);
         },
     },
 };
@@ -657,6 +670,7 @@ export default defineNuxtConfig({
                 'sw-bypass-streamsaver.js',
                 // Imported by Vite and installed once under their hashed URLs.
                 'lock-page/cloud-nest.webp',
+                'lock-page/cloud-nest-*.avif',
                 'lock-page/caveat-latin.woff2',
                 'logos/logo-svg.svg',
                 // These assets remain available online, but are not required to
@@ -664,6 +678,9 @@ export default defineNuxtConfig({
                 'screenshots/**',
                 'chat-artwork/*-1448.webp',
                 'chat-artwork/bird-on-cloud*-960.webp',
+                'chat-artwork/bird-on-cloud*-720.avif',
+                'chat-artwork/bird-on-cloud*-960.avif',
+                'chat-artwork/bird-on-cloud*-1280.avif',
                 'lock-page/app-preview-*.webp',
                 'logos/*1024.png',
                 'logos/logo-512.png',
@@ -873,13 +890,21 @@ export default defineNuxtConfig({
         plugins: [
             stripBrokenOpenRouterSourcemapsPlugin(),
             mermaidFramePlugin(),
+            unwrapColorMixPlugin(),
             omitEmptyStyleDependencies,
+            stagedEntry,
             compactGeneratedDataPlugin(),
             compactClientChunksPlugin(),
         ],
         worker: {
             format: 'es',
-            plugins: () => [compactGeneratedDataPlugin(), compactClientChunksPlugin()],
+            plugins: () => [{
+                // The page posts grammars to the highlight worker; do not ship a second copy.
+                name: 'or3:worker-shared-grammars',
+                enforce: 'pre' as const,
+                resolveId: (id: string) => /^@shikijs\/langs\//.test(id) ? '\0or3-shared-grammar' : null,
+                load: (id: string) => id === '\0or3-shared-grammar' ? 'export default [];' : null,
+            }, compactGeneratedDataPlugin(), compactClientChunksPlugin()],
         },
         build: {
             rolldownOptions: {
@@ -1011,6 +1036,10 @@ export default defineNuxtConfig({
                 terserOptions: { maxWorkers: 2, compress: { passes: 2 } },
                 rolldownOptions: {
                     ...config.build?.rolldownOptions,
+                    input: {
+                        ...config.build?.rolldownOptions?.input as Record<string, string>,
+                        ...Object.fromEntries(bootStages.map(name => [name, fileURLToPath(new URL(`./app/boot/${name}.ts`, import.meta.url))])),
+                    },
                     output: {
                         ...output,
                         strictExecutionOrder: true,
@@ -1051,6 +1080,26 @@ export default defineNuxtConfig({
                                     test: /\/app\/theme\/_shared\/(?:define-theme|selector-styles|control-recipes)\.ts$/,
                                 },
                                 {
+                                    name: 'toast-ui',
+                                    test: (id: string) => /\/reka-ui\/dist\/Toast\/|\/@nuxt\/ui\/dist\/runtime\/components\/Toast\.vue|ui(?:\/|%2F)toast\.ts$/.test(id.replaceAll('\\', '/')),
+                                    includeDependenciesRecursively: false,
+                                },
+                                {
+                                    name: 'sync-runtime',
+                                    test: (id: string) => /\/app\/core\/sync\/(?:snapshot-applier|sync-provider-registry|outbox-queue)\.ts$|\/app\/utils\/(?:db\/live-query-retry|compress-json)\.ts$|\/nuxt\/dist\/app\/compat\/interval\.js$/.test(id.replaceAll('\\', '/')),
+                                    includeDependenciesRecursively: false,
+                                },
+                                {
+                                    name: 'host-frame',
+                                    test: (id: string) => /\/portable-frame-document\.ts$|\/zod\/v4\/classic\/iso\.js$/.test(id.replaceAll('\\', '/')),
+                                    includeDependenciesRecursively: false,
+                                },
+                                {
+                                    name: 'shell-utils',
+                                    test: (id: string) => /\/app\/composables\/(?:core\/(?:useResponsiveState|useCachedViewActivity)|ui\/themeOverrideProps)\.ts$|\/app\/utils\/(?:motion|keyboard-shortcuts)\.ts$|\/@nuxt\/ui\/dist\/runtime\/components\/Slideover\.vue|ui(?:\/|%2F)slideover\.ts$/.test(id.replaceAll('\\', '/')),
+                                    includeDependenciesRecursively: false,
+                                },
+                                {
                                     // A group also captures its roots' dependencies.
                                     // Claim the sign-in page's dependencies before the
                                     // chat shell does, so signing in never downloads
@@ -1071,7 +1120,7 @@ export default defineNuxtConfig({
                                 },
                                 {
                                     name: 'chat-shell',
-                                    test: (id: string) => id.replaceAll('\\', '/').includes('/app/components/PageShell.vue'),
+                                    test: (id: string) => /\/app\/(?:components\/(?:PageShell|sidebar\/SideMobileBottomNav)|pages\/chat\/\[\[id\]\])\.vue/.test(id.replaceAll('\\', '/')),
                                     maxSize: 2_000_000,
                                 },
                                 {
@@ -1085,7 +1134,7 @@ export default defineNuxtConfig({
                                     // Reuse component CSS across workspace tabs. Keep landing,
                                     // documentation and theme styles independently loadable.
                                     name: 'workspace-styles',
-                                    test: (id: string) => /\/app\/(?:components|utils|pages)\/(?!lock-page\/|documentation\/).*\.vue\?.*type=style/.test(id.replaceAll('\\', '/')),
+                                    test: (id: string) => /\/app\/(?:components|utils|pages)\/(?!lock-page\/|documentation\/|workspace-tabs\/).*\.vue\?.*type=style/.test(id.replaceAll('\\', '/')),
                                     includeDependenciesRecursively: false,
                                 },
                                 {
@@ -1118,6 +1167,8 @@ export default defineNuxtConfig({
                                 // pulling in dependencies owned by other routes.
                                 {
                                     debugName: 'feature-modules',
+                                    entriesAware: true,
+                                    entriesAwareMergeThreshold: 20_000,
                                     includeDependenciesRecursively: false,
                                     name(id: string) {
                                         const path = id.replaceAll('\\', '/');
@@ -1165,6 +1216,16 @@ export default defineNuxtConfig({
             };
             registerGroup('chat-shell', 'components/PageShell.vue');
             registerGroup('lock-page', 'pages/welcome.vue');
+            for (const [key, resource] of Object.entries(manifest)) {
+                if (/(?:^|\/)app\/boot\/stage-[a-z]+\.ts$|^boot\/stage-[a-z]+\.ts$/.test(key)) resource.isEntry = false;
+                if (unresolved.test(key) || unresolved.test(resource.file ?? '')) {
+                    delete manifest[key];
+                    continue;
+                }
+                if (resource.assets) {
+                    resource.assets = resource.assets.filter(file => !unresolved.test(file));
+                }
+            }
             // Theme stylesheets are URL assets: the theme plugin links only the
             // active one. A preload here fetches inactive themes too, and its
             // crossorigin mode differs from the theme link, downloading twice.

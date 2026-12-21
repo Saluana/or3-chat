@@ -3,19 +3,22 @@ import { useThemeOverrides } from '~/composables/useThemeResolver';
 import type { ThemePlugin } from '~/plugins/90.theme.client';
 import { CORE_APP_COMPONENT_DEFAULTS } from '~/theme/_shared/theme-components-registry';
 import SidebarDefault from '~/components/sidebar/SideBar.vue';
+import { hydrateInNextTask } from '~/utils/hydrate-in-next-task';
 import SidebarCollapsedDefault from '~/components/sidebar/SideNavContentCollapsed.vue';
 
 export function usePageShellTheme(themePlugin: ThemePlugin | undefined) {
+    const SidebarExpanded = hydrateInNextTask(SidebarDefault);
+    const SidebarCollapsed = hydrateInNextTask(SidebarCollapsedDefault);
     const sidebarExpandedComponent = computed(() => {
         const active = themePlugin?.activeComponents.value.sidebar;
         return !active || active === CORE_APP_COMPONENT_DEFAULTS.sidebar
-            ? SidebarDefault
+            ? SidebarExpanded
             : active;
     });
     const sidebarCollapsedComponent = computed(() => {
         const active = themePlugin?.activeComponents.value['sidebar-collapsed'];
         return !active || active === CORE_APP_COMPONENT_DEFAULTS['sidebar-collapsed']
-            ? SidebarCollapsedDefault
+            ? SidebarCollapsed
             : active;
     });
     const dashboardModalComponent = computed(

@@ -1,4 +1,4 @@
-export type DeferredBootGroup = 'tools' | 'palette' | 'plugins' | 'activity';
+export type DeferredBootGroup = 'tools' | 'palette' | 'plugins' | 'activity' | 'sidebar-prefetch';
 
 interface QueuedTask {
     group: DeferredBootGroup;
@@ -11,6 +11,7 @@ interface QueuedTask {
 
 const g = globalThis as typeof globalThis & {
     __or3DeferredBootTasks?: Set<QueuedTask>;
+    __or3DeferredBootReleased?: boolean;
     __or3DeferredBootScheduled?: boolean;
     __or3DeferredBootDrainPromise?: Promise<void> | null;
 };
@@ -51,7 +52,7 @@ function executeTask(task: QueuedTask): Promise<void> {
 }
 
 async function drainIdleQueue(): Promise<void> {
-    const order: DeferredBootGroup[] = ['plugins', 'tools', 'activity', 'palette'];
+    const order: DeferredBootGroup[] = ['plugins', 'tools', 'activity', 'palette', 'sidebar-prefetch'];
     for (const group of order) {
         for (const task of [...tasks]) {
             if (task.cancelled || task.started || task.group !== group) continue;
@@ -61,7 +62,13 @@ async function drainIdleQueue(): Promise<void> {
     }
 }
 
+export function releaseDeferredBoot(): void {
+    g.__or3DeferredBootReleased = true;
+    if (tasks.size) scheduleIdleDrain();
+}
+
 function scheduleIdleDrain(): void {
+    if (!g.__or3DeferredBootReleased) return;
     if (typeof window === 'undefined' || g.__or3DeferredBootScheduled) return;
     g.__or3DeferredBootScheduled = true;
     setTimeout(() => {

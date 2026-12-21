@@ -1018,7 +1018,10 @@ watch(
                 revealAfterEnterTabId = tabId;
                 return;
             }
-            revealTab(tabId);
+            // Before the next paint, but outside the update that mounted the tab.
+            requestAnimationFrame(() => {
+                if (tabId === props.activeTabId) revealTab(tabId);
+            });
         });
     },
     { immediate: true }
@@ -1290,13 +1293,14 @@ watch(
 .workspace-tab-close {
     position: absolute;
     z-index: 1;
-    right: 3px;
+    --tab-close-size: max(24px, calc(24px / var(--app-ui-zoom, 1)));
+    right: calc(3px - (var(--tab-close-size) - 24px) / 2);
     top: 50%;
     transform: translateY(-50%);
     display: grid;
     place-items: center;
-    width: 24px;
-    height: 24px;
+    width: var(--tab-close-size);
+    height: var(--tab-close-size);
     border-radius: var(--or3-tab-close-radius);
     color: var(--md-on-surface-variant);
     opacity: 0.68;

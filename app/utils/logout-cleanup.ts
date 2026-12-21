@@ -26,7 +26,7 @@ import { clearPersistedUserApiKey, getUserApiKeyGeneration } from '~/core/auth/u
 import { clearWorkspaceDbsOnLogout } from '~/utils/workspace-db-logout';
 import type { SessionPayload } from '~/composables/auth/useSessionContext';
 import { stopWorkspacePluginsAndAwait } from '~/composables/plugins/workspace-plugin-coordinator';
-import { stopAllPortableClientsAndAwait } from '~/composables/plugins/portable-client-runtime';
+import { stopActivePortableRuntime } from '~/utils/plugins/portable-runtime-cleanup';
 import { clearPrivateCaches } from './private-cache-reset';
 import { clearDevicePluginSecrets } from './plugins/device-secrets';
 
@@ -129,7 +129,7 @@ export async function logoutCleanup(
     try {
         // Revoke portable activation handles before clearing the session. The
         // server TTL remains the fallback if the browser is already offline.
-        await stopAllPortableClientsAndAwait();
+        await stopActivePortableRuntime();
     } catch {
         // Best-effort; logout must still clear local state.
     }

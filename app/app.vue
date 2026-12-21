@@ -24,7 +24,7 @@
 </template>
 <script setup lang="ts">
 import { useAccountReceipt, recoverAccountReceipt } from '~/utils/account-deletion-receipt';
-import { hasDelegatedChatJobs } from '~/utils/chat/delegated-chat-runtime';
+import { hasDelegatedChatJobs } from '~/utils/chat/delegated-chat-jobs';
 import { defineAsyncComponent, resolveComponent, shallowRef, watch } from 'vue';
 import { useSelectMenuSearchFocus } from '~/composables/ui/useSelectMenuSearchFocus';
 

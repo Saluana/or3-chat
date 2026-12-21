@@ -1,3 +1,4 @@
+import { registerPortableRuntimeStopper } from '~/utils/plugins/portable-runtime-cleanup';
 import { getOfflineWorkspace } from '~/composables/auth/offline-workspace';
 /**
  * @module app/composables/plugins/portable-client-runtime
@@ -1855,3 +1856,6 @@ export async function invokePortableToolRequest(
     if (!response.ok) throw new Error(response.message);
     return response.result;
 }
+
+const unregisterStopper = registerPortableRuntimeStopper(stopAllPortableClientsAndAwait);
+if (import.meta.hot) import.meta.hot.dispose(unregisterStopper);

@@ -455,12 +455,11 @@ watch([() => Boolean(sidebarQuery.value.trim()), () => readers.threads.value > 0
     if (workspaceQueriesMounted) bindSearchQueries();
 }, { flush: 'sync' });
 
-const sidebarOpen = inject<Ref<boolean> | null>('or3:sidebar-open', null);
+const sidebarOpen = inject<Ref<boolean> | null>('or3:sidebar-visible', null);
 const mobileNavActivated = ref(false);
 let mobileQueryWarmTimer: ReturnType<typeof setTimeout> | undefined;
 
 function startWorkspaceQueries() {
-    mobileNavActivated.value = true;
     if (workspaceQueriesMounted || sidebarDisposed) return;
     if (mobileQueryWarmTimer !== undefined) {
         clearTimeout(mobileQueryWarmTimer);
@@ -483,7 +482,8 @@ if (sidebarOpen) {
 
 onMounted(() => {
     if (sidebarDisposed) return;
-    if (isMobile.value && sidebarOpen && !sidebarOpen.value) {
+    mobileNavActivated.value = true;
+    if (sidebarOpen && !sidebarOpen.value) {
         mobileQueryWarmTimer = setTimeout(() => {
             mobileQueryWarmTimer = undefined;
             startWorkspaceQueries();

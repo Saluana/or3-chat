@@ -230,7 +230,7 @@ if (import.meta.client) {
             } else {
                 pageActivated.value = true;
             }
-        }, 900);
+        }, 2500);
     });
     onBeforeUnmount(cancelWarm);
 }

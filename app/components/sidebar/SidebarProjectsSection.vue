@@ -49,7 +49,7 @@
                                 <div class="overflow-clip min-h-0">
                                     <SidebarProjectExplorer
                                         v-if="explorerEnabled"
-                                        :key="project.id" ref="projectExplorers" :project-id="project.id" :project-name="project.name"
+                                        :key="project.id" :ref="el => setExplorer(project.id, el)" :project-id="project.id" :project-name="project.name"
                                         :documents-enabled="or3Config.features.documents.enabled" compact class="px-1 pb-1"
                                         @create="(kind, folder) => emit('create-in-project-folder', { kind, projectId: project.id, folder })"
                                     />
@@ -118,7 +118,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, ref, useTemplateRef, watch } from 'vue';
+import { computed, defineAsyncComponent, onBeforeUnmount, ref, shallowReactive, watch, watchEffect } from 'vue';
 import { liveQuery } from 'dexie';
 import {
     getDb,
@@ -135,7 +135,6 @@ import type {
 import SidebarProjectRoot from './SidebarProjectRoot.vue';
 import SidebarProjectChild from './SidebarProjectChild.vue';
 import SidebarGroupHeader from './SidebarGroupHeader.vue';
-import SidebarProjectExplorer from './SidebarProjectExplorer.vue';
 import type { ExplorerFolderRow } from '~~/shared/explorer/tree';
 import { useOr3Config } from '~/composables/useOr3Config';
 import { useExplorerAvailable } from '~/composables/explorer/explorer-availability';
@@ -176,7 +175,13 @@ const emit = defineEmits<{
 const explorerEnabled = useExplorerAvailable();
 const viewOnly = useViewOnlyAccess();
 const or3Config = useOr3Config();
-const projectExplorers = useTemplateRef<InstanceType<typeof SidebarProjectExplorer>[]>('projectExplorers');
+const SidebarProjectExplorer = defineAsyncComponent(() => import('./SidebarProjectExplorer.vue'));
+type Explorer = InstanceType<typeof SidebarProjectExplorer>;
+const projectExplorers = shallowReactive(new Map<string, Explorer>());
+function setExplorer(id: string, instance: unknown) {
+    if (instance) projectExplorers.set(id, instance as Explorer);
+    else projectExplorers.delete(id);
+}
 
 const expandedProjectsSet = computed(() => new Set(props.expandedProjects));
 const children = ref<Record<string, ProjectEntry[]>>({});
@@ -248,7 +253,9 @@ watch(
     bindChildren,
     { immediate: true },
 );
+const pendingFolder = ref<string | null>(null);
 const stopWorkspace = subscribeActiveWorkspaceDb(() => {
+    pendingFolder.value = null;
     childSubscription?.unsubscribe();
     children.value = {};
     childError.value = '';
@@ -272,14 +279,31 @@ function toggleProjectExpand(id: string) {
     emit('update:expandedProjects', Array.from(next));
 }
 
-async function createRootFolder(id: string) {
+function createRootFolder(id: string) {
     if (!explorerEnabled.value || viewOnly.value) return;
-    const generation = getWorkspaceGeneration();
     if (!expandedProjectsSet.value.has(id)) toggleProjectExpand(id);
-    await nextTick();
-    if (generation !== getWorkspaceGeneration()) return;
-    projectExplorers.value?.find(explorer => explorer.projectId === id)?.openRootFolderDialog();
+    pendingFolder.value = id;
 }
+
+// Vue sets the exposed ref only after the explorer chunk resolves. A post-flush
+// effect also lets the parent apply the expansion before we check visibility.
+watchEffect((onCleanup) => {
+    const id = pendingFolder.value;
+    if (!id) return;
+    if (props.collapsed || !expandedProjectsSet.value.has(id) || !explorerEnabled.value ||
+        viewOnly.value || !props.projects.some(project => project.id === id)) {
+        pendingFolder.value = null;
+        return;
+    }
+    const explorer = projectExplorers.get(id);
+    if (explorer) {
+        pendingFolder.value = null;
+        explorer.openRootFolderDialog();
+        return;
+    }
+    const timeout = setTimeout(() => { pendingFolder.value = null; }, 5000);
+    onCleanup(() => clearTimeout(timeout));
+}, { flush: 'post' });
 
 function isProjectChildActive(child: ProjectEntry) {
     if (child.kind === 'chat') {

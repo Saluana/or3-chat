@@ -14,7 +14,7 @@
  * - Remote sync orchestration
  */
 import Dexie, { type Table, type Transaction } from 'dexie';
-import { shallowRef } from 'vue';
+import { databaseRecovery, type DatabaseRecoveryPhase } from './recovery';
 import { readInterruption, SHORT_RETRY_DELAYS_MS } from '~/utils/db/connection';
 import { isBrowser } from '~/utils/env';
 import { installHistoryRevisionTracking } from '~/utils/chat/history-revisions';
@@ -48,8 +48,7 @@ import {
 } from './derived-indexes';
 
 /** Recoverable open/upgrade state; explicit retry never clears workspace data. */
-type DatabaseRecoveryPhase = 'upgrading' | 'blocked' | 'failed';
-export const databaseRecovery = shallowRef<{ db: Or3DB; phase: DatabaseRecoveryPhase } | null>(null);
+export { databaseRecovery };
 const databaseRecoveries = new Map<Or3DB, DatabaseRecoveryPhase>();
 function updateDatabaseRecovery(db: Or3DB, phase: DatabaseRecoveryPhase | null): void {
     if (phase) databaseRecoveries.set(db, phase);
@@ -287,47 +286,24 @@ export class Or3DB extends Dexie {
 
     constructor(name = 'or3-db') {
         super(name);
-        // Simplified schema: collapse historical migrations into a single
-        // version to avoid full-table upgrade passes (which previously
-        // loaded entire tables into memory via toArray()). Since there are
-        // no external users / all data already upgraded, we can safely
-        // define only the latest structure.
-        // NOTE: Keep version number at 6 so existing local DBs at v6 open
-        // without triggering a downgrade. Future schema changes should bump.
-        this.version(6).stores({
+        // Dexie re-parses every declared version on each version() and stores()
+        // call. Declare only versions that run an upgrader; intermediate shapes
+        // fold into the next one. Dexie diffs the stores actually on disk, so a
+        // database last opened at a folded version still upgrades in order.
+        this.version(7).stores({
             projects: 'id, name, clock, created_at, updated_at',
-            threads:
-                'id, project_id, [project_id+updated_at], parent_thread_id, [parent_thread_id+anchor_index], status, pinned, deleted, last_message_at, clock, created_at, updated_at',
-            messages:
-                'id, [thread_id+index], thread_id, index, role, deleted, stream_id, clock, created_at, updated_at, data.type, [data.type+data.executionState]',
+            threads: 'id, project_id, [project_id+updated_at], parent_thread_id, [parent_thread_id+anchor_index], status, pinned, deleted, last_message_at, clock, created_at, updated_at',
+            messages: 'id, [thread_id+index+order_key], [thread_id+index], thread_id, index, role, deleted, stream_id, clock, created_at, updated_at, data.type, [data.type+data.executionState]',
             kv: 'id, &name, clock, created_at, updated_at',
             attachments: 'id, type, name, clock, created_at, updated_at',
-            file_meta:
-                'hash, [kind+deleted], mime_type, clock, created_at, updated_at',
+            file_meta: 'hash, [kind+deleted], mime_type, clock, created_at, updated_at',
             file_blobs: 'hash',
             posts: 'id, title, postType, deleted, created_at, updated_at',
-        });
-
-        // Version 7: Add sync tables and order_key for deterministic message ordering
-        this.version(7)
-            .stores({
-                // Add order_key to messages index for deterministic ordering
-                messages:
-                    'id, [thread_id+index+order_key], [thread_id+index], thread_id, index, role, deleted, stream_id, clock, created_at, updated_at, data.type, [data.type+data.executionState]',
-
-                // Sync outbox - pending operations waiting to be pushed
-                pending_ops: 'id, tableName, status, createdAt, [tableName+pk]',
-
-                // Tombstones - track deleted records to prevent resurrection
-                tombstones: 'id, [tableName+pk], deletedAt',
-
-                // Sync state - persisted cursor and device info
-                sync_state: 'id',
-
-                // Sync runs - telemetry for debugging
-                sync_runs: 'id, startedAt, status',
-            })
-            .upgrade((tx) => {
+            pending_ops: 'id, tableName, status, createdAt, [tableName+pk]',
+            tombstones: 'id, [tableName+pk], deletedAt',
+            sync_state: 'id',
+            sync_runs: 'id, startedAt, status',
+        }).upgrade((tx) => {
                 // Migrate existing messages to have order_key
                 // Use hlc-like timestamp for existing messages
                 return tx
@@ -342,58 +318,22 @@ export class Or3DB extends Dexie {
                     });
             });
 
-        // Version 8: Add file transfer queue table (local-only transfer state)
-        this.version(8).stores({
-            file_transfers:
-                'id, hash, direction, state, workspace_id, created_at, updated_at, [hash+direction], [state+created_at]',
-        });
-
-        // Version 9: Consolidated schema to ensure sync tables exist in all DBs
-        this.version(9).stores({
+        this.version(13).stores({
+            file_transfers: 'id, hash, direction, state, workspace_id, created_at, updated_at, retry_at, lease_owner, lease_expires_at, [hash+direction], [state+created_at], [state+workspace_id], [state+workspace_id+created_at], [state+lease_expires_at], [state+workspace_id+lease_expires_at], [state+workspace_id+retry_at]',
             projects: 'id, name, clock, created_at, updated_at',
-            threads:
-                'id, project_id, [project_id+updated_at], parent_thread_id, [parent_thread_id+anchor_index], status, pinned, deleted, last_message_at, clock, created_at, updated_at',
-            messages:
-                'id, [thread_id+index+order_key], [thread_id+index], thread_id, index, role, deleted, stream_id, clock, created_at, updated_at, data.type, [data.type+data.executionState]',
+            threads: 'id, project_id, [project_id+updated_at], parent_thread_id, [parent_thread_id+anchor_index], status, pinned, deleted, last_message_at, clock, created_at, updated_at',
+            messages: 'id, [thread_id+index+order_key], [thread_id+index], thread_id, index, role, deleted, stream_id, clock, created_at, updated_at, data.type, [data.type+data.executionState]',
             kv: 'id, &name, clock, created_at, updated_at',
             attachments: 'id, type, name, clock, created_at, updated_at',
-            file_meta:
-                'hash, [kind+deleted], mime_type, clock, created_at, updated_at',
+            file_meta: 'hash, [kind+deleted], mime_type, clock, created_at, updated_at',
             file_blobs: 'hash',
             posts: 'id, title, postType, deleted, created_at, updated_at',
             pending_ops: 'id, tableName, status, createdAt, [tableName+pk]',
             tombstones: 'id, [tableName+pk], deletedAt',
             sync_state: 'id',
             sync_runs: 'id, startedAt, status',
-            file_transfers:
-                'id, hash, direction, state, workspace_id, created_at, updated_at, [hash+direction], [state+created_at]',
-        });
-
-        // Version 10: Add compound index for efficient workspace-scoped queue queries
-        this.version(10).stores({
-            file_transfers:
-                'id, hash, direction, state, workspace_id, created_at, updated_at, [hash+direction], [state+created_at], [state+workspace_id]',
-        });
-
-        // Version 11: Add ordered compound index for queued transfer scans
-        this.version(11).stores({
-            file_transfers:
-                'id, hash, direction, state, workspace_id, created_at, updated_at, [hash+direction], [state+created_at], [state+workspace_id], [state+workspace_id+created_at]',
-        });
-
-        // Version 12: Add notifications table
-        this.version(12).stores({
-            notifications:
-                '&id, user_id, [user_id+read_at], [user_id+created_at], [user_id+thread_id], type, deleted, clock, created_at, updated_at',
-        });
-
-        // Version 13: durable transfer leases and persisted retry scheduling.
-        this.version(13)
-            .stores({
-                file_transfers:
-                    'id, hash, direction, state, workspace_id, created_at, updated_at, retry_at, lease_owner, lease_expires_at, [hash+direction], [state+created_at], [state+workspace_id], [state+workspace_id+created_at], [state+lease_expires_at], [state+workspace_id+lease_expires_at], [state+workspace_id+retry_at]',
-            })
-            .upgrade((tx) => tx.table<FileTransfer, string>('file_transfers')
+            notifications: '&id, user_id, [user_id+read_at], [user_id+created_at], [user_id+thread_id], type, deleted, clock, created_at, updated_at',
+        }).upgrade((tx) => tx.table<FileTransfer, string>('file_transfers')
                 .toCollection()
                 .modify((transfer) => {
                     if (!Number.isSafeInteger(transfer.attempts) || transfer.attempts < 0) {
@@ -412,21 +352,9 @@ export class Or3DB extends Dexie {
                     }
                 }));
 
-        // Version 14: Efficient lookup for internal document revision manifests
-        // and chunks stored in the already-synced posts table.
-        this.version(14).stores({
+        this.version(15).stores({
             posts: 'id, title, postType, [postType+title], deleted, created_at, updated_at',
-        });
-
-        // Version 15: Repair rows installed by snapshot-v1 before snapshot
-        // payloads were normalized. Those rows stored the wire field
-        // `post_type`, so Dexie's `postType` indexes could not see documents,
-        // prompts, or internal document revisions on fresh devices.
-        this.version(15)
-            .stores({
-                posts: 'id, title, postType, [postType+title], deleted, created_at, updated_at',
-            })
-            .upgrade((tx) =>
+        }).upgrade((tx) =>
                 tx.table('posts')
                     .toCollection()
                     .modify((post: Record<string, unknown>) => {
@@ -440,17 +368,10 @@ export class Or3DB extends Dexie {
                     })
             );
 
-        // Version 16: Sparse local indexes for image-library browsing and
-        // reference-only document reads. Derived fields are local-only and
-        // maintained at the Dexie write boundary (see derived-indexes.ts).
-        this.version(16)
-            .stores({
-                posts:
-                    'id, title, postType, [postType+title], document_reference_key, deleted, created_at, updated_at',
-                file_meta:
-                    'hash, [kind+deleted], mime_type, clock, created_at, updated_at, gallery_state, [gallery_state+created_at+hash], [gallery_state+size_bytes+hash], [gallery_state+name+mime_type+created_at+size_bytes+hash]',
-            })
-            .upgrade(async (tx) => {
+        this.version(16).stores({
+            posts: 'id, title, postType, [postType+title], document_reference_key, deleted, created_at, updated_at',
+            file_meta: 'hash, [kind+deleted], mime_type, clock, created_at, updated_at, gallery_state, [gallery_state+created_at+hash], [gallery_state+size_bytes+hash], [gallery_state+name+mime_type+created_at+size_bytes+hash]',
+        }).upgrade(async (tx) => {
                 await tx
                     .table('posts')
                     .where('postType')
@@ -466,17 +387,9 @@ export class Or3DB extends Dexie {
                     });
             });
 
-        // Version 17: Due-time scheduling projection for the outbox.
-        // `pending_ops.readyAt` mirrors `nextAttemptAt ?? 0` so status-scoped
-        // due ranges can be served by `[status+readyAt+createdAt+id]` without
-        // materializing deferred work. The field is local-only and maintained
-        // at the Dexie write boundary (see derived-indexes.ts).
-        this.version(17)
-            .stores({
-                pending_ops:
-                    'id, tableName, status, createdAt, [tableName+pk], [status+readyAt+createdAt+id]',
-            })
-            .upgrade((tx) =>
+        this.version(17).stores({
+            pending_ops: 'id, tableName, status, createdAt, [tableName+pk], [status+readyAt+createdAt+id]',
+        }).upgrade((tx) =>
                 tx
                     .table('pending_ops')
                     .toCollection()
@@ -485,83 +398,25 @@ export class Or3DB extends Dexie {
                     })
             );
 
-        // Version 18: Persist bounded snapshot pages until one transaction can
-        // install the validated chain and its cursor together. Interrupted
-        // attempts are discarded on the next snapshot start.
-        this.version(18).stores({
-            snapshot_staging: 'id, generation, [generation+sequence]',
-        });
-
-        // Version 19: Keep only the indexes queried by the outbox scheduler
-        // and status views. The old tableName/createdAt/table+pk indexes have
-        // no readers but add work to every capture, coalesce, and deletion.
-        // Dexie drops the indexes without rewriting or deleting queued rows.
-        this.version(19).stores({
-            pending_ops: 'id, status, [status+readyAt+createdAt+id]',
-        });
-
-        // Version 20: Snapshot pages are read through the compound sequence
-        // index; the generation-only index has no reader. Preserve staged rows
-        // and the active-generation sentinel while dropping its write overhead.
-        this.version(20).stores({
-            snapshot_staging: 'id, [generation+sequence]',
-        });
-
-        // Version 21: Files queries only its visible posts/file metadata when
-        // showing cloud state. Preserve queued rows and scheduler indexes.
-        this.version(21).stores({
-            pending_ops: 'id, status, [status+readyAt+createdAt+id], [tableName+pk]',
-        });
-
-        // Lineage lookup without rewriting legacy rows or capturing startup operations.
-        this.version(22).stores({
-            threads: 'id, project_id, [project_id+updated_at], parent_thread_id, [parent_thread_id+anchor_index], root_thread_id, [root_thread_id+updated_at+id], status, pinned, deleted, last_message_at, clock, created_at, updated_at',
-        });
-
-        // Exact canonical keyset paging, including ties between message keys.
-        // IndexedDB builds the index without rewriting rows or enqueueing sync.
-        this.version(23).stores({
-            messages: 'id, [thread_id+index+order_key+id], [thread_id+index+order_key], [thread_id+index], thread_id, index, role, deleted, stream_id, clock, created_at, updated_at, data.type, [data.type+data.executionState]',
-        });
-
-        // Family metadata pages use the same deterministic activity ordering
-        // as rendered rows. Existing indexes remain available to old readers.
-        this.version(24).stores({
-            threads: 'id, project_id, [project_id+updated_at], parent_thread_id, [parent_thread_id+anchor_index], [parent_thread_id+anchor_message_id+created_at+id], root_thread_id, [root_thread_id+updated_at+id], [root_thread_id+updated_at+created_at+id], [root_thread_id+branch_mode+created_at+id], [updated_at+created_at+id], status, pinned, deleted, last_message_at, clock, created_at, updated_at',
-            posts: 'id, title, postType, [postType+title], document_reference_key, deleted, created_at, updated_at, [updated_at+created_at+id]',
-        });
-
-        // Final payload recovery is local-only; never enters the sync table list.
-        this.version(25).stores({ chat_request_recoveries: 'thread_id',
-            // Compaction development databases already at v24 also need the Files index.
-            pending_ops: 'id, status, [status+readyAt+createdAt+id], [tableName+pk]',
-        });
-
         this.version(26).stores({
+            snapshot_staging: 'id, [generation+sequence]',
+            pending_ops: 'id, status, [status+readyAt+createdAt+id], [tableName+pk]',
+            threads: 'id, project_id, [project_id+updated_at], parent_thread_id, [parent_thread_id+anchor_index], [parent_thread_id+anchor_message_id+created_at+id], root_thread_id, [root_thread_id+updated_at+id], [root_thread_id+updated_at+created_at+id], [root_thread_id+branch_mode+created_at+id], [updated_at+created_at+id], status, pinned, deleted, last_message_at, clock, created_at, updated_at',
+            messages: 'id, [thread_id+index+order_key+id], [thread_id+index+order_key], [thread_id+index], thread_id, index, role, deleted, stream_id, clock, created_at, updated_at, data.type, [data.type+data.executionState]',
+            posts: 'id, title, postType, [postType+title], document_reference_key, deleted, created_at, updated_at, [updated_at+created_at+id]',
+            chat_request_recoveries: 'thread_id',
             projects: 'id, name, clock, created_at, updated_at, *chat_ids',
         }).upgrade(tx => tx.table('projects').toCollection().modify(row => {
             row.chat_ids = computeProjectChatIds(row);
         }));
 
-        // Local-only recovery state: corrupt outbox operations set aside for
-        // repair/export, and unsent composer drafts. Neither is synchronized.
-        this.version(27).stores({
+        this.version(31).stores({
             sync_quarantine: 'id, status, [tableName+pk], quarantinedAt',
             workspace_tab_drafts: 'id, account_key, updated_at',
-        });
-
-        // Additive local recovery. Keep v27 canonical rows readable and untouched.
-        this.version(28).stores({
             workspace_draft_versions: 'id, account_key, [account_key+tab_id], kind',
-        });
-
-        // Index only verified redundant copies; no migration classifies legacy originals.
-        this.version(29).stores({ file_blobs: 'hash, cache_accessed_at' });
-        // Sparse metadata index: origin-wide budgeting never needs Blob values.
-        this.version(30).stores({ file_blobs: 'hash, cache_accessed_at, [cache_accessed_at+cache_bytes+hash]' });
-
-        // v31's control row is retained for upgrades from pre-contract databases.
-        this.version(31).stores({ sync_state: 'id' }).upgrade(async tx => {
+            file_blobs: 'hash, cache_accessed_at, [cache_accessed_at+cache_bytes+hash]',
+            sync_state: 'id',
+        }).upgrade(async tx => {
             await tx.table('sync_state').put({ id: 'sync_history', historyIncarnation: null,
                 phase: 'unbound', resetTarget: null, cursor: 0, lastSyncAt: 0, deviceId: '' });
         });
@@ -600,7 +455,6 @@ export class Or3DB extends Dexie {
 
         // A sparse index lets history-tool discovery skip ordinary conversations.
         const threadsStore = physicalStoreName('threads');
-        this.version(34).stores({ [threadsStore]: stores[threadsStore] + ', summary_message_id' });
 
         // These disposable tables are born in the protected namespace. Adding
         // them requires no migration of originals, metadata or pending writes.
@@ -608,8 +462,11 @@ export class Or3DB extends Dexie {
             file_cache_access: 'hash',
             image_previews: '[hash+width], hash, [created_at+bytes+expires_at+version+hash+width]',
         };
-        this.version(35).stores(Object.fromEntries(Object.entries(derivedStores)
-            .map(([name, schema]) => [physicalStoreName(name), schema])));
+        this.version(35).stores({
+            [threadsStore]: stores[threadsStore] + ', summary_message_id',
+            ...Object.fromEntries(Object.entries(derivedStores)
+                .map(([name, schema]) => [physicalStoreName(name), schema])),
+        });
 
         // Keep the existing logical accessors and transaction API. Table objects
         // carry their real physical names, so Dexie scopes/hooks remain native.

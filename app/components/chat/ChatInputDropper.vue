@@ -165,6 +165,7 @@
                     <div class="chat-input-settings-btn relative shrink-0">
                         <ClientOnly>
                             <ResponsiveSettingsSurface
+                                v-if="settingsSurfaceActivated || chatSettingsOpen"
                                 v-model:open="chatSettingsOpen"
                                 :mobile="isMobile"
                                 title="Chat settings"
@@ -236,6 +237,21 @@
                                     />
                                 </template>
                             </ResponsiveSettingsSurface>
+                            <UButton
+                                v-else
+                                v-bind="settingsButtonProps"
+                                label="Open"
+                                type="button"
+                                aria-label="Settings"
+                                aria-haspopup="dialog"
+                                aria-expanded="false"
+                                @pointerenter="warmChatSettings"
+                                @pointerdown="warmChatSettings"
+                                @focus="warmChatSettings"
+                                @click="openChatSettings"
+                            >
+                                <UIcon :name="iconModelSettings" class="w-4 h-4" />
+                            </UButton>
                             <template #fallback>
                                 <UButton
                                     v-bind="settingsButtonProps"
@@ -1229,6 +1245,16 @@ watch(showKeyModal, (open) => {
     if (open) keyModalActivated.value = true;
 });
 const chatSettingsOpen = ref(false);
+const settingsSurfaceActivated = ref(false);
+// Keep the original trigger mounted through pointerdown and keyboard focus.
+async function openChatSettings() {
+    warmChatSettings();
+    settingsSurfaceActivated.value = true;
+    await nextTick();
+    const root = componentRootRef.value ?? composerShell.value?.rootElement;
+    root?.querySelector<HTMLElement>('.chat-input-settings-btn button')?.focus({ preventScroll: true });
+    chatSettingsOpen.value = true;
+}
 // The connector key notice opens settings on that connector's row.
 const settingsConnectorId = ref<string | null>(null);
 function openConnectorSettings(id: string) {
@@ -1236,7 +1262,8 @@ function openConnectorSettings(id: string) {
     chatSettingsOpen.value = true;
 }
 watch(chatSettingsOpen, (open) => {
-    if (!open) settingsConnectorId.value = null;
+    if (open) settingsSurfaceActivated.value = true;
+    else settingsConnectorId.value = null;
 });
 const promptOwnerId = computed(() => props.tabId ?? props.paneId);
 const stagedPromptId = usePanePendingPrompt(promptOwnerId);
@@ -2757,8 +2784,9 @@ onMounted(() => {
             ? rootEl
             : (composerShell.value?.rootElement ?? null);
     // Seed chat padding before the parent mounts its message scroller. The
-    // observer reports later edits and responsive changes.
-    const initialHeight = componentRootRef.value?.offsetHeight;
+    // observer reports later edits and responsive changes. A blank chat has no
+    // scroller to seed, so it does not force a layout inside the mount.
+    const initialHeight = props.threadId ? componentRootRef.value?.offsetHeight : 0;
     if (initialHeight) {
         lastHeight = initialHeight;
         emit('resize', { height: initialHeight });

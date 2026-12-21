@@ -93,7 +93,7 @@ it('drops empty stylesheet waits before Vite computes dynamic import dependencie
     if (!hook || typeof hook === 'function') throw new Error('Expected an ordered generateBundle hook');
     expect(hook.order).toBe('pre');
     const importedCss = new Set(['blank.css', 'bytes.css', 'theme.css', 'external.css']);
-    const importedAssets = new Set(['blank.css']);
+    const importedAssets = new Set(['blank.css', 'image.!~{abc}~.png']);
     const bundle = {
         'entry.js': { type: 'chunk', viteMetadata: { importedCss, importedAssets } },
         'blank.css': { type: 'asset', source: '\n' },
@@ -113,9 +113,14 @@ it('preloads startup siblings and only the rendered manual page group', async ()
         b: { file: 'b.js', name: 'startup' },
         signIn: { file: 'sign-in.js', name: 'lock-page' },
         shell: { file: 'chat.js', name: 'chat-shell', imports: ['a'] },
-        sidebar: { file: 'sidebar.js', name: 'chat-shell' },
+        sidebar: { file: 'sidebar.js', name: 'chat-shell', assets: ['ok.svg', 'bad.!~{abc}~.svg'] },
+        'bad.!~{id}~': { file: 'key.svg' },
+        badFile: { file: 'bad.!~{file}~.svg' },
     };
     await (nuxtConfig.hooks?.['build:manifest'] as NuxtHooks['build:manifest'])(manifest);
+    expect(manifest.sidebar?.assets).toEqual(['ok.svg']);
+    expect(manifest.badFile).toBeUndefined();
+    expect(manifest['bad.!~{id}~']).toBeUndefined();
     expect(manifest.entry?.imports).toEqual(['a', 'b']);
     expect(manifest['pages/welcome.vue']?.file).toBe('sign-in.js');
     expect(manifest['components/PageShell.vue']?.imports).toEqual(['a', 'sidebar']);
@@ -127,4 +132,17 @@ it('keeps initial and shell code in few chunks', async () => {
     // Pre-minification sizes: a few large requests beat many serial small ones.
     expect(byName('startup')?.maxSize).toBeGreaterThanOrEqual(2_000_000);
     expect(byName('chat-shell')?.maxSize).toBeGreaterThanOrEqual(2_000_000);
+});
+
+it('groups the chat route and bottom nav without making idle tab styles load workspace CSS', async () => {
+    const { groups = [] } = await clientChunkGroups();
+    const matches = (name: string, id: string) => {
+        const test = groups.find(group => group.name === name)?.test;
+        if (typeof test !== 'function') throw new Error(`Missing matcher for ${name}`);
+        return test(id);
+    };
+    expect(matches('chat-shell', '/app/pages/chat/[[id]].vue')).toBe(true);
+    expect(matches('chat-shell', '/app/components/sidebar/SideMobileBottomNav.vue')).toBe(true);
+    expect(matches('workspace-styles', '/app/components/workspace-tabs/WorkspaceTabBar.vue?vue&type=style')).toBe(false);
+    expect(matches('workspace-styles', '/app/components/sidebar/SidebarProjectsSection.vue?vue&type=style')).toBe(true);
 });

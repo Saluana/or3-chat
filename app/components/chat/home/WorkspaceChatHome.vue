@@ -1,6 +1,7 @@
 <script setup lang="ts">
+import { useObservedElementSize } from '~/composables/ui/useObservedElementSize';
 import { computed, defineAsyncComponent, onBeforeUnmount, ref, watch } from 'vue';
-import { useElementSize, createReusableTemplate } from '@vueuse/core';
+import { createReusableTemplate } from '@vueuse/core';
 import { useCachedViewActivity } from '~/composables/core/useCachedViewActivity';
 import { useIcon } from '~/composables/useIcon';
 import { useThemeOverrides } from '~/composables/useThemeResolver';
@@ -18,8 +19,8 @@ import { workspaceHomeAssetPath, type HomeTile, type WorkspaceHomeBlock, type Wo
 import { draftWidgetHtml } from './widget-library';
 import ChatEmptyStateColorMedia from '../ChatEmptyStateColorMedia.vue';
 import ChatEmptyStateMedia from '../ChatEmptyStateMedia.vue';
-import GeneratedHomeWidget from './GeneratedHomeWidget.vue';
 import WidgetSkeleton from './WidgetSkeleton.vue';
+const GeneratedHomeWidget = defineAsyncComponent(() => import('./GeneratedHomeWidget.vue'));
 const PortableChatHomeWidget = defineAsyncComponent({
     loader: () => import('~/components/plugins/PortableChatHomeWidget.vue'),
     loadingComponent: WidgetSkeleton, delay: 0,
@@ -85,17 +86,22 @@ function trackHold(event: PointerEvent) {
     if (origin && Math.hypot(event.clientX - origin.x, event.clientY - origin.y) > 8) cancelHold();
 }
 onBeforeUnmount(cancelHold);
-const { width: measuredWidth } = useElementSize(root, { width: desktopCanvasWidth, height: 0 });
+const { width: measuredWidth } = useObservedElementSize(root, { width: desktopCanvasWidth, height: 0 });
 // Observe only the available track. A hidden live pane retains its last size.
 const paneWidth = ref(desktopCanvasWidth);
 // Paint the first frame at the pane's real width: measured phone rows on a
 // phone, and on a narrow desktop window or split pane the projection for its
 // width rather than the full canvas. The regular observer deliberately defers
 // subsequent resizes by one frame.
-watch([root, () => props.phone], ([element]) => {
+// A frame callback still runs before that first paint, and reads the layout the
+// frame computes anyway instead of forcing one inside the mount.
+watch([root, () => props.phone], ([element], _, cleanup) => {
     if (props.canvasWidth || !element) return;
-    const available = element.clientWidth;
-    if (available) paneWidth.value = available;
+    const frame = requestAnimationFrame(() => {
+        const available = element.clientWidth;
+        if (available) paneWidth.value = available;
+    });
+    cleanup(() => cancelAnimationFrame(frame));
 }, { flush: 'post' });
 watch(measuredWidth, (next, _, cleanup) => {
     if (!next || next === paneWidth.value) return;
@@ -214,6 +220,7 @@ function variantArt(block: Extract<WorkspaceHomeBlock, { kind: 'artwork' }>, var
                 :as="block.id === editingAction ? 'div' : undefined"
                 :data-empty-chat-action="block.actionId"
                 :aria-label="block.id === editingAction ? undefined : action(block).label"
+                :aria-description="block.id === editingAction ? undefined : action(block).description"
                 @click="editing || emit('action', block.actionId)"
             >
                 <span v-if="block.iconImage" class="chat-empty-action-icon shortcut-image" aria-hidden="true">
@@ -222,7 +229,7 @@ function variantArt(block: Extract<WorkspaceHomeBlock, { kind: 'artwork' }>, var
                 <span v-else class="chat-empty-action-icon" aria-hidden="true">
                     <UIcon :name="block.icon ?? iconByAction[block.actionId]?.value ?? action(block).icon" />
                 </span>
-                <span class="chat-empty-action-copy">
+                <span class="chat-empty-action-copy" :aria-hidden="block.id === editingAction ? undefined : true">
                     <template v-if="block.id === editingAction">
                         <span class="chat-empty-action-label"><slot name="action-text" :block="block" field="label" :text="action(block).label" /></span>
                         <span class="chat-empty-action-description"><slot name="action-text" :block="block" field="description" :text="action(block).description ?? ''" /></span>

@@ -180,7 +180,7 @@
                         :is="customEmptyState" v-if="shownHome.theme && customEmptyState"
                         :key="emptyMediaKey" :appearance="shownHome.theme" :actions="emptyActions" @action="onEmptyChatAction"
                     />
-                    <WorkspaceChatHome
+                    <WorkspaceChatHomeView
                         v-else
                         :key="JSON.stringify([authSessionState?.session?.user?.id, activeWorkspaceHomeId])"
                         :layout="shownHome.home ?? emptyThemeLayout"
@@ -286,6 +286,7 @@
 </template>
 
 <script setup lang="ts">
+import { useObservedElementSize } from '~/composables/ui/useObservedElementSize';
 import MobilePaneNavigation from './MobilePaneNavigation.vue';
 import { mobileChatNavigationKey } from './mobile-navigation';
 import { presentError } from '~~/shared/errors';
@@ -340,6 +341,7 @@ import ChatInputDropper from '~/components/chat/ChatInputDropper.vue';
 import type { ChatInputSendPayload } from './chat-input/send-payload';
 import { useCachedViewActivity } from '~/composables/core/useCachedViewActivity';
 import ChatMessageHost from '~/components/chat/ChatMessageHost.vue';
+import { hydrateInNextTask } from '~/utils/hydrate-in-next-task';
 import WorkspaceChatHome from './home/WorkspaceChatHome.vue';
 import { homeForPane } from './home/widget-assets';
 import WorkspaceChatHomeBackdrop from './home/WorkspaceChatHomeBackdrop.vue';
@@ -353,7 +355,7 @@ import { useNuxtApp } from '#app';
 import { loadAsyncComponent } from '~/utils/prefetch-when-idle';
 import { CORE_APP_COMPONENT_DEFAULTS } from '~/theme/_shared/theme-components-registry';
 import 'or3-scroll/style.css';
-import { useElementSize, useEventListener, useMediaQuery, useTimeoutFn } from '@vueuse/core';
+import { useEventListener, useMediaQuery, useTimeoutFn } from '@vueuse/core';
 import { isMobile } from '~/state/global';
 import { ensureUiMessage } from '~/utils/chat/uiMessages';
 import { useThemeOverrides } from '~/composables/useThemeResolver';
@@ -420,13 +422,13 @@ function resolveCoreChatComponent(
 
 const model = ref(DEFAULT_CHAT_MODEL);
 const pendingPromptId = ref<string | null>(null);
-// Resize (Req 3.4): useElementSize -> reactive width
+// Track the container without forcing layout during mount.
 const containerRoot: Ref<HTMLElement | null> = ref(null);
-const { width: containerWidth, height: containerHeight } = useElementSize(containerRoot);
+const { width: containerWidth, height: containerHeight } = useObservedElementSize(containerRoot);
 // Live height emitted directly from component for more precise padding (especially during dynamic editor growth)
 const mobileNav = inject(mobileChatNavigationKey, null);
 const navigationBar = ref<InstanceType<typeof MobilePaneNavigation> | null>(null);
-const { height: navigationHeight } = useElementSize(navigationBar, undefined, { box: 'border-box' });
+const { height: navigationHeight } = useObservedElementSize(navigationBar, undefined, 'border-box');
 const emittedInputHeight = ref<number | null>(null);
 // CLS fix: use a stable default height that matches typical input to prevent shift during initial render
 // Conservative estimate for chat input (single line + padding + controls)
@@ -2146,6 +2148,7 @@ const activeWorkspaceHome = computed(() =>
 const activeWorkspaceHomeId = computed(() => authSessionState.value?.session?.workspace?.id);
 const canCustomizeWorkspaceHome = computed(() => workspaceHome.value?.canEdit === true
     || (workspaceHome.value?.readFailed === true && authSessionState.value?.session?.role === 'owner'));
+const WorkspaceChatHomeView = hydrateInNextTask(WorkspaceChatHome);
 const WorkspaceChatHomeEditor = defineAsyncComponent(() => import('./home/WorkspaceChatHomeEditor.vue'));
 const workspaceHomeEditorOpen = ref(false);
 const homePublished = ref(false);
@@ -2377,6 +2380,28 @@ defineExpose({ visibleThreadId, captureViewState, restoreViewState, scrollToMess
 </script>
 
 <style>
+/* The server cannot read the viewport. Give the empty slot and live
+   navigation the same footprint at the useResponsiveState breakpoint. */
+@media (width < 768px) {
+    .chat-mobile-nav {
+        height: 68px;
+        flex-shrink: 0;
+    }
+    #page-container:not([data-keyboard-open]) :is(.pane-mobile-footer, .chat-input-wrapper:has(.chat-mobile-nav)) {
+        padding-bottom: max(var(--mobile-nav-bottom, 28px), env(safe-area-inset-bottom, 0px)) !important;
+    }
+    #page-container .chat-inner-input-container:has(> .chat-mobile-nav) {
+        flex-direction: column;
+        padding-bottom: 0 !important;
+    }
+}
+@media (width >= 768px) {
+    .chat-mobile-nav[aria-hidden] { display: none; }
+}
+@media (display-mode: standalone) {
+    #page-container { --mobile-nav-bottom: 34px; }
+}
+
 @media (max-width: 767px) and (prefers-reduced-motion: no-preference) {
     .chat-welcome-enter-active, .chat-welcome-leave-active {
         transition: opacity 190ms ease;

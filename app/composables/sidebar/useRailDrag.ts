@@ -208,8 +208,10 @@ export function useRailDrag(options: RailDragOptions) {
     /** Where the dragged item will land, relative to the rail, for the drop marker. */
     function dropSlot(): { top: number; left: number; size: number; radius: string } | null {
         const s = state.value;
+        // Measure only while a drag is under way; this runs on every rail render.
+        if (!s || s.phase !== 'dragging' || s.destination === null) return null;
         const rail = options.rail()?.getBoundingClientRect();
-        if (!s || s.phase !== 'dragging' || s.destination === null || !rail) return null;
+        if (!rail) return null;
         const all = options.keys();
         const list = preview(s);
         const spacer = all.indexOf(RAIL_SPACER);

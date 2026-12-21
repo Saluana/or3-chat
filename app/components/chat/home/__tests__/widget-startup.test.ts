@@ -1,4 +1,4 @@
-import { mount } from '@vue/test-utils';
+import { flushPromises, mount } from '@vue/test-utils';
 import { createSSRApp, h, nextTick, ref } from 'vue';
 import { renderToString } from 'vue/server-renderer';
 import { expect, it, vi } from 'vitest';
@@ -56,7 +56,7 @@ const createHome = () => mount({
     template: '<WorkspaceChatHome :layout="layout" :canvas-width="width"/>',
 }, { global: { stubs: { UButton: true, UPopover: true, UIcon: true, NuxtErrorBoundary: true } } });
 
-it('starts nine sandboxed display frames in the first patch and connects on load without opening IndexedDB', async () => {
+it('starts nine sandboxed display frames when the widget chunk resolves and connects on load without opening IndexedDB', async () => {
     const original = session.value.workspaceHome;
     const html = '<p data-date></p><span data-field="title"></span>';
     session.value.workspaceHome = { ...original, designs: Object.fromEntries(blocks.map(block => [block.assetId, html])) };
@@ -71,6 +71,7 @@ it('starts nine sandboxed display frames in the first patch and connects on load
                 && this.getAttribute('referrerpolicy') === 'no-referrer') this.setAttribute('srcdoc', value);
         });
     const wrapper = createHome();
+    await flushPromises();
     const roots = observe.mock.calls.flatMap(([target], index) =>
         target === document.documentElement ? [observe.mock.contexts[index]] : []);
     try {
@@ -147,6 +148,7 @@ it('sends display tiles immediately while batching just the two control tiles in
     const reads = vi.spyOn(IDBObjectStore.prototype, 'get');
     const ports = stubPorts();
     const wrapper = createHome();
+    await flushPromises();
     try {
         for (const frame of wrapper.findAll('iframe')) frame.element.dispatchEvent(new Event('load'));
         expect(ports.map(port => port.postMessage.mock.calls.length)).toEqual([0, 0, 1, 1, 1, 1, 1, 1, 1]);
@@ -334,6 +336,7 @@ it('shows nine skeletons at mount and renders and reflows all nine without netwo
     vi.stubGlobal('fetch', fetch);
     vi.stubGlobal('$fetch', vi.fn());
     let wrapper = createHome();
+    await flushPromises();
     try {
         expect(wrapper.findAll('[data-widget-loading="true"]')).toHaveLength(9);
         expect(wrapper.get<HTMLElement>('[data-kind="generated"]').element.style.gridRow).toBe('1 / span 3');
@@ -390,14 +393,12 @@ it('shows nine skeletons at mount and renders and reflows all nine without netwo
         expect(wrapper.get('iframe').element).toBe(frames[0]!.element);
         wrapper.unmount();
         wrapper = createHome();
-        await nextTick();
-        await nextTick();
+        await flushPromises();
         expect(wrapper.get('iframe').element.style.height).toBe('174px');
         widths.mockReturnValue(480);
         wrapper.unmount();
         wrapper = createHome();
-        await nextTick();
-        await nextTick();
+        await flushPromises();
         expect(wrapper.get('iframe').element.style.height).toBe(initialWidgetHeight + 'px');
     } finally {
         wrapper.unmount();

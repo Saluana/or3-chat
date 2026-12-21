@@ -2,35 +2,13 @@ import { emitWorkspaceAction } from '~/core/hooks/workspace-actions';
 import { markRaw, shallowReactive, toRaw } from 'vue';
 import { getActiveWorkspaceId, getWorkspaceGeneration, subscribeActiveWorkspaceDb } from '~/db/client';
 import type { SendResult } from './types';
-import type { useChat } from '~/composables/chat/useAi';
 
-type Controller = ReturnType<typeof useChat>;
-export type DelegatedChatJob = {
-    threadId: string;
-    parentThreadId?: string;
-    callId?: string;
-    workspaceId: string;
-    workspaceGeneration: number;
-    assertOrigin: () => void;
-    content: string;
-    retryMessageId?: string;
-    model: string;
-    thinking: boolean;
-    reasoningEffort?: string | null;
-    signal: AbortSignal;
-    controller?: Controller;
-    resolve: (result: SendResult) => void;
-    reject: (error: Error) => void;
-    abort: () => void;
-    stopWorkspace: () => void;
-};
+import { delegatedJobs as jobs, type DelegatedChatJob } from './delegated-chat-jobs';
+export { hasDelegatedChatJobs, type DelegatedChatJob } from './delegated-chat-jobs';
 
-// The root-owned host mounts one setup-bound controller for each active job.
-// Removing an entry tears down its component and all of its subscriptions.
-const jobs = shallowReactive(new Map<string, DelegatedChatJob>());
+type Controller = NonNullable<DelegatedChatJob['controller']>;
 
 export function delegatedChatJobs(): DelegatedChatJob[] { return [...jobs.values()]; }
-export function hasDelegatedChatJobs(): boolean { return jobs.size > 0; }
 function isCurrent(job: DelegatedChatJob): boolean {
     if (job.workspaceId !== (getActiveWorkspaceId() ?? 'local') || job.workspaceGeneration !== getWorkspaceGeneration()) return false;
     try { job.assertOrigin(); return true; } catch { return false; }

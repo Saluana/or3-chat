@@ -1,10 +1,13 @@
-import { computed, shallowRef, shallowReactive, toValue, watch, getCurrentScope, onScopeDispose, type MaybeRefOrGetter } from 'vue';
-import { getDb, getWorkspaceGeneration, subscribeActiveWorkspaceDb, type Or3DB } from '~/db/client';
+import { computed, shallowRef, toValue, watch, getCurrentScope, onScopeDispose, type MaybeRefOrGetter } from 'vue';
+import { getDb, getWorkspaceGeneration, subscribeActiveWorkspaceDb } from '~/db/client';
+import { getSourceLocks } from '~/utils/chat/compaction/locks';
 import { captureCompaction, createCompactedFork, CompactionError } from '~/db/compaction';
 import { resolveThreadProjection, CompactionHistoryError } from '~/utils/chat/compaction/history';
 import { newId } from '~/db/util';
 import type { ContextModelMetadata } from '~~/shared/chat/context-budget';
 import { errorDiagnostics } from '~~/shared/errors';
+
+export { isThreadCompactionActive } from '~/utils/chat/compaction/locks';
 
 type Committed = Awaited<ReturnType<typeof createCompactedFork>>;
 type ErrorCode = CompactionError['code'] | 'generation_failed';
@@ -29,18 +32,6 @@ interface ControllerOptions {
     resolveModelMetadata: (model: string) => Promise<ContextModelMetadata | undefined>;
     getTaskSystemPrompt?: (threadId: string) => Promise<string | null>;
     onCommitted?: (result: Committed) => Promise<void> | void;
-}
-// Workspace-scoped ephemeral ownership, following the existing document store's
-// captured-DB pattern. This stores locks only, never an unregistered global service.
-const sourceLocks = new WeakMap<Or3DB, Map<string, string>>();
-function getSourceLocks(db: Or3DB): Map<string, string> {
-    let locks = sourceLocks.get(db);
-    if (!locks) { locks = shallowReactive(new Map<string, string>()); sourceLocks.set(db, locks); }
-    return locks;
-}
-/** Pure workspace-scoped lock observation for action registries. */
-export function isThreadCompactionActive(threadId: string): boolean {
-    return getSourceLocks(getDb()).has(`${getWorkspaceGeneration()}:${threadId}`);
 }
 async function prepareCapture(options: Omit<Parameters<typeof captureCompaction>[0], 'anchorMessageId'> & { anchorMessageId?: string }) {
     const projection = options.anchorMessageId ? undefined : await resolveThreadProjection(options.sourceThreadId, options.db);

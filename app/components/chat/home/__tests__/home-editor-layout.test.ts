@@ -50,7 +50,7 @@ async function editor(shortcut?: WorkspaceHomeBlock) {
         global: { stubs: {
             GeneratedHomeWidget: true, UIcon: true, UButton: { template: '<button><slot /></button>' },
             NuxtErrorBoundary: true, UTooltip: { inheritAttrs: false, template: '<slot />' }, UDropdownMenu: true, UModal: { props: ['open'], template: '<div v-if="open"><slot name="content"/><slot name="body"/><slot name="footer"/></div>' },
-            UInput: { props: ['modelValue'], emits: ['update:modelValue'], template: `<input :value="modelValue" @input="$emit('update:modelValue', $event.target.value)" />` },
+            UInput: { props: ['modelValue', 'size'], emits: ['update:modelValue'], template: `<input :value="modelValue" @input="$emit('update:modelValue', $event.target.value)" />` },
             UPopover: {
                 props: ['open'], emits: ['update:open'], data: () => ({ expanded: false }),
                 template: `<div @click.once="expanded = true; $emit('update:open', true)"><slot /><slot v-if="open ?? expanded" name="content" /></div>`,

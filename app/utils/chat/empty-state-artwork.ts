@@ -25,6 +25,6 @@ export function getEmptyStateArtwork(src?: string | null) {
         // The artwork box is at most 280px tall (420px wide at its 3:2 ratio).
         sizes: '(max-width: 440px) 100vw, 420px',
         background: null,
-        avifSrcset: undefined,
+        avifSrcset: `${variant(480, 'avif')} 480w, ${variant(720, 'avif')} 720w, ${variant(960, 'avif')} 960w, ${variant(1280, 'avif')} 1280w`,
     };
 }

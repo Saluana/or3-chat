@@ -16,7 +16,10 @@ the providers its profile prunes before applying the rest.
 Nuxt Icon resolves collection names without sorting shared application config.
 The patch retains OR3's SVGO optimization for bundled client icons so the
 initial bundle stays within its asset budget. Remove it after qualifying an
-upstream release with equivalent client bundle optimization.
+upstream release with equivalent client bundle optimization. The runtime
+also tracks inline and dynamically added selectors without walking every
+stylesheet on the first missing icon. External CSS may be duplicated for
+an icon when its selector is absent from inline styles.
 
 ## streamdown-vue 2.0.0
 

@@ -731,3 +731,26 @@ describe('mounted sidebar workspace isolation', () => {
         }
     });
 });
+
+it('defers hidden sidebar queries until the drawer opens during hydration', async () => {
+    setHookEngine(createTypedHookEngine(createHookEngine()));
+    const id = `sidebar-hidden-${crypto.randomUUID()}`;
+    const db = setActiveWorkspaceDb(id);
+    await db.open();
+    workspaces.push({ id, name: db.name });
+    await db.projects.put({ id: 'design', name: 'Design', data: [], clock: 1, created_at: 1, updated_at: 1, deleted: false });
+    const visible = ref(false);
+    const read = vi.fn(row => row);
+    db.projects.hook('reading', read);
+    try {
+        wrapper = shallowMount(SideBar, { global: { provide: { 'or3:sidebar-visible': visible },
+            stubs: { SidebarSideNavContent: Content, SidebarSideNavContentCollapsed: true,
+                SidebarSideMobileBottomNav: true, SidebarEntityModals: true, UModal: true } } });
+        await new Promise(resolve => setTimeout(resolve, 50));
+        expect(read).not.toHaveBeenCalled();
+        visible.value = true;
+        await vi.waitFor(() => expect(read).toHaveBeenCalled(), { timeout: 500 });
+    } finally {
+        db.projects.hook('reading').unsubscribe(read);
+    }
+});

@@ -157,6 +157,14 @@ export class IconRegistry {
         };
     }
 
+    // The client loads manifest icons before mounting. Custom themes still
+    // need their server-provided maps when there is no loader to replay.
+    hydrationState(manifest: readonly { name: string }[] = []): IconRegistryState {
+        return manifest.some(entry => entry.name === this.activeTheme)
+            ? { activeTheme: this.activeTheme, themes: {} }
+            : this.state;
+    }
+
     /**
      * Hydrates registry state from SSR.
      */

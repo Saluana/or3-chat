@@ -1,11 +1,12 @@
 
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach, onTestFinished } from 'vitest';
 import Dexie from 'dexie';
 import { File as NativeFile } from 'node:buffer';
 import { getDb, setActiveWorkspaceDb, evictWorkspaceDb } from '~/db/client';
 import { persistAttachment } from '../file-upload-utils';
-import { mount, enableAutoUnmount, flushPromises, type VueWrapper } from '@vue/test-utils';
+import { config, mount, enableAutoUnmount, flushPromises, type VueWrapper } from '@vue/test-utils';
 enableAutoUnmount(afterEach);
+import ResponsiveSettingsSurface from '~/components/ui/ResponsiveSettingsSurface.vue';
 import ChatInputDropper from '../ChatInputDropper.vue';
 import { ref } from 'vue';
 import { EditorContent } from '@tiptap/vue-3';
@@ -179,6 +180,37 @@ async function clearDraftFixtures(): Promise<void> {
 }
 
 describe('ChatInputDropper', () => {
+    it('keeps the trigger through pointerdown and focus, then opens settings on the first click', async () => {
+        const wrapper = mount(ChatInputDropper, {
+            attachTo: document.body,
+            props: { loading: false, paneId: 'settings-trigger' },
+            global: { mocks: { $theme: createThemeMock() } },
+        });
+        const trigger = wrapper.get('button[aria-label="Settings"]');
+        expect(trigger.attributes('aria-haspopup')).toBe('dialog');
+        expect(trigger.attributes('aria-expanded')).toBe('false');
+        const focusedWhileClosed = vi.fn();
+        wrapper.element.addEventListener('focusin', (event: Event) => {
+            if (event.target !== trigger.element && wrapper.findComponent(ResponsiveSettingsSurface).exists()) {
+                focusedWhileClosed(event.target, wrapper.getComponent(ResponsiveSettingsSurface).props('open'));
+            }
+        });
+        for (const event of ['pointerenter', 'pointerdown', 'focus']) {
+            await trigger.trigger(event);
+            expect(wrapper.get('button[aria-label="Settings"]').element).toBe(trigger.element);
+            expect(wrapper.findComponent(ResponsiveSettingsSurface).exists()).toBe(false);
+        }
+        await trigger.trigger('click');
+        await wrapper.vm.$nextTick();
+        const surface = wrapper.getComponent(ResponsiveSettingsSurface);
+        expect(focusedWhileClosed).toHaveBeenCalledWith(wrapper.get('.chat-input-settings-btn button').element, false);
+        expect(surface.props('open')).toBe(true);
+        surface.vm.$emit('update:open', false);
+        await wrapper.vm.$nextTick();
+        expect(surface.props('open')).toBe(false);
+        wrapper.unmount();
+    });
+
     // A file picker can outlive the access token. Renew cached authorization,
     // but never admit bytes after sign-out, a viewer downgrade or a workspace move.
     it.each(['renew', 'sign-out', 'viewer', 'workspace'] as const)('handles expired cloud attachment authorization after %s recovery', async transition => {
@@ -322,6 +354,9 @@ describe('ChatInputDropper', () => {
         }
     });
     beforeEach(() => {
+        const previous = config.global.stubs;
+        config.global.stubs = { ...previous, UTextarea: true, USlideover: true };
+        onTestFinished(() => { config.global.stubs = previous; });
         vi.clearAllMocks();
         cloudIntake.enabled = false;
         cloudIntake.session = null;

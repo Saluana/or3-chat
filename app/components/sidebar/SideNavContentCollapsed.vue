@@ -61,6 +61,7 @@
 
             <ClientOnly>
                 <ul
+                    v-if="railItemsEnabled"
                     id="nav-pages-section"
                     ref="topScrollRef"
                     class="rail-list flex-1 min-h-0 w-full overflow-y-auto overscroll-contain pt-2 border-t-[length:var(--md-border-width-subtle,var(--md-border-width,1px))] border-t-[color:var(--md-border-color)]"
@@ -161,7 +162,7 @@
         <div ref="footerScrollRef" class="sidebar-bottom-section">
             <ClientOnly>
                 <!-- Themes style the footer through .bottomnav-root and .sb-bottom-border. -->
-                <div id="bottom-nav" class="bottomnav-root rail-bottom">
+                <div v-if="railItemsEnabled" id="bottom-nav" class="bottomnav-root rail-bottom">
                 <div
                     class="w-[40px] my-1 h-[var(--md-border-width-subtle,var(--md-border-width,1px))] bg-[var(--md-border-color)]/50 sb-bottom-border"
                 />
@@ -254,7 +255,7 @@
     </div>
 </template>
 <script setup lang="ts">
-import { computed, inject, nextTick, ref, watchEffect, type Ref } from 'vue';
+import { computed, inject, nextTick, onBeforeUnmount, ref, watchEffect, type Ref } from 'vue';
 import { useToast, navigateTo, useRuntimeConfig } from '#imports';
 import {
     useSidebarFooterActions,
@@ -284,6 +285,22 @@ import {
     useRailLayout,
 } from '~/composables/sidebar/useRailLayout';
 import { useRailDrag } from '~/composables/sidebar/useRailDrag';
+
+// The shared mobile state stays desktop-shaped during hydration. Only the
+// ClientOnly slots can safely use the actual viewport this early.
+const client = !import.meta.server && typeof window !== 'undefined';
+const compactViewport = client ? window.matchMedia?.('(max-width: 767.98px)') : undefined;
+const railItemsEnabled = ref(client && !compactViewport?.matches);
+if (compactViewport) {
+    const update = () => { railItemsEnabled.value = !compactViewport.matches; };
+    if (compactViewport.addEventListener) {
+        compactViewport.addEventListener('change', update);
+        onBeforeUnmount(() => compactViewport.removeEventListener('change', update));
+    } else {
+        compactViewport.addListener?.(update);
+        onBeforeUnmount(() => compactViewport.removeListener?.(update));
+    }
+}
 
 const iconPlus = useIcon('ui.plus');
 const iconNewChat = useIcon('sidebar.new_chat');

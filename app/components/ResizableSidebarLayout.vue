@@ -311,7 +311,8 @@ onMounted(() => {
     useEventListener(document, ['focusin', 'focusout'], queueUpdate);
     useEventListener(touchScreen, 'change', queueUpdate);
     useEventListener(primaryTouch, 'change', queueUpdate);
-    update();
+    // Reading innerWidth here would force a layout inside the mount.
+    queueUpdate();
 });
 onBeforeUnmount(() => {
     if (viewportFrame !== undefined) cancelAnimationFrame(viewportFrame);

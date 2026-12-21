@@ -327,7 +327,7 @@ for (const theme of ['blank', 'retro', 'cyberpunk']) for (const mode of ['light'
                     (image as HTMLImageElement).naturalWidth > 0
                 )).toBe(true);
                 expect(await hero.evaluate(image => new URL((image as HTMLImageElement).currentSrc).pathname))
-                    .toBe(`/chat-artwork/bird-on-cloud${mode === 'dark' ? '-dark' : ''}-${dpr === 1 ? 480 : 960}.webp`);
+                    .toMatch(new RegExp(`^/chat-artwork/bird-on-cloud${mode === 'dark' ? '-dark' : ''}-${dpr === 1 ? '480' : '(720|960|1280)'}[.]avif$`));
                 const background = page.locator('.chat-empty-background-image:visible');
                 await expect.poll(() => background.evaluate(image =>
                     (image as HTMLImageElement).complete && (image as HTMLImageElement).naturalWidth > 0

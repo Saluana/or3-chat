@@ -4,6 +4,7 @@ import { MermaidBlock } from 'streamdown-vue';
 import { defineComponent, h, nextTick, reactive } from 'vue';
 import { prefetchMarkdownAndCode, StreamMarkdown, streamMarkdownComponents } from '../../stream-markdown';
 import { cacheHighlightHtml, createHighlightWorkerPool, type HighlightRequest, type HighlightResponse } from '../highlight-worker-pool';
+import { shikiGrammarLoaders } from '../shiki-grammars';
 import { WorkerCodeBlock } from '../worker-code-block';
 
 vi.mock('@nuxt/ui/components/Icon.vue', () => ({ default: { template: '<span />' } }));
@@ -128,6 +129,37 @@ describe('completed markdown fragment cache', () => {
 });
 
 describe('syntax highlighting worker ownership', () => {
+    it.each(['typescript', 'missing', 'failed'])('answers a %s grammar request without consuming the active job', async kind => {
+        const { pool, workers, finish } = fixture();
+        const loader = vi.spyOn(shikiGrammarLoaders, 'typescript');
+        if (kind === 'failed') loader.mockRejectedValueOnce(new Error('offline'));
+        try {
+            const pending = pool.acquire().highlight(input('const value = 1'));
+            const worker = workers[0]!;
+            const grammar = kind === 'missing' ? 'unknown' : 'typescript';
+            worker.onmessage?.({ data: { grammar } } as MessageEvent<HighlightResponse>);
+            await vi.waitFor(() => expect(worker.postMessage).toHaveBeenCalledTimes(2));
+            const reply = worker.postMessage.mock.lastCall![0];
+            expect(reply.grammar).toBe(grammar);
+            if (kind === 'typescript') {
+                expect(reply.definition).toEqual((await import('@shikijs/langs/typescript')).default);
+                finish(0, 'highlighted');
+                await expect(pending).resolves.toBe('highlighted');
+            } else {
+                expect(reply.definition).toBeUndefined();
+                const { id } = worker.postMessage.mock.calls[0]![0];
+                worker.onmessage?.({ data: { id, failed: true } } as MessageEvent<HighlightResponse>);
+                await expect(pending).rejects.toThrow('unavailable');
+                const next = pool.acquire().highlight(input('retry'));
+                finish(0, 'retry html');
+                await expect(next).resolves.toBe('retry html');
+            }
+        } finally {
+            loader.mockRestore();
+            pool.dispose();
+        }
+    });
+
     it('shares one worker, coalesces queued snapshots, and releases it after its last owner idles', async () => {
         vi.useFakeTimers();
         const { pool, workers, finish } = fixture();

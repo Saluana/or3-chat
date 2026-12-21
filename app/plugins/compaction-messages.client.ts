@@ -4,8 +4,7 @@ import type { UiChatMessage } from '~/utils/chat/uiMessages';
 import { registerComposerAction } from '~/composables/sidebar/useComposerActions';
 import { registerThreadHistoryAction } from '~/composables/threads/useThreadHistoryActions';
 import { getWorkspaceGeneration } from '~/db/client';
-import { CompactionError, inspectCompactionSource } from '~/db/compaction';
-import { isThreadCompactionActive } from '~/composables/chat/useThreadCompaction';
+import { isThreadCompactionActive } from '~/utils/chat/compaction/locks';
 
 const ContextCompactionCard = defineAsyncComponent(() => import('~/components/chat/ContextCompactionCard.vue'));
 
@@ -26,14 +25,23 @@ export default defineNuxtPlugin(() => {
     const history = registerThreadHistoryAction({ id: 'or3:compact-thread-history', icon: 'i-lucide-fold-vertical', label: 'Continue in new chat', order: 190,
         disabledReason: ({ threadId }) => isThreadCompactionActive(threadId) ? 'A compaction is already active for this conversation.' : undefined,
         inspectDisabledReason: async ({ document }) => {
-            try { await inspectCompactionSource(document.id); return undefined; }
-            catch (error) { return error instanceof CompactionError ? error.message : 'Conversation history is unavailable. Open it and retry explicitly.'; }
+            const generation = getWorkspaceGeneration();
+            const unavailable = 'Conversation history is unavailable. Open it and retry explicitly.';
+            const module = await import('~/db/compaction').catch(() => undefined);
+            if (!module || generation !== getWorkspaceGeneration()) return unavailable;
+            try { await module.inspectCompactionSource(document.id); return undefined; }
+            catch (error) { return error instanceof module.CompactionError ? error.message : unavailable; }
         },
         handler: async ({ document }) => {
-            if (isThreadCompactionActive(document.id)) return;
+            const generation = getWorkspaceGeneration();
+            const { inspectCompactionSource } = await import('~/db/compaction');
+            if (generation !== getWorkspaceGeneration() || isThreadCompactionActive(document.id)) return;
             await inspectCompactionSource(document.id);
+            if (generation !== getWorkspaceGeneration()) return;
             window.dispatchEvent(new CustomEvent('or3:compact-thread', {
-            detail: { threadId: document.id, generation: getWorkspaceGeneration() },
-        })); } });
+                detail: { threadId: document.id, generation },
+            }));
+        },
+    });
     if (import.meta.hot) import.meta.hot.dispose(() => { handle.dispose(); composer.dispose(); history.dispose(); });
 });

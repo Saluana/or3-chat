@@ -1578,8 +1578,6 @@ export function useChat(
                 .finally(() => {
                     attachRecoveryPromise = null;
                 });
-        } else {
-            void reattachBackgroundJobs();
         }
     }
 

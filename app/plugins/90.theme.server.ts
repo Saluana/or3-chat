@@ -410,7 +410,7 @@ export default defineNuxtPlugin(async (nuxtApp) => {
     };
 
     nuxtApp.provide('theme', themeApi);
-    nuxtApp.payload.iconRegistry = iconRegistry.state;
+    nuxtApp.payload.iconRegistry = iconRegistry.hydrationState(manifestEntries);
     nuxtApp.provide('iconRegistry', iconRegistry);
 });
 

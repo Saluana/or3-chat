@@ -1,4 +1,5 @@
 import type { ShikiThemeConfig } from 'streamdown-vue';
+import { shikiGrammarLoaders, type ShikiDefinition, type ShikiGrammarId } from './shiki-grammars';
 
 export interface HighlightInput {
     code: string;
@@ -6,8 +7,8 @@ export interface HighlightInput {
     theme: ShikiThemeConfig;
 }
 export interface HighlightRequest extends HighlightInput { id: number; blockId: number }
-export type HighlightWorkerMessage = HighlightRequest | { release: number };
-export type HighlightResponse = { id: number; html: string } | { id: number; failed: true };
+export type HighlightWorkerMessage = HighlightRequest | { release: number } | { grammar: ShikiGrammarId; definition?: ShikiDefinition };
+export type HighlightResponse = { id: number; html: string } | { id: number; failed: true } | { grammar: ShikiGrammarId };
 
 export interface HighlightOptions {
     showLineNumbers?: boolean;
@@ -192,7 +193,17 @@ export function createHighlightWorkerPool(createWorker: () => Worker) {
                 instance.onmessage = (event: MessageEvent<HighlightResponse | null | undefined>) => {
                     const finished = active;
                     const data = event.data;
-                    if (worker !== instance || !finished || data?.id !== finished.input.id) return;
+                    if (worker !== instance || !finished) return;
+                    if (data && 'grammar' in data) {
+                        const { grammar } = data;
+                        const loader = Object.hasOwn(shikiGrammarLoaders, grammar) ? shikiGrammarLoaders[grammar] : undefined;
+                        void Promise.resolve().then(() => loader?.()).then(module => module?.default, () => undefined)
+                            .then(definition => {
+                                if (worker === instance) instance.postMessage({ grammar, definition } satisfies HighlightWorkerMessage);
+                            }).catch(fail);
+                        return;
+                    }
+                    if (data?.id !== finished.input.id) return;
                     clearTimeout(timeout);
                     timeout = undefined;
                     active = undefined;

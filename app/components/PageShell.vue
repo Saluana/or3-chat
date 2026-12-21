@@ -133,8 +133,10 @@
                             @click="toggleTheme"
                         />
                     </UTooltip>
-                    <LazyNotificationsNotificationBell
+                    <AsyncNotificationBell
                         v-if="showNotificationBell"
+                        :open-on-mount="pendingNotificationBellOpen"
+                        @vue:mounted="pendingNotificationBellOpen = false"
                         :button-props="notificationButtonProps"
                         button-class="workspace-chrome-action"
                         compact
@@ -192,6 +194,7 @@
                             :square="true"
                             aria-label="Notifications"
                             :icon="notificationBellIcon"
+                            @click="pendingNotificationBellOpen = true"
                         />
                         <UButton
                             v-bind="headerActionButtonProps"
@@ -269,8 +272,10 @@
                             @click="toggleTheme"
                         />
                     </UTooltip>
-                    <LazyNotificationsNotificationBell
+                    <AsyncNotificationBell
                         v-if="showNotificationBell"
+                        :open-on-mount="pendingNotificationBellOpen"
+                        @vue:mounted="pendingNotificationBellOpen = false"
                         :button-props="notificationButtonProps"
                         button-class="pointer-events-auto backdrop-blur"
                         popover-side="bottom"
@@ -527,6 +532,7 @@
     </resizable-sidebar-layout>
 </template>
 <script setup lang="ts">
+import { UButton } from '#components';
 import WidgetAlerts from './chat/home/WidgetAlerts.vue';
 const hoistedUiMenuIcon = useIcon('ui.menu');
 const hoistedShellPaneAddIcon = useIcon('shell.pane.add');
@@ -610,6 +616,7 @@ import { useMagicKeys, whenever, useEventListener } from '@vueuse/core';
 import {
     type Component,
     computed,
+    defineAsyncComponent,
     defineComponent,
     h,
     shallowReactive,
@@ -677,7 +684,7 @@ import type {
 } from '~/core/workspace-tabs/types';
 import { usePinnedItems } from '~/composables/sidebar/usePinnedItems';
 import type { PinKind } from '~/utils/sidebar/pins';
-import { ensureDeferredBootGroup, registerDeferredBootTask } from '~/utils/deferred-boot';
+import { ensureDeferredBootGroup, registerDeferredBootTask, releaseDeferredBoot } from '~/utils/deferred-boot';
 
 const moreIcon = useIcon('ui.more');
 
@@ -706,6 +713,26 @@ const pinnedItems = usePinnedItems();
 const route = useRoute();
 const runtimeConfig = useRuntimeConfig();
 const notificationBellIcon = useIcon('notification.bell');
+const pendingNotificationBellOpen = ref(false);
+const AsyncNotificationBell = defineAsyncComponent({
+    loader: () => import('./notifications/NotificationBell.vue'),
+    suspensible: false,
+    delay: 0,
+    loadingComponent: defineComponent({
+        inheritAttrs: false,
+        props: { buttonClass: String, buttonProps: Object },
+        setup(props) {
+            return () => h(UButton, {
+                ...props.buttonProps,
+                class: [props.buttonProps?.class, props.buttonClass],
+                type: 'button',
+                'aria-label': 'Notifications',
+                icon: notificationBellIcon.value,
+                onClick: () => { pendingNotificationBellOpen.value = true; },
+            });
+        },
+    }),
+});
 const layoutRef = ref<InstanceType<typeof ResizableSidebarLayout> | null>(null);
 const { railWidth } = useThemeLayout();
 const sideNavExpandedRef = ref<any | null>(null);
@@ -738,13 +765,6 @@ const workspaceTabsEnabled = computed(
 );
 const { getPaneApp, listPaneApps, prefetchPaneApp } = usePaneApps();
 const { prefetchSidebarPage } = useSidebarPages();
-onMounted(() => {
-    // One shared queue for expanded and collapsed navigation, including the Files pane.
-    prefetchWhenIdle([() => Promise.all([
-        ...['sidebar-files', LIBRARY_PAGE_ID, 'sidebar-chats', 'sidebar-docs'].map(prefetchSidebarPage),
-        ...(isMobile.value ? [prefetchPaneApp(LIBRARY_PANE_ID)] : []),
-    ]), () => prefetchSidebarPage('sidebar-projects-home')]);
-});
 const pluginNewTabItems = computed(() =>
     listPaneApps.value.flatMap((app) =>
         app.newTab && (app.newTab.isAvailable?.() ?? true)
@@ -2933,6 +2953,7 @@ let disposeWorkspaceTabPaletteProvider: (() => void) | null = null;
 let disposeWorkspaceResourceNavigation: (() => void) | null = null;
 let disposeSidebarLayout: (() => void) | null = null;
 let disposeCorePaletteCommands: (() => void) | null = null;
+let disposeSidebarPrefetch: (() => void) | null = null;
 let disposeDeferredPaletteTask: (() => void) | null = null;
 let paletteHostActive = false;
 let openingShopLink = false;
@@ -3184,6 +3205,7 @@ function activatePaletteHost(consumeDeepLink = true) {
     if (import.meta.client) {
         const epoch = paletteSourcesEpoch;
         disposeDeferredPaletteTask?.();
+        releaseDeferredBoot();
         disposeDeferredPaletteTask = registerDeferredBootTask('palette', () => {
             if (paletteHostActive && epoch === paletteSourcesEpoch) {
                 // Fetch the dialog's chunk while idle as well, so the first
@@ -3193,6 +3215,18 @@ function activatePaletteHost(consumeDeepLink = true) {
                 void ensureCoreDashboardRegistered().catch(() => undefined);
                 return ensurePaletteSourcesRegistered();
             }
+        });
+        disposeSidebarPrefetch = registerDeferredBootTask('sidebar-prefetch', () => {
+            prefetchWhenIdle([
+                () => prefetchSidebarPage('sidebar-chats'),
+                () => prefetchSidebarPage('sidebar-files'),
+                () => prefetchSidebarPage(LIBRARY_PAGE_ID),
+                () => prefetchSidebarPage('sidebar-docs'),
+                ...(isMobile.value ? [() => prefetchPaneApp(LIBRARY_PANE_ID)] : []),
+                () => prefetchSidebarPage('sidebar-projects-home'),
+            ].map(load => async () => {
+                if (paletteHostActive && epoch === paletteSourcesEpoch) await load();
+            }));
         });
         if (commandPaletteOpen.value) void ensureDeferredBootGroup('palette');
     }
@@ -3210,6 +3244,8 @@ function deactivatePaletteHost() {
     paletteSourcesLoaded.value = false;
     disposeDeferredPaletteTask?.();
     disposeDeferredPaletteTask = null;
+    disposeSidebarPrefetch?.();
+    disposeSidebarPrefetch = null;
     disposeSidebarLayout?.();
     disposeSidebarLayout = null;
     disposeCorePaletteCommands?.();

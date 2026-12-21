@@ -69,6 +69,23 @@ describe('logoutCleanup', () => {
         sessionStorageMock.clear();
     });
 
+    it('skips an unloaded portable runtime and awaits its stopper on logout', async () => {
+        const { registerPortableRuntimeStopper, stopActivePortableRuntime } =
+            await import('~/utils/plugins/portable-runtime-cleanup');
+        await expect(stopActivePortableRuntime()).resolves.toBeUndefined();
+        const stop = vi.fn(async () => {});
+        const unregister = registerPortableRuntimeStopper(stop);
+        try {
+            const { logoutCleanup } = await import('~/utils/logout-cleanup');
+            await logoutCleanup();
+            expect(stop).toHaveBeenCalledOnce();
+        } finally {
+            unregister();
+        }
+        await stopActivePortableRuntime();
+        expect(stop).toHaveBeenCalledOnce();
+    });
+
     it('clears static sync, workspace DBs, and auth-scoped KV', async () => {
         const previous = testRuntimeConfig.value.public.ssrAuthEnabled;
         testRuntimeConfig.value.public.ssrAuthEnabled = false;
