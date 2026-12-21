@@ -107,6 +107,27 @@ describe('mounted thumbnail workspace consumers', () => {
         }
     });
 
+    it('holds the saved proportions of an inline image while its bytes load', async () => {
+        files.meta.mockResolvedValue({ ...originMeta, width: 768, height: 1024 });
+        let finish!: (blob: Blob) => void;
+        files.blob.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+        const wrapper = mount(ChatMessage, {
+            props: { message: { id: 'sized-image', role: 'assistant',
+                text: `![file-hash:${hash}](data:image/gif;base64,R0lGODlhAQABAAAAACw=)`, file_hashes: [hash] } },
+            global: { stubs: { ThreadChildLinks: true, ProjectMessageContext: true } },
+        });
+        wrappers.push(wrapper);
+        const image = () => wrapper.get('img[alt^="file-hash:"]');
+        await vi.waitFor(() => expect(image().attributes('width')).toBe('768'));
+        expect(image().attributes('data-hydrated')).toBeUndefined();
+        expect(image().attributes('height')).toBe('1024');
+        expect((image().element as HTMLElement).style.aspectRatio).toBe('768 / 1024');
+        expect(image().classes()).not.toContain('h-[120px]');
+        finish(raster());
+        await vi.waitFor(() => expect(image().attributes('data-hydrated')).toBe('true'));
+        expect(image().attributes('width')).toBe('768');
+    });
+
     // Streaming replaces the message projection on every text frame. A slow
     // metadata read must not be reissued for unchanged attachment contents.
     it('keeps pending attachment reads stable across text updates and loads later hashes', async () => {

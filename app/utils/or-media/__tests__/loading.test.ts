@@ -6,8 +6,20 @@ import MediaLoading from '../MediaLoading.vue';
 
 afterEach(() => { vi.useRealTimers(); });
 
+it('fits the saved pixels even for small or wide images and falls back to the requested shape', async () => {
+    const card = mount(MediaLoading, { props: { kind: 'image', running: false, model: '',
+        imageWidth: 240, ratio: 6 } });
+    try {
+        expect(card.attributes('style')).toContain('--ratio: 6');
+        expect(card.attributes('style')).toContain('--image-width: 240px');
+        await card.setProps({ imageWidth: undefined, ratio: 0.75 });
+        expect(card.attributes('style')).toContain('--ratio: 0.75');
+        expect(card.attributes('style')).not.toContain('--image-width');
+    } finally { card.unmount(); }
+});
+
 it('shows the operation and additional seconds for an active video', async () => {
-    const card = mount(MediaLoading, { props: { kind: 'video', running: true, model: '',
+    const card = mount(MediaLoading, { props: { kind: 'video', ratio: 16 / 9, running: true, model: '',
         operation: 'Extending video', duration: 5 } });
     expect(card.text()).toContain('Extending video · 5s');
     await card.setProps({ operation: 'Adding a scene' });
@@ -20,7 +32,7 @@ it.each(['image', 'video'] as const)('restores elapsed %s time from a late or re
     const start = Date.now();
     const startedAt = ref<number>();
     const render = () => mount(MediaLoading, {
-        props: { kind, running: true, model: 'fixture/model' },
+        props: { kind, ratio: 1, running: true, model: 'fixture/model' },
         global: { provide: { [toolCardStartedAt]: startedAt } },
     });
     const first = render();

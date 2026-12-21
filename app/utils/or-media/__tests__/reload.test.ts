@@ -3,7 +3,7 @@ import { Blob as NativeBlob, File as NativeFile } from 'node:buffer';
 import Dexie from 'dexie';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { defineComponent, h, nextTick, ref, shallowRef } from 'vue';
-import { mount } from '@vue/test-utils';
+import { flushPromises, mount } from '@vue/test-utils';
 import { testRuntimeConfig } from '~~/tests/setup';
 import { createHookEngine } from '~/core/hooks/hooks';
 import { createTypedHookEngine } from '~/core/hooks/typed-hooks';
@@ -29,11 +29,13 @@ import { saveMedia } from '../runtime';
 import { clearReceipt, unsavedFile } from '../recovery';
 import { receiptKey } from '../transport';
 import { takePreview } from '../preview-cache';
+import { knownImageSize, warmImageSizes } from '../image-sizes';
 import { createChatPreviewCache, provideChatPreviews } from '../chat-preview-cache';
 import * as files from '~/db/files';
 import { clearPrivateCaches } from '~/utils/private-cache-reset';
 import MediaCard from '../MediaCard.vue';
 import MediaPreview from '../MediaPreview.vue';
+import MediaLoading from '../MediaLoading.vue';
 
 let workspace: string;
 let auth: boolean;
@@ -163,6 +165,200 @@ it.each(['image', 'video'] as const)('restores a generated %s from Files and the
     } finally { wrapper.unmount(); }
 });
 
+/** Deliver a card slot's resize on demand, after the test sets its size. */
+function stubSlotResize() {
+    let deliver: () => void = () => {};
+    vi.stubGlobal('ResizeObserver', class {
+        constructor(private callback: ResizeObserverCallback) {}
+        observe(target: HTMLElement) {
+            if (!target.classList.contains('tool-card-slot')) return;
+            deliver = () => this.callback([{ target } as unknown as ResizeObserverEntry], this);
+        }
+        unobserve() {}
+        disconnect() {}
+    });
+    return () => deliver();
+}
+
+it('reserves the measured image and toolbar only for the same width on remount', async () => {
+    let width = 360;
+    let height = 200;
+    const measure = stubSlotResize();
+    vi.spyOn(Element.prototype, 'clientWidth', 'get').mockImplementation(() => width);
+    vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(() => height);
+    const ready = ref(false);
+    const component = defineComponent({ setup: () => () => ready.value
+        ? h('div', { 'data-media-ready': '' }, [h('img')])
+        : h('div', { 'data-media-restoring': '' }) });
+    vi.spyOn(HTMLImageElement.prototype, 'complete', 'get').mockReturnValue(true);
+    const intrinsic = vi.spyOn(HTMLImageElement.prototype, 'naturalWidth', 'get').mockReturnValue(768);
+    const render = () => mount(ToolCardSlot, { props: {
+        binding: { tool: images.tool.name, ownerPluginId: null, source: { kind: 'page',
+            module: { component, mount() {} } } },
+        message: { id: 'geometry', sourceThreadId: 'thread' },
+        call: { id: 'photo', status: 'complete', name: images.tool.name },
+    }, global: globalOptions });
+    const first = render();
+    measure();
+    await nextTick();
+    expect(first.attributes('data-media-reserved')).toBeUndefined();
+    height = 556;
+    measure();
+    // The real image exactly matches the placeholder. No second resize fires.
+    ready.value = true;
+    await nextTick();
+    first.unmount();
+    intrinsic.mockReturnValue(0);
+    const broken = render();
+    height = 96;
+    measure();
+    broken.unmount();
+    ready.value = false;
+    width = 0;
+    const again = render();
+    try {
+        await nextTick();
+        expect(again.attributes('data-media-reserved')).toBeUndefined();
+        width = 360;
+        measure();
+        await nextTick();
+        expect(again.attributes('data-media-reserved')).toBe('true');
+        expect(again.attributes('style')).toContain('--card-reserve: 556px');
+        await again.setProps({ message: { id: 'geometry', sourceThreadId: 'other' } });
+        expect(again.attributes('data-media-reserved')).toBeUndefined();
+        await again.setProps({ message: { id: 'geometry', sourceThreadId: 'thread' } });
+        expect(again.attributes('data-media-reserved')).toBe('true');
+        width = 680;
+        measure();
+        await nextTick();
+        expect(again.attributes('data-media-reserved')).toBeUndefined();
+    } finally { again.unmount(); }
+});
+
+it('remembers a shown video but not one that never produced a frame', async () => {
+    const measure = stubSlotResize();
+    vi.spyOn(Element.prototype, 'clientWidth', 'get').mockReturnValue(360);
+    let height = 254;
+    vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(() => height);
+    const frames = vi.spyOn(HTMLVideoElement.prototype, 'videoWidth', 'get').mockReturnValue(1280);
+    const component = defineComponent({ setup: () => () => h('div', { 'data-media-ready': '' }, [h('video')]) });
+    const render = () => mount(ToolCardSlot, { props: {
+        binding: { tool: videos.tool.name, ownerPluginId: null, source: { kind: 'page', module: { component, mount() {} } } },
+        message: { id: 'clip-geometry', sourceThreadId: 'thread' },
+        call: { id: 'clip', status: 'complete', name: videos.tool.name },
+    }, global: globalOptions });
+    const first = render();
+    measure();
+    first.unmount();
+    frames.mockReturnValue(0);
+    height = 64;
+    const broken = render();
+    measure();
+    broken.unmount();
+    const again = render();
+    try {
+        await nextTick();
+        expect(again.attributes('data-media-reserved')).toBe('true');
+        expect(again.attributes('style')).toContain('--card-reserve: 254px');
+    } finally { again.unmount(); }
+});
+
+it('holds the previous height of any other card while it mounts, then releases it', async () => {
+    vi.useFakeTimers();
+    const measure = stubSlotResize();
+    const near: Array<() => void> = [];
+    vi.stubGlobal('IntersectionObserver', class {
+        constructor(callback: IntersectionObserverCallback) {
+            near.push(() => callback([{ isIntersecting: true, intersectionRatio: 1 } as IntersectionObserverEntry],
+                this as unknown as IntersectionObserver));
+        }
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+    });
+    vi.spyOn(Element.prototype, 'clientWidth', 'get').mockReturnValue(360);
+    let height = 64;
+    vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(() => height);
+    const component = defineComponent({ setup: () => () => h('p', 'Forecast') });
+    const render = () => mount(ToolCardSlot, { props: {
+        binding: { tool: 'weather', ownerPluginId: 'plugin', source: { kind: 'page', module: { component, mount() {} } } },
+        message: { id: 'other-card', sourceThreadId: 'thread' },
+        call: { id: 'weather', status: 'complete', name: 'weather' },
+    }, global: globalOptions });
+    const first = render();
+    // The empty slot is not worth remembering. Its mounted content is.
+    measure();
+    near[0]!();
+    await nextTick();
+    height = 312;
+    measure();
+    expect(first.attributes('data-card-reserved')).toBeUndefined();
+    first.unmount();
+    near.length = 0;
+    const again = render();
+    try {
+        await nextTick();
+        expect(again.attributes('data-card-reserved')).toBe('true');
+        expect(again.attributes('style')).toContain('--card-reserve: 312px');
+        near[0]!();
+        await nextTick();
+        expect(again.attributes('data-card-reserved')).toBe('true');
+        await vi.advanceTimersByTimeAsync(600);
+        expect(again.attributes('data-card-reserved')).toBeUndefined();
+    } finally { again.unmount(); vi.useRealTimers(); }
+});
+
+it('mounts a saved image at its true size once the look-ahead has seen it', async () => {
+    const scope = operation();
+    const blob = new Blob([new Uint8Array([255, 216, 255, 224, 0, 16, 74, 70, 73, 70, 0, 7])], { type: 'image/jpeg' });
+    const fileId = await saveMedia(scope, blob, 'ahead-image');
+    const saved = takePreview(scope, 'ahead-image', fileId, 'image');
+    await scope.db.file_meta.update(saved!.hash, { width: 1536, height: 1024 });
+    const result = { workspaceId: workspace, kind: 'image', fileId };
+    const call = { name: images.tool.name, status: 'complete', result: JSON.stringify(result) };
+    await warmImageSizes([{ toolCalls: [{ ...call, result: '{' }] }, { toolCalls: [call] }], { startIndex: 0, endIndex: 0 });
+    expect(knownImageSize(fileId)).toBeUndefined();
+    await warmImageSizes([{ toolCalls: [{ ...call, result: '{' }] }, { toolCalls: [call] }], { startIndex: 0, endIndex: 5 });
+    const bridge = createToolCardChatBridge({ threadId: ref('thread'), busy: ref(false), send: vi.fn() });
+    const wrapper = mount(defineComponent({ setup() {
+        provideToolCardChatBridge(bridge);
+        return () => h(MediaCard, { card: { messageId: 'message', callId: 'call', tool: images.tool.name,
+            status: 'complete', signal: scope.signal, result } as unknown as import('@or3/plugin-sdk/cards').ToolCardContext });
+    } }), { global: globalOptions });
+    try {
+        // Synchronous: this is the first frame, before any Files read.
+        expect(wrapper.getComponent(MediaLoading).props('ratio')).toBe(1.5);
+        expect(wrapper.getComponent(MediaLoading).props('imageWidth')).toBe(1536);
+    } finally { wrapper.unmount(); }
+});
+
+it('fades in an image that finishes on screen instead of restoring it silently', async () => {
+    const scope = operation();
+    const blob = new Blob([new Uint8Array([255, 216, 255, 224, 0, 16, 74, 70, 73, 70, 0, 1])], { type: 'image/jpeg' });
+    const fileId = await saveMedia(scope, blob, 'fresh-image');
+    takePreview(scope, 'fresh-image', fileId, 'image');
+    const bridge = createToolCardChatBridge({ threadId: ref('thread'), busy: ref(false), send: vi.fn() });
+    const card = shallowRef({ messageId: 'message', callId: 'call', tool: images.tool.name, status: 'running',
+        signal: scope.signal } as unknown as import('@or3/plugin-sdk/cards').ToolCardContext);
+    const wrapper = mount(defineComponent({ setup() {
+        provideToolCardChatBridge(bridge);
+        provideChatPreviews(ref('thread'));
+        return () => h(MediaCard, { card: card.value });
+    } }), { global: globalOptions });
+    try {
+        const surface = wrapper.getComponent(MediaLoading).element;
+        card.value = { ...card.value, status: 'complete', result: { workspaceId: workspace, kind: 'image', fileId } };
+        await vi.waitFor(() => expect(wrapper.find('img').exists()).toBe(true));
+        // The generation surface stays as it was until the picture replaces it.
+        expect(wrapper.getComponent(MediaLoading).element).toBe(surface);
+        expect(wrapper.find('.restoring').exists()).toBe(false);
+        await wrapper.get('img').trigger('load');
+        expect(wrapper.find('[data-media-ready]').exists()).toBe(true);
+        expect(wrapper.findComponent(MediaLoading).exists()).toBe(false);
+        expect(wrapper.find('.media-result.warm').exists()).toBe(false);
+    } finally { wrapper.unmount(); }
+});
+
 it.each(['image', 'video'] as const)('keeps the same %s element on session refresh and drops it on access loss', async kind => {
     const db = getDb();
     const blob = kind === 'video' ? video(64)
@@ -212,7 +408,8 @@ it.each(['image', 'video'] as const)('reuses %s pixels on virtual remount but ch
     const blob = kind === 'video' ? video(64)
         : new Blob([new Uint8Array([255, 216, 255, 224, 0, 16, 74, 70, 73, 70, 0, 1])], { type: 'image/jpeg' });
     const fileId = await saveMedia(scope, blob, 'scroll-' + kind);
-    takePreview(scope, 'scroll-' + kind, fileId, kind);
+    const saved = takePreview(scope, 'scroll-' + kind, fileId, kind);
+    if (kind === 'image') await scope.db.file_meta.update(saved!.hash, { width: 768, height: 1024 });
     const load = vi.spyOn(files, 'getFileBlob');
     const revoke = vi.spyOn(URL, 'revokeObjectURL');
     const threadId = ref('thread');
@@ -228,9 +425,29 @@ it.each(['image', 'video'] as const)('reuses %s pixels on virtual remount but ch
     try {
         const selector = kind === 'image' ? 'img' : 'video';
         await vi.waitFor(() => expect(wrapper.find(selector).exists()).toBe(true));
+        // Both kinds hold their box and control row from the first frame.
+        expect(wrapper.find('[data-media-restoring]').exists()).toBe(true);
+        expect(wrapper.find('.or3-loading-delay').exists()).toBe(false);
+        if (kind === 'image') {
+            expect(wrapper.getComponent(MediaLoading).props('ratio')).toBe(0.75);
+            expect(wrapper.getComponent(MediaLoading).props('imageWidth')).toBe(768);
+            expect(wrapper.find('[data-image-frame]').exists()).toBe(false);
+            // A loaded picture stays behind its placeholder until it is decoded.
+            let decoded!: () => void;
+            Object.assign(wrapper.get(selector).element, {
+                decode: () => new Promise<void>(resolve => { decoded = resolve; }) });
+            await wrapper.get(selector).trigger('load');
+            expect(wrapper.find('[data-media-ready]').exists()).toBe(false);
+            decoded();
+            await flushPromises();
+            expect(wrapper.find('[data-media-ready]').exists()).toBe(true);
+            expect(wrapper.find('[data-media-restoring]').exists()).toBe(false);
+        }
         const src = wrapper.get(selector).attributes('src');
         expect(src).toMatch(/^blob:/);
         expect(load).toHaveBeenCalledTimes(1);
+        // With missing dimensions, use the same frame for loading and display.
+        if (kind === 'image') await scope.db.file_meta.update(saved!.hash, { width: 0 });
         for (let i = 0; i < 3; i++) {
             visible.value = false;
             await nextTick();
@@ -238,6 +455,14 @@ it.each(['image', 'video'] as const)('reuses %s pixels on virtual remount but ch
             visible.value = true;
             await vi.waitFor(() => expect(wrapper.find(selector).attributes('src')).toBe(src));
             expect(wrapper.find('.warm').exists()).toBe(true);
+            expect(wrapper.find('[data-image-frame]').exists()).toBe(kind === 'image');
+            if (kind === 'image') {
+                expect(wrapper.getComponent(MediaLoading).props('ratio')).toBe(1);
+                expect(wrapper.getComponent(MediaPreview).props('frameRatio')).toBe(1);
+                await wrapper.get('img').trigger('error');
+                expect(wrapper.find('[data-image-frame]').exists()).toBe(false);
+                expect(wrapper.text()).toContain('Preview unavailable');
+            }
         }
         expect(load).toHaveBeenCalledTimes(1);
         visible.value = false;

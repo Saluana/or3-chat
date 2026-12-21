@@ -18,7 +18,7 @@ import type { WorkspaceOperationScope } from '~/utils/chat/workspace-access';
 import type { MediaKind, MediaPlugin } from '~~/shared/or-media/types';
 import { registeredMedia } from '~~/shared/or-media/registry';
 
-const props = defineProps<{ cachedUrl?: string; poster?: VideoPoster; fileId: string; blob: Blob; filename: string; model: string; kind: MediaKind; actions?: MediaPlugin['actions']; scope: WorkspaceOperationScope }>();
+const props = defineProps<{ cachedUrl?: string; frameRatio?: number; poster?: VideoPoster; fileId: string; blob: Blob; filename: string; model: string; kind: MediaKind; actions?: MediaPlugin['actions']; scope: WorkspaceOperationScope }>();
 const emit = defineEmits<{ ready: [] }>();
 const ownUrl = useObjectUrl(() => props.cachedUrl ? undefined : props.blob);
 const url = computed(() => props.cachedUrl ?? ownUrl.value);
@@ -36,6 +36,16 @@ function markReady() {
 function unavailablePreview() {
     unavailable.value = true;
     markReady();
+}
+// Decode behind the placeholder. Otherwise a large picture decodes inside the
+// paint that first scrolls it into view, which shows as a blank gap.
+async function imageLoaded() {
+    const element = image.value;
+    const source = url.value;
+    if (typeof element?.decode !== 'function') return markReady();
+    // The bytes loaded, so a refused decode still shows; @error reports the rest.
+    await element.decode().catch(() => {});
+    if (image.value === element && url.value === source) markReady();
 }
 function measureVideo() {
     const video = inline.value;
@@ -231,13 +241,14 @@ function transferPlayback(from?: HTMLVideoElement, to?: HTMLVideoElement) {
     </DefineActions>
 
     <figure class="m-0 flex max-w-full flex-col items-center gap-2"
-        :class="{ 'video-preview': kind === 'video' }" :style="{ '--ratio': videoRatio }">
+        :data-image-frame="frameRatio && !unavailable || undefined"
+        :class="{ 'video-preview': kind === 'video' }" :style="{ '--ratio': frameRatio ?? videoRatio }">
         <video v-if="kind === 'video'" ref="inline" :src="url" :poster="poster?.src" controls playsinline preload="auto"
             class="media-inline" :aria-label="filename" @loadedmetadata="videoReady"
             @loadeddata="videoLoaded" @canplay="videoReady" @error="unavailablePreview" />
         <button v-else class="block max-w-full cursor-zoom-in rounded-xl focus-visible:outline-offset-4"
             type="button" aria-label="Open image preview" @click="expanded = true">
-            <img ref="image" decoding="sync" class="media-inline" :src="url" :alt="filename" @load="markReady" @error="unavailablePreview" />
+            <img ref="image" decoding="sync" class="media-inline" :src="url" :alt="filename" @load="imageLoaded" @error="unavailablePreview" />
         </button>
         <span v-if="unavailable" role="alert" class="text-sm text-muted">Preview unavailable. Try downloading the original.</span>
         <figcaption class="media-footer flex w-0 min-w-full items-center justify-between gap-1">
@@ -333,6 +344,24 @@ figure { min-width: min(100%, 17rem); }
 }
 @media (max-width: 767px) {
     .media-footer :deep(button), .media-footer :deep(a) { min-height: 44px; min-width: 44px; }
+}
+/* Older files may have no dimensions. Keep the loading frame through decode
+   on touch screens so a late portrait cannot displace the next message. */
+@media (hover: none), (pointer: coarse) {
+    figure[data-image-frame] {
+        --frame-width: min(100%, 40rem, calc(min(62dvh, 30rem) * var(--ratio)));
+        width: var(--frame-width);
+    }
+    figure[data-image-frame] > button {
+        width: var(--frame-width);
+        aspect-ratio: var(--ratio);
+        overflow: hidden;
+    }
+    figure[data-image-frame] .media-inline {
+        width: 100%;
+        height: 100%;
+        object-fit: scale-down;
+    }
 }
 /* Fit both axes without stretching the native controls past the picture. */
 .video-preview {

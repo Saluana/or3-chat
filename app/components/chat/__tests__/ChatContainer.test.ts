@@ -8,6 +8,7 @@ import { createHookEngine } from '~/core/hooks/hooks';
 import { createTypedHookEngine } from '~/core/hooks/typed-hooks';
 import { setHookEngine, tryGetHooks } from '~/core/hooks/useHooks';
 import { computed, defineAsyncComponent, defineComponent, getCurrentInstance, h, KeepAlive, nextTick, reactive, ref, shallowRef, toRaw, type Component } from 'vue';
+import { images, registerFixtures, videos } from '~~/shared/or-media/__tests__/fixtures';
 import ChatContainer from '../ChatContainer.vue';
 import { CORE_APP_COMPONENT_DEFAULTS } from '~/theme/_shared/theme-components-registry';
 import type { ChatRequestState, SendResult } from '~/utils/chat/types';
@@ -993,6 +994,58 @@ describe('ChatContainer', () => {
                 return this.classList.contains('or3-scroll') ? 800 : clientHeight.call(this);
             });
             onTestFinished(() => { viewport.mockRestore(); });
+        });
+
+        it.each([
+            { rows: 10, images: 4, retained: 10 },
+            { rows: 12, images: 6, retained: 12 },
+            { rows: 13, images: 4, retained: 0 },
+            { rows: 10, images: 7, retained: 0 },
+            { rows: 10, images: 7, pending: 1, retained: 0 },
+            { rows: 10, images: 2, pending: 2, retained: 0 },
+            { rows: 10, images: 0, retained: 0 },
+            { rows: 10, images: 4, video: true, retained: 0 },
+            { rows: 10, images: 4, desktop: true, retained: 0 },
+            { rows: 10, images: 0, inline: 3, retained: 10 },
+            { rows: 10, images: 4, inline: 3, retained: 0 },
+        ])('bounds retention of generated image rows on touch ($rows rows, $images images, $inline inline, $pending pending, $desktop, $video)', async scenario => {
+            vi.stubGlobal('matchMedia', (query: string) => ({
+                matches: !!scenario.desktop && query.includes('pointer: fine'),
+                addEventListener() {}, removeEventListener() {},
+            }));
+            onTestFinished(() => { vi.unstubAllGlobals(); });
+            const instance = makeChatInstance();
+            instance.messages.value = Array.from({ length: scenario.rows }, (_, i) => ({
+                id: 'img-' + i, role: 'assistant', text: 'Reply ' + i,
+                ...(i === scenario.rows - 1 && scenario.inline
+                    && { file_hashes: Array.from({ length: scenario.inline }, (_, n) => 'hash-' + n) }),
+                toolCalls: i < scenario.images || (scenario.video && i === scenario.images)
+                    ? [{ name: i < scenario.images ? images.tool.name : videos.tool.name,
+                        status: i < (scenario.pending ?? 0) ? 'pending' : 'complete' }]
+                    : [],
+            }));
+            const wrapper = mountChatInstance(instance);
+            await flushPromises();
+            const scroller = wrapper.getComponent({ name: 'Or3Scroll' });
+            // On cold start, saved calls can be projected before tools register.
+            // Images stored on the message itself count from the start.
+            expect(scroller.props('tailCount')).toBe(scenario.inline ? scenario.rows : 0);
+            const stop = registerFixtures();
+            try {
+                await nextTick();
+                expect(scroller.props('tailCount')).toBe(scenario.retained);
+                expect(scroller.props('overscan')).toBe(scenario.desktop ? 700 : 1200);
+                if (scenario.retained) {
+                    expect(wrapper.findAll('.or3-scroll-item')).toHaveLength(scenario.rows);
+                    // Crossing the threshold should release the tail immediately.
+                    instance.messages.value.push(...Array.from({ length: 13 - scenario.rows }, (_, i) => ({
+                        id: 'more-' + i, role: 'user', text: 'Next',
+                    })));
+                    await nextTick();
+                    expect(scroller.props('tailCount')).toBe(0);
+                    expect(scroller.classes()).not.toContain('chat-stable-rows');
+                }
+            } finally { wrapper.unmount(); stop(); }
         });
 
         it('uses the live pane snapshot for local compaction anchors and reacts to changes', async () => {

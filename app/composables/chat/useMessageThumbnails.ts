@@ -110,7 +110,7 @@ type MessageWithAttachments = {
     _expanded?: boolean;
 };
 
-type LocalThumbState = ThumbState | { status: 'loading' };
+type LocalThumbState = ThumbState | { status: 'loading'; width?: number; height?: number };
 
 export function useMessageThumbnails(message: Ref<MessageWithAttachments>) {
     // Streaming replaces the message projection on each displayed text frame.
@@ -189,7 +189,7 @@ export function useMessageThumbnails(message: Ref<MessageWithAttachments>) {
             thumbnails[hash] = cached;
             return;
         }
-        thumbnails[hash] = { status: 'loading' };
+        thumbnails[hash] = { status: 'loading', width: meta.width, height: meta.height };
 
         cache.setIntrinsicSize(key, meta.width, meta.height);
         try {
@@ -223,7 +223,7 @@ export function useMessageThumbnails(message: Ref<MessageWithAttachments>) {
         }
         if (known && isPreviewableImage(known)) {
             if (known.name) imageNames[hash] = known.name;
-            thumbnails[hash] = cache.get(key) ?? { status: 'loading' };
+            thumbnails[hash] = cache.get(key) ?? { status: 'loading', width: known.width, height: known.height };
             return;
         }
         thumbnails[hash] = { status: 'loading' };
