@@ -358,7 +358,7 @@ encryption key is required before webhook creation.
 |---|---:|---|
 | `OR3_WEBHOOKS_ENABLED` | enabled with auth | Enable/disable webhook delivery. |
 | `OR3_WEBHOOKS_ENCRYPTION_KEY` | falls back to admin JWT secret | Encrypt webhook signing secrets at rest. |
-| `OR3_WEBHOOKS_MAX_PER_USER` | `20` | Per-user webhook limit. |
+| `OR3_WEBHOOKS_MAX_PER_USER` | `20` | Webhook limit per user in each workspace. |
 | `OR3_WEBHOOKS_ADMIN_MAX` | `50` | Admin webhook limit. |
 | `OR3_WEBHOOKS_RATE_LIMIT_PER_MINUTE` | `120` | Delivery rate limit. |
 | `OR3_WEBHOOKS_DELIVERY_TIMEOUT_MS` | `10000` | HTTP delivery timeout. |

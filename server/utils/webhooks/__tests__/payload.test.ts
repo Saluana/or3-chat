@@ -1,5 +1,6 @@
 /* @vitest-environment node */
 import { describe, expect, it } from 'vitest';
+import { MessagePayloadSchema } from '../../../../shared/sync/schemas';
 import { buildWebhookPayload, serializeHookArgs } from '../payload';
 
 describe('webhook payload builder', () => {
@@ -93,5 +94,38 @@ describe('webhook payload builder', () => {
                 },
             ],
         });
+    });
+
+    it('reads message content from the synced data column', () => {
+        const payload = buildWebhookPayload({
+            event: 'message.created', scope: 'user', workspaceId: 'ws-1',
+            data: MessagePayloadSchema.parse({
+                id: 'msg-1', thread_id: 'thread-1', role: 'user', index: 1, order_key: 'a', deleted: false,
+                created_at: 1, updated_at: 1, clock: 1, data: { content: 'Hello', reasoning_text: 'private' },
+            }),
+        });
+        expect(payload.data).toMatchObject({ id: 'msg-1', content: 'Hello' });
+        expect(JSON.stringify(payload)).not.toContain('private');
+    });
+
+    it('redacts credentials nested in custom hook arguments', () => {
+        expect(serializeHookArgs([{
+            api_key: 'a', signing_secret: 'b', accessToken: 'c', client_secret: 'd', Authorization: 'e',
+            nested: [{ password: 'f', max_tokens: 100, label: 'kept' }],
+        }])).toEqual({ args: [{ nested: [{ max_tokens: 100, label: 'kept' }] }] });
+    });
+
+    it('survives circular custom hook arguments', () => {
+        const value: Record<string, unknown> = {};
+        value.self = value;
+        expect(serializeHookArgs([value])).toEqual({ args: [], _serialization_error: true });
+    });
+
+    it('describes admin events from the fields their emitters send', () => {
+        const data = (event: string, input: unknown) => buildWebhookPayload({ event, data: input, scope: 'admin' }).data;
+        expect(data('admin.plugin.installed', { id: 'p', kind: 'theme', version: '1.0.0' }))
+            .toMatchObject({ plugin_id: 'p', plugin_type: 'theme', version: '1.0.0' });
+        expect(data('admin.sync.error', { source: 'sync', message: 'Failed', status: 503, method: 'POST', path: '/api/sync/push' }))
+            .toMatchObject({ message: 'Failed', details: { status: 503, method: 'POST', path: '/api/sync/push' } });
     });
 });

@@ -174,7 +174,7 @@ export function isPrivateIpv6Address(value: string): boolean {
 
     const embeddedIpv4 = extractEmbeddedIpv4(words);
     if (embeddedIpv4) {
-        return isBlockedIpv4Address(embeddedIpv4);
+        return isPrivateIp(embeddedIpv4);
     }
 
     const firstWord = words[0]!;
@@ -207,23 +207,6 @@ export function isPrivateIpv6Address(value: string): boolean {
     return false;
 }
 
-function isBlockedIpv4Address(value: string): boolean {
-    if (isPrivateIp(value)) return true;
-
-    const parts = value.split('.');
-    const first = Number(parts[0]);
-    const second = Number(parts[1]);
-    if (!Number.isInteger(first) || !Number.isInteger(second)) return true;
-
-    // Multicast (224/4), future/reserved (240/4), protocol assignments
-    // (192.0.0/24), and benchmarking (198.18/15) are not public targets.
-    return (
-        first >= 224 ||
-        (first === 192 && second === 0) ||
-        (first === 198 && (second === 18 || second === 19))
-    );
-}
-
 export function isBlockedWebhookAddress(value: string): boolean {
     const normalized = normalizeWebhookAddress(value);
     if (!normalized) return false;
@@ -231,7 +214,7 @@ export function isBlockedWebhookAddress(value: string): boolean {
 
     const family = isIP(normalized);
     if (family === 4) {
-        return isBlockedIpv4Address(normalized);
+        return isPrivateIp(normalized);
     }
 
     if (family === 6) {

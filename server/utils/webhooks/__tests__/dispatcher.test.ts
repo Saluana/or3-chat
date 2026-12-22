@@ -283,7 +283,7 @@ describe('webhook dispatcher', () => {
         const webhook = await createStoredWebhook(store);
         const notificationSpy = vi.fn(async () => null);
 
-        registerNotificationEmitter('test', {
+        registerNotificationEmitter('webhook-test', {
             emitBackgroundJobComplete: async () => null,
             emitBackgroundJobError: async () => null,
             emitWebhookDeliveryFailed: notificationSpy,
@@ -511,7 +511,7 @@ describe('webhook dispatcher', () => {
         const fetchImpl = vi.fn(async () =>
             new Response(null, {
                 status: 302,
-                headers: { location: 'http://127.0.0.1/internal' },
+                headers: { location: 'https://127.0.0.1/internal' },
             })
         );
         const dispatcher = createWebhookDispatcher(
@@ -542,7 +542,7 @@ describe('webhook dispatcher', () => {
         expect(log?.error_message?.toLowerCase()).toContain('private ip');
     });
 
-    it('matches fetch redirect semantics by switching POST to bodyless GET on 302', async () => {
+    it('follows a 303 with a bodyless GET', async () => {
         const { store } = createTestContext();
         const webhook = await createStoredWebhook(store, {
             url: 'https://public.example/webhooks',
@@ -551,7 +551,7 @@ describe('webhook dispatcher', () => {
             .fn()
             .mockResolvedValueOnce(
                 new Response(null, {
-                    status: 302,
+                    status: 303,
                     headers: { location: 'https://public.example/redirected' },
                 })
             )

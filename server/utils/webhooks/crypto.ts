@@ -3,6 +3,7 @@ import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:
 const ENCRYPTION_VERSION = 'v1';
 const ENCRYPTION_ALGORITHM = 'aes-256-gcm';
 const ENCRYPTION_IV_BYTES = 12;
+const ENCRYPTION_TAG_BYTES = 16;
 
 function deriveEncryptionKey(encryptionKey: string): Buffer {
     if (!encryptionKey.trim()) {
@@ -55,7 +56,8 @@ export function decryptSecret(
         const decipher = createDecipheriv(
             ENCRYPTION_ALGORITHM,
             key,
-            Buffer.from(ivEncoded, 'base64url')
+            Buffer.from(ivEncoded, 'base64url'),
+            { authTagLength: ENCRYPTION_TAG_BYTES }
         );
         decipher.setAuthTag(Buffer.from(authTagEncoded, 'base64url'));
 

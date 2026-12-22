@@ -18,15 +18,9 @@ import type { WebhookScope } from '../../../shared/webhooks/event-types';
 import type { WebhookRegistration } from './store/types';
 
 const MAX_MESSAGE_CONTENT_CHARS = policyNumber('integrations.webhooks.messagePreviewMaxChars', 4096);
-const SENSITIVE_KEYS = new Set([
-    'api_key',
-    'apikey',
-    'password',
-    'token',
-    'secret',
-    'signing_secret',
-    'authorization',
-]);
+// Matched against the end of a key without punctuation, so `client_secret` and
+// `accessToken` are removed while counters such as `max_tokens` are kept.
+const SENSITIVE_KEY = /(?:(?:apikey|password|token|secret|privatekey)(?:enc|hash)?|authorization|cookie|credentials?)$/;
 
 type PayloadRecord = Record<string, unknown>;
 
@@ -99,7 +93,7 @@ function sanitizeSensitiveFields(value: unknown): unknown {
     const result: PayloadRecord = {};
     for (const [key, nestedValue] of Object.entries(value as PayloadRecord)) {
         const normalized = key.replace(/[^a-zA-Z0-9]/g, '').toLowerCase();
-        if (SENSITIVE_KEYS.has(normalized)) {
+        if (SENSITIVE_KEY.test(normalized)) {
             continue;
         }
 
@@ -129,7 +123,9 @@ export function extractMessageData(input: unknown): MessageEventData {
         thread_id: getString(record, 'thread_id', 'threadId') ?? '',
         role: getNullableString(record, 'role'),
         content: truncate(
-            getNullableString(record, 'content'),
+            // Synced rows keep the text in their data column.
+            getNullableString(record, 'content') ??
+                getNullableString(toRecord(record.data), 'content'),
             MAX_MESSAGE_CONTENT_CHARS
         ),
         deleted: getBoolean(record, 'deleted'),
@@ -240,7 +236,7 @@ export function extractAdminPluginData(input: unknown): AdminPluginEventData {
     return {
         plugin_id:
             getString(record, 'plugin_id', 'pluginId', 'id') ?? '',
-        plugin_type: getNullableString(record, 'plugin_type', 'pluginType', 'type'),
+        plugin_type: getNullableString(record, 'plugin_type', 'pluginType', 'type', 'kind'),
         version: getNullableString(record, 'version'),
         workspace_id: getNullableString(record, 'workspace_id', 'workspaceId'),
     };
@@ -256,7 +252,13 @@ export function extractAdminErrorData(input: unknown): AdminErrorEventData {
             `Unhandled ${source} error`,
         code: getNullableString(record, 'code'),
         workspace_id: getNullableString(record, 'workspace_id', 'workspaceId'),
-        details: toRecord(getValue(record, 'details')),
+        details: 'details' in record
+            ? toRecord(record.details)
+            : {
+                  status: getNumber(record, 'status'),
+                  method: getString(record, 'method'),
+                  path: getString(record, 'path'),
+              },
     };
 }
 
@@ -278,7 +280,7 @@ export function extractAdminJobData(input: unknown): AdminJobEventData {
 
 export function serializeHookArgs(args: unknown[]): Record<string, unknown> {
     try {
-        return JSON.parse(JSON.stringify({ args })) as Record<string, unknown>;
+        return toRecord(sanitizeSensitiveFields(JSON.parse(JSON.stringify({ args }))));
     } catch {
         return {
             args: [],
