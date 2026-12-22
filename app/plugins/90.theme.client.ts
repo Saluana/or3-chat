@@ -389,10 +389,15 @@ export default defineNuxtPlugin(async (nuxtApp) => {
 
     function authOwner() {
         const payload = sessionData.value;
-        const session = payload?.session;
+        if (!payload) return null;
+        const session = payload.session;
         return JSON.stringify([session?.authenticated, session?.user?.id, session?.workspace?.id,
-            session?.authorizationRevision, session?.role, payload?.appAccessAllowed]);
+            session?.authorizationRevision, session?.role, payload.appAccessAllowed]);
     }
+    // An unresolved session is not an account yet, so its first answer cannot
+    // make work stale. DB and generation checks still fence workspace changes.
+    const ownerUnchanged = (owner: ReturnType<typeof authOwner>) =>
+        owner === null || owner === authOwner();
 
     let templateWorkspace: string | null = null;
     // Until the defaults response confirms ownership, don't put a manual
@@ -400,7 +405,7 @@ export default defineNuxtPlugin(async (nuxtApp) => {
     let pendingTemplate: {
         workspace: string;
         generation: number;
-        owner: string;
+        owner: ReturnType<typeof authOwner>;
         db: ReturnType<typeof getDb>;
         choice?: string;
         intent: number;
@@ -478,7 +483,7 @@ export default defineNuxtPlugin(async (nuxtApp) => {
         if (source === 'user') userIntentRevision++;
         const transaction = activationCoordinator.begin();
         const canCommit = () => transaction.isCurrent() && generation === getWorkspaceGeneration() &&
-            capturedDb === getDb() && owner === authOwner() && (isValid?.() ?? true);
+            capturedDb === getDb() && ownerUnchanged(owner) && (isValid?.() ?? true);
         const previousThemeName = activeTheme.value;
         const requested = sanitizeTheme(themeName);
         if (!requested || (disabledThemes.has(requested) && (source === 'user' || requested !== DEFAULT_THEME))) {
@@ -578,7 +583,7 @@ export default defineNuxtPlugin(async (nuxtApp) => {
         const intent = startup ? startupIntent : userIntentRevision;
         const owner = startup ? startupOwner : authOwner();
         const valid = () => generation === getWorkspaceGeneration() && intent === userIntentRevision &&
-            owner === authOwner() && !templateWorkspace;
+            ownerUnchanged(owner) && !templateWorkspace;
         await (startup ? kvSelectionPromise : selectionRepository.ensureLoaded());
         // A failed read is not an absent choice. Keep the rendered state and
         // leave the migration marker untouched so the next load can retry.

@@ -4,6 +4,8 @@ import type { ThemePlugin } from '~/theme/_shared/types';
 
 const state = vi.hoisted(() => ({
     db: { name: 'a' }, generation: 0, owner: 'user', disabled: [] as string[],
+    // undefined: the signed-in session derived from owner and db below.
+    session: undefined as null | { session: null; appAccessAllowed: boolean } | undefined,
     change: (_event: { oldWorkspaceId: string; newWorkspaceId: string }) => {}, ready: async () => {}, cleanup: () => {},
     workspaceListeners: new Set<(event: { oldWorkspaceId: string; newWorkspaceId: string; generation: number }) => void>(),
     palette: vi.fn(),
@@ -50,6 +52,7 @@ vi.mock('~/composables/useThemeSelection', () => ({
 }));
 vi.mock('~/composables/auth/useSessionContext', () => ({
     useSessionContext: () => ({ data: { get value() {
+        if (state.session !== undefined) return state.session;
         return { appAccessAllowed: true, workspaceTemplatesEnabled: true,
             session: { authenticated: true, user: { id: state.owner }, workspace: { id: state.db.name } } };
     } } }),
@@ -119,6 +122,7 @@ beforeEach(() => {
     state.db = { name: 'a' };
     state.generation = 0;
     state.owner = 'user';
+    state.session = undefined;
     state.disabled = [];
     state.config = {};
     state.selectedTheme.value = null;
@@ -164,6 +168,48 @@ describe('client theme activation', () => {
         state.owner = 'someone-else';
         expect((await pending).status).toBe('superseded');
         expect(state.save).not.toHaveBeenCalled();
+    });
+
+    const signedOut = { session: null, appAccessAllowed: false };
+
+    it('restores the saved theme when an unresolved session settles as signed out', async () => {
+        state.session = null;
+        state.selectedTheme.value = 'carbon';
+        const api = await boot();
+        state.session = signedOut;
+        await state.ready();
+        expect(api.activeTheme.value).toBe('carbon');
+    });
+
+    it.each([
+        ['signed out', signedOut],
+        ['signed in', undefined],
+    ])('keeps the startup restore in flight when an unresolved session settles as %s', async (_label, settled) => {
+        state.session = null;
+        state.selectedTheme.value = 'carbon';
+        const api = await boot();
+        const sheet = Promise.withResolvers<void>();
+        state.stage.mockReturnValueOnce(sheet.promise);
+        const restore = state.ready();
+        await vi.waitFor(() => expect(state.stage).toHaveBeenCalledWith(expect.objectContaining({ name: 'carbon' })));
+        state.session = settled;
+        sheet.resolve();
+        await restore;
+        expect(api.activeTheme.value).toBe('carbon');
+    });
+
+    it('supersedes the startup restore when a resolved account changes', async () => {
+        state.selectedTheme.value = 'carbon';
+        const api = await boot();
+        const sheet = Promise.withResolvers<void>();
+        state.stage.mockReturnValueOnce(sheet.promise);
+        const restore = state.ready();
+        await vi.waitFor(() => expect(state.stage).toHaveBeenCalledWith(expect.objectContaining({ name: 'carbon' })));
+        state.owner = 'someone-else';
+        sheet.resolve();
+        await restore;
+        expect(api.activeTheme.value).toBe('blank');
+        expect(state.activate).not.toHaveBeenCalledWith('carbon');
     });
 
     it('lets a user request win while startup KV and the custom composer are pending', async () => {
