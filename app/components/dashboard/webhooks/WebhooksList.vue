@@ -54,6 +54,9 @@
                             <span
                                 class="h-2.5 w-2.5 shrink-0 rounded-full"
                                 :class="healthDotClass(webhook)"
+                                role="img"
+                                :aria-label="`Delivery health: ${webhook.health}`"
+                                :title="`Delivery health: ${webhook.health}`"
                             />
                             <span class="font-semibold text-[var(--md-on-surface)]">
                                 {{ webhook.label || 'Untitled Webhook' }}

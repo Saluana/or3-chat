@@ -647,7 +647,7 @@
                     "category": "Using Cloud",
                     "categoryOrder": 1,
                     "order": 6,
-                    "summary": "Configure signed webhook delivery and understand sync changes, replay handling, authorization, retries, and network protections. Covers concurrent signup events and serialized public chat errors."
+                    "summary": "Configure signed webhook delivery and understand sync changes, event data, replay handling, authorization, retries, redirects, restarts, and network protections. Covers concurrent signup events and serialized public chat errors."
                 },
                 {
                     "name": "providers.md",

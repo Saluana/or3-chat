@@ -20,7 +20,9 @@ import {
     validateWebhookTargetUrl,
 } from '../../webhooks/_helpers';
 
-const CUSTOM_HOOK_PATTERN = /:(action|filter):/;
+// The name is sent in the X-OR3-Event header, so it must be a valid header value.
+const CUSTOM_HOOK_PATTERN = /^[\w.-]+(?::[\w.-]+)*:(?:action|filter)(?::[\w.-]+)+$/;
+const MAX_CUSTOM_HOOK_CHARS = 200;
 
 export interface AdminWebhookRuntimeSettings {
     adminMax: number;
@@ -92,7 +94,7 @@ export function normalizeCustomHookNames(input: unknown): string[] {
         }
 
         const hookName = value.trim();
-        if (!hookName || isPrivateWebhookEvent(hookName) || !CUSTOM_HOOK_PATTERN.test(hookName)) {
+        if (hookName.length > MAX_CUSTOM_HOOK_CHARS || isPrivateWebhookEvent(hookName) || !CUSTOM_HOOK_PATTERN.test(hookName)) {
             throw createError({
                 statusCode: 400,
                 statusMessage:

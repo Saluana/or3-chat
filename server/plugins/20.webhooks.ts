@@ -15,8 +15,6 @@ import {
 import { resolveConfiguredWebhookStore } from '../utils/webhooks/store/resolve-store';
 
 const ONE_HOUR_MS = 60 * 60 * 1000;
-const PLUGIN_REAPER_INTERVAL_MS = 2 * 60 * 1000;
-const STALE_IN_FLIGHT_REAPER_MS = 5 * 60 * 1000;
 
 function resolveEncryptionKey(): string | null {
     const config = useRuntimeConfig();
@@ -28,16 +26,11 @@ function resolveEncryptionKey(): string | null {
         : null;
 }
 
-function unrefInterval(handle: ReturnType<typeof setInterval>): void {
-    if (typeof handle.unref === 'function') {
-        handle.unref();
-    }
-}
-
-export async function startWebhookRuntime(
+export function startWebhookRuntime(
     nitroApp: NitroApp
-): Promise<ActiveWebhookRuntime | null> {
-    if (getShutdownRuntime().controller.validationOnly() || !isWebhooksEnabled()) {
+): ActiveWebhookRuntime | null {
+    const { controller } = getShutdownRuntime();
+    if (controller.validationOnly() || !isWebhooksEnabled()) {
         return null;
     }
 
@@ -68,6 +61,8 @@ export async function startWebhookRuntime(
             requireHttps: Boolean(config.security.forceHttps),
             encryptionKey,
             maxRetryHours: Number(config.webhooks.maxRetryHours),
+            canStartWork: () => controller.canStartWork(),
+            trackWork: work => controller.track(work),
         },
         workerId
     );
@@ -76,14 +71,9 @@ export async function startWebhookRuntime(
     const hourlyCleanup = setInterval(() => {
         const retentionHours = Math.max(1, Number(config.webhooks.logRetentionHours));
         const cutoff = Date.now() - retentionHours * ONE_HOUR_MS;
-        void store.purgeExpiredLogs(cutoff);
+        void store.purgeExpiredLogs(cutoff).catch(error => console.warn('[webhooks] Log cleanup failed', error));
     }, ONE_HOUR_MS);
-    unrefInterval(hourlyCleanup);
-
-    const reaper = setInterval(() => {
-        void store.resetStaleInFlightDeliveries(STALE_IN_FLIGHT_REAPER_MS);
-    }, PLUGIN_REAPER_INTERVAL_MS);
-    unrefInterval(reaper);
+    hourlyCleanup.unref();
 
     let stopped = false;
     const runtime: ActiveWebhookRuntime = {
@@ -99,7 +89,6 @@ export async function startWebhookRuntime(
 
             stopped = true;
             clearInterval(hourlyCleanup);
-            clearInterval(reaper);
             bridge.stop();
             dispatcher.stop();
 
@@ -111,16 +100,16 @@ export async function startWebhookRuntime(
 
     bridge.start();
     dispatcher.start();
-    await store.resetStaleInFlightDeliveries(STALE_IN_FLIGHT_REAPER_MS);
-    await dispatcher.claimAndProcess();
 
     return runtime;
 }
 
-export default defineNitroPlugin(async (nitroApp) => {
+// Nitro does not wait for async plugins. Events emitted before the runtime is
+// active are lost, so start it synchronously and recover old work afterwards.
+export default defineNitroPlugin((nitroApp) => {
     stopActiveWebhookRuntime();
 
-    const runtime = await startWebhookRuntime(nitroApp);
+    const runtime = startWebhookRuntime(nitroApp);
     if (!runtime) {
         return;
     }

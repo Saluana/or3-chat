@@ -55,7 +55,8 @@ watch(
         dismissTimer = setTimeout(() => {
             emit('dismiss');
         }, 10_000);
-    }
+    },
+    { immediate: true }
 );
 
 onBeforeUnmount(() => {

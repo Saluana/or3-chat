@@ -20,7 +20,7 @@ export const WEBHOOK_EVENT_DESCRIPTIONS: Record<WebhookEventType, string> = {
     'thread.deleted': 'A conversation thread is soft-deleted.',
     'message.created': 'A new message is stored.',
     'message.updated': 'An existing message is updated.',
-    'message.completed': 'AI generation finishes for a message.',
+    'message.completed': 'An AI reply finishes.',
     'document.created': 'A new document is created.',
     'document.updated': 'An existing document is updated.',
     'document.deleted': 'A document is soft-deleted.',

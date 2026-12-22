@@ -44,6 +44,8 @@ type HookArgs = unknown[];
 
 const ENQUEUE_CONCURRENCY = 8;
 const CUSTOM_HOOK_PATTERN = /:(action|filter):/;
+/** How long a custom hook registered on another instance can go unnoticed. */
+const CUSTOM_HOOK_REFRESH_MS = 5_000;
 
 function logWebhookBridgeError(
     message: string,
@@ -149,6 +151,16 @@ function extractUserIdFromArgs(args: HookArgs): string | undefined {
     return undefined;
 }
 
+/**
+ * Prompts, revisions, files, project settings and private plugin records share
+ * the synced posts table with documents. Hard deletes carry no type.
+ */
+function isDocumentRecord(value: unknown): boolean {
+    const record = toRecord(value);
+    const type = record.post_type ?? record.postType;
+    return type === undefined || type === null || type === 'doc';
+}
+
 export function createWebhookEventBridge(
     store: WebhookStore,
     dispatcher: WebhookDispatcher,
@@ -162,6 +174,8 @@ export function createWebhookEventBridge(
     const customUnhooks = new Map<string, () => void>();
     const originalCallHook = hooks.callHook.bind(nitroApp.hooks);
     let started = false;
+    let refreshedAt = 0;
+    let refreshing: Promise<void> = Promise.resolve();
 
     async function handleCuratedEvent(
         scope: 'user' | 'admin',
@@ -169,6 +183,9 @@ export function createWebhookEventBridge(
         args: HookArgs
     ): Promise<void> {
         const primaryPayload = args.length <= 1 ? args[0] : args;
+        if (eventType.startsWith('document.') && !isDocumentRecord(primaryPayload)) {
+            return;
+        }
         const workspaceId =
             extractWorkspaceId(primaryPayload) ?? extractWorkspaceIdFromArgs(args);
         if (scope === 'user' && !workspaceId) {
@@ -220,7 +237,16 @@ export function createWebhookEventBridge(
         });
     }
 
-    async function handleCustomHook(
+    /** The operation that emitted the hook has already happened, so never throw into it. */
+    async function handleCustomHook(hookName: string, args: HookArgs): Promise<void> {
+        try {
+            await enqueueCustomHook(hookName, args);
+        } catch (error) {
+            logWebhookBridgeError('Failed to process custom webhook event', { hookName, error });
+        }
+    }
+
+    async function enqueueCustomHook(
         hookName: string,
         args: HookArgs
     ): Promise<void> {
@@ -277,6 +303,40 @@ export function createWebhookEventBridge(
         }
     }
 
+    async function loadCustomHookListeners(): Promise<void> {
+        const nextHooks = new Set((await store.listActiveCustomHookNames()).filter(name => !isPrivateWebhookEvent(name)));
+        if (!started) return;
+        for (const [hookName, unhook] of customUnhooks.entries()) {
+            if (!nextHooks.has(hookName)) {
+                unhook();
+                customUnhooks.delete(hookName);
+            }
+        }
+
+        for (const hookName of nextHooks) {
+            if (customUnhooks.has(hookName)) {
+                continue;
+            }
+
+            customUnhooks.set(hookName, hooks.hook(
+                hookName,
+                (...args: HookArgs) => handleCustomHook(hookName, args)
+            ));
+        }
+    }
+
+    /** Runs one at a time so an older result never replaces a newer one. */
+    function refreshCustomHookListeners(): Promise<void> {
+        refreshedAt = Date.now();
+        refreshing = refreshing.catch(() => {}).then(loadCustomHookListeners);
+        return refreshing;
+    }
+
+    const reloadCustomHooks = () => {
+        void refreshCustomHookListeners()
+            .catch(error => logWebhookBridgeError('Failed to load custom hooks', { error }));
+    };
+
     return {
         start() {
             if (started) {
@@ -285,27 +345,19 @@ export function createWebhookEventBridge(
 
             started = true;
             hooks.callHook = async (hookName: string, ...args: HookArgs) => {
+                const hadListener = customUnhooks.has(hookName);
                 const result = await originalCallHook(hookName, ...args);
-                if (
-                    started &&
-                    CUSTOM_HOOK_PATTERN.test(hookName) &&
-                    !customUnhooks.has(hookName)
-                ) {
-                    await handleCustomHook(hookName, args).catch((error) => {
-                        logWebhookBridgeError(
-                            'Failed to process fallback custom webhook event',
-                            {
-                                hookName,
-                                error,
-                            }
-                        );
-                    });
+                if (started && !hadListener && CUSTOM_HOOK_PATTERN.test(hookName)) {
+                    // Another instance may have registered this hook.
+                    if (Date.now() - refreshedAt >= CUSTOM_HOOK_REFRESH_MS) reloadCustomHooks();
+                    await refreshing.catch(() => {});
+                    if (customUnhooks.has(hookName)) await handleCustomHook(hookName, args);
                 }
                 return result;
             };
             registerMappedHooks(USER_HOOK_TO_EVENT_MAP, 'user');
             registerMappedHooks(ADMIN_HOOK_TO_EVENT_MAP, 'admin');
-            void this.refreshCustomHookListeners().catch(error => logWebhookBridgeError('Failed to load custom hooks', { error }));
+            reloadCustomHooks();
         },
 
         stop() {
@@ -320,28 +372,6 @@ export function createWebhookEventBridge(
             customUnhooks.clear();
         },
 
-        async refreshCustomHookListeners() {
-            const nextHooks = new Set((await store.listActiveCustomHookNames()).filter(name => !isPrivateWebhookEvent(name)));
-            for (const [hookName, unhook] of customUnhooks.entries()) {
-                if (!nextHooks.has(hookName)) {
-                    unhook();
-                    customUnhooks.delete(hookName);
-                }
-            }
-
-            for (const hookName of nextHooks) {
-                if (customUnhooks.has(hookName)) {
-                    continue;
-                }
-
-                const unhook = hooks.hook(
-                    hookName,
-                    (...args: HookArgs) => {
-                        return handleCustomHook(hookName, args);
-                    }
-                );
-                customUnhooks.set(hookName, unhook);
-            }
-        },
+        refreshCustomHookListeners,
     };
 }

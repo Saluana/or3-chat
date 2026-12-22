@@ -4,7 +4,7 @@
         @after:leave="!isOpen && resetLogs()"
         size="md"
         :title="admin ? 'Admin Webhook Logs' : 'Webhook Delivery Logs'"
-        :description="'Recent deliveries from the last 72 hours'"
+        description="Up to 100 recent deliveries, newest first"
         :ui="{
             overlay: 'z-[60]',
             content: 'webhook-dialog z-[70]',
@@ -67,7 +67,7 @@
                             </UBadge>
                             <UBadge
                                 v-if="log.http_status !== null"
-                                :color="log.http_status >= 400 ? 'error' : 'success'"
+                                :color="log.http_status >= 300 ? 'error' : 'success'"
                                 variant="soft"
                             >
                                 HTTP {{ log.http_status }}

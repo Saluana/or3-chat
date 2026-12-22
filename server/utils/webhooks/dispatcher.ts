@@ -2,6 +2,7 @@ import { policyNumber } from '../../../shared/config/operator-policy';
 import { assertUserOpen, isAccountClosed } from '../account-deletion/registry';
 import { webhookHasCurrentAccess } from './membership';
 import { randomUUID } from 'node:crypto';
+import { useRuntimeConfig } from '#imports';
 import { fetch as undiciFetch } from 'undici';
 import { decryptSecret } from './crypto';
 import { buildWebhookPayload, canReceiveWebhookPayload } from './payload';
@@ -10,13 +11,11 @@ import { buildDeliveryHeaders, signPayload } from './signing';
 import { createSsrfSafeAgent } from './ssrf-safe-agent';
 import { validateWebhookUrl } from './url-validator';
 import type { WebhookUrlResolver } from './url-validator';
-import type { WebhookStore } from './store/types';
+import { resolveWebhookStoreProviderId } from './store/resolve-store';
+import type { WebhookDeliveryLog, WebhookHealth, WebhookStore } from './store/types';
 import type { WebhookPayload } from '../../../shared/webhooks/payload';
 import type { WebhookRegistration } from './store/types';
-import {
-    getNotificationEmitter,
-    listNotificationEmitterIds,
-} from '../notifications/registry';
+import { getNotificationEmitter } from '../notifications/registry';
 
 export const RETRY_DELAYS = [
     0,
@@ -34,11 +33,15 @@ const STALE_IN_FLIGHT_MS = 2 * 60 * 1000;
 const MAX_RESPONSE_BODY_BYTES = 4 * 1024;
 const MAX_REDIRECTS = 5;
 
-async function readResponsePrefix(response: Response): Promise<string | null> {
+async function readResponsePrefix(response: Response, signal: AbortSignal): Promise<string | null> {
     if (!response.body) return null;
     const reader = response.body.getReader();
     const prefix = new Uint8Array(MAX_RESPONSE_BODY_BYTES);
     let length = 0;
+    // The status line already decided the outcome. A body that stalls or breaks
+    // only shortens the diagnostic prefix.
+    const cancel = () => { void reader.cancel().catch(() => {}); };
+    signal.addEventListener('abort', cancel, { once: true });
     try {
         while (length < prefix.length) {
             const { done, value } = await reader.read();
@@ -48,7 +51,12 @@ async function readResponsePrefix(response: Response): Promise<string | null> {
             length += bytes.length;
         }
         if (length === prefix.length) await reader.cancel();
-    } finally { reader.releaseLock(); }
+    } catch {
+        /* keep the bytes that arrived */
+    } finally {
+        signal.removeEventListener('abort', cancel);
+        reader.releaseLock();
+    }
     // Streaming decode drops an incomplete trailing UTF-8 sequence at the cap.
     return length ? new TextDecoder().decode(prefix.subarray(0, length), { stream: true }) : null;
 }
@@ -85,6 +93,10 @@ export interface WebhookDispatcherConfig {
     reaperIntervalMs?: number;
     deliveryConcurrency?: number;
     fetchImpl?: DispatchingFetch;
+    /** Host admission. False while the server drains for a restart or shutdown. */
+    canStartWork?: () => boolean;
+    /** Lets the host wait for a running batch before it exits. */
+    trackWork?: (work: Promise<void>) => Promise<void>;
     /** Test-only DNS injection; production uses the system resolver. */
     urlResolver?: WebhookUrlResolver;
 }
@@ -115,16 +127,13 @@ async function emitWebhookFailureNotification(
     attempt: number,
     error: string | null
 ): Promise<void> {
-    if (!webhook.user_id || !webhook.workspace_id) {
+    // A notification about a failed notification webhook would trigger that
+    // same webhook, fail again and feed itself.
+    if (!webhook.user_id || !webhook.workspace_id || eventType === 'notification.created') {
         return;
     }
 
-    const emitterId = listNotificationEmitterIds()[0];
-    if (!emitterId) {
-        return;
-    }
-
-    const emitter = getNotificationEmitter(emitterId);
+    const emitter = getNotificationEmitter(resolveWebhookStoreProviderId(useRuntimeConfig()) ?? '');
     if (!emitter?.emitWebhookDeliveryFailed) {
         return;
     }
@@ -144,23 +153,13 @@ export async function recalculateWebhookHealth(
     webhookId: string
 ): Promise<void> {
     const lastThree = await store.getRecentTerminalDeliveries(webhookId, 3);
+    const health: WebhookHealth = lastThree.some((log) => log.status === 'failed')
+        ? 'failing'
+        : lastThree.length === 3 ? 'healthy' : 'unknown';
 
-    if (lastThree.length === 0) {
-        await store.updateWebhookHealth(webhookId, 'unknown');
-        return;
-    }
-
-    if (lastThree.some((log) => log.status === 'failed')) {
-        await store.updateWebhookHealth(webhookId, 'failing');
-        return;
-    }
-
-    if (lastThree.length === 3 && lastThree.every((log) => log.status === 'success')) {
-        await store.updateWebhookHealth(webhookId, 'healthy');
-        return;
-    }
-
-    await store.updateWebhookHealth(webhookId, 'unknown');
+    // Writing health also bumps the registration's updated_at.
+    const webhook = await store.getWebhook(webhookId);
+    if (webhook && webhook.health !== health) await store.updateWebhookHealth(webhookId, health);
 }
 
 export function buildWebhookTestPingPayload(
@@ -204,21 +203,33 @@ export function createWebhookDispatcher(
     const agent = createSsrfSafeAgent({
         blockPrivateIps: config.blockPrivateIps,
     });
+    const deliveryTimeoutMs = Math.max(1, Math.floor(config.deliveryTimeoutMs));
+    // Another worker may take a claim after this long.
+    const staleClaimMs = Math.max(STALE_IN_FLIGHT_MS, 2 * deliveryTimeoutMs);
+    // When to try a webhook again after its receiver did not answer. Trying it for
+    // every queued event would hold up the other webhooks for a timeout each.
+    const unreachableUntil = new Map<string, number>();
+    let stopped = false;
+    const canStartWork = () => !stopped && (config.canStartWork?.() ?? true);
 
     async function fetchWithValidatedRedirects(
         targetUrl: string,
-        init: RequestInit & { dispatcher?: unknown },
+        init: RequestInit & { dispatcher?: unknown; signal: AbortSignal },
         webhook: WebhookRegistration
     ): Promise<Response> {
         let currentUrl = targetUrl;
         let currentInit = init;
+        let requireHttps = config.requireHttps;
 
         for (let redirectCount = 0; ; redirectCount += 1) {
             const parsedUrl = await validateWebhookUrl(currentUrl, {
-                requireHttps: config.requireHttps,
+                requireHttps,
                 blockPrivateIps: config.blockPrivateIps,
                 resolver: config.urlResolver,
             });
+            // DNS lookups cannot be cancelled and may answer after the deadline.
+            init.signal.throwIfAborted();
+            requireHttps ||= parsedUrl.protocol === 'https:';
             // DNS and each redirect yield control after membership checks.
             // Never start a new request for a user fenced in the meantime.
             if (webhook.scope === 'user' && webhook.user_id) assertUserOpen(webhook.user_id);
@@ -242,12 +253,10 @@ export function createWebhookDispatcher(
             }
 
             await response.body?.cancel();
-            const method = String(currentInit.method ?? 'GET').toUpperCase();
-            const shouldSwitchToGet =
-                (response.status === 303 && method !== 'GET' && method !== 'HEAD') ||
-                ((response.status === 301 || response.status === 302) &&
-                    method === 'POST');
-            if (shouldSwitchToGet) {
+            // Browsers turn a POST into a bodyless GET after 301 and 302. Doing so
+            // here would record a delivery whose payload never arrived. Only 303
+            // says the receiver already processed the original request.
+            if (response.status === 303) {
                 const headers = new Headers(currentInit.headers);
                 for (const header of [
                     'content-encoding',
@@ -290,30 +299,29 @@ export function createWebhookDispatcher(
         const headers = buildDeliveryHeaders(eventType, eventId, signature, timestamp);
         const controller = new AbortController();
         const startedAt = Date.now();
-        const timeout = setTimeout(
-            () => controller.abort(),
-            Math.max(1, Math.floor(config.deliveryTimeoutMs))
-        );
+        const timedOut = new Promise<never>((_, reject) => {
+            controller.signal.addEventListener('abort', () => reject(
+                new Error(`Webhook delivery timed out after ${deliveryTimeoutMs}ms`)
+            ), { once: true });
+        });
+        const timeout = setTimeout(() => controller.abort(), deliveryTimeoutMs);
 
         try {
-            const response = await fetchWithValidatedRedirects(webhook.url, {
+            const response = await Promise.race([fetchWithValidatedRedirects(webhook.url, {
                 method: 'POST',
                 headers,
                 body,
                 signal: controller.signal,
                 dispatcher: agent as never,
-            }, webhook);
+            }, webhook), timedOut]);
 
-            const responseBody = await readResponsePrefix(response);
+            const success = response.status >= 200 && response.status < 300;
             return {
-                success: response.status >= 200 && response.status < 300,
+                success,
                 statusCode: response.status,
+                responseBody: await readResponsePrefix(response, controller.signal),
                 durationMs: Date.now() - startedAt,
-                error:
-                    response.status >= 200 && response.status < 300
-                        ? null
-                        : `Webhook delivery failed with HTTP ${response.status}`,
-                responseBody,
+                error: success ? null : `Webhook delivery failed with HTTP ${response.status}`,
             };
         } catch (error) {
             return {
@@ -328,9 +336,21 @@ export function createWebhookDispatcher(
         }
     }
 
+    /** Return a claimed delivery to the queue without charging an attempt. */
+    function defer(log: WebhookDeliveryLog, nextRetryAt: number, reason?: string): Promise<void> {
+        return store.updateDeliveryLog(log.id, {
+            status: 'pending',
+            next_retry_at: nextRetryAt,
+            ...(reason ? { error_message: reason } : {}),
+        });
+    }
+
     async function processClaimedDelivery(
-        log: Awaited<ReturnType<WebhookStore['claimPendingDeliveries']>>[number]
+        log: WebhookDeliveryLog,
+        startBefore: number
     ): Promise<void> {
+        if (!canStartWork() || Date.now() >= startBefore) return defer(log, Date.now());
+
         const webhook = await store.getWebhook(log.webhook_id);
         // Closure atomically removes both the registration and its logs.
         // A pre-closure batch may still hold a claim for a now absent row.
@@ -347,10 +367,15 @@ export function createWebhookDispatcher(
             return;
         }
 
+        const retryDeadline = log.created_at + Math.max(1, config.maxRetryHours) * 60 * 60 * 1000;
+        const tryAgainAt = unreachableUntil.get(webhook.id) ?? 0;
+        if (Date.now() < tryAgainAt && Date.now() < retryDeadline) {
+            return defer(log, tryAgainAt, 'Receiver unreachable; delivery deferred');
+        }
+
         const admission = checkWebhookRateLimit(webhook.id, config.rateLimitPerMinute);
         if (!admission.allowed) {
-            await store.updateDeliveryLog(log.id, { status: 'pending', next_retry_at: admission.resetAt, error_message: 'Rate limit exceeded; delivery deferred' });
-            return;
+            return defer(log, admission.resetAt, 'Rate limit exceeded; delivery deferred');
         }
 
         let signingSecret: string;
@@ -385,6 +410,7 @@ export function createWebhookDispatcher(
         );
 
         if (webhook.scope === 'user' && webhook.user_id && isAccountClosed(webhook.user_id)) return;
+        if (result.statusCode !== null) unreachableUntil.delete(webhook.id);
         if (result.success) {
             await store.updateDeliveryLog(log.id, {
                 status: 'success',
@@ -398,9 +424,14 @@ export function createWebhookDispatcher(
             return;
         }
 
+        if (result.statusCode === null) {
+            // Stopping closes the agent, so a delivery it interrupted says
+            // nothing about the receiver.
+            if (stopped) return defer(log, Date.now());
+            unreachableUntil.set(webhook.id, Date.now() + RETRY_DELAYS[1]);
+        }
+
         const nextAttempt = log.attempt + 1;
-        const maxRetryWindowMs = Math.max(1, config.maxRetryHours) * 60 * 60 * 1000;
-        const retryDeadline = log.created_at + maxRetryWindowMs;
 
         if (nextAttempt <= RETRY_DELAYS.length) {
             const delay =
@@ -438,6 +469,42 @@ export function createWebhookDispatcher(
         );
     }
 
+    /** Claims one batch and settles every row in it. Returns the number claimed. */
+    async function processNextBatch(): Promise<number> {
+        // A delivery started later could still be running when its claim goes stale.
+        const startBefore = Date.now() + staleClaimMs - deliveryTimeoutMs;
+        const claimed = await store.claimPendingDeliveries(workerId, batchSize);
+        let next = 0;
+        await Promise.all(Array.from({ length: Math.min(deliveryConcurrency, claimed.length) }, async () => {
+            while (next < claimed.length) {
+                const log = claimed[next++]!;
+                try {
+                    await processClaimedDelivery(log, startBefore);
+                } catch (error) {
+                    // The row stays claimed and is retried once the claim is stale.
+                    console.warn('[webhooks] Delivery could not be processed', { webhookId: log.webhook_id, deliveryId: log.id,
+                        error: error instanceof Error ? error.message : String(error) });
+                }
+            }
+        }));
+        return claimed.length;
+    }
+
+    async function claimAndProcess(): Promise<void> {
+        if (processing || !canStartWork()) return;
+        processing = true;
+        const work = (async () => {
+            while (await processNextBatch() === batchSize && canStartWork()) { /* more work may be waiting */ }
+        })().finally(() => { processing = false; });
+        await (config.trackWork?.(work) ?? work);
+    }
+
+    const poll = () => {
+        void claimAndProcess().catch(error => console.warn('[webhooks] Delivery poll failed', error));
+    };
+    const reapStaleClaims = () => store.resetStaleInFlightDeliveries(staleClaimMs)
+        .catch(error => console.warn('[webhooks] Reaper failed', error));
+
     return {
         async enqueue(job) {
             const webhook = await store.getWebhook(job.webhookId);
@@ -464,29 +531,7 @@ export function createWebhookDispatcher(
             });
         },
 
-        async claimAndProcess() {
-            if (processing) {
-                return;
-            }
-
-            processing = true;
-            try {
-                const claimed = await store.claimPendingDeliveries(workerId, batchSize);
-                const workers = Array.from(
-                    { length: Math.min(deliveryConcurrency, claimed.length) },
-                    async (_, workerIndex) => {
-                        for (let i = workerIndex; i < claimed.length; i += deliveryConcurrency) {
-                            await processClaimedDelivery(claimed[i]!);
-                        }
-                    }
-                );
-                const results = await Promise.allSettled(workers);
-                const failed = results.find(result => result.status === 'rejected');
-                if (failed?.status === 'rejected') throw failed.reason;
-            } finally {
-                processing = false;
-            }
-        },
+        claimAndProcess,
 
         async sendTestPing(
             webhook,
@@ -504,20 +549,15 @@ export function createWebhookDispatcher(
         },
 
         start() {
-            if (!processInterval) {
-                processInterval = setInterval(() => {
-                    void this.claimAndProcess().catch(error => console.warn('[webhooks] Delivery poll failed', error));
-                }, pollIntervalMs);
-            }
-
-            if (!reaperInterval) {
-                reaperInterval = setInterval(() => {
-                    void store.resetStaleInFlightDeliveries(STALE_IN_FLIGHT_MS).catch(error => console.warn('[webhooks] Reaper failed', error));
-                }, reaperIntervalMs);
-            }
+            if (processInterval) return;
+            processInterval = setInterval(poll, pollIntervalMs);
+            reaperInterval = setInterval(() => void reapStaleClaims(), reaperIntervalMs);
+            // Recover work left by the previous process without holding up the caller.
+            void reapStaleClaims().then(poll);
         },
 
         stop() {
+            stopped = true;
             if (processInterval) {
                 clearInterval(processInterval);
                 processInterval = null;

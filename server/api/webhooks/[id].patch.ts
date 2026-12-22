@@ -13,7 +13,7 @@ import {
 const BodySchema = z
     .object({
         url: z.string().min(1).optional(),
-        label: z.string().max(100).optional(),
+        label: z.string().trim().max(100).optional(),
         events: z.array(z.enum(WEBHOOK_EVENT_TYPES)).min(1).optional(),
     })
     .refine((value) => Object.keys(value).length > 0, {
@@ -37,11 +37,8 @@ export default defineEventHandler(async (event) => {
         await validateWebhookTargetUrl(body.data.url);
     }
 
-    const updated = await store.updateWebhook(webhookId, {
-        url: body.data.url,
-        label: body.data.label,
-        events: body.data.events,
-    });
+    // Only pass fields the client sent: stores write an undefined one as NULL.
+    const updated = await store.updateWebhook(webhookId, body.data);
 
     return {
         webhook: serializeWebhook(updated),
