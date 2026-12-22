@@ -14,7 +14,13 @@ vi.mock('~/composables/useThemeResolver', () => ({
     useThemeOverrides: () => computed(() => ({})),
 }));
 vi.mock('~/core/theme/useUserThemeOverrides', () => ({
-    useUserThemeOverrides: () => ({ overrides: ref({ colors: { enabled: false } }), set: vi.fn() }),
+    useUserThemeOverrides: () => ({
+        overrides: ref({ colors: { enabled: false } }),
+        activeMode: ref('light'),
+        scope: ref(0),
+        set: vi.fn(),
+        setForMode: vi.fn(),
+    }),
 }));
 vi.mock('~/core/search/useModelSearch', () => ({
     useModelSearch: () => ({ query: ref(''), results: ref([]), ready: ref(true) }),

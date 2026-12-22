@@ -112,10 +112,22 @@ export async function deleteSavedTheme(db: Or3DB, preset: SavedTheme, guard: Sto
     await tombstoneKvByName(preset.id, db, { ...guard, ifClock: preset.revision });
 }
 
-/** True when the current base theme and both modes are exactly what the preset would restore. */
+const appearance = savedTheme.pick({ baseTheme: true, light: true, dark: true });
+const fingerprints = new WeakMap<SavedTheme, string | undefined>();
+
+export function appearanceFingerprint(value: Omit<SavedThemeInput, 'name'>): string | undefined {
+    const parsed = appearance.safeParse(value);
+    return parsed.success ? JSON.stringify(parsed.data) : undefined;
+}
+
+/** Presets are immutable snapshots replaced by the live query on each revision. */
+export function presetFingerprint(preset: SavedTheme) {
+    if (!fingerprints.has(preset)) fingerprints.set(preset, appearanceFingerprint(preset));
+    return fingerprints.get(preset);
+}
+
 export function matchesSavedTheme(preset: SavedTheme, current: SavedThemeInput): boolean {
     if (preset.baseTheme !== current.baseTheme) return false;
-    const parsed = savedTheme.safeParse({ ...current, name: preset.name, version: 1 });
-    const { id: _id, revision: _revision, ...stored } = preset;
-    return parsed.success && JSON.stringify(parsed.data) === JSON.stringify(stored);
+    const fingerprint = appearanceFingerprint(current);
+    return fingerprint !== undefined && fingerprint === presetFingerprint(preset);
 }

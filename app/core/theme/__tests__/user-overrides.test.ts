@@ -1,5 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { useUserThemeOverrides } from '../useUserThemeOverrides';
+import { effectScope } from 'vue';
+import { backgroundInvalidationRevision } from '../backgrounds';
+import { useThemeEditTimers, useUserThemeOverrides } from '../useUserThemeOverrides';
 import type {
     UserFontChoice,
     UserThemeOverrides,
@@ -71,7 +73,80 @@ describe('useUserThemeOverrides', () => {
     });
 
     afterEach(() => {
+        vi.useRealTimers();
         vi.restoreAllMocks();
+    });
+
+    it('reapplies contrast and mode changes without overwriting another tab', async () => {
+        vi.useFakeTimers();
+        const writes = vi.spyOn(localStorageMock, 'setItem');
+        const api = useUserThemeOverrides();
+        const store = (globalThis as any).__or3UserThemeOverrides;
+        const observer = vi.mocked(MutationObserver).mock.calls.at(-1)![0];
+        const revision = store.revision;
+        document.documentElement.className = 'light-high-contrast';
+        observer([], store.observer);
+        expect(store.revision).toBeGreaterThan(revision);
+        store.themePlugin.resolversVersion.value++;
+        api.switchMode('dark');
+        api.reapply();
+        await vi.advanceTimersByTimeAsync(100);
+        expect(writes).not.toHaveBeenCalled();
+        api.setForMode('light', { typography: { baseFontPx: 20 } });
+        await vi.advanceTimersByTimeAsync(100);
+        expect(writes).toHaveBeenCalledExactlyOnceWith('or3:user-theme-overrides:light', expect.any(String));
+    });
+
+    it('persists only edits across palette revisions, reset, reload and removal', async () => {
+        vi.useFakeTimers();
+        const api = useUserThemeOverrides();
+        const key = 'or3:user-theme-overrides:light:one';
+        const original = { light: { primary: '#111111', secondary: '#222222' }, dark: {} };
+        const updated = { light: { primary: '#333333', secondary: '#444444' }, dark: {} };
+        api.setWorkspacePalette('one', original);
+        await vi.advanceTimersByTimeAsync(60);
+        expect(localStorageMock.getItem(key)).toBeNull();
+        api.set({ colors: { primary: '#abcdef' } });
+        api.setWorkspacePalette('one', updated);
+        expect(api.light.value.colors).toEqual({ enabled: true, primary: '#abcdef', secondary: '#444444' });
+        api.setWorkspacePalette(undefined);
+        expect(JSON.parse(localStorageMock.getItem(key)!)).toEqual({ colors: { primary: '#abcdef' } });
+        api.setWorkspacePalette('one', updated);
+        expect(api.light.value.colors?.primary).toBe('#abcdef');
+        api.reset();
+        expect(api.light.value.colors).toEqual({ enabled: true, ...updated.light });
+        api.setWorkspacePalette('one');
+        expect(api.light.value.colors).toEqual({ enabled: false });
+    });
+
+    it('retains shared hashes across mode edits and preset moves until the last reference goes', () => {
+        const api = useUserThemeOverrides();
+        const layer = { url: 'internal-file://shared' };
+        const start = backgroundInvalidationRevision.value;
+        api.applyPreset({ backgrounds: { sidebar: layer } }, { backgrounds: { sidebar: layer } });
+        api.reset('dark');
+        api.applyPreset({}, { backgrounds: { content: { base: layer } } });
+        expect(backgroundInvalidationRevision.value).toBe(start);
+        api.reset('dark');
+        expect(backgroundInvalidationRevision.value).toBe(start + 1);
+    });
+
+    it('flushes separate slider edits to their original mode and cancels on workspace change', async () => {
+        vi.useFakeTimers();
+        const api = useUserThemeOverrides();
+        const scope = effectScope();
+        const edits = scope.run(useThemeEditTimers)!;
+        edits.schedule('content:opacity', { backgrounds: { content: { base: { opacity: 0.2 } } } }, 70);
+        edits.schedule('sidebar:opacity', { backgrounds: { sidebar: { opacity: 0.4 } } }, 70);
+        api.switchMode('dark');
+        expect(api.light.value.backgrounds?.sidebar?.opacity).toBe(0.4);
+        expect(api.light.value.backgrounds?.content?.base?.opacity).toBe(0.2);
+        expect(api.dark.value.backgrounds?.sidebar).toBeUndefined();
+        edits.schedule('font', { typography: { baseFontPx: 23 } }, 70);
+        api.setWorkspacePalette('other');
+        await vi.advanceTimersByTimeAsync(100);
+        expect(api.dark.value.typography?.baseFontPx).toBeUndefined();
+        scope.stop();
     });
 
     it('initializes with empty overrides when no data exists', () => {

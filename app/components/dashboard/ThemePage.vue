@@ -78,7 +78,7 @@
 
 <script setup lang="ts">
 import { makeLeavingInert } from '~/utils/motion';
-import { nextTick, ref } from 'vue';
+import { nextTick, reactive, ref } from 'vue';
 import { useIcon } from '#imports';
 
 type ThemeSectionId =
@@ -89,38 +89,38 @@ type ThemeSectionId =
     | 'backgrounds'
     | 'advanced';
 
-const sections: Array<{
+const sections: ReadonlyArray<{
     id: ThemeSectionId;
     label: string;
     icon: string;
-}> = [
+}> = reactive([
     {
         id: 'theme',
         label: 'Theme',
-        icon: useIcon('ui.sparkles').value,
+        icon: useIcon('ui.sparkles'),
     },
-    { id: 'colors', label: 'Colors', icon: useIcon('ui.view').value },
+    { id: 'colors', label: 'Colors', icon: useIcon('ui.view') },
     {
         id: 'typography',
         label: 'Typography',
-        icon: useIcon('editor.insert.text').value,
+        icon: useIcon('editor.insert.text'),
     },
     {
         id: 'shape',
         label: 'Shape',
-        icon: useIcon('ui.settings').value,
+        icon: useIcon('ui.settings'),
     },
     {
         id: 'backgrounds',
         label: 'Backgrounds',
-        icon: useIcon('dashboard.images').value,
+        icon: useIcon('dashboard.images'),
     },
     {
         id: 'advanced',
         label: 'Advanced',
-        icon: useIcon('chat.tool.wrench').value,
+        icon: useIcon('chat.tool.wrench'),
     },
-];
+] as const);
 
 const activeSection = ref<ThemeSectionId>('theme');
 

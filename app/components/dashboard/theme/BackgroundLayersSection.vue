@@ -87,7 +87,7 @@
                 @upload="(file: File) => handleLayerUpload(file, activeLayer.key)"
                 @choose="pickerOpen = true"
                 @remove="setLayer(activeLayer.key, { url: null, opacity: 0 })"
-                @apply-preset="(url: string, opacity: number) => setLayer(activeLayer.key, { url, opacity })"
+                @apply-preset="setLayer(activeLayer.key, themePatternLayer())"
             />
         </div>
 
@@ -136,12 +136,11 @@
 
 <script setup lang="ts">
 import { presentError } from '~~/shared/errors';
-import { reactive, computed, ref, watch } from 'vue';
+import { onBeforeUnmount, reactive, computed, ref, watch } from 'vue';
 import { useToast } from '#imports';
-import { useUserThemeOverrides } from '~/core/theme/useUserThemeOverrides';
+import { useThemeEditTimers, useUserThemeOverrides } from '~/core/theme/useUserThemeOverrides';
 import { useThemeOverrides } from '~/composables/useThemeResolver';
-import { useDebounceFn } from '@vueuse/core';
-import { isBrowser } from '~/utils/env';
+import { captureImageOwner } from '~/utils/files/image-originals';
 import { createOrRefFile } from '~/db/files';
 import { useResolvedThemeAsset } from '~/core/theme/useResolvedThemeAsset';
 import {
@@ -155,7 +154,7 @@ import { APPEARANCE_SETTING_DESCRIPTIONS } from '~/core/theme/appearance-setting
 import {
     BACKGROUND_AREAS,
     BACKGROUND_AREA_LABELS,
-    BACKGROUND_AREA_PATTERNS,
+    themePatternLayer,
     readBackgroundArea,
     backgroundAreaPatch,
     chosenImageLayer,
@@ -185,7 +184,7 @@ const messageButtonOptions = [
         help: APPEARANCE_SETTING_DESCRIPTIONS.chat.assistantActionsInside,
     },
 ] as const;
-const chevronIcon = useIcon('ui.chevron.right').value;
+const chevronIcon = useIcon('ui.chevron.right');
 const copyButtonOverride = useThemeOverrides({
     component: 'button', context: 'dashboard', identifier: 'dashboard.theme.copy-color', isNuxtUI: true,
 });
@@ -200,13 +199,51 @@ const copyButtonProps = computed(() => {
     };
 });
 
+const edits = useThemeEditTimers();
+const revisions = { content: 0, overlay: 0, sidebar: 0 };
+function invalidateSelections() {
+    pickerOpen.value = false;
+    for (const area of BACKGROUND_AREAS) revisions[area]++;
+}
+watch([themeApi.activeMode, themeApi.scope], invalidateSelections, { flush: 'sync' });
+onBeforeUnmount(invalidateSelections);
+
+function beginSelection(area: BackgroundArea) {
+    const owner = captureImageOwner();
+    const targetMode = themeApi.activeMode.value;
+    const revision = ++revisions[area];
+    const current = () => owner.current() && revision === revisions[area]
+        && targetMode === themeApi.activeMode.value;
+    return {
+        current,
+        assertCurrent() {
+            if (!current()) throw new Error('Background selection expired');
+        },
+        apply(hash: string) {
+            if (!current()) return;
+            const layer = chosenImageLayer(hash, local[area].opacity);
+            themeApi.setForMode(targetMode, backgroundAreaPatch(area, layer));
+            toast.add({
+                title: 'Background image applied',
+                description: 'Saved for this color mode.',
+                color: 'success',
+            });
+        },
+    };
+}
+
 function setLayer(area: BackgroundArea, change: Partial<UserBackgroundLayer>) {
+    if ('url' in change) {
+        revisions[area]++;
+        edits.cancel(`${area}:opacity`);
+        edits.cancel(`${area}:sizePx`);
+    }
     set(backgroundAreaPatch(area, change));
 }
 
 function sliderValues(area: BackgroundArea) {
     const layer = readBackgroundArea(overrides.value, area);
-    return { opacity: layer?.opacity || 0, sizePx: layer?.sizePx || 240 };
+    return { opacity: layer?.opacity || 0, sizePx: layer?.sizePx ?? 150 };
 }
 
 const local = reactive({
@@ -219,15 +256,9 @@ watch(
     (values) => BACKGROUND_AREAS.forEach((area, index) => Object.assign(local[area], values[index]))
 );
 
-// Opacity and size each have their own debounce window across the editor.
-const commitSlider = {
-    opacity: useDebounceFn((area: BackgroundArea, opacity: number) => setLayer(area, { opacity }), 70),
-    sizePx: useDebounceFn((area: BackgroundArea, sizePx: number) => setLayer(area, { sizePx }), 70),
-};
-
-function updateSlider(area: BackgroundArea, key: keyof typeof commitSlider, value: number) {
+function updateSlider(area: BackgroundArea, key: 'opacity' | 'sizePx', value: number) {
     local[area][key] = value;
-    commitSlider[key](area, value);
+    edits.schedule(`${area}:${key}`, backgroundAreaPatch(area, { [key]: value }), 70);
 }
 
 const presentation = {
@@ -250,15 +281,15 @@ const editors = BACKGROUND_AREAS.map((area) => {
     const layer = computed(() => readBackgroundArea(overrides.value, area));
     const url = computed(() => layer.value?.url || null);
     const resolved = useResolvedThemeAsset(url);
-    const preset = { label: 'Default', ...BACKGROUND_AREA_PATTERNS[area] };
-    const presets = [preset];
+    const presets = [{ label: 'Default', src: '', opacity: 0 }];
     const previewStyle = computed(() => {
-        const fit = !!layer.value?.fit;
-        const repeat = layer.value?.repeat === 'repeat' && !fit;
+        const fit = layer.value?.fit;
+        const variable = details.cssVariable;
         return {
-            backgroundImage: `url(${resolved.value || getCssVarUrl(details.cssVariable) || ''})`,
-            backgroundRepeat: repeat ? 'repeat' : 'no-repeat',
-            backgroundSize: fit ? 'cover' : repeat ? `${local[area].sizePx}px` : 'contain',
+            backgroundImage: resolved.value ? `url("${resolved.value}")` : `var(${variable})`,
+            backgroundRepeat: layer.value?.repeat ?? `var(${variable}-repeat)`,
+            backgroundSize: fit ? 'cover' : fit === false || layer.value?.sizePx !== undefined
+                ? `${local[area].sizePx}px` : `var(${variable}-size)`,
             backgroundPosition: 'center',
         } as const;
     });
@@ -274,7 +305,7 @@ const editors = BACKGROUND_AREAS.map((area) => {
         color: layer.value?.color || '',
         previewStyle: previewStyle.value,
         presets,
-        sourceLabel: !url.value ? details.emptyLabel : url.value === preset.src ? 'Theme pattern' : 'Custom image',
+        sourceLabel: layer.value?.url === null ? 'No image' : url.value ? 'Custom image' : details.emptyLabel,
     }));
 });
 const layerEditors = computed(() => editors.map((editor) => editor.value));
@@ -287,23 +318,6 @@ const activeLayer = computed(
 
 function toggleBackgrounds() {
     set({ backgrounds: { enabled: !bgEnabled.value } });
-    themeApi.reapply();
-}
-
-function getCssVarUrl(cssVar: string): string | null {
-    if (!isBrowser()) return null;
-    const computed = getComputedStyle(document.documentElement);
-    const value = computed.getPropertyValue(cssVar).trim();
-    if (!value) return null;
-    const m = value.match(/url\((['"]?)(.*?)\1\)/);
-    const raw = m?.[2];
-    if (!raw) return null;
-    try {
-        const u = new URL(raw, window.location.origin);
-        return u.pathname + u.search + u.hash;
-    } catch {
-        return raw;
-    }
 }
 
 function showUploadError(description: string) {
@@ -314,31 +328,24 @@ function showUploadError(description: string) {
     });
 }
 
-function applyStoredImage(which: BackgroundArea, hash: string) {
-    // Photos are usually meant as a single cover image, not a tiny tiled pattern.
-    const layer = chosenImageLayer(hash, local[which].opacity);
-    setLayer(which, layer);
-    local[which].opacity = layer.opacity!;
-}
-
 async function applyChosenImage(which: BackgroundArea, hash: string) {
-    // The picker lists only images, but the row may be deleted before the click lands.
-    if (!(await getBackgroundImageMeta(hash))) {
-        showUploadError('That image is no longer in this workspace.');
-        return;
+    const selection = beginSelection(which);
+    try {
+        const meta = await getBackgroundImageMeta(hash);
+        if (!selection.current()) return;
+        if (!meta) return showUploadError('That image is no longer in this workspace.');
+        selection.apply(hash);
+    } catch {
+        if (selection.current()) showUploadError('Could not read that image.');
     }
-    applyStoredImage(which, hash);
-    toast.add({
-        title: 'Background image applied',
-        description: 'Saved for this color mode.',
-        color: 'success',
-    });
 }
 
 // File upload handler with security validation
 async function handleLayerUpload(file: File, which: BackgroundArea) {
+    const selection = beginSelection(which);
     try {
         const header = new Uint8Array(await file.slice(0, 12).arrayBuffer());
+        if (!selection.current()) return;
         const validation = validateBackgroundImageFile({
             type: file.type,
             size: file.size,
@@ -368,15 +375,11 @@ async function handleLayerUpload(file: File, which: BackgroundArea) {
 
         const meta = await createOrRefFile(
             uploadFile,
-            uploadFile.name || 'upload'
+            uploadFile.name || 'upload',
+            { assertCurrent: selection.assertCurrent }
         );
-        applyStoredImage(which, meta.hash);
-
-        toast.add({
-            title: 'Background image applied',
-            description: 'Saved for this color mode.',
-            color: 'success',
-        });
+        if (!selection.current()) return;
+        selection.apply(meta.hash);
 
         if (import.meta.dev) {
             console.log(
@@ -385,6 +388,7 @@ async function handleLayerUpload(file: File, which: BackgroundArea) {
             );
         }
     } catch (e: unknown) {
+        if (!selection.current()) return;
         const message = presentError(e, { fallbackMessage: 'Please try again.' }).message;
         showUploadError(message);
         console.error('[BackgroundLayersSection] Upload failed:', message);

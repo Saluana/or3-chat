@@ -27,12 +27,10 @@ export const BACKGROUND_AREA_LABELS: Record<BackgroundArea, string> = {
     sidebar: 'Sidebar Background',
 };
 
-/** Theme pattern each area falls back to ("theme" in the chat tool). */
-export const BACKGROUND_AREA_PATTERNS: Record<BackgroundArea, { src: string; opacity: number }> = {
-    content: { src: '/bg-repeat.v2.webp', opacity: 0.08 },
-    overlay: { src: '/bg-repeat-2.v2.webp', opacity: 0.125 },
-    sidebar: { src: '/sidebar-repeater.v2.webp', opacity: 0.1 },
-};
+/** An explicit undefined URL restores inheritance. Null means hide the image. */
+export function themePatternLayer(): Partial<UserBackgroundLayer> {
+    return { url: undefined };
+}
 
 /** Opacity floor so a 0% leftover from "Remove" does not hide a newly chosen image. */
 export const MIN_CHOSEN_IMAGE_OPACITY = 0.35;

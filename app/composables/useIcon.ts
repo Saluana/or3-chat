@@ -1,7 +1,10 @@
-import { computed, toValue, type MaybeRefOrGetter } from 'vue';
+import { computed, toValue, type ComputedRef, type MaybeRefOrGetter } from 'vue';
 import { useNuxtApp } from '#app';
-import { useThemeResolver } from './useThemeResolver';
+import type { IconRegistry } from '~/theme/_shared/icon-registry';
 import type { IconToken } from '~/config/icon-tokens';
+
+// Each SSR request provides its own registry. Only static tokens share a computed.
+const icons = new WeakMap<IconRegistry, Map<IconToken, ComputedRef<string>>>();
 
 /**
  * Reactive composable to resolve icon tokens based on the current theme.
@@ -20,17 +23,19 @@ import type { IconToken } from '~/config/icon-tokens';
  * ```
  */
 export const useIcon = (token: MaybeRefOrGetter<IconToken>) => {
-    const { $iconRegistry } = useNuxtApp();
-    const { activeTheme } = useThemeResolver();
-
-    return computed(() => {
-        // $iconRegistry is typed loosely in Nuxt plugins, but we know the shape
-        interface IconRegistry {
-            resolve: (token: IconToken, theme: string) => string;
-        }
-        const registry = $iconRegistry as IconRegistry;
-        // Registry uses a reactive Map internally, so accessing resolve -> themes.get()
-        // will automatically track the dependency on the specific theme's icons.
-        return registry.resolve(toValue(token), activeTheme.value);
-    });
+    const registry = useNuxtApp().$iconRegistry as IconRegistry;
+    if (typeof token !== 'string') {
+        return computed(() => registry.resolve(toValue(token)));
+    }
+    let cache = icons.get(registry);
+    if (!cache) {
+        cache = new Map();
+        icons.set(registry, cache);
+    }
+    let icon = cache.get(token);
+    if (!icon) {
+        icon = computed(() => registry.resolve(token));
+        cache.set(token, icon);
+    }
+    return icon;
 };

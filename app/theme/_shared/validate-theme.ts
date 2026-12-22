@@ -23,6 +23,7 @@ import type {
 } from './types';
 import { THEME_BEHAVIOR_PATH, THEME_COMPONENT_CONTRACT_VERSION, THEME_TYPE_ROLES } from './types';
 import { ThemeChatEmptyStateSchema } from './chat-empty-state';
+import { isSafeCssValue, THEME_TOKEN_KEY, themeSelectorBranches } from './css-safety';
 import { colorTokenVariable } from './design-token-registry';
 import { WorkspaceProfileV1Schema } from '../../core/workspace-profiles/schema';
 
@@ -100,18 +101,25 @@ export function validateThemeDefinition(
             }
         }
 
+        const legacy = config as ThemeDefinition & { palette?: unknown; darkColors?: unknown };
         for (const [palette, code, label] of [
             [config.colors, 'THEME_005', 'Color'],
             [config.colors.dark, 'THEME_006', 'Dark mode color'],
+            [legacy.palette, 'THEME_005', 'Palette color'],
+            [legacy.darkColors, 'THEME_006', 'Dark color'],
         ] as const) {
-            if (!palette) continue;
+            if (palette === undefined) continue;
+            if (!palette || typeof palette !== 'object' || Array.isArray(palette)) {
+                error(code, `${label} palette must be an object`);
+                continue;
+            }
             for (const [key, value] of Object.entries(palette)) {
-                if (code === 'THEME_005' && key === 'dark') continue;
-                if (
-                    typeof value === 'string' &&
-                    !isValidColor(value) &&
-                    !isTokenReferencingColor(value)
-                ) {
+                if (palette === config.colors && key === 'dark') continue;
+                if (!THEME_TOKEN_KEY.test(key)) {
+                    error(code, `Unsafe ${label} key "${key}"`);
+                } else if (typeof value !== 'string') {
+                    error(code, `${label} "${key}" must be a CSS color string`);
+                } else if (!isValidColor(value) && !isTokenReferencingColor(value)) {
                     error(
                         code,
                         `${label} "${key}" has invalid format: "${value}"`,
@@ -174,7 +182,10 @@ export function validateThemeDefinition(
 
     if (config.cssSelectors) {
         for (const [selector, value] of Object.entries(config.cssSelectors)) {
-            if (value.style) {
+            if (!themeSelectorBranches(selector)) {
+                error('THEME_033', `Invalid or unsafe CSS selector "${selector}"`);
+            }
+            if (value?.style) {
                 validateStyleMap(value.style, `cssSelectors["${selector}"].style`, error);
             }
         }
@@ -194,6 +205,20 @@ export function validateThemeDefinition(
         }
     }
 
+    for (const [path, fonts] of [['fonts', config.fonts], ['fonts.dark', config.fonts?.dark]] as const) {
+        if (fonts === undefined) continue;
+        if (!fonts || typeof fonts !== 'object' || Array.isArray(fonts)) {
+            error('THEME_034', `${path} must be an object`);
+            continue;
+        }
+        for (const [key, value] of Object.entries(fonts)) {
+            if (key === 'dark' && path === 'fonts') continue;
+            if (!isSafeCssValue(value) || !/^[\p{L}\p{N} _,'".()-]+$/u.test(value) ||
+                /(?<!\bvar)\(/i.test(value)) {
+                error('THEME_034', `${path}.${key} must be a safe CSS font value`);
+            }
+        }
+    }
     validateAppearanceTokens(config, error);
     const emptyState = ThemeChatEmptyStateSchema.safeParse(config.chatEmptyState);
     if (!emptyState.success) for (const issue of emptyState.error.issues) {
@@ -214,6 +239,12 @@ export function validateThemeDefinition(
             location: string
         ) => {
             if (!layer) return;
+            if (layer.image != null && !isLocalThemeImage(layer.image)) {
+                error('THEME_035', `${location}.image must be a local theme asset`);
+            }
+            if (layer.color !== undefined && !isValidColor(layer.color) && !isTokenReferencingColor(layer.color)) {
+                error('THEME_035', `${location}.color must be a CSS color string`);
+            }
             if (layer.opacity !== undefined) {
                 if (layer.opacity < 0 || layer.opacity > 1) {
                     warn(
@@ -409,7 +440,7 @@ function validateAppearanceTokens(
         }
         for (const key of ['ringColor', 'insetColor'] as const) {
             const color = focus?.[key];
-            if (color !== undefined && !isValidColor(color) && !isSafeCssReference(color)) {
+            if (color !== undefined && !isValidColor(color) && !isTokenReferencingColor(color)) {
                 error('THEME_026', `${mode}.${key} must be a safe CSS color or token reference`);
             }
         }
@@ -479,9 +510,9 @@ function validateAppearanceTokens(
  * literal or a token reference. Resolved by the browser, so user edits to the
  * referenced tokens flow through.
  */
-function isTokenReferencingColor(value: string): boolean {
+function isTokenReferencingColor(value: unknown): boolean {
+    if (!isSafeCssValue(value)) return false;
     const trimmed = value.trim();
-    if (!isSafeCssValue(trimmed)) return false;
     if (isSafeCssReference(trimmed)) return true;
     const mix = /^color-mix\(\s*in\s+[a-z-]+(?:\s+(?:shorter|longer|increasing|decreasing)\s+hue)?\s*,(.*)\)$/is.exec(trimmed);
     if (!mix) return false;
@@ -564,14 +595,17 @@ function isSafeLength(value: string, options: { allowNegative?: boolean } = {}):
 }
 
 function isSafeCssReference(value: string): boolean {
-    return /^var\(--[a-z0-9-]+(?:\s*,\s*[^;{}]+)?\)$/i.test(value.trim());
+    return /^var\(\s*--[a-z0-9_-]+\s*(?:\s*,\s*[^;{}]+)?\)$/i.test(value.trim());
 }
 
-function isSafeCssValue(value: string): boolean {
-    return (
-        value.trim().length > 0 &&
-        !/[;{}]|@import|expression\s*\(|javascript:|url\s*\(/i.test(value)
-    );
+function isLocalThemeImage(value: unknown): boolean {
+    if (typeof value !== 'string' || !value || /[\s\\'"()<>;{}\x00-\x1f]/.test(value)) return false;
+    if (/^internal-file:\/\/[\w:-]+$/.test(value)) return true;
+    // Source themes use new URL('./assets/...', import.meta.url) in Node and Vite.
+    if (/^file:\/\/\//.test(value) || (typeof location !== 'undefined' && value.startsWith(location.origin + '/'))) {
+        return /\/app\/theme\/[\w-]+\/assets\/[\w./%-]+$/.test(value) && !value.includes('..');
+    }
+    return !value.startsWith('//') && !value.includes(':') && !value.split('/').includes('..');
 }
 
 function validateStyleMap(
@@ -593,85 +627,46 @@ function validateStyleMap(
     }
 }
 
-/**
- * Check if a string is a valid CSS color
- * Note: This is a basic validation that covers common formats.
- * For production use, consider using a dedicated CSS color parsing library.
- */
-function isValidColor(color: string): boolean {
-    const trimmed = color.trim();
-    const css = (globalThis as {
-        CSS?: { supports?: (property: string, value: string) => boolean };
-    }).CSS;
+// CSS named colors are identical in the compiler and the browser.
+const colorKeywords = new Set(`
+aliceblue antiquewhite aqua aquamarine azure beige bisque black blanchedalmond blue blueviolet
+brown burlywood cadetblue chartreuse chocolate coral cornflowerblue cornsilk crimson cyan
+darkblue darkcyan darkgoldenrod darkgray darkgreen darkgrey darkkhaki darkmagenta
+darkolivegreen darkorange darkorchid darkred darksalmon darkseagreen darkslateblue
+darkslategray darkslategrey darkturquoise darkviolet deeppink deepskyblue dimgray dimgrey
+dodgerblue firebrick floralwhite forestgreen fuchsia gainsboro ghostwhite gold goldenrod gray
+green greenyellow grey honeydew hotpink indianred indigo ivory khaki lavender lavenderblush
+lawngreen lemonchiffon lightblue lightcoral lightcyan lightgoldenrodyellow lightgray
+lightgreen lightgrey lightpink lightsalmon lightseagreen lightskyblue lightslategray
+lightslategrey lightsteelblue lightyellow lime limegreen linen magenta maroon mediumaquamarine
+mediumblue mediumorchid mediumpurple mediumseagreen mediumslateblue mediumspringgreen
+mediumturquoise mediumvioletred midnightblue mintcream mistyrose moccasin navajowhite navy
+oldlace olive olivedrab orange orangered orchid palegoldenrod palegreen paleturquoise
+palevioletred papayawhip peachpuff peru pink plum powderblue purple rebeccapurple red
+rosybrown royalblue saddlebrown salmon sandybrown seagreen seashell sienna silver skyblue
+slateblue slategray slategrey snow springgreen steelblue tan teal thistle tomato turquoise
+violet wheat white whitesmoke yellow yellowgreen
+transparent currentcolor inherit initial unset
+`.trim().split(/\s+/));
 
-    // CSS.supports() accepts any value containing var(), so token references
-    // are checked structurally by isTokenReferencingColor() instead.
-    if (
-        typeof css?.supports === 'function' &&
-        !/\bvar\(/i.test(trimmed) &&
-        css.supports('color', trimmed)
-    ) {
-        return true;
-    }
+const channel = /^(?:none|[+-]?(?:\d*\.)?\d+(?:e[+-]?\d+)?%?)$/i;
+const hue = /^(?:none|[+-]?(?:\d*\.)?\d+(?:e[+-]?\d+)?(?:deg|rad|grad|turn)?)$/i;
 
-    // Hex colors: #rgb, #rrggbb, #rrggbbaa, #rgba
-    if (
-        /^#([0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/.test(
-            trimmed
-        )
-    ) {
-        return true;
-    }
-
-    // RGB/RGBA with proper format validation
-    // Matches: rgb(0, 0, 0), rgba(0, 0, 0, 0.5), rgb(0 0 0), rgb(0 0 0 / 50%)
-    if (
-        /^rgba?\s*\(\s*[\d.%]+\s*[,\s]\s*[\d.%]+\s*[,\s]\s*[\d.%]+\s*(?:[,/]\s*[\d.%]+)?\s*\)$/i.test(
-            trimmed
-        )
-    ) {
-        return true;
-    }
-
-    // HSL/HSLA with proper format validation
-    // Matches: hsl(0, 0%, 0%), hsla(0, 0%, 0%, 0.5), hsl(0 0% 0%), hsl(0 0% 0% / 50%)
-    if (
-        /^hsla?\s*\(\s*[\d.]+(?:deg|grad|rad|turn)?\s*[,\s]\s*[\d.%]+\s*[,\s]\s*[\d.%]+\s*(?:[,/]\s*[\d.%]+)?\s*\)$/i.test(
-            trimmed
-        )
-    ) {
-        return true;
-    }
-
-    // CSS color keywords (comprehensive list of common keywords)
-    const keywords = [
-        'transparent',
-        'currentcolor',
-        'inherit',
-        'initial',
-        'unset',
-        'black',
-        'white',
-        'red',
-        'green',
-        'blue',
-        'yellow',
-        'cyan',
-        'magenta',
-        'gray',
-        'grey',
-        'silver',
-        'maroon',
-        'olive',
-        'lime',
-        'aqua',
-        'teal',
-        'navy',
-        'fuchsia',
-        'purple',
-        'orange',
-        'pink',
-        'brown',
-    ];
-    return keywords.includes(trimmed.toLowerCase());
+function isValidColor(color: unknown): boolean {
+    if (!isSafeCssValue(color)) return false;
+    const value = color.trim().toLowerCase();
+    if (colorKeywords.has(value) || /^#(?:[a-f0-9]{3,4}|[a-f0-9]{6}|[a-f0-9]{8})$/.test(value)) return true;
+    const match = /^(rgba?|hsla?|(?:ok)?l(?:ab|ch))\(([^()]+)\)$/.exec(value);
+    if (!match) return false;
+    const fn = match[1]!;
+    const body = match[2]!.trim();
+    const legacy = body.includes(',');
+    if (legacy && !/^(rgb|hsl)/.test(fn)) return false;
+    const parts = legacy ? body.split(/\s*,\s*/) : body.split(/\s*\/\s*/);
+    const channels = legacy ? parts.slice(0, 3) : parts[0]!.split(/\s+/);
+    const alpha = legacy ? parts[3] : parts[1];
+    if (parts.length > (legacy ? 4 : 2) || (alpha !== undefined && !channel.test(alpha))) return false;
+    const hueIndex = fn.startsWith('hsl') ? 0 : fn.endsWith('ch') ? 2 : -1;
+    return channels.length === 3 && channels.every((part, index) =>
+        (index === hueIndex ? hue : channel).test(part));
 }

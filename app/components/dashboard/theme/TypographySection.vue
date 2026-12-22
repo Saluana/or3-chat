@@ -79,7 +79,6 @@
 
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
-import { useDebounceFn } from '@vueuse/core';
 import { APPEARANCE_SETTING_DESCRIPTIONS } from '~/core/theme/appearance-setting-descriptions';
 import { USER_FONT_OPTIONS } from '~/core/theme/font-options';
 import {
@@ -90,9 +89,10 @@ import type {
     UserFontChoice,
     UserThemeOverrides,
 } from '~/core/theme/user-overrides-types';
-import { useUserThemeOverrides } from '~/core/theme/useUserThemeOverrides';
+import { useThemeEditTimers, useUserThemeOverrides } from '~/core/theme/useUserThemeOverrides';
 
-const { overrides, set } = useUserThemeOverrides();
+const { overrides, set, activeMode, scope } = useUserThemeOverrides();
+const edits = useThemeEditTimers();
 const descriptions = APPEARANCE_SETTING_DESCRIPTIONS.typography;
 
 // Without an override, show the size the active theme actually renders.
@@ -127,15 +127,10 @@ function setUiScale(event: Event) {
     if (isUiScaleChoice(value)) set({ typography: { uiScale: value } });
 }
 
-const commitFontSize = useDebounceFn(
-    (value: number) => set({ typography: { baseFontPx: value } }),
-    70
-);
-
 function onFontSizeRange(event: Event) {
     const value = Number((event.currentTarget as HTMLInputElement).value);
     localBaseFontPx.value = value;
-    commitFontSize(value);
+    edits.schedule('baseFontPx', { typography: { baseFontPx: value } }, 70);
 }
 
 function setFontChoice(
@@ -151,10 +146,11 @@ function setFontChoice(
 }
 
 watch(
-    () => overrides.value.typography?.baseFontPx,
-    (newValue) => {
-        if (newValue !== undefined) localBaseFontPx.value = newValue;
-    }
+    [activeMode, scope, () => overrides.value.typography?.baseFontPx],
+    ([, , newValue]) => {
+        localBaseFontPx.value = newValue ?? themeBaseFontPx();
+    },
+    { flush: 'post' }
 );
 </script>
 

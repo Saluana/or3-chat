@@ -113,7 +113,8 @@ import AppModal from '~/components/ui/AppModal.vue';
 import PaletteImageThumb from '~/components/search/PaletteImageThumb.vue';
 import { listBackgroundImages } from '~/core/theme/background-image-library';
 import { getLocalWorkspaceSession } from '~/composables/auth/useLocalWorkspaceSession';
-import { getWorkspaceGeneration, subscribeActiveWorkspaceDb } from '~/db/client';
+import { captureImageOwner } from '~/utils/files/image-originals';
+import { subscribeActiveWorkspaceDb } from '~/db/client';
 import type { FileMeta } from '~/db/schema';
 import { useIcon } from '~/composables/useIcon';
 
@@ -158,10 +159,10 @@ const selectionLabel = computed(() => {
 
 async function load() {
     const token = ++loadToken;
-    const generation = getWorkspaceGeneration();
+    const owner = captureImageOwner();
     const term = query.value;
     const pageSize = limit.value;
-    const current = () => token === loadToken && props.open && generation === getWorkspaceGeneration()
+    const current = () => token === loadToken && props.open && owner.current()
         && term === query.value && pageSize === limit.value;
     loading.value = true;
     failed.value = false;
@@ -193,7 +194,9 @@ function invalidate() {
     loading.value = false;
 }
 
+let pickerOwner: ReturnType<typeof captureImageOwner> | undefined;
 watch(() => props.open, open => {
+    pickerOwner = open ? captureImageOwner() : undefined;
     if (!open) {
         clearTimeout(timer);
         loadToken++;
@@ -219,6 +222,7 @@ watch([() => props.open, query, limit], ([open, term], [, previous]) => {
 }, { immediate: true });
 
 function resetScope() {
+    pickerOwner = undefined;
     invalidate();
     if (props.open) emit('update:open', false);
 }
@@ -230,7 +234,7 @@ watch(() => {
 onBeforeUnmount(() => { stopWorkspace(); invalidate(); });
 
 function apply(hash: string) {
-    if (!props.open || hash !== selectedHash.value && !images.value.some(image => image.hash === hash)) return;
+    if (!pickerOwner?.current() || !props.open || hash !== selectedHash.value && !images.value.some(image => image.hash === hash)) return;
     emit('select', hash);
     emit('update:open', false);
 }
@@ -239,7 +243,7 @@ function onUpload(event: Event) {
     const input = event.currentTarget as HTMLInputElement;
     const file = input.files?.[0];
     input.value = '';
-    if (!file || !props.open) return;
+    if (!file || !props.open || !pickerOwner?.current()) return;
     emit('upload', file);
     emit('update:open', false);
 }

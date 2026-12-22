@@ -14,3 +14,16 @@ describe('contained view document', () => {
         expect(containedViewCsp()).toContain(`script-src '${hash}' blob:;`);
     });
 });
+
+it('removes only tokens previously written by the contained relay', () => {
+    const script = CONTAINED_VIEW_DOCUMENT.split('<script>')[1]!;
+    const start = script.indexOf('let writtenTokens');
+    const end = script.indexOf('\n    }', start) + 6;
+    const values = new Map([['--private', 'keep']]);
+    const style = { setProperty: values.set.bind(values), removeProperty: values.delete.bind(values) };
+    const apply = new Function('document', 'let snapshot; ' + script.slice(start, end) +
+        ' return tokens => { snapshot = { theme: { mode: "light", tokens } }; theme(); };')({ documentElement: { style } });
+    apply({ '--old': 'red', '--shared': 'blue' });
+    apply({ '--shared': 'green' });
+    expect(Object.fromEntries(values)).toEqual({ '--private': 'keep', '--shared': 'green' });
+});

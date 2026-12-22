@@ -610,15 +610,18 @@ the configured workspace sync provider. A legacy
 cookie supplies the first SSR paint.
 
 ```ts
-const { selectedTheme, selectionSource, setSelectedTheme } = useThemeSelection();
+const { selectedTheme, setSelectedTheme, ensureLoaded, isLoaded } = useThemeSelection();
+await ensureLoaded();
+if (isLoaded()) console.log(selectedTheme.value);
 await setSelectedTheme('cyberpunk');
 ```
 
 `setSelectedTheme()` persists the preference; activate the appearance through
 `useThemeResolver().setActiveTheme()` or `$theme.setActiveTheme()`.
 
-`getThemeSelectionSync()` returns the current selection synchronously (with a
-localStorage fallback) for plugin initialization.
+`selectedTheme` is a read-only ref. Await `ensureLoaded()` before reading it.
+`isLoaded()` reports whether the current workspace loaded successfully. A
+failed read leaves it false so you can retry.
 
 ### Typed override helpers
 
@@ -641,12 +644,28 @@ Key APIs:
 
 - `set(name)` / `toggle()` / `get()` / `system()` for light/dark mode classes
 - `activeTheme` ref
-- `setActiveTheme(themeName)`
+- `setActiveTheme(themeName, isValid?, persist = true)` returns a `Promise<ThemeSwitchResult>` on the client. Pass `undefined, false` after the name to preview without saving. An optional `isValid` callback can cancel a stale request.
+- `prewarmTheme(themeName)` prepares client assets without activating or saving the theme.
 - `getResolver(themeName)`
 - `getTheme(themeName)`
 - `loadTheme(themeName)`
 - `resolversVersion` ref
 - `activeComponents` ref
+
+The client switch result has this shape.
+
+```ts
+interface ThemeSwitchResult {
+    ok: boolean;
+    status: 'applied' | 'noop' | 'superseded' | 'failed';
+    activeTheme: string;
+    reason?: string;
+    error?: unknown;
+}
+```
+
+`applied` and `noop` are successful. Ignore `superseded` when a newer request
+takes over. On `failed`, the current theme stays active.
 
 ### activeComponents
 

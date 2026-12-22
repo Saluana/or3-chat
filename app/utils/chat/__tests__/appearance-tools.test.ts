@@ -136,7 +136,7 @@ it('lists chat images first and applies a chosen image to several areas in one c
         { hash: 'chat-photo', name: 'IMG_4021.jpg', inChat: true },
         { hash: 'mountains', name: 'mountains.png', inChat: false },
     ]);
-    expect(inspected.backgrounds).toMatchObject({ enabled: false, areas: { content: { image: 'none' } } });
+    expect(inspected.backgrounds).toMatchObject({ enabled: false, areas: { content: { image: 'theme' } } });
 
     const applied = await execute('set_background_image', {
         mode: 'light', areas: ['content', 'sidebar'], image: 'chat-photo', opacity: 0.2,
@@ -151,7 +151,11 @@ it('lists chat images first and applies a chosen image to several areas in one c
     expect(theme.light.value.backgrounds?.content?.overlay?.url).toBeFalsy();
 
     expect((await execute('set_background_image', { mode: 'light', areas: ['sidebar'], image: 'theme' })).error).toBeUndefined();
-    expect(theme.light.value.backgrounds?.sidebar).toMatchObject({ url: '/sidebar-repeater.v2.webp', repeat: 'repeat', fit: false });
+    expect(theme.light.value.backgrounds?.sidebar).toBeUndefined();
+    await execute('set_background_image', {
+        mode: 'light', areas: ['content'], image: 'theme', opacity: 0.15,
+    });
+    expect(theme.light.value.backgrounds?.content?.base).toEqual({ opacity: 0.15 });
     expect((await execute('set_background_image', { mode: 'light', areas: ['content'], image: 'none' })).error).toBeUndefined();
     expect(theme.light.value.backgrounds?.content?.base).toMatchObject({ url: null, opacity: 0 });
 });

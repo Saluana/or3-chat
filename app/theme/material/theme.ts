@@ -108,9 +108,6 @@ export default defineTheme({
         labelSmall: { fontSize: '11px', lineHeight: '16px', fontWeight: 500, letterSpacing: '0.5px' },
     },
     stylesheets: ['~/theme/material/styles.css'],
-    customComponents: {
-        'chat-input': './components/ChatInput.vue',
-    },
     // Pointer-origin ripple (see behavior.ts and "State layers and ripple" in styles.css).
     behavior: './behavior.ts',
     componentContractVersion: 1,

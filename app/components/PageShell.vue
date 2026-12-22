@@ -3757,4 +3757,8 @@ useEventListener(window, 'or3:compact-thread', async (event: Event) => {
     contain: strict;
     overflow: hidden;
 }
+
+.workspace-pane-cached-hidden:not([data-swipe-preview]) {
+    content-visibility: hidden;
+}
 </style>

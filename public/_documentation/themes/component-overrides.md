@@ -97,6 +97,13 @@ Use stable class hooks rather than descendant chains or generated utility order.
 
 ## Chat input overrides
 
+Built-in themes render `ChatInputDropper` directly in a shared shell without
+wrapper components. Third-party `customComponents['chat-input']` wrappers must
+use `defineExpose` to forward these methods to the inner `ChatInputDropper` ref,
+preserving arguments and return values. Forward `captureDraft`, `getSendOptions`,
+`focus`, `setText`, `triggerSend`, `sendText`, `insertReference`, `attachFile`
+and `attachStoredFile`.
+
 For a visual wrapper, forward `$attrs` to the core composer once, including event listeners. If you implement your own sender, import `ChatInputSendPayload` from `~/components/chat/chat-input/send-payload`. Forward `registerResult`, the editor document and any confirmation fields so the composer can track the send outcome. Supply files in `attachments`. An empty array explicitly sends no files. The older `images` field is used only when `attachments` is absent or null.
 
 ## Dialogs and accessibility

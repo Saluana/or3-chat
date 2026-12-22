@@ -16,9 +16,10 @@
  * when the Nuxt config is evaluated, so a new theme's icons are picked up on
  * the next dev-server start (the icon API serves them in the meantime).
  */
-import { existsSync, readdirSync } from 'node:fs';
+import { existsSync, readdirSync, statSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
+import { flattenThemeIcons } from '../../app/theme/_shared/icon-map';
 import { optimize } from 'svgo';
 
 /** Structural subset of Iconify's `IconifyJSON` that Nuxt Icon accepts. */
@@ -84,7 +85,15 @@ export const THEME_ICON_MAP_FILE = 'icons.config.ts';
 function themeDirectories(themeRoot: string): string[] {
     if (!existsSync(themeRoot)) return [];
     return readdirSync(themeRoot, { withFileTypes: true })
-        .filter((entry) => entry.isDirectory() && !/^[_.]/.test(entry.name))
+        .filter((entry) => {
+            if (/^[_.]/.test(entry.name)) return false;
+            if (!entry.isSymbolicLink()) return entry.isDirectory();
+            try {
+                return statSync(join(themeRoot, entry.name)).isDirectory();
+            } catch {
+                return false;
+            }
+        })
         .map((entry) => entry.name)
         .sort();
 }
@@ -128,8 +137,7 @@ export async function loadThemeIconSources(themeRoot: string): Promise<ThemeIcon
         if (existsSync(mapFile)) {
             const map = await importDefault<Record<string, unknown>>(mapFile);
             const publicByPrefix = new Map<string, Set<string>>();
-            for (const icon of Object.values(map)) {
-                if (typeof icon !== 'string') continue;
+            for (const icon of Object.values(flattenThemeIcons(map))) {
                 tokenIcons.push(icon);
                 const normalized = toIconName(icon);
                 const colon = normalized.indexOf(':');

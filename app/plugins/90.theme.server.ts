@@ -1,9 +1,9 @@
 import { ref, shallowRef, type Ref } from 'vue';
 import { appendResponseHeader } from 'h3';
 import type { NuxtApp } from '#app';
-import { useAppConfig, useHead, useRuntimeConfig } from '#imports';
+import { defineNuxtPlugin, useAppConfig, useHead, useRuntimeConfig } from '#imports';
 import { createThemeRuntimeRegistry } from '~/theme/_shared/theme-runtime-registry';
-import type { CompiledTheme, ThemePlugin } from '~/theme/_shared/types';
+import type { CompiledTheme, ThemePlugin, ThemeSwitchResult } from '~/theme/_shared/types';
 import { IconRegistry } from '~/theme/_shared/icon-registry';
 import {
     buildThemeHead,
@@ -91,6 +91,7 @@ export default defineNuxtPlugin(async (nuxtApp) => {
         payload.data = payload.data || {};
         // The client derives its icon aliases from the icon registry payload.
         const { icon: _icon, ...payloadPatch } = patch;
+        if (!Object.keys(payloadPatch).length) return;
         payload.data.__or3ThemeAppConfigPatch = cloneDeep(payloadPatch);
     };
 
@@ -236,7 +237,9 @@ export default defineNuxtPlugin(async (nuxtApp) => {
         previousDefault !== DEFAULT_THEME &&
         cookieTheme === previousDefault;
 
-    const initialTheme = !shouldMigrateDefault && cookieTheme ? cookieTheme : DEFAULT_THEME;
+    if (shouldMigrateDefault) nuxtApp.payload.data.__or3ThemeMigratedFrom = previousDefault;
+    const initialTheme = !shouldMigrateDefault && cookieTheme && !disabledThemes.has(cookieTheme)
+        ? cookieTheme : DEFAULT_THEME;
     if (initialTheme !== DEFAULT_THEME) {
         try {
             const available = await ensureThemeLoaded(initialTheme);
@@ -277,6 +280,10 @@ export default defineNuxtPlugin(async (nuxtApp) => {
     // already set on this page response (for example an invite link's token).
     try {
         const event = nuxtApp.ssrContext?.event;
+        if (event && shouldMigrateDefault) appendResponseHeader(
+            event, 'set-cookie',
+            `${ACTIVE_THEME_COOKIE}=${encodeURIComponent(DEFAULT_THEME)}; Path=/; Max-Age=${60 * 60 * 24 * 365}; SameSite=Lax`
+        );
         if (event && previousDefault !== DEFAULT_THEME) appendResponseHeader(
             event,
             'set-cookie',
@@ -286,7 +293,7 @@ export default defineNuxtPlugin(async (nuxtApp) => {
         );
     } catch {}
 
-    const setActiveTheme = async (themeName: string) => {
+    const setActiveTheme = async (themeName: string): Promise<ThemeSwitchResult> => {
         let target = sanitize(themeName) ?? DEFAULT_THEME;
 
         if (disabledThemes.has(target) && target !== DEFAULT_THEME) {
@@ -302,7 +309,7 @@ export default defineNuxtPlugin(async (nuxtApp) => {
                     '[theme] No available themes to activate during SSR.'
                 );
             }
-            return;
+            return { ok: false, status: 'failed', activeTheme: activeTheme.value, reason: 'unavailable' };
         }
 
         const activation = await setActiveThemeSafe(target, {
@@ -318,7 +325,7 @@ export default defineNuxtPlugin(async (nuxtApp) => {
                     `[theme] Failed to activate theme "${target}" during SSR (reason: ${activation.reason}).`
                 );
             }
-            return;
+            return { ...activation, status: 'failed' };
         }
 
         target = activation.activeTheme;
@@ -385,6 +392,7 @@ export default defineNuxtPlugin(async (nuxtApp) => {
         }
 
         bumpResolversVersion();
+        return { ...activation, status: 'applied' };
     };
 
     await setActiveTheme(activeTheme.value);
@@ -426,6 +434,3 @@ function detectServerScheme(
 
     return 'light';
 }
-
-// Utility functions (cloneDeep, deepMerge, recursiveUpdate, readCookie, sanitizeThemeName)
-// are now imported from ~/theme/_shared/theme-core.ts

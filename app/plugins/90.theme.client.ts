@@ -1,3 +1,5 @@
+import { getDb, getWorkspaceGeneration, subscribeActiveWorkspaceDb } from '~/db/client';
+import { prefetchNavigationView } from '~/utils/sidebar/prefetch-view';
 import { ref, shallowRef } from 'vue';
 import {
     defineNuxtPlugin,
@@ -7,7 +9,7 @@ import {
     useRuntimeConfig,
 } from '#imports';
 import { createThemeRuntimeRegistry } from '~/theme/_shared/theme-runtime-registry';
-import type { CompiledTheme, ThemePlugin } from '~/theme/_shared/types';
+import type { CompiledTheme, ThemePlugin, ThemeSwitchResult } from '~/theme/_shared/types';
 import {
     createThemeBehaviorHost,
     sourceThemeBehaviorModules,
@@ -17,18 +19,20 @@ import {
     removeThemeClasses,
     deactivateThemeCSS,
     loadThemeCSS,
+    activateThemeCSS,
     unloadThemeCSS,
 } from '~/theme/_shared/css-selector-runtime';
 import { revokeBackgroundBlobs } from '~/core/theme/backgrounds';
 import {
     loadThemeManifest,
-    loadThemeStylesheets,
+    prewarmThemeStylesheets,
+    activateThemeStylesheets,
     deactivateThemeStylesheets,
     unloadThemeStylesheets,
     type ThemeManifestEntry,
 } from '~/theme/_shared/theme-manifest';
 import { iconRegistry, type IconRegistryState } from '~/theme/_shared/icon-registry';
-import { getCachedSessionPayload } from '~/composables/auth/useSessionContext';
+import { useSessionContext } from '~/composables/auth/useSessionContext';
 import { useThemeSelection } from '~/composables/useThemeSelection';
 import { pickDefaultTheme } from '~/theme/_shared/default-theme';
 import { FALLBACK_THEME_NAME } from '~/theme/_shared/constants';
@@ -37,6 +41,7 @@ import {
     cloneDeep,
     computeEffectiveAppConfig,
     replaceReactiveObject,
+    sameConfigValue,
 } from '~/theme/_shared/theme-core';
 import { setActiveThemeSafe } from '~/theme/_shared/theme-loader';
 import {
@@ -52,6 +57,7 @@ export type { ThemePlugin } from '~/theme/_shared/types';
 
 export default defineNuxtPlugin(async (nuxtApp) => {
     const colorMode = useColorMode();
+    const sessionData = useSessionContext({ autoLoad: false }).data;
     // Restore SSR icons before loading themes. Hydrating later would discard
     // maps registered by client theme loading and workspace-profile preloading.
     if (nuxtApp.payload.iconRegistry) {
@@ -78,18 +84,18 @@ export default defineNuxtPlugin(async (nuxtApp) => {
     const registerCleanup = (fn: () => void) => {
         cleanupCallbacks.push(fn);
     };
-    if (import.meta.hot) {
-        import.meta.hot.dispose(() => {
-            while (cleanupCallbacks.length > 0) {
-                const cleanup = cleanupCallbacks.pop();
-                try {
-                    cleanup?.();
-                } catch (error) {
-                    console.error('[theme] cleanup failed', error);
-                }
+    const cleanupAll = () => {
+        while (cleanupCallbacks.length > 0) {
+            const cleanup = cleanupCallbacks.pop();
+            try {
+                cleanup?.();
+            } catch (error) {
+                console.error('[theme] cleanup failed', error);
             }
-        });
-    }
+        }
+    };
+    nuxtApp.vueApp.onUnmount(cleanupAll);
+    if (import.meta.hot) import.meta.hot.dispose(cleanupAll);
 
     if (manifestEntries.length === 0 && import.meta.dev) {
         console.warn(
@@ -105,7 +111,7 @@ export default defineNuxtPlugin(async (nuxtApp) => {
     const initialPatch = (nuxtApp.payload as any)?.data
         ?.__or3ThemeAppConfigPatch;
     const appliedThemeConfigKeys = new Set<string>();
-    if (initialPatch && typeof initialPatch === 'object') {
+    if (initialPatch && typeof initialPatch === 'object' && Object.keys(initialPatch).length) {
         for (const key of Object.keys(initialPatch)) {
             appliedThemeConfigKeys.add(key);
         }
@@ -164,7 +170,7 @@ export default defineNuxtPlugin(async (nuxtApp) => {
                     current as Record<string, unknown>,
                     value as Record<string, unknown>
                 );
-            } else if (!Object.is(current, value)) {
+            } else if (!sameConfigValue(current, value)) {
                 appConfig[key] = cloneDeep(value);
             }
         }
@@ -223,54 +229,29 @@ export default defineNuxtPlugin(async (nuxtApp) => {
     const activeThemeStorageKey = 'activeTheme';
     const activeThemeCookieKey = 'or3_active_theme';
 
-    const readPreviousDefaultCookie = () => {
-        return readCookie(document.cookie, previousDefaultCookieKey);
-    };
-
-    const writePreviousDefaultCookie = (themeName: string) => {
-        document.cookie = `${previousDefaultCookieKey}=${encodeURIComponent(
-            themeName
-        )}; path=/; max-age=${60 * 60 * 24 * 365}; SameSite=Lax`;
-    };
-
-    const previousDefaultStored =
-        localStorage.getItem(previousDefaultStorageKey) ||
-        readPreviousDefaultCookie();
-
-    // Auto-migrate if the default theme changed and user never explicitly chose a different theme
-    // Conditions for migration:
-    // 1. previousDefaultStored exists and is different from current DEFAULT_THEME
-    // 2. activeTheme/localStorage choice equals previousDefaultStored OR is missing
-    // 3. stored theme not explicitly set by user (heuristic: if activeTheme === previous default or no stored theme)
-    // This prevents forcing a user off a theme they picked manually.
-
-    const rawStoredActiveTheme = localStorage.getItem(activeThemeStorageKey);
-    const shouldMigrateDefault =
-        previousDefaultStored &&
-        previousDefaultStored !== DEFAULT_THEME &&
-        (!rawStoredActiveTheme ||
-            rawStoredActiveTheme === previousDefaultStored);
-
-    if (shouldMigrateDefault) {
-        if (import.meta.dev) {
-            console.info(
-                `[theme] Default theme changed from "${previousDefaultStored}" to "${DEFAULT_THEME}". Auto-migrating user to new default.`
-            );
-        }
-        // Clear any persisted active theme that matches old default so initialization uses new default
-        if (rawStoredActiveTheme === previousDefaultStored) {
-            localStorage.removeItem(activeThemeStorageKey);
-        }
+    function readStorage(key: string) {
+        try { return localStorage.getItem(key); } catch { return null; }
     }
-
-    // Persist new default for future migration comparisons
-    try {
-        localStorage.setItem(previousDefaultStorageKey, DEFAULT_THEME);
-        writePreviousDefaultCookie(DEFAULT_THEME);
-    } catch (_) {
-        // Ignore storage errors silently
+    function writeStorage(key: string, value: string) {
+        try { localStorage.setItem(key, value); } catch { /* optional cache */ }
     }
-
+    function cookie(key: string) {
+        try { return readCookie(document.cookie, key); } catch { return null; }
+    }
+    function writeCookie(key: string, value: string) {
+        try {
+            document.cookie = `${key}=${encodeURIComponent(value)}; path=/; max-age=31536000; SameSite=Lax`;
+        } catch { /* Cookies can be blocked independently of KV. */ }
+    }
+    // SSR may have already updated both cookies before this script runs.
+    const migratedFrom = nuxtApp.payload.data?.__or3ThemeMigratedFrom;
+    const previousDefaultStored = typeof migratedFrom === 'string' ? migratedFrom :
+        readStorage(previousDefaultStorageKey) || cookie(previousDefaultCookieKey);
+    const startupCookie = cookie(activeThemeCookieKey);
+    const startupGeneration = getWorkspaceGeneration();
+    const startupOwner = authOwner();
+    let userIntentRevision = 0;
+    const startupIntent = userIntentRevision;
     const storageKey = 'theme';
     const root = document.documentElement;
     const selectionRepository = useThemeSelection();
@@ -299,29 +280,17 @@ export default defineNuxtPlugin(async (nuxtApp) => {
         // Keep the pre-paint script's resolved class until hydration restores it.
         const scheme = colorMode.unknown
             ? THEME_CLASSES.find(name => root.classList.contains(name))
-            : localStorage.getItem(storageKey);
+            : readStorage(storageKey);
         return scheme && THEME_CLASSES.includes(scheme) ? scheme : null;
     };
-    const readActiveTheme = () =>
-        localStorage.getItem(activeThemeStorageKey);
-    const readActiveThemeCookie = () => {
-        return readCookie(document.cookie, activeThemeCookieKey);
-    };
-
-    const writeActiveThemeCookie = (themeName: string) => {
-        document.cookie = `${activeThemeCookieKey}=${encodeURIComponent(
-            themeName
-        )}; path=/; max-age=${60 * 60 * 24 * 365}; SameSite=Lax`;
-    };
-
     const current = ref(read() || getSystemPref());
     apply(current.value);
 
     const set = (name: string) => {
         current.value = name;
-        localStorage.setItem(storageKey, name);
-        colorMode.preference = name;
         apply(name);
+        colorMode.preference = name;
+        writeStorage(storageKey, name);
     };
 
     const toggle = () =>
@@ -406,17 +375,8 @@ export default defineNuxtPlugin(async (nuxtApp) => {
     });
     registerCleanup(() => behaviorHost.deactivate());
     let appliedThemeName: string | null = null;
-    const syncActiveComponents = () => {
-        const theme = themeRegistry.get(activeTheme.value);
-        const manifest = themeManifest.get(activeTheme.value);
-
-        const next =
-            theme && manifest
-                ? createThemeComponentMap(
-                      manifest.dirName,
-                      theme.customComponents
-                  )
-                : { ...CORE_APP_COMPONENT_DEFAULTS };
+    let needsResourceRetry = false;
+    const syncActiveComponents = (next: typeof activeComponents.value) => {
         const currentMap = activeComponents.value;
         const keys = Object.keys(next) as Array<keyof typeof next>;
         const unchanged =
@@ -427,180 +387,256 @@ export default defineNuxtPlugin(async (nuxtApp) => {
         }
     };
 
-    /**
-     * Set active theme (for refined theme system)
-     *
-     * This switches the active theme and persists the selection.
-     */
+    function authOwner() {
+        const payload = sessionData.value;
+        const session = payload?.session;
+        return JSON.stringify([session?.authenticated, session?.user?.id, session?.workspace?.id,
+            session?.authorizationRevision, session?.role, payload?.appAccessAllowed]);
+    }
+
     let templateWorkspace: string | null = null;
-    const setActiveTheme = async (themeName: string, isValid?: () => boolean, persist = true, commitWorkspace?: () => void) => {
-        if (isValid && !isValid()) return;
+    let restorePending = false;
+    let transitionRevision = 0;
+    function freezeTransitions() {
+        const revision = ++transitionRevision;
+        root.setAttribute('data-theme-switching', '');
+        requestAnimationFrame(() => requestAnimationFrame(() => {
+            if (revision === transitionRevision) root.removeAttribute('data-theme-switching');
+        }));
+    }
+
+    function persistChoice(target: string, db: ReturnType<typeof getDb>) {
+        if (templateWorkspace) {
+            const owner = sessionData.value;
+            if (owner?.appAccessAllowed && owner.session?.workspace?.id === templateWorkspace) {
+                writeStorage(activeThemeStorageKey + ':' + templateWorkspace, target);
+            }
+            return;
+        }
+        writeCookie(activeThemeCookieKey, target);
+        void selectionRepository.setSelectedTheme(target, db).catch(error => {
+            console.warn('[theme] Could not save theme selection', error);
+        });
+    }
+
+    const stageSelectorCSS = (name: string) => loadThemeCSS(name, runtimeConfig.app.buildId, {
+        required: true, stageOnly: true,
+    });
+
+    async function warmFonts(theme: CompiledTheme, onlyMissing: boolean) {
+        const fonts = document.fonts;
+        if (!fonts?.load) return;
+        const families = new Set<string>();
+        for (const match of theme.cssVariables.matchAll(/--font-(?:sans|display|heading):\s*([^,;]+)/g)) {
+            const family = match[1]?.trim();
+            if (family) families.add(`16px ${family}`);
+        }
+        const loads = Array.from(families, async font => {
+            if (!onlyMissing || !fonts.check?.(font)) await fonts.load(font);
+        });
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        try {
+            await Promise.race([
+                Promise.allSettled(loads),
+                new Promise(resolve => { timer = setTimeout(resolve, 150); }),
+            ]);
+        } finally {
+            clearTimeout(timer);
+        }
+    }
+
+    async function setActiveTheme(
+        themeName: string, isValid?: () => boolean, persist = true,
+        source: 'user' | 'reconcile' | 'template' | 'hydrate' = 'user',
+        commitPalette?: () => void
+    ): Promise<ThemeSwitchResult> {
+        const capturedDb = getDb();
+        const generation = getWorkspaceGeneration();
+        const owner = authOwner();
+        const result = (status: ThemeSwitchResult['status'], reason?: string, error?: unknown): ThemeSwitchResult => ({
+            ok: status === 'applied' || status === 'noop', status, activeTheme: activeTheme.value, reason, error,
+        });
+        if (isValid && !isValid()) return result('superseded');
+        if (source === 'user') userIntentRevision++;
         const transaction = activationCoordinator.begin();
-        const canCommit = () => transaction.isCurrent() && (isValid?.() ?? true);
+        const canCommit = () => transaction.isCurrent() && generation === getWorkspaceGeneration() &&
+            capturedDb === getDb() && owner === authOwner() && (isValid?.() ?? true);
         const previousThemeName = activeTheme.value;
-        let target = sanitizeTheme(themeName) ?? DEFAULT_THEME;
-
-        if (!themeManifest.has(target) && manifestEntries[0]) {
-            target = manifestEntries[0].name;
+        const requested = sanitizeTheme(themeName);
+        if (!requested || (disabledThemes.has(requested) && (source === 'user' || requested !== DEFAULT_THEME))) {
+            return result('failed', requested ? 'disabled' : 'unavailable');
+        }
+        if (requested === appliedThemeName && !needsResourceRetry) {
+            if (!canCommit()) return result('superseded');
+            commitPalette?.();
+            if (persist) persistChoice(requested, capturedDb);
+            return result('noop');
         }
 
-        if (!themeManifest.has(target)) {
-            if (import.meta.dev) {
-                console.warn('[theme] No available themes to activate.');
-            }
-            return;
-        }
-
-        // Block switching to a disabled theme (unless it's the default — admin wouldn't disable the default)
-        if (disabledThemes.has(target) && target !== DEFAULT_THEME) {
-            if (import.meta.dev) {
-                console.warn(`[theme] Theme "${target}" is disabled. Falling back to "${DEFAULT_THEME}".`);
-            }
-            target = DEFAULT_THEME;
-        }
-
-        if (target === activeTheme.value && appliedThemeName === target) {
-            if (canCommit()) commitWorkspace?.();
-            return;
-        }
-
-        const activation = await setActiveThemeSafe(target, {
-            availableThemes,
-            defaultTheme: DEFAULT_THEME,
-            previousTheme: activeTheme.value,
+        const requestedManifest = themeManifest.get(requested);
+        if (!requestedManifest) return result('failed', 'unavailable');
+        const staged = prewarmThemeStylesheets(requestedManifest);
+        // Observe early failures even if module loading fails or falls back.
+        void staged.catch(() => {});
+        const activation = await setActiveThemeSafe(requested, {
+            availableThemes, defaultTheme: DEFAULT_THEME, previousTheme: previousThemeName,
+            allowFallback: appliedThemeName === null && source === 'hydrate',
             ensureLoaded: ensureThemeLoaded,
         });
-
-        if (!canCommit()) return;
-
-        if (!activation.ok) {
-            if (import.meta.dev) {
-                console.warn(
-                    `[theme] Failed to activate theme "${target}" (reason: ${activation.reason}).`
-                );
-            }
-            return;
+        const currentRequest = canCommit();
+        if ((!activation.ok || activation.activeTheme !== requested || !currentRequest) &&
+            appliedThemeName !== requested) {
+            deactivateThemeStylesheets(requested);
         }
+        if (!currentRequest) return result('superseded');
+        if (!activation.ok) return result('failed', activation.reason, activation.error);
 
-        target = activation.activeTheme;
-
+        const target = activation.activeTheme;
         const theme = themeRegistry.get(target);
         const manifest = themeManifest.get(target);
-        if (theme && manifest) {
-            try {
-                await Promise.all([
-                    loadThemeStylesheets(manifest),
-                    theme.hasStyleSelectors
-                        ? loadThemeCSS(target, runtimeConfig.app.buildId)
-                        : Promise.resolve(),
-                ]);
-            } catch (error) {
-                // Keep the previous theme active: a missing required stylesheet
-                // must not commit a half-styled activation. The failed link was
-                // removed by the loader so a later retry issues a fresh request.
-                if (import.meta.dev) {
-                    console.warn(
-                        `[theme] Keeping "${previousThemeName}" active; required resources for "${target}" failed to load.`,
-                        error
-                    );
-                }
-                return;
-            }
+        if (!theme || !manifest) return result('failed', 'unavailable');
+        const components = createThemeComponentMap(manifest.dirName, theme.customComponents);
+        const composer = components['chat-input'];
+        const discard = () => {
+            // A newer transaction may already have committed this same target.
+            if (activeTheme.value === target) return;
+            deactivateThemeStylesheets(target);
+            deactivateThemeCSS(target);
+        };
+        let resourceFailure = false;
+        try {
+            await Promise.all([
+                target === requested ? staged : prewarmThemeStylesheets(manifest),
+                source !== 'hydrate' && warmFonts(theme, true),
+                theme.hasStyleSelectors && stageSelectorCSS(target),
+                composer !== CORE_APP_COMPONENT_DEFAULTS['chat-input'] && prefetchNavigationView(composer),
+            ]);
+        } catch (error) {
+            discard();
+            if (!canCommit()) return result('superseded');
+            if (source !== 'hydrate' || target !== renderedTheme) return result('failed', 'resources', error);
+            // The SSR component tree and app config remain authoritative even
+            // when a required stylesheet cannot be recovered during hydration.
+            resourceFailure = true;
+            console.warn('[theme] Could not restore all SSR theme resources', error);
         }
-        if (!canCommit()) return;
-
-        // A hydration re-apply may target the already-active theme. In that
-        // case the links above are the active resources, not stale resources.
-        if (
-            shouldReleasePreviousThemeResources(previousThemeName, target)
-        ) {
-            const previousTheme = themeRegistry.get(previousThemeName);
-            if (previousTheme?.cssSelectors) {
-                removeThemeClasses(previousTheme.name);
-            }
-
-            if (previousTheme?.hasStyleSelectors) {
-                deactivateThemeCSS(previousTheme.name);
-            }
-
-            const previousManifest = themeManifest.get(previousThemeName);
-            if (previousManifest) {
-                deactivateThemeStylesheets(previousManifest.name);
-            }
+        if (!canCommit()) {
+            discard();
+            return result('superseded');
         }
 
-        commitWorkspace?.();
+        if (appliedThemeName !== null && appliedThemeName !== target) freezeTransitions();
+        if (shouldReleasePreviousThemeResources(previousThemeName, target)) {
+            removeThemeClasses(previousThemeName);
+            deactivateThemeCSS(previousThemeName);
+            deactivateThemeStylesheets(previousThemeName);
+        }
+        activateThemeStylesheets(target);
+        if (theme.hasStyleSelectors) activateThemeCSS(target);
+        else unloadThemeCSS(target);
+        commitPalette?.();
         activeTheme.value = target;
-        if (persist) {
-            if (templateWorkspace) {
-                // The displayed registered theme can outlive its private
-                // storage owner while a workspace replacement is staging.
-                const owner = getCachedSessionPayload();
-                if (owner?.appAccessAllowed && owner.session?.workspace?.id === templateWorkspace) {
-                    localStorage.setItem(activeThemeStorageKey + ':' + templateWorkspace, target);
-                }
-            } else {
-                localStorage.setItem(activeThemeStorageKey, target);
-                void selectionRepository.setSelectedTheme(target);
-                writeActiveThemeCookie(target);
-            }
-        }
         iconRegistry.setActiveTheme(target);
-
-        // Loaded compiled themes remain cached; visual resources are managed separately.
-        const themePatch = themeAppConfigOverrides.get(target) ?? null;
-        applyEffectiveAppConfig(theme ?? null, themePatch);
-
-        if (theme && manifest) {
-            if (!theme.hasStyleSelectors) {
-                unloadThemeCSS(target);
-            }
-
-            // Set data-theme attribute only when changed to avoid redundant style invalidation
-            if (document.documentElement.getAttribute('data-theme') !== target) {
-                document.documentElement.setAttribute('data-theme', target);
-            }
-
-            // Apply runtime classes (Tailwind utilities)
-            if (theme.cssSelectors) {
-                applyThemeClasses(target, theme.cssSelectors);
-            }
-
-            // Inject CSS variables if present
-            if (theme.cssVariables) {
-                injectThemeVariables(target, theme.cssVariables);
-            }
-
-        }
-
-        if (!transaction.isCurrent()) return;
-
-        syncActiveComponents();
-
+        applyEffectiveAppConfig(theme, themeAppConfigOverrides.get(target));
+        if (root.getAttribute('data-theme') !== target) root.setAttribute('data-theme', target);
+        if (theme.cssSelectors) applyThemeClasses(target, theme.cssSelectors);
+        if (theme.cssVariables) injectThemeVariables(target, theme.cssVariables);
+        syncActiveComponents(components);
         bumpResolversVersion();
         appliedThemeName = target;
+        needsResourceRetry = resourceFailure;
+        void behaviorHost.activate(target, manifest.dirName, theme.behavior);
+        if (persist && activation.reason === 'requested' && canCommit()) persistChoice(target, capturedDb);
+        return result('applied', activation.reason);
+    }
 
-        // Trusted source-theme behavior starts once the theme is visible; the
-        // previous theme's behavior is cleaned up first.
-        void behaviorHost.activate(target, manifest?.dirName ?? target, theme?.behavior);
-    };
+    function enabledStoredTheme(stored: string | null) {
+        const safe = sanitizeTheme(stored);
+        return safe && !disabledThemes.has(safe) ? safe : null;
+    }
 
-    const resolvePreferredTheme = () => {
-        const raw =
-            selectionRepository.selectedTheme.value ||
-            readActiveThemeCookie() ||
-            readActiveTheme();
-        const sanitized = sanitizeTheme(raw);
-        if (shouldMigrateDefault) return DEFAULT_THEME;
-        if (raw && !sanitized && import.meta.dev) {
-            console.warn(
-                `[theme] Ignoring stored theme "${raw}" because it is not registered. ` +
-                    `Registered themes: ${manifestEntries.map((entry) => entry.name).join(', ')}. ` +
-                    'A newly added theme folder is registered once it compiles (`bun run theme:validate`).'
-            );
+    async function reconcile(startup: boolean) {
+        const generation = startup ? startupGeneration : getWorkspaceGeneration();
+        const intent = startup ? startupIntent : userIntentRevision;
+        const owner = startup ? startupOwner : authOwner();
+        const valid = () => generation === getWorkspaceGeneration() && intent === userIntentRevision &&
+            owner === authOwner() && !templateWorkspace;
+        await (startup ? kvSelectionPromise : selectionRepository.ensureLoaded());
+        // A failed read is not an absent choice. Keep the rendered state and
+        // leave the migration marker untouched so the next load can retry.
+        if (!valid() || !selectionRepository.isLoaded()) return;
+        const stored = selectionRepository.selectedTheme.value || (startup ? startupCookie : null);
+        const migrate = startup && !!previousDefaultStored && previousDefaultStored !== DEFAULT_THEME &&
+            (!stored || stored === previousDefaultStored);
+        const preferred = migrate ? DEFAULT_THEME : enabledStoredTheme(stored) || DEFAULT_THEME;
+        const outcome = await setActiveTheme(preferred, valid, migrate, 'reconcile');
+        if (!valid() || !outcome.ok) return;
+        if (startup) {
+            writeStorage(previousDefaultStorageKey, DEFAULT_THEME);
+            writeCookie(previousDefaultCookieKey, DEFAULT_THEME);
         }
-        return sanitized || DEFAULT_THEME;
-    };
+        if (!migrate && (stored === preferred || (!startup && !stored))) {
+            writeCookie(activeThemeCookieKey, preferred);
+        }
+    }
+
+    registerCleanup(subscribeActiveWorkspaceDb(({ oldWorkspaceId, newWorkspaceId }) => {
+        activationCoordinator.supersede();
+        if (templateWorkspace && oldWorkspaceId === newWorkspaceId && newWorkspaceId === templateWorkspace) return;
+        templateWorkspace = null;
+        restorePending = false;
+        void reconcile(false);
+    }));
+    registerCleanup(() => {
+        activationCoordinator.supersede();
+        userIntentRevision++;
+        root.removeAttribute('data-theme-switching');
+    });
+
+    const warmed = new Map<string, Promise<void>>();
+    async function prewarmTheme(name: string) {
+        const entry = themeManifest.get(name);
+        if (!entry || disabledThemes.has(name) || name === appliedThemeName) return;
+        const key = `${name}:${current.value}`;
+        const existing = warmed.get(key);
+        if (existing) return existing;
+        const task = Promise.all([
+            prewarmThemeStylesheets(entry),
+            loadTheme(name).then(async theme => {
+                if (!theme) {
+                    warmed.delete(key);
+                    return;
+                }
+                await Promise.all([
+                    theme.hasStyleSelectors && stageSelectorCSS(name),
+                    warmFonts(theme, false),
+                    warmImages(theme),
+                ]);
+            }),
+        ]).then(() => {}).catch(() => { warmed.delete(key); });
+        warmed.set(key, task);
+        return task;
+    }
+
+    async function warmImages(theme: CompiledTheme) {
+        const backgrounds = theme.backgrounds;
+        const dark = current.value.startsWith('dark') ? backgrounds?.dark : undefined;
+        const images = new Set<string>();
+        for (const layer of [
+            dark?.content?.base ?? backgrounds?.content?.base,
+            dark?.content?.overlay ?? backgrounds?.content?.overlay,
+            dark?.sidebar ?? backgrounds?.sidebar,
+            dark?.headerGradient ?? backgrounds?.headerGradient,
+            dark?.bottomNavGradient ?? backgrounds?.bottomNavGradient,
+        ]) {
+            if (layer?.image?.startsWith('/') && !layer.image.startsWith('//')) images.add(layer.image);
+        }
+        await Promise.all(Array.from(images, async src => {
+            const image = new Image();
+            image.src = src;
+            await image.decode?.().catch(() => {});
+        }));
+    }
 
     const themeApi: ThemePlugin = {
         // Original theme API (for light/dark mode)
@@ -613,20 +649,35 @@ export default defineNuxtPlugin(async (nuxtApp) => {
         // Refined theme system API (for theme variants)
         activeTheme, // Reactive ref to active theme name
         resolversVersion, // Bumps whenever a theme finishes applying
-        async setTemplateWorkspace(workspace, base, isValid, commitPalette?: () => void) {
+        prewarmTheme,
+        getUserIntentRevision: () => userIntentRevision,
+        clearTemplateOwner() {
+            if (templateWorkspace) restorePending = true;
+            templateWorkspace = null;
+        },
+        async setTemplateWorkspace(workspace, base, isValid, commitPalette) {
             if (!isValid()) return;
-            if (!workspace && !templateWorkspace) {
+            const restore = !!templateWorkspace || restorePending;
+            templateWorkspace = workspace;
+            restorePending = false;
+            if (!workspace && !restore) {
                 commitPalette?.();
                 return;
             }
-            const key = workspace ? activeThemeStorageKey + ':' + workspace : activeThemeStorageKey;
-            const preferred = workspace ? localStorage.getItem(key) || base || DEFAULT_THEME : resolvePreferredTheme();
-            // Updating a template is not a user choice. Publish its storage
-            // owner and palette only inside the winning activation transaction.
-            await setActiveTheme(preferred, isValid, false, () => {
-                templateWorkspace = workspace;
-                commitPalette?.();
-            });
+            const intent = userIntentRevision;
+            const generation = getWorkspaceGeneration();
+            const valid = () => isValid() && intent === userIntentRevision &&
+                generation === getWorkspaceGeneration() && workspace === templateWorkspace;
+            if (!workspace) {
+                await selectionRepository.ensureLoaded();
+                if (!selectionRepository.isLoaded()) return;
+            }
+            if (!valid()) return;
+            const stored = workspace
+                ? readStorage(activeThemeStorageKey + ':' + workspace) || base
+                : selectionRepository.selectedTheme.value;
+            const preferred = enabledStoredTheme(stored) || DEFAULT_THEME;
+            await setActiveTheme(preferred, valid, false, 'template', commitPalette);
         },
         setActiveTheme, // Function to switch themes
         getResolver, // Function to get resolver for a theme
@@ -637,6 +688,7 @@ export default defineNuxtPlugin(async (nuxtApp) => {
             name: entry.name,
             displayName: entry.displayName,
             description: entry.description,
+            swatches: entry.swatches,
         })),
     };
 
@@ -645,25 +697,8 @@ export default defineNuxtPlugin(async (nuxtApp) => {
     // Apply only the server-rendered theme before hydration (loading only that
     // theme's chunk, not an extra copy of DEFAULT_THEME). Once Nuxt has mounted,
     // reconcile against KV/localStorage without blocking initial hydration.
-    try {
-        await setActiveTheme(renderedTheme, undefined, false);
-        onNuxtReady(async () => {
-            await kvSelectionPromise;
-            if (appliedThemeName !== renderedTheme || templateWorkspace) return;
-            const preferredTheme = resolvePreferredTheme();
-            if (preferredTheme !== activeTheme.value) {
-                await themeApi.setActiveTheme(preferredTheme);
-            }
-        });
-    } catch (e) {
-        if (import.meta.dev) {
-            console.warn(
-                '[theme] Failed to auto-apply active theme on init',
-                e
-            );
-        }
-    }
-
+    await setActiveTheme(renderedTheme, undefined, false, 'hydrate');
+    onNuxtReady(() => reconcile(true));
 });
 
 // Maintain one <style> element per theme for CSS vars

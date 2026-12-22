@@ -1,3 +1,5 @@
+import { flattenThemeIcons } from './icon-map';
+import { bundlesThemeSelectors } from './selector-stylesheet';
 import type { CompiledTheme } from './types';
 import { compileThemeDefinition } from './compile-theme';
 import {
@@ -39,16 +41,14 @@ export async function prepareThemeEntry(
     const icons = definition.icons ?? iconModule?.default;
     // The production stylesheet already includes the compiler's selectors.
     // Dev keeps the two independent for HMR.
-    const bundled = !import.meta.dev && manifestEntry.name === manifestEntry.dirName &&
-        manifestEntry.stylesheets.some(path => path === './styles.css' ||
-            path === 'styles.css' || path === `~/theme/${manifestEntry.dirName}/styles.css`);
+    const bundled = !import.meta.dev && bundlesThemeSelectors(manifestEntry);
 
     return {
         compiledTheme: compileThemeDefinition(definition, {
             isDefault: manifestEntry.isDefault,
             stylesheets: manifestEntry.stylesheets,
             hasStyleSelectors: manifestEntry.hasCssSelectorStyles && !bundled,
-            icons,
+            icons: icons && flattenThemeIcons(icons),
         }),
         appConfig: appConfig ?? null,
     };

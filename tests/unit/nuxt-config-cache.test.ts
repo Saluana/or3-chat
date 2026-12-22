@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, it, expect, vi } from 'vitest';
-import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 import { runWithNuxtContext } from '@nuxt/kit';
@@ -98,6 +98,28 @@ it.skipIf(process.getuid?.() === 0)('allows a separate build user to lack search
 });
 
 describe('Nuxt config cache headers', () => {
+    it('revalidates theme CSS and precaches only hashed theme sheets', async () => {
+        const { default: config } = await import('../../nuxt.config');
+        const { getManifest } = await import('@vite-pwa/workbox-build');
+        expect(config.nitro?.routeRules?.['/themes/**']?.headers?.['cache-control'])
+            .toBe('public,max-age=0,must-revalidate');
+        const root = mkdtempSync(resolve(tmpdir(), 'or3-theme-cache-'));
+        try {
+            mkdirSync(resolve(root, 'themes'));
+            for (const name of ['a2.css', 'liquid-glass.css', 'liquid-glass.ABc49.css']) {
+                writeFileSync(resolve(root, 'themes', name), 'body{}');
+            }
+            const { manifestEntries } = await getManifest({
+                globDirectory: root,
+                globPatterns: ['**/*.css'],
+                globIgnores: config.pwa?.generateSW?.globIgnores,
+            });
+            expect(manifestEntries.map(entry => entry.url)).toEqual(['themes/liquid-glass.ABc49.css']);
+        } finally {
+            rmSync(root, { recursive: true, force: true });
+        }
+    });
+
     it('should set immutable cache for /_nuxt/** assets', async () => {
         const { default: nuxtConfig } = await import('../../nuxt.config');
         const routeRules = nuxtConfig.nitro?.routeRules;

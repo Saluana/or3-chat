@@ -43,7 +43,16 @@ window.addEventListener('message', function connect(event) {
         if (!or3WireGuard(value, { bytes: 160 * 1024, depth: 32, nodes: 20000 }).ok) return false;
         return value && Object.keys(value).sort().join(',') === 'args,callId,error,messageId,result,runtime,state,status,theme,tool' && value.runtime === 'frame' && ['running','complete','error'].includes(value.status) && typeof value.tool === 'string' && typeof value.callId === 'string' && typeof value.messageId === 'string' && value.theme && ['light','dark'].includes(value.theme.mode) && value.theme.tokens && typeof value.theme.tokens === 'object' && !Array.isArray(value.theme.tokens) && Object.entries(value.theme.tokens).every(([key,token]) => /^--[a-zA-Z0-9-]+$/.test(key) && typeof token === 'string' && token.length <= 2048);
     }
-    function theme() { for (const [key,value] of Object.entries(snapshot.theme.tokens)) if (key.startsWith('--') && typeof value === 'string') document.documentElement.style.setProperty(key,value); document.documentElement.style.colorScheme = snapshot.theme.mode; }
+    let writtenTokens = [];
+    function theme() {
+        const style = document.documentElement.style;
+        const tokens = snapshot.theme.tokens;
+        for (const key of writtenTokens) if (!Object.hasOwn(tokens, key)) style.removeProperty(key);
+        writtenTokens = Object.keys(tokens);
+        for (const key of writtenTokens) style.setProperty(key, tokens[key]);
+        style.colorScheme = snapshot.theme.mode;
+    }
+
     function action(name, payload) {
         if (closed) return Promise.resolve({ ok: false, error: { code: 'stale-context', message: 'Card unmounted', retryable: false } });
         const id = String(++sequence);
@@ -89,7 +98,7 @@ window.addEventListener('message', function connect(event) {
 });
 })();`;
 export const CONTAINED_VIEW_SCRIPT_HASH =
-    'sha256-PjBcxyV2lO2PjMpAfJsX7fNa9E77Axf1lbPid2aALKk=';
+    'sha256-wcACs3NZQigVgIrBJR2c6aMNCeKiWwmRnPlG1b6VISQ=';
 export const CONTAINED_VIEW_DOCUMENT =
     '<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>html,body{margin:0;background:transparent;overflow-x:hidden;font-family:var(--font-sans,sans-serif);color:var(--md-on-surface)}#card{min-width:0;overflow-wrap:anywhere}img,iframe{max-width:100%}</style></head><body><div id="card"></div>' +
     '<script>' +

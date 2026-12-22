@@ -902,6 +902,12 @@ html[data-elevation] :where([class~='shadow-xl'], [class~='shadow-2xl']) {
 	--default-transition-timing-function: var(--app-motion-easing-standard, var(--ease-out));
 }
 
+html[data-theme-switching] *,
+html[data-theme-switching] *::before,
+html[data-theme-switching] *::after {
+	transition: none !important;
+}
+
 .or3-fade-enter-active,
 .or3-fade-leave-active {
 	transition: opacity var(--app-motion-duration-medium, 200ms)

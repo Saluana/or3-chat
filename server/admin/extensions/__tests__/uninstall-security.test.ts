@@ -48,6 +48,12 @@ describe('uninstallExtension security edges', () => {
         await cleanup();
     });
 
+    it('protects the configured theme before resolving or deleting its directory', async () => {
+        await expect(uninstallExtension('theme', 'custom', {
+            protectedThemeId: ' CUSTOM ',
+        })).rejects.toThrow('Choose a different site default in UI & Branding');
+    });
+
     it('rejects traversal-like and empty ids via ExtensionIdSchema', () => {
         for (const id of ['../evil', '..', 'evil/../x', 'a/b', '', 'with space', 'id;rm']) {
             expect(ExtensionIdSchema.safeParse(id).success).toBe(false);

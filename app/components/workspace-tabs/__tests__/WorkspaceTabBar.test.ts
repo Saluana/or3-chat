@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { mount } from '@vue/test-utils';
 import WorkspaceTabBar from '../WorkspaceTabBar.vue';
-import { nextTick, ref } from 'vue';
+import { computed, nextTick, ref, TransitionGroup, watch } from 'vue';
 import WorkspaceChrome from '../WorkspaceChrome.vue';
 import WorkspaceTabSwitcher from '../WorkspaceTabSwitcher.vue';
 import { IconRegistry } from '~/theme/_shared/icon-registry';
@@ -12,13 +12,17 @@ const iconTheme = ref('blank');
 const iconRegistry = new IconRegistry();
 iconRegistry.registerTheme('blank', blankIcons);
 iconRegistry.registerTheme('retro', retroIcons);
+watch(iconTheme, (next) => iconRegistry.setActiveTheme(next), {
+    immediate: true,
+    flush: 'sync',
+});
 
 vi.mock('#app', () => ({
     useNuxtApp: () => ({ $iconRegistry: iconRegistry }),
 }));
 vi.mock('~/composables/useThemeResolver', () => ({
     useThemeResolver: () => ({ activeTheme: iconTheme }),
-    useThemeOverrides: () => ({ value: {} }),
+    useThemeOverrides: () => computed(() => ({ class: iconTheme.value })),
 }));
 
 const tabs = [
@@ -64,6 +68,59 @@ function contextMenu(): HTMLElement | null {
 describe('WorkspaceTabBar', () => {
     afterEach(() => {
         document.body.innerHTML = '';
+    });
+
+    it('updates theme and registry icons without updating or measuring the tab group', async () => {
+        iconTheme.value = 'blank';
+        const updates = vi.fn();
+        const wrapper = mount(WorkspaceTabBar, {
+            props: { tabs, activeTabId: 'tab-chat', visibleTabIds: new Set(['tab-chat']) },
+            attachTo: document.body,
+            global: {
+                mixins: [{
+                    beforeUpdate() {
+                        if (this.$.type === TransitionGroup || this.$.type === WorkspaceTabBar) {
+                            updates(this.$.type);
+                        }
+                    },
+                }],
+                stubs: {
+                    TransitionGroup: false,
+                    UIcon: { props: ['name'], template: '<span :data-icon="name" />' },
+                },
+            },
+        });
+        await nextTick();
+        const rect = vi.spyOn(Element.prototype, 'getBoundingClientRect');
+        const style = vi.spyOn(window, 'getComputedStyle');
+        const isTab = (el: unknown) => el instanceof Element && el.matches('.workspace-tab-wrap');
+        try {
+            const icon = (selector: string) => wrapper.get(selector + ' [data-icon]').attributes('data-icon');
+            expect(icon('.workspace-tab-icon')).toBe('blank-solar:chat-square-line-linear');
+            iconTheme.value = 'retro';
+            await nextTick();
+            expect(icon('.workspace-tab-icon')).toBe('retro-pixel:chat');
+            expect(icon('.workspace-tab-close')).toBe('retro-pixel:close');
+
+            iconRegistry.registerTheme('retro', { ...retroIcons, 'shell.tab.close': 'custom:close' });
+            await nextTick();
+            expect(icon('.workspace-tab-close')).toBe('custom:close');
+            expect(updates).not.toHaveBeenCalled();
+            expect(rect.mock.contexts.some(isTab)).toBe(false);
+            expect(style.mock.calls.some(([el]) => isTab(el))).toBe(false);
+
+            // Confirm this mount exercises Vue's real group and its layout reads.
+            await wrapper.setProps({ activeTabId: 'tab-doc' });
+            expect(updates).toHaveBeenCalledWith(TransitionGroup);
+            expect(rect.mock.contexts.some(isTab)).toBe(true);
+            expect(style.mock.calls.some(([el]) => isTab(el))).toBe(true);
+        } finally {
+            rect.mockRestore();
+            style.mockRestore();
+            wrapper.unmount();
+            iconRegistry.registerTheme('retro', retroIcons);
+            iconTheme.value = 'blank';
+        }
     });
 
     it('moves focus within the overflow menu without activating a tab', async () => {

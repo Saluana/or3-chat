@@ -1,3 +1,5 @@
+import { effectScope } from 'vue';
+import { useResolvedThemeAsset } from '../useResolvedThemeAsset';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import {
     applyThemeBackgrounds, createThemeBackgroundTokenResolver,
@@ -23,6 +25,19 @@ describe('file-backed theme images', () => {
         setActiveWorkspaceDb(null);
         vi.unstubAllGlobals();
         vi.mocked(getFileBlob).mockReset();
+    });
+
+    it('refreshes unchanged preview tokens after file invalidation', async () => {
+        vi.mocked(getFileBlob).mockResolvedValue(new Blob(['image']));
+        const scope = effectScope();
+        const preview = scope.run(() => useResolvedThemeAsset(token))!;
+        try {
+            await vi.waitFor(() => expect(preview.value).toBe('blob:image-1'));
+            invalidateBackgroundToken('wallpaper');
+            await vi.waitFor(() => expect(preview.value).toBe('blob:image-2'));
+        } finally {
+            scope.stop();
+        }
     });
 
     it('shares one revocable URL across concurrent layer and preview reads', async () => {
@@ -228,6 +243,13 @@ describe('Theme Backgrounds', () => {
 const identityResolver = async (token: string) => token;
 
 describe('applyThemeBackgrounds', () => {
+    it('prioritizes an explicit pixel size over inherited cover', async () => {
+        await applyThemeBackgrounds({
+            sidebar: { image: '/theme.png', fit: 'cover', size: '80px', repeat: 'no-repeat' },
+        }, { resolveToken: identityResolver });
+        expect(document.documentElement.style.getPropertyValue('--app-sidebar-bg-1-size')).toBe('80px');
+    });
+
     beforeEach(() => {
         document.documentElement.style.cssText = '';
     });

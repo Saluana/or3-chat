@@ -26,7 +26,7 @@ import {
   reloadCardResultKey,
   type ToolCardMessage,
 } from "~/utils/chat/tool-card-context";
-import { readToolCardTheme } from "~/utils/chat/tool-card-theme";
+import { observeRootTheme } from "~/core/theme/root-theme-observer";
 import { utf8Bytes, readToolCardStates } from "~~/shared/chat/tool-card-data";
 import { matchesToolResultStorage, parseToolResultArtifact, readToolResultStorage } from "~~/shared/chat/tool-result-artifact";
 import type { ToolCallInfo } from "~/utils/chat/uiMessages";
@@ -345,7 +345,7 @@ watch(
 let lazyObserver: IntersectionObserver | undefined;
 let visibilityObserver: IntersectionObserver | undefined;
 let resizeObserver: ResizeObserver | undefined;
-let themeObserver: MutationObserver | undefined;
+let stopTheme: (() => void) | undefined;
 let stopWorkspace: (() => void) | undefined;
 function stopLiveResources() {
   stopWorkspace?.();
@@ -353,7 +353,7 @@ function stopLiveResources() {
   stateSubscription?.unsubscribe();
   lazyObserver?.disconnect();
   visibilityObserver?.disconnect();
-  themeObserver?.disconnect();
+  stopTheme?.();
 }
 onMounted(() => {
   if (!root.value) return;
@@ -386,7 +386,9 @@ onMounted(() => {
       });
     }, { immediate: true });
   }
-  theme.value = readToolCardTheme(root.value);
+  stopTheme = observeRootTheme(({ card }) => {
+    if (theme.value !== card) theme.value = card;
+  });
   const scrollRoot = root.value.closest(".chat-message-list");
   if (!near.value) lazyObserver = new IntersectionObserver(
     (entries) => {
@@ -447,14 +449,6 @@ onMounted(() => {
     emit("resize");
   });
   resizeObserver.observe(root.value);
-  themeObserver = new MutationObserver(() => {
-    if (root.value) theme.value = readToolCardTheme(root.value);
-  });
-  themeObserver.observe(document.documentElement, {
-    attributes: true,
-    subtree: false,
-  });
-  themeObserver.observe(document.body, { attributes: true });
 });
 function mediaShown() {
   const shown = root.value?.querySelector<HTMLImageElement | HTMLVideoElement>('[data-media-ready] :is(img, video)');

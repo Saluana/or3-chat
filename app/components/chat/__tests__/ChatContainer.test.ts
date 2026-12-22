@@ -9,6 +9,9 @@ import { createTypedHookEngine } from '~/core/hooks/typed-hooks';
 import { setHookEngine, tryGetHooks } from '~/core/hooks/useHooks';
 import { computed, defineAsyncComponent, defineComponent, getCurrentInstance, h, KeepAlive, nextTick, reactive, ref, shallowRef, toRaw, type Component } from 'vue';
 import { images, registerFixtures, videos } from '~~/shared/or-media/__tests__/fixtures';
+import * as activity from '~/composables/core/useCachedViewActivity';
+import * as iconResolver from '~/composables/useIcon';
+import * as homeTheme from '~/composables/chat/useWorkspaceChatHomeTheme';
 import ChatContainer from '../ChatContainer.vue';
 import { CORE_APP_COMPONENT_DEFAULTS } from '~/theme/_shared/theme-components-registry';
 import type { ChatRequestState, SendResult } from '~/utils/chat/types';
@@ -126,7 +129,7 @@ useChatMock.mockImplementation(() => {
 });
 
 vi.mock('~/composables/ui/useObservedElementSize', () => ({
-    useObservedElementSize: () => ({ width: { value: 1000 }, height: { value: 800 } }),
+    useObservedElementSize: () => ({ width: ref(1000), height: ref(800) }),
 }));
 
 // Mock child components
@@ -165,7 +168,8 @@ const AsyncThemeMessage = Object.assign(defineAsyncComponent(async () => LazyCha
 
 const createThemeMock = (messageRenderer: Component = LazyChatMessage) => ({
     ...useNuxtApp().$theme,
-    activeComponents: shallowRef({
+    activeTheme: ref('blank'),
+    activeComponents: shallowRef<Record<string, Component>>({
         ...CORE_APP_COMPONENT_DEFAULTS,
         'chat-message': messageRenderer,
         'chat-input': LazyChatInputDropper,
@@ -177,7 +181,7 @@ beforeEach(() => {
     vi.spyOn(nuxtApp, 'useNuxtApp').mockImplementation(() => {
         const app = useNuxtApp();
         const theme = getCurrentInstance()?.appContext.config.globalProperties.$theme;
-        return { ...app, $theme: theme ?? createThemeMock() };
+        return { ...app, vueApp: getCurrentInstance()?.appContext.app ?? app.vueApp, $theme: theme ?? createThemeMock() };
     });
 });
 afterEach(() => { vi.mocked(nuxtApp.useNuxtApp).mockRestore(); });
@@ -348,6 +352,111 @@ describe('ChatContainer', () => {
             },
         };
     }
+
+    it('keeps one directly exposed composer through all built-in layouts', async () => {
+        const options = chatMountOptions({ tabId: 'draft' });
+        const theme = options.global.config.globalProperties.$theme;
+        theme.activeComponents.value['chat-input'] = CORE_APP_COMPONENT_DEFAULTS['chat-input'];
+        const captureDraft = vi.fn();
+        const getSendOptions = vi.fn(() => ({ model: 'selected' }));
+        const ChatInputDropper = defineComponent({
+            name: 'ChatInputDropper',
+            props: ['containerWidth', 'tabId', 'paneId', 'threadId'],
+            setup(_, { expose }) {
+                expose({ captureDraft, getSendOptions });
+                return () => h('textarea');
+            },
+        });
+        Object.assign(options.global.stubs, { ChatInputDropper });
+        const wrapper = mount(ChatContainer, options);
+        const initial = wrapper.getComponent(ChatInputDropper);
+        const shell = initial.element.parentElement;
+        const composer = wrapper.vm.$refs.cardComposer as { captureDraft: () => void; getSendOptions: () => unknown };
+        for (const [name, prefix] of [
+            ['blank', 'blank2'], ['carbon', 'carbon'], ['material', 'm3'],
+            ['liquid-glass', 'liquid-glass2'], ['retro', ''], ['cyberpunk', ''], ['blank', 'blank2'],
+        ] as const) {
+            theme.activeTheme.value = name;
+            await nextTick();
+            const input = wrapper.getComponent(ChatInputDropper);
+            expect(input.element).toBe(initial.element);
+            expect(input.element.parentElement).toBe(shell);
+            expect(input.props()).toMatchObject({
+                containerWidth: prefix ? 1 : 1000, tabId: 'draft', paneId: 'pane-1', threadId: 'thread-1',
+            });
+            expect(shell?.className).toBe(prefix ? `${prefix}-chat-shell` : 'contents');
+            if (prefix) expect(input.classes()).toContain(`${prefix}-chat-dropper`);
+            expect(wrapper.vm.$refs.cardComposer).toBe(composer);
+            expect(composer.captureDraft).toBe(captureDraft);
+            expect(composer.getSendOptions()).toHaveProperty('model');
+            wrapper.vm.captureDraft();
+        }
+        expect(captureDraft).toHaveBeenCalledTimes(7);
+        theme.activeComponents.value = { ...theme.activeComponents.value, 'chat-input': LazyChatInputDropper };
+        await nextTick();
+        expect(wrapper.findComponent(LazyChatInputDropper).exists()).toBe(true);
+        expect(wrapper.findComponent(ChatInputDropper).exists()).toBe(false);
+    });
+
+    it('keeps the backdrop mounted while the empty theme changes', async () => {
+        const original = homeTheme.useWorkspaceChatHomeTheme;
+        const mock = vi.spyOn(homeTheme, 'useWorkspaceChatHomeTheme').mockImplementation(mode => ({
+            ...original(mode), appearance: computed(() => ({ heading: 'Hello', actions: [] })),
+        } as ReturnType<typeof original>));
+        onTestFinished(() => { mock.mockRestore(); });
+        const options = chatMountOptions({ threadId: undefined });
+        Object.assign(options.global.stubs, { WorkspaceChatHomeBackdrop: { template: '<div data-backdrop />' } });
+        const instance = makeChatInstance();
+        instance.threadId.value = undefined;
+        useChatMock.mockImplementationOnce(() => instance);
+        const wrapper = mount(ChatContainer, options);
+        const backdrop = wrapper.get('[data-backdrop]').element;
+        options.global.config.globalProperties.$theme.activeTheme.value = 'carbon';
+        await nextTick();
+        expect(wrapper.get('[data-backdrop]').element).toBe(backdrop);
+    });
+
+    it('updates glyphs in place and freezes padding and preloads in hidden panes', async () => {
+        const active = ref(true);
+        const visible = vi.spyOn(activity, 'useCachedViewActivity').mockReturnValue(active);
+        const glyph = ref('lucide:copy');
+        const icons = vi.spyOn(iconResolver, 'useIcon').mockImplementation(token =>
+            computed(() => token === 'chat.message.copy' ? glyph.value : 'other-icon'));
+        const config = vi.spyOn(nuxtImports, 'useAppConfig').mockReturnValue({
+            icon: { mode: 'css', cssSelectorPrefix: 'i-' },
+        } as ReturnType<typeof nuxtImports.useAppConfig>);
+        onTestFinished(() => { visible.mockRestore(); icons.mockRestore(); config.mockRestore(); });
+        const instance = makeChatInstance();
+        instance.messages.value = [{ id: 'saved', role: 'user', text: 'Saved' }];
+        useChatMock.mockImplementationOnce(() => instance);
+        // Exercise the core renderer branch without waiting for Markdown imports.
+        const renderer = CORE_APP_COMPONENT_DEFAULTS['chat-message'];
+        CORE_APP_COMPONENT_DEFAULTS['chat-message'] = LazyChatMessage;
+        onTestFinished(() => { CORE_APP_COMPONENT_DEFAULTS['chat-message'] = renderer; });
+        const options = chatMountOptions();
+        Object.assign(options.global.stubs, { UIcon: { props: ['name'], template: '<i :data-glyph="name" />' } });
+        const wrapper = mount(ChatContainer, options);
+        await flushPromises();
+        const icon = wrapper.get('[data-glyph="lucide:copy"]').element;
+        const input = wrapper.getComponent(LazyChatInputDropper);
+        const list = wrapper.getComponent({ name: 'Or3Scroll' });
+        input.vm.$emit('resize', { height: 56 });
+        glyph.value = 'carbon:copy';
+        await nextTick();
+        expect(wrapper.get('[data-glyph="carbon:copy"]').element).toBe(icon);
+        expect(list.props()).toMatchObject({ maintainBottom: true, paddingBottom: 140 });
+        input.vm.$emit('resize', { height: 0 });
+        await nextTick();
+        expect(list.props('paddingBottom')).toBe(140);
+        active.value = false;
+        input.vm.$emit('resize', { height: 114 });
+        await nextTick();
+        expect(wrapper.find('[data-glyph]').exists()).toBe(false);
+        expect(list.props('paddingBottom')).toBe(140);
+        active.value = true;
+        await nextTick();
+        expect(list.props('paddingBottom')).toBe(198);
+    });
 
     it('warms a blank composer and its renderer only on user intent', async () => {
         const instance = makeChatInstance();

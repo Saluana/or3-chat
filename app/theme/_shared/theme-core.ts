@@ -80,38 +80,6 @@ export function deepMerge(
     return base;
 }
 
-/**
- * `recursiveUpdate`
- *
- * Purpose:
- * Recursively updates target with source values.
- */
-export function recursiveUpdate(
-    target: Record<string, unknown>,
-    source: Record<string, unknown>
-): void {
-    for (const [key, value] of Object.entries(source)) {
-        if (value !== undefined) {
-            const targetValue = target[key];
-            if (
-                value &&
-                typeof value === 'object' &&
-                !Array.isArray(value) &&
-                targetValue &&
-                typeof targetValue === 'object' &&
-                !Array.isArray(targetValue)
-            ) {
-                recursiveUpdate(
-                    targetValue as Record<string, unknown>,
-                    value as Record<string, unknown>
-                );
-            } else {
-                target[key] = value;
-            }
-        }
-    }
-}
-
 /** Build a theme's app config from an immutable base snapshot. */
 export function computeEffectiveAppConfig(
     base: Record<string, unknown>,
@@ -131,6 +99,19 @@ export function computeEffectiveAppConfig(
         effective.ui = deepMerge(baseUi, options.uiPatch);
     }
     return effective;
+}
+
+/** Compare JSON-like config arrays without replacing equal reactive values. */
+export function sameConfigValue(a: unknown, b: unknown): boolean {
+    if (Object.is(a, b)) return true;
+    if (!a || !b || typeof a !== 'object' || typeof b !== 'object') return false;
+    if (Array.isArray(a) || Array.isArray(b)) {
+        return Array.isArray(a) && Array.isArray(b) && a.length === b.length &&
+            a.every((item, index) => sameConfigValue(item, b[index]));
+    }
+    return Object.keys(a).length === Object.keys(b).length &&
+        Object.entries(a).every(([key, value]) =>
+            Object.hasOwn(b, key) && sameConfigValue(value, (b as Record<string, unknown>)[key]));
 }
 
 /** Replace a reactive object while deleting keys absent from the next value. */
@@ -155,7 +136,7 @@ export function replaceReactiveObject(
                 current as Record<string, unknown>,
                 value as Record<string, unknown>
             );
-        } else {
+        } else if (!Object.hasOwn(target, key) || !sameConfigValue(current, value)) {
             target[key] = cloneDeep(value);
         }
     }
@@ -199,7 +180,11 @@ export function readCookie(
     for (const pair of pairs) {
         const [rawName, ...rest] = pair.trim().split('=');
         if (rawName === cookieName) {
-            return decodeURIComponent(rest.join('='));
+            try {
+                return decodeURIComponent(rest.join('='));
+            } catch {
+                return null;
+            }
         }
     }
 

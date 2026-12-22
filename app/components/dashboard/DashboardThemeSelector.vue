@@ -27,16 +27,20 @@
                 ]"
                 :aria-pressed="theme.name === activeTheme"
                 :aria-current="theme.name === activeTheme ? 'true' : undefined"
+                :aria-busy="pendingTheme === theme.name && showPendingIndicator || undefined"
+                @pointerenter="prewarm(theme.name)"
+                @focus="prewarm(theme.name)"
+                @touchstart.passive="prewarm(theme.name)"
                 @click="selectTheme(theme.name)"
             >
                 <span class="flex min-w-0 w-full flex-1 items-center gap-3 text-left">
                     <span
                         class="theme-swatch"
                         aria-hidden="true"
-                        :style="{ background: swatches[theme.name]?.surface }"
+                        :style="{ background: theme.swatch?.surface }"
                     >
                         <span
-                            v-for="(color, index) in swatches[theme.name]?.accents"
+                            v-for="(color, index) in theme.swatch?.accents"
                             :key="index"
                             class="theme-swatch-dot"
                             :style="{ background: color }"
@@ -53,6 +57,11 @@
                         </span>
                     </span>
                     <span
+                        v-if="pendingTheme === theme.name && showPendingIndicator"
+                        class="size-4 shrink-0 animate-spin rounded-full border-2 border-current border-r-transparent"
+                        aria-hidden="true"
+                    />
+                    <span
                         v-if="theme.name === activeTheme"
                         class="theme-current-badge"
                     >
@@ -65,25 +74,18 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted } from 'vue';
-import { useNuxtApp, useRuntimeConfig } from '#imports';
+import { ref, computed, onMounted, onUnmounted } from 'vue';
+import { useNuxtApp, useRuntimeConfig, useToast } from '#imports';
 import { useThemeOverrides } from '~/composables/useThemeResolver';
 import { useUserThemeOverrides } from '~/core/theme/useUserThemeOverrides';
-import { readThemeSwatch } from '~/core/theme/theme-swatch';
 import { GENERATED_THEME_METADATA } from '~/theme/_shared/theme-manifest.generated';
 import type { ThemePlugin } from '~/plugins/90.theme.client';
-
-interface ThemeInfo {
-    name: string;
-    displayName: string;
-    description?: string;
-}
 
 const nuxtApp = useNuxtApp();
 const themePlugin = nuxtApp.$theme as ThemePlugin;
 const runtimeConfig = useRuntimeConfig();
 
-const allThemes = ref<ThemeInfo[]>([]);
+const toast = useToast();
 const activeTheme = computed(() => themePlugin?.activeTheme?.value || 'retro');
 
 const disabledThemes = computed(() => {
@@ -95,60 +97,83 @@ const disabledThemes = computed(() => {
     return new Set<string>();
 });
 
-const availableThemes = computed(() =>
-    allThemes.value.filter((t) => !disabledThemes.value.has(t.name))
-);
-
-// Compiled variable blocks per theme: the light block first, then `.dark` overrides.
-const themeVariables = ref<Record<string, string>>({});
 const activeMode = useUserThemeOverrides().activeMode;
-const swatches = computed(() =>
-    Object.fromEntries(
-        Object.entries(themeVariables.value).map(([name, css]) => [
-            name,
-            readThemeSwatch(css, activeMode.value),
-        ])
-    )
+const availableThemes = computed(() =>
+    (themePlugin?.availableThemes ?? GENERATED_THEME_METADATA)
+        .filter((theme) => !disabledThemes.value.has(theme.name))
+        .map((theme) => ({
+            ...theme,
+            displayName: theme.displayName || theme.name.charAt(0).toUpperCase() + theme.name.slice(1),
+            swatch: (theme.swatches ?? GENERATED_THEME_METADATA.find(
+                (entry) => entry.name === theme.name
+            )?.swatches)?.[activeMode.value],
+        }))
 );
 
+function prewarm(name: string) {
+    if (name !== activeTheme.value) void themePlugin?.prewarmTheme?.(name);
+}
+
+let cancelIdle: (() => void) | undefined;
 onMounted(() => {
-    if (themePlugin?.availableThemes) {
-        allThemes.value = themePlugin.availableThemes.map((entry) => ({
-            name: entry.name,
-            displayName:
-                entry.displayName ||
-                entry.name.charAt(0).toUpperCase() + entry.name.slice(1),
-            description: entry.description,
-        }));
-    } else {
-        // The theme plugin is not ready yet: list the built-in themes from the
-        // generated manifest so no theme disappears in this state.
-        allThemes.value = GENERATED_THEME_METADATA.map((entry) => ({
-            name: entry.name,
-            displayName:
-                entry.displayName ||
-                entry.name.charAt(0).toUpperCase() + entry.name.slice(1),
-            description: entry.description,
-        }));
+    const connection = (navigator as Navigator & { connection?: { saveData?: boolean } }).connection;
+    if (connection?.saveData || !themePlugin?.prewarmTheme) return;
+    const queue = availableThemes.value.map(({ name }) => name);
+    function schedule() {
+        if (!queue.length) return;
+        if (window.requestIdleCallback) {
+            const id = window.requestIdleCallback(warmNext);
+            cancelIdle = () => window.cancelIdleCallback(id);
+        } else {
+            const id = setTimeout(warmNext, 500);
+            cancelIdle = () => clearTimeout(id);
+        }
     }
-    for (const { name } of allThemes.value) {
-        void themePlugin
-            ?.loadTheme?.(name)
-            .then((compiled) => {
-                if (compiled?.cssVariables) {
-                    themeVariables.value = {
-                        ...themeVariables.value,
-                        [name]: compiled.cssVariables,
-                    };
-                }
-            })
-            .catch(() => undefined);
+    function warmNext() {
+        const name = queue.shift();
+        if (!name || connection?.saveData) return;
+        const rect = document.getElementById(`dashboard-theme-btn-${name}`)?.getBoundingClientRect();
+        if (rect && rect.bottom > 0 && rect.top < window.innerHeight && !disabledThemes.value.has(name)) {
+            prewarm(name);
+        }
+        schedule();
     }
+    schedule();
+});
+
+const pendingTheme = ref<string>();
+const showPendingIndicator = ref(false);
+let clickRevision = 0;
+let pendingTimer: ReturnType<typeof setTimeout>;
+onUnmounted(() => {
+    cancelIdle?.();
+    clickRevision++;
+    clearTimeout(pendingTimer);
 });
 
 async function selectTheme(themeName: string) {
     if (!themePlugin?.setActiveTheme) return;
-    await themePlugin.setActiveTheme(themeName);
+    const revision = ++clickRevision;
+    clearTimeout(pendingTimer);
+    pendingTheme.value = themeName;
+    showPendingIndicator.value = false;
+    pendingTimer = setTimeout(() => { showPendingIndicator.value = true; }, 100);
+    try {
+        const result = await themePlugin.setActiveTheme(themeName);
+        if (revision === clickRevision && result && !result.ok && result.status === 'failed') {
+            toast.add({
+                title: 'Could not load the selected theme',
+                description: 'Your current theme was kept. Please try again.',
+                color: 'error',
+            });
+        }
+    } finally {
+        if (revision === clickRevision) {
+            clearTimeout(pendingTimer);
+            pendingTheme.value = undefined;
+            showPendingIndicator.value = false;
+        }
+    }
 }
 
 const themeButtonOverride = useThemeOverrides({

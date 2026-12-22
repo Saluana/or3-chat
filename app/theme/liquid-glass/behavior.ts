@@ -27,12 +27,18 @@ function installRefraction(root: HTMLElement, invalidateBounds: () => void) {
     function renderLenses() {
         redraw = undefined;
         const basis = { width: window.innerWidth, height: window.innerHeight };
+        const measurements: Array<{
+            el: HTMLElement; filter: SVGFilterElement; w: number; h: number; radius: number;
+        }> = [];
         for (const el of pending) {
             const filter = filters.get(el);
             if (!filter || !el.isConnected) continue;
             const w = el.offsetWidth, h = el.offsetHeight;
             if (!w || !h) continue;
             const radius = parseFloat(getComputedStyle(el).borderTopLeftRadius) || 0;
+            measurements.push({ el, filter, w, h, radius });
+        }
+        for (const { el, filter, w, h, radius } of measurements) {
             // Equal-sized cards and revisited tabs share the same displacement PNG.
             const key = [w, h, radius, basis.width, basis.height].join(':');
             let map = maps.get(key);

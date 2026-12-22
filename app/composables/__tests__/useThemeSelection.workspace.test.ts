@@ -1,6 +1,9 @@
+import { setKvByName, getKvByName } from '~/db/kv';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const state = vi.hoisted(() => ({
+    generation: 0,
+    invalidate: () => {},
     activeDbName: 'or3-db-a',
     kvByDb: new Map([['or3-db-b', 'theme-b']]),
     resolvers: new Map(),
@@ -12,6 +15,11 @@ const state = vi.hoisted(() => ({
 }));
 
 vi.mock('~/db/client', () => ({
+    getWorkspaceGeneration: () => state.generation,
+    subscribeActiveWorkspaceDb: (callback: () => void) => {
+        state.invalidate = callback;
+        return () => {};
+    },
     getDb: () => ({ name: state.activeDbName }),
 }));
 
@@ -43,6 +51,7 @@ describe('useThemeSelection workspace ownership', () => {
         state.activeDbName = 'or3-db-a';
         state.kvByDb = new Map([['or3-db-b', 'theme-b']]);
         state.resolvers.clear();
+        localStorage.clear();
         state.setCalls.length = 0;
         vi.clearAllMocks();
         __resetThemeSelectionForTests();
@@ -87,5 +96,59 @@ describe('useThemeSelection workspace ownership', () => {
         expect(
             themeWrites.some((w) => w.dbName === 'or3-db-b')
         ).toBe(false);
+    });
+
+    it('invalidates synchronously, including A → B → A with the original read pending', async () => {
+        const api = useThemeSelection();
+        const first = api.ensureLoaded();
+        const release = state.resolvers.get('load-a');
+        state.activeDbName = 'or3-db-b';
+        state.generation++;
+        state.invalidate();
+        await api.ensureLoaded();
+        expect(api.selectedTheme.value).toBe('theme-b');
+        state.activeDbName = 'or3-db-a';
+        state.generation++;
+        state.invalidate();
+        expect(api.selectedTheme.value).toBeNull();
+        state.kvByDb.set('or3-db-a', 'fresh');
+        await api.ensureLoaded();
+        state.kvByDb.set('or3-db-a', 'stale');
+        release();
+        await first;
+        expect(api.selectedTheme.value).toBe('fresh');
+        expect(getKvByName).toHaveBeenCalledTimes(3);
+    });
+
+    it('retries after an abandoned read even without another load in between', async () => {
+        const api = useThemeSelection();
+        const pending = api.ensureLoaded();
+        state.activeDbName = 'or3-db-b';
+        state.resolvers.get('load-a')();
+        await pending;
+        state.activeDbName = 'or3-db-a';
+        state.kvByDb.set('or3-db-a', 'retried');
+        await api.ensureLoaded();
+        expect(api.selectedTheme.value).toBe('retried');
+    });
+
+    it('retains the legacy key until a KV write succeeds, then migrates only once', async () => {
+        state.activeDbName = 'empty';
+        localStorage.setItem('activeTheme', 'retro');
+        const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+        vi.mocked(setKvByName).mockRejectedValueOnce(new Error('storage failure'));
+        const api = useThemeSelection();
+        await api.ensureLoaded();
+        expect(localStorage.getItem('activeTheme')).toBe('retro');
+        await api.ensureLoaded();
+        expect(api.selectedTheme.value).toBe('retro');
+        expect(localStorage.getItem('activeTheme')).toBeNull();
+        state.activeDbName = 'another';
+        state.generation++;
+        state.invalidate();
+        await api.ensureLoaded();
+        expect(api.selectedTheme.value).toBeNull();
+        expect(setKvByName).toHaveBeenCalledTimes(2);
+        error.mockRestore();
     });
 });

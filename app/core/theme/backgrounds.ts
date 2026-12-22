@@ -1,3 +1,4 @@
+import { ref } from 'vue';
 import { subscribePrivateCacheReset } from '~/utils/private-cache-reset';
 /**
  * @module app/core/theme/backgrounds
@@ -34,6 +35,7 @@ import { subscribeFileInvalidation } from '~/db/file-cache-invalidation';
 import { captureImageOwner } from '~/utils/files/image-originals';
 import { isBrowserWithDocument } from '../../utils/env';
 
+export const backgroundInvalidationRevision = ref(0);
 const CACHE_KEY = '__or3ThemeBackgroundTokenCache';
 const DEFAULT_REPEAT = 'repeat';
 const DEFAULT_SIZE = '150px';
@@ -91,6 +93,7 @@ export function revokeBackgroundBlobs() {
         }
     }
     cache.clear();
+    backgroundInvalidationRevision.value++;
 }
 
 /**
@@ -108,6 +111,7 @@ export function invalidateBackgroundToken(hash: string) {
         revoke(url);
     }
     cache.delete(hash);
+    backgroundInvalidationRevision.value++;
 }
 
 /**
@@ -173,10 +177,7 @@ function determineSize(
     fallback: string
 ): string {
     if (!layer) return fallback;
-    if (layer.fit === 'cover') return 'cover';
-    if (layer.fit === 'contain') return 'contain';
-    if (layer.size) return layer.size;
-    return fallback;
+    return layer.size || layer.fit || fallback;
 }
 
 async function resolveLayer(

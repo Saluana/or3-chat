@@ -23,16 +23,14 @@ export default defineNuxtPlugin((app) => {
             return JSON.stringify([owner?.authenticated, owner?.user?.id, owner?.role,
                 owner?.authorizationRevision, payload?.appAccessAllowed, payload?.workspaceTemplatesEnabled]);
         });
-        // The client theme host can commit a palette in the same synchronous
-        // turn as the base. Keep the shared ThemePlugin contract unchanged.
-        const activate: ((workspace: string | null, base: string | null,
-            valid: () => boolean, commit: () => void) => Promise<void>) | undefined = theme.setTemplateWorkspace;
+        const activate = theme.setTemplateWorkspace;
         watch(
             [workspaceId, authorization, defaults],
             async ([workspace, access], [previousWorkspace, previousAccess], invalidate) => {
+                const intent = theme.getUserIntentRevision?.();
                 let current = true;
                 invalidate(() => { current = false; });
-                const valid = () => current && workspace === workspaceId.value && access === authorization.value;
+                const valid = () => current && intent === theme.getUserIntentRevision?.() && workspace === workspaceId.value && access === authorization.value;
                 const clear = () => prefs.setWorkspacePalette(undefined);
                 const enabled = workspace && session.value?.appAccessAllowed && session.value.session?.authenticated
                     && session.value.workspaceTemplatesEnabled;
@@ -40,6 +38,7 @@ export default defineNuxtPlugin((app) => {
                 // Drop private overrides and blob ownership synchronously.
                 // The registered base stays mounted while the new CSS loads.
                 if (changed && previousAccess !== undefined) {
+                    theme.clearTemplateOwner?.();
                     revokeBackgroundBlobs();
                     clear();
                 }
@@ -65,7 +64,7 @@ export default defineNuxtPlugin((app) => {
                     console.warn('[templates] Could not load workspace appearance', error);
                     if (!changed) return;
                 }
-                if (valid() && changed) await activate(null, null, valid, clear);
+                if (valid()) await activate(null, null, valid, clear);
             },
             { immediate: true, flush: 'sync' },
         );

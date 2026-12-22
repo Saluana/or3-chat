@@ -1,5 +1,5 @@
 /* @vitest-environment node */
-import { describe, it, expect, afterEach } from 'vitest';
+import { describe, it, expect, afterEach, vi } from 'vitest';
 import { zipSync } from 'fflate';
 import { promises as fs } from 'node:fs';
 import { join } from 'node:path';
@@ -32,6 +32,7 @@ async function cleanup(id: string) {
 
 describe('installExtensionFromZip', () => {
     afterEach(async () => {
+        vi.restoreAllMocks();
         await cleanup('test-plugin');
         await cleanup('test-declarative-theme');
     });
@@ -221,10 +222,74 @@ describe('installExtensionFromZip', () => {
         ).rejects.toThrow('lower-kebab-case');
     });
 
+    function themeZip(fields: Record<string, unknown>) {
+        const id = 'test-declarative-theme';
+        return makeZip({
+            'or3.manifest.json': JSON.stringify({
+                kind: 'theme', id, name: 'Test', version: '0.0.1',
+                capabilities: [], themeTrust: 'declarative',
+            }),
+            'or3.theme.json': JSON.stringify({
+                name: id,
+                colors: { primary: '#3366ff', secondary: '#6633ff', surface: '#ffffff' },
+                ...fields,
+            }),
+        });
+    }
+
+    it.each<Record<string, unknown>>([
+        { cssSelectors: { '} body {': {} } },
+        { cssSelectors: { 'a[href="open]': {} } },
+        { cssSelectors: { ':is(.bad': {} } },
+        { cssSelectors: { 'a/*comment*/': {} } },
+        { cssSelectors: { 'a': { style: { background: 'url(/local)' } } } },
+        { backgrounds: { sidebar: { image: 'https://example.com/bg.png' } } },
+        { backgrounds: { dark: { content: { base: { image: './../escape' } } } } },
+        { palette: { 'bad;key': '#fff' } },
+        { colors: { primary: '#fff', secondary: '#fff', surface: '#fff', 'bad;key': '#fff' } },
+        { fonts: { sans: 'Arial; color: red' } },
+        { darkColors: { primary: 123 } },
+        { colors: { primary: 123 } },
+        { behavior: './behavior.ts' },
+        { customComponents: {} },
+        { ui: { constructor: {} } },
+        { ui: { ['__proto__']: {} } },
+    ])('rejects unsafe declarative fields %j', async fields => {
+        await expect(installExtensionFromZip(themeZip(fields), false, undefined, 'theme'))
+            .rejects.toThrow('Invalid declarative theme');
+    });
+
+    it.each(['copy', 'link'])('restores source and %s projection on a failed replacement', async mode => {
+        const id = 'test-declarative-theme';
+        const root = join(process.cwd(), 'app', 'theme');
+        const target = join(root, id);
+        if (mode === 'copy') vi.spyOn(fs, 'symlink').mockRejectedValue(new Error('Unsupported'));
+        await installExtensionFromZip(themeZip({ displayName: 'Original' }), false, undefined, 'theme');
+        const rename = fs.rename.bind(fs);
+        vi.spyOn(fs, 'rename').mockImplementation(async (from, to) => {
+            if (String(from).includes('.or3-stage-') && to === target) throw new Error('Swap failed');
+            return rename(from, to);
+        });
+        await expect(installExtensionFromZip(themeZip({ displayName: 'Replacement' }), true, undefined, 'theme'))
+            .rejects.toThrow('Swap failed');
+        for (const dir of [target, join(EXTENSIONS_BASE_DIR, 'themes', id)]) {
+            expect(await fs.readFile(join(dir, 'theme.ts'), 'utf8')).toContain('Original');
+        }
+        expect((await fs.readdir(root)).filter(entry => entry.startsWith('.or3-') && entry.includes(id))).toEqual([]);
+    });
+
     it('installs a schema-validated declarative theme without executable source', async () => {
         const definition = {
             name: 'test-declarative-theme',
             displayName: 'Test Declarative Theme',
+            fonts: { sans: '"IBM Plex Sans", sans-serif' },
+            cssSelectors: { 'button:is(.a, .b)[type="submit"]': { style: { color: 'var(--md-primary)' } } },
+            backgrounds: {
+                content: { base: { image: './assets/bg.webp' }, overlay: { image: '/overlay.png' } },
+                sidebar: { image: 'internal-file://sidebar' },
+            },
+            palette: { accent: 'oklch(70% 0.1 80)' },
+            darkColors: { accent: 'color-mix(in srgb, red, blue)' },
             colors: {
                 primary: '#3366ff',
                 secondary: '#6633ff',

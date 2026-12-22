@@ -6,6 +6,7 @@
  */
 import { parseAdminInput } from '../../../admin/input';
 import { defineEventHandler, readBody, createError } from 'h3';
+import { useRuntimeConfig } from '#imports';
 import { z } from 'zod';
 import { requireAdminApi } from '../../../admin/api';
 import {
@@ -40,7 +41,11 @@ export default defineEventHandler(async (event) => {
     const body = parseAdminInput(BodySchema, await readBody(event));
 
     try {
-        await uninstallExtension(body.kind, body.id);
+        await uninstallExtension(body.kind, body.id, {
+            protectedThemeId: body.kind === 'theme'
+                ? useRuntimeConfig(event).public.or3.site.defaultTheme
+                : undefined,
+        });
         invalidateExtensionsCache();
     } catch (error) {
         throw createError({
