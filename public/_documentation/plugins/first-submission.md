@@ -19,7 +19,8 @@ plugin ID like `my-tools.greeting`, choose `my-tools` as your namespace.
 
 In the folder containing `or3.manifest.json`, declare your license in the
 manifest and put its terms in `LICENSE`. Add `THIRD_PARTY_NOTICES` with
-the required credits, or state that none apply.
+the required credits. A portable app bundles the MIT-licensed OR3 SDK, so
+include the SDK's `LICENSE` text.
 
 For the greeting app, set `license` on `baseManifest` in
 `.authoring/profile.config.mjs`, then run `bun run profile:generate`.

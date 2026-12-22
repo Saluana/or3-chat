@@ -355,9 +355,6 @@ function formatArgs(args: string): string {
 
 function formatResult(result: string): string {
     if (result.startsWith('or3-tool-result:v1/')) return 'Result saved separately.';
-    if (result.length > 500) {
-        return result.slice(0, 500) + '\n... (truncated)';
-    }
     return result;
 }
 

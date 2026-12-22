@@ -257,8 +257,9 @@ test('a vendored SDK candidate qualifies in both CLI distributions, as does the 
         }
         run(tempSdk, 'bun', ['build', 'src/cli/index.ts', '--root', 'src', '--outdir', 'dist',
             '--format', 'esm', '--target', 'node', '--packages', 'external']);
-        run(tempSdk, 'node', ['scripts/publish-manifest.mjs', '--apply']);
-        await cp(pack(tempSdk), join(root, '.vendor/or3-plugin-sdk.tgz'));
+        run(tempSdk, 'node', ['scripts/publish-manifest.mjs', '--destination', dir]);
+        const sdkVersion = (await json(join(tempSdk, 'package.json'))).version;
+        await cp(join(dir, `or3-plugin-sdk-${sdkVersion}.tgz`), join(root, '.vendor/or3-plugin-sdk.tgz'));
         // A local Vue peer keeps the simple JS entry and its installation offline.
         await mkdir(join(root, '.vendor/vue'));
         await write('.vendor/vue/package.json', JSON.stringify({ name: 'vue', version: '3.5.48' }));

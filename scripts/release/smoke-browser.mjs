@@ -306,7 +306,7 @@ async function signInOwner(page, email, password) {
     // can be aborted while this check reports a false positive.
     const session = await waitForOwnerSession(page, email);
     await waitForVisible(
-        page.locator('#chat-input-main'),
+        page.locator('[data-chat-input]'),
         'workspace/chat shell did not render after owner sign-in'
     );
     return session;
@@ -721,7 +721,7 @@ async function main() {
         // 4. Workspace/chat shell loads.
         await page.goto(`${baseUrl}/`, { waitUntil: 'domcontentloaded' });
         await waitForVisible(
-            page.locator('#chat-input-main'),
+            page.locator('[data-chat-input]'),
             'workspace/chat shell did not render'
         );
         await waitForVisible(

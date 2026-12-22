@@ -18,7 +18,7 @@ vi.mock('~/composables/useThemeResolver', () => ({ useThemeOverrides: () => ({})
 vi.mock('~/composables/useIcon', () => ({ useIcon: () => ({ value: 'test-icon' }) }));
 const openChat = vi.hoisted(() => vi.fn(async () => ({ ok: true })));
 const navigation = vi.hoisted(() => ({ mobile: false, openResource: vi.fn(async () => ({ status: 'activated' })) }));
-vi.mock('~/composables/search/useCommandPalette', () => ({ getPaletteHostContext: () => ({ openChat }) }));
+vi.mock('~/composables/search/useCommandPalette', () => ({ ensurePaletteHostContext: async () => ({ openChat }) }));
 vi.mock('~/composables/core/useResponsiveState', async () => {
     const { computed } = await import('vue');
     return { useResponsiveState: () => ({ isMobile: computed(() => navigation.mobile) }) };

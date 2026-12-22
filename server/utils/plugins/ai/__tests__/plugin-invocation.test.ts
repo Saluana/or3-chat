@@ -59,6 +59,15 @@ describe('plugin AI invocation (4.11)', () => {
             code: 'budget-exceeded',
         });
     });
+    it('scales the provider deadline to reserved output while honoring shorter caller deadlines', async () => {
+        const provider = fakeProvider();
+        const spec = createPluginAiCompleteMethod({ provider, prices: PRICES });
+        for (const maxOutputTokens of [100, 4096]) {
+            await spec.handler({ model: 'openai/gpt-4o-mini', prompt: 'test', maxOutputTokens }, { ...context, deadlineMs: 120_000 });
+        }
+        expect(provider.calls.map(call => (call.context as { timeoutMs: number }).timeoutMs)).toEqual([12_500, 105_000]);
+    });
+
     it('attributes usage to the plugin and returns no credential', async () => {
         const provider = fakeProvider();
         const spec = createPluginAiCompleteMethod({ provider, prices: PRICES });

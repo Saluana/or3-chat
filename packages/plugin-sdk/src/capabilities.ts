@@ -261,10 +261,10 @@ export interface PluginModelCatalog {
     readonly configured: boolean;
     readonly models: readonly PluginModelInfo[];
     readonly limits: {
-        readonly maxOutputTokens: number;
-        readonly spendLimitUsd: number;
-        readonly maxConcurrentCalls: number;
-        readonly deadlineMs: number;
+        readonly maxOutputTokens?: number;
+        readonly spendLimitUsd?: number;
+        readonly maxConcurrentCalls?: number;
+        readonly deadlineMs?: number;
     };
 }
 

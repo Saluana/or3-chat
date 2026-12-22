@@ -42,7 +42,7 @@ export function createDashboardInsightsPlugin(options = {}) {
             if (!displayMode.ok) {
                 throw new Error(`settings:${displayMode.error.code}`);
             }
-            context.hooks.onAction('dashboard:opened', () => {
+            context.hooks.onAction('workflow.execution:action:complete', () => {
                 observe('hook');
             });
             context.contributions.register({
@@ -50,7 +50,7 @@ export function createDashboardInsightsPlugin(options = {}) {
                 id: 'or3.dashboard-insights.summary',
                 definition: {
                     title: 'Workspace insights',
-                    displayMode: displayMode.value ?? 'compact',
+                    component: () => `Workspace insights (${displayMode.value ?? 'compact'})`,
                 },
             });
             context.onActivate(async () => {

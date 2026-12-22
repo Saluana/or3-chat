@@ -69,6 +69,7 @@ import { createPrompt } from '~/db/prompts';
 import { useToolRegistry } from '~/utils/chat/tool-registry';
 import { createProject, getProject } from '~/db/projects';
 import type { FilesAttachInputPayload } from '~/core/hooks/hook-types';
+import { parseToolRoutingCall, readDiscoveredToolNames, TOOL_ROUTING_TOOL } from '~~/shared/chat/tool-routing';
 
 const PageShell = defineAsyncComponent(() => import('~/components/PageShell.vue'));
 const projectJourney = useRoute().query.project === '1';
@@ -318,9 +319,6 @@ function installDeterministicFetch(): void {
         if (requestUrl(input).endsWith('/api/openrouter/title')) {
             return Response.json({ title: 'Scripted conversation' });
         }
-        if (requestUrl(input).includes('/api/__or3-e2e/models')) {
-            return Response.json({ data: plainModelJourney ? [plainModel] : [], links: { next: null }, total_count: plainModelJourney ? 1 : 0 });
-        }
         if (!requestUrl(input).includes('/api/__or3-e2e/chat/completions')) {
             return originalFetch(input, init);
         }
@@ -429,11 +427,20 @@ function installDeterministicFetch(): void {
                     } else if (text.includes('journey:workspace-find') || text.includes('journey:workspace-create') || text.includes('journey:workspace-edit') || text.includes('journey:workspace-project')) {
                         const userIndex = messages.findLastIndex((message) => message && typeof message === 'object' && (message as { role?: unknown }).role === 'user');
                         const replies = messages.slice(userIndex + 1).filter((message) => message && typeof message === 'object' && (message as { role?: unknown }).role === 'tool');
-                        const readReply = replies.find((message) => (message as { name?: unknown }).name === 'workspace_read');
-                        const createReply = replies.find((message) => (message as { name?: unknown }).name === 'workspace_create_document');
-                        const proposalReply = replies.find((message) => (message as { name?: unknown }).name === 'workspace_propose_document_edit');
-                        const searchReply = replies.find((message) => (message as { name?: unknown }).name === 'workspace_search');
-                        const projectReply = replies.find((message) => (message as { name?: unknown }).name === 'workspace_update_project');
+                        // Chat offers one tool that finds actions, then calls them by name.
+                        const routedCalls = new Map(messages.slice(userIndex + 1).flatMap((message) =>
+                            ((message as { tool_calls?: Array<{ id: string; function: { arguments: string } }> }).tool_calls ?? [])
+                                .map((call) => [call.id, parseToolRoutingCall(call.function.arguments)] as const)));
+                        const routedCall = (reply: unknown) => routedCalls.get((reply as { tool_call_id: string }).tool_call_id);
+                        const replyFrom = (name: string) => replies.find((reply) => {
+                            const call = routedCall(reply);
+                            return call?.action === 'call' && call.name === name;
+                        });
+                        const readReply = replyFrom('workspace_read');
+                        const createReply = replyFrom('workspace_create_document');
+                        const proposalReply = replyFrom('workspace_propose_document_edit');
+                        const searchReply = replyFrom('workspace_search');
+                        const projectReply = replyFrom('workspace_update_project');
                         let name: string;
                         let args: Record<string, unknown>;
                         if (text.includes('journey:workspace-project') && !createReply) {
@@ -476,11 +483,18 @@ function installDeterministicFetch(): void {
                             name = 'workspace_search'; args = { query: 'saffron decision', kinds: ['document'] };
                         }
                         const tools = Array.isArray(body.tools) ? body.tools : [];
-                        if (!tools.some((tool) => tool && typeof tool === 'object' && (tool as { function?: { name?: string } }).function?.name === name)) {
+                        const query = name.replaceAll('_', ' ');
+                        const search = replies.find((reply) => {
+                            const call = routedCall(reply);
+                            return call?.action === 'find' && call.query === query;
+                        });
+                        if (!tools.some((tool) => (tool as { function?: { name?: string } } | null)?.function?.name === TOOL_ROUTING_TOOL) ||
+                            search && !readDiscoveredToolNames(messageText(search)).includes(name)) {
                             enqueue(sseChunk('Workspace tools unavailable in this fixture.'));
                         } else {
                             enqueue(encoder.encode(`data: ${JSON.stringify({ choices: [{ delta: { tool_calls: [{
-                                index: 0, id: `journey-${name}-${attempt}`, type: 'function', function: { name, arguments: JSON.stringify(args) },
+                                index: 0, id: `journey-${name}-${attempt}`, type: 'function', function: { name: TOOL_ROUTING_TOOL,
+                                    arguments: JSON.stringify(search ? { action: 'call', name, arguments: args } : { action: 'find', query }) },
                             }] }, finish_reason: 'tool_calls' }] })}\n\n`));
                         }
                     } else if (text.includes('journey:literal-math')) {
@@ -687,6 +701,8 @@ onMounted(async () => {
     if (compactionJourney) {
         await seedCompactionSource();
         if (meterJourney) {
+            // This journey measures the full function schema. Routing exposes only a fixed discovery tool.
+            await useAiSettings().set({ experimentalToolRouting: false, defaultToolsEnabled: false });
             await useModelStore().addFavoriteModel({ id: '~openai/gpt-luna-latest', name: 'Scripted meter model', context_length: 65_536,
                 top_provider: { max_completion_tokens: 8192 }, supported_parameters: ['tools'],
                 architecture: { input_modalities: ['text', 'image'], output_modalities: ['text'] }, pricing: { prompt: '0', completion: '0' } });

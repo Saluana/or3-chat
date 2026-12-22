@@ -471,6 +471,33 @@ describe('POST /api/openrouter/stream credential authorization', () => {
         } finally { resolve.mockRestore(); }
     });
 
+    it('returns the server daily limit and refuses dispatch even with client turn metadata', async () => {
+        const { getRateLimitProvider } = await import('../../../utils/rate-limit/store');
+        const checkAndRecord = vi.fn().mockResolvedValue({ allowed: false, remaining: 0, retryAfterMs: 43200000 });
+        vi.mocked(getRateLimitProvider).mockReturnValueOnce({ checkAndRecord } as never);
+        runtimeConfig.limits = { enabled: true, requestsPerMinute: 0, maxMessagesPerDay: 10 };
+        readBodyMock.mockResolvedValue({ model: 'test/model', _background: true,
+            _threadId: 'thread-1', _messageId: 'message-1', _iteration: 2 });
+        await expect(handler(makeEvent())).resolves.toMatchObject({
+            error: { code: 'ERR_DAILY_LIMIT', status: 429, retryAfterMs: 43200000 },
+        });
+        expect(checkAndRecord).toHaveBeenCalledOnce();
+        expect(startBackgroundStreamMock).not.toHaveBeenCalled();
+    });
+
+    it('redacts unexpected background admission failures and correlates the log', async () => {
+        const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+        try {
+            readBodyMock.mockResolvedValue({ model: 'test/model', _background: true, _threadId: 'thread-1', _messageId: 'message-1' });
+            startBackgroundStreamMock.mockRejectedValueOnce(new TypeError('fetch failed', {
+                cause: Object.assign(new Error('secret-host'), { code: 'ECONNREFUSED' }) }));
+            const result = await handler(makeEvent());
+            expect(result).toMatchObject({ error: { status: 500 } });
+            expect(log).toHaveBeenCalledWith(expect.objectContaining({ status: 500, provider: 'openrouter', requestId: expect.any(String), errorCode: 'ECONNREFUSED' }));
+            expect(JSON.stringify([result, log.mock.calls])).not.toContain('secret-host');
+        } finally { log.mockRestore(); }
+    });
+
     it('requires workspace.write before starting background work', async () => {
         readBodyMock.mockResolvedValue({
             model: 'test/model',

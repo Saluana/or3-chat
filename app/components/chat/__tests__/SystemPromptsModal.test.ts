@@ -284,6 +284,23 @@ describe('SystemPromptsModal', () => {
         expect(wrapper.text()).toContain('Favorites');
     });
 
+    it('keeps keyboard activation of the star out of prompt detail', async () => {
+        const wrapper = mount(SystemPromptsModal, {
+            props: { showModal: true, mode: 'home', paneId: 'pane-1' }, global: { stubs },
+        });
+        await flushPromises();
+        const star = wrapper.get('[data-test="system-prompt-row-prompt-1"] button[aria-label="Add to favorites"]');
+        await star.trigger('keydown', { key: 'Enter' });
+        expect(wrapper.get('[data-test="system-prompts-detail"]').classes()).toContain('hidden');
+        const { reportError } = await import('~/utils/errors');
+        vi.mocked(reportError).mockReturnValueOnce(new Error('Failed to save prompt changes.') as ReturnType<typeof reportError>);
+        updatePrompt.mockRejectedValueOnce(new Error('Could not persist'));
+        await star.trigger('click');
+        await flushPromises();
+        expect(wrapper.text()).toContain('Failed to save prompt changes.');
+        wrapper.unmount();
+    });
+
     it('drills into detail and persists favorite changes', async () => {
         const wrapper = mount(SystemPromptsModal, {
             props: { showModal: true, mode: 'home', paneId: 'pane-1' },

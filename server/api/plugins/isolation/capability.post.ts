@@ -69,7 +69,7 @@ import { generatePluginImage, OPENAI_IMAGE_ROUTE } from '../../../utils/plugins/
 import { createOpenRouterPluginProvider } from '../../../utils/plugins/ai/openrouter-client';
 import { CONNECTIONS_DISPATCH_METHOD } from '../../../utils/plugins/connections/broker-binding';
 import { REMOTE_CAPABILITY_METHODS } from '~~/shared/plugins/isolation/capability-bridge';
-import { DEFAULT_CONTAINMENT_BUDGETS } from '~~/shared/plugins/isolation/budgets';
+import { capabilityDeadlineMs, DEFAULT_CONTAINMENT_BUDGETS } from '~~/shared/plugins/isolation/budgets';
 import {
     HostRpcBroker,
     type HostRpcHandlerContext,
@@ -160,13 +160,12 @@ function trackClientDisconnect(event: H3Event): ClientDisconnectTracker {
 }
 
 /** Clamp a plugin-requested call deadline to the host ceiling. */
-function clampCallDeadlineMs(requestedMs: number | undefined, method: string): number {
+function clampCallDeadlineMs(requestedMs: number | undefined, method: string, params: Readonly<Record<string, unknown>>): number {
     const requested =
         typeof requestedMs === 'number' && Number.isFinite(requestedMs) && requestedMs > 0
             ? requestedMs
             : undefined;
-    const ceiling = method === REMOTE_CAPABILITY_METHODS.imageGenerate
-        ? 105_000 : DEFAULT_CONTAINMENT_BUDGETS.defaultCallDeadlineMs;
+    const ceiling = capabilityDeadlineMs(method, params);
     return Math.min(requested ?? ceiling, ceiling);
 }
 
@@ -324,7 +323,7 @@ export default defineEventHandler(async (event) => {
     // preparation as well as dispatch: a stalled budget read must not retain
     // the slot past the configured call deadline. The broker keeps its own
     // deadline as a backstop; it starts later, so this timer fires first.
-    const callDeadlineMs = clampCallDeadlineMs(requestedDeadline, method);
+    const callDeadlineMs = clampCallDeadlineMs(requestedDeadline, method, params);
     // Holder object: the timer callback flips this across awaits, which a
     // narrowed local boolean would misrepresent to the type checker.
     const admissionClock = { timedOut: false };
@@ -461,7 +460,7 @@ export default defineEventHandler(async (event) => {
             budget: {
                 admitCall: () => ({ ok: true }),
                 releaseCall: () => undefined,
-                clampDeadlineMs: (requestedMs) => clampCallDeadlineMs(requestedMs, method),
+                clampDeadlineMs: (requestedMs) => clampCallDeadlineMs(requestedMs, method, params),
             },
             // The HTTP boundary above resolved the opaque handle and re-checked
             // live state; the broker adds method/grant/deadline/abort
@@ -785,12 +784,9 @@ async function dispatchConnection(
         throw Object.assign(new Error(outcome.message), { rpcCode: 'policy-denied' });
     }
     if (outcome.status === 'failed') {
-        return {
-            ok: false,
-            operationId: outcome.operationId,
-            code: outcome.code,
-            message: outcome.message,
-        };
+        throw Object.assign(new Error(outcome.message), {
+            rpcCode: outcome.code === 'unknown' ? 'internal' : outcome.code,
+        });
     }
     return { ok: true, operationId: outcome.operationId, response: outcome.response };
 }
@@ -801,14 +797,16 @@ function capabilityError(
     details?: Readonly<Record<string, unknown>>
 ) {
     const statusCode =
-        code === 'budget-exceeded'
+        code === 'budget-exceeded' || code === 'rate-limit'
             ? 429
             : code === 'cancelled'
               ? 499
               : code === 'deadline-exceeded'
                 ? 504
-                : code === 'unavailable'
+                : code === 'unavailable' || code === 'provider-outage'
                   ? 503
+                  : code === 'network-failure' || code === 'response-too-large'
+                    ? 502
                   : code === 'internal'
                     ? 500
                     : code === 'unknown-method' ||

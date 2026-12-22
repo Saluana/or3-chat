@@ -7,7 +7,7 @@ import { computed, defineAsyncComponent, inject, nextTick, onBeforeUnmount, onMo
 import { retryLiveQuery, SHORT_RETRY_DELAYS_MS } from '~/utils/db/live-query-retry';
 import { shallowRef } from 'vue';
 import { useVirtualizer } from '@tanstack/vue-virtual';
-import { useLocalStorage } from '@vueuse/core';
+import { useLocalStorage, useResizeObserver } from '@vueuse/core';
 import { useExplorerAvailable } from '~/composables/explorer/explorer-availability';
 import { useExplorerSelection } from '~/composables/explorer/useExplorerSelection';
 import { useExplorerDrag } from '~/composables/explorer/useExplorerDrag';
@@ -56,6 +56,7 @@ const newFolderIcon = useIcon('sidebar.new_folder');
 const pageElement = ref<HTMLElement | null>(null);
 const paneWidth = ref(0);
 const filesHeading = ref<HTMLElement | null>(null);
+const previewBody = ref<HTMLElement | null>(null);
 const previewHeading = ref<HTMLElement | null>(null);
 let resizeObserver: ResizeObserver | undefined;
 let previewTrigger: HTMLElement | null = null;
@@ -86,12 +87,16 @@ async function closePreview() {
     const request = previewGeneration;
     await nextTick();
     if (disposed || request !== previewGeneration) return;
-    if (trigger?.isConnected && trigger.getClientRects().length) {
-        trigger.focus();
+    if (trigger?.isConnected && trigger !== document.body && trigger.getClientRects().length) {
+        trigger.focus({ preventScroll: true });
         if (document.activeElement === trigger) return;
     }
     const index = listRows.value.findIndex(row => row.kind === 'file' && row.file.id === id);
-    if (index >= 0) await focusListRow(index, false);
+    // Safari taps need not focus a button. Prefer the mounted row to a
+    // virtual scroll request, which can realign the list during dismissal.
+    const button = listViewport.value?.querySelector<HTMLElement>(`[data-list-index="${index}"] .files-name-button`);
+    if (button?.getClientRects().length) button.focus({ preventScroll: true });
+    else if (index >= 0) await focusListRow(index, false);
     else filesHeading.value?.focus();
 }
 const props = defineProps<{ recordId?: string | null }>();
@@ -258,7 +263,7 @@ const filterUi = computed(() => ({
         : 'files-filter-base',
     trailingIcon: 'size-4',
 }));
-const navigatorAvailable = computed(() => activeExplorer.value && paneWidth.value >= 1280 && !preview.value);
+const navigatorAvailable = computed(() => activeExplorer.value && paneWidth.value >= 1280);
 interface NavigatorFolder {
     id: string;
     label: string;
@@ -343,9 +348,30 @@ const explorerSelection = useExplorerSelection(computed(() => listRows.value.map
 const { selected: selectedRows, selectMode, choose, clear: clearSelection, all: selectAll } = explorerSelection;
 const hasPartialSelection = computed(() => activeExplorer.value && selectedRows.value.size > 0
     && selectedRows.value.size < listRows.value.length);
+// Header, notices and rows share one scroller. Measure the offset in layout
+// pixels (also under CSS zoom) when controls wrap or the selection bar changes.
+const filesLayout = ref<HTMLElement | null>(null);
+const rowRegion = ref<HTMLElement | null>(null);
+const selectionBar = ref<HTMLElement | null>(null);
+const rowsOffset = ref(0);
+const pinnedHeight = ref(0);
+useResizeObserver([filesLayout, selectionBar, listViewport], () => {
+    const viewport = listViewport.value;
+    const region = rowRegion.value;
+    if (!viewport || !region) return;
+    let offset = 0;
+    for (let el: HTMLElement | null = region; el && el !== viewport; el = el.offsetParent as HTMLElement | null) {
+        offset += el.offsetTop;
+    }
+    rowsOffset.value = offset;
+    const bar = selectionBar.value?.offsetHeight ?? 0;
+    pinnedHeight.value = bar < viewport.clientHeight / 2 ? bar : 0;
+});
 const virtualizer = useVirtualizer(computed(() => ({
     count: explorerEnabled.value ? listRows.value.length : 0,
     estimateSize: () => rowHeight,
+    scrollMargin: rowsOffset.value,
+    scrollPaddingStart: pinnedHeight.value,
     getScrollElement: () => listViewport.value,
     getItemKey: index => listRows.value[index]?.key ?? index,
     overscan: 4,
@@ -360,7 +386,7 @@ const renderedRows = computed(() => {
     }));
     return range.flatMap(item => {
         const row = listRows.value[item.index];
-        return row ? [{ ...row, start: item.start, index: item.index }] : [];
+        return row ? [{ ...row, start: item.start - rowsOffset.value, index: item.index }] : [];
     });
 });
 const toolbarBeforeDrag = ref(false);
@@ -667,7 +693,7 @@ async function revealInProject(projectId: string) {
     }
 }
 async function activateFile(row: FileListRow, event: MouseEvent) {
-    if (!activeExplorer.value || choose(explorerItemKey(contentRef(row)), event)) await open(row);
+    if (!activeExplorer.value || explorerSelection.shouldPreview(explorerItemKey(contentRef(row)), event)) await open(row);
 }
 async function withFileRow(row: FileListRow, action: (current: Post) => unknown) {
     const view = trash.value;
@@ -1195,7 +1221,11 @@ async function open(target: FileListRow | string) {
             previewProjectLocations.value = [];
             switchingPreview.value = false;
             preview.value = true;
-            void nextTick(() => { if (current()) previewHeading.value?.focus(); });
+            void nextTick(() => {
+                if (!current()) return;
+                if (previewBody.value) previewBody.value.scrollTop = 0;
+                previewHeading.value?.focus({ preventScroll: true });
+            });
         };
         const hash = row.postType === FILE_CATALOG_POST_TYPE ? parseFileHashes(next.file_hashes)[0] : undefined;
         // Deep links can arrive before the listing has file metadata.
@@ -1575,7 +1605,7 @@ function softenLayoutChange(page: HTMLElement) {
 onMounted(() => {
     if (pageElement.value) {
         const page = pageElement.value;
-        // Match DocumentEditorRoot.css: full-pane inspector below 720px.
+        paneWidth.value = page.clientWidth;
         resizeObserver = new ResizeObserver(entries => {
             paneWidth.value = entries[0]?.contentRect.width ?? 0;
             softenLayoutChange(page);
@@ -1660,7 +1690,7 @@ onBeforeUnmount(() => { releaseInspectors(); layoutFade?.cancel(); resizeObserve
 </script>
 
 <template>
-    <section ref="pageElement" aria-label="Workspace Files" class="files-page" :inert="switchingView" :aria-busy="loading" :data-explorer-dragging="dragging || undefined" :data-preview="preview && widePreview" :data-compact-preview="preview && !widePreview" :data-selecting="activeExplorer && (selectMode || selectedRows.size > 0) || undefined">
+    <section ref="pageElement" aria-label="Workspace Files" class="files-page" :inert="switchingView" :aria-busy="loading" :data-explorer-dragging="dragging || undefined" :data-selecting="activeExplorer && (selectMode || selectedRows.size > 0) || undefined">
         <nav v-if="navigatorAvailable && showNavigator" aria-label="Files folders" class="files-navigator">
             <UButton v-explorer-drag="{ destination: null, label: 'Files root' }" color="neutral" variant="ghost" size="workspace" label="Files root" :icon="icons.folder.value"
                 :aria-current="folderId === null ? 'location' : undefined" @click="navigateFolder(null)" />
@@ -1680,7 +1710,10 @@ onBeforeUnmount(() => { releaseInspectors(); layoutFade?.cancel(); resizeObserve
                 </template>
             </UTree>
         </nav>
-        <div v-show="!preview || widePreview" class="files-content" @keydown="undo.onKey">
+        <!-- Keep the virtual viewport measured beneath the sliding inspector. -->
+        <div ref="listViewport" :inert="preview && !widePreview" class="files-content"
+            :style="{ scrollPaddingTop: pinnedHeight + 'px' }" @keydown="undo.onKey">
+            <div ref="filesLayout" class="files-layout">
             <header class="files-header" :data-trash="trash">
                 <div class="files-heading">
                     <UButton v-if="trash" class="files-back" size="workspace" color="neutral" variant="ghost" label="Files" aria-label="Back to files"
@@ -1781,7 +1814,8 @@ onBeforeUnmount(() => { releaseInspectors(); layoutFade?.cancel(); resizeObserve
                     <UButton v-if="selectMode && !selectedRows.size" size="workspace" color="neutral" variant="ghost"
                         label="Select all results" @click="selectAll" />
                 </div>
-                <div v-if="dragging ? toolbarBeforeDrag : selectedRows.size" class="files-explorer-tools files-selection-bar">
+                <div v-if="dragging ? toolbarBeforeDrag : selectedRows.size" ref="selectionBar" class="files-explorer-tools files-selection-bar"
+                    :class="{ 'files-selection-pinned': pinnedHeight }">
                     <span aria-live="polite" class="text-muted">{{ selectedRows.size }} selected</span>
                     <UButton v-if="!compact" size="workspace" color="neutral" variant="ghost" label="Select all results" @click="selectAll" />
                     <UButton size="workspace" color="neutral" variant="ghost" label="Clear" @click="clearSelection" />
@@ -1808,7 +1842,7 @@ onBeforeUnmount(() => { releaseInspectors(); layoutFade?.cancel(); resizeObserve
                     <p>{{ query ? 'Try a different name or a few words from the file.' : trash ? 'Files you move to trash will appear here.' : 'Upload a file or create a document to get started.' }}</p>
                     <UButton v-if="!query && !trash" size="workspace" label="Upload your first file" :icon="icons.upload.value" :disabled="busy || readOnly" @click="chooseUpload" />
                 </div>
-                <div v-show="!!listRows.length" ref="listViewport" :class="{ 'files-viewport': explorerEnabled }"
+                <div v-show="!!listRows.length" ref="rowRegion"
                     @keydown.esc.stop="clearSelection" @keydown="listKey">
                 <ul :aria-label="trash ? 'Trash' : 'Files'" class="files-rows"
                     :style="explorerEnabled ? { position: 'relative', height: virtualizer.getTotalSize() + 'px' } : undefined">
@@ -1894,12 +1928,13 @@ onBeforeUnmount(() => { releaseInspectors(); layoutFade?.cancel(); resizeObserve
                     <UButton v-if="more" size="workspace" label="Load more" color="neutral" variant="outline" :disabled="loading" @click="limit += 50; refresh()" />
                 </footer>
             </div>
+            </div>
         </div>
         <Transition :key="inspectorScope" name="files-inspector" @before-leave="makeLeavingInert"
             @after-leave="releaseDepartingImage" @leave-cancelled="releaseDepartingImage">
-        <aside v-if="preview" ref="inspector" aria-label="File preview" class="files-inspector" :class="{ 'files-inspector-compact': !widePreview }" @keydown.esc.stop="closePreview">
+        <aside v-if="preview" ref="inspector" data-no-tab-swipe aria-label="File preview" class="files-inspector" :class="{ 'files-inspector-compact': !widePreview }" @keydown.esc.stop="closePreview">
             <div class="files-inspector-header"><h2 ref="previewHeading" tabindex="-1">File preview</h2><UButton size="workspace" :icon="closeIcon" aria-label="Close" color="neutral" variant="ghost" square @click="closePreview" /></div>
-            <div class="files-inspector-body" :aria-busy="switchingPreview" :inert="switchingPreview || undefined">
+            <div ref="previewBody" class="files-inspector-body" :aria-busy="switchingPreview" :inert="switchingPreview || undefined">
             <WorkspaceFilePreview v-if="selected" :title="selected.title" :type="fileType(selected)" :size="formatSize(selected)" :icon="fileIcon(selected)" :coverage="textCoverage(selected)" :project="projectNames(selected).join(', ')"
                 :files-location="explorerEnabled ? filePath(selected) : undefined" :project-locations="explorerEnabled ? previewProjectLocations : undefined"
                 @reveal="revealInFiles(selected)" @reveal-project="revealInProject" :text="previewText" :image-url="previewImageUrl" :image-pending="imagePending" :image-width="previewDimensions?.width" :image-height="previewDimensions?.height" :partial="workspaceItemMetadata(selected.meta)?.text?.coverage !== 'full'" :disabled="trash" :document="selected.postType === 'doc'" :status="previewSyncStatus" @ask="askInChat(selected)" @download="download" @open="openEditor(selected)" />
@@ -1945,7 +1980,9 @@ onBeforeUnmount(() => { releaseInspectors(); layoutFade?.cancel(); resizeObserve
             <UAlert v-if="error" role="alert" color="error" variant="soft" title="Could not rename item" :description="error" class="mt-4" />
             <template #footer><UButton size="workspace" label="Save title" :loading="busy" :disabled="readOnly || !newTitle.trim()" @click="submitRename" /></template>
         </AppModal>
-        <AppModal v-if="associateMounted" v-model:open="associate" title="Add to project" close-label="Close">
+        <!-- A scaling trigger changes the portaled select's width during ResizeObserver delivery. -->
+        <AppModal v-if="associateMounted" v-model:open="associate" title="Add to project" close-label="Close"
+            :ui="{ content: 'data-[state=open]:animate-[fade-in_200ms_var(--ease-out)]' }">
             <USelect v-model="associationProject" aria-label="Project" class="w-full" size="workspace" :ui="{ content: 'min-w-[240px] max-w-[calc(100vw-2rem)]' }" :items="projects.map(project => ({ label: project.name, value: project.id }))" />
             <UAlert v-if="error" role="alert" color="error" variant="soft" title="Could not update project" :description="error" class="mt-4" />
             <template #footer>
@@ -1969,50 +2006,68 @@ onBeforeUnmount(() => { releaseInspectors(); layoutFade?.cancel(); resizeObserve
 }
 
 .files-row:has([data-explorer-drag-handle]), .files-row .files-name-button { cursor: grab; user-select: none; }
-.files-viewport { max-height: min(64vh, 720px); overflow-y: auto; overscroll-behavior: contain; }
+.files-selection-pinned { position: sticky; top: 0; z-index: 2; }
 .files-explorer-tools { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; margin-bottom: 8px; }
 .files-selection-bar { padding: 6px 8px 6px 14px; border-radius: var(--md-border-radius-small); background: color-mix(in srgb, var(--md-primary) 6%, var(--md-surface)); font-size: 13px; }
 .files-breadcrumbs { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; gap: 4px; flex-wrap: wrap; color: var(--md-on-surface-variant); }
 .files-explorer-tools .files-breadcrumbs :deep(button) { min-width: 0; max-width: 100%; }
 .files-row :deep([data-slot="label"]) { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 
-.files-page { container-type: inline-size; position: relative; display: flex; min-width: 0; color: var(--md-on-surface); background: var(--md-surface); height: 100%; min-height: 0; overflow: hidden; }
-.files-content { flex: 1; min-width: 0; min-height: 0; overflow-y: auto; overscroll-behavior: contain; max-width: 1440px; margin: 0 auto; padding: 32px; }
+.files-page { container-type: inline-size; position: relative; display: flex; min-width: 0; color: var(--md-on-surface); background: var(--md-surface); height: 100%; min-height: 0; overflow: clip; isolation: isolate; }
+.files-content { position: relative; z-index: 0; flex: 1; min-width: 0; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+.files-layout { display: flow-root; max-width: 1440px; margin: 0 auto; padding: 32px; }
 .files-navigator { flex: 0 0 224px; min-height: 0; padding: 24px 12px; border-inline-end: var(--md-border-width, 1px) solid var(--md-border-color, var(--md-outline-variant)); background: var(--md-surface-container-low, var(--md-surface)); }
 .files-navigator-tree { max-height: calc(100% - 48px); overflow: auto; overscroll-behavior: contain; }
 .files-navigator :deep([aria-current="location"]) { background: var(--md-surface-hover); color: var(--md-primary); }
-.files-header { display: flex; align-items: center; justify-content: space-between; gap: 16px 24px; margin-bottom: 24px; }
+.files-header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 16px 24px; margin-bottom: 24px; }
 .files-heading { min-width: 0; }
 .files-header h1 { font-size: 28px; font-weight: 700; line-height: 1.2; letter-spacing: -0.03em; }
 .files-header p { color: var(--md-on-surface-variant); font-size: 14px; margin-top: 6px; line-height: 1.5; }
 .files-back { margin: -8px 0 2px -10px; color: var(--md-on-surface-variant); }
-.files-header-actions { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+.files-header-actions { display: flex; flex-wrap: wrap; max-width: 100%; align-items: center; gap: 8px; flex-shrink: 0; }
 .files-header-actions :deep(button) { gap: 8px; white-space: nowrap; }
 .files-header-actions :deep([data-slot="label"]) { letter-spacing: normal; }
 .files-header-divider { width: 1px; height: 24px; margin-inline: 4px; background: var(--md-border-color, var(--md-outline-variant)); }
-.files-toolbar { display: flex; align-items: center; gap: 10px; margin-bottom: 16px; }
+.files-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 16px; }
 .files-filters { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
 .files-count { flex: 1; min-width: 0; font-size: 13px; color: var(--md-on-surface-variant); padding-inline: 4px; }
 .files-search { flex: 1; min-width: 180px; }
-.files-list { box-shadow: var(--app-elevation-low, none); container-type: inline-size; border: var(--md-border-width,1px) solid var(--md-border-color,var(--md-outline-variant)); border-radius: var(--md-border-radius); overflow: hidden; }
-.files-page[data-preview="true"] .files-header { align-items: flex-start; flex-direction: column; gap: 20px; }
-.files-page[data-preview="true"] .files-content { width: 100%; padding: 28px; }
-.files-page[data-compact-preview="true"] { overflow: hidden; }
-.files-inspector { flex: 0 0 320px; width: 320px; min-width: 320px; display: flex; flex-direction: column; min-height: 0; height: 100%; overflow: hidden; border-left: var(--md-border-width-subtle, var(--md-border-width, 1px)) solid var(--md-border-color,var(--md-outline-variant)); background: var(--md-surface); box-shadow: -12px 0 36px rgb(0 0 0 / 4%); }
-.files-inspector-compact { position: absolute; inset: 0; width: 100%; min-width: 0; border-left: 0; }
-.files-inspector-enter-active, .files-inspector-leave-active { transition: opacity var(--app-motion-duration-medium, 200ms) var(--app-motion-easing-standard, cubic-bezier(0, 0, 0.2, 1)), transform var(--app-motion-duration-medium, 200ms) var(--app-motion-easing-standard, cubic-bezier(0, 0, 0.2, 1)); }
-.files-inspector-enter-from, .files-inspector-leave-to { opacity: 0; transform: translateX(1rem); }
-.files-inspector-compact.files-inspector-enter-from, .files-inspector-compact.files-inspector-leave-to { width: 100%; transform: translateX(100%); }
-/* A closed inspector still slides over the list; let presses reach the rows beneath it. */
-.files-inspector-leave-active { pointer-events: none; }
-@container (min-width: 720px) and (max-width: 1119px) {
-    .files-inspector:not(.files-inspector-compact) { flex-basis: 300px; width: 300px; min-width: 300px; }
+.files-list { box-shadow: var(--app-elevation-low, none); container-type: inline-size; border: var(--md-border-width,1px) solid var(--md-border-color,var(--md-outline-variant)); border-radius: var(--md-border-radius); overflow: clip; }
+.files-inspector {
+    position: relative;
+    z-index: 1;
+    flex: none;
+    width: 320px;
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    height: 100%;
+    overflow: clip;
+    border-left: var(--md-border-width-subtle, var(--md-border-width, 1px)) solid var(--md-border-color,var(--md-outline-variant));
+    background: var(--md-surface);
 }
-.files-inspector-header { display: flex; flex-shrink: 0; align-items: center; justify-content: space-between; gap: 12px; padding: 20px 24px; background: var(--md-surface); }
-.files-inspector-body { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 0 24px 20px; }
-.files-inspector-compact .files-inspector-header { padding: 20px; }
-.files-inspector-compact .files-inspector-body { padding: 0 20px 20px; }
-.files-inspector-header h2 { font-size: 13px; font-weight: 600; }
+.files-inspector-compact { position: absolute; inset: 0; width: 100%; border-left: 0; }
+/* Take the outgoing panel out of flow immediately so the list settles once. */
+.files-inspector-leave-active { position: absolute; inset: 0 0 0 auto; pointer-events: none; }
+.files-inspector-enter-active, .files-inspector-leave-active {
+    transition: transform var(--app-motion-duration-medium, 200ms) var(--app-motion-easing-standard, ease-out);
+}
+.files-inspector-enter-from, .files-inspector-leave-to { transform: translate3d(100%, 0, 0); }
+@container (min-width: 720px) and (max-width: 1119px) {
+    .files-inspector:not(.files-inspector-compact) { width: 300px; }
+}
+.files-inspector-header {
+    display: flex;
+    flex-shrink: 0;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 8px 12px 8px 20px;
+    border-bottom: 1px solid var(--md-border-color,var(--md-outline-variant));
+}
+.files-inspector-header h2 { font-size: 15px; font-weight: 600; }
+.files-inspector-header h2:focus { outline: none; }
+.files-inspector-body { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 20px; }
 .files-columns, .files-row { display: grid; grid-template-columns: minmax(180px, 1fr) 110px minmax(100px, .5fr) 155px 80px 48px; gap: 16px; align-items: center; padding: 0 20px; }
 .files-name-label { padding-left: 44px; }
 .files-page[data-selecting] .files-columns[data-checkboxes] .files-name-label { padding-left: 72px; }
@@ -2075,15 +2130,15 @@ onBeforeUnmount(() => { releaseInspectors(); layoutFade?.cancel(); resizeObserve
     .files-row[data-trash="true"], .files-columns[data-trash="true"] { grid-template-columns: minmax(150px, 1fr) 100px minmax(90px, .45fr) 140px 130px; }
 }
 @container (max-width: 800px) {
-    .files-content { padding: 24px; }
+    .files-layout { padding: 24px; }
     .files-header { align-items: flex-start; flex-direction: column; gap: 20px; margin-bottom: 24px; }
     .files-project-column { display: none; }
     .files-columns, .files-row { grid-template-columns: minmax(140px, 1fr) 100px 140px 48px; }
     .files-row[data-trash="true"], .files-columns[data-trash="true"] { grid-template-columns: minmax(140px, 1fr) 100px 140px 130px; }
 }
 @container (max-width: 600px) {
-    .files-content { padding: 16px 16px 24px; }
-    .files-header, .files-page[data-preview="true"] .files-header { flex-direction: row; align-items: center; flex-wrap: wrap; gap: 12px; margin-bottom: 16px; }
+    .files-layout { padding: 16px 16px 0; }
+    .files-header { flex-direction: row; align-items: center; flex-wrap: wrap; gap: 12px; margin-bottom: 16px; }
     .files-header[data-trash="true"] { align-items: flex-start; }
     .files-header[data-trash="true"] { margin-bottom: 20px; }
     .files-header h1 { font-size: 24px; }
@@ -2091,7 +2146,7 @@ onBeforeUnmount(() => { releaseInspectors(); layoutFade?.cancel(); resizeObserve
     .files-header[data-trash="false"] .files-heading { flex-shrink: 0; }
     .files-header-actions { max-width: 100%; flex-wrap: wrap; justify-content: flex-end; gap: 2px; margin-inline-start: auto; }
     .files-header-actions .files-upload-button { margin-left: 6px; }
-    .files-toolbar { flex-direction: column; align-items: stretch; gap: 10px; margin-bottom: 8px; }
+    .files-toolbar { flex-flow: column nowrap; align-items: stretch; gap: 10px; margin-bottom: 8px; }
     .files-search :deep(input) { border-color: transparent !important; background: var(--md-surface-container-low, var(--md-surface-variant)); }
     /* Filters become one row of compact chips that scrolls sideways instead of wrapping. */
     .files-filters { overflow-x: auto; scrollbar-width: none; margin-inline: -16px; padding: 2px 16px; gap: 6px; }

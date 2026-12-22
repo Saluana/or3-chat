@@ -148,7 +148,8 @@ export function useChatInputAttachments(
         file: File,
         name?: string,
         owner = captureIntake(),
-        stored?: StoredAttachment
+        stored?: StoredAttachment,
+        enqueue: (run: () => Promise<void>, ordered?: boolean) => Promise<void> = run => run()
     ) {
         try {
             owner.assertCurrent();
@@ -166,7 +167,11 @@ export function useChatInputAttachments(
             try {
                 if (file.size > getMaxFileBytes())
                     throw err('ERR_FILE_TOO_LARGE', 'File exceeds the configured upload limit.', { source: 'storage' });
-                await options.onTextFile(file, owner);
+                const importText = options.onTextFile;
+                await enqueue(async () => {
+                    owner.assertCurrent();
+                    await importText(file, owner);
+                }, true);
             } catch (error) {
                 if (owner.signal.aborted) return;
                 reportError(error, {
@@ -223,7 +228,10 @@ export function useChatInputAttachments(
             },
         };
         try {
-            await persistAttachment(attachment, attachmentOwner, stored);
+            await enqueue(async () => {
+                attachmentOwner.assertCurrent();
+                await persistAttachment(attachment, attachmentOwner, stored);
+            });
             attachmentOwner.assertCurrent();
             if (attachment.status === 'ready' && attachment.kind === 'image') {
                 primeSentAttachmentThumbnails([attachment]);
@@ -249,6 +257,10 @@ export function useChatInputAttachments(
         // is live, so capture every selected file before the first await.
         const selected = Array.from(files);
         const owner = captureIntake();
+        // Reserve every placeholder synchronously. Keep at most three writes in flight.
+        const lanes = Array.from({ length: 3 }, () => Promise.resolve());
+        const pending: Promise<unknown>[] = [];
+        let index = 0;
         for (const file of selected) {
             try {
                 owner.assertCurrent();
@@ -263,8 +275,15 @@ export function useChatInputAttachments(
                 });
                 break;
             }
-            await processAttachment(file, undefined, owner);
+            pending.push(processAttachment(file, undefined, owner, undefined, (run, ordered) => {
+                // Text references modify the same editor. Keep their selection order.
+                const lane = ordered ? 0 : index++ % lanes.length;
+                const next = lanes[lane]!.then(run);
+                lanes[lane] = next.catch(() => {});
+                return next;
+            }));
         }
+        await Promise.all(pending);
     }
 
     function removeImage(index: number) {
@@ -307,10 +326,20 @@ export function useChatInputAttachments(
         const cd = event.clipboardData;
         if (!cd) return;
 
-        const items = Array.from(cd.items, (item) => ({
+        const text = cd.getData('text/plain');
+        const clipboardItems = Array.from(cd.items, (item) => ({
             type: item.type,
             file: item.getAsFile(),
         }));
+        // Prefer editable text over a rendered picture of it. A file copied
+        // from a file manager also carries its name as text, which is a label.
+        const names = new Set(
+            clipboardItems.map((item) => item.file?.name.normalize())
+        );
+        const onlyNames = text
+            .split(/[\r\n]+/)
+            .every((line) => !line.trim() || names.has(line.trim().normalize()));
+        const items = onlyNames ? clipboardItems : [];
         const owner = captureIntake();
         let handled = false;
         for (let i = 0; i < items.length; i++) {
@@ -337,7 +366,6 @@ export function useChatInputAttachments(
         }
         if (handled) return;
 
-        const text = cd.getData('text/plain');
         if (!text) return;
 
         const wordCount = text.trim().split(/\s+/).filter(Boolean).length;
@@ -410,6 +438,7 @@ export function useChatInputAttachments(
         dropZoneRef,
         isDragging,
         processAttachment,
+        processFiles,
         processStoredAttachment,
         removeImage,
         removeTextBlock,

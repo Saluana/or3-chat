@@ -1,9 +1,11 @@
 {
     "name": "@or3/plugin-sdk",
     "version": "2.3.0",
+    "private": true,
     "type": "module",
-    "license": "GPL-3.0",
+    "license": "MIT",
     "engines": {
+        "bun": ">=1.3.6",
         "node": "^24.24.0"
     },
     "bin": {
@@ -90,8 +92,7 @@
     "scripts": {
         "build": "bun run scripts/build.mjs",
         "typecheck": "tsc --noEmit -p tsconfig.json",
-        "prepack": "bun run build && node scripts/publish-manifest.mjs --apply",
-        "postpack": "node scripts/publish-manifest.mjs --restore"
+        "pack:local": "bun run build && node scripts/publish-manifest.mjs"
     },
     "devDependencies": {
         "@types/node": "^24.19.5",
@@ -111,6 +112,9 @@
             "optional": true
         },
         "react-dom": {
+            "optional": true
+        },
+        "vue": {
             "optional": true
         }
     }

@@ -44,23 +44,7 @@ export const REMOTE_CAPABILITY_METHODS = {
 export type RemoteCapabilityMethod =
     (typeof REMOTE_CAPABILITY_METHODS)[keyof typeof REMOTE_CAPABILITY_METHODS];
 
-/**
- * Server refusal codes that keep their meaning when surfaced to the sandbox.
- * Anything else still becomes `policy-denied`, never a guessed success.
- */
-const REMOTE_RPC_CODES: ReadonlySet<string> = new Set([
-    'policy-denied',
-    'grant-denied',
-    'budget-exceeded',
-    'deadline-exceeded',
-    'cancelled',
-    'invalid-envelope',
-    'oversized',
-    'replay',
-    'backpressure',
-    'unavailable',
-    'internal',
-]);
+import { isRpcErrorCode } from './rpc-envelope';
 
 /**
  * Lifecycle refusal codes: the activation handle itself is dead (expired,
@@ -86,11 +70,11 @@ export const CAPABILITY_LIFECYCLE_CODES: ReadonlySet<string> = new Set([
 
 /** HTTP status fallbacks when a response carries no structured rpcCode. */
 const STATUS_RPC_CODES: Readonly<Record<number, string>> = Object.freeze({
-    400: 'policy-denied',
-    401: 'policy-denied',
+    400: 'invalid-input',
+    401: 'not-signed-in',
     403: 'policy-denied',
-    404: 'policy-denied',
-    409: 'policy-denied',
+    404: 'not-found',
+    409: 'conflict',
     429: 'budget-exceeded',
     499: 'cancelled',
     503: 'unavailable',
@@ -199,9 +183,9 @@ export function createRemoteCapabilityMethods(
                 // is collapsed, so a spent budget never looks like a permission
                 // problem to the plugin.
                 throw Object.assign(new Error(response.message), {
-                    rpcCode: REMOTE_RPC_CODES.has(response.code)
-                        ? response.code
-                        : 'policy-denied',
+                    rpcCode: isRpcErrorCode(response.code) ? response.code
+                        : CAPABILITY_LIFECYCLE_CODES.has(response.code) ? 'policy-denied' : 'internal',
+                    details: response.details,
                 });
             }
             return response.result;
@@ -231,7 +215,7 @@ export function createHttpCapabilityTransport(input: {
         try {
             const response = await fetchImpl(endpoint, {
                 method: 'POST',
-                credentials: 'same-origin',
+                credentials: 'same-origin', cache: 'no-store', redirect: 'error',
                 headers: {
                     'content-type': 'application/json',
                     [CAPABILITY_INTENT_HEADER]: CAPABILITY_INTENT_VALUE,
@@ -285,12 +269,15 @@ export function createHttpCapabilityTransport(input: {
                 }
                 return {
                     ok: false,
-                    code: code ?? STATUS_RPC_CODES[response.status] ?? 'policy-denied',
+                    code: code ?? STATUS_RPC_CODES[response.status] ?? 'internal',
                     message,
                     ...(details === undefined ? {} : { details }),
                 };
             }
-            const payload = (await response.json()) as { result?: unknown };
+            const payload = await response.json().catch(() => null) as { ok?: unknown; result?: unknown } | null;
+            if (payload?.ok !== true || !Object.hasOwn(payload, 'result')) {
+                return { ok: false, code: 'internal', message: 'Invalid capability response' };
+            }
             return { ok: true, result: payload.result };
         } catch (error) {
             if (call.signal?.aborted) {

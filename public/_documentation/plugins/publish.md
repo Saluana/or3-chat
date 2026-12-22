@@ -56,6 +56,9 @@ Before building, check the package contents.
   and include the full terms in `LICENSE` at the package root.
 - Add `THIRD_PARTY_NOTICES` at the package root with notices for bundled
   dependencies. If there are none, state that explicitly in the file.
+  Portable builds bundle `@or3/plugin-sdk`, which is MIT licensed, so include
+  the text of its `LICENSE` there. The SDK's license doesn't limit which license
+  you choose for your plugin.
 - In the portable starter, edit `baseManifest` in `.authoring/profile.config.mjs`
   and run `bun run profile:generate` after changing the license, ID or version.
   Keep the manifest exported by `client.mjs` in sync. Include the generated

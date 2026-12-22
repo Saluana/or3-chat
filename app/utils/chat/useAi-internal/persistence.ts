@@ -195,16 +195,7 @@ export function makeAssistantPersister(
             lastSerialized = ownedSerialized;
             return lastSerialized;
         }
-        // Best-effort freshness for the return value only; the write itself
-        // did not depend on this read.
-        try {
-            const current = (await db.messages.get(assistantDbMsg.id)) as
-                | StoredMessage
-                | undefined;
-            return current?.file_hashes ?? lastSerialized;
-        } catch {
-            return lastSerialized;
-        }
+        return lastSerialized;
     };
 }
 

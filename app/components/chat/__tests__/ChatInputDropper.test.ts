@@ -320,8 +320,8 @@ describe('ChatInputDropper', () => {
                 new NativeFile(['%PDF-1.4 second'], 'second.pdf', { type: 'application/pdf' })];
             mockFiles.value = files as unknown as FileList;
             await entered.promise;
-            expect(create).toHaveBeenCalledTimes(1);
-            expect(wrapper.emitted('image-add')).toHaveLength(1);
+            expect(create).toHaveBeenCalledTimes(2);
+            expect(wrapper.emitted('image-add')).toHaveLength(2);
             if (transition === 'workspace') setActiveWorkspaceDb(other);
             else if (transition === 'tab') await wrapper.setProps({ tabId: 'destination-tab' });
             else if (transition === 'remove') {
@@ -330,13 +330,13 @@ describe('ChatInputDropper', () => {
             else {
                 wrapper.unmount();
                 if (transition === 'draft-discard') {
-                    expect(useWorkspaceTabDrafts().read('source-tab')?.attachments).toHaveLength(1);
+                    expect(useWorkspaceTabDrafts().read('source-tab')?.attachments).toHaveLength(2);
                     useWorkspaceTabDrafts().discard('source-tab');
                 }
             }
             gate.resolve(); await persisted.promise; await flushPromises();
-            expect(create).toHaveBeenCalledTimes(transition === 'remove' ? 2 : 1);
-            expect(persistAttachment).toHaveBeenCalledTimes(transition === 'remove' ? 2 : 1);
+            expect(create).toHaveBeenCalledTimes(2);
+            expect(persistAttachment).toHaveBeenCalledTimes(2);
             if (transition === 'remove') {
                 await vi.waitFor(async () => expect(await getDb().file_meta.count()).toBe(1));
                 expect((await getDb().file_meta.toArray())[0]?.name).toBe('second.pdf');
@@ -567,6 +567,33 @@ describe('ChatInputDropper', () => {
         }
     });
 
+    it('restores a saved version into the composer and preserves its current draft', async () => {
+        const previous = process.client; process.client = true;
+        const workspace = `draft-restore-choice-${crypto.randomUUID()}`;
+        const db = setActiveWorkspaceDb(workspace); await db.open();
+        const drafts = useWorkspaceTabDrafts();
+        drafts.write('other', { version: 1, text: 'previous version', attachments: [], largeTextBlocks: [], updatedAt: Date.now() });
+        await drafts.flush();
+        const row = (await drafts.listVersions()).find(version => version.tab_id === 'other')!;
+        const wrapper = mount(ChatInputDropper, { props: { loading: false, tabId: 'here' },
+            global: { mocks: { $theme: createThemeMock() } } });
+        try {
+            await flushPromises();
+            const vm = wrapper.vm as unknown as { setText: (text: string) => void;
+                $: { setupState: { restoreSavedVersion: (version: typeof row) => Promise<void> } } };
+            vm.setText('live draft');
+            await waitForSendEnabled(wrapper);
+            await vm.$.setupState.restoreSavedVersion(row);
+            expect(drafts.read('here')?.text).toBe('previous version');
+            expect((await drafts.listVersions()).map(version => version.draft?.text)).toContain('live draft');
+            expect(wrapper.emitted('send')).toBeUndefined();
+        } finally {
+            wrapper.unmount(); await clearDraftFixtures();
+            setActiveWorkspaceDb(null); evictWorkspaceDb(workspace); await Dexie.delete(db.name);
+            process.client = previous;
+        }
+    });
+
     it('publishes edits as soon as delayed settings settle, even with the editor already mounted', async () => {
         const settings = deferred<void>();
         const previous = process.client;
@@ -737,14 +764,14 @@ describe('ChatInputDropper', () => {
         // We can check if isDragging ref is true. 
         // Since isDragging isn't exposed directly, we can check the class on root element
         // or check internal state if we exposed it or imply it.
-        // The root div has class 'border-blue-500' when isDragging is true
+        // The root div has class 'border-primary' when isDragging is true
         
-        const root = wrapper.find('#chat-input-main');
-        expect(root.classes()).toContain('border-blue-500');
+        const root = wrapper.find('[data-chat-input]');
+        expect(root.classes()).toContain('border-primary');
 
         mockIsOverDropZone.value = false;
         await wrapper.vm.$nextTick();
-        expect(root.classes()).not.toContain('border-blue-500');
+        expect(root.classes()).not.toContain('border-primary');
     });
 
     it('asks to reconnect before asking for a provider key and preserves the draft', async () => {

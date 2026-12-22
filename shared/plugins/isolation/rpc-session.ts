@@ -291,7 +291,8 @@ export function respondOk(
     request: RpcRequestEnvelope,
     result: unknown
 ): RpcResponseEnvelope {
-    return createRpcResponse({ id: request.id, result });
+    // JSON drops undefined, and a response without a result is invalid on the wire.
+    return createRpcResponse({ id: request.id, result: result === undefined ? null : result });
 }
 
 /** Build an error envelope for a request. */

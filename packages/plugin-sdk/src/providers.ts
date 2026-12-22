@@ -76,7 +76,7 @@ export function providerClients(ai: PluginAiClient, contributions?: PluginContri
                 if (!contributions) throw new Error('Managed provider tools require a reviewed host contribution.');
                 if (contribution.kind !== 'chat.tool.client' || contribution.definition.operation !== 'openrouter.' + kind)
                     throw new Error('Provider tool operation mismatch.');
-                return contributions.register(contribution);
+                return contributions.register({ ...contribution, kind: 'chat.tool.client' });
             },
         };
     }

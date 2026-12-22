@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import ToolCardAuthorityReview from '~/components/plugins/ToolCardAuthorityReview.vue';
-import { describePluginGrant } from '~~/shared/plugins/grant-description';
+import { describeDestinationScopes, describePluginGrant } from '~~/shared/plugins/grant-description';
 import { onMounted, onUnmounted, ref } from 'vue';
 import { useRoute, useRouter } from '#imports';
 import { ADMIN_HEADERS } from '~/composables/admin/useAdminExtensions';
@@ -236,7 +236,7 @@ onUnmounted(() => { mounted = false; running.value = false; });
                 <p>Permissions: {{ release.requestedGrants.map(describePluginGrant).join('; ') || 'none' }}.</p>
                 <p>Network destinations: {{ release.authority?.destinations?.length ?? 0 }}.</p>
                 <ul v-if="release.authority?.destinations?.length" class="ml-4 list-disc space-y-1 break-words">
-                    <li v-for="(destination, index) in release.authority.destinations" :key="index">{{ destination.host }} · {{ destination.methods.join(', ') || 'any method' }} · {{ destination.pathPrefixes.join(', ') || 'all paths' }}<span v-if="destination.connection"> · connection {{ destination.connection }}</span></li>
+                    <li v-for="(destination, index) in release.authority.destinations" :key="index">{{ destination.host }} · {{ destination.methods.join(', ') || 'any method' }} · {{ describeDestinationScopes(destination.pathPrefixes) }}<span v-if="destination.connection"> · connection {{ destination.connection }}</span></li>
                 </ul>
                 <p>Data scopes: {{ release.authority?.dataScopes?.join(', ') || 'none' }}.</p>
                 <p>Connection scopes: {{ release.authority?.connectionScopes?.join(', ') || 'none' }}.</p>

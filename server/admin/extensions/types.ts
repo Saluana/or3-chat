@@ -306,7 +306,10 @@ export const ExtensionIdSchema = z
     .string()
     .min(1)
     .regex(/^[A-Za-z0-9._-]+$/, 'Invalid extension id')
-    .refine((id) => !id.includes('..'), 'Invalid extension id');
+    .refine((id) => id !== '.' && !id.includes('..'), 'Invalid extension id');
+
+// Keep legacy punctuation-prefixed IDs addressable for inventory and removal.
+export const NewExtensionIdSchema = ExtensionIdSchema.refine((id) => /^[A-Za-z0-9]/.test(id));
 
 export type ExtensionId = z.infer<typeof ExtensionIdSchema>;
 /**

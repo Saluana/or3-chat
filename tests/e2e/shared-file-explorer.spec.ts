@@ -619,6 +619,62 @@ test('duplicate intake reveals the existing Files location and folder removal ke
 
 test.describe('Files touch selection', () => {
     test.use({ hasTouch: true });
+    test('keeps one Files scroller and preserves its position throughout a mobile preview', async ({ page }) => {
+        await page.setViewportSize({ width: 390, height: 844 });
+        await page.goto('/_tests/_test-storage');
+        const files = page.getByRole('region', { name: 'Workspace Files' });
+        await page.getByTestId('seed-explorer-fixture').click();
+        await expect(files.locator('.files-count')).toHaveText('5481 items', { timeout: 30_000 });
+        const viewport = files.locator('.files-content');
+        await viewport.scrollIntoViewIfNeeded();
+        // The first 481 rows are folders. Open a document well beyond overscan.
+        await viewport.evaluate(el => {
+            const first = el.querySelector<HTMLElement>('[data-list-index="0"]')!;
+            el.scrollTop = 506 * first.offsetHeight;
+        });
+        const open = files.locator('[data-list-index="506"] .files-name-button');
+        await expect(open).toBeInViewport();
+        const before = await open.boundingBox();
+        const measurements = await files.evaluateHandle(el => {
+            const list = el.querySelector<HTMLElement>('.files-content')!;
+            const initial = [list.scrollTop, list.clientWidth, list.clientHeight];
+            let moved = false;
+            let frame: number;
+            function check() {
+                moved ||= el.scrollLeft !== 0 || list.scrollTop !== initial[0]
+                    || list.clientWidth !== initial[1] || list.clientHeight !== initial[2];
+                frame = requestAnimationFrame(check);
+            }
+            check();
+            return () => { cancelAnimationFrame(frame); return moved; };
+        });
+        await open.tap();
+        const preview = files.getByRole('complementary', { name: 'File preview' });
+        await expect(preview).toBeVisible();
+        await expect(viewport).toHaveJSProperty('inert', true);
+        await expect(files.locator('.files-selection-bar')).toHaveCount(0);
+        // Keep sampling during entry. Tapping an offscreen button would make
+        // Playwright scroll the outer storage harness to center it.
+        await expect(preview).not.toHaveClass(/files-inspector-enter-active/);
+        await preview.getByRole('button', { name: 'Close', exact: true }).tap();
+        await expect(files.locator('.files-inspector')).toHaveCount(0);
+        expect(await measurements.evaluate(stop => stop())).toBe(false);
+        await expect(open).toBeFocused();
+        expect(await open.boundingBox()).toEqual(before);
+
+        await viewport.evaluate(el => { el.scrollTop = 0; });
+        await files.getByRole('button', { name: 'Select', exact: true }).tap();
+        await files.locator('[data-list-index="0"] .files-name-button').tap();
+        await viewport.evaluate(el => { el.scrollTop = el.scrollHeight; });
+        const last = files.locator('[data-list-index="5480"]');
+        await expect(last).toBeInViewport({ ratio: 0.99 });
+        await expect(files.locator('.files-selection-bar')).toBeInViewport();
+        expect(await last.evaluate(row => {
+            const scroller = row.closest('.files-content')!;
+            return Math.abs(scroller.getBoundingClientRect().bottom - row.getBoundingClientRect().bottom);
+        })).toBeLessThan(2);
+    });
+
     test('selects folders without opening them and exits selection mode', async ({ page }) => {
         await page.setViewportSize({ width: 360, height: 740 });
         await page.goto('/_tests/_test-storage');

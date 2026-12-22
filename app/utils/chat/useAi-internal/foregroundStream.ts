@@ -287,7 +287,7 @@ type ForegroundInference = (request: ForegroundInferenceRequest, context: Foregr
  *    - `tool_call`: Queues for execution, updates UI with loading state
  * 3. Throttled persistence every 500ms or 50 chunks
  * 4. On tool calls: executes via ToolRegistry, appends results as tool messages
- * 5. Loops back for additional turns if tools returned results (max 10 iterations)
+ * 5. Loops back for additional turns if tools returned results (configured round limit, unlimited by default)
  *
  * Hook Emissions:
  * - `ai.chat.stream:action:delta` - Text chunk received
@@ -296,7 +296,7 @@ type ForegroundInference = (request: ForegroundInferenceRequest, context: Foregr
  *   Payload: `{ threadId, assistantId, streamId, reasoningLength }`
  *
  * Constraints:
- * - Max 10 tool iterations to prevent infinite loops
+ * - The workspace and user may limit tool rounds. The default is unlimited.
  * - Images capped at 6 per response
  * - Persists every 500ms OR every 50 chunks (whichever first)
  * - Tool results >500KB get UI summary with truncation notice
@@ -471,6 +471,7 @@ async function runForegroundWithRouter(ctx: ForegroundStreamContext, routerId: s
         });
         const pendingToolCalls: ToolCall[] = [];
         let providerState: Record<string, unknown>[] = [];
+        let skippedImages = 0;
         let finalProgressStarted = false;
         let lostOwnership = false;
 
@@ -575,7 +576,7 @@ async function runForegroundWithRouter(ctx: ForegroundStreamContext, routerId: s
                         current.file_hashes = [...ctx.assistantFileHashes];
                         publishMetadata();
                         writeCoalescer.markDirty(placeholder.length);
-                    }
+                    } else skippedImages++;
                 } else {
                     continue;
                 }
@@ -588,6 +589,13 @@ async function runForegroundWithRouter(ctx: ForegroundStreamContext, routerId: s
 
             // A short or non-text-only stream still reaches durable storage.
             ctx.abortSignal.throwIfAborted();
+            if (skippedImages) {
+                const note = `\n\n${skippedImages} generated ${skippedImages === 1 ? 'image was' : 'images were'} not saved. This workspace allows ${chatLimits.generatedImages} per reply.`;
+                normalizedState = appendNormalizedAssistantText(normalizedState, note);
+                ctx.streamAcc.append(note, { kind: 'text' });
+                current.text = normalizedState.cumulativeText;
+                writeCoalescer.markDirty(note.length);
+            }
             finalProgressStarted = true;
             await writeCoalescer.flush();
             ctx.abortSignal.throwIfAborted();

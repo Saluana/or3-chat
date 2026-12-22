@@ -50,6 +50,8 @@ export interface StorageMutationGuard {
  * Policy (scope prefix, limits) belongs to the caller, mechanism lives here.
  */
 export interface StorageQuota {
+    /** Further restrict overlapping legacy namespaces, including snapshot tombstones. */
+    readonly ownsName?: (name: string) => boolean;
     readonly prefix: string;
     readonly maxBytes: number;
     readonly maxKeys: number;
@@ -138,10 +140,12 @@ async function readQuotaUsage(
     quota: StorageQuota,
     pending: { name: string; value: string | null | undefined }
 ): Promise<{ bytes: number; keys: number }> {
-    const rows = await dbRequired(
+    const matches = await dbRequired(
         () => targetDb.kv.where('name').startsWith(quota.prefix).toArray(),
         { op: 'read', entity: 'kv', action: 'getQuotaUsage' }
     );
+    const ownsName = quota.ownsName;
+    const rows = ownsName ? matches.filter(row => ownsName(row.name)) : matches;
     let bytes = 0;
     let keys = 0;
     if (quota.maxRetainedKeys !== undefined) {
@@ -151,7 +155,10 @@ async function readQuotaUsage(
             // deduplicating local soft deletes also captured by sync.
             const tombstones = await targetDb.tombstones.where('id')
                 .startsWith(`kv:kv:${quota.prefix}`).toArray();
-            for (const row of tombstones) retained.add(row.pk.slice(3));
+            for (const row of tombstones) {
+                const name = row.pk.slice(3);
+                if (!ownsName || ownsName(name)) retained.add(name);
+            }
         }
         if (!retained.has(pending.name) && retained.size >= quota.maxRetainedKeys) {
             throw quotaExceededError();

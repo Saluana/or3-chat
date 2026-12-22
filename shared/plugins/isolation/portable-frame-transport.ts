@@ -99,7 +99,7 @@ let sandboxCounter = 0;
 export function createSandboxSourceId(pluginId: string): string {
     sandboxCounter += 1;
     const random = Math.floor(Math.random() * 0xffffffff).toString(36);
-    return `sbx-${pluginId.slice(0, 48)}-${sandboxCounter.toString(36)}-${random}`.slice(0, 40);
+    return `sbx-${sandboxCounter.toString(36)}-${random}-${pluginId}`.slice(0, 40);
 }
 
 interface FrameMessage {

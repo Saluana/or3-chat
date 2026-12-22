@@ -4,6 +4,8 @@ import { zipSync } from 'fflate';
 import { promises as fs } from 'node:fs';
 import { join } from 'node:path';
 import {
+    inspectExtensionArchive,
+    resolveExtensionInstallLimits,
     ExtensionAlreadyInstalledError,
     installExtensionFromZip,
     stageV2PluginPackageFromZip,
@@ -34,6 +36,46 @@ describe('installExtensionFromZip', () => {
     afterEach(async () => {
         await cleanup('test-plugin');
         await cleanup('test-declarative-theme');
+    });
+
+    it.each(['.', '_new', '-new', '.new'])('refuses new unsafe id %s before a swap', async (id) => {
+        const zip = makeZip({ 'or3.manifest.json': JSON.stringify({ kind: 'plugin', id, name: 'Test', version: '1' }) });
+        await expect(inspectExtensionArchive(zip)).rejects.toThrow('Invalid manifest');
+        await expect(installExtensionFromZip(zip, true)).rejects.toThrow('Invalid manifest');
+    });
+
+    it('keeps older punctuation-prefixed installs manageable', async () => {
+        const id = '_test-legacy-plugin';
+        const root = join(EXTENSIONS_BASE_DIR, 'plugins', id);
+        await fs.mkdir(root, { recursive: true });
+        try {
+            await fs.writeFile(join(root, 'or3.manifest.json'), JSON.stringify({ kind: 'plugin', id, name: 'Legacy', version: '1' }));
+            invalidateExtensionsCache();
+            expect(await listInstalledExtensions()).toContainEqual(expect.objectContaining({ id }));
+            await uninstallExtension('plugin', id);
+            await expect(fs.access(root)).rejects.toMatchObject({ code: 'ENOENT' });
+        } finally {
+            await cleanup(id);
+        }
+    });
+
+    it('bounds inflation at inspection and in both installation lanes, including the manifest', async () => {
+        const zip = makeZip({ 'or3.manifest.json': ' '.repeat(100_000) });
+        const limits = resolveExtensionInstallLimits({ maxTotalBytes: 1024 });
+        await expect(inspectExtensionArchive(zip, limits)).rejects.toThrow('byte limit');
+        await expect(installExtensionFromZip(zip, false, limits)).rejects.toThrow('byte limit');
+        await expect(stageV2PluginPackageFromZip(zip, limits)).rejects.toThrow('byte limit');
+    });
+
+    it('refuses symlinks and corrupt checksums before inspection', async () => {
+        const zip = makeZip({ 'or3.manifest.json': JSON.stringify({ kind: 'plugin', id: 'test-plugin', name: 'Test', version: '1' }) });
+        const central = zip.indexOf(Buffer.from([80, 75, 1, 2]));
+        zip.writeUInt16LE(0xa1ff, central + 40);
+        await expect(inspectExtensionArchive(zip)).rejects.toThrow('symlink');
+        zip.writeUInt16LE(0, central + 40);
+        zip.writeUInt32LE(0, central + 16);
+        zip.writeUInt32LE(0, 14);
+        await expect(inspectExtensionArchive(zip)).rejects.toThrow('CRC-32');
     });
 
     it('rejects missing manifest', async () => {
@@ -496,6 +538,7 @@ describe('installExtensionFromZip', () => {
 
     it('accepts nested zip prefix and installs at package root', async () => {
         const zip = makeZip({
+            'pkg/': '',
             'pkg/or3.manifest.json': JSON.stringify({
                 kind: 'plugin',
                 id: 'test-plugin',

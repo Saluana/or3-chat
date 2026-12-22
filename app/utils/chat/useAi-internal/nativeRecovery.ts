@@ -6,7 +6,7 @@ import type { ChatRequest as ChatRequestScope } from './requestController';
 import type { NativeExecutionInput, StoredMessage } from './nativeExecutionTypes';
 import type { NativeRecoveryCheckpoint } from '~/utils/chat/native-recovery';
 import { recoverySourceFingerprint, recoveryProjectFingerprint, recoveryUserEditId } from '~/utils/chat/native-recovery';
-import type { SendMessageParams, SendResult } from '~/utils/chat/types';
+import type { SendMessageParams, SendResult, ToolDefinition } from '~/utils/chat/types';
 import { getDb, getWorkspaceGeneration } from '~/db/client';
 import { latestRetryUser, prepareMessagePatchInDb } from '~/db/messages';
 import { newId, getWriteTxTableNames } from '~/db/util';
@@ -67,6 +67,24 @@ export function createNativeRecoveryCandidates() {
     };
 }
 
+// Deferred tool groups can finish registering in a different order after reload.
+// Restore the saved order, using only current definitions that still match one-to-one.
+function restoreToolOrder(current: ToolDefinition[], saved: ToolDefinition[]) {
+    if (current.length !== saved.length) return null;
+    const byName = new Map(current.map(tool => [tool.function.name, tool]));
+    if (byName.size !== current.length) return null;
+    const ordered: ToolDefinition[] = [];
+    for (const snapshot of saved) {
+        const name = snapshot?.function?.name;
+        const tool = byName.get(name);
+        if (!tool || !toolDefinitionEquals(tool, snapshot)
+            || !cloudConnectorBindingEquals(tool.ui?.cloudConnector, snapshot.ui?.cloudConnector)) return null;
+        byName.delete(name);
+        ordered.push(tool);
+    }
+    return ordered;
+}
+
 /** Recovery retains the original checkpoint and request controller; it owns no second lifecycle. */
 export function createNativeRecovery(ports: {
     defaultModel: string;
@@ -125,20 +143,18 @@ export function createNativeRecovery(ports: {
                 return unavailable('Project context changed. Edit the draft to prepare a fresh request.');
             requestScope.projectContext = snapshot;
         } else if (checkpoint.project_fingerprint) return unavailable('The saved chat changed projects. Prepare a fresh request.');
-        const filterProjectTools = (tools: import('~/utils/chat/types').ToolDefinition[]) =>
+        const filterProjectTools = (tools: ToolDefinition[]) =>
             filterTurnTools(tools, modelId, { project: requestScope.projectContext?.settings, cloud: cloudMode.value });
         const readOnlyRetry = checkpoint.input.retryReadOnly === true;
         const getAdvertisedTools = async () => openRouterToolCapability(metadata) === 'unsupported' ? []
             : filterProjectTools(useToolRegistry().getEnabledDefinitions({ workspaceId: requestScope.workspaceId, threadId: checkpoint.thread_id }, await readChatToolPreferences(db, checkpoint.thread_id))
                 .filter(tool => (!readOnlyRetry || isReadOnlyTool(tool)) && !ports.excludedTools?.includes(tool.function.name)));
         const eligibleTools = await getAdvertisedTools();
-        const advertisedToolDefs = await filterTurnCatalog(eligibleTools, {
+        const currentTools = await filterTurnCatalog(eligibleTools, {
             workspaceId: requestScope.workspaceId, threadId: checkpoint.thread_id, requestId,
         });
-        if (advertisedToolDefs.length !== checkpoint.tools.length || advertisedToolDefs.some((tool, index) => {
-            const saved = checkpoint.tools[index]!;
-            return !toolDefinitionEquals(tool, saved) || !cloudConnectorBindingEquals(tool.ui?.cloudConnector, saved.ui?.cloudConnector);
-        }))
+        const advertisedToolDefs = restoreToolOrder(currentTools, checkpoint.tools);
+        if (!advertisedToolDefs)
             return unavailable('The saved attempt’s tools changed or this model cannot use them. Restore its tools or edit the draft for a new request.');
         const connectorForeground = advertisedToolDefs.some(tool => isDeviceConnectorToolName(tool.function.name) ||
             ((cloudMode.value || preference.experimentalToolRouting) && isConnectorToolName(tool.function.name)));

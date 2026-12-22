@@ -20,7 +20,7 @@ const GOLDEN_FIXTURES = [
     },
     {
         root: 'packages/plugin-sdk/templates/minimal-v2',
-        digest: 'sha256-f0fbdc38b82b20da9d999dde7d05bd3d6ff48f6e99d853894f47796cee429187',
+        digest: 'sha256-485f0eac0662598caf25ab53cc40ef521f49ec881cbe2710408a4031b16ed73f',
         manifestDigest: 'sha256-a4f070a7d5e8e26fa91c73a757538415550c1c9c36ef831a50848f20414bfb8d',
     },
 ] as const;

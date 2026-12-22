@@ -65,14 +65,14 @@ export async function openWorkspaceSource(receipt: WorkspaceSourceReceipt): Prom
         subject: null, workspaceId: receipt.workspaceId, threadId: 'source-navigation', messageId: null,
         requestId: createRuntimeUuid(), callId: createRuntimeUuid(), abortSignal: new AbortController().signal,
     });
-    const [{ readWorkspaceItem }, { getPaletteHostContext }] = await Promise.all([
+    const [{ readWorkspaceItem }, { ensurePaletteHostContext }] = await Promise.all([
         import('./workspace-items'), import('~/composables/search/useCommandPalette'),
     ]);
     scope.assertCurrent();
     // Identity/visibility and workspace access are checked again at click time.
     await readWorkspaceItem(scope, receipt.source);
+    const host = await ensurePaletteHostContext();
     scope.assertCurrent();
-    const host = getPaletteHostContext();
     if (!host) throw new Error('Source navigation is unavailable.');
     const result = receipt.source.kind === 'chat' ? await host.openChat(receipt.source.id, 'active')
         : receipt.source.kind === 'document' ? await host.openDocument(receipt.source.id, 'active')

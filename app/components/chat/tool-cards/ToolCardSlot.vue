@@ -1,3 +1,23 @@
+<script lang="ts">
+const themeListeners = new Set<() => void>();
+let observer: MutationObserver | undefined;
+function observeToolTheme(listener: () => void) {
+  themeListeners.add(listener);
+  if (!observer) {
+    observer = new MutationObserver(() => themeListeners.forEach(refresh => refresh()));
+    for (const node of [document.documentElement, document.body]) {
+      observer.observe(node, { attributeFilter: ['class', 'style', 'data-theme', 'data-color-mode', 'data-theme-mode'] });
+    }
+  }
+  return () => {
+    themeListeners.delete(listener);
+    if (!themeListeners.size) {
+      observer?.disconnect();
+      observer = undefined;
+    }
+  };
+}
+</script>
 <script setup lang="ts">
 import {
   ref,
@@ -345,7 +365,7 @@ watch(
 let lazyObserver: IntersectionObserver | undefined;
 let visibilityObserver: IntersectionObserver | undefined;
 let resizeObserver: ResizeObserver | undefined;
-let themeObserver: MutationObserver | undefined;
+let stopTheme: (() => void) | undefined;
 let stopWorkspace: (() => void) | undefined;
 function stopLiveResources() {
   stopWorkspace?.();
@@ -353,7 +373,7 @@ function stopLiveResources() {
   stateSubscription?.unsubscribe();
   lazyObserver?.disconnect();
   visibilityObserver?.disconnect();
-  themeObserver?.disconnect();
+  stopTheme?.();
 }
 onMounted(() => {
   if (!root.value) return;
@@ -447,14 +467,9 @@ onMounted(() => {
     emit("resize");
   });
   resizeObserver.observe(root.value);
-  themeObserver = new MutationObserver(() => {
+  stopTheme = observeToolTheme(() => {
     if (root.value) theme.value = readToolCardTheme(root.value);
   });
-  themeObserver.observe(document.documentElement, {
-    attributes: true,
-    subtree: false,
-  });
-  themeObserver.observe(document.body, { attributes: true });
 });
 function mediaShown() {
   const shown = root.value?.querySelector<HTMLImageElement | HTMLVideoElement>('[data-media-ready] :is(img, video)');

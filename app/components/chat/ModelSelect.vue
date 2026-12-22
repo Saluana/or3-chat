@@ -1,11 +1,11 @@
 <template>
     <div
-        id="model-select-root"
+        :id="`model-select-root-${idPrefix}`"
         v-if="show"
         class="model-select-container inline-flex w-full justify-end min-w-0 max-w-full"
     >
         <USelectMenu
-            id="model-select-menu"
+            :id="`model-select-menu-${idPrefix}`"
             :aria-label="`Current model: ${items.find(item => item.value === internalModel)?.label || internalModel || 'Choose model'}`"
             v-model="internalModel"
             :items="items"
@@ -37,7 +37,7 @@ import { useWorkspaceModels } from '~/composables/chat/useWorkspaceModels';
 import { isModelHidden, modelNickname } from '~~/shared/ai/workspace-models';
 import { formatModelName } from '~/utils/modelCatalog';
 import { modelIdentity } from '~~/shared/ai/model-catalog';
-import { computed, watch, ref } from 'vue';
+import { computed, watch, ref, useId } from 'vue';
 import { useSelectMenuSearchFocus } from '~/composables/ui/useSelectMenuSearchFocus';
 import { useThemeOverrides } from '~/composables/useThemeResolver';
 import { useModelStore } from '~/composables/chat/useModelStore';
@@ -45,6 +45,8 @@ import { useIcon } from '~/composables/useIcon';
 import { getProviderSlug } from '~/utils/modelCatalog';
 import ModelCatalogProviderLogo from '~/components/modal/model-catalog/ModelCatalogProviderLogo.vue';
 import type { OpenRouterModel } from '~/core/auth/models-service';
+
+const idPrefix = useId();
 
 interface Emits {
     (e: 'update:model', value: string): void;
@@ -61,16 +63,17 @@ const { favoriteModels } = useModelStore();
 const { policy } = useWorkspaceModels();
 
 // Theme overrides for select menu
+const searchIcon = useIcon('ui.search');
 const selectMenuSearch = useSelectMenuSearchFocus();
-const selectMenuProps = computed(() => {
-    const overrides = useThemeOverrides({
+const selectMenuPropsOverrides = useThemeOverrides({
         component: 'selectmenu',
         context: 'chat',
         identifier: 'chat.model-select',
         isNuxtUI: true,
     });
+const selectMenuProps = computed(() => {
 
-    const overrideValue: Record<string, unknown> = overrides.value || {};
+    const overrideValue: Record<string, unknown> = selectMenuPropsOverrides.value || {};
     const {
         searchInput,
         class: themeClass,
@@ -94,7 +97,7 @@ const selectMenuProps = computed(() => {
     }
 
     const defaultSearchInput = {
-        icon: useIcon('ui.search').value,
+        icon: searchIcon.value,
         ui: {},
     };
 

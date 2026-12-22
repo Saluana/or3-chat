@@ -169,6 +169,7 @@ async function startInput(
     const input: StartPortableWorkerInput = {
         release: {
             releaseId: 'rel_1',
+            version: '2.5.0',
             pluginId: 'example.plugin',
             packageTreeSha256: await sha256Identity('tree'),
             clientEntryDigest: await sha256Identity(bytes),
@@ -192,6 +193,15 @@ async function startInput(
 }
 
 describe('portable sandbox transport (4.1)', () => {
+    it.each([{ frameSandbox: 'allow-scripts allow-same-origin' }, { csp: "default-src *" }])(
+        'blocks relaxed frame policy before fetching the module', async overrides => {
+            const loadServedBytes = vi.fn();
+            const { input } = await startInput({ ...overrides, loadServedBytes });
+            expect(await startPortableWorker(input)).toMatchObject({ status: 'blocked', codes: ['host-incompatible'] });
+            expect(loadServedBytes).not.toHaveBeenCalled();
+        }
+    );
+
     it('keeps the host-owned bootstrap source free of ambient capability', () => {
         // The shim that actually runs in the shipped sandbox is inert too.
         expect(bootstrapSourceIsInert(PORTABLE_WORKER_SHIM)).toBe(true);
@@ -318,6 +328,8 @@ describe('portable sandbox transport (4.1)', () => {
             // The sandbox has no other source for these, and the SDK builds its
             // context from them rather than inventing or ignoring them.
             expect(envelope.envelope.payload).toMatchObject({
+                version: '2.5.0',
+                trust: 'isolated-client',
                 features: [...input.abi.features],
                 grants: [...input.grants.approvedGrants],
             });

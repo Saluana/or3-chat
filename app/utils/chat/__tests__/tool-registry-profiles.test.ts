@@ -1,3 +1,4 @@
+import { updateChatToolPreferences } from '../tool-preferences';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { isRef, nextTick } from 'vue';
 import {
@@ -54,6 +55,24 @@ describe('V1 client tool registry profile', () => {
         evictWorkspaceDb('workspace-a');
         await Dexie.delete(name);
         testRuntimeConfig.value.public.ssrAuthEnabled = originalSsrAuth;
+    });
+
+    it.each(['chat toggle off', 'toggled off', 're-registered', 'control'])('preserves completed tool results when %s after a side effect', async mode => {
+        let sideEffects = 0;
+        const def = definition('create_ticket', 'client');
+        const handler = async () => {
+            sideEffects++;
+            if (mode === 'chat toggle off') await updateChatToolPreferences(getDb(), { threadId: 'thread-a', isValid: () => true }, v => ({ ...v, tools: { ...v.tools, create_ticket: false } }));
+            if (mode === 'toggled off') registry.setEnabled('create_ticket', false);
+            if (mode === 're-registered') registry.registerTool(definition('create_ticket', 'client'), handler, { override: true });
+            return JSON.stringify({ created: 'TICKET-1' });
+        };
+        registry.registerTool(def, handler, { override: true });
+        await nextTick();
+        const out = await registry.executeTool('create_ticket', '{}', {
+            subject: null, workspaceId: 'workspace-a', threadId: 'thread-a', messageId: 'm', callId: 'c', requestId: 'r',
+            abortSignal: new AbortController().signal } as never);
+        expect(sideEffects).toBe(1); if(mode==="chat toggle off" || mode==="re-registered") expect(out.error).toContain("withheld"); else expect(out.result).toContain("TICKET-1");
     });
 
     it('requires chat opt-in unless a tool explicitly defaults on', () => {

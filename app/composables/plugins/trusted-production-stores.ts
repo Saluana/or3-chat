@@ -21,7 +21,7 @@ export interface StoredFile {
 export interface FileStore {
     put(input: { readonly name: string; readonly mimeType: string; readonly bytes: Uint8Array }): Promise<{ id: string }>;
     get(id: string): Promise<StoredFile | null>;
-    list(): Promise<readonly { id: string; name: string; mimeType: string; size: number }[]>;
+    list?(): Promise<readonly { id: string; name: string; mimeType: string; size: number }[]>;
 }
 
 export interface PostStore {
@@ -97,9 +97,6 @@ export function createWorkspaceFileStore(assertCurrent: () => void = () => {}): 
                 mimeType: meta.mime_type,
                 bytes: new Uint8Array(await blob.arrayBuffer()),
             };
-        },
-        async list() {
-            return [];
         },
     };
 }

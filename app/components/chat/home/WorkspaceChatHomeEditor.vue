@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import AppModal from '~/components/ui/AppModal.vue';
 import { acceptEnter, isComposingKey } from '~/utils/keyboard-composition';
 import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
 import { createReusableTemplate, useEventListener, useManualRefHistory, useResizeObserver, useTimeoutFn } from '@vueuse/core';
@@ -179,6 +180,23 @@ const fileInput = ref<HTMLInputElement>();
 const mediaTarget = ref<MediaTarget>();
 const uploading = ref(false);
 let generation = 0;
+const decision = shallowRef<{ title: string; message: string; action: string; resolve: (allow: boolean) => void }>();
+function answer(allow: boolean) {
+    const pending = decision.value;
+    decision.value = undefined;
+    pending?.resolve(allow);
+}
+async function ask(title: string, message: string, action: string) {
+    if (decision.value) return false;
+    const scope = key.value;
+    const revision = generation;
+    const accepted = await new Promise<boolean>(resolve => {
+        decision.value = { title, message, action, resolve };
+    });
+    return accepted && open.value && scope === key.value && revision === generation;
+}
+watch([key, open], () => answer(false), { flush: 'sync' });
+onBeforeUnmount(() => answer(false));
 
 const builtins = [
     { label: 'Heading', kind: 'heading', icon: 'i-lucide-heading' },
@@ -241,7 +259,7 @@ watch([key, target], ([scope, picker], _, cleanup) => {
 
 async function forgetDesign(entry: SavedWidget) {
     const scope = key.value;
-    if (!scope || !window.confirm('Remove “' + entry.block.title + '” from saved widgets on this device? Copies on Home will stay.')) return;
+    if (!scope || !await ask('Remove saved widget?', 'Remove “' + entry.block.title + '” from saved widgets on this device? Copies on Home will stay.', 'Remove widget')) return;
     try { await removeWidget(scope, entry.entryId ?? entry.block.assetId); }
     catch { if (scope === key.value) libraryError.value = 'Could not remove the saved design.'; }
 }
@@ -315,7 +333,7 @@ async function closeEditor(create = false) {
     if (draftWarning.value) {
         await persistDraft();
         if (scope !== key.value || !open.value) return;
-        if (draftWarning.value && !window.confirm(draftWarning.value + ' Leave without saving these changes?')) return;
+        if (draftWarning.value && !await ask('Leave without saving?', draftWarning.value, 'Leave without saving')) return;
     }
     const request = query.value.trim();
     target.value = undefined;
@@ -375,8 +393,8 @@ function persistDraft() {
     return pending;
 }
 
-function reloadDraft() {
-    if (window.confirm('Discard your unsaved changes here and load the draft from the other tab?')) void load();
+async function reloadDraft() {
+    if (await ask('Load the other draft?', 'This will discard your unsaved changes here.', 'Load other draft')) void load();
 }
 
 async function readPublished() {
@@ -750,6 +768,17 @@ function focusControl(selector: string) {
 }
 
 /** Prefer the space above the selection, then look for a clear gap beside the stack. */
+let occupiedOffsets: Array<{ left: number; right: number; top: number; bottom: number }> | undefined;
+let toolsFrame = 0;
+function scheduleTools(layoutChanged = true) {
+    if (layoutChanged) occupiedOffsets = undefined;
+    if (toolsFrame) return;
+    toolsFrame = requestAnimationFrame(() => {
+        toolsFrame = 0;
+        placeTools();
+    });
+}
+onBeforeUnmount(() => { if (toolsFrame) cancelAnimationFrame(toolsFrame); });
 function placeTools() {
     const root = editor.value;
     const bar = (root?.querySelector('.home-edit-controls') ?? toolbar.value)?.getBoundingClientRect().bottom ?? 0;
@@ -774,8 +803,12 @@ function placeTools() {
     // picker can extend beyond the side gutter without obscuring the preview.
     const sideY = Math.max(menuTop.value, target.bottom - height);
     const add = root.querySelector('.grid-add')?.getBoundingClientRect();
-    const occupied = [...root.querySelectorAll('.workspace-chat-home-block')]
-        .filter(node => node !== block).map(node => node.getBoundingClientRect());
+    const occupied = occupiedOffsets ??= [...root.querySelectorAll('.workspace-chat-home-block')]
+        .filter(node => node !== block).map(node => {
+            const box = node.getBoundingClientRect();
+            return { left: box.left - target.left, right: box.right - target.left,
+                top: box.top - target.top, bottom: box.bottom - target.top };
+        });
     const candidates = [
         { left: center, top: aboveY }, { left: center, top: belowY },
         { left: target.right + 16, top: sideY }, { left: target.left - width - 16, top: sideY },
@@ -783,7 +816,8 @@ function placeTools() {
     const clear = candidates.find(({ left, top }) =>
         left >= pane.left + 6 && left + width < pane.right - 6 && top >= menuTop.value && top + height < pane.bottom &&
         (!add || top + height <= add.top || top >= add.bottom) &&
-        !occupied.some(rect => rect.left < left + width && rect.right > left && rect.top < top + height && rect.bottom > top));
+        !occupied.some(rect => rect.left + target.left < left + width && rect.right + target.left > left &&
+            rect.top + target.top < top + height && rect.bottom + target.top > top));
     // No free slot? The toolbar stays in the sticky layout strip, in flow.
     // Its contents must never hide a neighboring widget or the Add button.
     if (!clear) {
@@ -799,10 +833,10 @@ function placeTools() {
         menuHeight: Math.max(140, Math.floor((room - 32) / zoom) - 24),
     };
 }
-watch([selected, canvas, preview, isMobile, panel], () => nextTick(placeTools), { flush: 'post', deep: true });
-useResizeObserver([editor, tools, toolbar], () => placeTools());
-useEventListener(window, 'resize', () => placeTools(), { passive: true });
-useEventListener(window, 'scroll', () => placeTools(), { capture: true, passive: true });
+watch([selected, canvas, preview, isMobile, panel], () => scheduleTools(), { flush: 'post', deep: true });
+useResizeObserver([editor, tools, toolbar], () => scheduleTools());
+useEventListener(window, 'resize', () => scheduleTools(), { passive: true });
+useEventListener(window, 'scroll', () => scheduleTools(false), { capture: true, passive: true });
 
 /** Small menus open below their button, never under the editing bar, and take its name. */
 const menu = (side: 'top' | 'bottom' = 'bottom') => ({
@@ -991,18 +1025,12 @@ async function resolveConflict(keep: boolean) {
                 error.value = 'Make room for the published widgets in your draft, then try again.';
                 return;
             }
-            if (merged.deleted.length && !window.confirm(
-                'These widgets you removed were edited elsewhere: ' + merged.deleted.join(', ') +
-                '. Keep them removed from your draft?'
-            )) return;
-            if (merged.retired.length && !window.confirm(
-                'These widgets were replaced or removed: ' + merged.retired.join(', ') +
-                '. Use their published versions and discard local settings for those widgets? Your other edits will stay.'
-            )) return;
-            if (merged.settings.length && !window.confirm(
-                'Widget settings differ from the published version for ' + merged.settings.join(', ') +
-                '. Keep your draft settings for those widgets?'
-            )) return;
+            const differences = [
+                merged.deleted.length && 'Keep removed despite edits elsewhere — ' + merged.deleted.join(', '),
+                merged.retired.length && 'Use published replacements and discard local settings — ' + merged.retired.join(', '),
+                merged.settings.length && 'Keep your draft settings — ' + merged.settings.join(', '),
+            ].filter(Boolean);
+            if (differences.length && !await ask('Review widget changes', differences.join('\n\n'), 'Apply changes')) return;
             if (merged.retired.length || merged.added || merged.updated) {
                 replaceLayout(merged.layout);
                 clearSelection();
@@ -1045,7 +1073,7 @@ async function publish() {
     try {
         await pendingDraft;
         if (scope !== key.value || request !== generation) return;
-        if (anotherEditor.value && !window.confirm('Publish your layout instead? The other tab’s draft will stay saved.')) {
+        if (anotherEditor.value && !await ask('Publish your layout instead?', 'The other tab’s draft will stay saved.', 'Publish layout')) {
             confirm.value = false;
             return;
         }
@@ -1240,6 +1268,13 @@ onMounted(() => { announce('Editing the start screen. Select anything to change 
 </script>
 
 <template>
+    <AppModal v-if="decision" :open="true" :title="decision.title" size="sm" @update:open="!$event && answer(false)">
+        <p class="whitespace-pre-line text-sm">{{ decision.message }}</p>
+        <template #footer>
+            <UButton color="neutral" variant="outline" data-home-cancel @click="answer(false)">Cancel</UButton>
+            <UButton color="primary" data-home-confirm @click="answer(true)">{{ decision.action }}</UButton>
+        </template>
+    </AppModal>
     <DefineEditor>
     <div
         ref="editor" class="home-edit" :class="{ 'chat-empty-state': isMobile, 'home-edit--preview': preview }"

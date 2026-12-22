@@ -14,6 +14,15 @@ describe('buildThemeCSS', () => {
             )
         );
     });
+    it('keeps legacy chat selectors working for multiple mounted replies', () => {
+        const css = buildThemeCSS({ name: 'retro', cssSelectors: {
+            '#btn-reasoning-toggle:hover': { style: { color: 'blue' } },
+            '#btn-collapse-attachments': { style: { color: 'red' } },
+        } });
+        expect(css).toContain('.reasoning-toggle:hover');
+        expect(css).toContain('.btn-collapse-attachments');
+    });
+
     it('scopes every branch of a comma-separated selector list', () => {
         const theme = {
             name: 'retro',

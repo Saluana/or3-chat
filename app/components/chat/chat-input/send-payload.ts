@@ -1,7 +1,7 @@
 import type { RegisterSendResult } from '~/utils/chat/types';
 import type { LossyRequestPreview } from '~/utils/chat/lossy-request';
 import type { OpenRouterModelVariant } from '~~/shared/openrouter/model-variants';
-import type { ImageSettings, LargeTextBlock, UploadedImage } from './types';
+import type { LargeTextBlock, UploadedImage } from './types';
 
 /**
  * The core composer supplies both attachment fields for older theme listeners.
@@ -15,7 +15,6 @@ export interface ChatInputSendPayload {
     images?: UploadedImage[];
     largeTexts: LargeTextBlock[];
     model: string;
-    settings: ImageSettings;
     modelVariant: OpenRouterModelVariant;
     thinkingEnabled: boolean;
     reasoningEffort?: string | null;

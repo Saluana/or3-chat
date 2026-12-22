@@ -508,7 +508,7 @@
 
     "@openrouter/sdk": ["@openrouter/sdk@1.5.266", "", { "dependencies": { "zod": "^3.25.0 || ^4.0.0" } }, "sha512-3McIReAhT9eBdUDZXknHCf15FFqvWYtpp6IqWb/bsVDTxR0Hq410QuYdNNZsWsmQBbxqFyiP1yU3V+B3nAYtHA=="],
 
-    "@or3/plugin-sdk": ["@or3/plugin-sdk@file:packages/plugin-sdk", { "devDependencies": { "@types/node": "^24.19.5", "@types/react": "^19.3.4", "@types/react-dom": "^19.3.0", "react": "^19.3.1", "react-dom": "^19.3.1", "typescript": "7.1.2" }, "peerDependencies": { "react": "^19.0.0", "react-dom": "^19.0.0", "vue": "^3.5.0" }, "optionalPeers": ["react", "react-dom"], "bin": { "or3-plugin": "./bin/or3-plugin.mjs" } }],
+    "@or3/plugin-sdk": ["@or3/plugin-sdk@file:packages/plugin-sdk", { "devDependencies": { "@types/node": "^24.19.5", "@types/react": "^19.3.4", "@types/react-dom": "^19.3.0", "react": "^19.3.1", "react-dom": "^19.3.1", "typescript": "7.1.2" }, "peerDependencies": { "react": "^19.0.0", "react-dom": "^19.0.0", "vue": "^3.5.0" }, "optionalPeers": ["react", "react-dom", "vue"], "bin": { "or3-plugin": "./bin/or3-plugin.mjs" } }],
 
     "@or3/secrets": ["@or3/secrets@0.1.3", "", { "peerDependencies": { "@nuxt/kit": "^4.0.0" }, "optionalPeers": ["@nuxt/kit"], "bin": { "or3-secrets": "bin/or3-secrets.mjs" } }, "sha512-2XJhGFi30zdE8r792yUDeXAsaiPoZbmCRn/bFCFdZy32x5Y4rxlrqXgT8r5g1UfJlFJib38GY/ZlCNqJZKg4ig=="],
 

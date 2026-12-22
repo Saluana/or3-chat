@@ -144,7 +144,7 @@ export function invalidateExtensionsCache(): void {
 
 function isPathInside(root: string, candidate: string): boolean {
     const normalizedRoot = root.endsWith(sep) ? root : `${root}${sep}`;
-    return candidate === root || candidate.startsWith(normalizedRoot);
+    return candidate !== root && candidate.startsWith(normalizedRoot);
 }
 
 async function resolveExtensionTargetDirectory(

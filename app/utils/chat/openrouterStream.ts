@@ -64,10 +64,8 @@ export async function* openRouterStream(params: OpenRouterStreamParams): AsyncGe
         body._messageId = params.messageId;
     }
 
-    // This is the actual provider request boundary. Freeze the serialized body
-    // before asynchronous provenance work so later view/tool mutations cannot
-    // change the sent prefix after its fingerprint was captured.
-    const requestSnapshot = JSON.parse(JSON.stringify(body)) as OpenRouterRequestBody;
+    // prepareOpenRouterDispatch already detached the wire input from callers.
+    const requestSnapshot = body;
     const usageRequestId = createRuntimeUuid();
     let recordRequestState: ((state: 'dispatched' | 'accepted' | 'failed') => Promise<void>) | undefined;
     await assertDispatchOwner(params);
@@ -90,7 +88,7 @@ export async function* openRouterStream(params: OpenRouterStreamParams): AsyncGe
         const previous = await scope.db.messages.get(params.messageId);
         const prior = (previous?.data as Record<string, unknown> | undefined)?.project_context_iterations;
         const iterations: unknown[] = Array.isArray(prior) ? prior : [];
-        if (iterations.length >= 32) throw new Error('Project request iteration limit reached. Continue in a new chat.');
+        const previousCount = (previous?.data as Record<string, unknown> | undefined)?.project_context_iteration_count;
         const { ProjectContextIterationSchema } = await import('~~/shared/projects/workspace');
         const previousSources = new Map<string, { revision: string; state: string }>();
         const previousChats = new Map<string, string>();
@@ -107,10 +105,11 @@ export async function* openRouterStream(params: OpenRouterStreamParams): AsyncGe
                 return previous ? previous.revision !== source.revision || previous.state !== source.state : source.state !== 'available';
             }).map(source => ({ id: source.id, revision: source.revision, state: source.state })),
             chat_changes: (receipt.chats ?? []).filter(chat => previousChats.get(chat.message_id) !== chat.state).map(chat => ({ id: chat.message_id, state: chat.state })) };
-        const history = [...iterations, iteration];
+        const history = [...iterations.slice(-31), iteration];
         receipt = finalizeProjectReceipt(params.projectContext, requestSnapshot.messages,
             new TextEncoder().encode(JSON.stringify(history)).byteLength);
-        const metadata = { project_context: receipt, project_context_iterations: history };
+        const metadata = { project_context: receipt, project_context_iterations: history,
+            project_context_iteration_count: (typeof previousCount === 'number' ? previousCount : iterations.length) + 1 };
         await patchMessageInDb(scope.db, params.messageId, { data: metadata }, undefined, message => {
             scope.assertCurrent('write'); return Boolean(message && !message.deleted && message.thread_id === params.threadId);
         });
@@ -135,7 +134,7 @@ export async function* openRouterStream(params: OpenRouterStreamParams): AsyncGe
             params.onProjectContext?.(receipt, next);
         };
     }
-    const providerSnapshot = JSON.parse(JSON.stringify(providerBody)) as OpenRouterRequestBody;
+    const providerSnapshot = providerBody;
     const streamAdapter = isOpenAiModel(providerSnapshot.model) ? {
         id: 'openai', prepare: (request: typeof providerSnapshot) => request,
         async *decodeStream(response: Response) {
@@ -458,15 +457,14 @@ export async function* openRouterStreamWithRetry(
                           e instanceof Error ? e.message : String(e),
                           {
                               status: 0,
-                              retryable:
-                                  !(e instanceof Error) ||
-                                  e.name !== 'AbortError',
+                              retryable: false,
                           }
                       );
             lastError = error;
             if (
                 yieldedAnyEvent ||
                 !error.retryable ||
+                (error.retryAfterMs ?? 0) > maxRetryAfterMs ||
                 attempt >= maxRetries
             ) {
                 throw error;

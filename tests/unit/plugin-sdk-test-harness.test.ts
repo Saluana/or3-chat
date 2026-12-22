@@ -1,3 +1,5 @@
+import { createPortableClient, type PortableOutboundEnvelope } from '../../packages/plugin-sdk/src/portable';
+import { pluginRpcError } from '../../packages/plugin-sdk/src/results';
 import { describe, expect, it, vi } from 'vitest';
 import {
     createPortablePlugin,
@@ -66,11 +68,11 @@ describe('Plugin SDK test harness', () => {
         });
         const definition = plugin((context) => {
             context.features.require('host.contributions');
-            context.hooks.onAction('sample:event', () => undefined);
+            context.hooks.onAction('workflow.execution:action:complete', () => undefined);
             context.contributions.register({
                 kind: 'ui.dashboard.card',
                 id: 'sample.card',
-                definition: {},
+                definition: { component: () => 'Test' },
             });
             context.onActivate(() => events.push('activate'));
             context.onCleanup(() => events.push('cleanup'));
@@ -144,6 +146,7 @@ describe('Plugin SDK test harness', () => {
         ] as const;
         let firstContext: PluginContext | undefined;
         const host = createTestHost({
+            simulateUnqualified: true,
             workspaceId: 'workspace-a',
             approvedGrants: grants,
         });
@@ -222,6 +225,7 @@ describe('Plugin SDK test harness', () => {
 
     it('keeps workspace settings isolated across an authorized switch', async () => {
         const host = createPluginTestHost({
+            simulateUnqualified: true,
             approvedGrants: ['settings.read', 'settings.write', 'workspace.read', 'workspace.switch'],
             initialSettings: { mode: 'compact' },
         });
@@ -248,6 +252,7 @@ describe('Plugin SDK test harness', () => {
 
     it('contains subscriber failures during settings writes and workspace switches', async () => {
         const host = createPluginTestHost({
+            simulateUnqualified: true,
             approvedGrants: ['settings.write', 'workspace.read', 'workspace.switch', 'events.register'],
         });
         let context!: PluginContext;
@@ -268,6 +273,7 @@ describe('Plugin SDK test harness', () => {
 
     it('keeps the old workspace when the replacement activation fails', async () => {
         const host = createPluginTestHost({
+            simulateUnqualified: true,
             approvedGrants: ['workspace.read', 'workspace.switch', 'storage.read'],
             initialStorage: { marker: 'old-scope' },
         });
@@ -314,6 +320,7 @@ describe('Plugin SDK test harness', () => {
 
     it('reports an explicit rollback failure when restoration also fails', async () => {
         const host = createPluginTestHost({
+            simulateUnqualified: true,
             approvedGrants: ['workspace.read', 'workspace.switch'],
         });
         let failLocal = false;
@@ -341,7 +348,7 @@ describe('Plugin SDK test harness', () => {
     });
 
     it.each([false, true])('restores or reports inactive after cleanup failure (restore fails: %s)', async (failRestore) => {
-        const host = createTestHost({ approvedGrants: ['workspace.switch'] });
+        const host = createTestHost({ simulateUnqualified: true, approvedGrants: ['workspace.switch'] });
         let attempts = 0;
         const definition = plugin((context) => {
             attempts++;
@@ -360,7 +367,7 @@ describe('Plugin SDK test harness', () => {
 
     it('keeps chat resources scoped to their workspace', async () => {
         const grants = ['chat.create', 'chat.read', 'chat.message.write', 'workspace.read', 'workspace.switch'] as const;
-        const host = createTestHost({ approvedGrants: grants });
+        const host = createTestHost({ simulateUnqualified: true, approvedGrants: grants });
         let context!: PluginContext;
         const definition = plugin((value) => { context = value; }, grants, 'sample.chat-scope');
         expect((await host.install(definition)).ok).toBe(true);
@@ -384,7 +391,7 @@ describe('Plugin SDK test harness', () => {
 
     it('serializes concurrent workspace switch requests', async () => {
         const grants = ['workspace.read', 'workspace.switch'] as const;
-        const host = createTestHost({ approvedGrants: grants });
+        const host = createTestHost({ simulateUnqualified: true, approvedGrants: grants });
         expect((await host.install(plugin(() => undefined, grants, 'sample.switch-queue'))).ok).toBe(true);
 
         const [first, second] = await Promise.all([
@@ -398,6 +405,7 @@ describe('Plugin SDK test harness', () => {
 
     it('keeps secrets and selected files outside ordinary plugin storage', async () => {
         const host = createTestHost({
+            simulateUnqualified: true,
             approvedGrants: [
                 'secrets.read',
                 'secrets.write',
@@ -560,7 +568,7 @@ describe('Plugin SDK test harness', () => {
     });
 
     it.each(['caller', 'generation'] as const)('settles a blocked file producer on %s cancellation', async (reason) => {
-        const host = createTestHost({ approvedGrants: ['files.write', 'files.pick'] });
+        const host = createTestHost({ simulateUnqualified: true, approvedGrants: ['files.write', 'files.pick'] });
         let context!: PluginContext;
         expect((await host.install(plugin((value) => { context = value; }, ['files.write', 'files.pick']))).ok).toBe(true);
         const controller = new AbortController();
@@ -583,7 +591,7 @@ describe('Plugin SDK test harness', () => {
     });
 
     it('keeps chat retries idempotent and validates public transcript messages', async () => {
-        const host = createPluginTestHost({ approvedGrants: ['chat.create', 'chat.read', 'chat.message.write'] });
+        const host = createPluginTestHost({ simulateUnqualified: true, approvedGrants: ['chat.create', 'chat.read', 'chat.message.write'] });
         let context!: PluginContext;
         expect((await host.install(plugin((value) => { context = value; }, ['chat.create', 'chat.read', 'chat.message.write']))).ok).toBe(true);
         const chat = await context.chat.create({ title: 'Session' });
@@ -720,11 +728,11 @@ describe('Plugin SDK test harness', () => {
         });
         const result = await host.activate(
             plugin((context) => {
-                context.hooks.onAction('sample:event', () => undefined);
+                context.hooks.onAction('workflow.execution:action:complete', () => undefined);
                 context.contributions.register({
                     kind: 'ui.dashboard.card',
                     id: 'sample.card',
-                    definition: {},
+                    definition: { component: () => 'Test' },
                 });
                 context.onCleanup(cleanup);
                 context.onActivate(() => {
@@ -1001,12 +1009,34 @@ describe('palette registration ownership', () => {
         const host = createPluginTestHost({ approvedGrants: ['ui.command-palette.register'] });
         const handles: Array<{ dispose(): void }> = [];
         await host.install(plugin((context) => {
-            for (const kind of ['ui.command-palette.command', 'ui.command-palette.post-source'] as const) {
-                handles.push(context.contributions.register({ kind, id: kind, definition: {} }));
-            }
+            handles.push(context.contributions.register({
+                kind: 'ui.command-palette.command', id: 'command',
+                definition: { id: 'command', label: 'Command', handler: () => pluginOk(null) },
+            }));
+            handles.push(context.contributions.register({
+                kind: 'ui.command-palette.post-source', id: 'source',
+                definition: { id: 'source', label: 'Source', postType: 'note', categoryId: 'notes',
+                    filterAliases: [], openTarget: { kind: 'pane-app', appId: 'notes' } },
+            }));
         }, ['ui.command-palette.register']));
         for (const handle of handles) { handle.dispose(); handle.dispose(); }
         expect(host.snapshot()).toMatchObject({ contributionCount: 0, paletteCommands: [], palettePostSources: [] });
+        await host.disable();
+    });
+
+    it('presents a registered command without a second handler and refuses an unknown one', async () => {
+        const grants = ['commands.register', 'ui.command-palette.register'] as const;
+        const host = createPluginTestHost({ approvedGrants: [...grants] });
+        const shared = { id: 'shared', label: 'Shared' };
+        await host.install(plugin((context) => {
+            const present = () => context.contributions.register({
+                kind: 'ui.command-palette.command', id: 'shared', definition: shared,
+            });
+            expect(present).toThrow('handler');
+            context.commands.register(shared, () => pluginOk('ran'));
+            present();
+        }, [...grants]));
+        await expect(host.executePaletteCommand('shared')).resolves.toEqual(pluginOk('ran'));
         await host.disable();
     });
 
@@ -1018,14 +1048,14 @@ describe('palette registration ownership', () => {
         const started = new Promise<void>((resolve) => { entered = resolve; });
         const staleActivate = vi.fn();
         const old = host.install(plugin(async (context) => {
-            context.contributions.register({ kind: 'ui.command-palette.command', id: 'same', definition: {} });
+            context.contributions.register({ kind: 'ui.command-palette.command', id: 'same', definition: { id: 'same', label: 'Same', handler: () => pluginOk(null) } });
             context.onActivate(staleActivate);
             entered();
             await gate;
         }, ['ui.command-palette.register']));
         await started;
         await host.install(plugin((context) => {
-            context.contributions.register({ kind: 'ui.command-palette.command', id: 'same', definition: {} });
+            context.contributions.register({ kind: 'ui.command-palette.command', id: 'same', definition: { id: 'same', label: 'Same', handler: () => pluginOk(null) } });
             host.registerMediatedPaletteCommandHandler('same', () => 'replacement');
         }, ['ui.command-palette.register']));
         release();
@@ -1042,5 +1072,79 @@ describe('palette registration ownership', () => {
         if (!listed.ok) throw new Error(listed.message);
         listed.result.values.x.nested.value = 99;
         expect(await host.client.call('settings.get', { key: 'x' })).toMatchObject({ result: { value: { nested: { value: 1 } } } });
+    });
+});
+
+describe('production SDK boundaries', () => {
+    it('refuses unqualified grants, wrong trust, unusable registrations and synthetic events', async () => {
+        const host = createPluginTestHost({ approvedGrants: ['events.register', 'files.pick', 'tools.register.client'] });
+        expect(await host.install(plugin(() => {}, ['events.register']))).toMatchObject({ ok: false });
+        expect(await host.install(portablePlugin(() => {}))).toMatchObject({ ok: false });
+        expect(await host.install(plugin(context => {
+            context.contributions.register({ kind: 'chat.tool.client', id: 'x', definition: {} } as never);
+        }, ['tools.register.client']))).toMatchObject({ ok: false, error: { message: expect.stringContaining('handler') } });
+        const installed = await host.install(plugin(() => {}, ['files.pick']));
+        if (!installed.ok) throw new Error(installed.error.message);
+        expect(await installed.value.context.files.pick()).toMatchObject({ ok: false, error: { code: 'unsupported' } });
+        const portable = createPortableTestHost({
+            approvedGrants: ['workspace.read', 'events.register', 'ai.models'],
+            responses: { 'ai.models': [] },
+        });
+        expect(portable.bootstrap.grants).toEqual([]);
+        expect(() => portable.emitHostEvent('workspace.changed')).toThrow();
+        expect(await portable.client.call('ai.models')).toMatchObject({ ok: false, code: 'grant-denied' });
+    });
+
+    it('limits raw calls while SDK callers queue instead of receiving backpressure', async () => {
+        const host = createPortableTestHost({ approvedGrants: ['storage.read'] });
+        const raw = await Promise.all(Array.from({ length: 9 }, () => host.client.call('storage.get', { key: 'x' })));
+        const last = raw.at(-1)!;
+        if (last.ok) throw new Error('Raw request exceeded the broker limit');
+        expect(pluginRpcError(last)).toMatchObject({ code: 'host-unavailable', retryable: true });
+        await createPortablePlugin(portablePlugin(async context => {
+            const reads = await Promise.all(Array.from({ length: 12 }, () => context.storage.get('x')));
+            expect(reads).toEqual(Array(12).fill(pluginOk(null)));
+        }), { client: host.client, bootstrap: host.bootstrap }).ready;
+    });
+
+    it('never treats an invalid host response as success', async () => {
+        let receive!: (event: { data?: unknown }) => void;
+        const client = createPortableClient({
+            addEventListener: (_, listener) => { receive = listener; },
+            postMessage: message => receive({ data: { ...(message as object), kind: 'response', ok: false, result: null } }),
+        });
+        expect(await client.call('storage.get')).toMatchObject({ ok: false, code: 'internal' });
+    });
+
+    it('counts FIFO wait against deadlines and never dispatches expired or aborted requests', async () => {
+        vi.useFakeTimers();
+        try {
+            const sent: PortableOutboundEnvelope[] = [];
+            let receive!: (event: { data?: unknown }) => void;
+            const client = createPortableClient({
+                postMessage: value => sent.push(value as PortableOutboundEnvelope),
+                addEventListener: (_, listener) => { receive = listener; },
+            });
+            const inflight = new AbortController();
+            const waiting = new AbortController();
+            const active = Array.from({ length: 8 }, () => client.call('active', {}, { signal: inflight.signal }));
+            const cancelled = client.call('cancelled', {}, { signal: waiting.signal });
+            const expired = client.call('expired', {}, { deadlineMs: 10 });
+            const next = client.call('next', {}, { deadlineMs: 100 });
+            expect(sent).toHaveLength(8);
+            waiting.abort();
+            await vi.advanceTimersByTimeAsync(20);
+            await expect(cancelled).resolves.toMatchObject({ ok: false, code: 'cancelled' });
+            await expect(expired).resolves.toMatchObject({ ok: false, code: 'deadline-exceeded' });
+            receive({ data: { v: 1, kind: 'response', id: sent[0]!.id, result: 1 } });
+            await vi.advanceTimersByTimeAsync(0);
+            expect(sent[8]).toMatchObject({ method: 'next', deadlineMs: 80 });
+            inflight.abort();
+            await vi.advanceTimersByTimeAsync(80);
+            expect((await Promise.all(active)).filter(result => !result.ok)).toHaveLength(7);
+            await expect(next).resolves.toMatchObject({ ok: false, code: 'deadline-exceeded' });
+            expect(sent.filter(item => item.kind === 'cancel')).toHaveLength(8);
+            expect(sent.filter(item => item.kind === 'request')).toHaveLength(9);
+        } finally { vi.useRealTimers(); }
     });
 });

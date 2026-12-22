@@ -217,7 +217,10 @@ it('does not dispatch a continuation after view ownership changes during history
     } finally { release(); read.mockRestore(); }
 });
 
-it('decodes a legacy thinking hint like send before continuing', async () => {
+it.each([
+    ['provider/reasoner:nitro:thinking', undefined, 'high'],
+    ['provider/reasoner:nitro', { thinking: true, reasoningEffort: 'low' }, 'low'],
+] as const)('continues with the selected reasoning effort for %s', async (model, options, effort) => {
     provider.mockImplementation(async function* (): AsyncGenerator<ORStreamEvent> {
         yield { type: 'text', text: '>> world' }; yield { type: 'done' };
     });
@@ -231,7 +234,7 @@ it('decodes a legacy thinking hint like send before continuing', async () => {
         useAiSettings: () => ({ settings: ref(undefined) }), resetStream: vi.fn(),
         catalogModel: (id) => openRouterCatalogLookupId(id) === 'provider/reasoner' ? { reasoning: { supported_efforts: ['low', 'high'], default_effort: 'high' } } : undefined,
         resolveContextPolicy: async () => ({ model: { context_length: 1_000_000 }, userMaxContextTokens: null, source: 'openrouter-live' }) };
-    await continueMessageImpl(ctx, 'assistant', 'provider/reasoner:nitro:thinking');
+    await continueMessageImpl(ctx, 'assistant', model, options);
     expect(provider).toHaveBeenCalledOnce();
-    expect(provider.mock.calls[0]![0]).toMatchObject({ model: 'provider/reasoner:nitro', reasoning: { effort: 'high' } });
+    expect(provider.mock.calls[0]![0]).toMatchObject({ model: 'provider/reasoner:nitro', reasoning: { effort } });
 });

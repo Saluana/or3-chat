@@ -5,7 +5,7 @@ import { lstat, mkdir, mkdtemp, open, readFile, readdir, rm, symlink, writeFile 
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import sdkManifestSource from '../../plugin-sdk/package.json' with { type: 'text' };
-import { SUBPATH_ENTRIES } from '../../plugin-sdk/scripts/publish-entries.mjs';
+import { packedSdkManifest } from '../../plugin-sdk/scripts/publish-entries.mjs';
 import { createV2Candidate, hashSdkArtifact, qualifyCandidateDirectory } from '../../plugin-sdk/src/candidate.ts';
 import { deriveCandidateAuthoritySha256 } from '../../plugin-sdk/src/authority.ts';
 import { verifyCanonicalPackageEntries } from '../../plugin-sdk/src/package-tree.ts';
@@ -178,7 +178,7 @@ async function inspectBytes(report, packageBytes, sourceBytes, receiptBytes) {
     };
 }
 
-// SDK prepack rewrites only package.json. Support both identities without
+// SDK staging changes only package.json. Support both identities without
 // executing project code, changing a receipt, or accepting a different SDK.
 // The normal qualifier rehashes the selected manifest and every SDK source.
 async function matchingSdkRoot(sdkRoot, scratch, build) {
@@ -187,11 +187,7 @@ async function matchingSdkRoot(sdkRoot, scratch, build) {
         fail('rebuild-required', 'The candidate uses another SDK version. Rebuild with this CLI or use its matching version.');
     }
     if (build.sdkArtifactSha256 === current.sdkArtifactSha256) return sdkRoot;
-    const manifest = JSON.parse(sdkManifestSource);
-    manifest.exports = Object.fromEntries(Object.entries(SUBPATH_ENTRIES).map(([key, path]) =>
-        [key, { types: './dist/' + path + '.d.ts', import: './dist/' + path + '.js' }]));
-    delete manifest.private;
-    const packed = JSON.stringify(manifest, null, 2) + '\n';
+    const packed = packedSdkManifest(sdkManifestSource);
     const installed = await readFile(join(sdkRoot, 'package.json'), 'utf8');
     if (installed !== packed && installed !== sdkManifestSource) {
         fail('rebuild-required', 'This SDK manifest has changed. Rebuild with an unmodified installation.');

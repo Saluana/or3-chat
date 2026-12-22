@@ -27,6 +27,25 @@ beforeEach(() => { state.db = { name: 'synthetic-owner' }; state.generation = 0;
 afterEach(() => { vi.unstubAllGlobals(); });
 
 describe('document image read ownership', () => {
+    it('restores editor focus only for an already selected, editable image', async () => {
+        state.read.mockResolvedValue(new Blob(['owner-image']));
+        const wrapper = mountNode();
+        const view = { hasFocus: vi.fn(() => false), focus: vi.fn() };
+        await flushPromises();
+        const press = () => wrapper.get('img').trigger('mousedown', { button: 0 });
+        await wrapper.setProps({ editor: { isEditable: true, view } } as never);
+        await press();
+        await wrapper.setProps({ selected: true, editor: { isEditable: false, view } } as never);
+        await press();
+        expect(view.focus).not.toHaveBeenCalled();
+        await wrapper.setProps({ editor: { isEditable: true, view } } as never);
+        await press();
+        expect(view.focus).toHaveBeenCalledOnce();
+        view.hasFocus.mockReturnValue(true);
+        await press();
+        expect(view.focus).toHaveBeenCalledOnce();
+        wrapper.unmount();
+    });
     it('does not create a URL after its node unmounts', async () => {
         const read = deferred(); state.read.mockReturnValue(read.promise);
         const wrapper = mountNode(); wrapper.unmount();
