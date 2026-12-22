@@ -181,7 +181,8 @@ export function useManagedWebhooks(options: UseManagedWebhooksOptions) {
                 method: 'POST',
                 headers: { 'x-or3-cloud-intent': CLOUD_MUTATION_INTENT, 'Content-Type': 'application/json' },
                 credentials: 'include',
-                body: {},
+                // The list may be stale, so send the state the button named.
+                body: { enabled: !webhook.enabled },
             });
             if (request !== revision) return;
             await refresh();
