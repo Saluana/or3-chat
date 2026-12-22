@@ -1,4 +1,4 @@
-import { normalizeError, presentError, parseRetryAfter, errorDiagnostics } from '~~/shared/errors';
+import { normalizeError, presentError, parseRetryAfter, errorDiagnostics, MAX_AUTOMATIC_RETRY_MS } from '~~/shared/errors';
 /** Persistent, workspace-scoped upload and download execution queue. */
 import Dexie, { liveQuery } from 'dexie';
 import { useRuntimeConfig } from '#imports';
@@ -931,7 +931,7 @@ export class FileTransferQueue {
             const failed = !deferred && (isNonRetryable || attempts >= this.maxAttempts);
             const delay = failed || offlineOnly ? 0 : Math.max(
                 this.getBackoffDelay(Math.max(1, deferred ? consecutiveDeferrals : attempts)),
-                metadata.retryAfterMs ?? 0,
+                Math.min(metadata.retryAfterMs ?? 0, MAX_AUTOMATIC_RETRY_MS),
                 admissionDeferred ? 60_000 : metadata.status === 401 ? 30_000 : 0
             );
             const updated = await this.safeUpdateTransfer(transfer.id, {

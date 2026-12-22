@@ -80,6 +80,14 @@ export function requireSameOriginMutation(
         requireJsonContentType(event);
     }
 
+    requireMutationOrigin(event, options);
+}
+
+/** Custom plugin routes accept non-JSON bodies and predate intent headers. */
+export function requireMutationOrigin(
+    event: H3Event,
+    options: Pick<SameOriginMutationOptions, 'allowConfiguredOrigins' | 'allowOriginlessBearer'> = {}
+): void {
     const originHeader = getRequestHeader(event, 'origin');
     const refererHeader = getRequestHeader(event, 'referer');
     if (!originHeader && !refererHeader && options.allowOriginlessBearer) {

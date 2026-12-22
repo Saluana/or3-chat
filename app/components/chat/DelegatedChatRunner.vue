@@ -20,7 +20,7 @@ onMounted(async () => {
         await chat.ensureHistorySynced();
         assertDelegatedChatCurrent(props.job);
         const result = props.job.retryMessageId
-            ? await chat.retryMessage(props.job.retryMessageId, props.job.model)
+            ? await chat.retryMessage(props.job.retryMessageId, props.job.model, { thinking: props.job.thinking, reasoningEffort: props.job.reasoningEffort })
             : await chat.sendMessage({ content: props.job.content, model: props.job.model,
                 thinking: props.job.thinking, reasoningEffort: props.job.reasoningEffort });
         finishDelegatedChat(props.job, result);

@@ -30,12 +30,11 @@
 
 import type { PortableMediaClient, PortableCaptureQuery, PortableAudioCaptureMetadata } from './portable-media';
 import { providerClients } from './providers';
-import { notifyPluginListener, readonlySet } from './context-utils';
+import { readonlySet } from './context-utils';
 import { STORE_METHOD_GRANTS, type StoreMethod } from './portable-store-grants';
 import type {
     Or3PluginDefinition,
     PluginContext,
-    PluginContribution,
     PluginContributions,
     PluginFeatureNegotiation,
     PluginHooks,
@@ -46,7 +45,6 @@ import { hostCreatedPluginContext } from './contracts';
 import type { PluginManifestV2 } from './manifest';
 import {
     createUnsupportedPluginClients,
-    type PluginEventName,
     type PluginHostClients,
 } from './capabilities';
 import type {
@@ -61,10 +59,10 @@ import {
     pluginError,
     pluginOk,
     type PluginError,
-    type PluginErrorCode,
+    pluginRpcError,
     type PluginResult,
 } from './results';
-import { createPortableClient, type PortableClient, type PortableHostResult } from './portable';
+import { createPortableClient, type PortableClient, queuePortableCalls } from './portable';
 import type { PortableUiView } from './ui';
 
 /** Host→plugin bootstrap event; carries host-issued identity and negotiation. */
@@ -88,6 +86,8 @@ export const PORTABLE_DASHBOARD_CONTRIBUTION_KIND = 'ui.dashboard.card';
 
 export interface PortableBootstrapPayload {
     readonly pluginId?: string;
+    readonly version?: string;
+    readonly trust?: 'isolated-client';
     readonly workspaceId?: string;
     readonly abiVersion?: number;
     readonly features?: readonly string[];
@@ -138,6 +138,27 @@ export interface PortablePluginContext extends PluginContext {
     ): () => void;
 }
 
+/**
+ * Opt-in setup annotation for worker-only source. The broader legacy context
+ * remains assignable so existing shared definitions keep compiling.
+ */
+export type PortableSetupContext = Pick<PortablePluginContext,
+    'pluginId' | 'generation' | 'version' | 'grants' | 'signal' | 'logger' |
+    'features' | 'settings' | 'storage' | 'media' | 'images' | 'openai' | 'onCleanup' |
+    'onActivate' | 'render' | 'onRequest' | 'trust'
+> & {
+    readonly workspace: Pick<PluginContext['workspace'], 'id'>;
+    readonly ai: Pick<PluginHostClients['ai'], 'models' | 'complete' | 'generateImage'>;
+    readonly openrouter: Pick<PluginContext['openrouter'], 'models' | 'chat'>;
+    readonly contributions: {
+        register(contribution: {
+            readonly kind: 'ui.dashboard.card';
+            readonly id: string;
+            readonly definition: PortableUiView;
+        }): PluginRegistrationHandle;
+    };
+};
+
 export interface PortablePluginDefinition<TManifest extends PluginManifestV2 = PluginManifestV2>
     extends Omit<Or3PluginDefinition<TManifest>, 'setup'> {
     setup(context: PortablePluginContext): void | Promise<void>;
@@ -152,47 +173,6 @@ export interface PortablePluginHandle<TManifest extends PluginManifestV2 = Plugi
     readonly ready: Promise<void>;
     readonly context: () => PortablePluginContext | null;
     readonly active: () => boolean;
-}
-
-const HOST_ERROR_CODES: Readonly<Record<string, PluginErrorCode>> = Object.freeze({
-    'permission-denied': 'permission-denied',
-    'policy-denied': 'permission-denied',
-    // The broker refuses ungranted methods with `grant-denied`; to plugin code
-    // that is a permission refusal, identical to the test host's answer.
-    'grant-denied': 'permission-denied',
-    'not-found': 'not-found',
-    'invalid-input': 'invalid-input',
-    conflict: 'conflict',
-    unsupported: 'unsupported',
-    // The broker answers unregistered methods with `unknown-method`.
-    'unknown-method': 'unsupported',
-    locked: 'locked',
-    'stale-context': 'stale-context',
-    'budget-exceeded': 'quota-exceeded',
-    'quota-exceeded': 'quota-exceeded',
-    'deadline-exceeded': 'timeout',
-    cancelled: 'aborted',
-    aborted: 'aborted',
-    'network-failure': 'network-error',
-    unavailable: 'host-unavailable',
-});
-
-function toPluginError(
-    result: Extract<PortableHostResult<unknown>, { ok: false }>
-): PluginError {
-    const details =
-        'details' in result &&
-        typeof result.details === 'object' &&
-        (result.details as unknown) !== null &&
-        !Array.isArray(result.details)
-            ? (result.details as Readonly<Record<string, unknown>>)
-            : undefined;
-    return {
-        code: HOST_ERROR_CODES[result.code] ?? 'internal',
-        message: result.message,
-        retryable: result.code === 'network-failure' || result.code === 'unavailable',
-        ...(details === undefined ? {} : { details }),
-    };
 }
 
 /** A grant that was not approved is refused before the host is even called. */
@@ -217,46 +197,13 @@ async function call<T = unknown>(
 ): Promise<PluginResult<T>> {
     const result = await client.call<T>(method, params, options);
     if (result.ok) return pluginOk(result.result);
-    return { ok: false, error: toPluginError(result) };
+    return { ok: false, error: pluginRpcError(result) };
 }
 
 function readValue<T>(result: unknown): T | null {
     if (!result || typeof result !== 'object') return null;
     const value = (result as { value?: unknown }).value;
     return (value ?? null) as T | null;
-}
-
-function validEventPayload(name: PluginEventName, payload: unknown): boolean {
-    if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return false;
-    const value = payload as Record<string, unknown>;
-    switch (name) {
-        case 'workspace.changed':
-            return (
-                typeof value.previousId === 'string' &&
-                typeof value.id === 'string' &&
-                (value.reason === 'user' || value.reason === 'restore' || value.reason === 'host')
-            );
-        case 'settings.changed':
-            return (
-                typeof value.key === 'string' &&
-                Number.isSafeInteger(value.revision) &&
-                (value.revision as number) >= 0 &&
-                typeof value.deleted === 'boolean'
-            );
-        case 'chat.created':
-            return typeof value.chatId === 'string' &&
-                (value.title === undefined || typeof value.title === 'string');
-        case 'chat.message.created':
-            return (
-                typeof value.chatId === 'string' &&
-                typeof value.messageId === 'string' &&
-                (value.role === 'user' || value.role === 'assistant' || value.role === 'system' || value.role === 'tool')
-            );
-        case 'connections.changed':
-            return Number.isSafeInteger(value.revision) && (value.revision as number) >= 0;
-        case 'host.resumed':
-            return typeof value.at === 'number' && Number.isFinite(value.at);
-    }
 }
 
 /**
@@ -269,7 +216,13 @@ export function createPortablePlugin<const TManifest extends PluginManifestV2>(
     definition: PortablePluginDefinition<TManifest>,
     options: CreatePortablePluginOptions = {}
 ): PortablePluginHandle<TManifest> {
-    const client = options.client ?? createPortableClient();
+    const transport = options.client ? queuePortableCalls(options.client) : createPortableClient();
+    const client: PortableClient = {
+        ...transport,
+        call: (method, params, options) => transport.call(method, params, {
+            ...options, signal: activationController?.signal,
+        }),
+    };
 
     let context: PortablePluginContext | null = null;
     let active = false;
@@ -313,9 +266,7 @@ export function createPortablePlugin<const TManifest extends PluginManifestV2>(
 
     function createContributions(grants: ReadonlySet<string>): PluginContributions {
         return {
-            register<TDefinition>(
-                contribution: PluginContribution<TDefinition>
-            ): PluginRegistrationHandle {
+            register(contribution): PluginRegistrationHandle {
                 if (contribution.kind !== PORTABLE_DASHBOARD_CONTRIBUTION_KIND) {
                     throw new Error(
                         `The portable profile renders ${PORTABLE_DASHBOARD_CONTRIBUTION_KIND} only; "${contribution.kind}" needs a wider host surface.`
@@ -412,29 +363,7 @@ export function createPortablePlugin<const TManifest extends PluginManifestV2>(
     ): PluginHostClients {
         const workspaceId = bootstrap.workspaceId ?? 'portable';
         const base = createUnsupportedPluginClients({ workspaceId });
-        const allowedAi = (grant: string) =>
-            grants.has(grant) || grants.has('network.http');
-        const subscribe = (
-            grant: 'events.register' | 'workspace.read',
-            name: PluginEventName,
-            listener: (payload: never) => void | Promise<void>
-        ): PluginRegistrationHandle => {
-            const denied = grantGuard(grants, grant);
-            if (denied) throw new Error(denied.message);
-            const unsubscribe = client.onEvent((event) => {
-                if (event.name === name && validEventPayload(name, event.payload)) {
-                    notifyPluginListener(listener, event.payload as never);
-                }
-            });
-            let disposed = false;
-            const dispose = () => {
-                if (disposed) return;
-                disposed = true;
-                unsubscribe();
-            };
-            cleanups.push(dispose);
-            return { dispose };
-        };
+        const allowedAi = () => grants.has('network.http');
         return {
             ...base,
             ai: {
@@ -445,26 +374,14 @@ export function createPortablePlugin<const TManifest extends PluginManifestV2>(
                     return call(client, 'ai.images.generate', { ...input }, { deadlineMs: 105_000 });
                 },
                 models: async () => {
-                    const denied = allowedAi('ai.models') ? null : refusedGrant('ai.models');
+                    const denied = allowedAi() ? null : refusedGrant('network.http');
                     if (denied) return { ok: false, error: denied };
                     return call(client, 'ai.models');
                 },
                 complete: async (input) => {
-                    const denied = allowedAi('ai.complete') ? null : refusedGrant('ai.complete');
+                    const denied = allowedAi() ? null : refusedGrant('network.http');
                     if (denied) return { ok: false, error: denied };
                     return call(client, 'ai.complete', input as unknown as Readonly<Record<string, unknown>>);
-                },
-            },
-            events: { on: (name, listener) => subscribe('events.register', name, listener) },
-            workspace: {
-                ...base.workspace,
-                id: workspaceId,
-                onChange: (listener) => subscribe('workspace.read', 'workspace.changed', listener),
-                switch: async (id) => {
-                    const denied = grantGuard(grants, 'workspace.switch');
-                    if (denied) return { ok: false, error: denied };
-                    const result = await call<{ id: string }>(client, 'workspace.switch', { id });
-                    return result.ok ? pluginOk(result.value) : result;
                 },
             },
         };
@@ -498,9 +415,9 @@ export function createPortablePlugin<const TManifest extends PluginManifestV2>(
         const built = {
             [hostCreatedPluginContext]: true as const,
             pluginId: bootstrap.pluginId ?? definition.manifest.id,
-            version: definition.manifest.version,
+            version: bootstrap.version ?? 'unknown',
             generation: bootstrap.session?.generation ?? 0,
-            trust: definition.manifest.trust,
+            trust: 'isolated-client' as const,
             grants,
             signal: controller.signal,
             logger,

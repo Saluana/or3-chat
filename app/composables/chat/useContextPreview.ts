@@ -164,10 +164,14 @@ export function useContextPreview(options: {
                         : { type: 'file', file: { filename: file.name, file_data: file.hash } }),
             ] });
             const enabled = openRouterToolCapability(catalogModel) !== 'unsupported'
-                ? tools.getEnabledDefinitions({ workspaceId: getActiveWorkspaceId(), threadId: threadId ?? null },
+                ? tools.getEnabledDefinitions({ workspaceId: getActiveWorkspaceId() ?? 'local', threadId: threadId ?? null },
                     chatTools.ready.value && !bypassCache ? chatTools.preferences.value
                         : await readChatToolPreferences(db, threadId, toValue(options.draftId))) : [];
-            const definitions = isBackgroundStreamingEnabled() ? enabled : enabled.filter((tool) => tool.runtime !== 'server');
+            const available = isBackgroundStreamingEnabled() ? enabled : enabled.filter((tool) => tool.runtime !== 'server');
+            // Count the same discovery schema sent by the default tool router.
+            const definitions = settings.experimentalToolRouting && available.length
+                ? (await import('~~/shared/chat/tool-routing')).toolsWithToolRouting(available) : available;
+            if (!current()) return;
             const body = encodeProviderRequest(buildOpenRouterRequestBody({ model, orMessages: messages as Parameters<typeof buildOpenRouterRequestBody>[0]['orMessages'],
                 modalities: ['text'], tools: definitions.length ? definitions : undefined, reasoning: toValue(options.reasoning) }));
             const { messages: wireMessages, ...configuration } = body;

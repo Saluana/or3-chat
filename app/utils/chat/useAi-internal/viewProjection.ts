@@ -109,9 +109,10 @@ export function createChatViewProjection(msgs: ChatMessage[], getAccumulator: ()
         const raw = rawIdx !== -1 ? rawMessages.value[rawIdx] : undefined;
         if (raw) {
             if (Array.isArray(raw.content)) {
-                raw.content = raw.content.map((p) =>
-                    p.type === 'text' ? { ...p, text } : p
-                );
+                const first = raw.content.findIndex(part => part.type === 'text');
+                raw.content = raw.content.filter((part, index) => part.type !== 'text' || index === first);
+                if (first < 0) raw.content.unshift({ type: 'text', text });
+                else raw.content[first] = { type: 'text', text };
             } else {
                 raw.content = text;
             }

@@ -304,7 +304,7 @@
                                     :data-test="`system-prompt-row-${prompt.id}`"
                                     tabindex="0"
                                     @click="selectPromptForDetail(prompt.id)"
-                                    @keydown.enter="
+                                    @keydown.enter.self="
                                         selectPromptForDetail(prompt.id)
                                     "
                                 >
@@ -361,7 +361,7 @@
                                                 class="rounded p-1.5 transition"
                                                 :class="
                                                     prompt.favorite
-                                                        ? 'text-amber-400 hover:text-amber-500'
+                                                        ? 'text-warning hover:text-warning/90'
                                                         : 'text-[var(--md-on-surface-variant)] opacity-50 hover:opacity-100'
                                                 "
                                                 :aria-label="
@@ -1039,7 +1039,7 @@ function formatDate(timestamp: number): string {
         date.getFullYear() === new Date().getFullYear()
             ? { month: 'short', day: 'numeric' }
             : { month: 'short', day: 'numeric', year: 'numeric' };
-    return date.toLocaleDateString('en-US', options);
+    return date.toLocaleDateString(undefined, options);
 }
 
 async function loadPrompts(): Promise<void> {
@@ -1204,39 +1204,58 @@ function replacePrompt(prompt: PromptRecord): void {
     else prompts.value.splice(index, 1, prompt);
 }
 
+async function savePromptChange(save: () => Promise<void>) {
+    errorMessage.value = '';
+    try { await save(); }
+    catch (error) {
+        errorMessage.value = reportError(error, { message: 'Failed to save prompt changes.', toast: false }).message;
+    }
+}
+
 async function toggleFavorite(prompt: PromptRecord): Promise<void> {
-    const updated = await updatePrompt(prompt.id, {
-        favorite: !prompt.favorite,
+    return savePromptChange(async () => {
+        const updated = await updatePrompt(prompt.id, {
+            favorite: !prompt.favorite,
+        });
+        if (!updated) throw new Error('Prompt unavailable');
+        replacePrompt(updated);
     });
-    if (updated) replacePrompt(updated);
 }
 
 async function addTag(prompt: PromptRecord): Promise<void> {
-    const tag = tagDraft.value.trim();
-    if (!tag) return;
-    const updated = await updatePrompt(prompt.id, {
-        tags: [...prompt.tags, tag],
+    return savePromptChange(async () => {
+        const tag = tagDraft.value.trim();
+        if (!tag) return;
+        const updated = await updatePrompt(prompt.id, {
+            tags: [...prompt.tags, tag],
+        });
+        if (!updated) throw new Error('Prompt unavailable');
+        replacePrompt(updated);
+        if (tagDraft.value.trim() === tag && selectedPromptId.value === prompt.id) tagDraft.value = '';
     });
-    if (updated) replacePrompt(updated);
-    tagDraft.value = '';
 }
 
 async function removeTag(
     prompt: PromptRecord,
     tagToRemove: string
 ): Promise<void> {
-    const key = tagToRemove.toLocaleLowerCase();
-    const updated = await updatePrompt(prompt.id, {
-        tags: prompt.tags.filter(
-            (tag) => tag.toLocaleLowerCase() !== key
-        ),
+    return savePromptChange(async () => {
+        const key = tagToRemove.toLocaleLowerCase();
+        const updated = await updatePrompt(prompt.id, {
+            tags: prompt.tags.filter(
+                (tag) => tag.toLocaleLowerCase() !== key
+            ),
+        });
+        if (!updated) throw new Error('Prompt unavailable');
+        replacePrompt(updated);
     });
-    if (updated) replacePrompt(updated);
 }
 
 async function toggleDefault(id: string): Promise<void> {
-    if (defaultPromptId.value === id) await clearDefaultPrompt();
-    else await setDefaultPrompt(id);
+    return savePromptChange(async () => {
+        if (defaultPromptId.value === id) await clearDefaultPrompt();
+        else await setDefaultPrompt(id);
+    });
 }
 
 async function useSelectedPrompt(): Promise<void> {

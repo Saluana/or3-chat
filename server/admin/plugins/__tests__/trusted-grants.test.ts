@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { verifyPluginV2Compatibility } from '../../../../shared/plugins/v2-compatibility';
-import { OR3_PLUGIN_V2_HOST_CAPABILITIES } from '../v2-host-capabilities';
+import { trustedGrants, portableGrants } from '../../../../packages/plugin-sdk/src/testing';
+import { OR3_PLUGIN_V2_GRANT_REGISTRY, OR3_PLUGIN_V2_HOST_CAPABILITIES } from '../v2-host-capabilities';
 
 function manifest(trust: 'trusted-host' | 'isolated-client', requestedGrants: string[]) {
     return {
@@ -14,6 +15,20 @@ function manifest(trust: 'trusted-host' | 'isolated-client', requestedGrants: st
 }
 
 describe('trusted tier grant qualification', () => {
+    it('matches both standalone test hosts to every qualified registry entry', () => {
+        for (const mode of ['trusted-host', 'isolated-client'] as const) {
+            const expected = OR3_PLUGIN_V2_GRANT_REGISTRY
+                .filter(entry => entry.status === 'qualified' && (!entry.trustModes || entry.trustModes.includes(mode)))
+                .map(entry => entry.grant);
+            expect(new Set(mode === 'trusted-host' ? trustedGrants : portableGrants)).toEqual(new Set(expected));
+        }
+    });
+    it('keeps legacy picker requests loadable without promising a picker', () => {
+        expect(verifyPluginV2Compatibility({
+            manifest: manifest('trusted-host', ['files.pick']), host: OR3_PLUGIN_V2_HOST_CAPABILITIES, dependencies: [],
+        }).status).toBe('compatible');
+    });
+
     it('accepts a trusted plugin grant and refuses it for an isolated package', () => {
         const trusted = verifyPluginV2Compatibility({
             manifest: manifest('trusted-host', ['ui.sidebar.register']),

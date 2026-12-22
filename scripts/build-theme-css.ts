@@ -40,7 +40,10 @@ export function buildThemeCSS(theme: SelectorTheme): string {
                 .map(([prop, value]) => `  ${toKebabCase(prop)}: ${value};`)
                 .join('\n');
 
-            const branches = themeSelectorBranches(selector);
+            // Older theme packages target per-message controls by static ID.
+            const branches = themeSelectorBranches(selector
+                .replace(/^#btn-reasoning-toggle(?=:|$)/, '.reasoning-toggle')
+                .replace(/^#btn-collapse-attachments(?=:|$)/, '.btn-collapse-attachments'));
             if (!branches) throw new Error(`Unsafe CSS selector: ${selector}`);
             const scopedSelector = branches
                 .map((branch) => `[data-theme="${theme.name}"] ${branch}`)

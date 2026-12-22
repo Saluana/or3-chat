@@ -48,6 +48,8 @@ and connectors independently or choose individual tools. Your individual choices
 kept when you suspend a group. Change the defaults for future chats in **Dashboard → Settings → AI Settings**.
 The connector default is also available in **Dashboard → Connectors**.
 
+If the selected model cannot use an enabled plugin or connector, the composer warns you, including in saved local chats. You can switch to a compatible model or continue without those tools.
+
 Choose a model with the capabilities your request needs. For an image or file, use the attachment control and select a compatible model. Wait for **Send message** to become available while OR3 prepares your attachments. A text-only model cannot be assumed to understand an image. If an attachment cannot be prepared, remove it or reattach the original file and try again. Sent attachments keep their selected filenames, even when two selections share the same file contents.
 
 ## 3. Check that your work is saved
@@ -55,6 +57,8 @@ Choose a model with the capabilities your request needs. For an image or file, u
 After the response completes, reload the page and reopen the chat from the sidebar or [command palette](/documentation/start/command-palette). Your conversation should still be there in the same browser profile and workspace.
 
 Use the stop control to cancel an active response. Server background behavior depends on the instance's configuration; do not assume that closing the browser always stops generation.
+
+**Retry** and **Continue** use the current model, thinking switch and reasoning effort. OR3 remembers your choices for the chat. When pasting both plain text and an image, the composer prefers editable text. An image without plain text attaches normally.
 
 A failed response keeps its error in the conversation after reload. Use **Retry message** to retry the saved turn, or continue with a new message. A stopped response keeps any accepted partial text.
 
@@ -72,7 +76,7 @@ Open the **...** menu on a chat or document in the sidebar and choose **Pin** (o
 | Sign-in is requested | Sign in to OR3 Cloud before connecting or sending. |
 | A model request fails | Read the error, check connectivity and provider account access, and try a model available to your account. |
 | An attachment fails | Reattach it and check that the selected model supports its input type. |
-| Saved drafts are full or an older draft prevents file deletion | Open **Settings → Saved drafts** in the chat. Expand a copy to review its text and attachment names. Some copies may still be in use in another browser tab. Copy anything you need, then choose **Discard copy** and **Confirm discard**. Retry the save or deletion. |
+| Saved drafts are full or an older draft prevents file deletion | Open **Settings → Saved drafts** in the chat. Expand a copy to review its text and attachment names. **Restore** copies it into this tab without sending it. OR3 saves the current draft first. Some copies may still be in use in another browser tab. Copy anything you need, then choose **Discard copy** and **Confirm discard**. Retry the save or deletion. |
 | Saved work seems missing | Check the browser profile, site address, and active workspace before changing storage. |
 
 Before clearing browser data, export the active workspace from **Workspace Backup**. Clearing site data can remove chats, documents, files, and your locally stored key.

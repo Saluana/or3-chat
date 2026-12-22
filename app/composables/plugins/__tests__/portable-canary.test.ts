@@ -58,14 +58,50 @@ describe('trusted candidate browser check', () => {
         it('checks ' + plugin.kind + ' setup with and without paid operation approval', async () => {
             const setup = (context: PluginContext) => {
                 context.contributions.register({ kind: 'chat.tool.client', id: plugin.tool.name,
-                    definition: { operation: 'openrouter.' + plugin.kind, function: plugin.tool,
-                        label: plugin.label, icon: plugin.icon, defaultModel: plugin.defaultModel, actions: plugin.actions, execute: vi.fn() } });
+                    definition: { operation: `openrouter.${plugin.kind}`, function: plugin.tool,
+                        label: plugin.label, icon: plugin.icon, defaultModel: plugin.defaultModel, actions: plugin.actions ?? [], execute: vi.fn() } });
             };
             const run = (grants: string[]) => check(setup, grants, '1.0.0', [operations.mediaFeatures[plugin.kind]]);
             expect((await run([...operations.mediaGrants])).outcome.status).toBe('passed');
             expect((await run(operations.mediaGrants.filter(g => g !== 'ai.provider'))).outcome.status).toBe('blocked');
         });
     }
+
+    it('checks starter and file hooks without subscribing or invoking callbacks', async () => {
+        const handler = vi.fn();
+        const starter = (context: PluginContext) => {
+            context.hooks.onAction('workflow.execution:action:complete', handler).dispose();
+        };
+        expect((await check(starter, ['hooks.register'])).outcome.status).toBe('passed');
+        expect((await check(starter, [])).outcome.status).toBe('blocked');
+        const policy = (context: PluginContext) => {
+            context.hooks.onFilter('workspace.files:filter:policy', handler);
+        };
+        expect((await check(policy, ['hooks.register', 'files.catalog.read'])).outcome.status).toBe('blocked');
+        expect((await check(policy, ['hooks.register', 'files.catalog.write'])).outcome.status).toBe('passed');
+        expect((await check(context => {
+            try { context.hooks.onAction('ui:ready' as never, handler); } catch {}
+        }, ['hooks.register'])).outcome.status).toBe('blocked');
+        expect(handler).not.toHaveBeenCalled();
+    });
+
+    it('qualifies executable contributions without invoking handlers or mounting UI', async () => {
+        const handler = vi.fn(async () => 'result');
+        const component = vi.fn(() => 'content');
+        const setup = (context: PluginContext) => {
+            context.contributions.register({ kind: 'chat.tool.client', id: 'lookup',
+                definition: { function: { name: 'lookup' }, handler } });
+            context.contributions.register({ kind: 'ui.pane.app', id: 'pane',
+                definition: { id: 'pane', label: 'Pane', component } });
+        };
+        expect((await check(setup, ['ui.pane.register', 'tools.register.client'])).outcome.status).toBe('passed');
+        expect((await check(setup, ['ui.pane.register'])).outcome.status).toBe('blocked');
+        expect((await check(context => context.contributions.register({
+            kind: 'chat.tool.client', id: 'lookup', definition: { function: { name: 'lookup' } },
+        } as never), ['tools.register.client'])).outcome.status).toBe('blocked');
+        expect(handler).not.toHaveBeenCalled();
+        expect(component).not.toHaveBeenCalled();
+    });
 
     it('blocks a definition whose version differs from the reviewed package', async () => {
         const { outcome } = await check(() => {}, [], '9.9.9');

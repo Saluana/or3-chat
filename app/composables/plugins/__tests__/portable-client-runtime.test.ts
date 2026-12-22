@@ -1,3 +1,6 @@
+import { createPortableClient } from '@or3/plugin-sdk/portable';
+import { createPortablePlugin } from '@or3/plugin-sdk/portable-runtime';
+import { WorkerIsolationRuntime } from '~~/shared/plugins/isolation/worker-runtime';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PackageV2PluginDescriptor, Sha256 } from '~~/shared/plugins/runtime-descriptor';
 import { invokePortableUiEvent } from '../portable-client-runtime';
@@ -337,6 +340,36 @@ describe('demand-driven activation', () => {
         await ensurePortableClientActivation('sample.plugin');
         await expect(invokePortableUiEvent('sample.plugin', { action: 'tasks.create-list' })).resolves.toEqual({ ok: true });
         await expect(deactivatePortableClient('sample.plugin')).resolves.not.toThrow();
+    });
+
+    it('delivers SDK warnings through the worker to the activation log shown by the panel', async () => {
+        startPortableWorkerMock.mockResolvedValue(startedRuntime('logs'));
+        await activatePortableClient({ descriptor: descriptor(), workspaceId: 'ws-1' });
+        const { onEvent, grants } = startPortableWorkerMock.mock.calls[0]![0];
+        let deliver!: (event: { data?: unknown }) => void;
+        const runtime = new WorkerIsolationRuntime({
+            pluginId: 'sample.plugin', workspaceId: 'ws-1', generation: 1,
+            moduleUrl: 'https://example.test/plugin', grants, onEvent, services: {},
+            createWorker: () => ({
+                addEventListener(type, listener) { if (type === 'message') deliver = listener; },
+                removeEventListener() {}, terminate() {}, postMessage() {},
+            }),
+        });
+        try {
+            await runtime.start();
+            const client = createPortableClient({
+                postMessage: data => deliver({ data }), addEventListener() {},
+            });
+            await createPortablePlugin({
+                manifest: descriptor() as never,
+                setup(context) {
+                    for (let i = 0; i < 50; i++) context.logger.warn('x'.repeat(3000), { ignored: true });
+                },
+            }, { client, bootstrap: { pluginId: 'sample.plugin', grants: [] } }).ready;
+            const logs = getPortableActivation('sample.plugin')?.logs;
+            expect(logs).toHaveLength(20);
+            expect(logs?.[0]).toEqual({ level: 'warn', message: 'x'.repeat(2000), at: expect.any(Number) });
+        } finally { runtime.dispose(); }
     });
 
     it('starts a recorded source on demand and reuses a running activation', async () => {

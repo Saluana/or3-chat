@@ -351,6 +351,15 @@ output window reserves credit for all of it and narrows OpenRouter routing to
 hosts that advertise that size, some of which refuse tool histories.
 Counts remain estimates, particularly for images and files.
 
+The context meter looks up enabled tools in the current workspace, including
+local chats. With tool routing enabled it counts the discovery schema sent to
+the model. With routing disabled it counts the individual definitions.
+
+When you recover a saved context rejection after reload, deferred tools may
+register in a different order. Recovery restores the saved order using the
+currently enabled definitions. It stops if a tool was added or removed, a name
+is duplicated, or a provider schema or connector binding changed.
+
 Each foreground tool request checks the complete accumulated body with the
 generation's captured maximum. An oversized accepted result stays durable,
 ends with `context_full`, and does not cause a tool replay or shortened retry.
@@ -439,7 +448,10 @@ page key, so the workspace shell stays mounted across navigation. Moving between
 resources pushes a history entry that records the tab; Back/Forward reactivate
 that tab, or open the resource when the tab has changed or closed.
 Refreshing while a selected tab is still loading restores that tab in the same
-workspace and profile. Opening a direct link still opens its requested resource.
+workspace and profile. If the browser loses the pending history entry during
+refresh, OR3 checks a one-use copy of the selection in session storage. It must
+match the path, workspace, profile and saved active tab. Opening a direct link
+still opens its requested resource.
 Dashboard deep links reopen their page when the dashboard parameters change;
 workspace URL rewrites and unrelated query changes preserve the open settings subpage.
 
@@ -478,7 +490,7 @@ the observed row still matches.
 
 In chat **Settings → Saved drafts**, review older copies for this account
 and workspace, including those left by older app versions. They can include
-unsent text from another browser tab. Choose **Discard copy** and **Confirm
+unsent text from another browser tab. **Restore** copies a saved version into the active composer and archives its prior content. Wait for pending attachments to finish before restoring. Choose **Discard copy** and **Confirm
 discard** to remove only the version you reviewed. Changes made after review
 require a fresh confirmation. Open drafts are managed in their editors.
 The default limit is 200 versions with content. Empty composers and discard
@@ -695,3 +707,11 @@ browsers without compression support continue to receive ordinary JSON. The
 server enforces its request limit on both compressed and expanded bytes.
 
 Trusted plugins can observe answer selection, interrupted-turn recovery and browser-owned delegation. See [workspace lifecycle hooks](/documentation/hooks/reference#workspace-lifecycle-hooks).
+
+## Chat actions and output limits
+
+Retry and Continue use the composer’s current reasoning options. A pending action blocks competing actions in that chat. Other threads stay usable. New conversations commit the prepared thread with the first message pair.
+
+The workspace image limit defaults to six generated images per reply. Foreground replies and continuations count any excess images and show a note in the reply. A continuation includes images already saved on that reply.
+
+Project requests retain the latest 32 iteration receipts and a total count. Older entries roll off without ending the conversation. The configured tool round limit still applies and defaults to unlimited.

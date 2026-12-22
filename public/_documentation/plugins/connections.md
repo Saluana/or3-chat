@@ -7,6 +7,9 @@ only the operations approved for its release and the registered provider.
 The local host receives and encrypts the credential. Plugin code and the central
 OR3 marketplace do not receive it. There is no central credential proxy.
 
+Workspace Connect is separate. The trusted `workspace.connections.read`
+permission exposes Connect environment access tokens to the plugin.
+
 ## Supported provider
 
 | Provider | Mechanism | Operation | Behavior |
@@ -102,14 +105,22 @@ The host checks the acting user, workspace, plugin, selected release, connection
 revision, approved operation, scopes, exact HTTPS origin, segment-bounded path,
 HTTP method, and header/response policies before injecting the credential.
 The provider allowlist and release policy must both permit the operation.
+A connection declaration must cover the provider, operation and required scopes.
+A destination must cover the host, HTTP method and required scopes together.
+An empty list grants no operations. Review screens show scopes. The provider
+descriptor sets the permitted URL path.
 
 External writes, commercial, destructive, and access-changing operations need
 an approval minted by the host UI for that exact action. A plugin-supplied or
-model-generated approval object is refused. Paid model calls use the separate
+model-generated approval object is refused. The current host has no UI to
+mint these approvals, so those operations remain unavailable. Paid model calls use the separate
 governed AI capability, so a connection cannot bypass prices and spending limits.
 
-Redirects are not followed. Responses are read under a byte ceiling, projected
-onto approved fields, and checked for credential exposure. Credential-bearing
+Redirects are not followed. The host scans the complete parsed response for
+credential fields before projecting approved fields. The OpenRouter catalog
+accepts up to 2 MiB and returns `id`, `name` and `context_length` for each model.
+Exceeding the scan budget of 32,000 objects and arrays or eight levels returns
+`response-too-large`. Credential-bearing
 headers and secret-shaped nested keys are withheld/refused. Plugins cannot set
 `Authorization`, `Cookie`, `Host`, forwarded headers, or their own credential header.
 

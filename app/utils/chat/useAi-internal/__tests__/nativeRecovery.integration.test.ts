@@ -6,6 +6,7 @@ import { createTypedHookEngine } from '~/core/hooks/typed-hooks';
 import { setHookEngine, useHooks } from '~/core/hooks/useHooks';
 import { getDb, setActiveWorkspaceDb, evictWorkspaceDb } from '~/db/client';
 import { recoverySourceFingerprint } from '~/utils/chat/native-recovery';
+import type { ToolDefinition } from '~/utils/chat/types';
 import { createNativeRecovery } from '../nativeRecovery';
 import { createChatRequest, finalizeRequest, retryRequestFinalization } from '../requestController';
 import { makeAssistantPersister } from '../persistence';
@@ -19,11 +20,13 @@ vi.mock('~/composables/chat/useModelStore', () => ({
         resolveContextModel: async () => ({ ok: true, modelId: 'test/model', metadata: {} }) }),
 }));
 vi.mock('~/utils/chat/openrouterStream', () => ({ prepareOpenRouterRequest: async () => ({}) }));
-vi.mock('~/utils/chat/tool-registry', () => ({ useToolRegistry: () => ({ getEnabledDefinitions: () => [] }) }));
-vi.mock('~/utils/chat/history-placement', () => ({ placeHistoryTools: async () => [] }));
+const getEnabledDefinitions = vi.hoisted(() => vi.fn<() => ToolDefinition[]>());
+vi.mock('~/utils/chat/tool-registry', () => ({ useToolRegistry: () => ({ getEnabledDefinitions }) }));
+vi.mock('~/utils/chat/history-placement', () => ({ placeHistoryTools: async (tools: ToolDefinition[]) => tools }));
 
 let workspace: string;
 beforeEach(async () => {
+    getEnabledDefinitions.mockReturnValue([]);
     setHookEngine(createTypedHookEngine(createHookEngine()));
     workspace = 'native-recovery-' + crypto.randomUUID();
     const db = setActiveWorkspaceDb(workspace);
@@ -75,6 +78,49 @@ it('recovers the saved attempt with asynchronous hooks outside the Dexie write t
     expect(result).toMatchObject({ status: 'accepted' });
     expect(events).toEqual([['filter', false, false], ['before', false, false], ['after', false, true]]);
     expect(await db.messages.get('assistant')).toMatchObject({ pending: true, error: null, data: { generation_state: 'streaming' } });
+});
+
+const first: ToolDefinition = { type: 'function', function: { name: 'first', description: 'First', parameters: { type: 'object' } } };
+const second: ToolDefinition = { type: 'function', function: { name: 'second', description: 'Second', parameters: { type: 'object' } },
+    ui: { cloudConnector: { grant: 'grant', revision: 'revision' } } };
+
+async function recoverWithTools(current: ToolDefinition[], saved = [first, second]) {
+    getEnabledDefinitions.mockReturnValue(current);
+    const execute = vi.fn(async () => ({ status: 'accepted' as const, requestId: 'new' }));
+    const recover = createNativeRecovery({
+        defaultModel: 'test/model', backgroundAllowed: () => false, taskPrompt: () => '', hooks: useHooks(),
+        onAdmitted: vi.fn(), execute,
+    });
+    const result = await recover(scope(), {
+        version: 1, thread_id: 'thread', user_message_id: 'user', assistant_message_id: 'assistant',
+        request_id: 'old', input: { content: 'hello' }, input_fingerprint: 'input',
+        source_fingerprint: await recoverySourceFingerprint(getDb(), 'thread', 'assistant', '', ''),
+        tools: saved, messages: [{ role: 'user', content: [{ type: 'text', text: 'hello' }] }],
+    }, { model: 'test/model' });
+    return { result, execute };
+}
+
+it('uses the current definitions in saved request order after deferred tools reload', async () => {
+    const updated = { ...first, ui: { label: 'Current label' } };
+    const { result, execute } = await recoverWithTools([second, updated]);
+    expect(result.status).toBe('accepted');
+    expect(execute).toHaveBeenCalledWith(expect.objectContaining({
+        advertisedToolDefs: [updated, second], foregroundToolDefs: [updated, second],
+    }));
+});
+
+it.each([
+    { change: 'removed', current: [first] },
+    { change: 'added', current: [first, second], saved: [first] },
+    { change: 'duplicate current name', current: [first, first] },
+    { change: 'duplicate saved name', current: [first, second], saved: [first, first] },
+    { change: 'schema', current: [second, { ...first, function: { ...first.function, parameters: { type: 'object' as const, required: ['id'] } } }] },
+    { change: 'connector', current: [{ ...second, ui: { cloudConnector: { grant: 'grant', revision: 'changed' } } }, first] },
+])('refuses a changed tool catalog ($change) before reopening the assistant', async ({ current, saved }) => {
+    const { result, execute } = await recoverWithTools(current, saved);
+    expect(result).toMatchObject({ status: 'failed', reason: 'unavailable' });
+    expect(execute).not.toHaveBeenCalled();
+    expect(await getDb().messages.get('assistant')).toMatchObject({ pending: false, error: 'context_full' });
 });
 
 it('writes a single terminal revision and preserves a later edit after lost acknowledgement', async () => {

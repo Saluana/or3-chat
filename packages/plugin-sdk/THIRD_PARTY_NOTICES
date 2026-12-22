@@ -13,4 +13,4 @@
   `or3-plugin` CLI bundle.
 
 If you add a runtime dependency, replace this notice with the dependency's
-license text and keep the package's `LICENSE` (GPL-3.0) in sync.
+license text and keep the package's `LICENSE` (MIT) in sync.

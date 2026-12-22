@@ -1672,7 +1672,7 @@ const quillFavorite = { ...quillMini, canonical_slug: 'acme/quill-mini-stable' }
 const quillPro = catalogModel('acme/quill-pro', 'Quill Pro', true, '0.000003', '0.000015');
 // Closer in price than Quill Pro, but from another maker.
 const wrenLite = catalogModel('wren/wren-lite', 'Wren Lite', true, '0.00000025', '0.0000007');
-const offerNotice = (page: Page) => page.locator('#chat-input-main [role="status"]').filter({ hasText: 'can’t use' });
+const offerNotice = (page: Page) => page.locator('[data-chat-input] [role="status"]').filter({ hasText: 'can’t use' });
 
 /** Picks a model the way a person does: the in-panel picker on narrow composers, the full catalog on wide ones. */
 async function pickCatalogModel(page: Page, entry: { id: string; name: string }, favorite = false) {
@@ -1737,7 +1737,7 @@ test('Model offer · switch only this chat, disclose the price, keep the draft',
     await finished(page, 'Second chat saved.');
     const secondUrl = await currentThread(page);
     await pickCatalogModel(page, quillFavorite, true);
-    const favorites = page.locator('#model-select-menu');
+    const favorites = page.locator('[id^="model-select-menu-"]');
     await favorites.click();
     await page.getByRole('option', { name: /^Quill Mini/ }).click();
     await expect(favorites).toHaveAccessibleName(`Current model: ${quillFavorite.canonical_slug}`);

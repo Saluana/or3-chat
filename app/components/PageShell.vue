@@ -1028,6 +1028,7 @@ const workspaceTabs = useWorkspaceTabs({
 if (import.meta.client) {
     useEventListener(window, 'beforeunload', (event: BeforeUnloadEvent) => {
         if (!workspaceTabsEnabled.value) return;
+        if (props.routeSync) backupReloadTab();
         const layoutSaved = workspaceTabs.persistenceStatus.value === 'ok' || workspaceTabs.retryPersistence();
         if (layoutSaved && !workspaceTabDrafts.saveFailed.value && !workspaceTabDrafts.needsUnloadConfirmation()) return;
         event.preventDefault();
@@ -2257,11 +2258,27 @@ function rememberReloadTab(tabId?: string): void {
     }
 }
 
+// Reloading while the router is still pushing the new URL can drop history.state.
+// Keep the pending selection in this browser tab only, for the next load.
+const reloadTabKey = 'or3:workspace-tabs:reload';
+function backupReloadTab(): void {
+    const intent = window.history.state?.or3ReloadTab;
+    try {
+        if (intent) sessionStorage.setItem(reloadTabKey, JSON.stringify(intent));
+        else sessionStorage.removeItem(reloadTabKey);
+    } catch { /* The history entry still works when session storage is blocked. */ }
+}
+
 function takeReloadTabId(): string | undefined {
     const history = router.options.history;
-    const intent = history.state.or3ReloadTab;
+    let intent = history.state.or3ReloadTab;
+    try {
+        const backup = sessionStorage.getItem(reloadTabKey);
+        sessionStorage.removeItem(reloadTabKey);
+        if (!intent && backup) intent = JSON.parse(backup);
+    } catch { /* Ignore unavailable or malformed session storage. */ }
     if (!intent || typeof intent !== 'object' || Array.isArray(intent)) return;
-    history.replace(history.location, { or3ReloadTab: null });
+    if (history.state.or3ReloadTab) history.replace(history.location, { or3ReloadTab: null });
     const [navigation] = performance.getEntriesByType('navigation') as PerformanceNavigationTiming[];
     const scope = `${workspaceScopeId.value ?? 'local'}\0${resolvedProfile.value.id}`;
     return navigation?.type === 'reload' &&
@@ -2684,7 +2701,7 @@ async function onCompactionCommitted(target: { threadId: string; messageId: stri
                     attachments: draft.attachments.map(file => ({ ...file, url: file.url.startsWith('blob:') ? URL.createObjectURL(file.file) : file.url })),
                     quotes: draft.quotes?.map(quote => ({ ...quote })),
                     largeTextBlocks: draft.largeTextBlocks.map(block => ({ ...block })),
-                    composer: draft.composer ? { ...draft.composer, imageSettings: { ...draft.composer.imageSettings } } : undefined,
+                    composer: draft.composer ? { ...draft.composer } : undefined,
                 }, draftScope);
             }
         }

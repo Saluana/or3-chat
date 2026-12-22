@@ -1,6 +1,6 @@
 # or3-chat: neckbeard review of the theme system
 
-Reviewed on 2026-12-21 against the working tree on `or3-cloud`, at commit `2d61af8ca8eef13a995d9bfe17b9462f61f8117a` plus uncommitted changes in the working tree (264–273 dirty paths at review time), along with `/Users/brendon/Documents/or3/or3-theme-cyberpunk`.
+Reviewed on 2026-12-21 against the working tree on `or3-cloud`, at commit `2d61af8ca8eef13a995d9bfe17b9462f61f8117a` plus uncommitted changes in the working tree (264–273 dirty paths at review time), along with `../or3-theme-cyberpunk`.
 
 **47 findings: 9 P1, 26 P2, 12 P3.**
 Nothing in any repository was modified (other than creating this findings file). All browser benchmarks, ablation builds, and failure reproductions ran on isolated APFS copy-on-write clones under `/private/tmp/`.
@@ -55,53 +55,53 @@ Combined, items 1–7 take a realistic 6-tab revisit switch from **172–262 ms 
 
 ## Summary checklist
 
-- [x] 01 — `[P1]` Four 580-byte composer wrappers nuke every mounted TipTap editor on 28 of 30 theme pairs
-- [x] 02 — `[P1]` Wrapper themes — including the default `blank` theme — silently hide all 9 `ChatInputDropper` exposed methods
-- [x] 03 — `[P1]` `WorkspaceTabBar`'s `<TransitionGroup>` forces 112.6 ms of layout on every switch for a nonexistent override and a disabled move animation
-- [x] 04 — `[P1]` Five invisible cached tabs stay in active layout (`visibility: hidden` instead of `content-visibility: hidden`)
-- [x] 05 — `[P1]` A theme selection started in workspace A can persist into workspace B
-- [x] 06 — `[P1]` `useThemeSelection` permanently sticks at `null` after a mid-load workspace switch and never follows live workspace changes
-- [x] 07 — `[P1]` Startup KV reconciliation, workspace template defaults, and manual theme clicks overwrite each other and strand ownership
-- [x] 08 — `[P1]` Background image uploads can cross workspace and light/dark mode boundaries
-- [x] 09 — `[P1]` `scripts/build-theme-css.ts` deletes every unrelated `.css` file in any custom output directory
-- [x] 10 — `[P2]` `link.disabled = true` discards parsed stylesheets in all three engines, causing a 38-frame (616 ms) unstyled flash on cache eviction
-- [x] 11 — `[P2]` Switching themes in Tab B wipes out Tab A's custom colors and appearance settings
-- [x] 12 — `[P2]` A failed theme chunk jumps to `blank` and permanently saves `blank` over your chosen theme
-- [x] 13 — `[P2]` Default-theme migration resets migrated users who chose another theme, while SSR's half-migration resurrects the old default on reload
-- [x] 14 — `[P2]` Zero click-path prewarming produces a 600+ ms pop-in parade — while opening Appearance eagerly loads all 6 themes and 413 KB of icons just for 4 swatch dots
-- [x] 15 — `[P2]` Buttons cross-fade with `transition-colors` while surfaces snap, burning 14.2 ms/frame for ~10 frames after paint
-- [x] 16 — `[P2]` No pending state, no error feedback, and `setActiveTheme()` swallows failures as `void`
-- [x] 17 — `[P2]` Superseded switches leave losing stylesheets enabled, and `retro`'s 5 unscoped selectors leak into 4 other themes
-- [x] 18 — `[P2]` Cancelled dark/light `applyMergedTheme` permanently leaves the wrong inline colors on `<html>`
-- [x] 19 — `[P2]` The "Backgrounds" master toggle (`backgrounds.enabled = false`) does not disable backgrounds or gradients
-- [x] 20 — `[P2]` Revoking a shared background file hash blanks the active mode indefinitely
-- [x] 21 — `[P2]` Background layout controls disagree with the renderer (inherited `fit: 'cover'` wins over user `sizePx`; "Theme pattern" applies 3 hardcoded assets)
-- [x] 22 — `[P2]` Debounced appearance controls drop concurrent layer edits and write into the wrong light/dark mode
-- [x] 23 — `[P2]` Template palette defaults get persisted as permanent user snapshots and ignore later revisions
-- [x] 24 — `[P2]` Unguarded `localStorage` writes mid-commit and unguarded `decodeURIComponent` in `readCookie` can half-switch the app or throw on boot
-- [x] 25 — `[P2]` Legacy `localStorage.activeTheme` migration is re-armed on every single switch
-- [x] 26 — `[P2]` Nine hidden action-icon preloads × 6 tabs (`:key="name"`) destroy and recreate 54 icon subtrees every switch
-- [x] 27 — `[P2]` `replaceReactiveObject`, monolithic `iconRegistry` cache, and `v-theme` fan out 450–506 component updates across hidden tabs
-- [x] 28 — `[P2]` `ToolCardSlot` rereads 57 computed properties per card (twice per switch) and reads nonexistent radius token names
-- [x] 29 — `[P2]` Production ships redundant unhashed `/themes/*.css` exports, precaches them in `sw.js`, and serves `/themes/**` as immutable forever
-- [x] 30 — `[P2]` Standalone `loadThemeCSS` silently succeeds on failure, lacks in-flight dedupe, and permanently blocks retries
-- [x] 31 — `[P2]` A stylesheet failure during hydration leaves SSR and client component trees mismatched and stalls reconciliation
-- [x] 32 — `[P2]` Theme compiler accepts duplicate names and multiple defaults, writes partial manifests on failure, and symlinked installs break icon discovery
-- [x] 33 — `[P2]` Admin "Preview here" persists over your real theme, offers unbuilt themes, checks default-uninstall protection only in UI (after switching away!), and rollback deletes restored projections
-- [ ] 34 — `[P2]` Runtime class selector engine misses DOM additions and loses classes on Vue re-patch *(fixed in `or3-chat`)*; external `or3-theme-cyberpunk` collides with built-in `cyberpunk` *(outside `or3-chat` worktree)*
-- [x] 35 — `[P2]` Declarative theme validation leaves selector strings, legacy fonts, arbitrary palette keys, and background image URLs unchecked
-- [x] 36 — `[P3]` Appearance settings sidebar icons snapshot `useIcon(...).value` at setup and stay stuck on the old theme forever
-- [x] 37 — `[P3]` `v-theme` directive restores stale pre-Vue inline style snapshots and passes camelCase property names to `setProperty()`
-- [x] 38 — `[P3]` Redundant SSR/hydration `appConfig` replacement over `{}` payload, double override sorting, and preparing disabled cookie themes before rejecting them
-- [x] 39 — `[P3]` `SavedThemes.vue` re-parses and re-serializes the full two-mode appearance state once per preset candidate
-- [x] 40 — `[P3]` Contrast-only root class changes bypass background dimming, and dark variable selectors miss dark contrast classes
-- [x] 41 — `[P3]` `validate-theme.ts` rejects `oklch(...)` in Node while accepting numeric `123`; selector attribute operators for `data-id`/`data-context` are silently ignored
-- [x] 42 — `[P3]` Semantic `success`/`warning` aliases apply only to user overrides, not base themes
-- [x] 43 — `[P3]` Workspace-profile startup race (`10` before `92`) and teardown registered on an unsupported `app:beforeUnmount` hook
-- [x] 44 — `[P3]` `liquid-glass/behavior.ts` interleaves geometry reads and DOM/style writes across lenses
-- [x] 45 — `[P3]` `trusted-ui-kit.ts` freezes the outer API while exposing writable `activeTheme` and `activeComponents` refs
-- [x] 46 — `[P3]` Empty-chat backdrop remounts via `:key`, and chat scroll jumps by up to -403/+366 px across switches
-- [x] 47 — `[P3]` Dead code, misleading comments, non-runtime "runtime" tests, and 59 duplicated selectors between `blank` and `carbon` composers *(note: root `app.config.ts` kept because `shared/cloud/wizard/ui-build.ts` imports it)*
+- [ ] 01 — `[P1]` Four 580-byte composer wrappers nuke every mounted TipTap editor on 28 of 30 theme pairs
+- [ ] 02 — `[P1]` Wrapper themes — including the default `blank` theme — silently hide all 9 `ChatInputDropper` exposed methods
+- [ ] 03 — `[P1]` `WorkspaceTabBar`'s `<TransitionGroup>` forces 112.6 ms of layout on every switch for a nonexistent override and a disabled move animation
+- [ ] 04 — `[P1]` Five invisible cached tabs stay in active layout (`visibility: hidden` instead of `content-visibility: hidden`)
+- [ ] 05 — `[P1]` A theme selection started in workspace A can persist into workspace B
+- [ ] 06 — `[P1]` `useThemeSelection` permanently sticks at `null` after a mid-load workspace switch and never follows live workspace changes
+- [ ] 07 — `[P1]` Startup KV reconciliation, workspace template defaults, and manual theme clicks overwrite each other and strand ownership
+- [ ] 08 — `[P1]` Background image uploads can cross workspace and light/dark mode boundaries
+- [ ] 09 — `[P1]` `scripts/build-theme-css.ts` deletes every unrelated `.css` file in any custom output directory
+- [ ] 10 — `[P2]` `link.disabled = true` discards parsed stylesheets in all three engines, causing a 38-frame (616 ms) unstyled flash on cache eviction
+- [ ] 11 — `[P2]` Switching themes in Tab B wipes out Tab A's custom colors and appearance settings
+- [ ] 12 — `[P2]` A failed theme chunk jumps to `blank` and permanently saves `blank` over your chosen theme
+- [ ] 13 — `[P2]` Default-theme migration resets migrated users who chose another theme, while SSR's half-migration resurrects the old default on reload
+- [ ] 14 — `[P2]` Zero click-path prewarming produces a 600+ ms pop-in parade — while opening Appearance eagerly loads all 6 themes and 413 KB of icons just for 4 swatch dots
+- [ ] 15 — `[P2]` Buttons cross-fade with `transition-colors` while surfaces snap, burning 14.2 ms/frame for ~10 frames after paint
+- [ ] 16 — `[P2]` No pending state, no error feedback, and `setActiveTheme()` swallows failures as `void`
+- [ ] 17 — `[P2]` Superseded switches leave losing stylesheets enabled, and `retro`'s 5 unscoped selectors leak into 4 other themes
+- [ ] 18 — `[P2]` Cancelled dark/light `applyMergedTheme` permanently leaves the wrong inline colors on `<html>`
+- [ ] 19 — `[P2]` The "Backgrounds" master toggle (`backgrounds.enabled = false`) does not disable backgrounds or gradients
+- [ ] 20 — `[P2]` Revoking a shared background file hash blanks the active mode indefinitely
+- [ ] 21 — `[P2]` Background layout controls disagree with the renderer (inherited `fit: 'cover'` wins over user `sizePx`; "Theme pattern" applies 3 hardcoded assets)
+- [ ] 22 — `[P2]` Debounced appearance controls drop concurrent layer edits and write into the wrong light/dark mode
+- [ ] 23 — `[P2]` Template palette defaults get persisted as permanent user snapshots and ignore later revisions
+- [ ] 24 — `[P2]` Unguarded `localStorage` writes mid-commit and unguarded `decodeURIComponent` in `readCookie` can half-switch the app or throw on boot
+- [ ] 25 — `[P2]` Legacy `localStorage.activeTheme` migration is re-armed on every single switch
+- [ ] 26 — `[P2]` Nine hidden action-icon preloads × 6 tabs (`:key="name"`) destroy and recreate 54 icon subtrees every switch
+- [ ] 27 — `[P2]` `replaceReactiveObject`, monolithic `iconRegistry` cache, and `v-theme` fan out 450–506 component updates across hidden tabs
+- [ ] 28 — `[P2]` `ToolCardSlot` rereads 57 computed properties per card (twice per switch) and reads nonexistent radius token names
+- [ ] 29 — `[P2]` Production ships redundant unhashed `/themes/*.css` exports, precaches them in `sw.js`, and serves `/themes/**` as immutable forever
+- [ ] 30 — `[P2]` Standalone `loadThemeCSS` silently succeeds on failure, lacks in-flight dedupe, and permanently blocks retries
+- [ ] 31 — `[P2]` A stylesheet failure during hydration leaves SSR and client component trees mismatched and stalls reconciliation
+- [ ] 32 — `[P2]` Theme compiler accepts duplicate names and multiple defaults, writes partial manifests on failure, and symlinked installs break icon discovery
+- [ ] 33 — `[P2]` Admin "Preview here" persists over your real theme, offers unbuilt themes, checks default-uninstall protection only in UI (after switching away!), and rollback deletes restored projections
+- [ ] 34 — `[P2]` Runtime class selector engine misses DOM additions and loses classes on Vue re-patch; external `or3-theme-cyberpunk` collides with built-in `cyberpunk`
+- [ ] 35 — `[P2]` Declarative theme validation leaves selector strings, legacy fonts, arbitrary palette keys, and background image URLs unchecked
+- [ ] 36 — `[P3]` Appearance settings sidebar icons snapshot `useIcon(...).value` at setup and stay stuck on the old theme forever
+- [ ] 37 — `[P3]` `v-theme` directive restores stale pre-Vue inline style snapshots and passes camelCase property names to `setProperty()`
+- [ ] 38 — `[P3]` Redundant SSR/hydration `appConfig` replacement over `{}` payload, double override sorting, and preparing disabled cookie themes before rejecting them
+- [ ] 39 — `[P3]` `SavedThemes.vue` re-parses and re-serializes the full two-mode appearance state once per preset candidate
+- [ ] 40 — `[P3]` Contrast-only root class changes bypass background dimming, and dark variable selectors miss dark contrast classes
+- [ ] 41 — `[P3]` `validate-theme.ts` rejects `oklch(...)` in Node while accepting numeric `123`; selector attribute operators for `data-id`/`data-context` are silently ignored
+- [ ] 42 — `[P3]` Semantic `success`/`warning` aliases apply only to user overrides, not base themes
+- [ ] 43 — `[P3]` Workspace-profile startup race (`10` before `92`) and teardown registered on an unsupported `app:beforeUnmount` hook
+- [ ] 44 — `[P3]` `liquid-glass/behavior.ts` interleaves geometry reads and DOM/style writes across lenses
+- [ ] 45 — `[P3]` `trusted-ui-kit.ts` freezes the outer API while exposing writable `activeTheme` and `activeComponents` refs
+- [ ] 46 — `[P3]` Empty-chat backdrop remounts via `:key`, and chat scroll jumps by up to -403/+366 px across switches
+- [ ] 47 — `[P3]` Dead code, misleading comments, non-runtime "runtime" tests, and 59 duplicated selectors between `blank` and `carbon` composers
 
 ---
 
@@ -120,7 +120,7 @@ Combined, items 1–7 take a realistic 6-tab revisit switch from **172–262 ms 
 ## 01 — [P1] Four 580-byte composer wrappers nuke every mounted TipTap editor on 28 of 30 theme pairs
 
 **Evidence:** Reproduced live in Chromium (frame captures, ablation builds, focus & undo probe) + code trace.
-**Location:** [blank/components/ChatInput.vue:1-12](/Users/brendon/Documents/or3/or3-chat/app/theme/blank/components/ChatInput.vue:1), [carbon/components/ChatInput.vue:1-12](/Users/brendon/Documents/or3/or3-chat/app/theme/carbon/components/ChatInput.vue:1), [material/components/ChatInput.vue:1-12](/Users/brendon/Documents/or3/or3-chat/app/theme/material/components/ChatInput.vue:1), [liquid-glass/components/ChatInput.vue:1-12](/Users/brendon/Documents/or3/or3-chat/app/theme/liquid-glass/components/ChatInput.vue:1), [theme-components-registry.ts:157-215](/Users/brendon/Documents/or3/or3-chat/app/theme/_shared/theme-components-registry.ts:157), [ChatContainer.vue:249-276](/Users/brendon/Documents/or3/or3-chat/app/components/chat/ChatContainer.vue:249), [nuxt.config.ts:1127-1133](/Users/brendon/Documents/or3/or3-chat/nuxt.config.ts:1127), [useChatInputAttachments.ts:103-107,215-240,255-281](/Users/brendon/Documents/or3/or3-chat/app/components/chat/chat-input/useChatInputAttachments.ts:103).
+**Location:** [blank/components/ChatInput.vue:1-12](./app/theme/blank/components/ChatInput.vue:1), [carbon/components/ChatInput.vue:1-12](./app/theme/carbon/components/ChatInput.vue:1), [material/components/ChatInput.vue:1-12](./app/theme/material/components/ChatInput.vue:1), [liquid-glass/components/ChatInput.vue:1-12](./app/theme/liquid-glass/components/ChatInput.vue:1), [theme-components-registry.ts:157-215](./app/theme/_shared/theme-components-registry.ts:157), [ChatContainer.vue:249-276](./app/components/chat/ChatContainer.vue:249), [nuxt.config.ts:1127-1133](./nuxt.config.ts:1127), [useChatInputAttachments.ts:103-107,215-240,255-281](./app/components/chat/chat-input/useChatInputAttachments.ts:103).
 
 `blank`, `carbon`, `material`, and `liquid-glass` each register a custom `chat-input` component in `theme.ts`. Every single one of those four files has the exact same 12-line template and script:
 
@@ -149,7 +149,7 @@ Here is the punchline that should actually make you cry: `nuxt.config.ts:1127–
 ## 02 — [P1] Wrapper themes — including the default `blank` theme — silently hide all 9 `ChatInputDropper` exposed methods
 
 **Evidence:** Reproduced live in Chromium across all 6 themes (`verify-composer-bugs.mjs` Test A) AND via SFC compilation in jsdom.
-**Location:** [blank/components/ChatInput.vue:8-12](/Users/brendon/Documents/or3/or3-chat/app/theme/blank/components/ChatInput.vue:8), [carbon/components/ChatInput.vue:8-12](/Users/brendon/Documents/or3/or3-chat/app/theme/carbon/components/ChatInput.vue:8), [material/components/ChatInput.vue:8-12](/Users/brendon/Documents/or3/or3-chat/app/theme/material/components/ChatInput.vue:8), [liquid-glass/components/ChatInput.vue:8-12](/Users/brendon/Documents/or3/or3-chat/app/theme/liquid-glass/components/ChatInput.vue:8), [ChatContainer.vue:256,1563,1579,1832,2424](/Users/brendon/Documents/or3/or3-chat/app/components/chat/ChatContainer.vue:256), [ChatInputDropper.vue:2696-2703](/Users/brendon/Documents/or3/or3-chat/app/components/chat/ChatInputDropper.vue:2696).
+**Location:** [blank/components/ChatInput.vue:8-12](./app/theme/blank/components/ChatInput.vue:8), [carbon/components/ChatInput.vue:8-12](./app/theme/carbon/components/ChatInput.vue:8), [material/components/ChatInput.vue:8-12](./app/theme/material/components/ChatInput.vue:8), [liquid-glass/components/ChatInput.vue:8-12](./app/theme/liquid-glass/components/ChatInput.vue:8), [ChatContainer.vue:256,1563,1579,1832,2424](./app/components/chat/ChatContainer.vue:256), [ChatInputDropper.vue:2696-2703](./app/components/chat/ChatInputDropper.vue:2696).
 
 Vue `<script setup>` components are closed by default. None of the four `ChatInput.vue` wrappers calls `defineExpose`. When `ChatContainer.vue:256` binds `ref="cardComposer"`, it receives the empty wrapper proxy instead of `ChatInputDropper`.
 
@@ -176,7 +176,7 @@ Live inspection of `vnode.component.refs.cardComposer` in production Chromium ac
 ## 03 — [P1] `WorkspaceTabBar`'s `<TransitionGroup>` forces 112.6 ms of layout on every switch for a nonexistent override and a disabled move animation
 
 **Evidence:** Measured via CDP timeline stack traces on `var/both` (`trace-stacks.mjs`, zero composer remounts) + source verified.
-**Location:** [WorkspaceTabBar.vue:20-34,98,316-321,339-342,1180-1182](/Users/brendon/Documents/or3/or3-chat/app/components/workspace-tabs/WorkspaceTabBar.vue:20).
+**Location:** [WorkspaceTabBar.vue:20-34,98,316-321,339-342,1180-1182](./app/components/workspace-tabs/WorkspaceTabBar.vue:20).
 
 Even after removing composer remounts AND adding deep equality diffing to `replaceReactiveObject` (`var/both`), warm revisit switches with 6 tabs still spent **75–140 ms** synchronously inside `setActiveTheme()` (`apiMs`). CDP timeline stack traces on `carbon → material` caught the culprit red-handed:
 
@@ -204,7 +204,7 @@ Now look at `WorkspaceTabBar.vue`:
 ## 04 — [P1] Five invisible cached tabs stay in active layout (`visibility: hidden` instead of `content-visibility: hidden`)
 
 **Evidence:** Measured via DOM inspection + live A/B in Chromium (`trace-both.mjs`, `trace-stacks.mjs`).
-**Location:** [PageShell.vue:1404-1418,3734-3749](/Users/brendon/Documents/or3/or3-chat/app/components/PageShell.vue:3734), [or3-scroll](/Users/brendon/Documents/or3/or3-chat/app/components/chat/ChatContainer.vue:32).
+**Location:** [PageShell.vue:1404-1418,3734-3749](./app/components/PageShell.vue:3734), [or3-scroll](./app/components/chat/ChatContainer.vue:32).
 
 `PageShell.vue` caches up to 6 chat panes on desktop (`PANE_VIEW_CACHE_SIZE = 6`) using:
 
@@ -233,7 +233,7 @@ Now look at `WorkspaceTabBar.vue`:
 ## 05 — [P1] A theme selection started in workspace A can persist into workspace B
 
 **Evidence:** Traced in code.
-**Location:** [90.theme.client.ts:435-547,616-630](/Users/brendon/Documents/or3/or3-chat/app/plugins/90.theme.client.ts:435), [useThemeSelection.ts:117-152](/Users/brendon/Documents/or3/or3-chat/app/composables/useThemeSelection.ts:117), [useWorkspaceManager.ts:19-38](/Users/brendon/Documents/or3/or3-chat/app/composables/workspace/useWorkspaceManager.ts:19).
+**Location:** [90.theme.client.ts:435-547,616-630](./app/plugins/90.theme.client.ts:435), [useThemeSelection.ts:117-152](./app/composables/useThemeSelection.ts:117), [useWorkspaceManager.ts:19-38](./app/composables/workspace/useWorkspaceManager.ts:19).
 
 `setActiveTheme()` captures neither the active Dexie database nor the workspace generation on entry. It awaits module loading (`setActiveThemeSafe`) and stylesheet loading (`loadThemeStylesheets`), and only calls `selectionRepository.setSelectedTheme(target)` at line 544 — which calls `getDb()` *after* all awaits have settled. Meanwhile, a workspace switch between two non-template workspaces hits `if (!workspace && !templateWorkspace) return;` at `90.theme.client.ts:618–620` without superseding the pending transaction.
 
@@ -246,7 +246,7 @@ If the user switches from workspace A to workspace B while A's theme click is st
 ## 06 — [P1] `useThemeSelection` permanently sticks at `null` after a mid-load workspace switch and never follows live workspace changes
 
 **Evidence:** Reproduced via in-memory probe against real `useThemeSelection.ts` with mocked KV transport.
-**Location:** [useThemeSelection.ts:15-33,57-110,140-160](/Users/brendon/Documents/or3/or3-chat/app/composables/useThemeSelection.ts:57), [90.theme.client.ts:276-279,650-657](/Users/brendon/Documents/or3/or3-chat/app/plugins/90.theme.client.ts:276).
+**Location:** [useThemeSelection.ts:15-33,57-110,140-160](./app/composables/useThemeSelection.ts:57), [90.theme.client.ts:276-279,650-657](./app/plugins/90.theme.client.ts:276).
 
 `useThemeSelection` is a module singleton that tracks only `_loadedDbName` (never workspace generation), has **no `subscribeActiveWorkspaceDb` listener**, and **never clears `_loadPromise` in `finally`**.
 
@@ -266,7 +266,7 @@ Conversely, switching to workspace B without triggering a new `ensureLoaded()` l
 ## 07 — [P1] Startup KV reconciliation, workspace template defaults, and manual theme clicks overwrite each other and strand ownership
 
 **Evidence:** Traced in code.
-**Location:** [94.workspace-template-appearance.client.ts:30-70](/Users/brendon/Documents/or3/or3-chat/app/plugins/94.workspace-template-appearance.client.ts:30), [90.theme.client.ts:435-465,532-547,616-657](/Users/brendon/Documents/or3/or3-chat/app/plugins/90.theme.client.ts:616).
+**Location:** [94.workspace-template-appearance.client.ts:30-70](./app/plugins/94.workspace-template-appearance.client.ts:30), [90.theme.client.ts:435-465,532-547,616-657](./app/plugins/90.theme.client.ts:616).
 
 Three independent async callers all mutate the single `activationCoordinator` revision counter:
 1. **Manual click cancelled by startup KV:** User clicks a theme before `kvSelectionPromise` resolves; `onNuxtReady` sees `appliedThemeName === renderedTheme` (because the user's click hasn't committed yet!) and starts a competing `setActiveTheme(preferredTheme)`, superseding the user's explicit click.
@@ -280,7 +280,7 @@ Three independent async callers all mutate the single `activationCoordinator` re
 ## 08 — [P1] Background image uploads can cross workspace and light/dark mode boundaries
 
 **Evidence:** Traced in code.
-**Location:** [BackgroundLayersSection.vue:317-378](/Users/brendon/Documents/or3/or3-chat/app/components/dashboard/theme/BackgroundLayersSection.vue:317), [ThemeImagePicker.vue:221-244](/Users/brendon/Documents/or3/or3-chat/app/components/dashboard/theme/ThemeImagePicker.vue:221), [files.ts:297-346](/Users/brendon/Documents/or3/or3-chat/app/db/files.ts:297).
+**Location:** [BackgroundLayersSection.vue:317-378](./app/components/dashboard/theme/BackgroundLayersSection.vue:317), [ThemeImagePicker.vue:221-244](./app/components/dashboard/theme/ThemeImagePicker.vue:221), [files.ts:297-346](./app/db/files.ts:297).
 
 `handleLayerUpload()` awaits `file.slice(...).arrayBuffer()` *before* calling `createOrRefFile()`, which is where the active DB is captured. Switching workspaces during that read writes a file chosen in workspace A into **workspace B's file store**. Worse, when the upload (or existing-image metadata read) finishes, it writes the resulting `internal-file://` hash into whichever `activeMode` (`light` vs `dark`) happens to be active at completion time, with no per-area operation revision guard.
 
@@ -291,7 +291,7 @@ Three independent async callers all mutate the single `activationCoordinator` re
 ## 09 — [P1] `scripts/build-theme-css.ts` deletes every unrelated `.css` file in any custom output directory
 
 **Evidence:** Traced in code.
-**Location:** [scripts/build-theme-css.ts:82-120,149-162](/Users/brendon/Documents/or3/or3-chat/scripts/build-theme-css.ts:82).
+**Location:** [scripts/build-theme-css.ts:82-120,149-162](./scripts/build-theme-css.ts:82).
 
 The CLI takes an arbitrary output directory (`process.argv[2]`), writes generated `<theme>.css` files, and then executes:
 
@@ -314,7 +314,7 @@ There is no generated-file manifest, no header check, and no dedicated-directory
 ## 10 — [P2] `link.disabled = true` discards parsed stylesheets in all three engines, causing a 38-frame (616 ms) unstyled flash on cache eviction
 
 **Evidence:** Reproduced live in Chromium, WebKit, and Firefox (`probe-raw.mjs`, `probe-disabled.mjs`, `verify-more.mjs` Test 1).
-**Location:** [theme-manifest.ts:238-244,285-295](/Users/brendon/Documents/or3/or3-chat/app/theme/_shared/theme-manifest.ts:238), [css-selector-runtime.ts:238-245,271-277](/Users/brendon/Documents/or3/or3-chat/app/theme/_shared/css-selector-runtime.ts:238).
+**Location:** [theme-manifest.ts:238-244,285-295](./app/theme/_shared/theme-manifest.ts:238), [css-selector-runtime.ts:238-245,271-277](./app/theme/_shared/css-selector-runtime.ts:238).
 
 The comment above `deactivateThemeStylesheets()` claims: *"Keep emitted theme stylesheets parsed but disable their rules while inactive."* It then sets `link.disabled = true` (the HTML attribute property).
 
@@ -331,7 +331,7 @@ Tested directly in all three engines:
 ## 11 — [P2] Switching themes in Tab B wipes out Tab A's custom colors and appearance settings
 
 **Evidence:** Reproduced live in Chromium (`verify-more.mjs` Test 2).
-**Location:** [useUserThemeOverrides.ts:148-168,211-220](/Users/brendon/Documents/or3/or3-chat/app/core/theme/useUserThemeOverrides.ts:148).
+**Location:** [useUserThemeOverrides.ts:148-168,211-220](./app/core/theme/useUserThemeOverrides.ts:148).
 
 `useUserThemeOverrides` watches `[store.light, store.dark, store.activeMode, () => themePlugin.resolversVersion.value]` and calls `scheduleCommit(store)` for all four. `scheduleCommit()` unconditionally schedules `persist(store)` 50 ms later, writing this tab's stale in-memory `light` and `dark` objects to `localStorage`. There is no `storage` event listener.
 
@@ -344,7 +344,7 @@ Tested directly in all three engines:
 ## 12 — [P2] A failed theme chunk jumps to `blank` and permanently saves `blank` over your chosen theme
 
 **Evidence:** Reproduced live in Chromium (`failures.mjs` Test 1).
-**Location:** [theme-loader.ts:47,88-95](/Users/brendon/Documents/or3/or3-chat/app/theme/_shared/theme-loader.ts:47), [90.theme.client.ts:467-485,534-547](/Users/brendon/Documents/or3/or3-chat/app/plugins/90.theme.client.ts:467), [SavedThemes.vue:331-333](/Users/brendon/Documents/or3/or3-chat/app/components/dashboard/theme/SavedThemes.vue:331).
+**Location:** [theme-loader.ts:47,88-95](./app/theme/_shared/theme-loader.ts:47), [90.theme.client.ts:467-485,534-547](./app/plugins/90.theme.client.ts:467), [SavedThemes.vue:331-333](./app/components/dashboard/theme/SavedThemes.vue:331).
 
 When a theme's JS chunk fails to download (offline, flaky mobile, or stale deploy hash):
 1. `ensureThemeLoaded` swallows the error with `.catch(() => false)` and no log (`theme-loader.ts:47`).
@@ -360,7 +360,7 @@ When a theme's JS chunk fails to download (offline, flaky mobile, or stale deplo
 ## 13 — [P2] Default-theme migration resets migrated users who chose another theme, while SSR's half-migration resurrects the old default on reload
 
 **Evidence:** Reproduced live in Chromium (`failures.mjs` Test 4 & `failures2.mjs` Test 4b) + SSR code trace.
-**Location:** [90.theme.client.ts:236-264,588-603,648-657](/Users/brendon/Documents/or3/or3-chat/app/plugins/90.theme.client.ts:236), [useThemeSelection.ts:38-49](/Users/brendon/Documents/or3/or3-chat/app/composables/useThemeSelection.ts:38), [90.theme.server.ts:232-239,274-287](/Users/brendon/Documents/or3/or3-chat/app/plugins/90.theme.server.ts:232).
+**Location:** [90.theme.client.ts:236-264,588-603,648-657](./app/plugins/90.theme.client.ts:236), [useThemeSelection.ts:38-49](./app/composables/useThemeSelection.ts:38), [90.theme.server.ts:232-239,274-287](./app/plugins/90.theme.server.ts:232).
 
 Two halves of the codebase actively sabotage each other:
 1. `useThemeSelection.ts:44` migrates legacy `localStorage.activeTheme` into IndexedDB KV and then **deletes `localStorage.activeTheme`**, stating `"localStorage is no longer the source of truth"`.
@@ -378,7 +378,7 @@ Meanwhile on SSR (`90.theme.server.ts:234–286`): when `cookieTheme === previou
 ## 14 — [P2] Zero click-path prewarming produces a 600+ ms pop-in parade — while opening Appearance eagerly loads all 6 themes and 413 KB of icons just for 4 swatch dots
 
 **Evidence:** Reproduced in Chromium fast4g filmstrips (`r0.png`, `r1.png`, `s0.png`, `failures2.mjs` Test 5) + source size measurement.
-**Location:** [DashboardThemeSelector.vue:98-147](/Users/brendon/Documents/or3/or3-chat/app/components/dashboard/DashboardThemeSelector.vue:98), [90.theme.client.ts:467-496,585](/Users/brendon/Documents/or3/or3-chat/app/plugins/90.theme.client.ts:467), [fonts.css:9,17,25](/Users/brendon/Documents/or3/or3-chat/app/assets/css/fonts.css:9), [theme-runtime-registry.ts:13-74](/Users/brendon/Documents/or3/or3-chat/app/theme/_shared/theme-runtime-registry.ts:13).
+**Location:** [DashboardThemeSelector.vue:98-147](./app/components/dashboard/DashboardThemeSelector.vue:98), [90.theme.client.ts:467-496,585](./app/plugins/90.theme.client.ts:467), [fonts.css:9,17,25](./app/assets/css/fonts.css:9), [theme-runtime-registry.ts:13-74](./app/theme/_shared/theme-runtime-registry.ts:13).
 
 Opening Appearance does the exact opposite of what makes switching fast:
 - **What it DOES eagerly load (useless for fast switching):** `DashboardThemeSelector.vue:134–146` calls `themePlugin.loadTheme(name)` in a loop for **every theme (including admin-disabled themes!)** solely to regex-parse 4 swatch colors out of `cssVariables`. That downloads, compiles, freezes, registers icon collections, builds 496 Lucide aliases per theme, and builds a `RuntimeResolver` for all 6 themes — pulling in **413,376 source bytes** of per-theme icon modules alone.
@@ -398,7 +398,7 @@ Opening Appearance does the exact opposite of what makes switching fast:
 ## 15 — [P2] Buttons cross-fade with `transition-colors` while surfaces snap, burning 14.2 ms/frame for ~10 frames after paint
 
 **Evidence:** Reproduced visually in Chromium filmstrip (`s1.png`) + measured in CDP timeline (`trace-stacks.mjs`).
-**Location:** [app/app.config.ts:34](/Users/brendon/Documents/or3/or3-chat/app/app.config.ts:34), [main.css:901](/Users/brendon/Documents/or3/or3-chat/app/assets/css/main.css:901), [DashboardThemeSelector.vue:200-206](/Users/brendon/Documents/or3/or3-chat/app/components/dashboard/DashboardThemeSelector.vue:200), plus 68 `transition-colors` usages across `app/`.
+**Location:** [app/app.config.ts:34](./app/app.config.ts:34), [main.css:901](./app/assets/css/main.css:901), [DashboardThemeSelector.vue:200-206](./app/components/dashboard/DashboardThemeSelector.vue:200), plus 68 `transition-colors` usages across `app/`.
 
 Every Nuxt UI `UButton` inherits `transition-colors` (100–200 ms), and theme CSS files add another 49 `transition` declarations. During a theme switch, backgrounds and borders snap immediately while buttons animate from the old theme's colors to the new theme's colors.
 
@@ -412,7 +412,7 @@ Every Nuxt UI `UButton` inherits `transition-colors` (100–200 ms), and theme C
 ## 16 — [P2] No pending state, no error feedback, and `setActiveTheme()` swallows failures as `void`
 
 **Evidence:** Reproduced live in Chromium (`failures2.mjs` Test 5; `failures.mjs` Tests 1–2).
-**Location:** [DashboardThemeSelector.vue:19-31,149-152](/Users/brendon/Documents/or3/or3-chat/app/components/dashboard/DashboardThemeSelector.vue:19), [90.theme.client.ts:451,476-483,497-508](/Users/brendon/Documents/or3/or3-chat/app/plugins/90.theme.client.ts:451), [pages/admin/themes.vue:398-409](/Users/brendon/Documents/or3/or3-chat/app/pages/admin/themes.vue:398).
+**Location:** [DashboardThemeSelector.vue:19-31,149-152](./app/components/dashboard/DashboardThemeSelector.vue:19), [90.theme.client.ts:451,476-483,497-508](./app/plugins/90.theme.client.ts:451), [pages/admin/themes.vue:398-409](./app/pages/admin/themes.vue:398).
 
 Reproduced live with a 1,500 ms delayed Carbon stylesheet (`failures2.mjs` Test 5): 700 ms after clicking Carbon, **`busy: null, pressed: 'false', disabled: false, buttonMarkupChanged: false`**. The click gives zero visual acknowledgment. If the stylesheet fails (`failures.mjs` Test 2), `setActiveTheme()` returns `undefined` with a dev-only `console.warn` and **zero toasts** — meaning the `try / catch` toast handler in `pages/admin/themes.vue:398–408` is completely unreachable dead code.
 
@@ -423,7 +423,7 @@ Reproduced live with a 1,500 ms delayed Carbon stylesheet (`failures2.mjs` Test 
 ## 17 — [P2] Superseded switches leave losing stylesheets enabled, and `retro`'s 5 unscoped selectors leak into 4 other themes
 
 **Evidence:** Reproduced live in Chromium across all 5 other themes (`failures.mjs` Test 3 & `verify-more.mjs` Test 4).
-**Location:** [90.theme.client.ts:489-530](/Users/brendon/Documents/or3/or3-chat/app/plugins/90.theme.client.ts:489), [retro/styles.css:1107-1113,1200-1210](/Users/brendon/Documents/or3/or3-chat/app/theme/retro/styles.css:1107).
+**Location:** [90.theme.client.ts:489-530](./app/plugins/90.theme.client.ts:489), [retro/styles.css:1107-1113,1200-1210](./app/theme/retro/styles.css:1107).
 
 `loadThemeStylesheets()` appends a live enabled `<link rel="stylesheet">` *before* the transaction wins. If a faster switch supersedes it (`90.theme.client.ts:510` `if (!canCommit()) return;`), or a sibling CSS fails, the losing theme's stylesheet is **never disabled** — and the winning switch only disables `previousThemeName`, not other in-flight losers.
 
@@ -438,7 +438,7 @@ Meanwhile, `retro/styles.css` has **5 unscoped top-level selectors** (`.cm-assis
 ## 18 — [P2] Cancelled dark/light `applyMergedTheme` permanently leaves the wrong inline colors on `<html>`
 
 **Evidence:** Reproduced via in-memory probe against real `applyMergedTheme()`.
-**Location:** [apply-merged-theme.ts:133-189](/Users/brendon/Documents/or3/or3-chat/app/core/theme/apply-merged-theme.ts:133).
+**Location:** [apply-merged-theme.ts:133-189](./app/core/theme/apply-merged-theme.ts:133).
 
 `applyMergedTheme()` writes typography, shape, density, elevation, colors, and chat attributes synchronously to `document.documentElement.style` (lines 150–167), then `await`s background resolution (line 178), and only updates `lastAppliedState` at line 188 *after* the await succeeds.
 
@@ -455,7 +455,7 @@ Meanwhile, `retro/styles.css` has **5 unscoped top-level selectors** (`.cm-assis
 ## 19 — [P2] The "Backgrounds" master toggle (`backgrounds.enabled = false`) does not disable backgrounds or gradients
 
 **Evidence:** Reproduced via in-memory probe against real `applyMergedTheme()` / `buildMergedBackgrounds()`.
-**Location:** [BackgroundLayersSection.vue:288-290](/Users/brendon/Documents/or3/or3-chat/app/components/dashboard/theme/BackgroundLayersSection.vue:288), [apply-merged-theme.ts:365,411-466,525-562](/Users/brendon/Documents/or3/or3-chat/app/core/theme/apply-merged-theme.ts:525).
+**Location:** [BackgroundLayersSection.vue:288-290](./app/components/dashboard/theme/BackgroundLayersSection.vue:288), [apply-merged-theme.ts:365,411-466,525-562](./app/core/theme/apply-merged-theme.ts:525).
 
 The UI master toggle sets `overrides.backgrounds.enabled = false`. Yet `buildMergedBackgrounds()` (lines 540–562) merges user `content.base`, `content.overlay`, and `sidebar` URLs, opacities, sizes, and repeats **without ever checking `overrides.backgrounds.enabled`**! Lines 451–466 also apply `headerGradient` and `bottomNavGradient` overrides unconditionally. Only background solid colors, missing-image substitution, and `data-custom-sidebar-background` actually check `.enabled`.
 
@@ -468,7 +468,7 @@ The UI master toggle sets `overrides.backgrounds.enabled = false`. Yet `buildMer
 ## 20 — [P2] Revoking a shared background file hash blanks the active mode indefinitely
 
 **Evidence:** Reproduced via in-memory probe against real `backgrounds.ts` + `apply-merged-theme.ts`.
-**Location:** [useUserThemeOverrides.ts:178-189,262-287](/Users/brendon/Documents/or3/or3-chat/app/core/theme/useUserThemeOverrides.ts:178), [backgrounds.ts:45-54,104-111](/Users/brendon/Documents/or3/or3-chat/app/core/theme/backgrounds.ts:45), [apply-merged-theme.ts:144-176](/Users/brendon/Documents/or3/or3-chat/app/core/theme/apply-merged-theme.ts:144), [useResolvedThemeAsset.ts:12-20](/Users/brendon/Documents/or3/or3-chat/app/core/theme/useResolvedThemeAsset.ts:12).
+**Location:** [useUserThemeOverrides.ts:178-189,262-287](./app/core/theme/useUserThemeOverrides.ts:178), [backgrounds.ts:45-54,104-111](./app/core/theme/backgrounds.ts:45), [apply-merged-theme.ts:144-176](./app/core/theme/apply-merged-theme.ts:144), [useResolvedThemeAsset.ts:12-20](./app/core/theme/useResolvedThemeAsset.ts:12).
 
 When a user changes or resets one background slot (or applies a preset), `invalidateChangedBackgrounds()` calls `invalidateBackgroundToken(hash)` even if another slot or the other color mode still references the same file hash. `revoke()` explicitly overwrites matching live CSS variables with `'none'` (`backgrounds.ts:50`). Because `applyMergedTheme()`'s `backgrounds` signature hashes only `[owner.generation, owner.user, overrides.backgrounds]` — with **no token-invalidation revision** — re-applying the active mode sees an unchanged signature and skips re-resolving the token.
 
@@ -481,7 +481,7 @@ When a user changes or resets one background slot (or applies a preset), `invali
 ## 21 — [P2] Background layout controls disagree with the renderer
 
 **Evidence:** Reproduced via in-memory probe against real `apply-merged-theme.ts` + `backgrounds.ts`.
-**Location:** [BackgroundLayersSection.vue:82-90,248-277](/Users/brendon/Documents/or3/or3-chat/app/components/dashboard/theme/BackgroundLayersSection.vue:248), [apply-merged-theme.ts:627-640](/Users/brendon/Documents/or3/or3-chat/app/core/theme/apply-merged-theme.ts:627), [backgrounds.ts:171-180](/Users/brendon/Documents/or3/or3-chat/app/core/theme/backgrounds.ts:171), [background-image-library.ts:30-35](/Users/brendon/Documents/or3/or3-chat/app/core/theme/background-image-library.ts:30), [appearance-tools.ts:275-278](/Users/brendon/Documents/or3/or3-chat/app/utils/chat/appearance-tools.ts:275).
+**Location:** [BackgroundLayersSection.vue:82-90,248-277](./app/components/dashboard/theme/BackgroundLayersSection.vue:248), [apply-merged-theme.ts:627-640](./app/core/theme/apply-merged-theme.ts:627), [backgrounds.ts:171-180](./app/core/theme/backgrounds.ts:171), [background-image-library.ts:30-35](./app/core/theme/background-image-library.ts:30), [appearance-tools.ts:275-278](./app/utils/chat/appearance-tools.ts:275).
 
 1. `convertLayerToThemeFormat()` writes `size: '80px'` when `fit: false`, **without clearing the inherited `fit` property** merged from the base theme. `determineSize()` (`backgrounds.ts:176`) checks `if (layer.fit === 'cover') return 'cover'` *before* `layer.size`. **Reproduced:** choosing tiled `80px` over Cyberpunk's `fit: 'cover'` base still renders `cover`.
 2. The settings preview renders `contain` for single-image mode while the live renderer can fall back to `150px`.
@@ -494,7 +494,7 @@ When a user changes or resets one background slot (or applies a preset), `invali
 ## 22 — [P2] Debounced appearance controls drop concurrent layer edits and write into the wrong light/dark mode
 
 **Evidence:** Traced in code.
-**Location:** [BackgroundLayersSection.vue:222-230](/Users/brendon/Documents/or3/or3-chat/app/components/dashboard/theme/BackgroundLayersSection.vue:222), [TypographySection.vue:99-111,130-158](/Users/brendon/Documents/or3/or3-chat/app/components/dashboard/theme/TypographySection.vue:99), [ShapeSection.vue:79-85](/Users/brendon/Documents/or3/or3-chat/app/components/dashboard/theme/ShapeSection.vue:79), [ColorPaletteSection.vue:604-624](/Users/brendon/Documents/or3/or3-chat/app/components/dashboard/theme/ColorPaletteSection.vue:604), [useUserThemeOverrides.ts:253-260](/Users/brendon/Documents/or3/or3-chat/app/core/theme/useUserThemeOverrides.ts:253).
+**Location:** [BackgroundLayersSection.vue:222-230](./app/components/dashboard/theme/BackgroundLayersSection.vue:222), [TypographySection.vue:99-111,130-158](./app/components/dashboard/theme/TypographySection.vue:99), [ShapeSection.vue:79-85](./app/components/dashboard/theme/ShapeSection.vue:79), [ColorPaletteSection.vue:604-624](./app/components/dashboard/theme/ColorPaletteSection.vue:604), [useUserThemeOverrides.ts:253-260](./app/core/theme/useUserThemeOverrides.ts:253).
 
 - `BackgroundLayersSection` shares one 70 ms debounce timer per property across all three layers (content base, overlay, sidebar), so adjusting a second layer within 70 ms silently cancels the first layer's pending save.
 - `TypographySection`, `ShapeSection`, and `ColorPaletteSection` (150 ms) call `overrides.set(...)` inside the timer callback, which resolves `store.activeMode.value` *at fire time* — toggling light/dark before the timer expires writes your edit into the wrong mode.
@@ -507,7 +507,7 @@ When a user changes or resets one background slot (or applies a preset), `invali
 ## 23 — [P2] Template palette defaults get persisted as permanent user snapshots and ignore later revisions
 
 **Evidence:** Traced in code.
-**Location:** [useUserThemeOverrides.ts:105-110,262-273,300-309](/Users/brendon/Documents/or3/or3-chat/app/core/theme/useUserThemeOverrides.ts:300), [94.workspace-template-appearance.client.ts:31-39,56-68](/Users/brendon/Documents/or3/or3-chat/app/plugins/94.workspace-template-appearance.client.ts:31).
+**Location:** [useUserThemeOverrides.ts:105-110,262-273,300-309](./app/core/theme/useUserThemeOverrides.ts:300), [94.workspace-template-appearance.client.ts:31-39,56-68](./app/plugins/94.workspace-template-appearance.client.ts:31).
 
 `setWorkspacePalette(workspace, appearance)` starts with `if (store.templateWorkspace === workspace) return;`. Consequently, when a workspace template updates its appearance defaults (via `workspace-template-appearance-revision`), the updated palette is completely ignored — and if the template removes its appearance on refresh, `changed` is false so the old palette stays stuck. On initial load, the seeded template palette is persisted into `localStorage` as though the user authored it, so future template updates never reach existing users, and "Reset" resets to generic empty overrides rather than the workspace template baseline.
 
@@ -518,7 +518,7 @@ When a user changes or resets one background slot (or applies a preset), `invali
 ## 24 — [P2] Unguarded `localStorage` writes mid-commit and unguarded `decodeURIComponent` in `readCookie` can half-switch the app or throw on boot
 
 **Evidence:** Traced in code.
-**Location:** [90.theme.client.ts:236-247,297-325,514-582](/Users/brendon/Documents/or3/or3-chat/app/plugins/90.theme.client.ts:514), [theme-core.ts:192-207](/Users/brendon/Documents/or3/or3-chat/app/theme/_shared/theme-core.ts:192).
+**Location:** [90.theme.client.ts:236-247,297-325,514-582](./app/plugins/90.theme.client.ts:514), [theme-core.ts:192-207](./app/theme/_shared/theme-core.ts:192).
 
 In `setActiveTheme()`, lines 515–533 disable the previous stylesheet and flip `activeTheme.value = target`, and then line 543 calls an unguarded `localStorage.setItem(activeThemeStorageKey, target)`. If storage is full (`QuotaExceededError`) or blocked (strict privacy / embedded context), the function throws **mid-commit** — leaving the old stylesheet disabled, `activeTheme` flipped, and **icon registry, `appConfig`, `data-theme`, CSS variables, `activeComponents`, and `resolversVersion` all left on the old theme**! The light/dark setter (`90.theme.client.ts:320–325`) has the exact same ordering bug, and initial `localStorage.getItem` calls at lines 237/247 are also unguarded. Meanwhile, `readCookie()` (`theme-core.ts:202`) runs raw `decodeURIComponent()` without `try/catch`, so a malformed `%` cookie value crashes both SSR and client theme plugin initialization.
 
@@ -529,7 +529,7 @@ In `setActiveTheme()`, lines 515–533 disable the previous stylesheet and flip 
 ## 25 — [P2] Legacy `localStorage.activeTheme` migration is re-armed on every single switch
 
 **Evidence:** Traced in code.
-**Location:** [useThemeSelection.ts:38-49,84-106](/Users/brendon/Documents/or3/or3-chat/app/composables/useThemeSelection.ts:38), [90.theme.client.ts:543](/Users/brendon/Documents/or3/or3-chat/app/plugins/90.theme.client.ts:543).
+**Location:** [useThemeSelection.ts:38-49,84-106](./app/composables/useThemeSelection.ts:38), [90.theme.client.ts:543](./app/plugins/90.theme.client.ts:543).
 
 `useThemeSelection.ts` deletes global `localStorage.activeTheme` during "one-time" migration — *before* awaiting `setKvByName()` (so a failed write loses the preference completely). Then `90.theme.client.ts:543` writes `localStorage.setItem('activeTheme', target)` right back on every ordinary theme switch. Any newly created or empty workspace DB then triggers `migrateFromLocalStorage()` and imports another workspace's theme as its own KV selection.
 
@@ -540,7 +540,7 @@ In `setActiveTheme()`, lines 515–533 disable the previous stylesheet and flip 
 ## 26 — [P2] Nine hidden action-icon preloads × 6 tabs (`:key="name"`) destroy and recreate 54 icon subtrees every switch
 
 **Evidence:** Measured live in `var/count` (`count.mjs --tabs 6`) + traced across Retro/Cyberpunk icon maps.
-**Location:** [ChatContainer.vue:29-31](/Users/brendon/Documents/or3/or3-chat/app/components/chat/ChatContainer.vue:29), [useChatMessageSharedTheme.ts:84-118](/Users/brendon/Documents/or3/or3-chat/app/composables/chat/useChatMessageSharedTheme.ts:84).
+**Location:** [ChatContainer.vue:29-31](./app/components/chat/ChatContainer.vue:29), [useChatMessageSharedTheme.ts:84-118](./app/composables/chat/useChatMessageSharedTheme.ts:84).
 
 Even on `retro → cyberpunk` (where the composer does *not* remount!), our component-counter production build (`var/count`, port 3978) recorded **162 mounts and 162 unmounts**: `NuxtIconCss: 54`, `NuxtIcon: 54`, `UIcon: 54`.
 
@@ -559,7 +559,7 @@ Between `retro` and `cyberpunk`, **9 of the 10** message-action icons change nam
 ## 27 — [P2] `replaceReactiveObject`, monolithic `iconRegistry` cache, and `v-theme` fan out 450–506 component updates across hidden tabs
 
 **Evidence:** Measured live in `var/count` (`count.mjs --tabs 6`) + `var/both` ablation + icon/config diff.
-**Location:** [theme-core.ts:137-162](/Users/brendon/Documents/or3/or3-chat/app/theme/_shared/theme-core.ts:137), [icon-registry.ts:54-62,96-113](/Users/brendon/Documents/or3/or3-chat/app/theme/_shared/icon-registry.ts:54), [useIcon.ts:22-35](/Users/brendon/Documents/or3/or3-chat/app/composables/useIcon.ts:22), [useThemeResolver.ts:164-210](/Users/brendon/Documents/or3/or3-chat/app/composables/useThemeResolver.ts:164), [91.auto-theme.client.ts:373-388](/Users/brendon/Documents/or3/or3-chat/app/plugins/91.auto-theme.client.ts:373).
+**Location:** [theme-core.ts:137-162](./app/theme/_shared/theme-core.ts:137), [icon-registry.ts:54-62,96-113](./app/theme/_shared/icon-registry.ts:54), [useIcon.ts:22-35](./app/composables/useIcon.ts:22), [useThemeResolver.ts:164-210](./app/composables/useThemeResolver.ts:164), [91.auto-theme.client.ts:373-388](./app/plugins/91.auto-theme.client.ts:373).
 
 On every theme switch with 6 tabs open, `var/count` recorded **444–506 component updates** (on top of **396–414 mounts/unmounts** when composers swap):
 - `replaceReactiveObject()` (`theme-core.ts:159`) unconditionally calls `target[key] = cloneDeep(value)` on every array and leaf even when structurally identical (our 1-line equality guard in `var/both` cut `carbon → material` 4× CPU revisit time from **959 ms → 750 ms**).
@@ -574,7 +574,7 @@ On every theme switch with 6 tabs open, `var/count` recorded **444–506 compone
 ## 28 — [P2] `ToolCardSlot` rereads 57 computed properties per card (twice per switch) and reads nonexistent radius token names
 
 **Evidence:** Traced in code.
-**Location:** [ToolCardSlot.vue:2-18,470-472](/Users/brendon/Documents/or3/or3-chat/app/components/chat/tool-cards/ToolCardSlot.vue:2), [tool-card-theme.ts:3-24](/Users/brendon/Documents/or3/or3-chat/app/utils/chat/tool-card-theme.ts:3), [generate-css-variables.ts:151-154](/Users/brendon/Documents/or3/or3-chat/app/theme/_shared/generate-css-variables.ts:151), [contained-view-document.ts:46,80](/Users/brendon/Documents/or3/or3-chat/shared/plugins/isolation/contained-view-document.ts:46).
+**Location:** [ToolCardSlot.vue:2-18,470-472](./app/components/chat/tool-cards/ToolCardSlot.vue:2), [tool-card-theme.ts:3-24](./app/utils/chat/tool-card-theme.ts:3), [generate-css-variables.ts:151-154](./app/theme/_shared/generate-css-variables.ts:151), [contained-view-document.ts:46,80](./shared/plugins/isolation/contained-view-document.ts:46).
 
 1. Every registered mounted `ToolCardSlot` runs its own `getComputedStyle()` and reads **49 color tokens + 8 layout/type properties = 57 reads per card** (1,140 property reads for 20 cards) and emits a fresh object on every root mutation. Because `setActiveTheme` flips `data-theme` and then `applyMergedTheme` mutates inline `style` in a microtask, root `MutationObserver`s (`ToolCardSlot`, `widget-layout.ts:11–14`, `PortablePaneFrame.vue:283–286`, `ColorPaletteSection.vue:537–540`) can fire **twice per switch**.
 2. `tool-card-theme.ts` reads `--md-border-radius-sm` and `--md-border-radius-lg`, while `generate-css-variables.ts:151–154` emits **`--md-border-radius-small`** and **`--md-border-radius-large`**. Those two reads always miss.
@@ -587,7 +587,7 @@ On every theme switch with 6 tabs open, `var/count` recorded **444–506 compone
 ## 29 — [P2] Production ships redundant unhashed `/themes/*.css` exports, precaches them in `sw.js`, and serves `/themes/**` as immutable forever
 
 **Evidence:** Verified in `.output/public/themes`, `.output/public/sw.js`, and `nuxt.config.ts`.
-**Location:** [build-theme-css.ts:149-159](/Users/brendon/Documents/or3/or3-chat/scripts/build-theme-css.ts:149), [nuxt.config.ts:602-606](/Users/brendon/Documents/or3/or3-chat/nuxt.config.ts:602), [modules/theme-assets.ts:11-27](/Users/brendon/Documents/or3/or3-chat/modules/theme-assets.ts:11).
+**Location:** [build-theme-css.ts:149-159](./scripts/build-theme-css.ts:149), [nuxt.config.ts:602-606](./nuxt.config.ts:602), [modules/theme-assets.ts:11-27](./modules/theme-assets.ts:11).
 
 In production, `vite-theme-stylesheet-sync` already merges compiled selector CSS into each theme's content-hashed stylesheet (`blank.DfsgDn9w.css`, etc.), and `prepare-theme.ts:42–50` suppresses loading the standalone `/themes/<name>.css` file for all 6 built-in themes.
 
@@ -600,7 +600,7 @@ Yet `scripts/build-theme-css.ts` defaults to writing into `public/themes/`, whic
 ## 30 — [P2] Standalone `loadThemeCSS` silently succeeds on failure, lacks in-flight dedupe, and permanently blocks retries
 
 **Evidence:** Traced in code.
-**Location:** [css-selector-runtime.ts:236-269](/Users/brendon/Documents/or3/or3-chat/app/theme/_shared/css-selector-runtime.ts:236), [prepare-theme.ts:42-50](/Users/brendon/Documents/or3/or3-chat/app/theme/_shared/prepare-theme.ts:42), [vite-theme-stylesheet-sync.ts:105-111](/Users/brendon/Documents/or3/or3-chat/plugins/vite-theme-stylesheet-sync.ts:105).
+**Location:** [css-selector-runtime.ts:236-269](./app/theme/_shared/css-selector-runtime.ts:236), [prepare-theme.ts:42-50](./app/theme/_shared/prepare-theme.ts:42), [vite-theme-stylesheet-sync.ts:105-111](./plugins/vite-theme-stylesheet-sync.ts:105).
 
 Unlike `loadThemeStylesheets()`, `loadThemeCSS()` (used in dev and for selector-only / external themes):
 - Has **no in-flight deduplication**: a second call while the first `<link>` is still downloading sees `existingLink` in `<head>` and resolves immediately *before* the CSS arrives.
@@ -614,7 +614,7 @@ Unlike `loadThemeStylesheets()`, `loadThemeCSS()` (used in dev and for selector-
 ## 31 — [P2] A stylesheet failure during hydration leaves SSR and client component trees mismatched and stalls reconciliation
 
 **Evidence:** Traced in code.
-**Location:** [90.theme.server.ts:326-337,390-414](/Users/brendon/Documents/or3/or3-chat/app/plugins/90.theme.server.ts:326), [90.theme.client.ts:390-396,489-509,645-657](/Users/brendon/Documents/or3/or3-chat/app/plugins/90.theme.client.ts:390).
+**Location:** [90.theme.server.ts:326-337,390-414](./app/plugins/90.theme.server.ts:326), [90.theme.client.ts:390-396,489-509,645-657](./app/plugins/90.theme.client.ts:390).
 
 SSR renders the page using the active theme's `activeComponents` (e.g. `blank/components/ChatInput.vue`) and `appConfig`. On the client, `activeTheme` starts at `renderedTheme`, but `activeComponents` starts at `CORE_APP_COMPONENT_DEFAULTS` (`ChatInputDropper`). If `loadThemeStylesheets` fails during the initial `await setActiveTheme(renderedTheme, undefined, false)` at line 649, it returns early at line 507 **before** calling `syncActiveComponents()`, `applyEffectiveAppConfig()`, or setting `appliedThemeName = target`.
 
@@ -627,7 +627,7 @@ Result: Vue hydrates core `ChatInputDropper` over SSR's `blank2-chat-shell` DOM 
 ## 32 — [P2] Theme compiler accepts duplicate names and multiple defaults, writes partial manifests on failure, and symlinked installs break icon discovery
 
 **Evidence:** Traced in code.
-**Location:** [theme-compiler.ts:40-85,147-205,368-380](/Users/brendon/Documents/or3/or3-chat/scripts/theme-compiler.ts:40), [theme-install-sync.ts:58-83](/Users/brendon/Documents/or3/or3-chat/server/admin/extensions/theme-install-sync.ts:58), [theme-icon-sources.ts:83-89,111-135](/Users/brendon/Documents/or3/or3-chat/shared/config/theme-icon-sources.ts:83), [prepare-theme.ts:38-51](/Users/brendon/Documents/or3/or3-chat/app/theme/_shared/prepare-theme.ts:38).
+**Location:** [theme-compiler.ts:40-85,147-205,368-380](./scripts/theme-compiler.ts:40), [theme-install-sync.ts:58-83](./server/admin/extensions/theme-install-sync.ts:58), [theme-icon-sources.ts:83-89,111-135](./shared/config/theme-icon-sources.ts:83), [prepare-theme.ts:38-51](./app/theme/_shared/prepare-theme.ts:38).
 
 - `theme-compiler.ts` validates each theme in isolation: two directories declaring the same `name` silently overwrite each other's CSS file and runtime `Map` entry; multiple `isDefault: true` themes only warn in dev and silently pick the first alphabetically in prod; and partial metadata can be written even when another theme fails validation.
 - Installed extensions (`theme-install-sync.ts`) prefer symlinks into `app/theme/`. Compiler discovery follows symlinks, **but `shared/config/theme-icon-sources.ts:83–89` checks `Dirent.isDirectory()`**, which returns `false` for symlinks! Furthermore, the icon collector reads only top-level string entries, while the compiler flattens nested icon maps and runtime `prepare-theme.ts` skips flattening completely. A validated symlink-installed theme silently loses its bundled offline icons.
@@ -639,7 +639,7 @@ Result: Vue hydrates core `ChatInputDropper` over SSR's `blank2-chat-shell` DOM 
 ## 33 — [P2] Admin "Preview here" persists over your real theme, offers unbuilt themes, checks default-uninstall protection only in UI (after switching away!), and rollback deletes restored projections
 
 **Evidence:** Traced in code.
-**Location:** [pages/admin/themes.vue:134-155,375-409](/Users/brendon/Documents/or3/or3-chat/app/pages/admin/themes.vue:375), [uninstall.post.ts:37-45](/Users/brendon/Documents/or3/or3-chat/server/api/admin/extensions/uninstall.post.ts:37), [install.ts:372-391](/Users/brendon/Documents/or3/or3-chat/server/admin/extensions/install.ts:372), [theme-install-sync.ts:53-94](/Users/brendon/Documents/or3/or3-chat/server/admin/extensions/theme-install-sync.ts:53).
+**Location:** [pages/admin/themes.vue:134-155,375-409](./app/pages/admin/themes.vue:375), [uninstall.post.ts:37-45](./server/api/admin/extensions/uninstall.post.ts:37), [install.ts:372-391](./server/admin/extensions/install.ts:372), [theme-install-sync.ts:53-94](./server/admin/extensions/theme-install-sync.ts:53).
 
 Four separate admin bugs in one flow:
 1. **"Preview here" is not a preview:** `activateTheme()` (`admin/themes.vue:404`) calls `setActiveTheme(themeId)` with `persist = true`, permanently overwriting the admin's KV, `localStorage`, and cookie.
@@ -654,11 +654,11 @@ Four separate admin bugs in one flow:
 ## 34 — [P2] Runtime class selector engine misses DOM additions and loses classes on Vue re-patch; external `or3-theme-cyberpunk` collides with built-in `cyberpunk`
 
 **Evidence:** Traced in code + compiled all 7 theme definitions in memory.
-**Location:** [css-selector-runtime.ts:76-88,127-212](/Users/brendon/Documents/or3/or3-chat/app/theme/_shared/css-selector-runtime.ts:127), [/Users/brendon/Documents/or3/or3-theme-cyberpunk/theme.ts:17-34](/Users/brendon/Documents/or3/or3-theme-cyberpunk/theme.ts:17), [/Users/brendon/Documents/or3/or3-theme-cyberpunk/README.md:8-25](/Users/brendon/Documents/or3/or3-theme-cyberpunk/README.md:8).
+**Location:** [css-selector-runtime.ts:76-88,127-212](./app/theme/_shared/css-selector-runtime.ts:127), [../or3-theme-cyberpunk/theme.ts:17-34](../or3-theme-cyberpunk/theme.ts:17), [../or3-theme-cyberpunk/README.md:8-25](../or3-theme-cyberpunk/README.md:8).
 
 - **Scope note:** All 6 built-in themes have **0** runtime `cssSelectors.*.class` entries (across 622 selectors), so `applyThemeClasses()` exits immediately at line 127 and causes zero built-in switch cost.
 - **For any third-party theme that *does* use runtime `class` selectors:** `applyThemeClasses()` processes selectors in 5 ms rAF chunks and starts its `MutationObserver` only *after* the last chunk (line 207) — so elements mounted mid-scan miss earlier selectors. The observer watches only `childList` (never `class` or other attributes), so whenever Vue patches an element's dynamic `:class`, injected theme classes vanish silently. Removal batches also scan the entire `owned` map linearly.
-- **External package collision:** `/Users/brendon/Documents/or3/or3-theme-cyberpunk` declares `name: 'cyberpunk'`, version `1.0.0`, colliding directly with built-in `app/theme/cyberpunk` (while having diverged: 57 vs 59 overrides, 26 vs 45 selectors, PNG vs WebP assets, legacy `app.config.ts` vs integrated `ui`). Its README copy command targets the existing built-in directory and nests a second copy inside it.
+- **External package collision:** `../or3-theme-cyberpunk` declares `name: 'cyberpunk'`, version `1.0.0`, colliding directly with built-in `app/theme/cyberpunk` (while having diverged: 57 vs 59 overrides, 26 vs 45 selectors, PNG vs WebP assets, legacy `app.config.ts` vs integrated `ui`). Its README copy command targets the existing built-in directory and nests a second copy inside it.
 
 **Fix:** Start observing before initial scan, reconcile class re-patches or deprecate runtime `class` injection in favor of scoped CSS, and archive or rename `or3-theme-cyberpunk` with explicit `themeTrust`.
 
@@ -667,7 +667,7 @@ Four separate admin bugs in one flow:
 ## 35 — [P2] Declarative theme validation leaves selector strings, legacy fonts, arbitrary palette keys, and background image URLs unchecked
 
 **Evidence:** Traced in code.
-**Location:** [install.ts:328-369](/Users/brendon/Documents/or3/or3-chat/server/admin/extensions/install.ts:328), [validate-theme.ts:175-296,452-474,577-593](/Users/brendon/Documents/or3/or3-chat/app/theme/_shared/validate-theme.ts:175), [generate-css-variables.ts:189-225](/Users/brendon/Documents/or3/or3-chat/app/theme/_shared/generate-css-variables.ts:189), [build-theme-css.ts:59-72](/Users/brendon/Documents/or3/or3-chat/scripts/build-theme-css.ts:59).
+**Location:** [install.ts:328-369](./server/admin/extensions/install.ts:328), [validate-theme.ts:175-296,452-474,577-593](./app/theme/_shared/validate-theme.ts:175), [generate-css-variables.ts:189-225](./app/theme/_shared/generate-css-variables.ts:189), [build-theme-css.ts:59-72](./scripts/build-theme-css.ts:59).
 
 *(Boundary note: admin extension install requires owner auth and is explicitly documented as privileged; this is a declarative-trust enforcement gap, not an unauthenticated RCE.)*
 
@@ -682,7 +682,7 @@ When installing a `declarative` theme (`themeTrust: 'declarative'`), `install.ts
 ## 36 — [P3] Appearance settings sidebar icons snapshot `useIcon(...).value` at setup and stay stuck on the old theme forever
 
 **Evidence:** Traced in code.
-**Location:** [ThemePage.vue:92-123](/Users/brendon/Documents/or3/or3-chat/app/components/dashboard/ThemePage.vue:92), [BackgroundLayersSection.vue:188](/Users/brendon/Documents/or3/or3-chat/app/components/dashboard/theme/BackgroundLayersSection.vue:188).
+**Location:** [ThemePage.vue:92-123](./app/components/dashboard/ThemePage.vue:92), [BackgroundLayersSection.vue:188](./app/components/dashboard/theme/BackgroundLayersSection.vue:188).
 
 In the **Theme Settings page itself** — the exact screen where users click through themes — `ThemePage.vue:92–123` builds its navigation tabs with:
 ```ts
@@ -701,7 +701,7 @@ Unwrapping `.value` once during `setup()` breaks reactivity completely. All 6 Ap
 ## 37 — [P3] `v-theme` directive restores stale pre-Vue inline style snapshots and passes camelCase property names to `setProperty()`
 
 **Evidence:** Traced in code.
-**Location:** [91.auto-theme.client.ts:242-261,303-312](/Users/brendon/Documents/or3/or3-chat/app/plugins/91.auto-theme.client.ts:242).
+**Location:** [91.auto-theme.client.ts:242-261,303-312](./app/plugins/91.auto-theme.client.ts:242).
 
 `applyToElement()` records the element's previous inline styles/attributes and unconditionally restores those old snapshots before reapplying. If Vue updated an element's `:style` binding in the meantime, `restoreDomTheme()` clobbers Vue's newer value back to the stale pre-mount value. Additionally, line 310 passes raw keys straight into `el.style.setProperty(property, value)`, silently failing on camelCase CSS properties (like `borderRadius`) that the theme compiler otherwise accepts.
 
@@ -712,7 +712,7 @@ Unwrapping `.value` once during `setup()` breaks reactivity completely. All 6 Ap
 ## 38 — [P3] Redundant SSR/hydration `appConfig` replacement over `{}` payload, double override sorting, and preparing disabled cookie themes before rejecting them
 
 **Evidence:** Traced in code.
-**Location:** [90.theme.server.ts:86-107,217-244,289-294,329-332](/Users/brendon/Documents/or3/or3-chat/app/plugins/90.theme.server.ts:86), [90.theme.client.ts:105-116](/Users/brendon/Documents/or3/or3-chat/app/plugins/90.theme.client.ts:105), [runtime-compile.ts:46-51](/Users/brendon/Documents/or3/or3-chat/app/theme/_shared/runtime-compile.ts:46), [runtime-resolver.ts:95-103](/Users/brendon/Documents/or3/or3-chat/app/theme/_shared/runtime-resolver.ts:95).
+**Location:** [90.theme.server.ts:86-107,217-244,289-294,329-332](./app/plugins/90.theme.server.ts:86), [90.theme.client.ts:105-116](./app/plugins/90.theme.client.ts:105), [runtime-compile.ts:46-51](./app/theme/_shared/runtime-compile.ts:46), [runtime-resolver.ts:95-103](./app/theme/_shared/runtime-resolver.ts:95).
 
 - All 6 built-ins have no separate `app.config.ts`, so stripping `icon` in `recordInitialAppConfigPatch` serializes `{}` into the SSR payload. `90.theme.client.ts:108–116` sees truthy `{}` and runs a full `computeEffectiveAppConfig` + `replaceReactiveObject` clone/walk on hydration for nothing.
 - `compileThemeDefinition` sorts overrides by specificity, and `RuntimeResolver` copies and sorts the exact same array again on construction; `compile-theme.ts` also recompiles and freezes per server request instead of sharing immutable compiled artifacts per build.
@@ -725,7 +725,7 @@ Unwrapping `.value` once during `setup()` breaks reactivity completely. All 6 Ap
 ## 39 — [P3] `SavedThemes.vue` re-parses and re-serializes the full two-mode appearance state once per preset candidate
 
 **Evidence:** Traced in code.
-**Location:** [SavedThemes.vue:160-166](/Users/brendon/Documents/or3/or3-chat/app/components/dashboard/theme/SavedThemes.vue:160), [saved-themes.ts:116-121](/Users/brendon/Documents/or3/or3-chat/app/core/theme/saved-themes.ts:116).
+**Location:** [SavedThemes.vue:160-166](./app/components/dashboard/theme/SavedThemes.vue:160), [saved-themes.ts:116-121](./app/core/theme/saved-themes.ts:116).
 
 To highlight which saved preset matches the live appearance, `SavedThemes.vue` loops over presets and calls `saved-themes.ts` which normalizes and `JSON.stringify`s the entire current two-mode (`light` + `dark`) state from scratch on every single matching-base candidate.
 
@@ -736,7 +736,7 @@ To highlight which saved preset matches the live appearance, `SavedThemes.vue` l
 ## 40 — [P3] Contrast-only root class changes bypass background dimming, and dark variable selectors miss dark contrast classes
 
 **Evidence:** Traced in code.
-**Location:** [useUserThemeOverrides.ts:81-86,222-229](/Users/brendon/Documents/or3/or3-chat/app/core/theme/useUserThemeOverrides.ts:81), [apply-merged-theme.ts:137-138,564-574](/Users/brendon/Documents/or3/or3-chat/app/core/theme/apply-merged-theme.ts:564), [generate-css-variables.ts:216-218](/Users/brendon/Documents/or3/or3-chat/app/theme/_shared/generate-css-variables.ts:216).
+**Location:** [useUserThemeOverrides.ts:81-86,222-229](./app/core/theme/useUserThemeOverrides.ts:81), [apply-merged-theme.ts:137-138,564-574](./app/core/theme/apply-merged-theme.ts:564), [generate-css-variables.ts:216-218](./app/theme/_shared/generate-css-variables.ts:216).
 
 `useUserThemeOverrides`'s root class `MutationObserver` checks only `detectModeFromHtml()` (`light` vs `dark`), ignoring transitions like `light → light-high-contrast`. So `applyMergedTheme`'s `reducePatternsInHighContrast` opacity clamp (0.04) never runs until something else triggers a re-apply. Meanwhile, `generate-css-variables.ts:216–218` scopes dark variables to `.dark` without covering `dark-high-contrast` / `dark-medium-contrast` unless `.dark` is also present.
 
@@ -747,7 +747,7 @@ To highlight which saved preset matches the live appearance, `SavedThemes.vue` l
 ## 41 — [P3] `validate-theme.ts` rejects `oklch(...)` in Node while accepting numeric `123`; selector attribute operators for `data-id`/`data-context` are silently ignored
 
 **Evidence:** Reproduced via in-memory Node probe + traced in code.
-**Location:** [validate-theme.ts:92-120,601-676](/Users/brendon/Documents/or3/or3-chat/app/theme/_shared/validate-theme.ts:92), [generate-css-variables.ts:174-185](/Users/brendon/Documents/or3/or3-chat/app/theme/_shared/generate-css-variables.ts:174), [compiler-core.ts:98-119](/Users/brendon/Documents/or3/or3-chat/app/theme/_shared/compiler-core.ts:98), [runtime-resolver.ts:283-291,347-352](/Users/brendon/Documents/or3/or3-chat/app/theme/_shared/runtime-resolver.ts:283).
+**Location:** [validate-theme.ts:92-120,601-676](./app/theme/_shared/validate-theme.ts:92), [generate-css-variables.ts:174-185](./app/theme/_shared/generate-css-variables.ts:174), [compiler-core.ts:98-119](./app/theme/_shared/compiler-core.ts:98), [runtime-resolver.ts:283-291,347-352](./app/theme/_shared/runtime-resolver.ts:283).
 
 - `validate-theme.ts` advertises OKLCH support, yet in Node (where `CSS.supports` is absent), its fallback **rejects `oklch(60% 0.1 240)`** while **accepting numeric `primary: 123`** (which `generate-css-variables.ts` then silently drops!).
 - `compiler-core.ts:98–119` parses `[data-id^="chat."]` / `[data-context*="side"]` and silently discards the operator, turning them into exact equality checks. `runtime-resolver.ts:348` (`if (!matcher.value) return false;`) also rejects valid empty-string attribute matchers (`[data-foo=""]`).
@@ -759,7 +759,7 @@ To highlight which saved preset matches the live appearance, `SavedThemes.vue` l
 ## 42 — [P3] Semantic `success`/`warning` aliases apply only to user overrides, not base themes
 
 **Evidence:** Traced in code.
-**Location:** [design-token-registry.ts:42-43,109-115](/Users/brendon/Documents/or3/or3-chat/app/theme/_shared/design-token-registry.ts:109), [apply-merged-theme.ts:305-318](/Users/brendon/Documents/or3/or3-chat/app/core/theme/apply-merged-theme.ts:305), [nuxt-ui-map.css:15-21](/Users/brendon/Documents/or3/or3-chat/app/assets/css/nuxt-ui-map.css:15), [cyberpunk/theme.ts:86-87](/Users/brendon/Documents/or3/or3-chat/app/theme/cyberpunk/theme.ts:86).
+**Location:** [design-token-registry.ts:42-43,109-115](./app/theme/_shared/design-token-registry.ts:109), [apply-merged-theme.ts:305-318](./app/core/theme/apply-merged-theme.ts:305), [nuxt-ui-map.css:15-21](./app/assets/css/nuxt-ui-map.css:15), [cyberpunk/theme.ts:86-87](./app/theme/cyberpunk/theme.ts:86).
 
 `applyMergedTheme()` emits `COLOR_TOKEN_ALIASES` for `success`/`warning` when user overrides are enabled, while `generate-css-variables.ts` only emits canonical `--md-*` variables. `nuxt-ui-map.css:15–21` reads the extended variable names, so themes like Cyberpunk that declare base semantic colors can fail to tint generic Nuxt UI controls.
 
@@ -770,7 +770,7 @@ To highlight which saved preset matches the live appearance, `SavedThemes.vue` l
 ## 43 — [P3] Workspace-profile startup race (`10` before `92`) and teardown registered on an unsupported `app:beforeUnmount` hook
 
 **Evidence:** Traced in code.
-**Location:** [10.workspace-profiles.client.ts:35-58](/Users/brendon/Documents/or3/or3-chat/app/plugins/10.workspace-profiles.client.ts:35), [92.workspace-profile-theme.client.ts:17-54](/Users/brendon/Documents/or3/or3-chat/app/plugins/92.workspace-profile-theme.client.ts:17).
+**Location:** [10.workspace-profiles.client.ts:35-58](./app/plugins/10.workspace-profiles.client.ts:35), [92.workspace-profile-theme.client.ts:17-54](./app/plugins/92.workspace-profile-theme.client.ts:17).
 
 Plugin `10.workspace-profiles.client.ts` starts loading saved workspace profile selection *before* plugin `92.workspace-profile-theme.client.ts` registers theme-bundled profiles from `GENERATED_THEME_METADATA` (harmless today only because no built-in currently ships a bundled profile, but a ticking bomb the first time one does). Both plugins also cast `nuxtApp.hook` through `unknown` to register cleanup on `'app:beforeUnmount'`, a hook the installed Nuxt runtime never emits (`91.auto-theme.client.ts:389` correctly uses `nuxtApp.vueApp.onUnmount`).
 
@@ -781,7 +781,7 @@ Plugin `10.workspace-profiles.client.ts` starts loading saved workspace profile 
 ## 44 — [P3] `liquid-glass/behavior.ts` interleaves geometry reads and DOM/style writes across lenses
 
 **Evidence:** Traced in code + seen in baseline CPU profile (`BiepopF9.js:1:2385`, `14.3 ms`).
-**Location:** [liquid-glass/behavior.ts:27-98](/Users/brendon/Documents/or3/or3-chat/app/theme/liquid-glass/behavior.ts:27).
+**Location:** [liquid-glass/behavior.ts:27-98](./app/theme/liquid-glass/behavior.ts:27).
 
 Inside its lens-update loop, `liquid-glass/behavior.ts` reads `offsetWidth`, `offsetHeight`, and `getComputedStyle(el).borderTopLeftRadius`, then immediately calls `replaceChildren()` on the SVG filter and mutates inline `--lg-lens` style on `el` before looping to measure the next lens — causing read-write-read layout thrashing across every glass surface (partially mitigated by its 80 ms debounce and hidden-pane skip).
 
@@ -792,7 +792,7 @@ Inside its lens-update loop, `liquid-glass/behavior.ts` reads `offsetWidth`, `of
 ## 45 — [P3] `trusted-ui-kit.ts` freezes the outer API while exposing writable `activeTheme` and `activeComponents` refs
 
 **Evidence:** Traced in code.
-**Location:** [trusted-ui-kit.ts:31-37](/Users/brendon/Documents/or3/or3-chat/app/composables/plugins/trusted-ui-kit.ts:31).
+**Location:** [trusted-ui-kit.ts:31-37](./app/composables/plugins/trusted-ui-kit.ts:31).
 
 `trusted-ui-kit.ts` freezes the returned object, yet passes through the raw writable `activeTheme` and `activeComponents` refs. Any trusted extension writing `.value` directly bypasses `setActiveTheme()` and leaves CSS, `appConfig`, icons, and persistence out of sync.
 
@@ -803,7 +803,7 @@ Inside its lens-update loop, `liquid-glass/behavior.ts` reads `offsetWidth`, `of
 ## 46 — [P3] Empty-chat backdrop remounts via `:key`, and chat scroll jumps by up to -403/+366 px across switches
 
 **Evidence:** Reproduced live in Chromium (`real.mjs` 1-tab & 6-tab runs) + code trace.
-**Location:** [ChatContainer.vue:21-28](/Users/brendon/Documents/or3/or3-chat/app/components/chat/ChatContainer.vue:21), [or3-scroll](/Users/brendon/Documents/or3/or3-chat/app/components/chat/ChatContainer.vue:32).
+**Location:** [ChatContainer.vue:21-28](./app/components/chat/ChatContainer.vue:21), [or3-scroll](./app/components/chat/ChatContainer.vue:32).
 
 - On an empty chat, `ChatContainer.vue:23` puts `:key="emptyTheme.activeTheme.value"` on `<WorkspaceChatHomeBackdrop>`, forcing full teardown/remount of the backdrop component and image elements on every theme switch (even back to a theme whose image was already decoded).
 - In populated chats (`real.mjs`), switching themes shifts `.chat-message-list` `scrollTop` by **`+152 px` (`blank → carbon`)**, **`-51 px` (`carbon → material`)**, **`-64 px` (`material → liquid-glass`)**, **`+366 px` (`liquid-glass → retro`)**, and **`-403 px` (`retro → blank`)** as composers collapse to height `0` during remount and jump between 49 px / 56 px / 114 px.
@@ -816,14 +816,14 @@ Inside its lens-update loop, `liquid-glass/behavior.ts` reads `offsetWidth`, `of
 
 **Evidence:** Verified via `rg` and file diff.
 **Location:**
-- Root [or3-chat/app.config.ts](/Users/brendon/Documents/or3/or3-chat/app.config.ts) is never loaded (`.nuxt/app.config.mjs` imports only `app/app.config.ts`).
-- [theme-core.ts:89](/Users/brendon/Documents/or3/or3-chat/app/theme/_shared/theme-core.ts:89) `recursiveUpdate` has no callers besides itself.
-- [activation-transaction.ts:30](/Users/brendon/Documents/or3/or3-chat/app/theme/_shared/activation-transaction.ts:30) `supersede()` has zero callers (and would actually be useful for Fixing Finding 05!).
-- [useThemeSelection.ts:156](/Users/brendon/Documents/or3/or3-chat/app/composables/useThemeSelection.ts:156) `selectionSource` is never read anywhere.
-- [useThemeSelection.ts:178](/Users/brendon/Documents/or3/or3-chat/app/composables/useThemeSelection.ts:178) `getThemeSelectionSync` has zero importers, yet is publicly documented at `public/_documentation/themes/api-reference.md:620` (update docs before removing).
-- [useIcon.ts:32-33](/Users/brendon/Documents/or3/or3-chat/app/composables/useIcon.ts:32) claims the registry uses a reactive `Map` for per-theme tracking; it uses a plain `Map` + monolithic `shallowRef`.
-- [plugins/__tests__/theme-runtime.test.ts](/Users/brendon/Documents/or3/or3-chat/app/plugins/__tests__/theme-runtime.test.ts) tests selector parsing, not `90.theme.client.ts` (zero unit tests import `90.theme.client.ts`, which is why Findings 05, 07, 10, 12, 13, 17, 24, and 31 all slipped through).
-- [blank/components/ChatInput.vue](/Users/brendon/Documents/or3/or3-chat/app/theme/blank/components/ChatInput.vue) and [carbon/components/ChatInput.vue](/Users/brendon/Documents/or3/or3-chat/app/theme/carbon/components/ChatInput.vue) share **59 of 62/64 CSS selectors** copy-pasted verbatim (along with `material` and `liquid-glass`, which copy the same ~400-line iOS caret & multiline pill stylesheet 4 times).
+- Root [or3-chat/app.config.ts](./app.config.ts) is never loaded (`.nuxt/app.config.mjs` imports only `app/app.config.ts`).
+- [theme-core.ts:89](./app/theme/_shared/theme-core.ts:89) `recursiveUpdate` has no callers besides itself.
+- [activation-transaction.ts:30](./app/theme/_shared/activation-transaction.ts:30) `supersede()` has zero callers (and would actually be useful for Fixing Finding 05!).
+- [useThemeSelection.ts:156](./app/composables/useThemeSelection.ts:156) `selectionSource` is never read anywhere.
+- [useThemeSelection.ts:178](./app/composables/useThemeSelection.ts:178) `getThemeSelectionSync` has zero importers, yet is publicly documented at `public/_documentation/themes/api-reference.md:620` (update docs before removing).
+- [useIcon.ts:32-33](./app/composables/useIcon.ts:32) claims the registry uses a reactive `Map` for per-theme tracking; it uses a plain `Map` + monolithic `shallowRef`.
+- [plugins/__tests__/theme-runtime.test.ts](./app/plugins/__tests__/theme-runtime.test.ts) tests selector parsing, not `90.theme.client.ts` (zero unit tests import `90.theme.client.ts`, which is why Findings 05, 07, 10, 12, 13, 17, 24, and 31 all slipped through).
+- [blank/components/ChatInput.vue](./app/theme/blank/components/ChatInput.vue) and [carbon/components/ChatInput.vue](./app/theme/carbon/components/ChatInput.vue) share **59 of 62/64 CSS selectors** copy-pasted verbatim (along with `material` and `liquid-glass`, which copy the same ~400-line iOS caret & multiline pill stylesheet 4 times).
 
 ---
 
@@ -845,7 +845,7 @@ To keep the signal clean, here is what held up under real testing and should **n
 
 ## Remediation verification (2026-12-21, worktree `fix/theme-review-20261221`)
 
-All **46 in-repo `or3-chat` findings** are implemented and checked off (`[x]`), plus the `or3-chat` runtime class selector half of Finding **34** (the external `/Users/brendon/Documents/or3/or3-theme-cyberpunk` repository collision remains outside this `or3-chat` worktree). Root `app.config.ts` (Finding **47**) was retained intentionally because `shared/cloud/wizard/ui-build.ts` imports it for the standalone setup wizard.
+All **46 in-repo `or3-chat` findings** are implemented and checked off (`[x]`), plus the `or3-chat` runtime class selector half of Finding **34** (the external `../or3-theme-cyberpunk` repository collision remains outside this `or3-chat` worktree). Root `app.config.ts` (Finding **47**) was retained intentionally because `shared/cloud/wizard/ui-build.ts` imports it for the standalone setup wizard.
 
 ### Measured before vs. after (production build, 6 open chat tabs × 40 rich messages, Chromium)
 
@@ -875,4 +875,4 @@ All **46 in-repo `or3-chat` findings** are implemented and checked off (`[x]`), 
   - Migrated KV theme (`carbon`) survived default theme change (`previousDefaultTheme = 'retro'`) with legacy `localStorage.activeTheme` remaining deleted.
   - Superseded `retro → carbon` switch returned `superseded` for `retro` and left only `carbon`'s stylesheet active.
   - Appearance picker rendered all 18 swatch dots immediately from generated metadata, prewarmed hovered/idle themes, showed `aria-busy="true"` during slow switches, updated sidebar icons (`i-blank-solar:eye-linear` → `i-pixelarticons:eye`), and displayed an error toast on failed stylesheet load while keeping the active theme.
-- **Untested / remaining scope:** Live cloud auth/sync/workspace-template server flows, Windows filesystem symlink/junction rollback paths, full Playwright E2E suite, and the external `/Users/brendon/Documents/or3/or3-theme-cyberpunk` repository collision (Finding 34).
+- **Untested / remaining scope:** Live cloud auth/sync/workspace-template server flows, Windows filesystem symlink/junction rollback paths, full Playwright E2E suite, and the external `../or3-theme-cyberpunk` repository collision (Finding 34).

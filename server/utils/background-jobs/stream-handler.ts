@@ -312,18 +312,6 @@ export function validateBackgroundParams(body: Record<string, unknown>): {
     return { valid: true, threadId, messageId };
 }
 
-/**
- * Purpose:
- * Create and start a background streaming job.
- *
- * Behavior:
- * - Creates a provider job record.
- * - Starts a fire-and-forget streaming loop.
- * - Returns the job ID immediately.
- *
- * Constraints:
- * - Errors in the background loop are captured and recorded on the job.
- */
 /** Persist a fenced terminal snapshot before announcing completion. */
 async function persistTerminalGenerationSnapshot(
     provider: DurableBackgroundJobProvider,
@@ -410,7 +398,9 @@ function createStreamTerminal(
 
     return {
         async requireStreaming() {
-            const latest = await provider.getJob(jobId, context.userId);
+            const latest = provider.getJobControl
+                ? await provider.getJobControl(jobId, context.userId)
+                : await provider.getJob(jobId, context.userId);
             if (!latest) throw new Error('Background job disappeared before completion');
             if (latest.status === 'aborted') throw createAbortError();
             if (latest.status !== 'streaming') {
@@ -443,7 +433,7 @@ function createStreamTerminal(
             await publish('error', failedAt, failure);
             const { toolCalls, chunksReceived, content } = readProgress();
             await emitBackgroundJobWebhookEvent({
-                ...identity(), status: 'failed', error: toolCalls ? failure : rawMessage(),
+                ...identity(), status: 'failed', error: failure,
             });
             if (toolCalls) {
                 logBackgroundEvent('error', 'background.tools.failed', {
@@ -455,7 +445,7 @@ function createStreamTerminal(
                     })),
                 });
             }
-            await notify(() => toolCalls ? rawMessage() : presentError(error, details).message);
+            await notify(() => presentError(error, details).message);
             throw error;
         },
     };
@@ -979,7 +969,7 @@ export async function consumeBackgroundStream(params: {
  * Behavior:
  * - Handles tool_call events and executes server-registered tools.
  * - Updates job metadata with tool call status.
- * - Continues multi-turn tool loops (max 10 iterations).
+ * - Continues multi-turn tool loops (configured round limit, unlimited by default).
  */
 export async function consumeBackgroundStreamWithTools(params: {
     jobId: string;

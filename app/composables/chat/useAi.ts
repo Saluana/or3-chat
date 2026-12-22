@@ -409,11 +409,10 @@ export function useChat(
 
     /**
      * Purpose:
-     * Enforces local client-side limits for conversations and daily messages.
+     * Enforces local client-side limits for conversations.
      *
      * Behavior:
      * - Checks max conversation count for new threads
-     * - Checks daily message quota
      * - Emits toast warnings when limits are exceeded
      *
      * Constraints:
@@ -429,38 +428,13 @@ export function useChat(
                 : 0;
         if (isNewThread && maxConversations > 0) {
             const threadCount = await getDb()
-                .threads.filter((thread) => thread.deleted !== true)
+                .threads.orderBy('id').filter((thread) => thread.deleted !== true).limit(maxConversations)
                 .count();
             if (threadCount >= maxConversations) {
                 toast.add({
                     title: 'Conversation limit reached',
                     description:
                         'You have reached the maximum number of conversations allowed for this instance.',
-                    color: 'warning',
-                    duration: 4000,
-                });
-                return false;
-            }
-        }
-
-        const maxMessagesPerDay =
-            typeof limits.maxMessagesPerDay === 'number'
-                ? limits.maxMessagesPerDay
-                : 0;
-        if (maxMessagesPerDay > 0) {
-            const startOfDay = new Date();
-            startOfDay.setHours(0, 0, 0, 0);
-            const startOfDaySec = Math.floor(startOfDay.getTime() / 1000);
-            const messageCount = await getDb()
-                .messages.where('created_at')
-                .aboveOrEqual(startOfDaySec)
-                .and((msg) => msg.deleted !== true)
-                .count();
-            if (messageCount >= maxMessagesPerDay) {
-                toast.add({
-                    title: 'Daily message limit reached',
-                    description:
-                        'You have reached the maximum messages per day for this instance.',
                     color: 'warning',
                     duration: 4000,
                 });
@@ -1070,7 +1044,7 @@ export function useChat(
     // END sendMessage
 
     /** Retry the latest turn, reusing a valid saved provider request when available. */
-    async function retryMessage(messageId: string, modelOverride?: string) {
+    async function retryMessage(messageId: string, modelOverride?: string, options?: import('~/utils/chat/types').ChatReasoningOptions) {
         if (disposed || loading.value || activeRequestId.value)
             return { status: 'rejected' as const, reason: disposed ? 'unavailable' as const : 'busy' as const };
         const threadId = threadIdRef.value;
@@ -1093,7 +1067,7 @@ export function useChat(
                 if (checkpoint.version !== 1)
                     return { status: 'rejected' as const, reason: 'unavailable' as const,
                         error: 'This saved attempt uses an unsupported recovery version. Update the app or edit the draft to prepare a new request.' };
-                return sendMessage({ ...checkpoint.input, model: modelOverride || checkpoint.input.model, retryRecoveryRequestId: checkpoint.request_id });
+                return sendMessage({ ...checkpoint.input, ...options, model: modelOverride || checkpoint.input.model, retryRecoveryRequestId: checkpoint.request_id });
             }
         }
         const { retryMessageImpl } = await import('~/utils/chat/useAi-internal/retry');
@@ -1109,7 +1083,7 @@ export function useChat(
                 defaultModelId: DEFAULT_CHAT_MODEL,
             },
             messageId,
-            modelOverride
+            modelOverride, options
         );
     }
 
@@ -1126,7 +1100,7 @@ export function useChat(
      */
     let activeContinuationScope: ChatRequestScope | null = null;
     function getContinuationScope(): ChatRequestScope | null { return activeContinuationScope; }
-    async function continueMessage(messageId: string, modelOverride?: string) {
+    async function continueMessage(messageId: string, modelOverride?: string, options?: import('~/utils/chat/types').ChatReasoningOptions) {
         if (disposed || loading.value || activeRequestId.value) return;
         const request = admitRequest('continue');
         const requestId = request.requestId;
@@ -1217,7 +1191,7 @@ export function useChat(
                     resetStream,
                 },
                 messageId,
-                modelOverride
+                modelOverride, options
             );
         } finally {
             if (!request.finalization && request.attached.value)
@@ -1247,6 +1221,8 @@ export function useChat(
                 activeContinuationScope = null;
             }
         }
+        const state = request.publicState.value;
+        return state.status === 'terminal' ? state.result : { status: 'detached' as const };
     }
 
     /**

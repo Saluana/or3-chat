@@ -7,6 +7,7 @@ import {
     OPENROUTER_SETUP_TEST_URL,
 } from '../providers/openrouter';
 import { createFakeProviderTransport } from '~~/shared/plugins/connections/fake-provider';
+import { readBoundedBody } from '../bounded-body';
 import { isTestableOperation } from '../setup-test';
 
 /**
@@ -18,6 +19,38 @@ import { isTestableOperation } from '../setup-test';
  * No live network call is made and no credential is required.
  */
 describe('OpenRouter connection provider qualification (4.12)', () => {
+    it('reads, scans and projects a full-sized catalog and rejects a hidden credential', async () => {
+        const data = Array.from({ length: 488 }, (_, index) => ({
+            id: `provider/model-${index}`, name: 'Test', description: 'x'.repeat(1550), context_length: 8192,
+            architecture: { input_modalities: ['text'], output_modalities: ['text'] },
+            pricing: { prompt: '0', completion: '0' }, top_provider: { context_length: 8192 },
+            supported_parameters: ['temperature'], endpoints: Array.from({ length: 5 }, () => ({
+                pricing: { prompt: '0' }, name: 'provider',
+            })),
+        }));
+        const dispatch = () => dispatchApprovedConnectionOperation({
+            provider: OPENROUTER_CONNECTION_PROVIDER, operationId: 'models.list', url: OPENROUTER_SETUP_TEST_URL,
+            grantedScopes: ['models:read'], credential: 'catalog-secret',
+            policyRequired: true, policy: {
+                connections: [{ id: 'models', provider: 'openrouter', operations: ['models.list'], scopes: ['models:read'] }],
+                destinations: [{ id: 'models', hosts: ['openrouter.ai'], methods: ['GET'], scopes: ['models:read'] }],
+            },
+            transport: async ({ maxResponseBytes }) => {
+                const raw = JSON.stringify({ data });
+                expect(raw.length).toBeGreaterThan(970_000);
+                const result = await readBoundedBody(new Response(raw), { maxBytes: maxResponseBytes });
+                if (!result.ok) throw new Error(result.message);
+                return { status: 200, headers: {}, body: result.text };
+            },
+        });
+        const result = await dispatch();
+        expect(result.status).toBe('ok');
+        expect(JSON.stringify(result)).toContain('provider/model-487');
+        expect(JSON.stringify(result).length).toBeLessThan(256 * 1024);
+        Object.assign(data[487]!.top_provider, { apiKey: 'not-for-the-plugin' });
+        await expect(dispatch()).resolves.toMatchObject({ status: 'failed', code: 'policy-denied' });
+    });
+
     it('declares mechanisms, callbacks, costs and unsupported features', () => {
         expect(OPENROUTER_CONNECTION_PROVIDER).toMatchObject({
             id: 'openrouter',

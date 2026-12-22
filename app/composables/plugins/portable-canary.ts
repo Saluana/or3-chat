@@ -22,7 +22,7 @@
  */
 
 import type { Or3PluginDefinition, PluginCommandDefinition } from '@or3/plugin-sdk';
-import { createHostPluginContext, createUnsupportedPluginClients } from '@or3/plugin-sdk/host';
+import { approvedActionHooks, approvedFilterHooks, createHostPluginContext, createUnsupportedPluginClients, trustedContributionGrant } from '@or3/plugin-sdk/host';
 import { assertPaletteCommandAvailable } from '~/core/search/command-palette/registry';
 import { evaluateReviewedPluginGrant } from '~~/shared/plugins/grant-review';
 import type { PluginGrantReviewSnapshot } from '~~/shared/plugins/grant-review';
@@ -102,6 +102,7 @@ async function validateTrustedSetup(
         return value;
     }
     const clients = noHostCalls(createUnsupportedPluginClients({ workspaceId: ticket.workspaceId }));
+    const commands = new Set<string>();
     const register: typeof clients.commands.register = (command: PluginCommandDefinition) => {
         try {
             if (controller.signal.aborted || !evaluateReviewedPluginGrant(ticket.grants, 'commands.register').allowed) block();
@@ -110,8 +111,19 @@ async function validateTrustedSetup(
             failure ??= error instanceof Error ? error : new Error('Invalid command');
             throw failure;
         }
-        return { dispose() {} };
+        commands.add(command.id);
+        return { dispose() { commands.delete(command.id); } };
     };
+    function validateHook(kind: 'action' | 'filter', name: string, callback: unknown) {
+        const approved = kind === 'action' ? approvedActionHooks : approvedFilterHooks;
+        if (controller.signal.aborted || typeof callback !== 'function' || !approved.has(name) ||
+            !evaluateReviewedPluginGrant(ticket.grants, 'hooks.register').allowed) return block();
+        if (name.startsWith('workspace.files:')) {
+            const grant = kind === 'action' ? 'files.catalog.read' : 'files.catalog.write';
+            if (!evaluateReviewedPluginGrant(ticket.grants, grant).allowed) return block();
+        }
+        return { dispose() {} };
+    }
     const features = new Set<string>(TRUSTED_HOST_FEATURES);
     const operations = definition.manifest.features.required.some(feature => feature.startsWith('or3-openrouter-'))
         ? await import('~~/shared/or-media/contribution') : null;
@@ -126,13 +138,34 @@ async function validateTrustedSetup(
             has: feature => features.has(feature), optional: feature => features.has(feature),
             require(feature) { if (!features.has(feature)) block(); }, available: features,
         },
-        hooks: { onAction: block, onFilter: block, emitAction: block },
+        hooks: {
+            onAction: (name: string, callback: unknown) => validateHook('action', name, callback),
+            onFilter: (name: string, callback: unknown) => validateHook('filter', name, callback),
+            emitAction: block,
+        },
         contributions: {
             register(contribution) {
-                if (!operations || controller.signal.aborted || registered.has(contribution.id)) return block();
+                if (controller.signal.aborted || registered.has(contribution.id)) return block();
                 try {
-                    operations.readMediaContribution(contribution, definition.manifest.features.required,
-                        grant => evaluateReviewedPluginGrant(ticket.grants, grant).allowed);
+                    const grant = trustedContributionGrant(contribution, (id) => commands.has(id));
+                    if (!evaluateReviewedPluginGrant(ticket.grants, grant).allowed) return block();
+                    switch (contribution.kind) {
+                        case 'chat.tool.client':
+                            if ('operation' in contribution.definition) {
+                                if (!operations) return block();
+                                operations.readMediaContribution(contribution, definition.manifest.features.required,
+                                    grant => evaluateReviewedPluginGrant(ticket.grants, grant).allowed);
+                            }
+                            break;
+                        case 'ui.command-palette.command':
+                            assertPaletteCommandAvailable(contribution.definition, ticket.pluginId);
+                            break;
+                        case 'ui.dashboard.card':
+                        case 'ui.pane.app':
+                        case 'ui.sidebar.section':
+                            break;
+                        default: return block();
+                    }
                 } catch { return block(); }
                 registered.add(contribution.id);
                 return { dispose() { registered.delete(contribution.id); } };
@@ -257,6 +290,7 @@ export async function runCandidateClientCanary(
     const started = await startPortableWorker({
         release: {
             releaseId: ticket.packageDigest,
+            version: ticket.version,
             pluginId: ticket.pluginId,
             packageTreeSha256: ticket.packageDigest,
             clientEntryDigest: ticket.clientEntry.digest,

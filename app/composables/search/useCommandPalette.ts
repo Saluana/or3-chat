@@ -717,6 +717,8 @@ export function useCommandPalette(): CommandPaletteController {
             announcement.value = message;
         },
         warm: async () => {
+            // Search sources register after startup. Without them, an early search finds nothing.
+            await ensureDeferredBootGroup('palette');
             await ensureCoordinator();
             if (!isOpen.value) scheduleCoordinatorIdleDispose();
         },

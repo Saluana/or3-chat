@@ -7,7 +7,7 @@ import { presentError } from '~~/shared/errors';
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { liveQuery, type Subscription } from 'dexie';
 import { getActiveWorkspaceId, getDb, getWorkspaceGeneration, subscribeActiveWorkspaceDb, type Or3DB } from '~/db/client';
-import { getPaletteHostContext } from '~/composables/search/useCommandPalette';
+import { ensurePaletteHostContext } from '~/composables/search/useCommandPalette';
 import { useSessionContext } from '~/composables/auth/useSessionContext';
 import { useResponsiveState } from '~/composables/core/useResponsiveState';
 import { getWorkspaceResourceNavigationApi } from '~/utils/workspaceResourceNavigation';
@@ -201,7 +201,10 @@ async function openChat(threadId?: string) {
             const result = await getWorkspaceResourceNavigationApi()?.openResource({ kind: 'chat', threadId: thread.id }, 'new-tab', { reuseExisting: true });
             if (!result || result.status !== 'activated') throw new Error('Could not open the chat tab.');
         } else {
-            const result = await getPaletteHostContext()?.openChat(thread.id, 'new-pane');
+            const host = await ensurePaletteHostContext();
+            scope.assertCurrent();
+            if (!current() || epoch !== subscriptionEpoch) return;
+            const result = await host?.openChat(thread.id, 'new-pane');
             if (!result || !result.ok) throw new Error('Could not open another pane.');
         }
         if (current() && epoch === subscriptionEpoch) error.value = '';

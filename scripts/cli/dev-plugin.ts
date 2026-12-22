@@ -188,14 +188,9 @@ async function run(argv: string[] = process.argv.slice(2)): Promise<number> {
         const profileRoot = pluginDevProfile(process.cwd(), root);
         const sdkArtifacts = join(profileRoot, 'sdk');
         mkdirSync(sdkArtifacts, { recursive: true, mode: 0o700 });
-        try {
-            execFileSync('bun', ['pm', 'pack', '--destination', sdkArtifacts], { cwd: sdkRoot, stdio: 'inherit' });
-        } catch (error) {
-            // Bun may exit after prepack but before postpack; restore only the
-            // SDK manifest state that its own packaging script changed.
-            execFileSync('node', ['scripts/publish-manifest.mjs', '--restore'], { cwd: sdkRoot, stdio: 'inherit' });
-            throw error;
-        }
+        execFileSync('bun', ['run', 'pack:local', '--destination', sdkArtifacts], {
+            cwd: sdkRoot, stdio: 'inherit',
+        });
         const tarball = readdirSync(sdkArtifacts).filter((name) => name.endsWith('.tgz')).sort().at(-1);
         if (!tarball) throw new Error('SDK packaging produced no tarball.');
         const { createV2Package } = await import('../../packages/plugin-sdk/src/cli/create');

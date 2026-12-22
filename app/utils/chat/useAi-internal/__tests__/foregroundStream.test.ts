@@ -150,12 +150,14 @@ describe('runForegroundStreamLoop', () => {
             expect(accumulator.state.finalized).toBe(false);
             yield { type: 'image', url: 'data:image/png;base64,Ag==' };
             yield { type: 'text', text: '\n\nAfter images.' };
+            yield { type: 'image', url: 'data:image/png;base64,Aw==' };
         });
         const persistAssistant = vi.fn(async (_patch: Record<string, unknown>) => null);
         const ctx = {
             apiKey: 'key', modelId: 'model',
             orMessages: [{ role: 'user' as const, content: [{ type: 'text' as const, text: 'go' }] }],
             modalities: ['text', 'image'], abortSignal: new AbortController().signal,
+            chatLimits: { generatedImages: 2, toolIterations: null },
             assistantId: 'assistant-images', streamId: 'stream-images', threadId: 'thread-1',
             streamAcc: accumulator, hooks: { doAction: vi.fn(async () => {}) },
             toolRegistry: { executeTool: vi.fn() }, persistAssistant,
@@ -172,7 +174,8 @@ describe('runForegroundStreamLoop', () => {
                 return;
             }
             await run;
-            const expected = first + '\n\nBetween images.\n\n' + second + '\n\nAfter images.';
+            const expected = first + '\n\nBetween images.\n\n' + second + '\n\nAfter images.\n\n1 generated image was not saved. This workspace allows 2 per reply.';
+            expect(createOrRefFile).toHaveBeenCalledTimes(2);
             await vi.waitFor(() => expect(accumulator.state.text).toBe(expected));
             expect(ctx.tailAssistant.value.text).toBe(expected);
             expect(persistAssistant).toHaveBeenLastCalledWith(expect.objectContaining({ content: expected }));

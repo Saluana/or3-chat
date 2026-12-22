@@ -14,7 +14,7 @@ import { openFilesTab, useFilesExplorerReveal, useProjectExplorerReveal } from '
 import { useIcon } from '~/composables/useIcon';
 import { useThemeOverrides } from '~/composables/useThemeResolver';
 import { useProjectTreeActions, type ProjectTreeChild, type ProjectTreeRoot } from '~/composables/projects/useProjectTreeActions';
-import { getPaletteHostContext } from '~/composables/search/useCommandPalette';
+import { ensurePaletteHostContext } from '~/composables/search/useCommandPalette';
 import {
     createExplorerFolder, explorerRevision, moveExplorerRows, planExplorerFolderRemoval,
     importPreviewExplorerRecords, readExplorerOrganization, readExplorerProjectItems, removeExplorerFolder, renameExplorerFolder, type ExplorerRevision,
@@ -350,8 +350,8 @@ function activate(node: Node, event: MouseEvent | KeyboardEvent) {
     if (!choose(node.key, event)) return;
     if (node.folder) { expand(node.key, true); return; }
     if (node.item) void run(async () => {
+        const host = await ensurePaletteHostContext();
         origin.assertCurrent();
-        const host = getPaletteHostContext();
         const item = node.item!;
         const result = item.kind === 'chat' ? await host?.openChat(node.openId ?? item.item_id, 'active')
             : item.kind === 'document' ? await host?.openDocument(item.item_id, 'active')
@@ -478,7 +478,7 @@ function selectForMenu(node: Node) {
 }
 function showInFiles(item: ExplorerItemRef) {
     void run(async () => {
-        const host = getPaletteHostContext();
+        const host = await ensurePaletteHostContext();
         if (!host) throw new Error('Files is unavailable in this workspace.');
         origin.assertCurrent();
         const result = await openFilesTab(host);

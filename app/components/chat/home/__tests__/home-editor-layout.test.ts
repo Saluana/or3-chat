@@ -262,8 +262,6 @@ it('crops a shortcut image, persists the preview and restores the previous icon'
 
 it('offers an explicit way out when local draft persistence keeps failing', async () => {
     const wrapper = await editor();
-    const ask = vi.fn().mockReturnValueOnce(false).mockReturnValueOnce(true);
-    vi.stubGlobal('confirm', ask);
     vi.mocked(writeWorkspaceHomeDraft).mockRejectedValue(Error('Quota exceeded'));
     try {
         await wrapper.get(originalRow + ' .tile-grip').trigger('click');
@@ -272,9 +270,13 @@ it('offers an explicit way out when local draft persistence keeps failing', asyn
         expect(wrapper.get('.home-edit-status').text()).toBe('Check draft storage');
         await wrapper.get('[aria-label="Close editor"]').trigger('click');
         await flushPromises();
-        expect(ask).toHaveBeenCalledWith(expect.stringContaining('Leave without saving'));
+        expect(wrapper.get('[data-home-confirm]').text()).toBe('Leave without saving');
+        await wrapper.get('[data-home-cancel]').trigger('click');
+        await flushPromises();
         expect(wrapper.emitted('update:open')).toBeUndefined();
         await wrapper.get('[aria-label="Close editor"]').trigger('click');
+        await flushPromises();
+        await wrapper.get('[data-home-confirm]').trigger('click');
         await flushPromises();
         expect(wrapper.emitted('update:open')).toEqual([[false]]);
     } finally {

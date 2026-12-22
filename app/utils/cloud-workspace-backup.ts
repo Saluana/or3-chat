@@ -13,7 +13,7 @@ import { ARCHIVE_TABLES, CloudBackupError, createCloudBackupStreamCheck, readClo
 import { MAX_SYNC_PUSH_BATCH_BYTES, syncJsonByteLength } from '~~/shared/sync/schemas';
 import { prepareSyncWrite, SyncWriteError } from '~~/shared/sync/prepare-sync-write';
 import type { PendingOp } from '~~/shared/sync/types';
-import { normalizeError } from '~~/shared/errors';
+import { MAX_AUTOMATIC_RETRY_MS, normalizeError } from '~~/shared/errors';
 import { loadFilePolicy } from '~/core/storage/file-policy';
 import { ADMIN_HEADERS } from '~/composables/admin/useAdminExtensions';
 import { hasExplorerSemantics } from '~~/shared/explorer/sync-contract';
@@ -28,7 +28,7 @@ async function retryRateLimit<T>(operation: () => Promise<T>, assertCurrent: () 
         catch (error) {
             const metadata = normalizeError(error);
             if (metadata.status !== 429 || attempt >= 4) throw error;
-            const deadline = Date.now() + Math.max(1_000, metadata.retryAfterMs ?? 60_000);
+            const deadline = Date.now() + Math.min(MAX_AUTOMATIC_RETRY_MS, Math.max(1_000, metadata.retryAfterMs ?? 60_000));
             while (Date.now() < deadline) { assertCurrent(); await new Promise(resolve => setTimeout(resolve, Math.min(250, deadline - Date.now()))); }
         }
     }

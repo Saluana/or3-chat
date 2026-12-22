@@ -64,7 +64,7 @@ export function createTrustedRecords(input: {
         }),
         onChange(listener) {
             live(); input.allow('posts.read');
-            const subscription = retryLiveQuery(() => input.db.posts.toArray(), input.db, () => input.current()).subscribe({
+            const subscription = retryLiveQuery(() => input.db.posts.count(), input.db, () => input.current()).subscribe({
                 next: () => listener(),
                 error: (cause) => { console.warn('[plugins] Post change watch stopped after storage errors:', cause); },
             });

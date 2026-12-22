@@ -1,6 +1,6 @@
 <template>
     <div
-        id="message-attachments-gallery-root"
+        :id="`message-attachments-gallery-root-${idPrefix}`"
         v-if="hashes.length"
         class="mt-3"
     >
@@ -10,7 +10,7 @@
             <div
                 v-for="(h, index) in hashes"
                 :key="`${h}-${index}`"
-                :id="`attachment-item-${index}`"
+                :id="`${idPrefix}-attachment-item-${index}`"
                 :class="[
                     'message-attachment-item relative aspect-square overflow-hidden flex items-center justify-center bg-[var(--md-surface-container-lowest)]',
                     attachmentItemProps?.class || '',
@@ -26,7 +26,7 @@
                         class="message-attachment-pdf-placeholder w-full h-full flex flex-col items-center justify-center gap-1 bg-[var(--md-surface-container-low)] text-center p-1"
                     >
                         <span
-                            class="message-attachment-pdf-label text-[10px] font-semibold tracking-wide uppercase bg-black text-white px-1 py-0.5 rounded"
+                            class="message-attachment-pdf-label text-[10px] font-semibold tracking-wide uppercase bg-(--md-inverse-surface) text-(--md-inverse-on-surface) px-1 py-0.5 rounded"
                             >PDF</span
                         >
                         <span
@@ -75,7 +75,7 @@
                 >
                     <div class="flex flex-col items-center w-full h-full">
                         <img
-                            :id="`attachment-image-${index}`"
+                            :id="`${idPrefix}-attachment-image-${index}`"
                             :src="thumbs[h].url"
                             :data-file-hash="h"
                             :width="thumbs[h].width"
@@ -103,7 +103,7 @@
                 </template>
                 <template v-else-if="thumbs[h]?.status === 'error'">
                     <div
-                        :id="`attachment-error-${index}`"
+                        :id="`${idPrefix}-attachment-error-${index}`"
                         class="message-attachment-error text-[10px] text-center px-1 text-error"
                     >
                         failed
@@ -111,7 +111,7 @@
                 </template>
                 <template v-else>
                     <div
-                        :id="`attachment-loading-${index}`"
+                        :id="`${idPrefix}-attachment-loading-${index}`"
                         class="message-attachment-loading or3-loading-delay animate-pulse text-[10px] opacity-70"
                     >
                         loading
@@ -120,10 +120,10 @@
             </div>
         </div>
         <button
-            id="btn-collapse-attachments"
+            :id="`btn-collapse-attachments-${idPrefix}`"
             v-bind="collapseButtonProps"
             :class="[
-                'col-span-full mt-1 justify-self-start text-xs underline text-[var(--md-primary)]',
+                'btn-collapse-attachments col-span-full mt-1 justify-self-start text-xs underline text-[var(--md-primary)]',
                 collapseButtonProps?.class ?? '',
             ]"
             type="button"
@@ -138,7 +138,7 @@
 <script setup lang="ts">
 import { imagePreview } from '~/utils/files/image-previews';
 import { readImageOriginal } from '~/utils/files/image-originals';
-import { reactive, watch, onBeforeUnmount } from 'vue';
+import { reactive, watch, onBeforeUnmount, useId } from 'vue';
 import { useToast } from '#imports';
 import { getFileBlob, getFileMeta } from '~/db/files';
 import { useThemeOverrides } from '~/composables/useThemeResolver';
@@ -150,6 +150,8 @@ import {
 import { getWorkspaceGeneration, subscribeActiveWorkspaceDb } from '~/db/client';
 import { isSupportedRasterMimeType } from '~~/shared/files/file-kind';
 import { knownAttachmentMeta, rememberAttachmentMeta } from '~/composables/chat/useMessageThumbnails';
+
+const idPrefix = useId();
 
 type LocalThumbState = ThumbState | { status: 'loading' };
 

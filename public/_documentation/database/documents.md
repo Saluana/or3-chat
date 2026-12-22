@@ -248,6 +248,11 @@ can request suggestions again, without replaying offline edits automatically.
 
 Document image node views capture their database, workspace generation and account when mounted. A delayed blob read cannot create or replace a preview after node removal, workspace/account changes, or a newer image request. Owned preview URLs are revoked on teardown or scope invalidation; read failures show the existing unavailable-image placeholder.
 
+When an image is selected, adding another image or a table places it directly
+after the selected image. This also applies when a document opens with its
+first image selected. If you choose several images together, the editor keeps
+them in the order you chose them.
+
 Selecting an image shows its own toolbar; the text-formatting popup appears only
 for a nonempty text selection. Image controls include alt text, a labeled Resize
 slider with a percentage, and left/center/right alignment buttons. Alignment is

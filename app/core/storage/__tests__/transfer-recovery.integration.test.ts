@@ -682,6 +682,17 @@ describe('durable storage recovery contracts', () => {
         expect(upload).toHaveBeenCalledTimes(2);
     });
 
+    it('retries within five minutes when storage asks for a much longer wait', async () => {
+        const db = await database(); await original(db);
+        vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(true);
+        const clock = installFaultClock(Date.now());
+        vi.stubGlobal('fetch', vi.fn(async () => new Response('', { status: 429, headers: { 'Retry-After': '86400' } })));
+        const executor = queue(db, provider()); executor.setWorkspaceId('ws');
+        const transfer = await executor.enqueue(hash, 'upload');
+        await until(async () => Boolean((await db.file_transfers.get(transfer!.id))?.last_error));
+        expect((await db.file_transfers.get(transfer!.id))!.retry_at! - clock.now()).toBeLessThanOrEqual(300_000);
+    });
+
     it('fences a delayed former owner before network, metadata, progress and settlement', async () => {
         const db = await database(); await original(db);
         const presign = deferred<PresignedUrlResult>();

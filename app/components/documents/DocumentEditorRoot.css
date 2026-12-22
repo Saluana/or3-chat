@@ -171,14 +171,40 @@
 .toolbar-overflow button { min-height: 2.5rem; display: flex; align-items: center; gap: 0.6rem; padding: 0.45rem 0.6rem; border-radius: var(--md-border-radius-small, var(--md-border-radius)); text-align: left; font-size: 0.78rem; }
 .toolbar-overflow button:hover { background: var(--md-surface-container); }
 
-.document-find-disclosure { flex: none; }
+.document-find-disclosure { flex: none; grid-template-columns: minmax(0, 1fr); }
 .find-bar { z-index: 9; display: flex; align-items: center; gap: 0.35rem; padding: 0.45rem 0.75rem; border-bottom: var(--md-border-width-subtle, var(--md-border-width)) solid var(--md-border-color); background: var(--md-surface-container-low); }
-.find-input { width: min(12rem, 24vw); flex: 0 0 auto; }
-.find-bar span { min-width: 4.2rem; color: var(--md-on-surface-variant); font-size: 0.7rem; text-align: center; }
-.find-bar button { min-width: 2.25rem; min-height: 2.25rem; padding: 0.35rem; border-radius: var(--md-border-radius-small, var(--md-border-radius)); font-size: 0.72rem; }
+.find-row { display: flex; align-items: center; min-width: 0; gap: inherit; flex: 0 1 22rem; }
+.find-input { flex: 1 1 0; min-width: 0; }
+.find-input :deep(input) { width: 100%; min-width: 0; }
+.find-status { flex: none; min-width: 5em; font-variant-numeric: tabular-nums; white-space: nowrap; color: var(--md-on-surface-variant); font-size: 0.7rem; text-align: center; }
+.find-bar button { flex: none; width: max-content; min-width: 2.25rem; min-height: 2.25rem; padding: 0.35rem; border-radius: var(--md-border-radius-small, var(--md-border-radius)); font-size: 0.72rem; }
 .find-bar button:hover { background: var(--md-surface-container); }
-.table-toolbar { z-index: 9; min-height: 2.85rem; display: flex; align-items: center; gap: 0.2rem; overflow-x: auto; padding: 0.35rem max(0.65rem, calc((100% - var(--editor-canvas)) / 2)); border-bottom: var(--md-border-width-subtle, var(--md-border-width)) solid var(--md-border-color); background: color-mix(in oklab, var(--md-primary-container), var(--md-surface) 86%); scrollbar-width: thin; }
-.table-toolbar-enter-active, .table-toolbar-leave-active { overflow: hidden; transition: max-height var(--app-motion-duration-medium, 200ms) var(--app-motion-easing-standard, cubic-bezier(0.4, 0, 0.2, 1)), opacity var(--app-motion-duration-medium, 200ms) var(--app-motion-easing-standard, ease), transform var(--app-motion-duration-medium, 200ms) var(--app-motion-easing-standard, cubic-bezier(0.4, 0, 0.2, 1)), padding-block var(--app-motion-duration-medium, 200ms) var(--app-motion-easing-standard, ease); }
+@container (max-width: 44rem) {
+    .find-bar { display: grid; grid-template-columns: minmax(0, 1fr) auto; padding-inline: 0.45rem; gap: 0.25rem; }
+    .find-close { grid-column: 2; grid-row: 1; }
+    .find-row + .find-row { grid-column: 1 / -1; }
+}
+/* Keep the horizontal scrollport active even during the opening transition. */
+.table-toolbar {
+    flex: none;
+    min-width: 0;
+    overflow-y: hidden;
+    overscroll-behavior-x: contain;
+    touch-action: pan-x pinch-zoom;
+    user-select: none;
+    -webkit-user-select: none;
+    z-index: 9;
+    min-height: 2.85rem;
+    display: flex;
+    align-items: center;
+    gap: 0.2rem;
+    overflow-x: auto;
+    padding: 0.35rem max(0.65rem, calc((100% - var(--editor-canvas)) / 2));
+    border-bottom: var(--md-border-width-subtle, var(--md-border-width)) solid var(--md-border-color);
+    background: color-mix(in oklab, var(--md-primary-container), var(--md-surface) 86%);
+    scrollbar-width: thin;
+}
+.table-toolbar-enter-active, .table-toolbar-leave-active { transition: max-height var(--app-motion-duration-medium, 200ms) var(--app-motion-easing-standard, cubic-bezier(0.4, 0, 0.2, 1)), opacity var(--app-motion-duration-medium, 200ms) var(--app-motion-easing-standard, ease), transform var(--app-motion-duration-medium, 200ms) var(--app-motion-easing-standard, cubic-bezier(0.4, 0, 0.2, 1)), padding-block var(--app-motion-duration-medium, 200ms) var(--app-motion-easing-standard, ease); }
 .table-toolbar-enter-from, .table-toolbar-leave-to { max-height: 0; padding-block: 0; opacity: 0; transform: translateY(-0.35rem); }
 .table-toolbar-enter-to, .table-toolbar-leave-from { max-height: 3.2rem; opacity: 1; transform: translateY(0); }
 
@@ -265,7 +291,7 @@
 .document-content :deep(.tableWrapper) { width: 100%; max-width: 100%; margin: 1.75rem 0; overflow-x: auto; border: var(--or3-prose-table-border-width) solid var(--md-border-color); border-radius: var(--md-border-radius); }
 .document-content :deep(table) { width: 100%; min-width: 38rem; border-collapse: separate; border-spacing: 0; table-layout: fixed; }
 /* The wrapper owns the outer border; draw each internal edge exactly once. */
-.document-content :deep(table :is(th, td)) { min-width: 7rem; vertical-align: top; border: 0; border-inline-end: var(--or3-prose-table-border-width) solid var(--md-border-color); border-block-end: var(--or3-prose-table-border-width) solid var(--md-border-color); }
+.document-content :deep(table :is(th, td)) { white-space: pre-wrap; overflow-wrap: anywhere; min-width: 7rem; vertical-align: top; border: 0; border-inline-end: var(--or3-prose-table-border-width) solid var(--md-border-color); border-block-end: var(--or3-prose-table-border-width) solid var(--md-border-color); }
 .document-content :deep(table :is(th, td):last-child) { border-inline-end: 0; }
 .document-content :deep(table tr:last-child > :is(th, td)) { border-block-end: 0; }
 .document-content :deep(.selectedCell::after) { background: color-mix(in oklab, var(--md-primary), transparent 86%); }
@@ -387,8 +413,6 @@
 .document-canvas { padding-top: 2.25rem; }
 .document-title-field { font-size: 2rem; }
 .document-byline { margin-bottom: 2.3rem; }
-.find-bar { overflow-x: auto; }
-.find-input { min-width: 9rem; }
 .table-toolbar { padding-inline: 0.45rem; }
 .ai-composer-dock { bottom: 0.6rem; margin-bottom: 0.6rem; }
 /* Full-screen panel (not a sheet): covers the editor stage below the toolbar. */

@@ -63,8 +63,8 @@ export type BackgroundJobTracker = {
     status: BackgroundJobStatus['status'];
     lastWorkflowVersion: number;
     lastWorkflowState?: BackgroundJobStatus['workflow_state'];
-    lastToolStateFingerprint?: string;
-    lastWorkflowFingerprint?: string;
+    persistedTools?: unknown;
+    persistedWorkflow?: unknown;
     lastContent: string;
     lastAttempt?: number;
     /** Last valid request measurement, retained across missing/malformed snapshots. */

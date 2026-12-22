@@ -612,6 +612,29 @@ describe('useChat background detach race', () => {
         loadHistoryMock.mockReset().mockResolvedValue(undefined);
     });
 
+    it.each([true, false])('uses the selected reasoning effort on send and retry, background=%s', async background => {
+        runtimeConfigRef.value.public.backgroundStreaming.enabled = background;
+        catalogModelsRef.value = [{ id: 'test-model', name: 'T', supported_parameters: ['reasoning'], reasoning: { supported_efforts: ['low', 'medium', 'high'], default_effort: 'medium' } }];
+        resolveContextModelMock.mockImplementation(async (selectedModelId: string) => ({ ok: true as const, modelId: selectedModelId, selectedModelId,
+            source: 'openrouter-live' as const, metadata: { context_length: 1_048_576 }, model: catalogModelsRef.value[0] }) as never);
+        const seen: Record<string, unknown> = {};
+        const capture = (key: string) => {
+            if (background) startBackgroundStreamMock.mockImplementationOnce(async (a: any) => { seen[key] = a.reasoning ?? null; throw new Error('stop here'); });
+            else runForegroundStreamLoopMock.mockImplementationOnce(async (a: any) => { seen[key] = a.reasoning ?? a.input?.reasoning ?? null; });
+        };
+        vi.resetModules();
+        const { useChat } = await import('~/composables/chat/useAi');
+        const scope = effectScope();
+        const chat = scope.run(() => useChat([], 'thread-1'))!;
+        capture('send');
+        await chat.sendMessage('hello', { ...messageOptions(), thinking: true, reasoningEffort: 'high' });
+        messagesByThreadMock.mockImplementation(async (threadId) => [...messageStore.values()].filter((row) => row.thread_id === threadId));
+        capture('retry');
+        await chat.retryMessage('user-msg-1', 'test-model', {thinking:true,reasoningEffort:'high'});
+        expect(seen).toEqual({send:{effort:"high"}, retry:{effort:"high"}});
+        chat.dispose(); scope.stop();
+    });
+
     it.each(['explicit', 'string', 'object'])('resolves defaults only for model-less new sends (%s)', async form => {
         const { useChat } = await import('~/composables/chat/useAi');
         const scope = effectScope();

@@ -10,6 +10,8 @@
 import type { PluginGrantReviewSnapshot } from '../grant-review';
 import { evaluateReviewedPluginGrant } from '../grant-review';
 import {
+    capabilityDeadlineMs,
+    MAX_PAID_CALL_MS,
     ContainmentBudgetLedger,
     resolveContainmentBudgets,
     type ContainmentBudgets,
@@ -277,6 +279,12 @@ export class WorkerIsolationRuntime {
     #bootstrapReady = false;
     #bootstrapFailure: string | null = null;
     #bootstrapWaiters = new Set<(outcome: { readonly ready: boolean; readonly failure: string | null }) => void>();
+    #events = 0;
+    #eventWindowStart = -Infinity;
+    #windowEvents = 0;
+    #windowLogs = 0;
+    #paidCalls = 0;
+    #draining = false;
     #activationTimer: ReturnType<typeof setTimeout> | null = null;
     #budgetReason: string | null = null;
 
@@ -310,12 +318,9 @@ export class WorkerIsolationRuntime {
         const budgetPort: HostRpcBudgetPort = {
             admitCall: () => this.#ledger.admitCall(),
             releaseCall: () => this.#ledger.releaseCall(),
-            // Only the reviewed image method gets a longer ceiling. Respect
-            // stricter explicit host budgets and keep other RPC deadlines intact.
-            clampDeadlineMs: (requested, method) => this.#clampDeadlineMs(
+            clampDeadlineMs: (requested, method, params) => this.#clampDeadlineMs(
                 requested,
-                method === 'ai.images.generate' && options.budgets?.defaultCallDeadlineMs === undefined
-                    ? 105_000 : this.#budgets.defaultCallDeadlineMs
+                options.budgets?.defaultCallDeadlineMs ?? capabilityDeadlineMs(method, params)
             ),
             onTerminalBreach: ({ kind, message }) => {
                 this.#budgetReason = message;
@@ -354,9 +359,12 @@ export class WorkerIsolationRuntime {
                 this.#postToWorker(envelope);
             },
             maxInFlight: options.maxInFlight ?? this.#budgets.maxConcurrentCalls,
-            defaultDeadlineMs: options.defaultDeadlineMs ?? this.#budgets.defaultCallDeadlineMs,
+            // An inbound UI action can await a paid capability before answering.
+            defaultDeadlineMs: options.defaultDeadlineMs ?? options.budgets?.defaultCallDeadlineMs ??
+                (this.#capabilityNames.some(method => method === 'ai.complete' || method === 'ai.images.generate')
+                    ? MAX_PAID_CALL_MS + 1000 : this.#budgets.defaultCallDeadlineMs),
             // Host→plugin ids are prefixed so a cancel cannot target the wrong side.
-            idPrefix: `hp-${options.pluginId}`,
+            idPrefix: 'hp',
             now: options.now,
         });
     }
@@ -482,7 +490,7 @@ export class WorkerIsolationRuntime {
         this.#startActivationWatchdog();
         this.#postToWorker(
             createRpcEvent({
-                id: `boot-${this.#pluginId}`,
+                id: 'runtime-bootstrap',
                 name: 'runtime.bootstrap',
                 payload: {
                     pluginId: this.#pluginId,
@@ -592,8 +600,21 @@ export class WorkerIsolationRuntime {
                 return;
             }
             this.#budgetReason = decision.message;
+            if (this.#paidCalls > 0) {
+                // No new work during drain. Bound even a transport ignoring cancellation.
+                this.#draining = true;
+                this.#activationTimer = setTimeout(() => this.#reportCrash('budget-exceeded:activation-ms', true), MAX_PAID_CALL_MS + 1000);
+                return;
+            }
             this.#reportCrash(`budget-exceeded:${decision.kind}`, true);
         }, this.#budgets.maxActivationMs);
+    }
+
+    /** Once the last paid call settles, let the worker consume it and publish a final render. */
+    #finishDraining(): void {
+        if (!this.#draining || this.#paidCalls > 0 || !this.#worker) return;
+        if (this.#activationTimer) clearTimeout(this.#activationTimer);
+        this.#activationTimer = setTimeout(() => this.#reportCrash('budget-exceeded:activation-ms', true), 1000);
     }
 
     #postToWorker(envelope: RpcEnvelope): void {
@@ -648,7 +669,19 @@ export class WorkerIsolationRuntime {
         }
 
         if (parsed.envelope.kind === 'request') {
-            await this.#broker.dispatch(parsed.envelope);
+            const request = parsed.envelope;
+            if (this.#draining || (this.#paidCalls && this.#ledger.snapshot().activationMs >= this.#budgets.maxActivationMs)) {
+                this.#postToWorker({ v: 1, kind: 'error', id: request.id, code: 'budget-exceeded', message: 'Activation is ending' });
+                return;
+            }
+            const paid = request.method === 'ai.complete' || request.method === 'ai.images.generate';
+            if (paid) this.#paidCalls++;
+            try {
+                await this.#broker.dispatch(request);
+            } finally {
+                if (paid) this.#paidCalls--;
+                this.#finishDraining();
+            }
             return;
         }
         if (parsed.envelope.kind === 'cancel') {
@@ -663,6 +696,16 @@ export class WorkerIsolationRuntime {
             return;
         }
         if (parsed.envelope.kind === 'event') {
+            const now = this.#now();
+            if (now - this.#eventWindowStart >= 1000) {
+                this.#eventWindowStart = now;
+                this.#windowEvents = 0;
+                this.#windowLogs = 0;
+            }
+            if (++this.#events > 10_000 || ++this.#windowEvents > 200) {
+                this.#reportCrash('budget-exceeded:events', true);
+                return;
+            }
             if (this.#handleBootstrapEvent(parsed.envelope)) {
                 return;
             }
@@ -709,6 +752,14 @@ export class WorkerIsolationRuntime {
      * trees are reported, never rendered.
      */
     #handlePluginEvent(event: RpcEventEnvelope): boolean {
+        if (event.name === 'runtime.log') {
+            const { level, message } = event.payload;
+            if (++this.#windowLogs <= 20 && typeof message === 'string' &&
+                typeof level === 'string' && ['debug', 'info', 'warn', 'error'].includes(level)) {
+                this.#deliverEvent({ status: 'forwarded', name: event.name, payload: { level, message: message.slice(0, 2000) } });
+            }
+            return true;
+        }
         if (event.name === UI_RENDER_EVENT) {
             const viewId = event.payload.viewId;
             if (viewId !== undefined && (typeof viewId !== 'string' || !/^chat-home:[a-z0-9-]{1,80}$/.test(viewId))) {
@@ -757,6 +808,10 @@ export class WorkerIsolationRuntime {
                     name: event.name,
                     reason: `Grant ${requiredGrant} was not approved (${decision.reason})`,
                 });
+                return true;
+            }
+            if (this.#contributions.size >= 32 && !this.#contributions.has(validated.contribution.contributionId)) {
+                this.#reportCrash('budget-exceeded:contributions', true);
                 return true;
             }
             this.#contributions.set(

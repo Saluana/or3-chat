@@ -5,6 +5,9 @@ workspace — chats, documents, projects, system prompts, images, saved files,
 dashboard pages, installed plugins, and plugin records — and runs commands without leaving the
 keyboard. Saved-file text coverage is bounded and shown in the results.
 
+When you ask chat to search just after opening the workspace, it waits for the
+search sources to register before looking for matches.
+
 ## Opening it
 
 - Press **Cmd+K** (macOS) or **Ctrl+K** (Windows/Linux) anywhere in the

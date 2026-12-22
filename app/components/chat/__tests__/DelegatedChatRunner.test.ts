@@ -49,11 +49,11 @@ it('uses the existing retry path without sending an extra user turn', async () =
     chat.retryMessage.mockResolvedValue({ status: 'complete' });
     const result = queueDelegatedChat({ threadId: 'retry-child', workspaceId: getActiveWorkspaceId() ?? 'local',
         workspaceGeneration: getWorkspaceGeneration(), assertOrigin: () => {}, retryMessageId: 'turn',
-        content: '', model: 'test/model', thinking: false, signal: new AbortController().signal });
+        content: '', model: 'test/model', thinking: true, reasoningEffort: 'high', signal: new AbortController().signal });
     const wrapper = mount(DelegatedChatRunner, { props: { job: delegatedChatJobs()[0]! } });
     try {
         expect(await result).toMatchObject({ status: 'complete' });
-        expect(chat.retryMessage).toHaveBeenCalledWith('turn', 'test/model');
+        expect(chat.retryMessage).toHaveBeenCalledWith('turn', 'test/model', { thinking: true, reasoningEffort: 'high' });
         expect(chat.sendMessage).not.toHaveBeenCalled();
     } finally { wrapper.unmount(); }
 });

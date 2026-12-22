@@ -41,7 +41,7 @@ const extractUserText = (originalText: unknown): string => {
 export async function retryMessageImpl(
     ctx: RetryMessageContext,
     messageId: string,
-    modelOverride?: string
+    modelOverride?: string, options?: import('~/utils/chat/types').ChatReasoningOptions
 ): Promise<SendResult | undefined> {
     if (ctx.loading.value || !ctx.threadIdRef.value) return undefined;
 
@@ -123,6 +123,7 @@ export async function retryMessageImpl(
         const retryHistory = projectTranscriptForOpenRouter(storedMessagesToCanonicalTranscript(retainedRows));
 
         const result = await ctx.sendMessage(extractUserText(originalTextRaw), {
+            ...options,
             model: modelOverride || ctx.defaultModelId,
             file_hashes: hashes,
             files: [],

@@ -67,9 +67,9 @@ export interface HostSessionAuthorityOptions {
 
 let sessionCounter = 0;
 
-function defaultSessionId(pluginId: string, generation: number): string {
+function defaultSessionId(_pluginId: string, generation: number): string {
     sessionCounter += 1;
-    return `sess-${pluginId}-${generation}-${sessionCounter.toString(36)}-${Date.now().toString(36)}`;
+    return `sess-${generation}-${sessionCounter.toString(36)}-${Date.now().toString(36)}`;
 }
 
 /**

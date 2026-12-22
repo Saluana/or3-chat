@@ -171,11 +171,11 @@ function persistEnabledStates() {
 }
 
 /**
- * Validate arguments against a JSON schema.
- * Returns { valid: true } on success, { valid: false, error: string } on failure.
- */
-/**
  * Execute a handler with timeout protection.
+ *
+ * Cancellation stops waiting for the handler. It cannot undo a dispatched
+ * write. Callers must recheck authorization before releasing the result
+ * and distinguish withheld output from rejection before dispatch.
  */
 async function withTimeout(
     handler: (signal: AbortSignal) => Promise<string> | string,
@@ -628,9 +628,9 @@ export function useToolRegistry() {
                     execution.result = await filterProjectToolResult(projectScope, context.threadId, projectOwner, toolName, execution.result);
                 }
             }
-        } catch (error) {
+        } catch {
             if (dispatch.connectorWriteDispatched) return uncertain();
-            return { result: null, toolName, error: toolExecutionErrorMessage(error), timedOut: false };
+            return { result: null, toolName, error: 'Tool ran but the result was withheld. Verify the outcome before retrying.', timedOut: false };
         } finally {
             // Refreshing earlier can invalidate the very binding that produced this result.
             void refreshCatalog?.();

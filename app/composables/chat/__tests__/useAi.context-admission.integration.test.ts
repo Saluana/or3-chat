@@ -738,6 +738,27 @@ describe('native context admission at the actual durable boundary', () => {
 
     // Diagnostics must not block valid provider input, and a prepared receipt
     // must distinguish a held dispatch, successful acceptance and network failure.
+    it('dispatches project round 33 and keeps the newest 32 receipts', async () => {
+        const db = getDb();
+        await db.projects.put({ id: 'project', name: 'Project', data: [], clock: 1, created_at: 1, updated_at: 1, deleted: false });
+        const thread = await createThreadInDb(db, { title: 'Project rounds', project_id: 'project' });
+        db.messages.hook('creating', (_, row) => {
+            if (row.role !== 'assistant') return;
+            row.data = { ...(typeof row.data === 'object' ? row.data : {}), project_context_iterations: Array.from({ length: 32 }, (_, index) => ({
+                request_id: String(index), project_id: 'project', request_state: 'accepted', instructions: false,
+                brief: false, memory_count: 0, source_changes: [], chat_changes: [],
+            })) };
+        });
+        expect(await chat(thread.id).sendMessage('Round 33', { model: 'fixture/model' })).toMatchObject({ status: 'complete' });
+        const rows = await db.messages.where('thread_id').equals(thread.id).toArray();
+        const data = rows.find(row => row.role === 'assistant')?.data as Record<string, unknown>;
+        expect(data.project_context_iteration_count).toBe(33);
+        const history = data.project_context_iterations as Array<{ request_id: string; request_state: string }>;
+        expect(history).toHaveLength(32);
+        expect(history[0]?.request_id).toBe('1');
+        expect(history.at(-1)?.request_state).toBe('accepted');
+    });
+
     it('bounds large saved memory in provider input and its diagnostic preview budget', async () => {
         const db = getDb();
         await db.projects.put({ id: 'project', name: 'Project', data: [], clock: 1, created_at: 1, updated_at: 1, deleted: false });
@@ -1206,7 +1227,7 @@ describe('native context admission at the actual durable boundary', () => {
             selection.selectedModel.value = 'fixture/explicit';
             selection.modelVariant.value = 'nitro';
             await vi.waitFor(async () => expect((await db.kv.where('name').equals('chat-model:' + thread.id).first())?.value)
-                .toBe(JSON.stringify({ model: 'fixture/explicit', variant: 'nitro' })));
+                .toBe(JSON.stringify({ model: 'fixture/explicit', variant: 'nitro', thinking: true })));
             await moveChatToProject(captureProjectOperation(), thread.id, 'first-project');
             await new Promise(resolve => setTimeout(resolve, 20));
             expect(wrapper.text()).toBe('fixture/explicit');
@@ -1887,6 +1908,25 @@ describe('native context admission at the actual durable boundary', () => {
         expect(await getDb().threads.count()).toBe(0); expect(await getDb().messages.count()).toBe(0);
         expect(external.bodies).toEqual([]);
     });
+    it('cancels an ordinary first send during thread preparation without leaving a conversation', async () => {
+        const owner = chat();
+        const entered = Promise.withResolvers<void>();
+        const gate = Promise.withResolvers<void>();
+        useHooks().addAction('db.threads.create:action:before', async () => {
+            entered.resolve();
+            await gate.promise;
+        });
+        const sending = owner.sendMessage('Cancel during thread creation', { model: 'fixture/model' });
+        await entered.promise;
+        const aborting = owner.abort();
+        gate.resolve();
+        await aborting;
+        expect(await sending).toMatchObject({ status: 'aborted' });
+        expect(await getDb().threads.count()).toBe(0);
+        expect(await getDb().messages.count()).toBe(0);
+        expect(external.bodies).toEqual([]);
+    });
+
     it('reports cancellation during model readiness as aborted and leaves the full draft uncommitted', async () => {
         let release!: () => void; let entered!: () => void;
         external.catalogGate = new Promise<void>((resolve) => { release = resolve; });

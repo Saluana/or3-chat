@@ -18,15 +18,14 @@ describe('attachment intake cancellation', () => {
         const upload = Promise.withResolvers<void>();
         vi.mocked(persistAttachment).mockReset().mockReturnValue(upload.promise);
         const files = Array.from({ length: 5 }, (_, i) => new File(['test'], `${i}.png`, { type: 'image/png' }));
-        const paste = intake.handlePaste({
-            preventDefault: vi.fn(),
-            clipboardData: { items: files.map(file => ({ type: file.type, getAsFile: () => file })) },
-        } as unknown as ClipboardEvent);
-        const pending = files.slice(1).map(file => intake.processAttachment(file));
+        const batch = intake.processFiles(files);
+        // File selection reserves every placeholder before starting the three write lanes.
+        await Promise.resolve();
         const draft = [...intake.attachments.value];
         try {
             expect(draft).toHaveLength(5);
             expect(draft.every(file => file.status === 'pending')).toBe(true);
+            expect(persistAttachment).toHaveBeenCalledTimes(3);
             if (reason === 'disposal') scope.stop();
             else tab.value = 'second';
             for (const file of draft) {
@@ -35,9 +34,9 @@ describe('attachment intake cancellation', () => {
             }
         } finally {
             upload.resolve();
-            await Promise.all([paste, ...pending]);
+            await batch;
             scope.stop();
         }
-        expect(persistAttachment).toHaveBeenCalledTimes(5);
+        expect(persistAttachment).toHaveBeenCalledTimes(3);
     });
 });

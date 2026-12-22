@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import type { OpenRouterModel } from '../../shared/openrouter/types';
 import { readFile, writeFile } from 'node:fs/promises';
 import { completeWelcomeOnboarding } from '../../scripts/release/browser-onboarding.mjs';
 
@@ -8,6 +9,29 @@ test.skip(
 );
 
 const chatPage = '/__or3-chat-journey-test';
+
+// Exercise SDK decoding and the workspace-scoped cache. A connection with
+// a saved key cannot import the old anonymous localStorage catalog.
+async function routeModels(page: Page, models: OpenRouterModel[], onRequest?: () => void) {
+    const data = models.map(model => ({
+        canonical_slug: model.id, created: 1, default_parameters: null, per_request_limits: null,
+        supported_voices: null, endpoints: ['/api/v1/chat/completions'], links: { details: '/fixture/' + model.id },
+        supported_parameters: [], pricing: { prompt: '', completion: '' },
+        ...model,
+        architecture: { modality: null, input_modalities: ['text'], output_modalities: ['text'], ...model.architecture },
+        top_provider: { is_moderated: false, context_length: model.context_length, ...model.top_provider },
+    }));
+    await page.route('**/api/__or3-e2e/models*', route => {
+        onRequest?.();
+        return route.fulfill({ json: { data, links: { next: null }, total_count: data.length } });
+    });
+}
+
+async function openPlainChat(page: Page, query: string) {
+    await routeModels(page, [{ id: 'journey/plain', name: 'Plain fixture model', context_length: 8192,
+        supported_parameters: ['temperature'], architecture: { input_modalities: ['text'], output_modalities: ['text'] } }]);
+    await page.goto(`${chatPage}?model=plain&${query}`);
+}
 
 test('the decision model chooses a saved, default, or disabled system prompt for the first message', async ({ page }, info) => {
     test.setTimeout(120_000);
@@ -154,19 +178,12 @@ test('the decision model chooses a saved, default, or disabled system prompt for
 
 test('disconnected welcome keeps editor history and loads settings on first opening', async ({ page }, info) => {
     let catalogRequests = 0;
-    // The journey harness points OpenRouter at its local `/api/__or3-e2e` base.
-    await page.route(/\/(?:api\/v1|api\/__or3-e2e)\/models(?:[?#]|$)/, async route => {
-        catalogRequests++;
-        await route.fulfill({ json: { data: [{ id: 'openai/gpt-4o-mini', canonical_slug: 'openai/gpt-4o-mini', name: 'GPT-4o mini',
-            created: 1, default_parameters: null, per_request_limits: null, supported_voices: null, endpoints: ['/api/v1/chat/completions'],
-            links: { details: '/fixture/gpt-4o-mini' },
-            top_provider: { context_length: 128000, max_completion_tokens: 8192, is_moderated: false },
-            context_length: 128000, architecture: { modality: 'text->text', input_modalities: ['text'], output_modalities: ['text'] },
-            supported_parameters: ['tools'], pricing: { prompt: '0', completion: '0' } }], links: { next: null }, total_count: 1 } });
-    });
+    await routeModels(page, [{ id: 'openai/gpt-4o-mini', name: 'GPT-4o mini', context_length: 128000,
+        top_provider: { max_completion_tokens: 8192 }, supported_parameters: ['tools'], pricing: { prompt: '0', completion: '0' } }],
+        () => { catalogRequests++; });
     await page.goto('/chat');
     const input = page.getByRole('textbox', { name: 'Message input' });
-    await expect(input).toBeVisible();
+    await expect(input).toBeVisible({ timeout: 30_000 });
     await input.fill('Immediate typing stays smooth');
     await input.press('ControlOrMeta+z');
     await expect(input).toBeEmpty();
@@ -676,8 +693,10 @@ test.describe('chat draft storage recovery faults', () => {
         await page.evaluate(() => (window as unknown as { interruptedDraftSave: { repair: () => Promise<void> } }).interruptedDraftSave.repair());
         await expect.poll(() => savedTexts(page)).toContain(marker);
         await page.reload();
-        await expect(input).toBeVisible({ timeout: 60_000 });
-        expect(await page.evaluate(expected => document.querySelector('[aria-label="Message input"]')?.textContent === expected, marker)).toBe(true);
+        // The editor mounts before the asynchronous draft restore finishes. Compare the full
+        // string (including trailing whitespace) without printing a 126 KB diff on failure.
+        await expect.poll(() => input.evaluate((editor, expected) => editor.textContent === expected, marker),
+            { timeout: 60_000 }).toBe(true);
         expect(dialogs).toEqual(['beforeunload']);
         const path = info.outputPath('interrupted-large-draft.json');
         await writeFile(path, JSON.stringify({ chars: marker.length, dialogs, recoveredChars: (await input.innerText()).length,
@@ -689,16 +708,21 @@ test.describe('chat draft storage recovery faults', () => {
         const input = page.getByRole('textbox', { name: 'Message input' });
         const marker = 'Synthetic pending image draft'; await input.fill(marker);
         await expect.poll(() => savedTexts(page)).toContain(marker);
-        await page.evaluate(() => {
+        await page.evaluate(image => {
             const digest = crypto.subtle.digest.bind(crypto.subtle);
             let release!: () => void; const gate = new Promise<void>(resolve => { release = resolve; });
             const probe = { entered: 0, completed: false, release };
             crypto.subtle.digest = async (...args: Parameters<typeof digest>) => {
-                if (probe.entered === 0) { probe.entered++; await gate; const result = await digest(...args); probe.completed = true; return result; }
+                const input = args[1];
+                if (probe.entered === 0 && input instanceof ArrayBuffer && input.byteLength === image.length
+                    && new Uint8Array(input).every((byte, index) => byte === image[index])) {
+                    probe.entered++; await gate;
+                    const result = await digest(...args); probe.completed = true; return result;
+                }
                 return digest(...args);
             };
             (window as unknown as { pendingImageDraft: typeof probe }).pendingImageDraft = probe;
-        });
+        }, Array.from(fixturePng.buffer));
         const chooser = page.waitForEvent('filechooser');
         await page.getByRole('button', { name: 'Add attachments', exact: true }).click();
         await (await chooser).setFiles(fixturePng);
@@ -803,13 +827,17 @@ test.describe('chat draft storage recovery faults', () => {
         await input.fill(marker); await expect.poll(() => savedTexts(page)).toContain(marker);
         const second = { ...fixturePng, name: 'synthetic-second-composer.png',
             buffer: Buffer.concat([fixturePng.buffer, Buffer.from('synthetic-second-composer-file')]) };
-        await page.evaluate(() => {
-            const put = IDBObjectStore.prototype.put; let blobWrites = 0;
+        await page.evaluate(secondSize => {
+            // Hashing runs concurrently. Target the second fixture regardless of write order.
+            const put = IDBObjectStore.prototype.put; let failed = false;
             IDBObjectStore.prototype.put = function (...args: Parameters<typeof put>) {
-                if (this.name === 'current_file_blobs' && ++blobWrites === 2) throw new DOMException('Synthetic second composer file quota', 'QuotaExceededError');
+                if (this.name === 'current_file_blobs' && !failed && args[0]?.blob?.size === secondSize) {
+                    failed = true;
+                    throw new DOMException('Synthetic second composer file quota', 'QuotaExceededError');
+                }
                 return put.apply(this, args);
             };
-        });
+        }, second.buffer.length);
         const chooser = page.waitForEvent('filechooser');
         await page.getByRole('button', { name: 'Add attachments', exact: true }).click();
         await (await chooser).setFiles([fixturePng, second]);
@@ -1412,7 +1440,13 @@ test('Home shows pinned chats and documents only in Pinned', async ({ page }) =>
     const navigation = page.getByRole('complementary', { name: 'Navigation' });
     const titles = ['Saffron project chat', 'Workspace evidence'];
     const row = (title: string) => navigation.getByRole('button', { name: `Open ${title}`, exact: true });
+    async function expectSingleRow(title: string) {
+        // Outgoing and incoming rows briefly coexist while changing sections or filtering.
+        await expect(row(title)).toHaveCount(1);
+        await expect(row(title)).toBeVisible();
+    }
     async function changePin(title: string, action: 'Pin' | 'Unpin') {
+        await expectSingleRow(title);
         await row(title).hover();
         await navigation.getByRole('button', { name: `Actions for ${title}`, exact: true }).click();
         await page.getByRole('button', { name: action, exact: true }).click();
@@ -1426,16 +1460,16 @@ test('Home shows pinned chats and documents only in Pinned', async ({ page }) =>
     const search = navigation.getByRole('textbox', { name: 'Filter sidebar by title', exact: true });
     await search.fill(titles[1]!);
     await expect(row(titles[0]!)).toHaveCount(0);
-    await expect(row(titles[1]!)).toBeVisible();
+    await expectSingleRow(titles[1]!);
     await search.clear();
-    await expect(row(titles[0]!)).toBeVisible();
+    await expectSingleRow(titles[0]!);
 
     await pinned.click();
     for (const title of titles) await expect(row(title)).toHaveCount(0);
     await pinned.click();
     for (const title of titles) await changePin(title, 'Unpin');
     await expect(pinned).toHaveCount(0);
-    for (const title of titles) await expect(row(title)).toBeVisible();
+    for (const title of titles) await expectSingleRow(title);
 });
 
 test('sidebar chat and document switching keeps the workspace mounted without a page reload', async ({ page }, info) => {
@@ -1599,7 +1633,7 @@ for (const theme of ['blank', 'retro', 'cyberpunk']) for (const mode of ['light'
         });
         await scroller.getByRole('button', { name: 'Today', exact: true }).click();
         await expect(first).toHaveCount(0);
-        expect(await page.evaluate(() => (window as unknown as { __sidebarExitAnimation: string }).__sidebarExitAnimation)).toBe('sidebar-item-exit');
+        expect(await page.evaluate(() => (window as unknown as { __sidebarExitAnimation: string }).__sidebarExitAnimation)).toBe('or3-row-away');
         await scroller.getByRole('button', { name: 'Today', exact: true }).click();
         await expect(first).toHaveCSS('opacity', '1');
     }
@@ -1699,7 +1733,7 @@ test('an unsent draft and its attachment survive a reload and stay with their wo
     await expect(input).toHaveText('');
     await expect(page.getByTestId('draft-saved-versions')).toHaveCount(0);
     const screenshotPath = info.outputPath('quiet-composer-after-recovery.png');
-    await page.locator('#chat-input-main').screenshot({ path: screenshotPath, animations: 'disabled' });
+    await page.locator('[data-chat-input]').screenshot({ path: screenshotPath, animations: 'disabled' });
     await info.attach('quiet-composer-after-recovery', { path: screenshotPath, contentType: 'image/png' });
 });
 
@@ -1764,7 +1798,7 @@ test('compaction chat memory lives under system prompt in settings, with working
     await page.goto(`${chatPage}?compaction=1&presentation=1&native=1`);
     await settledCompactionSummaryId(page, 60_000);
     await expect(page.locator('[data-compaction-card]')).toBeVisible();
-    await expect(page.locator('#chat-input-main [data-context-actions]')).toHaveCount(0);
+    await expect(page.locator('[data-chat-input] [data-context-actions]')).toHaveCount(0);
     await page.getByRole('button', { name: 'Settings', exact: true }).click();
     const memory = page.getByRole('region', { name: 'Conversation memory', exact: true });
     await expect(memory).toBeVisible();
@@ -1801,7 +1835,9 @@ test('compaction chat memory lives under system prompt in settings, with working
     await info.attach('chat-memory-settings', { path: shot, contentType: 'image/png' });
     await memory.getByRole('button', { name: 'Version history', exact: true }).click();
     await page.getByRole('button', { name: /Original conversation/ }).click();
-    await expect(page.locator('[data-compaction-card]')).toHaveCount(0);
+    await expect(page.getByRole('tab', { selected: true })).toHaveText('Launch checklist');
+    await expect.poll(() => revealFirstMessage(page)).toBe(true);
+    await expect(visibleMessageList(page).locator('[data-compaction-card]')).toHaveCount(0);
 });
 test('auto-compaction threshold slider follows the toggle and persists 10 percent steps', async ({ page }, info) => {
     test.setTimeout(120_000);
@@ -1881,7 +1917,9 @@ test('compaction composer meter updates configuration, media and accessible warn
     await outside(() => input.fill('Short draft after the threshold checks.'));
     const beforePrompt = await percent();
     await page.getByRole('button', { name: 'System prompt for this chat', exact: true }).click();
-    await page.getByRole('option', { name: /^Meter selected prompt/ }).click();
+    await page.getByRole('button', { name: /^Meter selected prompt/ }).click();
+    await page.getByRole('button', { name: 'Switch to Meter selected prompt', exact: true }).click();
+    await expect(memory).toBeVisible();
     await closeSettings();
     await settle(); expect(await percent()).toBeGreaterThan(beforePrompt);
     const beforeTool = await percent(); await outside(() => page.getByTestId('fixture-meter-tool').click()); await expect.poll(percent).toBeGreaterThan(beforeTool);
@@ -1895,7 +1933,9 @@ test('compaction composer meter updates configuration, media and accessible warn
     await outside(() => input.fill('Budget context. '.repeat(3000)));
     await expect.poll(percent).toBeGreaterThan(10); const originalModel = await percent();
     await page.getByRole('button', { name: 'Current model', exact: true }).click({ timeout: 5000 });
-    await page.getByRole('option', { name: /^Larger meter model/ }).click({ timeout: 5000 });
+    await page.getByRole('button', { name: /^Larger meter model/ }).click();
+    await page.getByRole('button', { name: 'Switch to Larger meter model', exact: true }).click();
+    await expect(memory).toBeVisible();
     await settle(); await expect.poll(percent).toBeLessThan(originalModel);
     expect(await page.evaluate(() => JSON.parse(localStorage.getItem('or3:e2e:compaction-requests') ?? '[]'))).toEqual([]);
     await info.attach('composer-meter-receipt', { contentType: 'application/json', body: JSON.stringify({ colors, assertions: ['69/70/89/90 computed theme colors', 'reply aria text', 'optional maximum', 'prompt', 'tool schema', 'add/remove image', 'larger model', 'zero inference'] }) });
@@ -1919,7 +1959,7 @@ test('compaction media meter estimates inherited historical image cost without a
 });
 test('PageShell compaction families retain keyboard expansion and child-only search across sidebar consumers', async ({ page }, info) => {
     test.setTimeout(120_000);
-    await page.addInitScript(() => localStorage.setItem('openrouter_model_catalog_v1', JSON.stringify({ data: [{ id: 'scripted-no-tools', name: 'Scripted model without tools', context_length: 32768, supported_parameters: [], architecture: { input_modalities: ['text'], output_modalities: ['text'] } }], fetchedAt: Date.now() })));
+    await routeModels(page, [{ id: 'scripted-no-tools', name: 'Scripted model without tools', context_length: 32768, supported_parameters: [], architecture: { input_modalities: ['text'], output_modalities: ['text'] } }]);
     await page.setViewportSize({ width: 1440, height: 1000 });
     await page.route('**openrouter.ai/**', (route) => route.abort());
     await page.goto(`${chatPage}?compaction=1&presentation=1&native=1`);
@@ -1972,7 +2012,7 @@ test('PageShell compaction families retain keyboard expansion and child-only sea
         await page.getByRole('button', { name: 'Model variant', exact: true }).click();
         await page.getByRole('option', { name: new RegExp(`^${name}`) }).click();
         await page.getByRole('button', { name: 'Close chat settings', exact: true }).click();
-        await expect(page.getByRole('dialog', { name: 'Settings', exact: true })).toHaveCount(0);
+        await expect(page.getByRole('button', { name: 'Close chat settings', exact: true })).toHaveCount(0);
     };
     await selectVariant('Nitro');
     await page.getByTestId('fixture-hold-summary').check();
@@ -2218,7 +2258,7 @@ test.afterEach(async ({ page }, info) => {
 
 test('native context recovery retains saved identities after reload', async ({ page }, info) => {
     test.setTimeout(120_000);
-    await page.addInitScript(() => localStorage.setItem('openrouter_model_catalog_v1', JSON.stringify({ data: [{ id: 'context-fixture-large', name: 'context-fixture-large', context_length: 1000000, supported_parameters: ['tools'], architecture: { input_modalities: ['text'], output_modalities: ['text'] } }], fetchedAt: Date.now() })));
+    await routeModels(page, [{ id: 'context-fixture-large', name: 'context-fixture-large', context_length: 1000000, supported_parameters: ['tools'], architecture: { input_modalities: ['text'], output_modalities: ['text'] } }]);
     await page.route('**openrouter.ai/**', (route) => route.abort());
     await page.goto(`${chatPage}?context=1`);
     const input = page.getByRole('textbox', { name: 'Message input' });
@@ -2951,14 +2991,14 @@ test.describe('production chat journey', () => {
             { name: 'or3_active_theme', value: 'blank', domain: '127.0.0.1', path: '/' },
             { name: 'or3_workspace_profile_v1', value: encodeURIComponent(JSON.stringify({ version: 1, workspaceId: 'local', profileId: 'standard-or3' })), domain: '127.0.0.1', path: '/' },
         ]);
-        await openChat(page);
-        await page.goto(`${chatPage}?workspace=1`);
-        await expect(page.getByRole('textbox', { name: 'Message input' })).toBeVisible();
+        // Keep the Nuxt development badge clear of the bottom-right More button.
+        await page.addInitScript(() => localStorage.setItem('my-bad:overlay:dock', 'bottom-left'));
+        await openChat(page, '?workspace=1');
         const settingsLevel = async () => {
             await page.getByRole('button', { name: 'Settings', exact: true }).click();
-            const settings = page.getByRole('dialog', { name: 'Settings', exact: true });
+            const settings = page.getByRole('dialog').filter({ has: page.getByRole('button', { name: 'Close chat settings', exact: true }) });
             await expect(settings).toBeVisible();
-            const level = await settings.evaluate(element => Number(getComputedStyle(element).zIndex));
+            const level = await settings.evaluate(element => getComputedStyle(element).zIndex);
             await page.getByRole('button', { name: 'Close chat settings', exact: true }).click();
             await expect(settings).toBeHidden();
             return level;
@@ -2973,6 +3013,7 @@ test.describe('production chat journey', () => {
         await page.getByRole('button', { name: 'Disconnect from OpenRouter', exact: true }).click();
         const confirmation = page.getByRole('dialog', { name: 'Disconnect OpenRouter?', exact: true });
         await expect(confirmation).toBeVisible();
+        await expect(page.locator('body')).toHaveAttribute('data-or3-more-open', '');
         const sheetLevel = await page.locator('.more-sheet-root').evaluate(element => Number(getComputedStyle(element).zIndex));
         expect(await confirmation.evaluate(element => Number(getComputedStyle(element).zIndex))).toBeGreaterThan(sheetLevel);
         const overlays = page.locator('body > [data-slot="overlay"]');
@@ -2985,11 +3026,13 @@ test.describe('production chat journey', () => {
         await page.keyboard.press('Escape');
         await expect(page.getByRole('dialog', { name: 'More', exact: true })).toBeHidden();
         await page.keyboard.press('Escape');
+        await expect(page.locator('body')).not.toHaveAttribute('data-or3-more-open');
         expect(await settingsLevel()).toBe(baselineLevel);
         await openMore();
         await page.setViewportSize({ width: 1280, height: 900 });
         await expect(page.locator('#mobile-bottom-nav')).toHaveCount(0);
         await expect(page.getByRole('dialog', { name: 'More', exact: true })).toHaveCount(0);
+        await expect(page.locator('body')).not.toHaveAttribute('data-or3-more-open');
         expect(await settingsLevel()).toBe(baselineLevel);
         await info.attach('more-stacking-lifecycle', { contentType: 'application/json', body: JSON.stringify({ baselineLevel, sheetLevel, checks: ['nested Cancel receives click', 'close restores stacking', 'unmount restores stacking'] }) });
     });
@@ -3002,8 +3045,7 @@ test.describe('production chat journey', () => {
                 description: 'A model for general conversation.', context_length: 128_000 })),
         ].map((model) => ({ ...model, pricing: { prompt: '0.000001', completion: '0.000001' },
             architecture: { input_modalities: ['text'], output_modalities: ['text'] }, supported_parameters: ['tools'] }));
-        await page.route('**/api/__or3-e2e/models*', (route) => route.fulfill({ json: { data: models, links: { next: null }, total_count: models.length } }));
-        await page.addInitScript((models) => localStorage.setItem('openrouter_model_catalog_v1', JSON.stringify({ data: models, fetchedAt: Date.now() })), models);
+        await routeModels(page, models);
         await page.goto(`${chatPage}?workspace=1`);
         await expect(page.getByRole('textbox', { name: 'Message input' })).toBeVisible({ timeout: 45_000 });
         await page.getByRole('button', { name: 'Settings', exact: true }).click();
@@ -3055,11 +3097,7 @@ test.describe('production chat journey', () => {
 
     test('a model without tool support receives no workspace tool definitions', async ({ page }, info) => {
         test.setTimeout(90_000);
-        await page.route('**/api/__or3-e2e/models*', route => route.fulfill({ json: { data: [{
-            id: 'journey/plain', name: 'Plain fixture model', context_length: 8192,
-            supported_parameters: ['temperature'], architecture: { input_modalities: ['text'], output_modalities: ['text'] },
-        }], links: { next: null }, total_count: 1 } }));
-        await page.goto(`${chatPage}?workspace=1&model=plain`);
+        await openPlainChat(page, 'workspace=1');
         await expect(page.getByRole('textbox', { name: 'Message input' })).toBeVisible({ timeout: 45_000 });
         await send(page, 'journey:workspace-find');
         await expect(page.getByText('Workspace tools unavailable in this fixture.', { exact: true })).toBeVisible({ timeout: 30_000 });
@@ -3071,10 +3109,7 @@ test.describe('production chat journey', () => {
 
     test('a text-only model continues an image conversation and refuses a new image with guidance', async ({ page }, info) => {
         test.setTimeout(90_000);
-        const plain = { id: 'journey/plain', name: 'Plain fixture model', context_length: 8192, supported_parameters: ['temperature'],
-            architecture: { input_modalities: ['text'], output_modalities: ['text'] } };
-        await page.route('**/api/__or3-e2e/models*', route => route.fulfill({ json: { data: [plain], links: { next: null }, total_count: 1 } }));
-        await page.goto(`${chatPage}?model=plain&imagehistory=1`);
+        await openPlainChat(page, 'imagehistory=1');
         const input = page.getByRole('textbox', { name: 'Message input' });
         await expect(input).toBeVisible({ timeout: 45_000 });
         await expect(page.getByText('What colour is this image?', { exact: true })).toBeVisible();
@@ -3158,13 +3193,16 @@ test.describe('production chat journey', () => {
         const sources = page.getByRole('button', { name: 'Open source: Workspace evidence', exact: true });
         await expect(sources).toHaveCount(2);
         await expect(page.getByRole('textbox', { name: 'Document body' })).toHaveCount(0);
+        const body = page.getByRole('textbox', { name: 'Document body' });
         await sources.first().click();
-        const first = await page.getByRole('textbox', { name: 'Document body' }).textContent();
+        await expect(body).toContainText('saffron decision');
+        const first = await body.textContent();
         await page.getByRole('tab').first().click();
         await sources.nth(1).click();
-        const second = await page.getByRole('textbox', { name: 'Document body' }).textContent();
-        expect(new Set([first, second]).size).toBe(2);
-        expect(`${first} ${second}`).toContain('alternate, second source');
+        // The editor shows the previous document until the next one has loaded.
+        await expect(body).not.toHaveText(first!);
+        await expect(body).toContainText('saffron decision');
+        expect(`${first} ${await body.textContent()}`).toContain('alternate, second source');
         const path = info.outputPath('distinct-source-identity.png');
         await page.screenshot({ path, animations: 'disabled' });
         await info.attach('distinct-source-identity', { path, contentType: 'image/png' });
@@ -3698,6 +3736,14 @@ test.describe('production chat journey', () => {
 
     test('first math reply has its styles before any visible formula frame', async ({ page }, info) => {
         let delayedStyles = 0;
+        // A warm Nuxt dev server adds previously visited routes' stylesheets to
+        // the HTML. Start cold for KaTeX so the renderer must load its own CSS.
+        await page.route('**/__or3-chat-journey-test', async route => {
+            const response = await route.fetch();
+            const body = (await response.text()).replace(
+                /<link\b[^>]*href="\/_nuxt\/@fs\/[^"]*\/katex\/dist\/katex\.min\.css"[^>]*>/g, '');
+            await route.fulfill({ response, body });
+        });
         // Built CSS is flat under `/_nuxt/`; the dev server serves package CSS from nested paths.
         await page.route(/\/_nuxt\/.*\.css(?:[?#]|$)/, async route => {
             const response = await route.fetch();
@@ -4104,7 +4150,7 @@ test('Files review regressions preserve preview identity, native images, project
 test('catalog selection stays with its chat across split panes and reload', async ({ page }, info) => {
     const models = ['pane-first', 'pane-second'].map(id => ({ id, name: id, created: 1, context_length: 32000,
         supported_parameters: ['tools'], architecture: { input_modalities: ['text'], output_modalities: ['text'] }, pricing: { prompt: '0', completion: '0' } }));
-    await page.addInitScript(models => localStorage.setItem('openrouter_model_catalog_v1', JSON.stringify({ data: models, fetchedAt: Date.now() })), models);
+    await routeModels(page, models);
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto(`${chatPage}?workspace=1`);
     const panes = page.locator('.chat-container-root:visible');
@@ -4149,10 +4195,14 @@ test('catalog keeps platform identity, honest prices, recent choices and mobile 
         { id: '@openai/catalog-new', name: 'Catalog new (OpenAI key)', created: 30, architecture: { input_modalities: ['text', 'image'], output_modalities: ['text'] } },
         { id: 'openai/catalog-embed', name: 'Catalog embedding', created: 40, architecture: { input_modalities: ['text'], output_modalities: ['embeddings'] } },
     ].map(m => ({ context_length: 32000, supported_parameters: ['tools', 'reasoning'], ...m }));
-    await page.addInitScript(models => localStorage.setItem('openrouter_model_catalog_v1', JSON.stringify({ data: models, fetchedAt: Date.now() })), models);
+    await routeModels(page, models);
     await page.goto(`${chatPage}?workspace=1`);
     const input = page.getByRole('textbox', { name: 'Message input' });
     await expect(input).toBeVisible();
+    // Workspace tools require a saved thread. Establish one before checking
+    // the warning for switching to a model without tool support.
+    await send(page, 'journey:complete');
+    await expect(page.getByText('Hello from deterministic stream.', { exact: true })).toBeVisible();
     await input.fill('Keep my draft');
     const open = async () => {
         await page.getByRole('button', { name: 'Settings', exact: true }).click();
@@ -4207,12 +4257,15 @@ test('catalog keeps platform identity, honest prices, recent choices and mobile 
     const chooser = page.waitForEvent('filechooser');
     await page.getByRole('button', { name: 'Add attachments' }).click();
     await (await chooser).setFiles(fixturePng);
-    await expect(page.getByText('This model cannot read these attachments. Choose another model or remove the attachments.')).toBeVisible();
+    const warning = page.locator('.chat-composer-notice').filter({ hasText: 'This model can’t read images. Switch models or remove the attachment to send.' });
+    await expect(warning).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Send message', exact: true })).toBeDisabled();
     await expect(input).toHaveText('Keep my draft');
     await page.screenshot({ path: info.outputPath('catalog-incompatible-attachment.png'), animations: 'disabled' });
     await open();
     await catalog.locator('[data-model-id="@openai/catalog-new"]').getByRole('button', { name: 'Use model', exact: true }).click();
-    await expect(page.getByText('This model cannot read these attachments. Choose another model or remove the attachments.')).toHaveCount(0);
+    await expect(warning).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Send message', exact: true })).toBeEnabled();
     await expect(page.locator('.chat-input-attachment-image-container')).toHaveCount(1);
     await expect(input).toHaveText('Keep my draft');
     await page.reload();
@@ -4490,10 +4543,10 @@ test.describe('mobile chat navigation', () => {
     });
 });
 
-for (const target of ['chat', 'docs'] as const) {
-    test(`immediate refresh restores the selected ${target} tab`, async ({ page }) => {
+for (const [target, loseHistory] of [['chat', false], ['docs', false], ['docs', true]] as const) {
+    test(`immediate refresh restores the selected ${target} tab${loseHistory ? ' without history state' : ''}`, async ({ page }) => {
         test.setTimeout(120_000);
-        await page.goto(`${chatPage}?workspace=1&model=plain&imagehistory=1`);
+        await openPlainChat(page, 'workspace=1&imagehistory=1');
         await expect(page.getByTestId('production-chat-journey')).toBeVisible({ timeout: 45_000 });
         // The shell can appear before the fixture has persisted both items.
         await page.waitForFunction(() => localStorage.getItem('or3:e2e:production-chat-thread')
@@ -4506,17 +4559,21 @@ for (const target of ['chat', 'docs'] as const) {
         const source = target === 'chat' ? 'docs' : 'chat';
         const title = { chat: 'Image conversation', docs: 'Workspace evidence' };
         const content = {
-            chat: page.getByText('It is a single dark pixel.', { exact: true }),
-            docs: page.getByText('The saffron decision is to preserve the original source.', { exact: true }),
+            chat: page.getByRole('tabpanel', { name: title.chat }).getByText('It is a single dark pixel.', { exact: true }).filter({ visible: true }),
+            docs: page.getByRole('tabpanel', { name: title.docs }).getByText('The saffron decision is to preserve the original source.', { exact: true }).filter({ visible: true }),
         };
         for (const kind of [target, source]) {
             await page.goto(`/${kind}/${ids[kind]}`);
-            await expect(content[kind].first()).toBeVisible({ timeout: 25_000 });
+            await expect(content[kind]).toBeVisible({ timeout: 25_000 });
             const welcome = page.getByRole('button', { name: 'Dismiss welcome' });
             if (await welcome.isVisible()) await welcome.click();
         }
         const tab = page.locator('.workspace-tab').filter({ hasText: title[target] });
         await expect(tab).toHaveAttribute('aria-selected', 'false');
+        if (loseHistory) {
+            // Chromium can drop the pending history entry during a simultaneous router push.
+            await page.addInitScript(() => window.history.replaceState(null, ''));
+        }
         // Reload inside the renderer. A round trip to the test runner can let the router catch up.
         await tab.evaluate(button => {
             const observer = new MutationObserver(() => {
@@ -4529,13 +4586,13 @@ for (const target of ['chat', 'docs'] as const) {
         await Promise.all([page.waitForEvent('domcontentloaded', { timeout: 15_000 }), tab.click()]);
         expect(await page.evaluate(() => (performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming).type)).toBe('reload');
         await expect(tab).toHaveAttribute('aria-selected', 'true', { timeout: 15_000 });
-        await expect(content[target].first()).toBeVisible();
+        await expect(content[target]).toBeVisible();
         expect(new URL(page.url()).pathname).toBe(`/${target}/${ids[target]}`);
     });
 }
 
 test('large paste card inserts literal editable text at the current caret', async ({ page }) => {
-    await page.goto(`${chatPage}?workspace=1&model=plain`);
+    await openPlainChat(page, 'workspace=1');
     const input = page.getByRole('textbox', { name: 'Message input' });
     await input.fill('beforeafter');
     const text = Array.from({ length: 34 }, (_, i) => [i, '\n\n  <b>literal</b>', ...Array(16).fill('word')].join(' ')).join('\n');
@@ -4563,7 +4620,7 @@ test('large paste card inserts literal editable text at the current caret', asyn
 for (const conflict of [false, true]) {
     test(`New chat from a peer document tab with conflict=${conflict}`, async ({ context, page }) => {
         test.setTimeout(100_000);
-        await page.goto(`${chatPage}?workspace=1&model=plain&imagehistory=1`);
+        await openPlainChat(page, 'workspace=1&imagehistory=1');
         const id = await (await page.waitForFunction(() => localStorage.getItem('or3:e2e:workspace-document'))).jsonValue();
         const other = await context.newPage();
         try {
@@ -4663,7 +4720,7 @@ test('overflow menu moves focus, activates with Enter and returns focus on Escap
 });
 
 test('closing a chat protects an unsent draft until explicit discard', async ({ page }) => {
-    await page.goto(`${chatPage}?workspace=1&model=plain&imagehistory=1`);
+    await openPlainChat(page, 'workspace=1&imagehistory=1');
     await page.waitForFunction(() => localStorage.getItem('or3:e2e:production-chat-thread'));
     await page.goto('/chat/' + await page.evaluate(() => localStorage.getItem('or3:e2e:production-chat-thread')));
     await expect(page.getByText('It is a single dark pixel.').first()).toBeAttached();
@@ -4706,7 +4763,7 @@ test('sole blank chat keeps its draft without asking to discard', async ({ page 
 });
 
 test('composer drag selection survives release over the left controls', async ({ page }) => {
-    await page.goto(`${chatPage}?workspace=1&model=plain`);
+    await openPlainChat(page, 'workspace=1');
     const input = page.getByRole('textbox', { name: 'Message input' });
     await input.click();
     await expect(input).toHaveClass(/ProseMirror/);

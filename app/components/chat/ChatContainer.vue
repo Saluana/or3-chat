@@ -70,7 +70,7 @@
                 >
                     <div
                         v-if="messageRendererLoad && !readyMessageRenderer && item.id === visibleSubmission?.message.id"
-                        class="chat-message-container cm-user retro-message-user bg-primary text-white dark:text-white/95 ml-auto w-fit min-w-[140px] max-w-full rounded-[var(--md-border-radius)] p-2 px-4 pb-5 first:mt-3 first:mb-6"
+                        class="chat-message-container cm-user retro-message-user bg-primary text-(--md-on-primary) ml-auto w-fit min-w-[140px] max-w-full rounded-[var(--md-border-radius)] p-2 px-4 pb-5 first:mt-3 first:mb-6"
                     >
                         <ul v-if="visibleSubmission.attachmentNames.length" class="mb-3 text-sm">
                             <li v-for="(name, i) in visibleSubmission.attachmentNames" :key="i">{{ name }}</li>
@@ -85,8 +85,8 @@
                         :message="item"
                         :thread-id="props.threadId"
                         :can-retry="item.id === retryTargetId"
-                        :retry-disabled="historyLoading || retryPending || loading || revisionPending"
-                        :revision-disabled="revisionPending || retryPending || streamingActive || compaction.active.value"
+                        :retry-disabled="busy"
+                        :revision-disabled="busy"
                         :compaction-action="compactionActionFor(item)"
                         :history-retrieval-available="
                             historyRetrievalAvailable
@@ -359,7 +359,7 @@ import { COMPOSER_MESSAGE_ID, hasDurableSendAcceptance } from '~/utils/chat/type
 import { getDb, getActiveWorkspaceId, getWorkspaceGeneration, subscribeActiveWorkspaceDb } from '~/db/client';
 import { useLocalWorkspaceSession } from '~/composables/auth/useLocalWorkspaceSession';
 import { liveQuery, type Subscription } from 'dexie';
-import { useThreadCompaction } from '~/composables/chat/useThreadCompaction';
+import { useChatActions } from '~/composables/chat/useChatActions';
 import { provideChatBranchAnchors } from '~/composables/projects/useChatBranchAnchors';
 import { provideChatProjectOwner } from '~/composables/projects/useChatProjectOwner';
 import { useAiSettings } from '~/composables/chat/useAiSettings';
@@ -795,8 +795,10 @@ const visibleSubmission = computed(() => submission.value?.ownsView() ? submissi
 const workflowStates = reactive(new Map<string, UiWorkflowState>());
 
 const loading = computed(() => visibleChat.value?.loading?.value || false);
-const retryPending = ref(false);
-const revisionPending = ref(false);
+const { retryPending, actionPending, bindCompaction } = useChatActions(
+    () => chat.value?.threadId.value,
+    () => historyLoading.value || streamingActive.value || !!(visibleSubmission.value && !visibleSubmission.value.finished)
+);
 const backgroundJobId = computed(() =>
     unwrapRef(chat.value?.backgroundJobId ?? null)
 );
@@ -829,7 +831,7 @@ watch(
     { immediate: true }
 );
 const inputLoading = computed(
-    () => revisionPending.value || retryPending.value || loading.value || backgroundStreaming.value
+    () => actionPending.value || loading.value || backgroundStreaming.value
 );
 
 // Tail streaming now provided directly by useChat composable
@@ -1052,8 +1054,7 @@ const historyRetrievalAvailable = computed(() => {
         workspaceId: getActiveWorkspaceId() ?? 'local', threadId: currentThreadId.value ?? null,
     }, chatTools.preferences.value).some((tool) => tool.function.name === 'get_message');
 });
-const compaction = useThreadCompaction({ threadId: currentThreadId, model,
-    isBusy: () => historyLoading.value || inputLoading.value || workflowRunning.value,
+const { compaction, busy, begin } = bindCompaction({ threadId: currentThreadId, model,
     apiKey: () => apiKey.value, isCurrent: () => props.threadId === currentThreadId.value,
     getPreferences: async () => { await compactionPreferences.ensureLoaded(); return { ...compactionPreferences.settings.value }; },
     resolveModelMetadata: async (selected) => {
@@ -1069,6 +1070,7 @@ const compaction = useThreadCompaction({ threadId: currentThreadId, model,
     },
 });
 async function compactThread(anchorMessageId?: string) {
+    if (busy.value) return;
     const result = await compaction.start(anchorMessageId);
     if (!result.ok && result.code !== 'cancelled') toast.add({ title: 'Unable to compact', description: result.message, color: 'warning' });
 }
@@ -1546,9 +1548,7 @@ const cardComposer = ref<{ captureDraft?: () => void; getSendOptions?: () => {
 } }>();
 const cardBridge = createToolCardChatBridge({
     threadId: computed(() => historyLoading.value ? props.threadId || null : currentThreadId.value || null),
-    busy: computed(
-        () => historyLoading.value || loading.value || retryPending.value || compaction.active.value
-    ),
+    busy,
     async send(text, origin) {
         const activeChat = chat.value;
         if (!activeChat)
@@ -1593,8 +1593,7 @@ onBeforeUnmount(() => {
 const tabSendTokens = new Map<string, object>();
 
 function onSend(payload: ChatInputSendPayload) {
-    if (historyLoading.value || loading.value || retryPending.value || revisionPending.value || compaction.active.value ||
-        visibleSubmission.value && !visibleSubmission.value.finished) return;
+    if (busy.value) return;
     model.value = appendModelVariant(stripLegacyThinkingSuffix(payload.model || model.value), payload.modelVariant ?? 'off');
     const attachments = payload.attachments ?? payload.images ?? [];
     const readyImages = attachments.filter(img => img?.status === 'ready');
@@ -1739,10 +1738,11 @@ function onConnectorReadRecovered(threadId: string) {
 async function onSelectAnswerVersion(currentId: string, targetId: string) {
     const activeChat = chat.value;
     const threadId = activeChat.threadId.value;
-    if (!threadId || revisionPending.value || retryPending.value || streamingActive.value || compaction.active.value) return;
+    if (!threadId) return;
+    const finish = begin('revision');
+    if (!finish) return;
     const rebind = paneRebindRevision;
     try {
-        revisionPending.value = true;
         const scope = captureWorkspaceOperation({
             threadId, workspaceId: getActiveWorkspaceId() ?? 'local',
             messageId: currentId, callId: 'answer-version', requestId: 'answer-version',
@@ -1757,30 +1757,32 @@ async function onSelectAnswerVersion(currentId: string, targetId: string) {
     } catch (error) {
         toast.add({ title: 'Answer version unavailable', description: presentError(error).message, color: 'warning' });
     } finally {
-        revisionPending.value = false;
+        finish();
         nextTick(() => scroller.value?.refreshMeasurements?.());
     }
 }
 
 async function onRetry(messageId: string) {
     const activeChat = chat.value;
-    if (historyLoading.value || !activeChat || activeChat.loading.value || retryPending.value || revisionPending.value || compaction.active.value) return;
+    const finish = begin('retry');
+    if (!finish) return;
     const threadId = activeChat.threadId.value;
     const rebind = paneRebindRevision;
     const database = getDb();
     const generation = getWorkspaceGeneration();
-    const isCurrent = () => getDb() === database && getWorkspaceGeneration() === generation;
-    retryPending.value = true;
+    const isCurrent = () => paneRebindRevision === rebind && activeChat.threadId.value === threadId
+        && getDb() === database && getWorkspaceGeneration() === generation;
     try {
+        const selectedModel = model.value;
+        const options = currentReasoning();
         // A retry is appended after the remaining conversation. Move the
         // viewport there immediately instead of leaving it at the old turn.
         await nextTick();
+        if (!isCurrent()) return;
         scroller.value?.scrollToBottom?.({ smooth: false });
-        const result = await activeChat.retryMessage(messageId, model.value);
+        const result = await activeChat.retryMessage(messageId, selectedModel, options);
         if (threadId && result && result.status !== 'detached' && hasDurableSendAcceptance(result)) {
-            await refreshAnswerHistory(activeChat, threadId, () =>
-                paneRebindRevision === rebind && activeChat.threadId.value === threadId
-                && getDb() === database && getWorkspaceGeneration() === generation);
+            await refreshAnswerHistory(activeChat, threadId, isCurrent);
         }
         if (!isCurrent()) return;
         if (!result || result.status === 'rejected' || result.status === 'failed' && result.reason === 'unavailable') {
@@ -1800,16 +1802,35 @@ async function onRetry(messageId: string) {
             duration: 3500,
         });
     } finally {
-        retryPending.value = false;
+        finish();
         await nextTick();
         scroller.value?.refreshMeasurements?.();
     }
 }
 
-function onContinue(messageId: string) {
-    if (historyLoading.value || !chat.value || chat.value?.loading?.value || revisionPending.value) return;
-    chat.value.continueMessage?.(messageId, model.value);
-    nextTick(() => scroller.value?.refreshMeasurements?.());
+function currentReasoning() {
+    const options = cardComposer.value?.getSendOptions?.();
+    return options && { thinking: options.thinking, reasoningEffort: options.reasoningEffort };
+}
+
+async function onContinue(messageId: string) {
+    const finish = begin('continue');
+    if (!finish) {
+        toast.add({ title: 'Wait for the current chat action to finish.', color: 'warning' });
+        return;
+    }
+    const rebind = paneRebindRevision;
+    try {
+        const result = await chat.value.continueMessage?.(messageId, model.value, currentReasoning());
+        if (rebind === paneRebindRevision && (!result || result.status === 'failed' || result.status === 'rejected'))
+            toast.add({ title: 'Could not continue this reply', color: 'warning' });
+    } catch (error) {
+        if (rebind === paneRebindRevision)
+            toast.add({ title: 'Continue failed', description: presentError(error).message, color: 'error' });
+    } finally {
+        finish();
+        nextTick(() => scroller.value?.refreshMeasurements?.());
+    }
 }
 
 function onBranch(newThreadId: string, source?: { originThreadId: string; anchorMessageId: string; generation: number }) {
@@ -1888,19 +1909,6 @@ const containerProps = useThemeOverrides({
     isNuxtUI: false,
 });
 
-const scrollContainerProps = useThemeOverrides({
-    component: 'div',
-    context: 'chat',
-    identifier: 'chat.scroll-container',
-    isNuxtUI: false,
-});
-
-const messageListProps = useThemeOverrides({
-    component: 'div',
-    context: 'chat',
-    identifier: 'chat.message-list',
-    isNuxtUI: false,
-});
 
 const inputWrapperProps = useThemeOverrides({
     component: 'div',
@@ -1985,6 +1993,7 @@ const MAX_MARKDOWN_PREFETCH_LENGTH = 20_000;
 const MARKDOWN_PREFETCH_ROWS = 24;
 const MARKDOWN_PREFETCH_SCROLL_COOLDOWN = 400;
 const MARKDOWN_PREFETCH_RETRY_DELAY = 150;
+let dialogDelay = MARKDOWN_PREFETCH_RETRY_DELAY;
 
 function canPrefetchMarkdown() {
     return !import.meta.server && viewActive.value && !paneRebinding.value &&
@@ -1995,7 +2004,13 @@ function canPrefetchMarkdown() {
 function markdownPrefetchDelay() {
     const cooldown = MARKDOWN_PREFETCH_SCROLL_COOLDOWN - (Date.now() - lastScrollActivityAt);
     if (cooldown > 0) return cooldown;
-    return document.querySelector('[role="dialog"]') ? MARKDOWN_PREFETCH_RETRY_DELAY : 0;
+    if (document.querySelector('[role="dialog"]')) {
+        const delay = dialogDelay;
+        dialogDelay = Math.min(dialogDelay * 2, 3000);
+        return delay;
+    }
+    dialogDelay = MARKDOWN_PREFETCH_RETRY_DELAY;
+    return 0;
 }
 
 function scheduleMarkdownPrefetch() {
@@ -2693,7 +2708,7 @@ html[data-or3-tab-restore] .chat-container--empty > * { visibility: hidden; }
         padding-bottom: 0 !important;
     }
 
-    #page-container[data-keyboard-open] #chat-input-main {
+    #page-container[data-keyboard-open] .chat-input-wrapper .chat-input-main[data-chat-input] {
         margin-bottom: 0 !important;
     }
 }

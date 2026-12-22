@@ -24,6 +24,7 @@ export type ErrorCode =
     | 'ERR_AUTH'
     | 'ERR_CREDITS'
     | 'ERR_FORBIDDEN'
+    | 'ERR_DAILY_LIMIT'
     | 'ERR_RATE_LIMIT'
     | 'ERR_BAD_REQUEST'
     | 'ERR_NOT_FOUND'
@@ -115,6 +116,9 @@ export function redactErrorText(text: string, maxLength = 400): string {
         .slice(0, maxLength);
 }
 
+/** Longest unattended wait. A server's full delay is for display only. */
+export const MAX_AUTOMATIC_RETRY_MS = 5 * 60_000;
+
 export function parseRetryAfter(
     value: string | null,
     now = Date.now(),
@@ -125,7 +129,7 @@ export function parseRetryAfter(
         ? seconds * 1000
         : Date.parse(value) - now;
     return Number.isFinite(ms) && ms >= 0
-        ? Math.min(ms, 5 * 60_000)
+        ? ms
         : undefined;
 }
 
@@ -336,7 +340,7 @@ export function normalizeError(
         providerCode,
         retryAfterMs:
             delay !== undefined && delay >= 0
-                ? Math.min(delay, 300_000)
+                ? delay
                 : undefined,
         retryable,
     };
@@ -396,6 +400,7 @@ const copy: Record<ErrorCode, [string, string]> = {
         'Access denied',
         'You do not have permission for this operation. Check your access or contact your administrator.',
     ],
+    ERR_DAILY_LIMIT: ['Daily message limit reached', 'Please try again later.'],
     ERR_RATE_LIMIT: [
         'Too many requests',
         'Please wait a moment before trying again.',
@@ -540,8 +545,13 @@ export function presentError(
             message =
                 'The server OpenRouter account needs credits. Contact your administrator.';
         else if (e.credentialSource === 'personal') action = 'add_credits';
-    } else if (e.code === 'ERR_RATE_LIMIT' && e.retryAfterMs) {
-        message = `Please wait ${Math.ceil(e.retryAfterMs / 1000)} seconds before trying again.`;
+    } else if ((e.code === 'ERR_RATE_LIMIT' || e.code === 'ERR_DAILY_LIMIT') && e.retryAfterMs) {
+        const seconds = Math.ceil(e.retryAfterMs / 1000);
+        const [unit, size] = seconds >= 7200 ? ['hour', 3600] as const
+            : seconds >= 120 ? ['minute', 60] as const : ['second', 1] as const;
+        const count = Math.ceil(seconds / size);
+        const prefix = e.code === 'ERR_DAILY_LIMIT' ? 'Daily message limit reached. ' : '';
+        message = `${prefix}Please wait ${count} ${unit}${count === 1 ? '' : 's'} before trying again.`;
     }
     if (
         context.fallbackMessage &&
@@ -551,6 +561,7 @@ export function presentError(
             'ERR_CREDITS',
             'ERR_FORBIDDEN',
             'ERR_RATE_LIMIT',
+            'ERR_DAILY_LIMIT',
             'ERR_NETWORK',
             'ERR_TIMEOUT',
             'ERR_SERVER',

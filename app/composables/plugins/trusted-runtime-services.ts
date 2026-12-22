@@ -1,4 +1,6 @@
 import { createServerSecretStore } from './trusted-secret-store';
+import { pluginRpcError } from '@or3/plugin-sdk/host';
+import { CAPABILITY_LIFECYCLE_CODES, createHttpCapabilityTransport, type RemoteCapabilityMethod } from '~~/shared/plugins/isolation/capability-bridge';
 import { createRuntimeUuid } from '~~/shared/runtime-id';
 import { buildPluginSettingDefaults } from '~~/server/admin/config/plugin-setting-defaults';
 import { watch } from 'vue';
@@ -47,7 +49,8 @@ export function createTrustedRuntimeServices(input: {
     const models = useModelStore(); const registry = useToolRegistry();
     const run = async <T>(grant: PluginGrant, callback: () => Promise<T>) => {
         try { input.allow(grant); const result = await callback(); input.allow(grant); return pluginOk(result); }
-        catch (error) { const e = error as { code?: string; message?: string }; return pluginError((e.code || 'host-unavailable') as Parameters<typeof pluginError>[0], e.message || 'Host operation failed'); }
+        catch (error) { const e = error as { code?: string; message?: string; details?: Record<string, unknown> };
+            return { ok: false as const, error: pluginRpcError({ code: e.code ?? 'host-unavailable', message: e.message ?? 'Host operation failed', details: e.details }) }; }
     };
     const connectEnabled = () => runtime.public.ssrAuthEnabled === true && runtime.public.connect.enabled === true;
     const connections: PluginHostClients['workspace']['connections'] = {
@@ -70,25 +73,27 @@ export function createTrustedRuntimeServices(input: {
         }),
         manage: async () => pluginError('unsupported', 'Use connections.remove'),
     };
-    async function invokeAi<T>(method: string, params: object): Promise<T> {
+    async function invokeAi<T>(method: RemoteCapabilityMethod, params: object): Promise<T> {
         if (runtime.public.ssrAuthEnabled !== true) throw Object.assign(new Error('Provider operations require an authenticated server.'), { code: 'unsupported' });
         if (!input.activationId || !input.current()) throw Object.assign(new Error('Plugin activation ended'), { code: 'stale-context' });
-        const response = await fetch('/api/plugins/isolation/capability', {
-            method: 'POST', credentials: 'same-origin', cache: 'no-store', redirect: 'error', signal,
-            headers: { 'content-type': 'application/json', 'x-or3-plugin-intent': 'plugin' },
-            body: JSON.stringify({ activationId: input.activationId, method, params, requestId: createRuntimeUuid() }),
+        const response = await createHttpCapabilityTransport()({
+            method, params: { ...params }, requestId: createRuntimeUuid(), signal,
+            session: { activationId: input.activationId }, deadlineMs: 0,
         });
         if (!input.current()) throw Object.assign(new Error('Plugin activation ended'), { code: 'stale-context' });
-        if (!response.ok) throw Object.assign(new Error('Plugin AI call was refused. Check the connection, approved models and grants.'), { code: 'host-unavailable' });
-        const payload = await response.json() as { ok?: boolean; result?: T };
-        if (payload.ok !== true || !payload.result) throw new Error('Invalid AI response');
-        return payload.result;
+        if (!response.ok) {
+            // Lifecycle refusals are host codes; give plugins the public equivalent.
+            if (!CAPABILITY_LIFECYCLE_CODES.has(response.code)) throw response;
+            throw { ...response, code: response.code.startsWith('activation-') ? 'stale-context' : 'permission-denied' };
+        }
+        if (!response.result) throw Object.assign(new Error('Invalid AI response'), { code: 'internal' });
+        return response.result as T;
     }
     const ai: PluginHostClients['ai'] = {
         models: () => run('ai.models', async () => {
             await models.ensureCompleteCatalog({ ttlMs: 60 * 60 * 1000 });
             const favorites = new Set(models.favoriteModels.value.map(model => model.id));
-            return { configured: connected.value || runtime.public.openRouter.hasInstanceKey === true, models: models.catalog.value.map(model => ({ id: model.id, label: model.name || model.id, priced: Boolean(model.pricing), favorite: favorites.has(model.id), metadata: model as unknown as Record<string, unknown> })), limits: { maxOutputTokens: 0, spendLimitUsd: 0, maxConcurrentCalls: 0, deadlineMs: 0 } };
+            return { configured: connected.value || runtime.public.openRouter.hasInstanceKey === true, models: models.catalog.value.map(model => ({ id: model.id, label: model.name || model.id, priced: Boolean(model.pricing), favorite: favorites.has(model.id), metadata: model as unknown as Record<string, unknown> })), limits: {} };
         }),
         provider: originInput => run('ai.provider', async () => {
             if (runtime.public.ssrAuthEnabled === true) throw Object.assign(new Error('Cloud credentials are server-owned. Use context.ai.complete().'), { code: 'unsupported' });

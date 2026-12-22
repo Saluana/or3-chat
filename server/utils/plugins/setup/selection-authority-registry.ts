@@ -11,14 +11,10 @@ interface RetainedAuthority {
 
 // Generations are unique and monotonic within this host process.
 const authorities = new Map<number, RetainedAuthority>();
-const MAX_RETAINED = 256;
+// The bounded activation registry owns eviction and releases the matching generation.
 
 export function retainSelectionAuthority(record: HostActivationRecord): void {
     authorities.set(record.generation, { record, authority: new SelectionHandleAuthority(record) });
-    if (authorities.size > MAX_RETAINED) {
-        const oldest = authorities.keys().next().value;
-        if (oldest !== undefined) authorities.delete(oldest);
-    }
 }
 
 /** Resolve an explicit generation, or the latest live activation in this scope. */

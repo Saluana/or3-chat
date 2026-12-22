@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { registerDeferredBootTask } from '~/utils/deferred-boot';
 import { nextTick } from 'vue';
 import { setActiveWorkspaceDb, getActiveWorkspaceId, getWorkspaceGeneration, evictWorkspaceDb } from '~/db/client';
 import type {
@@ -138,6 +139,18 @@ describe('useCommandPalette', () => {
         emitSnapshot({ results: [result()] });
         expect(palette.activeResult.value?.key).toBe('chat:t1');
         palette.close();
+    });
+
+    it('registers its sources before a search that runs during startup', async () => {
+        const order: string[] = [];
+        const dispose = registerDeferredBootTask('palette', () => { order.push('sources'); });
+        loadSearchModule.mockImplementation(async () => {
+            order.push('search');
+            return { createPaletteCoordinator: () => coordinator };
+        });
+        await useCommandPalette().warm();
+        expect(order).toEqual(['sources', 'search']);
+        dispose();
     });
 
     it('releases the search indexes after the palette stays closed', async () => {

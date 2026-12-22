@@ -187,7 +187,8 @@ export const OR3_PLUGIN_V2_GRANT_REGISTRY: readonly Or3PluginV2GrantQualificatio
             'secrets.read': ['app/composables/plugins/trusted-production-stores.ts', 'createLocalStorageSecretStore'],
             'secrets.write': ['app/composables/plugins/trusted-production-stores.ts', 'createLocalStorageSecretStore'],
             'secrets.use': ['app/composables/plugins/trusted-production-stores.ts', 'createLocalStorageSecretStore'],
-            'files.pick': ['app/composables/plugins/trusted-production-stores.ts', 'createWorkspaceFileStore'],
+            // Admission compatibility for existing packages. The adapter explicitly returns unsupported.
+            'files.pick': ['app/composables/plugins/trusted-mediation.ts', 'createTrustedMediation'],
             'files.read': ['app/composables/plugins/trusted-production-stores.ts', 'createWorkspaceFileStore'],
             'files.write': ['app/composables/plugins/trusted-production-stores.ts', 'createWorkspaceFileStore'],
             'files.catalog.read': ['app/composables/plugins/trusted-workspace-files.ts', 'createTrustedWorkspaceFiles'],
