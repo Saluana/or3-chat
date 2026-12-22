@@ -64,10 +64,22 @@ const media = props.binding.ownerPluginId === null && props.binding.source.kind 
 const near = ref(widget || media);
 const mountMs = ref<number>();
 let mountStarted = near.value ? performance.now() : 0;
-const heightKey = widget && props.call.id
-  ? JSON.stringify([getWorkspaceGeneration(), sourceThreadId.value, props.message.id, props.call.id])
-  : undefined;
+const heightKey = computed(() => props.call.id
+  ? JSON.stringify([scope.generation, sourceThreadId.value, props.message.id, props.call.id])
+  : undefined);
+let lastBox: { key: string; width: number; height: number } | undefined;
 const reservedHeight = ref<number>();
+// Other cards have no ready marker. Hold their previous height while they
+// mount and their first content arrives, then let the content decide.
+const CARD_SETTLE_MS = 600;
+const settling = ref(true);
+let settleTimer: ReturnType<typeof setTimeout> | undefined;
+const reserved = computed(() => {
+  if (failure.value || !reservedHeight.value) return undefined;
+  if (widget) return "widget";
+  if (media) return props.call.status === "complete" ? "media" : undefined;
+  return settling.value ? "card" : undefined;
+});
 const visible = ref(false);
 const failure = ref("");
 const theme = ref<ToolCardTheme>({ mode: "light", tokens: {} });
@@ -77,8 +89,10 @@ const label = computed(
 const hooks = useHooks();
 let reported = false;
 function report(event: "mounted" | "failed", code?: string) {
-  if (event === "mounted")
+  if (event === "mounted") {
     mountMs.value = Math.round((performance.now() - mountStarted) * 100) / 100;
+    if (!widget && !media) settleTimer = setTimeout(() => { settling.value = false; }, CARD_SETTLE_MS);
+  }
   const payload = {
     pluginId: props.binding.ownerPluginId,
     tool: props.call.name,
@@ -411,16 +425,24 @@ onMounted(() => {
     { root: scrollRoot, threshold: [0.25] },
   );
   visibilityObserver.observe(root.value);
-  if (heightKey) reservedHeight.value = previousHeight(heightKey, root.value.clientWidth);
+  watch(heightKey, key => {
+    reservedHeight.value = key && root.value ? previousHeight(key, root.value.clientWidth) : undefined;
+  }, { immediate: true });
   resizeObserver = new ResizeObserver(([entry]) => {
-    if (heightKey && entry && root.value?.clientWidth) {
-      const slot = root.value;
-      if (slot.querySelector('[data-widget-ready]') && !slot.querySelector('[data-widget-pending]')) {
-        rememberHeight(heightKey, slot.clientWidth, slot.offsetHeight);
+    const slot = root.value;
+    const key = heightKey.value;
+    if (key && entry && slot?.clientWidth) {
+      const width = slot.clientWidth;
+      if (widget) {
+        if (slot.querySelector('[data-widget-ready]') && !slot.querySelector('[data-widget-pending]')) {
+          rememberHeight(key, width, slot.offsetHeight);
+        }
+      } else if (media || mountMs.value !== undefined) {
+        lastBox = { key, width, height: slot.offsetHeight };
       }
       // Hidden panes can mount at zero width. Check again on reveal and
       // release stale measurements when the pane is resized.
-      reservedHeight.value = previousHeight(heightKey, slot.clientWidth);
+      reservedHeight.value = previousHeight(key, width);
     }
     emit("resize");
   });
@@ -434,7 +456,18 @@ onMounted(() => {
   });
   themeObserver.observe(document.body, { attributes: true });
 });
+function mediaShown() {
+  const shown = root.value?.querySelector<HTMLImageElement | HTMLVideoElement>('[data-media-ready] :is(img, video)');
+  if (shown instanceof HTMLVideoElement) return !shown.error && (shown.videoWidth > 0 || !!shown.poster);
+  return !!shown?.complete && shown.naturalWidth > 0;
+}
 onBeforeUnmount(() => {
+  // An exact placeholder match produces no resize on load. Retain the last
+  // observed box, but for media only once it shows, never a loading or error row.
+  clearTimeout(settleTimer);
+  if (lastBox && lastBox.key === heightKey.value && !failure.value && (!media || mediaShown())) {
+    rememberHeight(lastBox.key, lastBox.width, lastBox.height);
+  }
   stopLiveResources();
   live.dispose();
   resizeObserver?.disconnect();
@@ -447,12 +480,14 @@ onBeforeUnmount(() => {
     class="tool-card-slot min-w-0 max-w-full"
     role="group"
     :aria-label="label"
-    :data-widget-reserved="!failure && !!reservedHeight || undefined"
+    :data-widget-reserved="reserved === 'widget' || undefined"
+    :data-media-reserved="reserved === 'media' || undefined"
+    :data-card-reserved="reserved === 'card' || undefined"
     :data-tool-card="call.name"
     :data-card-mount-ms="mountMs"
     :style="{
       minHeight: failure ? undefined : (binding.minHeight ?? 64) + 'px',
-      '--widget-reserve': !failure && reservedHeight ? reservedHeight + 'px' : undefined,
+      '--card-reserve': !failure && reservedHeight ? reservedHeight + 'px' : undefined,
     }"
     :data-card-chrome="binding.chrome ?? 'card'"
   >
@@ -494,7 +529,16 @@ onBeforeUnmount(() => {
    Release the floor immediately when the new content is measurable. */
 .tool-card-slot[data-widget-reserved]:has([data-widget-pending]),
 .tool-card-slot[data-widget-reserved]:not(:has([data-widget-ready])) {
-  min-height: var(--widget-reserve) !important;
+  min-height: var(--card-reserve) !important;
+}
+/* Hold the exact previous media + controls footprint while the component,
+   file access check and decode settle. Release on ready or error. */
+.tool-card-slot[data-media-reserved]:not(:has([data-media-card])),
+.tool-card-slot[data-media-reserved]:has([data-media-restoring]) {
+  height: var(--card-reserve);
+}
+.tool-card-slot[data-card-reserved] {
+  min-height: var(--card-reserve) !important;
 }
 .tool-card-slot[data-card-chrome="card"] {
   background: var(--md-surface-container-low);

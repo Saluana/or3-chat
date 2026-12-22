@@ -737,3 +737,8 @@ onBeforeUnmount(() => {
     <pre class="sr-only" data-frame-module>{{ frameModule }}</pre>
   </main>
 </template>
+
+<style>
+/* Nuxt's development warning badge covers controls at phone width. */
+nuxt-error-overlay-badge { display: none; }
+</style>

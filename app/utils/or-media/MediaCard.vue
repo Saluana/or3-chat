@@ -4,6 +4,7 @@ import { renewExpiredSessionKey } from '~/composables/auth/session-renewal';
 import { useObjectUrl } from '@vueuse/core';
 import { nudgeWorkspaceSyncPull } from '~/core/sync/pull-nudge';
 import { takePreview } from './preview-cache';
+import { imageSizeOf, knownImageSize, rememberImageSize } from './image-sizes';
 import { claimRecovery, isSaving, clearReceipt, isActive, readReceipt, unsavedFile, withActiveJob } from './recovery';
 import ToolCallIndicator from '~/components/chat/ToolCallIndicator.vue';
 import MediaLoading from './MediaLoading.vue';
@@ -214,6 +215,19 @@ async function draftAlternative(separate: boolean) {
 }
 const model = computed(() => String(resultRecord(props.card.result).model || resultRecord(props.card.state).model || args.value.model || ''));
 const ready = ref(false);
+// undefined while resolving Files, null for a saved image without dimensions.
+const imageSize = shallowRef<{ width: number; height: number } | null>();
+const previewRatio = computed(() => {
+    if (imageSize.value) return imageSize.value.width / imageSize.value.height;
+    const [w, h] = String(args.value.aspectRatio).split(':').map(Number);
+    const ratio = Number(w) / Number(h);
+    return ratio >= 0.25 && ratio <= 4 ? ratio : kind.value === 'video' ? 16 / 9 : 1;
+});
+const saved = computed(() => props.card.status === 'complete');
+// A result that arrives while its card is on screen keeps the generation
+// surface and fades in. A saved one coming back into view restores quietly.
+const generatedHere = !saved.value;
+const restoring = computed(() => saved.value && !generatedHere);
 const retry = ref(0);
 const reloadResult = inject(reloadCardResultKey, null);
 const renewExpiredSession = inject(renewExpiredSessionKey, null);
@@ -232,6 +246,8 @@ watch([() => props.card.status, fileId, ready, retry], ([status, , shown], _, cl
 
 watch([origin, fileId, retry], ([scope, id], _, cleanup) => {
     ready.value = false;
+    // Start at the true height when an earlier mount or the look-ahead saw it.
+    imageSize.value = knownImageSize(id);
     preview.value = undefined;
     error.value = '';
     if (!scope) {
@@ -302,6 +318,13 @@ watch([origin, fileId, retry], ([scope, id], _, cleanup) => {
     const sub = retryLiveQuery(() => readPortableWorkspaceFile(scope, id), scope.db,
         () => origin.value === scope && fileId.value === id).subscribe({
         next(file) {
+            // The saved image can have different proportions from the request.
+            // Reserve its true footprint before waiting for the original bytes.
+            if (file && kind.value === 'image') {
+                const size = imageSizeOf(file);
+                if (size) rememberImageSize(id, size);
+                imageSize.value = size ?? null;
+            } else imageSize.value = knownImageSize(id);
             // Attaching a saved file updates its metadata. Keep the same DOM
             // node and object URL for unchanged bytes, including during playback.
             if (file && file.hash === loadedHash && preview.value &&
@@ -384,7 +407,7 @@ async function recover() {
 </script>
 
 <template>
-    <div class="not-prose relative flex w-full flex-col items-center gap-2 text-sm"
+    <div data-media-card class="not-prose relative flex w-full flex-col items-center gap-2 text-sm"
         :class="{ 'py-3': card.status !== 'error' || fileId || unsaved || pending }">
         <template v-if="unsaved">
             <video v-if="kind === 'video'" :src="download" controls playsinline preload="metadata"
@@ -421,15 +444,18 @@ async function recover() {
                 variant="outline" :loading="openingFiles" @click="openFiles">Open Files</UButton>
         </ToolCallIndicator>
         <template v-else-if="!error">
-            <!-- The wrapper carries the quick-load delay (the card's own effects
-                 animate inside it) and keeps the full width its size is based on. -->
-            <div v-if="!ready && !delayed" class="or3-loading-delay flex w-full justify-center">
-                <MediaLoading :class="{ restoring: card.status === 'complete' && cache }" :label="binding?.label" :saving="saving" :kind="kind" :running="card.status === 'running' && !fileId"
-                    :model="model" :operation="operation" :duration="args.duration" :aspect-ratio="args.aspectRatio" />
+            <!-- Keep a quiet surface and space for the controls when restoring
+                 saved media. The quick-load delay still applies to generation. -->
+            <div v-if="!ready && !delayed" class="flex w-full justify-center"
+                :data-media-restoring="restoring || undefined" :class="{ 'or3-loading-delay': !restoring }">
+                <MediaLoading :class="{ restoring }" :label="binding?.label" :saving="saving" :kind="kind" :running="card.status === 'running' && !fileId"
+                    :model="model" :operation="operation" :duration="args.duration" :ratio="previewRatio" :image-width="imageSize?.width" />
             </div>
             <div v-if="preview && origin" class="media-result flex w-full justify-center"
-                :class="{ waiting: !ready, warm: preview.warm }" :inert="!ready">
+                :data-media-ready="saved && ready || undefined"
+                :class="{ waiting: !ready, warm: preview.warm || restoring }" :inert="!ready">
                 <MediaPreview :blob="preview.blob" :filename="preview.filename" :cached-url="preview.cachedUrl"
+                    :frame-ratio="restoring && imageSize === null ? previewRatio : undefined"
                     :poster="preview.poster" :actions="binding?.actions" :file-id="fileId" :kind="kind" :model="model" :scope="origin" @ready="ready = true" />
             </div>
             <span v-if="delayed" role="status" class="text-muted">Still waiting for the saved preview. Check Files.</span>
@@ -446,8 +472,15 @@ async function recover() {
 </template>
 
 <style scoped>
-.restoring { animation: show-placeholder 120ms step-end; }
-@keyframes show-placeholder { from { visibility: hidden; } }
+[data-media-restoring], [data-media-ready] { --media-toolbar: 36px; }
+[data-media-ready] :deep(.media-footer) { min-height: var(--media-toolbar); }
+[data-media-restoring] {
+    padding-bottom: calc(.5rem + var(--media-toolbar));
+    align-items: center;
+}
+@media (max-width: 767px) {
+    [data-media-restoring], [data-media-ready] { --media-toolbar: 44px; }
+}
 .waiting { position: absolute; opacity: 0; pointer-events: none; }
 @media (prefers-reduced-motion: no-preference) {
     .media-result:not(.waiting, .warm) { animation: reveal 80ms ease-out; }

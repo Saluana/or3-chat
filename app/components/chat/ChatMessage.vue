@@ -1202,6 +1202,18 @@ async function saveEdit() {
 const contentEl = ref<HTMLElement | null>(null);
 const needsInlineHydration = computed(() => props.message.role === 'assistant' &&
     (props.message.text?.includes('file-hash:') || hashList.value.length > 0));
+/** Give an inline image its real box. Without a saved size it stays a compact tile. */
+function sizeInlineImage(img: HTMLImageElement, width?: number, height?: number) {
+    if (width && height) {
+        img.width = width;
+        img.height = height;
+        img.style.aspectRatio = `${width} / ${height}`;
+    } else {
+        img.removeAttribute('width');
+        img.removeAttribute('height');
+        img.style.aspectRatio = '';
+    }
+}
 function hydrateInlineImages() {
     if (!needsInlineHydration.value) return;
     const root = contentEl.value;
@@ -1231,11 +1243,7 @@ function hydrateInlineImages() {
 
         const state = thumbnails[hash];
         if (state?.status === 'ready' && state.url) {
-            if (state.width && state.height) {
-                img.width = state.width;
-                img.height = state.height;
-                img.style.aspectRatio = `${state.width} / ${state.height}`;
-            }
+            if (state.width && state.height) sizeInlineImage(img, state.width, state.height);
             img.src = state.url;
             img.dataset.hydrated = 'true';
             img.dataset.fileHash = hash;
@@ -1248,17 +1256,21 @@ function hydrateInlineImages() {
                 'opacity-60'
             );
             img.classList.add('retro-inline-image-placeholder', 'inline-block');
-        } else if (!img.classList.contains('or3-img-ph')) {
-            // Apply placeholder styles while waiting
+        } else {
+            // Hold the final box while the bytes load, so a remounted row
+            // doesn't collapse and grow again as it scrolls into view.
+            const loading = state?.status === 'loading' ? state : undefined;
+            const sized = !!loading?.width && !!loading.height;
+            sizeInlineImage(img, loading?.width, loading?.height);
             img.classList.add(
                 'or3-img-ph',
                 'retro-inline-image-placeholder',
                 'inline-block',
-                'w-[120px]',
-                'h-[120px]',
                 'bg-[var(--md-surface-container-lowest)]',
                 'opacity-60'
             );
+            img.classList.toggle('w-[120px]', !sized);
+            img.classList.toggle('h-[120px]', !sized);
         }
     });
 }
@@ -1266,9 +1278,9 @@ const thumbnailSignature = computed(() =>
     hashList.value
         .map((hash) => {
             const state = thumbnails[hash];
-            return state?.status === 'ready'
-                ? `${hash}:ready:${state.url ?? ''}`
-                : `${hash}:${state?.status ?? 'missing'}`;
+            if (state?.status === 'ready') return `${hash}:ready:${state.url ?? ''}`;
+            const size = state?.status === 'loading' ? `:${state.width ?? ''}x${state.height ?? ''}` : '';
+            return `${hash}:${state?.status ?? 'missing'}${size}`;
         })
         .join('|')
 );
@@ -1316,6 +1328,8 @@ watch(
             hydrateTimer ??= setTimeout(resumeInlineHydration, remaining);
             return;
         }
+        // Size saved images before the row's first paint and measurement.
+        if (!isPending) hydrateInlineImages();
         resumeInlineHydration();
     },
     { flush: 'post' }

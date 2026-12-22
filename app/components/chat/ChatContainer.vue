@@ -36,6 +36,8 @@
             :item-key="messageKey"
             :estimate-height="160"
             :overscan="chatOverscan"
+            :tail-count="retainedImageRows"
+            :class="{ 'chat-stable-rows': retainedImageRows > 0 }"
             :prefetch-overscan="2400"
             :content-key="scrollContentKey"
             mutation-mode="append-prepend"
@@ -390,6 +392,8 @@ import { resolveOpenRouterKeyAvailability } from '~/core/auth/openRouterKeyAvail
 import ChatWelcomeCard from '~/components/chat/ChatWelcomeCard.vue';
 import { CHAT_MESSAGE_ROW_CLASS } from '~/components/chat/message-layout';
 import { guardPendingAttachmentSend } from '~/composables/chat/pendingAttachmentGuard';
+import { mediaKindForTool } from '~~/shared/or-media/registry';
+import { warmImageSizes } from '~/utils/or-media/image-sizes';
 import { provideChatPreviews } from '~/utils/or-media/chat-preview-cache';
 import { createMessageMediaPrefetchController } from '~/composables/chat/useMessageMediaPrefetch';
 import { primeSentAttachmentThumbnails } from '~/composables/chat/useMessageThumbnails';
@@ -1198,12 +1202,39 @@ watch(
 const finePointer = useMediaQuery('(hover: hover) and (pointer: fine)');
 const chatOverscan = computed(() => finePointer.value ? 700 : 1200);
 
+// A short thread fits the initial estimated window, but measuring tall images
+// can evict the very rows we just loaded. Keep their DOM nodes through a fling.
+// Never pin a long history, a video player, or an unbounded set of images,
+// whether they came from an image tool or inline from the model.
+const retainedImageRows = computed(() => {
+    const rows = scrollItems.value;
+    if (finePointer.value || rows.length > 12) return 0;
+    let images = 0;
+    let hasSavedImage = false;
+    for (const row of rows) {
+        if (row.role === 'assistant' && row.file_hashes?.length) {
+            images += row.file_hashes.length;
+            if (images > 6) return 0;
+            if (!row.pending) hasSavedImage = true;
+        }
+        for (const call of row.toolCalls ?? []) {
+            const kind = mediaKindForTool(call.name);
+            if (kind === 'video') return 0;
+            if (kind !== 'image') continue;
+            if (++images > 6) return 0;
+            if (call.status === 'complete') hasSavedImage = true;
+        }
+    }
+    return hasSavedImage ? rows.length : 0;
+});
+
 // Media prefetch looks farther ahead than the mounted row buffer.
 const mediaPrefetch = createMessageMediaPrefetchController({ concurrency: 4 });
 
 function onPrefetchRange(range: Or3ScrollPrefetchRange) {
     if (!viewActive.value) return;
     mediaPrefetch.updateRange(allMessages.value, range);
+    void warmImageSizes(allMessages.value, range);
     if (paneRebinding.value) return;
     markdownPrefetchRange = range;
     scheduleMarkdownPrefetch();
@@ -2430,6 +2461,12 @@ html[data-or3-tab-restore] .chat-container--empty > * { visibility: hidden; }
     place-items: center;
     color: var(--md-on-surface-variant);
 }
+/* With a stable window the slice never moves to recycle rows. Let WebKit
+   paint it with the native scroll content instead of promoting the whole thread. */
+.chat-message-list.chat-stable-rows .or3-scroll-slice {
+    will-change: auto;
+}
+
 /* Mask the scrolling content so the pane's image stays visible behind the composer. */
 .chat-message-list {
     --or3-composer-fade: linear-gradient(to bottom,
