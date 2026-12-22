@@ -1822,3 +1822,25 @@ test('project context survives reload on a document and respects returning to th
     await page.reload();
     await expect(projects.getByRole('button', { name: 'New project', exact: true })).toBeVisible();
 });
+
+test('a settings link opens after the saved document tab restores', { tag: '@workspace-recovery' }, async ({ page }) => {
+    test.setTimeout(120000);
+    await page.goto('/chat');
+    await page.getByRole('button', { name: 'Dismiss welcome' }).click({ timeout: 45000 });
+    await page.keyboard.press('Control+Shift+D');
+    const body = page.getByRole('textbox', { name: 'Document body' });
+    await body.fill('Saved document');
+    await expect(page).toHaveURL(/\/docs\/.+/);
+    await page.reload();
+    await expect(body).toContainText('Saved document', { timeout: 30000 });
+
+    // Restoring that tab rewrites /chat to /docs/<id>. Keep the dashboard
+    // loading until then, because the rewrite used to drop the link.
+    let release = () => {};
+    const restored = new Promise<void>(resolve => { release = resolve; });
+    await page.route(/\/core\/dashboard\/core-items\.ts/, async route => { await restored; await route.continue(); });
+    await page.goto('/chat?dashboard=core:settings&page=ai-settings');
+    await expect(page).toHaveURL(/\/docs\/.+dashboard=core:settings/, { timeout: 30000 });
+    release();
+    await expect(page.locator('#dashboard-ai-fast-row')).toBeVisible({ timeout: 30000 });
+});
