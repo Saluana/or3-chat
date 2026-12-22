@@ -71,7 +71,7 @@ it('merges only declared matching sheets and emits every runtime standalone requ
         }
         await Reflect.apply(plugin.generateBundle, context, [{}, {}]);
         expect(context.emitFile.mock.calls.map(([asset]) => asset.fileName))
-            .toEqual(['themes/d.css', 'themes/e.css', 'themes/f.css']);
+            .toEqual(['themes/selectors/d.css', 'themes/selectors/e.css', 'themes/selectors/f.css']);
     } finally {
         await rm(root, { recursive: true, force: true });
     }

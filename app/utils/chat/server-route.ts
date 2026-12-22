@@ -1,4 +1,5 @@
 /** Host route discovery and request-scoped project ownership. */
+import { isBrowser } from '~/utils/env';
 interface ServerRouteCacheEntry {
     available: boolean;
     timestamp: number;
@@ -14,15 +15,13 @@ const SERVER_ROUTE_AVAILABLE_TTL_MS = 15 * 60 * 1000; // 15 minutes
  * Includes a TTL so transient failures are periodically retried.
  */
 export function isServerRouteAvailable(): boolean {
-    if (import.meta.env.OR3_STATIC_BUILD || typeof localStorage === 'undefined') return false;
-
-    const cached = localStorage.getItem(SERVER_ROUTE_AVAILABLE_CACHE_KEY);
-    if (cached === null) {
-        // First time; assume available
-        return true;
-    }
+    // Node also exposes Web Storage; SSR must not consult its process-wide cache.
+    if (import.meta.env.OR3_STATIC_BUILD || !isBrowser()) return false;
 
     try {
+        if (typeof localStorage === 'undefined') return false;
+        const cached = localStorage.getItem(SERVER_ROUTE_AVAILABLE_CACHE_KEY);
+        if (cached === null) return true;
         const parsed: unknown = JSON.parse(cached);
         if (
             typeof parsed === 'object' &&
@@ -46,7 +45,7 @@ export function isServerRouteAvailable(): boolean {
         // Invalid shape; assume available
         return true;
     } catch {
-        // Invalid cache; assume available
+        // Invalid or inaccessible optional cache; probe the route as usual.
         return true;
     }
 }
@@ -65,14 +64,17 @@ export function isMissingServerRoute(response: Response): boolean {
  * Mark server routes as available or unavailable with TTL.
  */
 export function setServerRouteAvailable(available: boolean): void {
-    if (typeof localStorage === 'undefined') return;
-    localStorage.setItem(
-        SERVER_ROUTE_AVAILABLE_CACHE_KEY,
-        JSON.stringify({
-            available,
-            timestamp: Date.now(),
-        })
-    );
+    if (!isBrowser()) return;
+    try {
+        if (typeof localStorage === 'undefined') return;
+        localStorage.setItem(
+            SERVER_ROUTE_AVAILABLE_CACHE_KEY,
+            JSON.stringify({
+                available,
+                timestamp: Date.now(),
+            })
+        );
+    } catch { /* The optional availability cache may be unavailable. */ }
 }
 
 export async function assertDispatchOwner(params: {
