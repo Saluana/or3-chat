@@ -1,5 +1,6 @@
 import { parseAdminInput } from '../../../admin/input';
-import { createError, defineEventHandler, readBody } from 'h3';
+import { createError, defineEventHandler } from 'h3';
+import { readLimitedJsonBody } from '../../../utils/security/limited-json-body';
 import { z } from 'zod';
 import {
     ADMIN_WEBHOOK_EVENT_TYPES,
@@ -17,7 +18,7 @@ import {
 const BodySchema = z
     .object({
         url: z.string().min(1).optional(),
-        label: z.string().max(100).optional(),
+        label: z.string().trim().max(100).optional(),
         events: z.array(z.enum(ADMIN_WEBHOOK_EVENT_TYPES)).optional(),
         custom_hooks: z.array(z.string()).optional(),
         workspace_id: z.string().min(1).nullable().optional(),
@@ -27,11 +28,10 @@ const BodySchema = z
     });
 
 export default defineEventHandler(async (event) => {
-    const body = parseAdminInput(BodySchema, await readBody(event));
-
     const { store } = await requireAdminWebhookApiContext(event, {
         mutation: true,
     });
+    const body = parseAdminInput(BodySchema, await readLimitedJsonBody(event));
     const webhookId = requireWebhookId(event);
     const existing = await requireAdminWebhook(store, webhookId);
 

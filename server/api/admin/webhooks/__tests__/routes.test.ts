@@ -401,6 +401,31 @@ describe('admin webhook API routes', () => {
         ).rejects.toMatchObject({ statusCode: 400, statusMessage: 'Webhook limit exceeded' });
     });
 
+    it.each(['bad name:action:run', 'x:action:run\r\nX-Injected: 1', 'hook:action:', `${'a'.repeat(200)}:action:run`, 'émoji:action:run'])(
+        'rejects a custom hook name that cannot be sent as a header: %j', async (hook) => {
+            const { default: createHandler } = await import('../index.post');
+            await expect(createHandler(makeEvent({ body: { url: 'https://example.com/hooks', custom_hooks: [hook] } })))
+                .rejects.toMatchObject({ statusCode: 400 });
+        });
+
+    it('accepts the hook names the app emits', async () => {
+        const { default: createHandler } = await import('../index.post');
+        const custom_hooks = ['auth.user:action:created', 'ai.chat.messages:filter:before_send', 'admin.plugin:action:rolled-back', 'db.threads.delete:action:soft:after'];
+        const { webhook } = await createHandler(makeEvent({ body: { url: 'https://example.com/hooks', custom_hooks } }));
+        expect(webhook.custom_hooks).toEqual(custom_hooks);
+    });
+
+    it('authorizes an update before reading its body and limits the body size', async () => {
+        const webhook = await getRegisteredStore().createWebhook(createAdminWebhookInput());
+        const { default: patchHandler } = await import('../[id].patch');
+        const event = makeEvent({ params: { id: webhook.id }, body: { label: 'x' } });
+        event.node.req.headers['content-length'] = String(50 * 1024 * 1024);
+
+        await expect(patchHandler(event)).rejects.toMatchObject({ statusCode: 413 });
+        requireAdminApiContextMock.mockRejectedValueOnce(Object.assign(new Error('Forbidden'), { statusCode: 403 }));
+        await expect(patchHandler(event)).rejects.toMatchObject({ statusCode: 403 });
+    });
+
     it('denies non-admin access', async () => {
         const handler =
             (await import('../index.get')).default as (
