@@ -3050,13 +3050,23 @@ async function consumeDashboardDeepLink(): Promise<void> {
         return;
     }
     if (!dashboardEnabled.value) return;
+    const path = route.path;
+    const tabId = workspaceTabs.activeTabId.value;
+    const generation = getWorkspaceGeneration();
+    let loaded = false;
     await prepareDashboard(() => {
+        loaded = true;
         const pageId = dashboardDeepLinkPageId(
             link,
             listDashboardPluginPages(link.pluginId).map((page) => page.id)
         );
         if (pageId) return showDashboardPage(link.pluginId, pageId);
     });
+    // Restoring a saved tab rewrites the path after the tabs are ready, which
+    // cancels this opening. The link is still in the URL, so open it there.
+    // Moving to another tab or workspace cancels it for good.
+    if (!loaded && route.path !== path && workspaceTabs.activeTabId.value === tabId &&
+        getWorkspaceGeneration() === generation) await consumeDashboardDeepLink();
 }
 
 async function openDashboardPage(pluginId: string, pageId: string) {
