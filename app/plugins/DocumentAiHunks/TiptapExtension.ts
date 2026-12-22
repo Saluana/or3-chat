@@ -1,6 +1,6 @@
 import { motionScrollBehavior } from '~/utils/motion';
 import { Extension, type JSONContent } from '@tiptap/core';
-import { DOMSerializer, Fragment, type Schema } from '@tiptap/pm/model';
+import { DOMSerializer, Fragment, type Node as ProseMirrorNode, type Schema } from '@tiptap/pm/model';
 import { Plugin, PluginKey } from '@tiptap/pm/state';
 import { Decoration, DecorationSet } from '@tiptap/pm/view';
 import type { DocumentAiHunk } from '~/utils/documents/document-ai-hunks';
@@ -210,11 +210,11 @@ function buildReviewCard(
 
 function buildScopeDecorations(
     storage: DocumentAiHunksStorage,
-    editor: import('@tiptap/core').Editor,
+    doc: ProseMirrorNode,
 ) {
     const range = storage.scopeRange;
     if (!range) return [];
-    const docSize = editor.state.doc.content.size;
+    const docSize = doc.content.size;
     const from = Math.max(0, Math.min(range.from, docSize));
     const to = Math.max(from, Math.min(range.to, docSize));
     if (to <= from) return [];
@@ -228,7 +228,7 @@ function buildScopeDecorations(
     }
 
     const decorations: ReturnType<typeof Decoration.node>[] = [];
-    editor.state.doc.forEach((node, position) => {
+    doc.forEach((node, position) => {
         const end = position + node.nodeSize;
         if (end <= from || position >= to) return;
         decorations.push(
@@ -242,21 +242,21 @@ function buildScopeDecorations(
 
 function buildDecorations(
     storage: DocumentAiHunksStorage,
-    editor: import('@tiptap/core').Editor,
+    doc: ProseMirrorNode,
 ): DecorationSet {
-    const hunkDecorations = buildHunkDecorations(storage, editor);
+    const hunkDecorations = buildHunkDecorations(storage, doc);
     const pending = storage.hunks.some((hunk) => hunk.status === 'pending');
     // Review widgets own the canvas; hide scope highlight while hunks are open.
     if (pending) {
-        return DecorationSet.create(editor.state.doc, hunkDecorations);
+        return DecorationSet.create(doc, hunkDecorations);
     }
-    const scopeDecorations = buildScopeDecorations(storage, editor);
-    return DecorationSet.create(editor.state.doc, [...scopeDecorations, ...hunkDecorations]);
+    const scopeDecorations = buildScopeDecorations(storage, doc);
+    return DecorationSet.create(doc, [...scopeDecorations, ...hunkDecorations]);
 }
 
 function buildHunkDecorations(
     storage: DocumentAiHunksStorage,
-    editor: import('@tiptap/core').Editor,
+    doc: ProseMirrorNode,
 ) {
     if (!storage.snapshot || !storage.hunks.length) return [];
     const pending = storage.hunks.filter((hunk) => hunk.status === 'pending');
@@ -269,14 +269,14 @@ function buildHunkDecorations(
     pending.forEach((hunk) => {
         const displayNumber = hunk.number;
         const anchor = resolveHunkAnchor(
-            editor,
+            doc,
             storage.snapshot!,
             acceptedOps,
             hunk.op,
         );
         if (!anchor) return;
         const { widgetPos, side, nodeRange } = anchor;
-        if (widgetPos < 0 || widgetPos > editor.state.doc.content.size) return;
+        if (widgetPos < 0 || widgetPos > doc.content.size) return;
         const isActive = activeId === hunk.id;
 
         decorations.push(
@@ -286,7 +286,7 @@ function buildHunkDecorations(
                     ? buildReviewCard(
                         hunk,
                         storage.snapshot!,
-                        editor.schema,
+                        doc.type.schema,
                         displayNumber,
                         (id) => storage.onAcceptHunk?.(id),
                         (id) => storage.onDiscardHunk?.(id),
@@ -385,18 +385,18 @@ export const DocumentAiHunks = Extension.create({
                 key: pluginKey,
                 state: {
                     init: () => DecorationSet.empty,
-                    apply(tr, set, _old, state) {
+                    apply(tr, set) {
                         const storage = extension.editor.storage.documentAiHunks as DocumentAiHunksStorage;
                         if (tr.getMeta(pluginKey)?.refresh) {
-                            return buildDecorations(storage, extension.editor);
+                            return buildDecorations(storage, tr.doc);
                         }
-                        void state;
                         // Live accept mutates the doc while hunks are pending. Rebuild so
                         // accepted cards disappear and remaining anchors remount immediately.
                         // (Mapping alone leaves the old review widget on screen.)
+                        // Use tr.doc: the editor still holds the previous document here.
                         if (tr.docChanged) {
                             if (storage.hunks.some((hunk) => hunk.status === 'pending')) {
-                                return buildDecorations(storage, extension.editor);
+                                return buildDecorations(storage, tr.doc);
                             }
                             return set.map(tr.mapping, tr.doc);
                         }

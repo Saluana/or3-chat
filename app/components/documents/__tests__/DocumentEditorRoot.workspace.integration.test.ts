@@ -317,6 +317,42 @@ describe('mounted document editor workspace lifecycle', () => {
         await releaseDocument(created.id, { flush: false });
     });
 
+    it('keeps a document open and reopenable after a phone link is pasted', async () => {
+        const { dbA, editor } = await mountedWorkspaces();
+        editor.commands.insertContent('<p><a href="tel:+15551234">Call the office</a></p>');
+        const { getDocumentEditorSession } = await import('~/composables/documents/useDocumentEditorSessions');
+        await getDocumentEditorSession({ paneId: 'fixture-pane', tabId: 'fixture-tab' })!.ensureLocalDurability();
+        expect((await dbA.posts.get(documentId))?.content).toContain('Call the office');
+        expect(wrapper!.findComponent(Title).exists()).toBe(true);
+        expect(editor.isEditable).toBe(true);
+    });
+
+    it('opens a document an older editor saved with a phone link', async () => {
+        const { dbA, currentEditor } = await mountedWorkspaces();
+        const created = await createDocumentInDb(dbA, { title: 'Contacts', content: { type: 'doc', content: [{ type: 'paragraph',
+            content: [{ type: 'text', text: 'Call the office', marks: [{ type: 'link', attrs: { href: 'tel:+15551234' } }] }] }] } });
+        await wrapper!.setProps({ documentId: created.id });
+        await vi.waitFor(() => expect(wrapper!.emitted('ready')).toContainEqual([created.id]));
+        expect(wrapper!.getComponent(Title).props('modelValue')).toBe('Contacts');
+        expect(currentEditor().getText()).toBe('Call the office');
+        // Opening is not an edit: the saved row stays as it was.
+        expect((await dbA.posts.get(created.id))?.content).toContain('tel:+15551234');
+        await releaseDocument(created.id, { flush: false });
+    });
+
+    it('moves past a replacement that contains the search text', async () => {
+        const { editor } = await mountedWorkspaces();
+        editor.commands.setContent(content('foo and foo'), { emitUpdate: true });
+        const vm = wrapper!.vm as unknown as { findQuery: string; replaceQuery: string; replaceCurrent(): void };
+        vm.findQuery = 'foo';
+        vm.replaceQuery = 'foobar';
+        await flushPromises();
+        vm.replaceCurrent();
+        expect(editor.getText()).toBe('foobar and foo');
+        vm.replaceCurrent();
+        expect(editor.getText()).toBe('foobar and foobar');
+    });
+
     // Cold unavailable loads must not become blank editors or block tab-close
     // durability; restoring a cold Trash tab must hydrate the actual saved body.
     it.each(['trashed', 'missing'] as const)('keeps a cold %s document closable without pretending it loaded', async (availability) => {

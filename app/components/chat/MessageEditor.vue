@@ -17,11 +17,13 @@
 
 <script setup lang="ts">
 import { ref, watch, onMounted, onBeforeUnmount, nextTick } from 'vue';
-import { Node, type JSONContent } from '@tiptap/core';
+import { Node, type Extensions, type JSONContent } from '@tiptap/core';
 import { StarterKit } from '@tiptap/starter-kit';
 import { Editor, EditorContent } from '@tiptap/vue-3';
-// If you still want markdown extension keep it; otherwise remove these two lines:
-import { Markdown } from 'tiptap-markdown';
+import { Markdown, type MarkdownStorage } from 'tiptap-markdown';
+import { TaskItem, TaskList } from '@tiptap/extension-list';
+import { MessageImage } from '~/utils/chat/message-image-node';
+import { MarkdownTableKit } from '~/utils/editor/markdown-table';
 import { useThemeOverrides } from '~/composables/useThemeResolver';
 
 const props = defineProps<{
@@ -140,42 +142,47 @@ const MessageMath = Node.create({
         } };
     },
 });
+// tiptap-markdown tracks list spacing for bullet and ordered lists only;
+// without it every saved task list gains blank lines between its items.
+const MessageTaskList = TaskList.extend({
+    addAttributes() {
+        return { ...this.parent?.(), tight: { default: true, rendered: false, parseHTML: element => !element.querySelector('p') } };
+    },
+});
 let emitTimer: ReturnType<typeof setTimeout> | undefined;
-let pendingValue: string | undefined;
 
 function cancelPendingEmit(): void {
-    if (emitTimer === undefined) return;
     clearTimeout(emitTimer);
     emitTimer = undefined;
-    pendingValue = undefined;
 }
 
-function emitModelValue(val: string): void {
+function scheduleEmit(): void {
     cancelPendingEmit();
-    pendingValue = val;
     emitTimer = setTimeout(flushPendingEmit, 200);
 }
 
+function serializedValue(instance: Editor): string {
+    if (props.plainText) return instance.getText({ blockSeparator: '\n' });
+    return (instance.storage as unknown as { markdown: MarkdownStorage }).markdown.getMarkdown();
+}
+
 // Push the debounced value out now so a save started right after typing
-// (button click or shortcut) never misses the last keystrokes.
+// (button click or shortcut) never misses the last keystrokes. Serializing
+// here instead of per keystroke keeps typing smooth in long messages.
 function flushPendingEmit(): void {
-    if (emitTimer !== undefined) clearTimeout(emitTimer);
-    emitTimer = undefined;
-    if (pendingValue === undefined) return;
-    const val = pendingValue;
-    pendingValue = undefined;
+    if (emitTimer === undefined || !editor.value) return;
+    cancelPendingEmit();
+    const val = serializedValue(editor.value as Editor);
     lastEmitted = val;
     emit('update:modelValue', val);
 }
 
 async function init() {
-    const extensions = [StarterKit.configure({ codeBlock: {}, text: false }), MessageText, MessageMath, Markdown];
-
-    function hasGetMarkdown(v: unknown): v is { getMarkdown: () => string } {
-        if (v === null || typeof v !== 'object') return false;
-        if (!('getMarkdown' in v)) return false;
-        const fn = (v as Record<string, unknown>).getMarkdown;
-        return typeof fn === 'function';
+    const extensions: Extensions = [StarterKit.configure({ codeBlock: {}, text: false }), MessageText, MessageMath, Markdown];
+    // Everything a reply can contain needs a node here: Markdown the schema
+    // cannot hold is flattened or dropped when the edit is saved.
+    if (!props.plainText) {
+        extensions.push(MarkdownTableKit, MessageTaskList, TaskItem.configure({ nested: true }), MessageImage);
     }
 
     const instance = new Editor({
@@ -206,23 +213,7 @@ async function init() {
             },
         },
         onBlur: () => flushPendingEmit(),
-        onUpdate: ({ editor: e }) => {
-            if (props.plainText) {
-                emitModelValue(e.getText({ blockSeparator: '\n' }));
-                return;
-            }
-            const storage: unknown = e.storage;
-            if (
-                storage &&
-                typeof storage === 'object' &&
-                'markdown' in storage
-            ) {
-                const markdown = (storage as Record<string, unknown>).markdown;
-                if (hasGetMarkdown(markdown)) {
-                    emitModelValue(markdown.getMarkdown());
-                }
-            }
-        },
+        onUpdate: scheduleEmit,
     });
 
     editor.value = instance;
@@ -295,5 +286,89 @@ watch(
 }
 .tiptap-editor :deep(.ProseMirror) {
     outline: none;
+}
+/* The CSS reset hides headings and list markers, so edits looked unformatted. */
+.tiptap-editor :deep(:is(h1, h2, h3, h4, h5, h6)) {
+    margin: 0.75rem 0 0.5rem;
+    font-weight: 600;
+    line-height: 1.3;
+}
+.tiptap-editor :deep(:is(h1, h2, h3, h4, h5, h6):first-child) {
+    margin-top: 0;
+}
+.tiptap-editor :deep(h1) {
+    font-size: 1.5em;
+}
+.tiptap-editor :deep(h2) {
+    font-size: 1.25em;
+}
+.tiptap-editor :deep(h3) {
+    font-size: 1.125em;
+}
+.tiptap-editor :deep(:is(ul, ol)) {
+    margin: 0 0 0.5rem;
+    padding-inline-start: 1.5rem;
+    list-style: disc;
+}
+.tiptap-editor :deep(ol) {
+    list-style: decimal;
+}
+.tiptap-editor :deep(li > p:has(+ :is(ul, ol))),
+.tiptap-editor :deep(li > :is(ul, ol):last-child) {
+    margin-bottom: 0;
+}
+.tiptap-editor :deep(.tableWrapper) {
+    max-width: 100%;
+    margin: 0 0 0.5rem;
+    overflow-x: auto;
+}
+.tiptap-editor :deep(table) {
+    margin: 0;
+    border-collapse: collapse;
+}
+.tiptap-editor :deep(:is(th, td)) {
+    min-width: 5rem;
+    padding: 0.375rem 0.625rem;
+    border: max(1px, var(--md-border-width, 1px)) solid var(--md-border-color);
+    vertical-align: top;
+}
+.tiptap-editor :deep(th) {
+    background: var(--md-surface-container);
+    font-weight: 600;
+}
+.tiptap-editor :deep(:is(th, td) > p) {
+    margin: 0;
+}
+.tiptap-editor :deep(ul[data-type='taskList']) {
+    margin: 0 0 0.5rem;
+    padding: 0;
+    list-style: none;
+}
+.tiptap-editor :deep(ul[data-type='taskList'] li) {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.5rem;
+    padding: 0;
+}
+.tiptap-editor :deep(ul[data-type='taskList'] li > label) {
+    flex: 0 0 auto;
+    user-select: none;
+}
+.tiptap-editor :deep(ul[data-type='taskList'] li > label input) {
+    accent-color: var(--md-primary);
+}
+.tiptap-editor :deep(ul[data-type='taskList'] li > div) {
+    flex: 1 1 auto;
+    min-width: 0;
+}
+.tiptap-editor :deep([data-message-image]) {
+    padding: 0.125rem 0.5rem;
+    border: max(1px, var(--md-border-width, 1px)) dashed var(--md-outline);
+    border-radius: var(--md-border-radius-small, var(--md-border-radius));
+    color: var(--md-on-surface-variant);
+    font-size: 0.875em;
+}
+.tiptap-editor :deep([data-message-image].ProseMirror-selectednode) {
+    outline: var(--app-focus-ring-width, 2px) solid var(--md-focus-ring, var(--md-primary));
 }
 </style>

@@ -743,6 +743,7 @@ import { isMobile } from '~/state/global';
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
 import { getDb, getWorkspaceGeneration, subscribeActiveWorkspaceDb } from '~/db/client';
 import { reportError } from '~/utils/errors';
+import { promptJsonToString } from '~/utils/chat/prompt-utils';
 import {
     createPrompt,
     listPrompts,
@@ -998,34 +999,8 @@ function filterButtonClass(active: boolean) {
     ];
 }
 
-function extractText(node: unknown): string {
-    if (!node) return '';
-    if (typeof node === 'string') return node;
-    if (Array.isArray(node)) return node.map(extractText).join('');
-    if (typeof node !== 'object') return '';
-    const record = node as {
-        type?: unknown;
-        text?: unknown;
-        content?: unknown;
-    };
-    let text =
-        record.type === 'text' && typeof record.text === 'string'
-            ? record.text
-            : '';
-    if (Array.isArray(record.content)) {
-        text += record.content.map(extractText).join('');
-    }
-    if (
-        typeof record.type === 'string' &&
-        ['paragraph', 'heading', 'listItem'].includes(record.type)
-    ) {
-        text += '\n';
-    }
-    return text;
-}
-
 function promptText(prompt: PromptRecord): string {
-    return extractText(prompt.content).replace(/\n{2,}/g, '\n').trim();
+    return promptJsonToString(prompt.content);
 }
 
 function promptExcerpt(prompt: PromptRecord): string {

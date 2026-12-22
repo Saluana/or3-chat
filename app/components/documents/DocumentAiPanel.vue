@@ -90,8 +90,8 @@
                                         <UIcon :name="icons.next" aria-hidden="true" />
                                     </button>
                                     <section class="document-settings-row">
-                                        <span><strong>Autocomplete</strong><small>{{ autocomplete.error || 'Uses the Fast Model for suggestions.' }}</small></span>
-                                        <USwitch :model-value="autocomplete.enabled" :label="autocompleteLabel" :disabled="readOnly || autocomplete.loading" @update:model-value="setAutocomplete" />
+                                        <span><strong>Autocomplete</strong><small>Uses the Fast Model for suggestions.</small></span>
+                                        <USwitch :model-value="autocompleteEnabled" :label="autocompleteEnabled ? 'On' : 'Off'" :disabled="readOnly" @update:model-value="setAutocomplete" />
                                     </section>
                                     <button v-for="item in settingsLinks" :key="item.page" type="button" class="document-settings-row" @click="showSettingsPage(item.page)">
                                         <strong>{{ item.label }}</strong>
@@ -416,7 +416,7 @@ const props = defineProps<{
     documentId: string;
     pluginActions: readonly DocumentAiAction[];
     focusNonce: number;
-    autocomplete: { enabled: boolean; loading: boolean; error: string | null };
+    autocompleteEnabled: boolean;
 }>();
 
 const online = useOnline();
@@ -638,7 +638,6 @@ function selectDocumentModel(id: string) {
     modelDetailId.value = null;
     backFromSettingsPage();
 }
-const autocompleteLabel = computed(() => (props.autocomplete.loading ? 'Updating…' : props.autocomplete.enabled ? 'On' : 'Off'));
 const pendingHunks = computed(() =>
     (props.proposal?.hunks ?? []).filter((hunk) => hunk.status === 'pending'),
 );
@@ -768,7 +767,7 @@ function setChunkWordLimit(event: Event) {
 }
 function setAutocomplete(value: boolean) {
     if (props.readOnly) return;
-    if (value !== props.autocomplete.enabled) emit('toggle-autocomplete');
+    if (value !== props.autocompleteEnabled) emit('toggle-autocomplete');
 }
 function addQuickAction() {
     if (settings.value.quickActions.length >= maxQuickActions) return;

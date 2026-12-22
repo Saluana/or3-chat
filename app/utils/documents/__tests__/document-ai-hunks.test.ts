@@ -70,7 +70,7 @@ describe('document AI hunk anchors', () => {
 
         current.commands.setContent(buildDocumentAiCandidate(current, snapshot, accepted));
 
-        const anchor = resolveHunkAnchor(current, snapshot, accepted, {
+        const anchor = resolveHunkAnchor(current.state.doc, snapshot, accepted, {
             kind: 'replace_block',
             ref: 'b3',
             content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Updated three' }] }],
@@ -91,7 +91,7 @@ describe('document AI hunk anchors', () => {
         const current = makeEditor();
         const snapshot = freezeDocumentForAi(current);
         const docSize = current.state.doc.content.size;
-        const anchor = resolveHunkAnchor(current, snapshot, [], {
+        const anchor = resolveHunkAnchor(current.state.doc, snapshot, [], {
             kind: 'insert_end',
             content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Tail' }] }],
         });
@@ -102,7 +102,7 @@ describe('document AI hunk anchors', () => {
     it('anchors the first pending replace before any accepts', () => {
         const current = makeEditor();
         const snapshot = freezeDocumentForAi(current);
-        const anchor = resolveHunkAnchor(current, snapshot, [], {
+        const anchor = resolveHunkAnchor(current.state.doc, snapshot, [], {
             kind: 'replace_block',
             ref: 'b2',
             content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Updated' }] }],

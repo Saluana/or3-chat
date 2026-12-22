@@ -39,6 +39,12 @@ sync payload ceiling shows a size warning; its content is never truncated. Use
 **Download Markdown** or split the document into smaller documents before syncing.
 Markdown downloads include embedded local image bytes, alt text, width and alignment; a
 missing image fails the export visibly instead of producing an incomplete copy.
+Tables keep their column alignment, line breaks and literal `|` characters; tables
+with merged cells export as HTML.
+
+Documents store web, email and relative links. Other addresses, such as `tel:` and
+`ftp:`, stay as plain text when pasted. A document saved with one by an older
+version opens with that text unlinked.
 
 While Document AI works, its status appears above the input. The document gently
 pulses unless reduced motion is enabled. Use **Stop AI** to cancel.
@@ -55,6 +61,8 @@ Removed/added review panes render the frozen native rich-text nodes, retaining
 headings, paragraph spacing, lists and inline marks. Long changes collapse
 visually and expand without flattening or truncating their formatting.
 Autocomplete retires timed-out requests so later typing can request suggestions.
+Press **Tab** to accept a suggestion or **Escape** to dismiss it; typing along
+with it keeps the rest visible.
 Document AI preferences are scoped to the originating workspace database.
 Preference updates merge into the latest durable row and reject concurrent
 changes during the write instead of overwriting another tab's preferences.

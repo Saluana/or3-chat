@@ -8,6 +8,8 @@ The composer awaits `editor:request-extensions`, then awaits `ui.chat.editor:fil
 
 The composer already includes Placeholder. Adding another Placeholder extension is not a way to configure the existing one and can create duplicate-name conflicts. Give your extension a distinct name. The base composer also disables the Link mark so pasted URLs stay editable text; if you add links, prevent editor clicks from navigating away.
 
+Text placed by the app, such as a restored plain-text draft or a message a plugin sends through the composer, is inserted literally: markup characters are not parsed. A saved draft keeps only the nodes and marks that are still registered. A node whose extension is gone becomes its label.
+
 ## Add a keyboard shortcut
 
 Create `app/editor/ExampleComposerShortcut.ts`:

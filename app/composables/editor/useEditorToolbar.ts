@@ -168,5 +168,5 @@ export function listRegisteredEditorToolbarButtonIds(): string[] {
     return registry.listIds();
 }
 
-// Note: Core (built-in) toolbar buttons remain hard-coded in DocumentEditor.vue;
+// Note: Core (built-in) toolbar buttons remain hard-coded in DocumentEditorRoot.vue;
 // external plugins should use order >= 200 to appear after them unless intentionally overriding.

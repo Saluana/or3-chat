@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { paragraphRuns } from './template-sections';
 import { Schema, type Mark, type Node as ProseNode } from '@tiptap/pm/model';
 import { EditorState, type Transaction } from '@tiptap/pm/state';
@@ -125,7 +126,12 @@ onMounted(() => {
         },
         dispatchTransaction: dispatch,
         handlePaste(editor, event) {
-            editor.dispatch(editor.state.tr.insertText(event.clipboardData?.getData('text/plain') ?? ''));
+            const { doc, selection, tr } = editor.state;
+            // Keep what fits, like a native maxlength field. dispatch() refuses longer text.
+            const room = Math.max(0, props.maxlength - doc.content.size + selection.to - selection.from);
+            const text = (event.clipboardData?.getData('text/plain') ?? '').replace(/\r\n?/g, '\n').slice(0, room)
+                .replace(/[\uD800-\uDBFF]$/, '');
+            if (text) editor.dispatch(tr.insertText(text));
             return true;
         },
         handleDrop: () => true,

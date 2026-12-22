@@ -21,7 +21,7 @@ function panel(documentId = 'shared') {
     return shallowMount(DocumentAiPanel, {
         props: { documentId, status: 'idle', resolvedReview: 0, error: '', tokenEstimate: 0,
             proposal: null, stale: false, selectionAvailable: false, selectedText: '',
-            pluginActions: [], focusNonce: 0, autocomplete: { enabled: false, loading: false, error: null } },
+            pluginActions: [], focusNonce: 0, autocompleteEnabled: false },
         global: { directives: { theme: () => {} }, stubs: {
             ChatComposerShell: { template: '<section><slot /></section>' }, UButton: true,
         } },

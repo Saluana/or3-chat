@@ -31,7 +31,11 @@ export const Or3DocumentImage = Node.create({
     },
 
     parseHTML() {
-        return [{ tag: 'figure[data-or3-image]' }];
+        return [{
+            tag: 'figure[data-or3-image]',
+            // An image without a file reference can never be saved or reopened.
+            getAttrs: (element) => element.getAttribute('hash') ? null : false,
+        }];
     },
 
     renderHTML({ HTMLAttributes }) {

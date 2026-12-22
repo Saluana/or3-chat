@@ -268,7 +268,7 @@
                             :selected-text="selectedText"
                             :plugin-actions="documentAiActions"
                             :focus-nonce="aiFocusNonce"
-                            :autocomplete="autocompleteStatus"
+                            :autocomplete-enabled="AutocompleteState.isEnabled"
                             @submit="runAi"
                             @estimate="estimateAi"
                             @accept="acceptAi"
@@ -404,7 +404,7 @@ import { loadDocumentEditorExtensions } from '~/utils/documents/document-editor-
 import { DEFAULT_DOCUMENT_TITLE, DocumentConflictError } from '~/db/documents';
 import { changeRefCount, createOrRefFile } from '~/db/files';
 import { createDocumentRevision, type CompleteDocumentRevision } from '~/db/document-revisions';
-import { emptyDocument, normalizedContent } from '~/utils/documents/document-content';
+import { emptyDocument, normalizedContent, withoutDisallowedLinks } from '~/utils/documents/document-content';
 import { parseNativeDocumentContent, validateDocumentContent } from '~/utils/documents/validate-document-content';
 import type { TipTapDocument } from '~/types/database';
 import { isAllowedDocumentHref } from '~/utils/documents/document-href';
@@ -777,11 +777,6 @@ const aiPanelState = computed(() => ({
     accepting: ai.accepting.value,
     pendingHunkCount: ai.pendingHunkCount.value,
     focusedHunkId: ai.focusedHunkId.value,
-}));
-const autocompleteStatus = computed(() => ({
-    enabled: AutocompleteState.value.isEnabled,
-    loading: AutocompleteState.value.isLoading,
-    error: AutocompleteState.value.lastError,
 }));
 
 onClickOutside(slashMenu, () => closeSlashMenu(false));
@@ -2025,8 +2020,10 @@ function replaceCurrent() {
     const match = searchMatches.value[index];
     if (!current || editorLocked.value || !match) return;
     current.view.dispatch(current.state.tr.insertText(replaceQuery.value, match.from, match.to));
-    findIndex.value = index - 1;
-    findNext();
+    // Continue after the replacement: it may contain the query itself.
+    const end = match.from + replaceQuery.value.length;
+    findIndex.value = -1;
+    selectMatch(Math.max(0, searchMatches.value.findIndex((candidate) => candidate.from >= end)));
 }
 function replaceAll() {
     const current = editor.value;
@@ -2105,7 +2102,6 @@ function clearAiSelection() {
 
 function toggleAutocomplete() {
     AutocompleteState.value.isEnabled = !AutocompleteState.value.isEnabled;
-    if (AutocompleteState.value.isEnabled) AutocompleteState.value.lastError = null;
     editor.value?.commands.focus();
 }
 
@@ -2187,7 +2183,7 @@ async function restoreRevision(revision: CompleteDocumentRevision) {
     };
     restoring.value = true;
     try {
-        const replacement = await validateDocumentContent(current.schema, revision.snapshot.content, db);
+        const replacement = await validateDocumentContent(current.schema, withoutDisallowedLinks(revision.snapshot.content), db);
         assertCurrent();
         await createDocumentRevision({ documentId: id, title, content: before.toJSON(), source: 'restore' }, db);
         const row = await db.posts.get(id);

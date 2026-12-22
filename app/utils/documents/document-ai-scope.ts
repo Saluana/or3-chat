@@ -32,21 +32,17 @@ export function resolveDocumentAiScopeRange(
     // Section: from nearest heading through the next equal/higher heading.
     // Docs without headings treat "section" as the caret's current block only —
     // never the whole document (that left every block painted with scope chrome).
-    let selectedIndex = 0;
-    const blocks: Array<{ index: number; from: number; to: number; isHeading: boolean; level: number }> = [];
-    doc.forEach((node, position, index) => {
-        const end = position + node.nodeSize;
+    const blocks: Array<{ from: number; to: number; isHeading: boolean; level: number }> = [];
+    doc.forEach((node, position) => {
         blocks.push({
-            index,
             from: position,
-            to: end,
+            to: position + node.nodeSize,
             isHeading: node.type.name === 'heading',
             level: node.type.name === 'heading' ? Number(node.attrs.level ?? 1) : 4,
         });
-        const caret = editor.state.selection.from;
-        if (caret >= position && caret <= end) selectedIndex = index;
     });
     if (!blocks.length) return null;
+    const selectedIndex = Math.min(editor.state.selection.$from.index(0), blocks.length - 1);
 
     if (!blocks.some((block) => block.isHeading)) {
         const block = blocks[selectedIndex];

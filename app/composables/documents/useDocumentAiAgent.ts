@@ -132,24 +132,12 @@ export function resolveDocumentAiCursorBlockIndex(
     editor: Editor,
     snapshot: DocumentAiFrozenSnapshot,
 ): number {
-    if (!snapshot.blocks.length) return -1;
-    const cursor = editor.state.selection.head;
-    let selectedIndex = 0;
-    editor.state.doc.forEach((node, position, index) => {
-        const end = position + node.nodeSize;
-        if (cursor >= position && cursor <= end) selectedIndex = index;
-    });
-    return Math.min(selectedIndex, snapshot.blocks.length - 1);
+    // index(0) is one past the last block when the cursor sits at the document end.
+    return Math.min(editor.state.selection.$head.index(0), snapshot.blocks.length - 1);
 }
 
 function currentSectionBlocks(editor: Editor, snapshot: DocumentAiFrozenSnapshot) {
-    let selectedIndex = 0;
-    const selection = editor.state.selection.from;
-    editor.state.doc.forEach((node, position, index) => {
-        const end = position + node.nodeSize;
-        if (selection >= position && selection <= end) selectedIndex = index;
-    });
-    let start = selectedIndex;
+    let start = Math.max(0, Math.min(editor.state.selection.$from.index(0), snapshot.blocks.length - 1));
     while (start > 0 && snapshot.blocks[start]?.node.type !== 'heading') start -= 1;
     const startLevel = snapshot.blocks[start]?.node.type === 'heading'
         ? Number(snapshot.blocks[start]?.node.attrs?.level ?? 1)

@@ -525,6 +525,7 @@ import { useContextPreview } from '~/composables/chat/useContextPreview';
 import ResponsiveSettingsSurface from '~/components/ui/ResponsiveSettingsSurface.vue';
 import { useModelStore } from '~/composables/chat/useModelStore';
 import { useToolRegistryRead } from '~/utils/chat/tool-registry-store';
+import { PLAIN_TEXT_STARTER_KIT } from '~/utils/editor/plain-text-starter-kit';
 import { hasConnectorGrant } from '~/utils/chat/tool-preferences';
 import { useOpenAiKey } from '~/core/auth/useOpenAiKey';
 import { canAdmitTurnModel, filterTurnTools, turnCredentialSource } from '~/utils/chat/turn-model';
@@ -660,6 +661,8 @@ type TipTapModules = {
     Placeholder: typeof import('@tiptap/extensions/placeholder').Placeholder;
 };
 
+// Assigned with the editor modules, so it is set whenever an editor exists.
+let replaceEditorDocument: typeof import('~/utils/editor/replace-editor-document').replaceEditorDocument;
 let tipTapModulesPromise: Promise<TipTapModules> | null = null;
 function loadTipTapModules(): Promise<TipTapModules> {
     return (tipTapModulesPromise ??= Promise.all([
@@ -667,14 +670,18 @@ function loadTipTapModules(): Promise<TipTapModules> {
         import('@tiptap/core'),
         import('@tiptap/starter-kit'),
         import('@tiptap/extensions/placeholder'),
-    ]).then(([vue3, core, starterKit, placeholder]) => ({
-        Editor: vue3.Editor,
-        EditorContent: vue3.EditorContent as unknown as Component,
-        Extension: core.Extension,
-        Node: core.Node,
-        StarterKit: starterKit.default,
-        Placeholder: placeholder.Placeholder,
-    })).catch(error => {
+        import('~/utils/editor/replace-editor-document'),
+    ]).then(([vue3, core, starterKit, placeholder, content]) => {
+        replaceEditorDocument = content.replaceEditorDocument;
+        return {
+            Editor: vue3.Editor,
+            EditorContent: vue3.EditorContent as unknown as Component,
+            Extension: core.Extension,
+            Node: core.Node,
+            StarterKit: starterKit.default,
+            Placeholder: placeholder.Placeholder,
+        };
+    }).catch(error => {
         tipTapModulesPromise = null;
         throw error;
     }));
@@ -692,6 +699,20 @@ const fallbackEditorRef = ref<HTMLElement | null>(null);
 function plainTextDoc(value: string): JSONContent {
     return { type: 'doc', content: value.split(/\r?\n/u).map(text => ({
         type: 'paragraph', ...(text ? { content: [{ type: 'text', text }] } : {}),
+    })) };
+}
+
+/**
+ * Document whose `getText()` is exactly `value`, with markup kept literal.
+ * A blank line starts a paragraph; a single newline stays an inline break.
+ */
+function literalTextDoc(value: string): JSONContent {
+    return { type: 'doc', content: value.replace(/\r\n?/gu, '\n').split('\n\n').map(paragraph => ({
+        type: 'paragraph',
+        content: paragraph.split('\n').flatMap((text, index): JSONContent[] => [
+            ...(index ? [{ type: 'hardBreak' }] : []),
+            ...(text ? [{ type: 'text', text }] : []),
+        ]),
     })) };
 }
 
@@ -781,20 +802,23 @@ function isEditorExtension(
 }
 
 function contentForEditor(doc: JSONContent, editor: Editor): JSONContent {
-    const convert = (node: JSONContent, parent?: string): JSONContent => {
+    // One unknown node or mark, or an empty text node, would blank the whole draft.
+    const convert = (node: JSONContent, parent?: string): JSONContent[] => {
         if (node.type && !editor.schema.nodes[node.type]) {
             const label = [node.attrs?.label, node.attrs?.name, node.attrs?.id]
                 .find((value): value is string => typeof value === 'string') ?? '';
             const text = node.type === 'workflow' ? `/${label}` : label;
-            return parent === 'paragraph'
-                ? { type: 'text', text }
-                : { type: 'paragraph', content: text ? [{ type: 'text', text }] : [] };
+            const run = text ? [{ type: 'text', text }] : [];
+            return parent === 'paragraph' ? run : [{ type: 'paragraph', content: run }];
         }
-        return node.content
-            ? { ...node, content: node.content.map((child) => convert(child, node.type)) }
-            : node;
+        const marks = node.marks?.filter(({ type }) => editor.schema.marks[type]);
+        return [{
+            ...node,
+            ...(marks && { marks }),
+            ...(node.content && { content: node.content.flatMap((child) => convert(child, node.type)) }),
+        }];
     };
-    return convert(doc);
+    return convert(doc)[0] ?? literalTextDoc('');
 }
 
 const props = defineProps<{
@@ -1054,23 +1078,7 @@ async function initializeEditor(replaceExisting = false) {
                 showOnlyWhenEditable: false,
                 placeholder: () => composerPlaceholder.value,
             }),
-            TipTapStarterKit.configure({
-                // The composer sends plain text. Keep pasted URLs editable
-                // instead of turning them into links that navigate on click.
-                link: false,
-                bold: false,
-                italic: false,
-                strike: false,
-                code: false,
-                blockquote: false,
-                heading: false,
-                bulletList: false,
-                orderedList: false,
-                codeBlock: false,
-                horizontalRule: false,
-                dropcursor: false,
-                gapcursor: false,
-            }),
+            TipTapStarterKit.configure(PLAIN_TEXT_STARTER_KIT),
         ];
 
         // Request mentions extension (lazy loads if plugin is installed)
@@ -1149,10 +1157,8 @@ async function initializeEditor(replaceExisting = false) {
         editor.value = nextEditor;
         nextEditor.storage.or3MentionAttachments = { attachImage: attachMentionImage };
         if (replaceExisting && previous) {
-            nextEditor.commands.setContent(
-                previousJson ? contentForEditor(previousJson, nextEditor) : plainTextDoc(text),
-                { emitUpdate: false }
-            );
+            replaceEditorDocument(nextEditor, previousJson
+                ? contentForEditor(previousJson, nextEditor) : plainTextDoc(text));
             promptText.value = nextEditor.getText();
             nextEditor.commands.setTextSelection(
                 Math.min(selection, nextEditor.state.doc.content.size)
@@ -1162,13 +1168,10 @@ async function initializeEditor(replaceExisting = false) {
             const restoredJson = pendingRestoredEditorJson;
             pendingRestoredEditorJson = undefined;
             if (restoredJson) {
-                nextEditor.commands.setContent(
-                    contentForEditor(restoredJson as JSONContent, nextEditor),
-                    { emitUpdate: false }
-                );
+                replaceEditorDocument(nextEditor, contentForEditor(restoredJson as JSONContent, nextEditor));
                 promptText.value = nextEditor.getText();
             } else if (text) {
-                nextEditor.commands.setContent(plainTextDoc(text), { emitUpdate: false });
+                replaceEditorDocument(nextEditor, plainTextDoc(text));
             }
             if (!draftHydrated && !restoringDraft.value) {
                 await restoreDraft(props.tabId);
@@ -1784,7 +1787,9 @@ async function restoreComposerDraft(tabId: string | undefined, retry: boolean): 
             promptText.value = draft?.text ?? '';
             if (editor.value) {
                 pendingRestoredEditorJson = undefined;
-                editor.value.commands.setContent(draft?.editorJson ?? draft?.text ?? '', { emitUpdate: false });
+                const current = editor.value as Editor;
+                replaceEditorDocument(current, draft?.editorJson
+                    ? contentForEditor(draft.editorJson, current) : literalTextDoc(draft?.text ?? ''));
             } else {
                 pendingRestoredEditorJson = draft?.editorJson;
                 syncFallbackElementText(draft?.text ?? '');
@@ -1895,11 +1900,12 @@ watch(
         if (previous) captureDraft(previous);
         if (account !== previousAccount && previous) clearPanePendingPrompt(previous);
         // An async restore may fail or take long enough for the new owner to
-        // type. Never let the previous owner's content become their starting point.
+        // type. Never let the previous owner's content become their starting
+        // point, including through undo.
         restoringDraft.value = true;
         pendingRestoredEditorJson = undefined;
         promptText.value = '';
-        if (editor.value) editor.value.commands.clearContent(false);
+        if (editor.value) replaceEditorDocument(editor.value as Editor, literalTextDoc(''));
         else syncFallbackElementText('');
         replaceDraft([], []);
         quotes.value = [];
@@ -2536,7 +2542,7 @@ const performSend = async (decision: { inspectLossyRequest?: boolean; lossyConfi
                 props.threadId === clearedThread && composerRevision === clearedRevision &&
                 !promptText.value && !attachments.value.length && !largeTextBlocks.value.length) {
                 // Keep a recoverable draft, never a second persisted turn.
-                if (editor.value) editor.value.commands.setContent(plainTextDoc(submittedText), { emitUpdate: true });
+                if (editor.value) editor.value.commands.setContent(contentForEditor(submittedEditorDoc, editor.value as Editor), { emitUpdate: true });
                 else setText(submittedText);
             }
             return result;
@@ -2600,7 +2606,7 @@ function setText(t: string) {
     pendingRestoredEditorJson = undefined;
     try {
         if (editor.value) {
-            editor.value.commands.setContent(t, { emitUpdate: true });
+            editor.value.commands.setContent(literalTextDoc(t), { emitUpdate: true });
         } else {
             composerRevision++;
             if (props.tabId) tabContentRevisions.set(props.tabId, (tabContentRevisions.get(props.tabId) ?? 0) + 1);

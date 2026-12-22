@@ -332,10 +332,6 @@ export default defineNuxtPlugin((nuxtApp) => {
     if (import.meta.hot) {
         import.meta.hot.dispose(() => {
             disposeRefresh();
-            if (typeof window !== 'undefined') {
-                delete (window as { __MENTIONS_EXTENSION__?: unknown })
-                    .__MENTIONS_EXTENSION__;
-            }
         });
     }
 });

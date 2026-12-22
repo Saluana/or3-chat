@@ -62,7 +62,7 @@ Use the stop control to cancel an active response. Server background behavior de
 
 A failed response keeps its error in the conversation after reload. Use **Retry message** to retry the saved turn, or continue with a new message. A stopped response keeps any accepted partial text.
 
-Use **Edit message** to update a saved message. Press **Escape** to cancel and return focus to **Edit message**, or **Ctrl+Enter** (**⌘+Enter** on Mac) to save.
+Use **Edit message** to update a saved message. Press **Escape** to cancel and return focus to **Edit message**, or **Ctrl+Enter** (**⌘+Enter** on Mac) to save. Tables, task lists and images stay in the message. While you edit, an image appears as a labeled placeholder.
 
 ## Pin chats and documents
 
