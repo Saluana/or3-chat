@@ -98,7 +98,7 @@ it.skipIf(process.getuid?.() === 0)('allows a separate build user to lack search
 });
 
 describe('Nuxt config cache headers', () => {
-    it('revalidates theme CSS and precaches only hashed theme sheets', async () => {
+    it('precaches runtime selector sheets alongside hashed themes without old redundant exports', async () => {
         const { default: config } = await import('../../nuxt.config');
         const { getManifest } = await import('@vite-pwa/workbox-build');
         expect(config.nitro?.routeRules?.['/themes/**']?.headers?.['cache-control'])
@@ -109,12 +109,41 @@ describe('Nuxt config cache headers', () => {
             for (const name of ['a2.css', 'liquid-glass.css', 'liquid-glass.ABc49.css']) {
                 writeFileSync(resolve(root, 'themes', name), 'body{}');
             }
+            const themeRoot = resolve(root, 'source');
+            const buildDir = resolve(root, 'build');
+            mkdirSync(resolve(themeRoot, '_shared'), { recursive: true });
+            mkdirSync(resolve(buildDir, 'theme-css'), { recursive: true });
+            writeFileSync(resolve(themeRoot, '_shared', 'theme-manifest.generated.ts'),
+                'export const GENERATED_THEME_METADATA = ' + JSON.stringify([
+                    { name: 'a2', dirName: 'a2', hasCssSelectorStyles: true, stylesheets: [] },
+                    { name: 'liquid-glass', dirName: 'liquid-glass', hasCssSelectorStyles: true, stylesheets: ['./styles.css'] },
+                ]));
+            writeFileSync(resolve(buildDir, 'theme-css', 'a2.css'), 'body{}');
+            const { themeStylesheetSyncPlugin } = await import('../../plugins/vite-theme-stylesheet-sync');
+            const generateBundle = themeStylesheetSyncPlugin({ themeRoot, buildDir }).generateBundle;
+            if (typeof generateBundle !== 'function') throw new Error('Missing theme asset emission hook');
+            const emitted: string[] = [];
+            generateBundle.call({
+                environment: { config: { consumer: 'client' } },
+                emitFile: ({ fileName, source }: { fileName: string; source: string }) => {
+                    emitted.push(fileName);
+                    mkdirSync(resolve(root, fileName, '..'), { recursive: true });
+                    writeFileSync(resolve(root, fileName), source);
+                },
+            } as never, {} as never, {}, false);
+            expect(emitted).toEqual(['themes/selectors/a2.css']);
+            const { themeCssHref } = await import('../../app/theme/_shared/theme-head');
+            expect(themeCssHref('a2', 'build')).toBe('/themes/selectors/a2.css?v=build');
+            expect(themeCssHref('a2', 'build', true)).toBe('/themes/a2.css?v=build');
+            expect(config.pwa?.generateSW?.ignoreURLParametersMatching).toContainEqual(/^v$/);
             const { manifestEntries } = await getManifest({
                 globDirectory: root,
-                globPatterns: ['**/*.css'],
+                globPatterns: ['themes/**/*.css'],
                 globIgnores: config.pwa?.generateSW?.globIgnores,
             });
-            expect(manifestEntries.map(entry => entry.url)).toEqual(['themes/liquid-glass.ABc49.css']);
+            expect(manifestEntries.map(entry => entry.url).sort()).toEqual([
+                'themes/liquid-glass.ABc49.css', 'themes/selectors/a2.css',
+            ]);
         } finally {
             rmSync(root, { recursive: true, force: true });
         }

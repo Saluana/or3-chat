@@ -10,3 +10,8 @@ export function bundlesThemeSelectors(entry: {
             path === `~/theme/${entry.dirName}/styles.css`;
     });
 }
+
+/** Only standalone selectors required at runtime use this production URL. */
+export function themeSelectorAssetPath(name: string): string {
+    return `themes/selectors/${name}.css`;
+}

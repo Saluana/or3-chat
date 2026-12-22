@@ -1,4 +1,5 @@
 import type { CompiledTheme } from './types';
+import { themeSelectorAssetPath } from './selector-stylesheet';
 
 export interface ResolvedThemeStylesheet {
     source: string;
@@ -30,11 +31,11 @@ export interface ThemeHeadInput {
 }
 
 /**
- * URL of a theme's generated selector stylesheet. The build ID versions the
- * unhashed file so it can be cached immutably and still change per deploy.
+ * Runtime selector-only stylesheets have a dedicated production directory so
+ * Workbox can precache them without including obsolete name.css exports.
  */
-export function themeCssHref(themeName: string, buildId?: string): string {
-    const href = `/themes/${themeName}.css`;
+export function themeCssHref(themeName: string, buildId?: string, dev = false): string {
+    const href = dev ? `/themes/${themeName}.css` : '/' + themeSelectorAssetPath(themeName);
     return buildId ? `${href}?v=${encodeURIComponent(buildId)}` : href;
 }
 
@@ -49,7 +50,8 @@ export function buildThemeHead(
     themeName: string,
     theme: CompiledTheme,
     stylesheets: readonly ResolvedThemeStylesheet[] = [],
-    buildId?: string
+    buildId?: string,
+    dev = false
 ): ThemeHeadInput {
     const style: ThemeHeadStyle[] = [];
     const link: ThemeHeadLink[] = [];
@@ -67,7 +69,7 @@ export function buildThemeHead(
         link.push({
             key: `or3-theme-css-${themeName}`,
             rel: 'stylesheet',
-            href: themeCssHref(themeName, buildId),
+            href: themeCssHref(themeName, buildId, dev),
             tagPriority: 'critical',
             'data-theme-css': themeName,
         });

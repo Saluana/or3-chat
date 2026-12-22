@@ -3,6 +3,8 @@ import { useSessionContext } from '~/composables/auth/useSessionContext';
 import type { ThemePlugin } from '~/theme/_shared/types';
 import { deferPostPaintBootTask } from '~/utils/boot-session';
 import { revokeBackgroundBlobs } from '~/core/theme/backgrounds';
+import { ref } from 'vue';
+import { getWorkspaceGeneration, subscribeActiveWorkspaceDb } from '~/db/client';
 
 export default defineNuxtPlugin((app) => {
     const config = useRuntimeConfig().public;
@@ -24,13 +26,17 @@ export default defineNuxtPlugin((app) => {
                 owner?.authorizationRevision, payload?.appAccessAllowed, payload?.workspaceTemplatesEnabled]);
         });
         const activate = theme.setTemplateWorkspace;
-        watch(
-            [workspaceId, authorization, defaults],
+        const dbGeneration = ref(getWorkspaceGeneration());
+        const unsubscribeDb = subscribeActiveWorkspaceDb(({ generation }) => { dbGeneration.value = generation; });
+        const stop = watch(
+            [workspaceId, authorization, defaults, dbGeneration],
             async ([workspace, access], [previousWorkspace, previousAccess], invalidate) => {
                 const intent = theme.getUserIntentRevision?.();
+                const generation = getWorkspaceGeneration();
                 let current = true;
                 invalidate(() => { current = false; });
-                const valid = () => current && intent === theme.getUserIntentRevision?.() && workspace === workspaceId.value && access === authorization.value;
+                const valid = () => current && generation === getWorkspaceGeneration() &&
+                    workspace === workspaceId.value && access === authorization.value;
                 const clear = () => prefs.setWorkspacePalette(undefined);
                 const enabled = workspace && session.value?.appAccessAllowed && session.value.session?.authenticated
                     && session.value.workspaceTemplatesEnabled;
@@ -44,30 +50,36 @@ export default defineNuxtPlugin((app) => {
                 }
                 if (!enabled || !workspace || !activate) {
                     clear();
-                    await activate?.(null, null, valid, clear);
+                    await activate?.(null, null, valid, clear, intent);
                     return;
                 }
+                theme.beginTemplateResolution?.(workspace);
+                let dataWorkspaceKnown = false;
                 try {
                     const [data, { appearanceSchema }] = await Promise.all([
                         $fetch<unknown, '/api/workspace-templates/defaults'>('/api/workspace-templates/defaults'),
                         import('~~/shared/workspace-templates/schema'),
                     ]);
                     if (!valid()) return;
+                    dataWorkspaceKnown = data.workspace === workspace && data.appearance === null;
                     const parsed = appearanceSchema.safeParse(data.appearance);
                     if (data.workspace === workspace && parsed.success) {
                         await activate(workspace, parsed.data.base, valid,
-                            () => prefs.setWorkspacePalette(workspace, parsed.data));
+                            () => prefs.setWorkspacePalette(workspace, parsed.data), intent);
                         return;
                     }
                 } catch (error) {
                     if (!valid()) return;
                     console.warn('[templates] Could not load workspace appearance', error);
-                    if (!changed) return;
+                    // A transport failure is not proof that the workspace has no
+                    // template. Keep an unclassified manual choice pending.
+                    return;
                 }
-                if (valid()) await activate(null, null, valid, clear);
+                if (valid() && dataWorkspaceKnown) await activate(null, null, valid, clear, intent);
             },
             { immediate: true, flush: 'sync' },
         );
+        app.vueApp?.onUnmount(() => { stop(); unsubscribeDb(); });
     };
     if (deferPostPaintBootTask(app, 'workspace template appearance', start)) return;
     app.hook('app:mounted', start);

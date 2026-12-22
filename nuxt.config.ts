@@ -666,7 +666,7 @@ export default defineNuxtConfig({
                 (manifest) => ({ manifest, warnings: [] }),
             ],
             globIgnores: [
-                // Skip name.css exports while retaining name.hash.css offline.
+                // Skip obsolete top-level exports; keep hashed and runtime selectors offline.
                 'themes/+([a-z0-9-]).css',
                 'streamsaver/**',
                 'sw-docs-*.js',

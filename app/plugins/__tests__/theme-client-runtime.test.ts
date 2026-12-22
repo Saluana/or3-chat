@@ -5,6 +5,7 @@ import type { ThemePlugin } from '~/theme/_shared/types';
 const state = vi.hoisted(() => ({
     db: { name: 'a' }, generation: 0, owner: 'user', disabled: [] as string[],
     change: (_event: { oldWorkspaceId: string; newWorkspaceId: string }) => {}, ready: async () => {}, cleanup: () => {},
+    workspaceListeners: new Set<(event: { oldWorkspaceId: string; newWorkspaceId: string; generation: number }) => void>(),
     palette: vi.fn(),
     config: {} as Record<string, unknown>,
     selectedTheme: { value: null as string | null },
@@ -34,9 +35,12 @@ vi.mock('h3', () => ({ appendResponseHeader: state.header }));
 vi.mock('~/db/client', () => ({
     getDb: () => state.db,
     getWorkspaceGeneration: () => state.generation,
-    subscribeActiveWorkspaceDb: (fn: typeof state.change) => {
-        state.change = fn;
-        return () => {};
+    subscribeActiveWorkspaceDb: (fn: (event: { oldWorkspaceId: string; newWorkspaceId: string; generation: number }) => void) => {
+        state.workspaceListeners.add(fn);
+        state.change = (event) => {
+            for (const listener of [...state.workspaceListeners]) listener({ ...event, generation: state.generation });
+        };
+        return () => state.workspaceListeners.delete(fn);
     },
 }));
 vi.mock('~/composables/useThemeSelection', () => ({
@@ -111,6 +115,7 @@ async function boot(rendered = 'blank') {
 beforeEach(() => {
     vi.clearAllMocks();
     frames.length = 0;
+    state.workspaceListeners.clear();
     state.db = { name: 'a' };
     state.generation = 0;
     state.owner = 'user';
@@ -238,6 +243,19 @@ describe('client theme activation', () => {
         expect(document.cookie).toContain('or3_active_theme=blank');
     });
 
+    it('does not mistake automatic startup migration for a pending manual workspace choice', async () => {
+        localStorage.setItem('previousDefaultTheme', 'retro');
+        state.selectedTheme.value = 'retro';
+        const api = await boot();
+        const intent = api.getUserIntentRevision!();
+        api.beginTemplateResolution!('a');
+        await state.ready();
+        await api.setTemplateWorkspace!('a', 'carbon', () => true, state.palette, intent);
+        expect(state.save).toHaveBeenCalledExactlyOnceWith('blank', state.db);
+        expect(localStorage.getItem('activeTheme:a')).toBeNull();
+        expect(api.activeTheme.value).toBe('carbon');
+    });
+
     it('guards the two-frame transition freeze and completes visual commits with blocked storage', async () => {
         vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => { throw new Error('blocked'); });
         vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('blocked'); });
@@ -255,7 +273,7 @@ describe('client theme activation', () => {
         expect((await api.setActiveTheme('carbon')).status).toBe('noop');
     });
 
-    it('ignores a template response that arrives after a manual selection', async () => {
+    it('keeps manual base, installs delayed workspace palette, and never writes personal selection', async () => {
         const api = await boot();
         const response = Promise.withResolvers<unknown>();
         const fetch = vi.fn(() => response.promise);
@@ -270,10 +288,59 @@ describe('client theme activation', () => {
         await template({ $theme: api, hook: (_name: string, start: () => void) => start() } as never);
         expect(fetch).toHaveBeenCalledOnce();
         await api.setActiveTheme('carbon');
-        response.resolve({ workspace: 'a', appearance: { base: 'retro', light: {}, dark: {} } });
-        await vi.dynamicImportSettled();
-        expect(activate).not.toHaveBeenCalled();
+        expect(state.save).not.toHaveBeenCalled();
+        expect(document.cookie).not.toContain('or3_active_theme=carbon');
+        const appearance = { base: 'retro', light: { primary: '#123456' }, dark: { primary: '#654321' } };
+        response.resolve({ workspace: 'a', appearance });
+        await vi.waitFor(() => expect(state.palette).toHaveBeenCalledWith('a', appearance));
+        expect(activate).toHaveBeenCalled();
         expect(api.activeTheme.value).toBe('carbon');
+        expect(localStorage.getItem('activeTheme:a')).toBe('carbon');
+        expect(state.save).not.toHaveBeenCalled();
+        expect(document.cookie).not.toContain('or3_active_theme=carbon');
+    });
+
+    it('persists a pending manual choice personally only after confirmed absence of a template', async () => {
+        const api = await boot();
+        const intent = api.getUserIntentRevision!();
+        api.beginTemplateResolution!('a');
+        await api.setActiveTheme('retro');
+        expect(state.save).not.toHaveBeenCalled();
+        await api.setTemplateWorkspace!(null, null, () => true, state.palette, intent);
+        expect(state.save).toHaveBeenCalledExactlyOnceWith('retro', state.db);
+        expect(localStorage.getItem('activeTheme:a')).toBeNull();
+        expect(api.activeTheme.value).toBe('retro');
+    });
+
+    it('keeps a still-loading manual activation and commits the palette without superseding it', async () => {
+        const api = await boot();
+        const intent = api.getUserIntentRevision!();
+        api.beginTemplateResolution!('a');
+        const sheet = Promise.withResolvers<void>();
+        state.stage.mockReturnValueOnce(sheet.promise);
+        const manual = api.setActiveTheme('carbon');
+        await api.setTemplateWorkspace!('a', 'retro', () => true, state.palette, intent);
+        expect(state.palette).toHaveBeenCalledOnce();
+        expect(state.save).not.toHaveBeenCalled();
+        sheet.resolve();
+        expect(await manual).toMatchObject({ status: 'applied', activeTheme: 'carbon' });
+        expect(localStorage.getItem('activeTheme:a')).toBe('carbon');
+        expect(state.save).not.toHaveBeenCalled();
+    });
+
+    it('discards an unclassified choice when the workspace owner changes', async () => {
+        const api = await boot();
+        api.beginTemplateResolution!('a');
+        await api.setActiveTheme('retro');
+        const intent = api.getUserIntentRevision!();
+        const origin = state.generation;
+        state.db = { name: 'b' };
+        state.generation++;
+        state.change({ oldWorkspaceId: 'a', newWorkspaceId: 'b' });
+        await api.setTemplateWorkspace!('a', 'carbon', () => origin === state.generation, state.palette, intent);
+        expect(state.palette).not.toHaveBeenCalled();
+        expect(localStorage.getItem('activeTheme:a')).toBeNull();
+        expect(state.save).not.toHaveBeenCalled();
     });
 
     it('clears template storage ownership even if leaving fails', async () => {
@@ -365,7 +432,7 @@ describe('client theme activation', () => {
         expect(api.activeTheme.value).toBe('retro');
         revision.value++;
         await vi.waitFor(() => expect(state.palette).toHaveBeenLastCalledWith(undefined));
-        expect(activate).toHaveBeenLastCalledWith(null, null, expect.any(Function), expect.any(Function));
+        expect(activate).toHaveBeenLastCalledWith(null, null, expect.any(Function), expect.any(Function), expect.any(Number));
         expect(api.activeTheme.value).toBe('blank');
     });
 
