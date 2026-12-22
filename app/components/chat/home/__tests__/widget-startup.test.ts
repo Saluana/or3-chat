@@ -381,7 +381,11 @@ it('shows nine skeletons at mount and renders and reflows all nine without netwo
         expect(ports[0]!.postMessage).toHaveBeenLastCalledWith(expect.objectContaining({ primary: 'red', scheme: 'dark' }));
         expect(ports[1]!.postMessage).toHaveBeenLastCalledWith(expect.objectContaining({ primary: '' }));
         document.documentElement.classList.add('test-theme');
+        await new Promise(requestAnimationFrame);
+        expect(colorReads()).toHaveLength(3);
+        document.documentElement.style.setProperty('--md-primary', 'blue');
         await Promise.resolve();
+        await new Promise(requestAnimationFrame);
         expect(colorReads()).toHaveLength(5);
         (wrapper.vm as unknown as { width: number }).width = 400;
         active.value = false;
@@ -403,6 +407,7 @@ it('shows nine skeletons at mount and renders and reflows all nine without netwo
     } finally {
         wrapper.unmount();
         document.documentElement.classList.remove('test-theme');
+        document.documentElement.style.removeProperty('--md-primary');
         theme.value = 'light';
         vi.restoreAllMocks();
         vi.unstubAllGlobals();

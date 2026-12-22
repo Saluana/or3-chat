@@ -3,6 +3,7 @@ import {
     CORE_APP_COMPONENT_DEFAULTS,
     createThemeComponentMap,
 } from '../theme-components-registry';
+import { prefetchNavigationView } from '~/utils/sidebar/prefetch-view';
 import { APP_THEME_COMPONENT_KEYS } from '../types';
 
 describe('theme-components-registry', () => {
@@ -20,10 +21,14 @@ describe('theme-components-registry', () => {
         }
     });
 
-    it('returns an async override for a valid theme component path', () => {
-        const componentMap = createThemeComponentMap('blank', {
-            'chat-input': './components/ChatInput.vue',
-        });
+    it('returns an async override for a valid theme component path', async () => {
+        const loader = vi.fn(async () => ({ name: 'CustomComposer', render: () => null }));
+        const componentMap = createThemeComponentMap('third-party', {
+            'chat-input': './components/Composer.vue',
+        }, CORE_APP_COMPONENT_DEFAULTS, { '../third-party/components/Composer.vue': loader });
+        expect(loader).not.toHaveBeenCalled();
+        await prefetchNavigationView(componentMap['chat-input']);
+        expect(loader).toHaveBeenCalledOnce();
 
         expect(componentMap['chat-input']).not.toBe(
             CORE_APP_COMPONENT_DEFAULTS['chat-input']

@@ -404,7 +404,55 @@ describe('CSS Selector Runtime', () => {
         });
     });
 
+    it('restores only missing owned classes after a Vue class patch without looping', async () => {
+        container.innerHTML = '<div class="target"></div>';
+        const element = container.firstElementChild!;
+        applyThemeClasses('test-theme', { '.target': { class: 'first second' } });
+        const add = vi.spyOn(element.classList, 'add');
+        element.className = 'target first';
+        await Promise.resolve();
+        await Promise.resolve();
+        expect(element.classList.contains('second')).toBe(true);
+        expect(add).toHaveBeenCalledTimes(1);
+    });
+
+    it('observes additions during the initial scan', async () => {
+        const original = document.querySelectorAll.bind(document);
+        const late = document.createElement('div');
+        late.className = 'target';
+        const query = vi.spyOn(document, 'querySelectorAll').mockImplementationOnce(selector => {
+            const matches = original(selector);
+            container.append(late);
+            return matches;
+        });
+        applyThemeClasses('test-theme', { '.target': { class: 'owned' } });
+        query.mockRestore();
+        await vi.waitFor(() => expect(late.classList.contains('owned')).toBe(true));
+    });
+
     describe('loadThemeCSS', () => {
+        it('deduplicates required CSS, removes failed requests, and retries staged', async () => {
+            const options = { required: true, stageOnly: true };
+            const first = loadThemeCSS('test-theme', undefined, options);
+            const second = loadThemeCSS('test-theme', undefined, options);
+            const links = document.querySelectorAll<HTMLLinkElement>('[data-theme-css]');
+            expect(links).toHaveLength(1);
+            expect(links[0]!.media).toBe('not all');
+            links[0]!.dispatchEvent(new Event('error'));
+            expect((await Promise.allSettled([first, second])).map(r => r.status)).toEqual(['rejected', 'rejected']);
+            expect(links[0]!.isConnected).toBe(false);
+            const retry = loadThemeCSS('test-theme', undefined, options);
+            const fresh = document.querySelector<HTMLLinkElement>('[data-theme-css]')!;
+            fresh.dispatchEvent(new Event('load'));
+            await retry;
+            expect(fresh.media).toBe('not all');
+            const reload = loadThemeCSS('test-theme', undefined, options);
+            const reloaded = document.querySelector<HTMLLinkElement>('[data-theme-css]')!;
+            expect(reloaded).not.toBe(fresh);
+            reloaded.dispatchEvent(new Event('error'));
+            await expect(reload).rejects.toThrow('Failed to load');
+        });
+
         it('should create link element for theme CSS', async () => {
             const promise = loadThemeCSS('test-theme');
 
@@ -415,7 +463,7 @@ describe('CSS Selector Runtime', () => {
                 'link[data-theme-css="test-theme"]'
             ) as HTMLLinkElement;
             expect(link).toBeTruthy();
-            expect(link?.getAttribute('href')).toBe('/themes/test-theme.css');
+            expect(link?.getAttribute('href')).toBe('/themes/selectors/test-theme.css');
 
             // Simulate load event
             link.dispatchEvent(new Event('load'));
@@ -432,11 +480,14 @@ describe('CSS Selector Runtime', () => {
             link.dispatchEvent(new Event('load'));
             await firstLoad;
 
+            Object.defineProperty(link, 'sheet', { value: { disabled: false } });
             deactivateThemeCSS('test-theme');
-            expect(link.disabled).toBe(true);
+            expect(link.disabled).not.toBe(true);
+            expect(link.sheet?.disabled).toBe(true);
             await loadThemeCSS('test-theme');
 
-            expect(link.disabled).toBe(false);
+            expect(link.media).toBe('all');
+            expect(link.sheet?.disabled).toBe(false);
             expect(
                 document.querySelectorAll('link[data-theme-css="test-theme"]')
             ).toHaveLength(1);

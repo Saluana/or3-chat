@@ -91,30 +91,39 @@ function createSharedChatMessageTheme(nuxtApp: ReturnType<typeof useNuxtApp>) {
     const versionButtonProps = actionButton('message.plugin-action', undefined, 'info', false);
     const userActions = useMessageActions({ role: 'user' });
     const assistantActions = useMessageActions({ role: 'assistant' });
-    const actionIconClasses = computed(() => {
+    const actionIcons = computed(() => {
         const options = appConfig.icon as Partial<RuntimeOptions> | undefined;
         const prefix = options?.cssSelectorPrefix;
         const classes = new Map<string, string>();
+        const preloads: { key: string; name: string }[] = [];
         if (options?.mode !== 'css' || prefix === undefined || options.size || options.class || options.customize ||
-            Object.keys(options.attrs ?? {}).some(key => key !== 'aria-hidden')) return classes;
+            Object.keys(options.attrs ?? {}).some(key => key !== 'aria-hidden')) return { classes, preloads };
 
-        const names = [
-            baseCopyButtonProps.value.icon, copiedButtonProps.value.icon, retryButtonProps.value.icon,
-            continueButtonProps.value.icon, branchButtonProps.value.icon, editButtonProps.value.icon,
-            usageIcon.value, saveMemoryIcon.value, previousIcon.value, nextIcon.value,
-            ...userActions.value.map(action => action.icon),
-            ...assistantActions.value.map(action => action.icon),
+        const actions = [
+            { key: 'copy', name: baseCopyButtonProps.value.icon },
+            { key: 'copied', name: copiedButtonProps.value.icon },
+            { key: 'retry', name: retryButtonProps.value.icon },
+            { key: 'continue', name: continueButtonProps.value.icon },
+            { key: 'branch', name: branchButtonProps.value.icon },
+            { key: 'edit', name: editButtonProps.value.icon },
+            { key: 'usage', name: usageIcon.value },
+            { key: 'memory', name: saveMemoryIcon.value },
+            { key: 'previous', name: previousIcon.value },
+            { key: 'next', name: nextIcon.value },
+            ...userActions.value.map(action => ({ key: `user:${action.id}`, name: action.icon })),
+            ...assistantActions.value.map(action => ({ key: `assistant:${action.id}`, name: action.icon })),
         ];
-        for (const name of names) {
+        for (const { key, name } of actions) {
             // Nuxt Icon CSS uses the resolved name verbatim. The view renders a
             // hidden UIcon for each name so Nuxt still loads and installs its CSS.
-            if (name && /^[a-z\d]+(?:-[a-z\d]+)*:[a-z\d]+(?:-[a-z\d]+)*$/.test(name) &&
+            if (name && !classes.has(name) && /^[a-z\d]+(?:-[a-z\d]+)*:[a-z\d]+(?:-[a-z\d]+)*$/.test(name) &&
                 !(prefix && name.startsWith(prefix)) && !options.aliases?.[name] &&
                 !nuxtApp.vueApp.component(name)) {
+                preloads.push({ key, name });
                 classes.set(name, `iconify ${prefix}${name}`);
             }
         }
-        return classes;
+        return { classes, preloads };
     });
     const saveEditButtonOverrides = useThemeOverrides({
         component: 'button',
@@ -155,7 +164,8 @@ function createSharedChatMessageTheme(nuxtApp: ReturnType<typeof useNuxtApp>) {
     }));
 
     return {
-        actionIconClasses,
+        actionIconClasses: computed(() => actionIcons.value.classes),
+        actionIconPreloads: computed(() => actionIcons.value.preloads),
         userActions,
         assistantActions,
         warningIcon,

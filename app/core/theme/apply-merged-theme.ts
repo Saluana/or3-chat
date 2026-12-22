@@ -41,6 +41,7 @@ import {
 } from '~/theme/_shared/design-token-registry';
 import {
     applyThemeBackgrounds,
+    backgroundInvalidationRevision,
     createThemeBackgroundTokenResolver,
 } from './backgrounds';
 import { isBrowser } from '~/utils/env';
@@ -141,7 +142,9 @@ export async function applyMergedTheme(
         density: sectionSignature(overrides.density),
         elevation: sectionSignature(overrides.elevation),
         colors: sectionSignature(overrides.colors),
-        backgrounds: JSON.stringify([owner.generation, owner.user, sectionSignature(overrides.backgrounds)]),
+        backgrounds: JSON.stringify([
+            owner.generation, owner.user, backgroundInvalidationRevision.value, overrides.backgrounds,
+        ]),
         ui: sectionSignature(overrides.ui),
         chat: sectionSignature(overrides.chat),
     };
@@ -173,7 +176,12 @@ export async function applyMergedTheme(
         previous.contrastClass !== nextState.contrastClass ||
         previous.backgrounds !== nextState.backgrounds ||
         previous.ui !== nextState.ui;
+    // The synchronous sections are already live. Until the background write
+    // finishes, no background signature can safely be skipped by a newer apply.
+    lastAppliedState = nextState;
     if (backgroundsChanged) {
+        const signature = nextState.backgrounds;
+        nextState.backgrounds = '';
         const baseBackgrounds = resolveModeBackgrounds(theme.backgrounds, mode);
         const committed = await applyBackgroundOverrides(
             r,
@@ -182,10 +190,8 @@ export async function applyMergedTheme(
             shouldCommit,
             options.onMissingBackgroundImages
         );
-        if (!committed) return;
+        if (committed && shouldCommit()) nextState.backgrounds = signature;
     }
-
-    lastAppliedState = nextState;
 }
 
 function applyTypographyOverrides(
@@ -448,7 +454,7 @@ async function applyBackgroundOverrides(
         }
     }
 
-    if (overrides.backgrounds?.headerGradient?.enabled !== undefined) {
+    if (overrides.backgrounds?.enabled !== false && overrides.backgrounds?.headerGradient?.enabled !== undefined) {
         style.setProperty(
             '--app-header-gradient-display',
             overrides.backgrounds.headerGradient.enabled ? 'block' : 'none'
@@ -456,7 +462,7 @@ async function applyBackgroundOverrides(
     } else {
         style.removeProperty('--app-header-gradient-display');
     }
-    if (overrides.backgrounds?.bottomNavGradient?.enabled !== undefined) {
+    if (overrides.backgrounds?.enabled !== false && overrides.backgrounds?.bottomNavGradient?.enabled !== undefined) {
         style.setProperty(
             '--app-bottomnav-gradient-display',
             overrides.backgrounds.bottomNavGradient.enabled ? 'block' : 'none'
@@ -526,7 +532,7 @@ function buildMergedBackgrounds(
     base: ThemeBackgrounds | undefined,
     overrides: UserThemeOverrides
 ): ThemeBackgrounds {
-    const result: ThemeBackgrounds = {
+    const result = {
         content: {
             base: { ...base?.content?.base },
             overlay: { ...base?.content?.overlay },
@@ -536,38 +542,24 @@ function buildMergedBackgrounds(
         bottomNavGradient: { ...base?.bottomNavGradient },
     };
 
-    // Merge user override layers
-    if (overrides.backgrounds?.content?.base) {
-        result.content = result.content || {};
-        result.content.base = result.content.base || {};
-        Object.assign(
-            result.content.base,
-            convertLayerToThemeFormat(overrides.backgrounds.content.base)
-        );
+    const layers = overrides.backgrounds?.enabled === false ? undefined : overrides.backgrounds;
+    if (layers?.content?.base) {
+        Object.assign(result.content.base, convertLayerToThemeFormat(layers.content.base));
     }
-    if (overrides.backgrounds?.content?.overlay) {
-        result.content = result.content || {};
-        result.content.overlay = result.content.overlay || {};
-        Object.assign(
-            result.content.overlay,
-            convertLayerToThemeFormat(overrides.backgrounds.content.overlay)
-        );
+    if (layers?.content?.overlay) {
+        Object.assign(result.content.overlay, convertLayerToThemeFormat(layers.content.overlay));
     }
-    if (overrides.backgrounds?.sidebar) {
-        result.sidebar = result.sidebar || {};
-        Object.assign(
-            result.sidebar,
-            convertLayerToThemeFormat(overrides.backgrounds.sidebar)
-        );
+    if (layers?.sidebar) {
+        Object.assign(result.sidebar, convertLayerToThemeFormat(layers.sidebar));
     }
 
     if (overrides.ui?.reducePatternsInHighContrast && isHighContrastActive()) {
         for (const layer of [
-            result.content?.base,
-            result.content?.overlay,
+            result.content.base,
+            result.content.overlay,
             result.sidebar,
         ]) {
-            if (layer?.opacity !== undefined) {
+            if (layer.opacity !== undefined) {
                 layer.opacity = Math.min(layer.opacity, 0.04);
             }
         }
@@ -618,6 +610,7 @@ interface LayerInput {
 }
 
 interface ThemeLayerFormat {
+    fit?: 'cover';
     image?: string | null;
     opacity?: number;
     size?: string;
@@ -629,11 +622,8 @@ function convertLayerToThemeFormat(layer: LayerInput): ThemeLayerFormat {
     if ('url' in layer) result.image = layer.url;
     if (layer.opacity !== undefined) result.opacity = layer.opacity;
     if (layer.fit !== undefined || layer.sizePx !== undefined) {
-        result.size = layer.fit
-            ? 'cover'
-            : layer.sizePx !== undefined
-            ? `${layer.sizePx}px`
-            : undefined;
+        result.fit = layer.fit ? 'cover' : undefined;
+        result.size = layer.fit ? 'cover' : `${layer.sizePx ?? 150}px`;
     }
     if (layer.repeat !== undefined) result.repeat = layer.repeat;
     return result;

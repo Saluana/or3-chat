@@ -1,23 +1,3 @@
-<script lang="ts">
-const themeListeners = new Set<() => void>();
-let observer: MutationObserver | undefined;
-function observeToolTheme(listener: () => void) {
-  themeListeners.add(listener);
-  if (!observer) {
-    observer = new MutationObserver(() => themeListeners.forEach(refresh => refresh()));
-    for (const node of [document.documentElement, document.body]) {
-      observer.observe(node, { attributeFilter: ['class', 'style', 'data-theme', 'data-color-mode', 'data-theme-mode'] });
-    }
-  }
-  return () => {
-    themeListeners.delete(listener);
-    if (!themeListeners.size) {
-      observer?.disconnect();
-      observer = undefined;
-    }
-  };
-}
-</script>
 <script setup lang="ts">
 import {
   ref,
@@ -46,7 +26,7 @@ import {
   reloadCardResultKey,
   type ToolCardMessage,
 } from "~/utils/chat/tool-card-context";
-import { readToolCardTheme } from "~/utils/chat/tool-card-theme";
+import { observeRootTheme } from "~/core/theme/root-theme-observer";
 import { utf8Bytes, readToolCardStates } from "~~/shared/chat/tool-card-data";
 import { matchesToolResultStorage, parseToolResultArtifact, readToolResultStorage } from "~~/shared/chat/tool-result-artifact";
 import type { ToolCallInfo } from "~/utils/chat/uiMessages";
@@ -406,7 +386,9 @@ onMounted(() => {
       });
     }, { immediate: true });
   }
-  theme.value = readToolCardTheme(root.value);
+  stopTheme = observeRootTheme(({ card }) => {
+    if (theme.value !== card) theme.value = card;
+  });
   const scrollRoot = root.value.closest(".chat-message-list");
   if (!near.value) lazyObserver = new IntersectionObserver(
     (entries) => {
@@ -467,9 +449,6 @@ onMounted(() => {
     emit("resize");
   });
   resizeObserver.observe(root.value);
-  stopTheme = observeToolTheme(() => {
-    if (root.value) theme.value = readToolCardTheme(root.value);
-  });
 });
 function mediaShown() {
   const shown = root.value?.querySelector<HTMLImageElement | HTMLVideoElement>('[data-media-ready] :is(img, video)');

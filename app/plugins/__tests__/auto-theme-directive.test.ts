@@ -85,3 +85,74 @@ describe('v-theme lifecycle', () => {
     });
 
 });
+
+it('defers hidden pane updates until reveal or swipe preview, using the latest binding', async () => {
+    const activeTheme = ref('first');
+    const id = ref('old');
+    const resolve = vi.fn(({ identifier }) => ({ props: { class: activeTheme.value + '-' + identifier } }));
+    vi.stubGlobal('defineNuxtPlugin', (setup: unknown) => setup);
+    const plugin = (await import('../91.auto-theme.client')).default;
+    const app = createApp({
+        render: () => withDirectives(h('div'), [[resolveDirective('theme')!, id.value]]),
+    });
+    (plugin as any)({ vueApp: app, $theme: { activeTheme, resolversVersion: ref(0), getResolver: () => ({ resolve }) } });
+    const pane = document.createElement('div');
+    document.body.append(pane);
+    app.mount(pane);
+    try {
+        pane.classList.add('workspace-pane-cached-hidden');
+        activeTheme.value = 'second';
+        id.value = 'new';
+        await nextTick();
+        expect(resolve).toHaveBeenCalledOnce();
+        pane.dataset.swipePreview = '';
+        await Promise.resolve();
+        expect(pane.firstElementChild?.className).toBe('second-new');
+        delete pane.dataset.swipePreview;
+        activeTheme.value = 'third';
+        await nextTick();
+        expect(resolve).toHaveBeenCalledTimes(2);
+        pane.classList.remove('workspace-pane-cached-hidden');
+        await Promise.resolve();
+        expect(pane.firstElementChild?.className).toBe('third-new');
+    } finally {
+        app.unmount();
+        pane.remove();
+        vi.unstubAllGlobals();
+    }
+});
+
+it('restores only owned styles and attributes, preserving Vue changes and custom property case', async () => {
+    const activeTheme = ref('first');
+    const host = ref('1px');
+    const props = { style: { borderRadius: '5px', marginTop: '3px', '--myVar': 'red' }, 'data-theme-size': 'large' };
+    vi.stubGlobal('defineNuxtPlugin', (setup: unknown) => setup);
+    const plugin = (await import('../91.auto-theme.client')).default;
+    const app = createApp({
+        render: () => withDirectives(h('div', {
+            style: { borderRadius: host.value }, 'data-theme-size': host.value,
+        }), [[resolveDirective('theme')!]]),
+    });
+    const resolve = () => ({ props: activeTheme.value === 'first' ? props : {} });
+    (plugin as any)({ vueApp: app, $theme: { activeTheme, resolversVersion: ref(0), getResolver: () => ({ resolve }) } });
+    const root = document.createElement('div');
+    app.mount(root);
+    const el = root.firstElementChild as HTMLElement;
+    try {
+        expect(el.style.borderRadius).toBe('5px');
+        expect(el.style.getPropertyValue('--myVar')).toBe('red');
+        host.value = '9px';
+        await nextTick();
+        expect(el.style.borderRadius).toBe('9px');
+        activeTheme.value = 'second';
+        await nextTick();
+        expect(el.style.borderRadius).toBe('9px');
+        expect(el.dataset.themeSize).toBe('9px');
+        expect(el.style.marginTop).toBe('');
+        expect(el.style.getPropertyValue('--myVar')).toBe('');
+    } finally {
+        app.unmount();
+        vi.unstubAllGlobals();
+    }
+    expect(el.dataset.themeSize).toBe('9px');
+});

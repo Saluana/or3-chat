@@ -1,4 +1,4 @@
-import { computed, type Component, type Ref } from 'vue';
+import { computed, readonly, type Component, type Ref } from 'vue';
 import { useNuxtApp } from '#app';
 import { useIcon } from '~/composables/useIcon';
 import { useThemeOverrides } from '~/composables/useThemeResolver';
@@ -34,7 +34,13 @@ export function createTrustedUiKit(): PluginTrustedUiKitV1 {
             ChatComposerShell, ChatMessage: computed(() => theme.activeComponents.value['chat-message'] ?? ChatMessage),
             MessageAttachmentsGallery, StreamMarkdown, Scroll: Or3Scroll, SidebarEmptyState, SidebarGroupHeader }),
         icon: (token: string) => useIcon(token as Parameters<typeof useIcon>[0]),
-        theme: Object.freeze({ active: theme.activeTheme, activeComponents: theme.activeComponents, getTheme: (name: string) => theme.getTheme(name), overrides: useThemeOverrides }),
+        theme: Object.freeze({
+            active: readonly(theme.activeTheme),
+            // The SDK uses Component, whose option arrays Vue types as deeply readonly here.
+            activeComponents: readonly(theme.activeComponents) as typeof theme.activeComponents,
+            getTheme: (name: string) => theme.getTheme(name),
+            overrides: useThemeOverrides,
+        }),
         chatInputTheme(closeIcon: Ref<string>) {
             const theme = useChatInputTheme(closeIcon);
             return { sendButtonProps: computed(() => ({ ...theme.sendButtonProps.value })), stopButtonProps: computed(() => ({ ...theme.stopButtonProps.value })), attachButtonProps: computed(() => ({ ...theme.attachButtonProps.value })), settingsButtonProps: computed(() => ({ ...theme.settingsButtonProps.value })), mainContainerProps: theme.mainContainerProps, dragOverlayProps: theme.dragOverlayProps };

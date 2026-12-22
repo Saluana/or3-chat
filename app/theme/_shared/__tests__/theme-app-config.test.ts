@@ -4,6 +4,7 @@ import {
     loadThemeAppConfig,
 } from '../../_shared/theme-manifest';
 import {
+    readCookie,
     computeEffectiveAppConfig,
     replaceReactiveObject,
 } from '../../_shared/theme-core';
@@ -100,4 +101,14 @@ describe('theme manifest app config integration', () => {
         expect(await loadThemeAppConfig(mockEntry)).toEqual({ legacy: true });
     });
 
+});
+
+it('preserves equal nested array references and rejects malformed cookies', () => {
+    const array = [{ nested: [1, 2] }];
+    const config = { array };
+    replaceReactiveObject(config, structuredClone(config));
+    expect(config.array).toBe(array);
+    replaceReactiveObject(config, { array: [{ nested: [2] }] });
+    expect(config.array).not.toBe(array);
+    expect(readCookie('or3_active_theme=%E0%A4%A', 'or3_active_theme')).toBeNull();
 });

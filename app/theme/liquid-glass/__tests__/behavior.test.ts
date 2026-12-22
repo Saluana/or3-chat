@@ -51,6 +51,22 @@ describe('Liquid Glass effects', () => {
         return el;
     }
 
+    it('measures every lens before writing filters or styles', async () => {
+        const a = card(), b = card();
+        await activate();
+        const order: string[] = [];
+        for (const el of [a, b]) {
+            Object.defineProperty(el, 'offsetWidth', { get: () => { order.push('read'); return 200; } });
+            vi.spyOn(el.style, 'setProperty').mockImplementation(() => { order.push('style'); });
+        }
+        for (const filter of document.querySelectorAll('filter')) {
+            vi.spyOn(filter, 'replaceChildren').mockImplementation(() => { order.push('filter'); });
+        }
+        resize(a, b);
+        vi.advanceTimersByTime(100);
+        expect(order).toEqual(['read', 'read', 'filter', 'style', 'filter', 'style']);
+    });
+
     it('draws one map per settled size and cancels pending work on deactivation', async () => {
         const a = card(), b = card();
         await activate();

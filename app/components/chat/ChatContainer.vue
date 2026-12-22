@@ -20,14 +20,13 @@
         <!-- The editor draws its draft backdrop itself. -->
         <WorkspaceChatHomeBackdrop
             v-if="emptyScreen && !workspaceHomeEditorOpen"
-            :key="emptyTheme.activeTheme.value"
             :backdrop="activeWorkspaceHome?.backdrop"
             :appearance="emptyAppearance"
             :media-variants="emptyMediaVariants"
             :mode="emptyMode"
         />
-        <div v-if="actionIconClasses.size" hidden aria-hidden="true">
-            <UIcon v-for="[name] in actionIconClasses" :key="name" :name="name" />
+        <div v-if="viewActive && actionIconClasses.size" hidden aria-hidden="true">
+            <UIcon v-for="{ key, name } in sharedMessageTheme.actionIconPreloads.value" :key="key" :name="name" />
         </div>
         <Or3Scroll
             v-if="!emptyScreen && mounted && (!messageRendererLoad || readyMessageRenderer || visibleSubmission)"
@@ -247,33 +246,21 @@
                 </div>
                 </Transition>
                 <component
-                    :is="
-                        resolveCoreChatComponent(
-                            $theme.activeComponents.value['chat-input'],
-                            'chat-input'
-                        )
-                    "
+                    v-if="customChatInput"
+                    :is="customChatInput"
                     ref="cardComposer"
-                    :history-loading="historyLoading"
-                    :loading="inputLoading || compaction.active.value"
-                    :streaming="streamingActive"
+                    v-bind="composerBindings"
                     :container-width="containerWidth"
-                    :thread-id="currentThreadId"
-                    :pane-id="paneId"
-                    :tab-id="tabId"
-                    :context-revision="allMessages"
-                    :compact-thread="compactThread"
-                    :compaction-blocked-reason="threadCompactionBlockedReason"
-                    :compaction-state="compaction.state.value"
-                    @cancel-compaction="compaction.cancel()"
-                    @connector-read-recovered="onConnectorReadRecovered"
-                    @send="onSend"
-                    @model-change="onModelChange"
-                    @stop-stream="onStopStream"
-                    @pending-prompt-selected="onPendingPromptSelected"
-                    @resize="onInputResize"
                     class="chat-input pointer-events-auto w-full max-w-[780px] mx-auto mb-1 sm:mb-2"
                 />
+                <div v-else :class="composerShell?.shellClass ?? 'contents'">
+                    <ChatInputDropper
+                        ref="cardComposer"
+                        v-bind="composerBindings"
+                        :class="['chat-input pointer-events-auto w-full max-w-[780px] mx-auto mb-1 sm:mb-2', composerShell?.dropperClass]"
+                        :container-width="composerShell?.compactWidth ? 1 : containerWidth"
+                    />
+                </div>
                 <MobilePaneNavigation
                     v-if="showMobileNavigation && mobileNav"
                     ref="navigationBar"
@@ -339,11 +326,11 @@ import type {
     SendResult,
 } from '~/utils/chat/types';
 import { Or3Scroll, type Or3ScrollPrefetchRange } from 'or3-scroll';
+import { getComposerShell } from '~/theme/_shared/composer-shell';
 import ChatInputDropper from '~/components/chat/ChatInputDropper.vue';
 import type { ChatInputSendPayload } from './chat-input/send-payload';
 import { useCachedViewActivity } from '~/composables/core/useCachedViewActivity';
 import ChatMessageHost from '~/components/chat/ChatMessageHost.vue';
-import { hydrateInNextTask } from '~/utils/hydrate-in-next-task';
 import WorkspaceChatHome from './home/WorkspaceChatHome.vue';
 import { homeForPane } from './home/widget-assets';
 import WorkspaceChatHomeBackdrop from './home/WorkspaceChatHomeBackdrop.vue';
@@ -412,18 +399,6 @@ import type {
 
 // Debug utilities removed per request.
 
-function resolveCoreChatComponent(
-    active: Component | undefined,
-    key: 'chat-input' | 'chat-message'
-): Component {
-    if (active && active !== CORE_APP_COMPONENT_DEFAULTS[key]) return active;
-    // Reuse the registry's lazy message renderer: empty chats do not need
-    // Markdown/highlighting in the root preload graph.
-    return key === 'chat-input'
-        ? ChatInputDropper
-        : CORE_APP_COMPONENT_DEFAULTS['chat-message'];
-}
-
 const model = ref(DEFAULT_CHAT_MODEL);
 const pendingPromptId = ref<string | null>(null);
 // Track the container without forcing layout during mount.
@@ -444,7 +419,10 @@ const effectiveInputHeight = computed(
 
 // Keep the last reply and its actions in view on short landscape phones.
 // Shrink only the extra gap above the composer, leaving room for safe areas.
-const bottomPad = computed(() => {
+// Or3Scroll preserves its followingBottom/reading anchor when padding changes.
+// Freeze the padding while detached and apply the latest measurement on return.
+const bottomPad = computed<number>((previous) => {
+    if (!viewActive.value && previous !== undefined) return previous;
     const input = effectiveInputHeight.value;
     if (!isMobile.value) return Math.round(input + 84);
     const available = containerHeight.value - input;
@@ -473,7 +451,8 @@ const inputWrapperStyle = computed<CSSProperties>(() => ({
 const innerInputContainerClass =
     'pointer-events-none flex justify-center md:pr-[11px] px-1 pb-2 max-md:pb-[calc(env(safe-area-inset-bottom)+6px)]';
 function onInputResize(e: { height: number }) {
-    emittedInputHeight.value = e?.height || null;
+    // Detached or temporarily hidden composers can report zero during layout.
+    if (e?.height > 0) emittedInputHeight.value = e.height;
 }
 
 function onModelChange(newModel: string) {
@@ -1390,7 +1369,7 @@ function onScroll(payload: {
 }) {
     // Once the cached view's DOM is detached the scroller reports zeros;
     // keep the last real position for reactivation.
-    if (!(scroller.value as { $el?: HTMLElement } | null)?.$el?.isConnected) return;
+    if (!viewActive.value || !(scroller.value as { $el?: HTMLElement } | null)?.$el?.isConnected) return;
     lastScrollActivityAt = Date.now();
     lastScrollTop = payload.scrollTop;
     hasScrolledPastTop.value = payload.scrollTop > 0 && payload.scrollHeight > payload.clientHeight;
@@ -1976,9 +1955,33 @@ onBeforeUnmount(() => {
 const emptyActionHost = useEmptyChatActionHost();
 const { signInRequired: emptySignInRequired, promptSignIn: promptEmptySignIn } = useSignInGate();
 const emptyTheme = useNuxtApp().$theme;
-const messageRenderer = computed(() => resolveCoreChatComponent(
-    emptyTheme.activeComponents.value['chat-message'], 'chat-message'
-));
+const messageRenderer = computed(() =>
+    emptyTheme.activeComponents.value['chat-message'] ?? CORE_APP_COMPONENT_DEFAULTS['chat-message']
+);
+const customChatInput = computed(() => {
+    const input = emptyTheme.activeComponents.value['chat-input'];
+    return input !== CORE_APP_COMPONENT_DEFAULTS['chat-input'] ? input : null;
+});
+const composerShell = computed(() => getComposerShell(emptyTheme.activeTheme.value));
+const composerBindings = computed(() => ({
+    historyLoading: historyLoading.value,
+    loading: inputLoading.value || compaction.active.value,
+    streaming: streamingActive.value,
+    threadId: currentThreadId.value,
+    paneId: props.paneId,
+    tabId: props.tabId,
+    contextRevision: allMessages.value,
+    compactThread,
+    compactionBlockedReason: threadCompactionBlockedReason.value,
+    compactionState: compaction.state.value,
+    onCancelCompaction: () => compaction.cancel(),
+    onConnectorReadRecovered,
+    onSend,
+    onModelChange,
+    onStopStream,
+    onPendingPromptSelected,
+    onResize: onInputResize,
+}));
 let markdownPrefetchRange: Or3ScrollPrefetchRange | undefined;
 let markdownPrefetchRunning = false;
 let cancelScheduledMarkdownPrefetch: (() => void) | undefined;
@@ -2194,7 +2197,10 @@ const activeWorkspaceHome = computed(() =>
 const activeWorkspaceHomeId = computed(() => authSessionState.value?.session?.workspace?.id);
 const canCustomizeWorkspaceHome = computed(() => workspaceHome.value?.canEdit === true
     || (workspaceHome.value?.readFailed === true && authSessionState.value?.session?.role === 'owner'));
-const WorkspaceChatHomeView = hydrateInNextTask(WorkspaceChatHome);
+// Home props can change during draft restoration and responsive startup.
+// Hydrate this already-loaded component with its parent to avoid invalidating
+// a queued lazy hydration before it starts.
+const WorkspaceChatHomeView = WorkspaceChatHome;
 const WorkspaceChatHomeEditor = defineAsyncComponent(() => import('./home/WorkspaceChatHomeEditor.vue'));
 const workspaceHomeEditorOpen = ref(false);
 const homePublished = ref(false);

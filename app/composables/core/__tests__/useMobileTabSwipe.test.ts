@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { effectScope, nextTick, ref, shallowRef } from 'vue';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { WorkspaceTab } from '~/core/workspace-tabs/types';
@@ -48,6 +49,36 @@ afterEach(() => {
 });
 
 describe('mobile tab gestures', () => {
+    it('skips cached contents only while outside a swipe preview or active pane', () => {
+        vi.stubGlobal('matchMedia', () => ({ matches: false }));
+        const { pane, fire, scope } = mount();
+        const shell = readFileSync('app/components/PageShell.vue', 'utf8');
+        const style = document.createElement('style');
+        style.textContent = shell.split('<style scoped>')[1]!.split('</style>')[0]!;
+        document.body.append(style);
+        pane.innerHTML = `
+            <div class="workspace-pane-cached-view"><div class="home-mobile-scroll"></div></div>
+            <div class="workspace-pane-cached-view workspace-pane-cached-hidden" data-tab-id="chat" inert>
+                <div class="chat-message-list"></div>
+            </div>`;
+        const cached = pane.lastElementChild!;
+        const visibility = () => getComputedStyle(cached).getPropertyValue('content-visibility');
+        try {
+            expect(visibility()).toBe('hidden');
+            fire('start', 45, 200, 0, pane.firstElementChild!);
+            fire('move', 345);
+            expect(cached.hasAttribute('data-swipe-preview')).toBe(true);
+            expect(visibility()).not.toBe('hidden');
+            fire('cancel', 345);
+            expect(visibility()).toBe('hidden');
+            cached.classList.remove('workspace-pane-cached-hidden');
+            expect(visibility()).not.toBe('hidden');
+        } finally {
+            scope.stop();
+            style.remove();
+        }
+    });
+
     it('peeks without activating and commits one adjacent tab on release', async () => {
         vi.stubGlobal('matchMedia', () => ({ matches: false }));
         const { fire, activate, preview, pane, scope } = mount();

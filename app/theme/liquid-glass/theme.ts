@@ -56,9 +56,6 @@ export default defineTheme({
     },
     behavior: './behavior.ts',
     stylesheets: ['~/theme/liquid-glass/styles.css'],
-    customComponents: {
-        'chat-input': './components/ChatInput.vue',
-    },
     componentContractVersion: 1,
     chatEmptyState: {
         heading: false,

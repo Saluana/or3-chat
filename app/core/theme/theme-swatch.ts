@@ -15,3 +15,8 @@ export function readThemeSwatch(cssVariables: string, mode: 'light' | 'dark') {
         accents: ['primary', 'secondary', 'tertiary'].flatMap((token) => colors[token] ?? []),
     };
 }
+
+export type ThemeSwatches = Record<'light' | 'dark', {
+    surface?: string;
+    accents: readonly string[];
+}>;

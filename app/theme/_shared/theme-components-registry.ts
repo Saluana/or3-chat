@@ -172,7 +172,8 @@ function getMemoizedAsyncThemeComponent(
 export function createThemeComponentMap(
     themeDirName: string,
     customConfig?: Partial<Record<AppThemeComponent, string>>,
-    defaults: Record<AppThemeComponent, Component> = CORE_APP_COMPONENT_DEFAULTS
+    defaults: Record<AppThemeComponent, Component> = CORE_APP_COMPONENT_DEFAULTS,
+    modules: Readonly<Record<string, ThemeComponentLoader>> = themeVueModules
 ): Record<AppThemeComponent, Component> {
     const componentMap = {
         ...defaults,
@@ -198,7 +199,7 @@ export function createThemeComponentMap(
             continue;
         }
 
-        const loader = themeVueModules[moduleKey];
+        const loader = modules[moduleKey];
         if (!loader) {
             warnThemeComponentFallback(themeDirName, key, componentPath);
             continue;

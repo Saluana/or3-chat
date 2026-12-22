@@ -188,3 +188,32 @@ describe('generateThemeCssVariables', () => {
         expect(dark).not.toContain('--app-focus-ring-offset');
     });
 });
+
+it('emits dark contrast modes and preserves explicit extended semantic values', () => {
+    const css = generateThemeCssVariables({
+        ...baseTheme,
+        colors: {
+            ...baseTheme.colors,
+            extendedColorSuccessColor: 'lime',
+            success: 'green',
+            warning: 'orange',
+            dark: { success: 'teal', warning: 'yellow' },
+        },
+    });
+    expect(css).toContain('--md-success: green;');
+    expect(css).toContain('--md-extended-color-success-color: lime;');
+    expect(css).toContain('--md-extended-color-warning-color: orange;');
+    expect(css).toContain('html.dark-high-contrast[data-theme="test"]');
+    expect(css).toContain('html.dark-medium-contrast[data-theme="test"]');
+    expect(css).toContain('--md-extended-color-success-color: teal;');
+    expect(css).toContain('--md-extended-color-warning-color: yellow;');
+});
+
+it('does not serialize unsafe token keys or declaration values', () => {
+    const css = generateThemeCssVariables({
+        ...baseTheme,
+        colors: { ...baseTheme.colors, 'evil: red;': 'red', primary: 'red; evil: red' },
+        fonts: { sans: 'evil/*' },
+    });
+    expect(css).not.toContain('evil');
+});

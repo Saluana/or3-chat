@@ -28,7 +28,7 @@ import { NewExtensionIdSchema, Or3ExtensionManifestSchema } from './types';
 import { ensureExtensionsDirs, EXTENSIONS_BASE_DIR, getKindDir } from './paths';
 import { removeSyncedThemeFromApp, syncInstalledThemeToApp } from './theme-install-sync';
 import { validateThemeDefinition } from '../../../app/theme/_shared/validate-theme';
-import type { ThemeDefinition } from '../../../app/theme/_shared/types';
+import { parseDeclarativeTheme } from './declarative-theme-schema';
 
 /**
  * Purpose:
@@ -336,14 +336,15 @@ export async function installExtensionFromZip(
                 if ([...seenPaths].some((path) => disallowedCodeExtensions.has(extname(path).toLowerCase()))) {
                     throw new Error('Declarative themes cannot contain executable code');
                 }
-                let definition: ThemeDefinition;
+                let rawDefinition: unknown;
                 try {
-                    definition = JSON.parse(
+                    rawDefinition = JSON.parse(
                         await fs.readFile(declarativePath, 'utf8')
-                    ) as ThemeDefinition;
+                    );
                 } catch {
                     throw new Error('Declarative theme requires valid or3.theme.json');
                 }
+                const definition = parseDeclarativeTheme(rawDefinition);
                 if (definition.name !== manifest.id) {
                     throw new Error('Theme definition name must match manifest id');
                 }
@@ -386,8 +387,19 @@ export async function installExtensionFromZip(
                 if (backedUp) {
                     await fs.rename(backupDir, targetDir);
                     backedUp = false;
+                    // A staged swap normally leaves the previous projection intact.
+                    // Rebuild it from the restored source if publication was interrupted.
+                    try {
+                        await syncInstalledThemeToApp(manifest.id, targetDir);
+                    } catch (restoreError) {
+                        throw new AggregateError(
+                            [error, restoreError],
+                            `${error instanceof Error ? error.message : 'Theme sync failed'}. Could not re-sync the restored theme.`
+                        );
+                    }
+                } else {
+                    await removeSyncedThemeFromApp(manifest.id);
                 }
-                await removeSyncedThemeFromApp(manifest.id);
                 throw error;
             }
         }

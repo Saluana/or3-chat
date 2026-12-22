@@ -180,6 +180,17 @@ async function clearDraftFixtures(): Promise<void> {
 }
 
 describe('ChatInputDropper', () => {
+    it('exposes draft capture and card send options through the component ref', () => {
+        const wrapper = mount(ChatInputDropper, {
+            props: { loading: false },
+            global: { mocks: { $theme: createThemeMock() } },
+        });
+        const exposed = wrapper.vm.$.exposed as Pick<InstanceType<typeof ChatInputDropper>, 'captureDraft' | 'getSendOptions'>;
+        expect(exposed.captureDraft).toBeTypeOf('function');
+        expect(exposed.getSendOptions()).toHaveProperty('model');
+    });
+
+
     it('keeps the trigger through pointerdown and focus, then opens settings on the first click', async () => {
         const wrapper = mount(ChatInputDropper, {
             attachTo: document.body,

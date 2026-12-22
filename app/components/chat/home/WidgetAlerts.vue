@@ -3,7 +3,7 @@ import { computed, ref } from 'vue';
 import { useNotifications } from '~/composables/notifications/useNotifications';
 import { useEventListener } from '@vueuse/core';
 import type { WorkspaceHomeLayout } from '~~/shared/workspace-chat-home/schema';
-import { alertsEnabled, selectedOption, widgetStorage } from './widget-alerts';
+import { alertsEnabled, selectedOption, widgetStorage } from './widget-alert-state';
 import HomeSource from './HomeSource.vue';
 
 const props = defineProps<{ layout: WorkspaceHomeLayout; user: string; workspace: string }>();

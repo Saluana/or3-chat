@@ -44,34 +44,30 @@ describe("theme workspace profile plugin lifecycle", () => {
       ),
       getTheme: (name: keyof typeof definitions) => definitions[name],
     };
-    let beforeUnmount: (() => void) | undefined;
+    const cleanups: Array<() => void> = [];
     const nuxtApp = {
-      hook: (name: string, callback: () => void) => {
-        if (name === "app:beforeUnmount") beforeUnmount = callback;
+      $theme: theme,
+      payload: { data: {} },
+      provide(key: string, value: unknown) {
+        Object.assign(this, { [`$${key}`]: value });
       },
+      vueApp: { onUnmount: (callback: () => void) => cleanups.push(callback) },
     };
-    (
-      globalThis as typeof globalThis & {
-        useNuxtApp?: () => { $theme: typeof theme };
-        defineNuxtPlugin?: (
-          plugin: (app: typeof nuxtApp) => unknown,
-        ) => unknown;
-      }
-    ).useNuxtApp = () => ({ $theme: theme });
-    (
-      globalThis as typeof globalThis & {
-        defineNuxtPlugin?: (
-          plugin: (app: typeof nuxtApp) => unknown,
-        ) => unknown;
-      }
-    ).defineNuxtPlugin = (plugin) => plugin(nuxtApp);
-
+    vi.stubGlobal("defineNuxtPlugin", (plugin: (app: typeof nuxtApp) => unknown) => plugin(nuxtApp));
+    vi.doMock("~/composables/workspace-profiles/useWorkspaceProfiles", () => ({
+      registerBuiltinWorkspaceProfiles: () => [],
+      initializeWorkspaceProfilesRuntime() {
+        expect(getWorkspaceProfile("theme-a-profile")).toBeDefined();
+        return vi.fn();
+      },
+    }));
     vi.doMock("~/theme/_shared/theme-manifest.generated", () => ({
       GENERATED_THEME_METADATA: Object.entries(definitions).map(([name, bundle]) => ({
         name,
         ...bundle,
       })),
     }));
+    await import("~/plugins/10.workspace-profiles.client");
     await import("~/plugins/92.workspace-profile-theme.client");
     await vi.waitFor(() => {
       expect(getWorkspaceProfile("theme-a-profile")).toBeDefined();
@@ -92,8 +88,9 @@ describe("theme workspace profile plugin lifecycle", () => {
     });
     expect(getWorkspaceProfile("theme-a-profile")).toBeDefined();
 
-    expect(beforeUnmount).toBeTypeOf("function");
-    beforeUnmount?.();
+    expect(cleanups).toHaveLength(2);
+    cleanups.forEach(cleanup => cleanup());
+    vi.unstubAllGlobals();
     expect(getWorkspaceProfile("theme-a-profile")).toBeUndefined();
     expect(getWorkspaceProfile("theme-b-profile")).toBeUndefined();
     expect(activeThemeProfileRecommendation.value).toBeNull();

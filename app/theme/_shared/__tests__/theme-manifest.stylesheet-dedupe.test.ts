@@ -1,8 +1,10 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it, vi, beforeEach } from 'vitest';
 import {
     __resetThemeStylesheetCachesForTests,
     deactivateThemeStylesheets,
     loadThemeStylesheets,
+    prewarmThemeStylesheets,
     type ThemeManifestEntry,
 } from '../theme-manifest';
 
@@ -69,11 +71,14 @@ describe('loadThemeStylesheets dedupe', () => {
         link.dispatchEvent(new Event('load'));
         await firstLoad;
 
+        Object.defineProperty(link, 'sheet', { value: { disabled: false } });
         deactivateThemeStylesheets('retro');
-        expect(link.disabled).toBe(true);
+        expect(link.disabled).not.toBe(true);
+        expect(link.sheet?.disabled).toBe(true);
         await loadThemeStylesheets(entry, ['/themes/retro.css']);
 
-        expect(link.disabled).toBe(false);
+        expect(link.media).toBe('all');
+        expect(link.sheet?.disabled).toBe(false);
         expect(
             document.head.querySelectorAll(
                 'link[data-theme-stylesheet="retro"]'
@@ -159,4 +164,30 @@ describe('loadThemeStylesheets dedupe', () => {
         retryLink.dispatchEvent(new Event('load'));
         await expect(second).resolves.toBeUndefined();
     });
+
+    it('keeps prewarmed sheets inactive and waits for a new request after CSSOM eviction', async () => {
+        const entry = { name: 'retro', stylesheets: ['/themes/retro.css'] } as ThemeManifestEntry;
+        const staged = prewarmThemeStylesheets(entry);
+        await Promise.resolve();
+        const link = document.querySelector<HTMLLinkElement>('[data-theme-stylesheet]')!;
+        expect(link.media).toBe('not all');
+        link.dispatchEvent(new Event('load'));
+        await staged;
+        expect(link.media).toBe('not all');
+        Object.defineProperty(link, 'sheet', { value: null });
+        const retry = loadThemeStylesheets(entry);
+        await Promise.resolve();
+        const replacement = document.querySelector<HTMLLinkElement>('[data-theme-stylesheet]')!;
+        expect(replacement).not.toBe(link);
+        replacement.dispatchEvent(new Event('error'));
+        await expect(retry).rejects.toThrow('Failed to load stylesheet');
+    });
+});
+
+it('scopes Retro message and sidebar rules without increasing specificity', () => {
+    const css = readFileSync('app/theme/retro/styles.css', 'utf8');
+    for (const selector of ['.cm-assistant', '.cm-user', '.sb-bottom-border', '#nav-pages-section', '.sidebar-scroll']) {
+        expect(css).toContain(`:where([data-theme='retro']) ${selector} {`);
+        expect(css).not.toContain(`\n${selector} {`);
+    }
 });

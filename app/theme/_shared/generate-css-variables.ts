@@ -23,7 +23,8 @@ import type {
     ThemeFontSet,
 } from './types';
 import { THEME_TYPE_ROLES } from './types';
-import { COLOR_TOKEN_REGISTRY } from './design-token-registry';
+import { isSafeCssValue, THEME_TOKEN_KEY } from './css-safety';
+import { COLOR_TOKEN_ALIASES, COLOR_TOKEN_REGISTRY, type RegisteredColorToken } from './design-token-registry';
 
 /**
  * `generateThemeCssVariables`
@@ -32,6 +33,7 @@ import { COLOR_TOKEN_REGISTRY } from './design-token-registry';
  * Generates the CSS variable blocks for a theme.
  */
 export function generateThemeCssVariables(def: ThemeDefinition): string {
+    if (!/^[a-z][a-z0-9-]*$/.test(def.name)) throw new Error('Invalid theme name');
     const light = buildPalette(def.colors);
     applyFontVars(light, def.fonts);
 
@@ -173,15 +175,17 @@ function kebab(str: string): string {
 
 function buildPalette(colors: ColorPalette): Record<string, string> {
     const entries: Record<string, string> = {};
-    for (const key in colors) {
-        if (key === 'dark') continue;
-        const value = colors[key as keyof ColorPalette];
-        if (typeof value !== 'string') continue;
-        // prefix variables with md for material design tokens
-        const varName =
-            (COLOR_TOKEN_REGISTRY as Partial<Record<string, string>>)[key] ??
-            `--md-${kebab(key)}`;
+    for (const [key, value] of Object.entries(colors)) {
+        if (key === 'dark' || !THEME_TOKEN_KEY.test(key) || !isSafeCssValue(value)) continue;
+        const token = key as RegisteredColorToken;
+        const varName = Object.hasOwn(COLOR_TOKEN_REGISTRY, key)
+            ? COLOR_TOKEN_REGISTRY[token]
+            : `--md-${kebab(key)}`;
         entries[varName] = value;
+        if (!Object.hasOwn(COLOR_TOKEN_ALIASES, key)) continue;
+        for (const alias of COLOR_TOKEN_ALIASES[token] ?? []) {
+            entries[alias] ??= value;
+        }
     }
     return entries;
 }
@@ -213,13 +217,19 @@ function toCssBlock(
     vars: Record<string, string>,
     dark: boolean
 ): string {
+    const root = `html[data-theme="${themeName}"]`;
     const selector = dark
-        ? `html[data-theme="${themeName}"].dark, .dark html[data-theme="${themeName}"]`
-        : `html[data-theme="${themeName}"]`;
+        ? ['dark', 'dark-high-contrast', 'dark-medium-contrast']
+            .flatMap(mode => [
+                mode === 'dark' ? `${root}.dark` : `html.${mode}[data-theme="${themeName}"]`,
+                `.${mode} ${root}`,
+            ]).join(', ')
+        : root;
 
     // Optimize string concatenation
     let css = `${selector} {\n`;
     for (const key in vars) {
+        if (!/^--[a-zA-Z][a-zA-Z0-9-]*$/.test(key) || !isSafeCssValue(vars[key])) continue;
         css += `  ${key}: ${vars[key]};\n`;
     }
     css += '}';

@@ -17,7 +17,7 @@ export default defineNuxtModule({
                 : resolve(nuxt.options.buildDir, 'dist/client/themes'),
             baseURL: '/themes',
             fallthrough: true,
-            maxAge: nuxt.options.dev ? 0 : 31536000,
+            maxAge: 0,
         });
         addVitePlugin(themeCompilerPlugin({ cssOutputDir }));
         addVitePlugin(themeStylesheetSyncPlugin({

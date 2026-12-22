@@ -1,3 +1,4 @@
+@import '../_shared/composer-shell-base.css';
 @reference '../../assets/css/main.css';
 
 /*
@@ -2142,7 +2143,7 @@ html[data-theme='carbon']
 
     /*
      * Document AI composer: same single-line pill as the mobile chat composer
-     * (ChatInput.vue): 3rem tall, 8px insets, 32px controls whose 44px hit
+     * (see the compact composer rules below): 3rem tall, 8px insets, 32px controls whose 44px hit
      * areas come from DocumentAiPanel.css pseudo-elements.
      */
     html[data-theme="carbon"] .document-ai-composer:not(.reviewing) {
@@ -5247,5 +5248,318 @@ html[data-theme='carbon'] {
 @media (max-width: 47.999rem) {
     html[data-theme='carbon'] .chat-container-root:not(.chat-container--empty) .chat-inner-input-container {
         padding-inline: 16px;
+    }
+}
+
+/* Compact composer */
+:where(html)[data-theme='carbon'] .carbon-chat-shell {
+    max-width: 736px;
+    @media (width < 768px), (pointer: coarse) {
+        padding: 0;
+    }
+}
+
+:where(html)[data-theme='carbon'] .carbon-chat-dropper {
+    &.chat-input-main {
+        position: relative;
+        margin: 0 !important;
+        border: 0;
+        border-bottom: 1px solid var(--cds-border-strong-01);
+        border-radius: 0 !important;
+        background: var(--cds-field-01) !important;
+        box-shadow: none;
+        transition: background-color var(--cds-duration-fast-01) var(--cds-easing-standard-productive);
+    }
+    &.chat-input-main::after {
+        content: '';
+        position: absolute;
+        inset: 0 0 -1px;
+        z-index: 2;
+        border: 2px solid transparent;
+        pointer-events: none;
+        transition: border-color var(--cds-duration-fast-01) var(--cds-easing-standard-productive);
+    }
+
+    &.chat-input-main:hover:not(:focus-within) {
+        background: var(--cds-field-hover-01) !important;
+        box-shadow: none;
+    }
+
+    &.chat-input-main:focus-within {
+        box-shadow: none;
+    }
+
+    &.chat-input-main:focus-within::after {
+        border-color: var(--cds-focus);
+    }
+    & .chat-input-inner-container {
+        padding: 0.75rem 0 !important;
+    }
+    & .chat-input-inner-container > :is([role='status'], [role='alert'], section) {
+        padding: 0.25rem 1rem 0.5rem;
+    }
+    & .chat-input-bottom-controls {
+        top: auto;
+        height: 3rem;
+        margin: 0 !important;
+        padding: 0 !important;
+    }
+
+    & .chat-input-bottom-controls-left,
+    & .chat-input-bottom-controls-right {
+        display: flex;
+        align-items: center;
+        gap: 0;
+    }
+
+    & .chat-input-bottom-controls-left {
+        left: 0;
+    }
+
+    & .chat-input-bottom-controls-right {
+        right: 0;
+    }
+    & .chat-input-editor-container {
+        min-height: 1.5rem !important;
+        padding: 0 4rem 0 6.5rem !important;
+        background: transparent;
+        overflow-y: auto;
+        scrollbar-width: thin;
+        scrollbar-color: var(--cds-border-strong-01) transparent;
+    }
+
+    & .chat-input-editor {
+        min-height: 1.5rem !important;
+        padding: 0;
+    }
+
+    & .ProseMirror {
+        width: 100%;
+        padding: 0;
+        font-size: 1rem;
+        line-height: 1.5;
+        color: var(--cds-text-primary);
+        font-weight: 400;
+        letter-spacing: 0;
+    }
+
+    & .ProseMirror p {
+        margin: 0;
+        width: 100%;
+    }
+
+    & .ProseMirror p.is-editor-empty:first-child::before {
+        font-weight: 400;
+        font: inherit;
+        letter-spacing: inherit;
+        color: var(--cds-text-placeholder);
+        height: auto;
+        margin-inline-start: -2px;
+    }
+    & .chat-input-attachment-btn button,
+    & .chat-input-settings-btn button {
+        min-height: 3rem;
+        height: 3rem;
+        width: 3rem;
+        padding: 0;
+        border-radius: 0 !important;
+        background: transparent !important;
+        box-shadow: none !important;
+        color: var(--cds-icon-primary) !important;
+        scale: none;
+        transition-property: background-color, color;
+        transition-duration: var(--cds-duration-fast-02);
+        transition-timing-function: var(--cds-easing-standard-productive);
+    }
+
+    & .chat-input-attachment-btn button:hover,
+    & .chat-input-settings-btn button:hover {
+        background: var(--cds-background-hover) !important;
+    }
+
+    & .chat-input-attachment-btn button:active,
+    & .chat-input-settings-btn button:active {
+        background: var(--cds-background-active) !important;
+    }
+
+    & .chat-input-attachment-btn .w-4,
+    & .chat-input-settings-btn .w-4 {
+        width: 1rem;
+        height: 1rem;
+    }
+    & .chat-input-send-btn,
+    & .chat-input-stop-btn {
+        flex: 0 0 3rem;
+        min-width: 3rem;
+        min-height: 3rem;
+        width: 3rem;
+        height: 3rem;
+        aspect-ratio: 1 / 1;
+        border: 0;
+        border-radius: 0 !important;
+        background: var(--cds-button-primary) !important;
+        color: var(--cds-icon-on-color) !important;
+        box-shadow: none;
+        scale: none;
+        transition-property: background-color, box-shadow, color;
+        transition-duration: var(--cds-duration-fast-02);
+        transition-timing-function: var(--cds-easing-standard-productive);
+    }
+
+    & .chat-input-send-btn:hover:not(:disabled) {
+        background: var(--cds-button-primary-hover) !important;
+    }
+
+    & .chat-input-send-btn:active:not(:disabled) {
+        background: var(--cds-button-primary-active) !important;
+    }
+
+    & .chat-input-stop-btn:hover {
+        background: var(--cds-button-danger-hover) !important;
+    }
+
+    & .chat-input-stop-btn:active {
+        background: var(--cds-button-danger-active) !important;
+    }
+
+    & .chat-input-send-btn:focus-visible,
+    & .chat-input-stop-btn:focus-visible {
+        outline: none !important;
+        box-shadow:
+            inset 0 0 0 2px var(--cds-focus),
+            inset 0 0 0 3px var(--cds-focus-inset) !important;
+    }
+    & .chat-input-send-btn:disabled {
+        background: var(--cds-button-disabled) !important;
+        color: var(--cds-text-on-color-disabled) !important;
+        opacity: 1 !important;
+        box-shadow: none;
+        cursor: not-allowed;
+    }
+
+    & .chat-input-send-btn .w-4,
+    & .chat-input-stop-btn .w-4 {
+        width: 1rem;
+        height: 1rem;
+    }
+
+    & .chat-input-stop-btn {
+        background: var(--cds-button-danger-primary) !important;
+    }
+    & .chat-input-attachments {
+        position: relative;
+        margin: 1rem 1rem 0;
+        padding: 0;
+    }
+    @media (width < 768px), (pointer: coarse) {
+
+        & .chat-input-editor,
+        & .ProseMirror {
+            font-size: 1rem;
+        }
+
+        & .ProseMirror:focus p.is-editor-empty:first-child::after {
+            border-radius: 0;
+            background: var(--cds-focus);
+        }
+        & .chat-input-editor {
+            min-height: 1.5rem !important;
+        }
+
+        & .chat-input-editor-container {
+            min-height: 1.5rem !important;
+            padding: 0 3.5rem 0 6.5rem !important;
+        }
+        & .chat-input-bottom-controls {
+            height: 3rem;
+        }
+
+        & .chat-input-inner-container {
+            padding: 0.75rem 0 !important;
+        }
+
+        & .chat-input-bottom-controls-left {
+            left: 0;
+            gap: 0;
+        }
+
+        & .chat-input-bottom-controls-right {
+            right: 0;
+        }
+
+        & .chat-input-attachments {
+            margin: 0.5rem 0.5rem 0;
+        }
+
+        &.chat-input-main .chat-input-bottom-controls-left .chat-input-attachment-btn > button,
+        &.chat-input-main .chat-input-bottom-controls-left .chat-input-settings-btn button {
+            position: relative;
+            min-width: 48px !important;
+            min-height: 48px !important;
+            width: 48px !important;
+            height: 48px !important;
+            padding: 0 !important;
+        }
+
+        &.chat-input-main .chat-input-bottom-controls-left .chat-input-attachment-btn > button::before,
+        &.chat-input-main .chat-input-bottom-controls-left .chat-input-settings-btn button::before {
+            inset: 0;
+            height: auto;
+        }
+
+        &.chat-input-main .chat-input-bottom-controls-right .chat-input-send-btn,
+        &.chat-input-main .chat-input-bottom-controls-right .chat-input-stop-btn {
+            position: relative;
+            flex-basis: 48px;
+            min-width: 48px !important;
+            min-height: 48px !important;
+            width: 48px !important;
+            height: 48px !important;
+            padding: 0 !important;
+        }
+        &.chat-input-main .chat-input-bottom-controls-right .chat-input-send-btn::before,
+        &.chat-input-main .chat-input-bottom-controls-right .chat-input-stop-btn::before {
+            inset: 0;
+            height: auto;
+        }
+
+        & .chat-input-attachment-btn .iconify,
+        & .chat-input-settings-btn .iconify,
+        & .chat-input-send-btn .iconify,
+        & .chat-input-stop-btn .iconify {
+            width: 1.25rem !important;
+            height: 1.25rem !important;
+            min-width: 1.25rem;
+            min-height: 1.25rem;
+        }
+    }
+    @media (min-width: 768px) {
+        @container (max-width: 480px) {
+            & .chat-input-inner-container {
+                padding: 0.75rem 0 0 !important;
+            }
+
+            & .chat-input-editor-container {
+                padding: 0 1rem !important;
+            }
+
+            & .chat-input-bottom-controls {
+                height: auto;
+                min-height: 48px;
+            }
+        }
+    }
+    @media (width < 768px), (pointer: coarse) {
+        &.chat-input-main--multiline .chat-input-inner-container {
+            padding: 0.75rem 0 0 !important;
+        }
+
+        &.chat-input-main--multiline .chat-input-editor-container {
+            padding: 0 1rem 0.25rem !important;
+        }
+
+        &.chat-input-main--multiline .chat-input-bottom-controls {
+            height: 3rem;
+        }
     }
 }

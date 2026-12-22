@@ -7,7 +7,7 @@ import type { UserBackgroundLayer, UserThemeOverrides } from '~/core/theme/user-
 import {
     BACKGROUND_AREAS,
     BACKGROUND_AREA_LABELS,
-    BACKGROUND_AREA_PATTERNS,
+    themePatternLayer,
     backgroundAreasPatch,
     chosenImageLayer,
     getBackgroundImageMeta,
@@ -169,11 +169,11 @@ async function withAppearanceAuthority(
 }
 
 function describeArea(layer: Partial<UserBackgroundLayer> | undefined, area: BackgroundArea) {
-    const url = layer?.url ?? null;
+    const url = layer?.url;
     const hash = hashFromBackgroundUrl(url);
     return {
         label: BACKGROUND_AREA_LABELS[area],
-        image: hash ?? (url === BACKGROUND_AREA_PATTERNS[area].src ? 'theme' : url ? 'other' : 'none'),
+        image: hash ?? (url === undefined ? 'theme' : url ? 'other' : 'none'),
         layout: layer?.fit ? 'fill' : layer?.repeat === 'no-repeat' ? 'single' : 'repeat',
         opacity: layer?.opacity ?? 0,
     };
@@ -266,15 +266,15 @@ export function registerAppearanceTools(theme: ReturnType<typeof useUserThemeOve
                 : false;
             assertCurrent();
             assertMode();
-            const layoutKey: BackgroundLayout = args.layout ?? (image === 'theme' ? 'repeat' : 'fill');
+            const layoutKey: BackgroundLayout = args.layout ?? 'fill';
             const layers: Partial<Record<BackgroundArea, Partial<UserBackgroundLayer>>> = {};
             const applied = areas.map((area) => {
                 const current = readBackgroundArea(theme.overrides.value, area);
                 let layer: Partial<UserBackgroundLayer>;
                 if (meta) layer = { ...chosenImageLayer(meta.hash, current?.opacity), ...BACKGROUND_LAYOUTS[layoutKey] };
                 else if (image === 'theme') {
-                    const pattern = BACKGROUND_AREA_PATTERNS[area];
-                    layer = { url: pattern.src, opacity: pattern.opacity, ...BACKGROUND_LAYOUTS[layoutKey] };
+                    layer = themePatternLayer();
+                    if (args.layout) Object.assign(layer, BACKGROUND_LAYOUTS[args.layout]);
                 } else layer = { url: null, opacity: 0 };
                 if (args.opacity !== undefined && image !== 'none') layer.opacity = args.opacity;
                 layers[area] = layer;
@@ -286,7 +286,7 @@ export function registerAppearanceTools(theme: ReturnType<typeof useUserThemeOve
                 mode,
                 areas: applied,
                 image: meta ? { kind: 'file', hash: meta.hash, name: meta.name, inChat } : { kind: image },
-                layout: image === 'none' ? null : layoutKey,
+                layout: meta ? layoutKey : image === 'theme' ? args.layout ?? null : null,
             });
         }), options));
         registrations.push(registerToolCard({

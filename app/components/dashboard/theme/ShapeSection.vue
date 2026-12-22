@@ -58,15 +58,15 @@
 
 <script setup lang="ts">
 import { computed, onMounted, reactive, watch } from 'vue';
-import { useDebounceFn } from '@vueuse/core';
 import { APPEARANCE_SETTING_DESCRIPTIONS } from '~/core/theme/appearance-setting-descriptions';
-import { useUserThemeOverrides } from '~/core/theme/useUserThemeOverrides';
+import { useThemeEditTimers, useUserThemeOverrides } from '~/core/theme/useUserThemeOverrides';
 import type { UserThemeOverrides } from '~/core/theme/user-overrides-types';
 import { isBrowser } from '~/utils/env';
 
 const themeApi = useUserThemeOverrides();
 const overrides = themeApi.overrides;
 const set = themeApi.set;
+const edits = useThemeEditTimers();
 const descriptions = APPEARANCE_SETTING_DESCRIPTIONS.shape;
 
 type Shape = NonNullable<UserThemeOverrides['shape']>;
@@ -82,7 +82,7 @@ function shapeControl(key: ShapeKey, token: string, label: string, kind: 'width'
         step: width ? 0.5 : 1,
         value: overrides.value.shape?.[key] ?? (width ? 1 : 8),
         // Each control owns a timer so dragging another slider preserves the previous edit.
-        commit: useDebounceFn((value: number) => set({ shape: { [key]: value } }), 50),
+        commit: (value: number) => edits.schedule(key, { shape: { [key]: value } }, 50),
     });
 }
 

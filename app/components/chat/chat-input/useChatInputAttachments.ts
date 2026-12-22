@@ -214,10 +214,16 @@ export function useChatInputAttachments(
             kind: validation.kind,
         });
 
-        attachments.value.push(attachment);
-        options.onImageAdd(attachment);
         const controller = new AbortController();
         attachmentControllers.set(attachment, controller);
+        // The draft retains this object even after disposal. Settle it immediately,
+        // including when persistence is still waiting to start.
+        const cancelPending = () => {
+            if (attachment.status !== 'pending') return;
+            attachment.error = 'Upload cancelled. Remove this file and attach it again.';
+            attachment.status = 'error';
+        };
+        controller.signal.addEventListener('abort', cancelPending, { once: true });
         const abort = () => controller.abort();
         owner.signal.addEventListener('abort', abort, { once: true });
         const attachmentOwner: AttachmentIntakeOwner = {
@@ -228,6 +234,8 @@ export function useChatInputAttachments(
             },
         };
         try {
+            attachments.value.push(attachment);
+            options.onImageAdd(attachment);
             await enqueue(async () => {
                 attachmentOwner.assertCurrent();
                 await persistAttachment(attachment, attachmentOwner, stored);
@@ -238,9 +246,11 @@ export function useChatInputAttachments(
             }
             return attachment;
         } catch (error) {
+            cancelPending();
             if (!controller.signal.aborted) throw error;
         } finally {
             owner.signal.removeEventListener('abort', abort);
+            controller.signal.removeEventListener('abort', cancelPending);
         }
     }
 

@@ -1,5 +1,8 @@
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
+import { createJiti } from 'jiti';
+import { bundlesThemeSelectors, themeSelectorAssetPath } from '../app/theme/_shared/selector-stylesheet';
+import type { GeneratedThemeMetadata } from '../app/theme/_shared/theme-manifest.generated';
 import type { Plugin } from 'vite';
 
 interface ThemeCssMapFile {
@@ -31,6 +34,21 @@ export function themeStylesheetSyncPlugin(options: {
     const clientUrlByThemeRel = new Map<string, string>();
     const clientUrlByThemeName = new Map<string, string>();
     let loadedFromDisk = false;
+
+    // Read after the compiler's buildStart writes this build's metadata.
+    let selectors: Map<string, GeneratedThemeMetadata> | undefined;
+    const selectorThemes = () => {
+        if (!selectors) {
+            const load = createJiti(import.meta.url, { moduleCache: false });
+            const { GENERATED_THEME_METADATA } = load(resolve(normalizedRoot, '_shared/theme-manifest.generated.ts')) as {
+                GENERATED_THEME_METADATA: GeneratedThemeMetadata[];
+            };
+            selectors = new Map(GENERATED_THEME_METADATA
+                .filter(entry => entry.hasCssSelectorStyles)
+                .map(entry => [entry.dirName, entry]));
+        }
+        return selectors;
+    };
 
     const toPublicUrl = (fileName: string): string => {
         const clean = fileName.replace(/^\/+/, '');
@@ -72,10 +90,10 @@ export function themeStylesheetSyncPlugin(options: {
             const rel = toThemeRel(id.split('?')[0]!);
             const theme = rel && /^([a-z][a-z0-9-]*)\/styles\.css$/.exec(rel)?.[1];
             if (!theme || id.endsWith('?url')) return;
-            const selectors = resolve(options.buildDir, 'theme-css', theme + '.css');
-            if (existsSync(selectors)) {
-                return { code: readFileSync(selectors, 'utf8') + '\n' + source, map: null };
-            }
+            const entry = selectorThemes().get(theme);
+            if (!entry || !bundlesThemeSelectors(entry)) return;
+            const file = resolve(options.buildDir, 'theme-css', entry.name + '.css');
+            return { code: readFileSync(file, 'utf8') + '\n' + source, map: null };
         },
         generateBundle(_outputOptions, bundle) {
             if (this.environment?.config.consumer !== 'client') return;
@@ -104,11 +122,10 @@ export function themeStylesheetSyncPlugin(options: {
             }
             // Keep selector-only themes available even without an authored sheet.
             const dir = resolve(options.buildDir, 'theme-css');
-            if (existsSync(dir)) {
-                for (const file of readdirSync(dir)) {
-                    if (!file.endsWith('.css') || clientUrlByThemeRel.has(file.slice(0, -4) + '/styles.css')) continue;
-                    this.emitFile({ type: 'asset', fileName: 'themes/' + file, source: readFileSync(resolve(dir, file)) });
-                }
+            for (const entry of selectorThemes().values()) {
+                if (bundlesThemeSelectors(entry)) continue;
+                const file = entry.name + '.css';
+                this.emitFile({ type: 'asset', fileName: themeSelectorAssetPath(entry.name), source: readFileSync(resolve(dir, file)) });
             }
             const payload: ThemeCssMapFile = {
                 byRel: Object.fromEntries(clientUrlByThemeRel),

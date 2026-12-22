@@ -1104,11 +1104,11 @@
 
 }
 
-.cm-assistant {
+:where([data-theme='retro']) .cm-assistant {
 	@apply bg-transparent shadow-[2px_2px_0_var(--md-border-color)] border-[length:var(--md-border-width)] border-[color:var(--md-border-color)] my-5;
 }
 
-.cm-user {
+:where([data-theme='retro']) .cm-user {
 	@apply shadow-[2px_2px_0_var(--md-border-color)] border-[length:var(--md-border-width)] border-[color:var(--md-border-color)] px-5 py-6!;
 }
 
@@ -1197,15 +1197,15 @@
 	}
 }
 
-.sb-bottom-border {
+:where([data-theme='retro']) .sb-bottom-border {
 	@apply mt-2 mb-1.5;
 }
 
-#nav-pages-section {
+:where([data-theme='retro']) #nav-pages-section {
 	@apply justify-center items-center
 }
 
-.sidebar-scroll {
+:where([data-theme='retro']) .sidebar-scroll {
 	@apply pr-3 pt-5;
 }
 

@@ -602,7 +602,7 @@ export default defineNuxtConfig({
             // Theme selector CSS is unhashed but versioned by build ID.
             '/themes/**': {
                 headers: {
-                    'cache-control': 'public,max-age=31536000,immutable',
+                    'cache-control': 'public,max-age=0,must-revalidate',
                 },
             },
             '/manifest.webmanifest': {
@@ -666,6 +666,8 @@ export default defineNuxtConfig({
                 (manifest) => ({ manifest, warnings: [] }),
             ],
             globIgnores: [
+                // Skip obsolete top-level exports; keep hashed and runtime selectors offline.
+                'themes/+([a-z0-9-]).css',
                 'streamsaver/**',
                 'sw-docs-*.js',
                 'sw-bypass-streamsaver.js',
@@ -1123,13 +1125,6 @@ export default defineNuxtConfig({
                                     name: 'chat-shell',
                                     test: (id: string) => /\/app\/(?:components\/(?:PageShell|sidebar\/SideMobileBottomNav)|pages\/chat\/\[\[id\]\])\.vue/.test(id.replaceAll('\\', '/')),
                                     maxSize: 2_000_000,
-                                },
-                                {
-                                    // All composer controls have the same layout contract;
-                                    // compress their scoped styles together on first use.
-                                    name: 'composer-styles',
-                                    test: /\/app\/theme\/[^/]+\/components\/ChatInput\.vue\?.*type=style/,
-                                    includeDependenciesRecursively: false,
                                 },
                                 {
                                     // Reuse component CSS across workspace tabs. Keep landing,

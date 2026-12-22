@@ -840,3 +840,39 @@ To keep the signal clean, here is what held up under real testing and should **n
 - **The 140-request burst during the first `blank → carbon` benchmark window (`BnUU7lLy.js`):** Checked the actual emitted chunks — those were deferred chat tool registration chunks (`registerAppearanceTools` / `registerWorkspaceTemplateTools`) firing on idle ~2 s after boot, **not** Carbon theme assets.
 - **`liquid-glass/styles.css` duplicate keyframes:** Intentional mobile overrides without `backdrop-filter`.
 - **Marketplace theme hooks:** `marketplace.client.ts` registers dashboard pages only; no separate theme activation hook bypasses the reviewed install/build pipeline.
+
+---
+
+## Remediation verification (2026-12-21, worktree `fix/theme-review-20261221`)
+
+All **46 in-repo `or3-chat` findings** are implemented and checked off (`[x]`), plus the `or3-chat` runtime class selector half of Finding **34** (the external `../or3-theme-cyberpunk` repository collision remains outside this `or3-chat` worktree). Root `app.config.ts` (Finding **47**) was retained intentionally because `shared/cloud/wizard/ui-build.ts` imports it for the standalone setup wizard.
+
+### Measured before vs. after (production build, 6 open chat tabs × 40 rich messages, Chromium)
+
+| Metric | Baseline (`3977`) | Fixed worktree (`3985`) | Delta |
+| --- | ---: | ---: | ---: |
+| **1× CPU revisit avg `flipMs`** | `154.6 ms` | **`30.0 ms`** (`apiMs 10–14 ms`) | **-80.6% (5.2× faster)** |
+| **1× CPU worst revisit (`carbon→material`)** | `223 ms` | **`35 ms`** | **-84.3% (6.4× faster)** |
+| **1× CPU cold 1st visit (`blank→carbon` / `carbon→material`)** | `264 ms` / `254 ms` | **`67 ms` / `46 ms`** | **-75% / -82%** |
+| **1× CPU long tasks (>50 ms)** | Repeated every switch | **`0` across all 12 switches** | **-100%** |
+| **1× CPU revisit avg `maxFrameGapMs`** | ~150+ ms | **`19.0 ms`** | **~1 frame @ 60 fps** |
+| **4× CPU revisit avg `flipMs`** | `606.6 ms` | **`117.1 ms`** (`apiMs 35–53 ms`) | **-80.7% (5.2× faster)** |
+| **4× CPU worst revisit (`carbon→material`)** | `938 ms` | **`132 ms`** | **-85.9% (7.1× faster)** |
+| **4× CPU cold 1st visit (`blank→carbon` / `carbon→material`)** | `1,118 ms` / `1,070 ms` | **`184 ms` / `171 ms`** | **-84% (6.1–6.3× faster)** |
+| **Composer blank frames (1× / 4×)** | `7` / `11` | **`0` / `0`** | **-100%** |
+| **Composer remounts** | `6/7` | **`0/7`** | **-100%** |
+
+### Additional checks run on the fixed worktree
+- **Vitest (post-cleanup focused suite):** `70/70` test files passed (`728/728` tests, `0` failures, `0` skipped) covering `app/theme`, `app/core/theme`, theme/directive/profile plugins, composables, chat composer & attachments, `WorkspaceTabBar`, dashboard theme editors, admin themes & extension install/uninstall, `contained-view-document`, `build-theme-css`, `theme-compiler`, `pwa-cache`, `theme-icon-consumers`, and `nuxt-config-cache`.
+- **Theme validation:** `npx tsx scripts/cli/validate-theme.ts` — `6/6` themes pass with `0` errors, `0` warnings; `theme-manifest.generated.ts` regenerated with light & dark swatches.
+- **Typecheck:** `npx nuxi prepare && npx nuxi typecheck` — passed with `0` errors across the full repository.
+- **Production build:** `npx nuxi build` (cloud features off) — succeeded cleanly (`Client 23.3s`, `Server 5.4s`, `Nitro 21.6s`); `.output/public/themes/` and `sw.js` contain only the 6 content-hashed stylesheets (zero unhashed duplicates and zero `composer-styles` chunk).
+- **Live Chromium regression probes (`verify-fixed.mjs` / `verify-fixed2.mjs`):**
+  - Composer DOM node identity and `"Message input"` focus preserved across all 6 built-in themes (`sameDom: true`); `Cmd+Z` after cycling all 6 themes undid only `"second words"`, leaving `"first words"`.
+  - All 6 parsed CSSOM stylesheets retained (`allHaveSheet: true`).
+  - Cross-tab override edits preserved (`#ff00aa` intact after Tab B switched themes).
+  - Aborted JS chunk on `retro → carbon` returned `{ ok: false, status: 'failed', activeTheme: 'retro' }` and kept `retro` in DOM, cookie, and KV.
+  - Migrated KV theme (`carbon`) survived default theme change (`previousDefaultTheme = 'retro'`) with legacy `localStorage.activeTheme` remaining deleted.
+  - Superseded `retro → carbon` switch returned `superseded` for `retro` and left only `carbon`'s stylesheet active.
+  - Appearance picker rendered all 18 swatch dots immediately from generated metadata, prewarmed hovered/idle themes, showed `aria-busy="true"` during slow switches, updated sidebar icons (`i-blank-solar:eye-linear` → `i-pixelarticons:eye`), and displayed an error toast on failed stylesheet load while keeping the active theme.
+- **Untested / remaining scope:** Live cloud auth/sync/workspace-template server flows, Windows filesystem symlink/junction rollback paths, full Playwright E2E suite, and the external `../or3-theme-cyberpunk` repository collision (Finding 34).

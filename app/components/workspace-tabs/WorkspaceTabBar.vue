@@ -18,10 +18,8 @@
             @keydown="onKeydown"
         />
         <div
-            v-theme="'shell.tab-overflow'"
-            v-bind="barProps"
             ref="strip"
-            :class="['workspace-tab-bar', barProps?.class ?? '']"
+            class="workspace-tab-bar"
             @keydown="onKeydown"
             @scroll.passive="onStripScroll"
         >
@@ -63,9 +61,10 @@
                     @auxclick="onAuxClick($event, tab.id)"
                     @contextmenu.prevent="openContextMenu($event, tab.id)"
                 >
-                    <AppIcon
+                    <WorkspaceTabResourceIcon
                         :image="props.imageByTabId?.get(tab.id)"
-                        :icon="resourceIcon(tab)"
+                        :tab="tab"
+                        :icon="props.iconByTabId?.get(tab.id)"
                         class="workspace-tab-icon"
                     />
                     <span v-title-marquee class="workspace-tab-title">{{ tabTitlesById.get(tab.id) }}</span>
@@ -95,7 +94,7 @@
                     @click.stop="requestClose(tab.id)"
                     @pointerdown.stop
                 >
-                    <UIcon :name="closeIcon" />
+                    <WorkspaceTabCloseIcon />
                 </button>
             </div>
             </TransitionGroup>
@@ -135,9 +134,10 @@
                         :aria-current="tab.id === activeTabId ? 'page' : undefined"
                         @click="selectOverflowTab(tab.id)"
                     >
-                        <AppIcon
+                        <WorkspaceTabResourceIcon
                             :image="props.imageByTabId?.get(tab.id)"
-                            :icon="resourceIcon(tab)"
+                            :tab="tab"
+                            :icon="props.iconByTabId?.get(tab.id)"
                             class="size-4 shrink-0"
                         />
                         <span class="truncate flex-1">{{ tabTitlesById.get(tab.id) }}</span>
@@ -197,14 +197,12 @@ import {
     workspaceTabStatusDescription,
     workspaceTabTitles,
 } from '~/core/workspace-tabs/display';
-import { useThemeOverrides } from '~/composables/useThemeResolver';
-import { useIcon } from '~/composables/useIcon';
-import { useWorkspaceTabIcon } from '~/composables/core/useWorkspaceTabIcon';
+import WorkspaceTabResourceIcon from './WorkspaceTabResourceIcon.vue';
+import WorkspaceTabCloseIcon from './WorkspaceTabCloseIcon.vue';
 import WorkspaceNewTabControl, {
     type WorkspaceNewTabCreateKind,
     type WorkspaceNewTabItem,
 } from './WorkspaceNewTabControl.vue';
-import AppIcon from '~/components/ui/AppIcon.vue';
 import { vTitleMarquee } from '~/utils/title-marquee';
 
 const props = withDefaults(
@@ -254,8 +252,6 @@ const emit = defineEmits<{
 }>();
 
 const tabTitlesById = computed(() => workspaceTabTitles(props.tabs));
-const tabIcon = useWorkspaceTabIcon();
-const closeIcon = useIcon('shell.tab.close');
 const shell = ref<HTMLElement | null>(null);
 const strip = ref<HTMLElement | null>(null);
 const dropIndicator = ref<HTMLElement | null>(null);
@@ -313,12 +309,6 @@ const contextMenuStyle = computed(() =>
         ? { left: `${contextMenu.value.x}px`, top: `${contextMenu.value.y}px` }
         : undefined
 );
-const barProps = useThemeOverrides({
-    component: 'div',
-    context: 'shell',
-    identifier: 'shell.tab-overflow',
-    isNuxtUI: false,
-});
 
 function setTabElement(
     id: string,
@@ -330,10 +320,6 @@ function setTabElement(
             : (element as ComponentPublicInstance | null)?.$el;
     if (root instanceof HTMLElement) tabElements.set(id, root);
     else tabElements.delete(id);
-}
-
-function resourceIcon(tab: WorkspaceTab): string {
-    return tabIcon(tab, props.iconByTabId?.get(tab.id));
 }
 
 // The tab list re-renders (and TransitionGroup re-measures every tab) when a

@@ -1689,7 +1689,8 @@ test('an unsent draft and its attachment survive a reload and stay with their wo
         }
         return saved;
     });
-    await page.goto('/chat');
+    const html = await (await page.goto('/chat'))!.text();
+    expect(html, 'The composer must exist in SSR markup before hydration').toMatch(/<[^>]+\sdata-chat-input(?:[\s=>])/);
     const input = page.getByRole('textbox', { name: 'Message input' });
     await expect(input).toBeVisible({ timeout: 60_000 });
     await input.fill('Draft that must survive a reload');

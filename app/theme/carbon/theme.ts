@@ -208,9 +208,6 @@ export default defineTheme({
         fabRadius: '0px',
     },
     stylesheets: ['~/theme/carbon/styles.css'],
-    customComponents: {
-        'chat-input': './components/ChatInput.vue',
-    },
     componentContractVersion: 1,
     chatEmptyState: {
         heading: 'What can I help you build?',

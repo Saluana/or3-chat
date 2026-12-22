@@ -1,3 +1,4 @@
+import type { ThemeSwatches } from '../../core/theme/theme-swatch';
 import type { Component, Ref, ShallowRef } from 'vue';
 import type { RuntimeResolver } from './runtime-resolver';
 import type { ThemeChatEmptyState } from './chat-empty-state';
@@ -768,6 +769,14 @@ export interface ResolvedOverrideProps extends Record<string, unknown> {
     ui?: Record<string, unknown>;
 }
 
+export interface ThemeSwitchResult {
+    ok: boolean;
+    status: 'applied' | 'noop' | 'superseded' | 'failed';
+    activeTheme: string;
+    reason?: string;
+    error?: unknown;
+}
+
 export interface ThemePlugin {
     set: (name: string) => void;
     toggle: () => void;
@@ -776,8 +785,12 @@ export interface ThemePlugin {
     current: Ref<string>;
     activeTheme: Ref<string>;
     resolversVersion: Ref<number>;
-    setTemplateWorkspace?: (workspace: string | null, base: string | null, isValid: () => boolean) => Promise<void>;
-    setActiveTheme: (themeName: string, isValid?: () => boolean) => Promise<void>;
+    setTemplateWorkspace?: (workspace: string | null, base: string | null, isValid: () => boolean, commitPalette?: () => void, requestIntent?: number) => Promise<void>;
+    beginTemplateResolution?: (workspace: string) => void;
+    clearTemplateOwner?: () => void;
+    getUserIntentRevision?: () => number;
+    prewarmTheme?: (themeName: string) => Promise<void>;
+    setActiveTheme: (themeName: string, isValid?: () => boolean, persist?: boolean) => Promise<ThemeSwitchResult>;
     getResolver: (themeName: string) => RuntimeResolver | null;
     loadTheme: (themeName: string) => Promise<CompiledTheme | null>;
     getTheme: (themeName: string) => CompiledTheme | null;
@@ -786,5 +799,6 @@ export interface ThemePlugin {
         name: string;
         displayName?: string;
         description?: string;
+        swatches?: ThemeSwatches;
     }>;
 }

@@ -1,26 +1,12 @@
+import { observeRootTheme } from '~/core/theme/root-theme-observer';
+
 // The placeholder and first grid projection need to agree before measurement.
 export const initialWidgetHeight = 112;
 
 type WidgetColors = { color: string; primary: string; scheme: string };
 const palettes = new Map<Element, WidgetColors>();
-const subscribers = new Set<() => void>();
-let observer: MutationObserver | undefined;
-
 export function observeWidgetColors(sync: () => void) {
-    if (!observer) {
-        observer = new MutationObserver(() => {
-            for (const update of subscribers) update();
-        });
-        observer.observe(document.documentElement, { attributes: true });
-    }
-    subscribers.add(sync);
-    return () => {
-        subscribers.delete(sync);
-        if (!subscribers.size) {
-            observer?.disconnect();
-            observer = undefined;
-        }
-    };
+    return observeRootTheme(sync, false);
 }
 
 // All frames mounted in one Home inherit its theme. Keep the cache only for
