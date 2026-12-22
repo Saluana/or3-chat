@@ -4,6 +4,7 @@ import { Or3DocumentImage } from '~/extensions/or3-document-image';
 import { getDb } from '~/db/client';
 import { getFileBlob } from '~/db/files';
 import { readBounded } from '~~/shared/files/read-bounded';
+import { MarkdownTableKit } from '~/utils/editor/markdown-table';
 import { loadDocumentEditorExtensions } from './document-editor-schema';
 
 function hasMarkdownSerializer(storage: unknown): storage is Pick<MarkdownStorage, 'getMarkdown'> {
@@ -58,9 +59,12 @@ export async function documentToMarkdown(content: JSONContent, db = getDb()): Pr
             state.closeBlock(node);
         },
     };
-    const extensions: Extensions = (await loadDocumentEditorExtensions()).map((extension) => extension.name === 'or3Image'
-        ? Or3DocumentImage.extend({ addStorage() { return { ...this.parent?.(), markdown: imageMarkdown }; } })
-        : extension);
+    const extensions: Extensions = (await loadDocumentEditorExtensions()).map((extension) => {
+        if (extension.name === 'tableKit') return MarkdownTableKit;
+        return extension.name === 'or3Image'
+            ? Or3DocumentImage.extend({ addStorage() { return { ...this.parent?.(), markdown: imageMarkdown }; } })
+            : extension;
+    });
     const exportExtensions = [...extensions, Markdown];
     getSchema(exportExtensions).nodeFromJSON(content).check();
     const editor = new Editor({ extensions: exportExtensions, content, editable: false });

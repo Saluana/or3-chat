@@ -407,5 +407,5 @@ export function listRegisteredEditorExtensionIds(): string[] {
     return extensions.listIds();
 }
 
-// Note: Core (built-in) extensions remain hard-coded in DocumentEditor.vue;
+// Note: Core (built-in) extensions remain hard-coded in document-editor-schema.ts;
 // external plugins should use order >= 200 to appear after them unless intentionally overriding.

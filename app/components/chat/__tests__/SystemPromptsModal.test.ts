@@ -173,6 +173,30 @@ describe('SystemPromptsModal', () => {
         } finally { wrapper.unmount(); }
     });
 
+    it('cannot undo past the loaded prompt, into the empty editor or another prompt', async () => {
+        const wrapper = openEditor();
+        try {
+            await flushPromises();
+            const editor = wrapper.getComponent({ name: 'EditorContent' }).props('editor') as Editor;
+            const first = editor.getText();
+            expect(first).not.toBe('');
+            editor.commands.undo();
+            expect(editor.getText()).toBe(first);
+            await wrapper.setProps({ promptId: 'prompt-2' });
+            await flushPromises();
+            expect(editor.getText()).toBe('');
+            editor.commands.undo();
+            expect(editor.getText()).toBe('');
+            // Loading and undoing are not edits, so nothing is pending.
+            expect(unload()).toBe(true);
+            expect(updatePrompt).not.toHaveBeenCalled();
+            editor.commands.insertContent('Typed');
+            expect(unload()).toBe(false);
+            editor.commands.undo();
+            expect(editor.getText()).toBe('');
+        } finally { wrapper.unmount(); }
+    });
+
     it.each(['Retry', 'Discard'])('stays in the editor on failed Back until %s', async action => {
         const wrapper = openEditor();
         try {

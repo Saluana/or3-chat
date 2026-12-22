@@ -72,6 +72,8 @@ A document operation requires a doc pane with a bound document ID:
 
 Provide valid TipTap JSON. A paragraph contains text nodes inside its
 `content` array; a root-level `text` property on a paragraph is not equivalent.
+Patches and `getActivePaneData()` snapshots start from the staged content, so
+edits still waiting for their autosave are included.
 The compatibility patcher does not provide an editor-aware operation protocol
 or full schema validation.
 

@@ -146,6 +146,7 @@ import {
     nextTick,
 } from 'vue';
 import { Editor, EditorContent } from '@tiptap/vue-3';
+import type { JSONContent } from '@tiptap/core';
 import StarterKit from '@tiptap/starter-kit';
 import { Placeholder } from '@tiptap/extensions/placeholder';
 import { useDebounceFn } from '@vueuse/core';
@@ -162,6 +163,7 @@ import { getLocalWorkspaceSession } from '~/composables/auth/useLocalWorkspaceSe
 import { subscribePrivateCacheReset } from '~/utils/private-cache-reset';
 import { getWorkspaceGeneration } from '~/db/client';
 import { isBrowser } from '~/utils/env';
+import { replaceEditorDocument } from '~/utils/editor/replace-editor-document';
 
 // selectTitle: a just-created prompt's fallback title is selected, so typing names it.
 const props = defineProps<{ promptId: string; selectTitle?: boolean }>();
@@ -225,7 +227,7 @@ async function load(id: string) {
         record.value = rec || null;
         titleDraft.value = rec?.title ?? '';
         if (rec) {
-            ensureEditor(rec.content || defaultContent);
+            ensureEditor(rec.content);
             status.value = 'idle';
         } else {
             status.value = 'error';
@@ -360,14 +362,12 @@ function emitContent() {
 
 const defaultContent = { type: 'doc', content: [] };
 
-function ensureEditor(content?: any) {
+function ensureEditor(content: JSONContent | null) {
     if (!isBrowser()) return;
     if (editor.value) {
-        if (content) {
-            editor.value.commands.setContent(content || defaultContent, {
-                emitUpdate: false,
-            });
-        }
+        // Undo must not cross into the empty editor or the previous prompt:
+        // either would be autosaved over this one.
+        replaceEditorDocument(editor.value as Editor, content);
         return;
     }
     try {
@@ -378,7 +378,7 @@ function ensureEditor(content?: any) {
                     placeholder: 'Type your system instructions…',
                 }),
             ],
-            content: content || defaultContent,
+            content,
             editorProps: {
                 attributes: {
                     role: 'textbox',
@@ -486,9 +486,6 @@ const statusText = computed(() => {
 </script>
 
 <style scoped>
-.prose :where(h1, h2) {
-    font-family: 'Press Start 2P', monospace;
-}
 .prosemirror-host :deep(.ProseMirror) {
     outline: none;
     white-space: pre-wrap;

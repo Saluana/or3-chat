@@ -26,6 +26,18 @@ interface TipTapDocument {
     content?: readonly TipTapNode[];
 }
 
+/** Nodes that start and end their own line. */
+const LINE_NODES = new Set([
+    'paragraph',
+    'heading',
+    'blockquote',
+    'codeBlock',
+    'orderedList',
+    'bulletList',
+    'listItem',
+    'hardBreak',
+]);
+
 /**
  * `promptJsonToString`
  *
@@ -49,16 +61,7 @@ export function promptJsonToString(
             currentLine += (node as TipTapTextNode).text || '';
             return;
         }
-        const blockTypes = new Set([
-            'paragraph',
-            'heading',
-            'blockquote',
-            'codeBlock',
-            'orderedList',
-            'bulletList',
-            'listItem',
-        ]);
-        const isBlock = blockTypes.has((node as TipTapNode).type);
+        const isBlock = LINE_NODES.has((node as TipTapNode).type);
         if (isBlock) {
             flushLine();
         }

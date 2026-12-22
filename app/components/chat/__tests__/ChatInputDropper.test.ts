@@ -974,6 +974,8 @@ describe('ChatInputDropper', () => {
             cloudIntake.session = session('account-b'); sessionRevision.value++;
             await entered.promise;
             expect(wrapper.getComponent(EditorContent).props('editor')!.getText()).toBe('');
+            wrapper.getComponent(EditorContent).props('editor')!.commands.undo();
+            expect(wrapper.getComponent(EditorContent).props('editor')!.getText()).toBe('');
             gate.resolve();
             await vi.waitFor(() => expect(drafts.isLoaded(tabId)).toBe(true));
             cloudIntake.session = session('account-a'); sessionRevision.value++;
@@ -1013,6 +1015,72 @@ describe('ChatInputDropper', () => {
             wrapper.unmount(); clearPanePendingPrompt(tabId); cloudIntake.session = null; sessionRevision.value++;
             await clearDraftFixtures(); setActiveWorkspaceDb(null); evictWorkspaceDb(workspace);
             await Dexie.delete(db.name); process.client = previous;
+        }
+    });
+
+    it('keeps undo inside the draft of the open tab', async () => {
+        const previous = process.client; process.client = true;
+        const drafts = useWorkspaceTabDrafts();
+        const doc = (text: string) => ({ type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text }] }] });
+        for (const text of ['First draft', 'Second draft']) drafts.write(text, { version: 1, text, editorJson: doc(text),
+            attachments: [], largeTextBlocks: [], updatedAt: Date.now() });
+        const wrapper = mount(ChatInputDropper, { props: { loading: false, tabId: 'First draft' },
+            global: { mocks: { $theme: createThemeMock() } } });
+        const editor = () => wrapper.getComponent(EditorContent).props('editor')!;
+        try {
+            await vi.waitFor(() => expect(editor().getText()).toBe('First draft'));
+            editor().commands.undo();
+            expect(editor().getText()).toBe('First draft');
+            editor().commands.insertContent('!');
+            await wrapper.setProps({ tabId: 'Second draft' });
+            await vi.waitFor(() => expect(editor().getText()).toBe('Second draft'));
+            editor().commands.undo();
+            expect(editor().getText()).toBe('Second draft');
+            editor().commands.insertContent('?');
+            editor().commands.undo();
+            expect(editor().getText()).toBe('Second draft');
+        } finally {
+            wrapper.unmount(); await clearDraftFixtures(); process.client = previous;
+        }
+    });
+
+    it.each([
+        ['text only', undefined],
+        ['content from a mark and node this editor lacks', { type: 'doc', content: [{ type: 'paragraph', content: [
+            { type: 'text', text: 'if (a <b> c)', marks: [{ type: 'underline' }] }, { type: 'hardBreak' }, { type: 'text', text: 'next line' },
+        ] }, { type: 'paragraph', content: [{ type: 'mention', attrs: { label: 'Notes' } }, { type: 'retiredChip' }] }] }],
+    ])('restores a saved draft of %s without losing lines or markup', async (_name, editorJson) => {
+        const previous = process.client; process.client = true;
+        const drafts = useWorkspaceTabDrafts();
+        const text = 'if (a <b> c)\nnext line\n\nNotes';
+        drafts.write('blank', { version: 1, text: '', attachments: [], largeTextBlocks: [], updatedAt: Date.now() });
+        drafts.write('literal', { version: 1, text, editorJson, attachments: [], largeTextBlocks: [], updatedAt: Date.now() });
+        const wrapper = mount(ChatInputDropper, { props: { loading: false, tabId: 'blank' },
+            global: { mocks: { $theme: createThemeMock() } } });
+        const editor = () => wrapper.getComponent(EditorContent).props('editor')!;
+        try {
+            await vi.waitFor(() => expect(wrapper.findComponent(EditorContent).exists()).toBe(true));
+            await wrapper.setProps({ tabId: 'literal' });
+            await vi.waitFor(() => expect(editor().getText()).toBe(text));
+        } finally {
+            wrapper.unmount(); await clearDraftFixtures(); process.client = previous;
+        }
+    });
+
+    it('places programmatic text literally, keeping its line breaks', async () => {
+        const previous = process.client; process.client = true;
+        const wrapper = mount(ChatInputDropper, { props: { loading: false, threadId: 'literal-text' },
+            global: { mocks: { $theme: createThemeMock() } } });
+        try {
+            await vi.waitFor(() => expect(wrapper.findComponent(EditorContent).exists()).toBe(true));
+            const editor = wrapper.getComponent(EditorContent).props('editor')!;
+            const vm = wrapper.vm as unknown as { setText(text: string): void };
+            for (const text of ['Compare Array<T> & Set<T>\n- one\n- two\n\nThen <b>explain</b>', 'a\n\n\nb', '']) {
+                vm.setText(text);
+                expect(editor.getText()).toBe(text);
+            }
+        } finally {
+            wrapper.unmount(); process.client = previous;
         }
     });
 
@@ -1445,6 +1513,37 @@ describe('ChatInputDropper', () => {
         await vm.triggerSend();
         expect(wrapper.emitted('send')?.[1]?.[0]).toMatchObject({ text: newer || 'original prompt' });
         wrapper.unmount();
+    });
+
+    it('recovers a lost prompt with its mentions and line spacing', async () => {
+        const previous = process.client; process.client = true;
+        editorExtensionsFilter.apply = value => [...value as AnyExtension[], Mention];
+        const terminal = deferred<SendResult>();
+        const wrapper = mount(ChatInputDropper, {
+            props: { loading: false, threadId: 'recover-mentions' },
+            attrs: { onSend: (payload: { registerResult(t: Promise<SendResult>, a: Promise<SendResult>): void }) => {
+                payload.registerResult(terminal.promise, Promise.resolve({ status: 'accepted', requestId: 'r', userMessageId: 'u' }));
+            } },
+            global: { mocks: { $theme: createThemeMock() } },
+        });
+        try {
+            await vi.waitFor(() => expect(wrapper.findComponent(EditorContent).exists()).toBe(true));
+            const editor = wrapper.getComponent(EditorContent).props('editor')!;
+            editor.commands.setContent({ type: 'doc', content: [
+                { type: 'paragraph', content: [{ type: 'mention', attrs: { id: 'notes', label: 'Notes' } }, { type: 'text', text: ' first' }] },
+                { type: 'paragraph', content: [{ type: 'text', text: 'second' }] },
+            ] });
+            const submitted = editor.getJSON();
+            await waitForSendEnabled(wrapper);
+            const pending = (wrapper.vm as unknown as { triggerSend(): Promise<SendResult> }).triggerSend();
+            await vi.waitFor(() => expect(wrapper.emitted('send')).toHaveLength(1));
+            await vi.waitFor(() => expect(editor.getText()).toBe(''));
+            terminal.resolve({ status: 'failed', requestId: 'r', reason: 'stream_error', error: 'missing', recoverPrompt: true });
+            await pending;
+            expect(editor.getJSON()).toEqual(submitted);
+        } finally {
+            wrapper.unmount(); editorExtensionsFilter.apply = undefined; process.client = previous;
+        }
     });
 
     it.each(['accepted', 'rejected', 'edited', 'thrown', 'switched', 'returned'] as const)(

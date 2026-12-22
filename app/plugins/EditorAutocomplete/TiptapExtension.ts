@@ -36,8 +36,9 @@ function ensureFocus(view: EditorView) {
 interface AutocompletePluginState {
     suggestion: string;
     loading: boolean;
-    recentlyBackspace: boolean;
 }
+
+const IDLE_STATE: AutocompletePluginState = { suggestion: '', loading: false };
 
 function isOffline(): boolean {
     return typeof navigator !== 'undefined' && navigator.onLine === false;
@@ -172,6 +173,39 @@ function canShowAutocomplete(state: EditorState): boolean {
         selection.$from.parentOffset === selection.$from.parent.content.size;
 }
 
+function hasSuggestion(state: EditorState): boolean {
+    const plugin = pluginKey.getState(state);
+    return !!(plugin?.suggestion || plugin?.loading);
+}
+
+function clearSuggestion(editor: Editor): boolean {
+    if (!hasSuggestion(editor.state)) return false;
+    editor.view.dispatch(editor.state.tr.setMeta('suggestionCleared', true));
+    return true;
+}
+
+/** Insert the visible suggestion at the caret. False when there is nothing to accept. */
+function insertSuggestion(tr: Transaction, state: EditorState): boolean {
+    const plugin = pluginKey.getState(state);
+    if (!plugin?.suggestion || plugin.loading || !canShowAutocomplete(state)) return false;
+    const { from, $from } = state.selection;
+    const spaced = $from.parentOffset === 0 || state.doc.textBetween(from - 1, from, '') === ' ';
+    const text = spaced && plugin.suggestion.startsWith(' ')
+        ? plugin.suggestion.trimStart() : plugin.suggestion;
+    tr.insertText(text, from).setMeta('suggestionAccepted', true);
+    return true;
+}
+
+/** Text the transaction typed at the caret, or null for any other change. */
+function typedText(oldState: EditorState, newState: EditorState): string | null {
+    const from = oldState.selection.from;
+    const length = newState.selection.from - from;
+    if (!oldState.selection.empty || !newState.selection.empty || length <= 0
+        || newState.doc.content.size - oldState.doc.content.size !== length) return null;
+    const text = newState.doc.textBetween(from, from + length, '');
+    return text.length === length ? text : null;
+}
+
 export const AutocompleteExtension = Extension.create<{}>({
     name: 'autocomplete',
 
@@ -185,8 +219,6 @@ export const AutocompleteExtension = Extension.create<{}>({
         let lastFetchSelection: { from: number; to: number } | null = null;
         // Loading timeout to prevent stuck loading state
         let loadingTimeoutId: number | null = null;
-        // Last typing time for smart debounce
-        const lastTypingTime = 0;
 
         // Helper function to abort current request and cancel debounce
         function abortCurrentRequest() {
@@ -253,14 +285,6 @@ export const AutocompleteExtension = Extension.create<{}>({
                         suggestionCleared: true,
                         loading: false,
                     });
-                }
-                return;
-            }
-
-            if (latestState?.recentlyBackspace) {
-                // Ensure loading is false if we skip here and it was somehow true
-                if (latestState.loading) {
-                    dispatchStateUpdate(editorView, { loading: false });
                 }
                 return;
             }
@@ -362,7 +386,7 @@ export const AutocompleteExtension = Extension.create<{}>({
                 if (contextMatches && selectionMatches) {
                     if (viewAtStart && !viewAtStart.isDestroyed) {
                         dispatchStateUpdate(viewAtStart, {
-                            suggestionFromAPI: apiSuggestion,
+                            suggestionSet: apiSuggestion,
                         });
                     }
                 } else {
@@ -383,77 +407,15 @@ export const AutocompleteExtension = Extension.create<{}>({
                 view(view) {
                     editorView = view;
 
+                    // Arrow keys retire a suggestion even when the caret cannot move.
+                    // Tab, Escape and Backspace live in addKeyboardShortcuts().
                     const handleKeyDown = (event: KeyboardEvent) => {
-                        if (event.key === 'Tab') {
-                            const pluginState = pluginKey.getState(view.state);
-                            if (
-                                pluginState?.suggestion &&
-                                !pluginState.loading &&
-                                canShowAutocomplete(view.state)
-                            ) {
-                                event.preventDefault(); // Stop default behavior
-                                event.stopPropagation(); // Stop event bubbling
-                                const { from } = view.state.selection;
-                                const $from = view.state.selection.$from;
-                                const atNodeStart = $from.parentOffset === 0;
-
-                                // Check if character before cursor is a space
-                                const charBefore = view.state.doc.textBetween(
-                                    from - 1,
-                                    from,
-                                    ''
-                                );
-                                const hasSpaceBefore = charBefore === ' ';
-
-                                // Determine text to insert
-                                let textToInsert = pluginState.suggestion;
-
-                                // Trim leading space if we're at node start OR if there's already a space before cursor
-                                if (
-                                    (atNodeStart || hasSpaceBefore) &&
-                                    textToInsert.startsWith(' ')
-                                ) {
-                                    textToInsert = textToInsert.trimStart();
-                                }
-
-                                const tr = view.state.tr
-                                    .insertText(textToInsert, from)
-                                    .setMeta('suggestionAccepted', true);
-                                view.dispatch(tr);
-                                // Use improved focus handling
-                                ensureFocus(view);
-                                return true;
-                            }
-                        }
-
-                        // Clear suggestions on arrow key navigation (don't block the event)
-                        if (
-                            event.key === 'ArrowLeft' ||
-                            event.key === 'ArrowRight' ||
-                            event.key === 'ArrowUp' ||
-                            event.key === 'ArrowDown'
-                        ) {
-                            const pluginState = pluginKey.getState(view.state);
-                            if (
-                                pluginState?.suggestion ||
-                                pluginState?.loading
-                            ) {
-                                // Clear suggestions but let the arrow key event through for navigation
-                                dispatchStateUpdate(view, {
-                                    suggestionCleared: true,
-                                    loading: false,
-                                });
-                            }
-                            // Don't prevent default - let TipTap handle arrow key navigation
-                        }
-                        // REMOVED Backspace handling from here. It's handled in addKeyboardShortcuts.
+                        if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(event.key)) return;
+                        if (hasSuggestion(view.state)) dispatchStateUpdate(view, { suggestionCleared: true });
                     };
 
-                    // Only use capture for Tab key, otherwise use normal phase
-                    // This prevents interference with arrow key navigation
                     view.dom.addEventListener('keydown', handleKeyDown);
 
-                    // Named focus/blur handlers for proper cleanup
                     function handleBlur() {
                         // Use helper to abort current request
                         abortCurrentRequest();
@@ -470,7 +432,6 @@ export const AutocompleteExtension = Extension.create<{}>({
                             });
                         }
                     }
-                    function handleFocus() {}
                     function handleOffline() {
                         // Retire queued work as well as the active stream. A quick
                         // reconnect must not replay a pre-disconnect debounce.
@@ -478,7 +439,6 @@ export const AutocompleteExtension = Extension.create<{}>({
                         dispatchStateUpdate(view, { suggestionCleared: true, loading: false });
                     }
                     view.dom.addEventListener('blur', handleBlur);
-                    view.dom.addEventListener('focus', handleFocus);
                     window.addEventListener('offline', handleOffline);
 
                     return {
@@ -501,7 +461,6 @@ export const AutocompleteExtension = Extension.create<{}>({
                                 handleKeyDown
                             );
                             view.dom.removeEventListener('blur', handleBlur);
-                            view.dom.removeEventListener('focus', handleFocus);
                             window.removeEventListener('offline', handleOffline);
                             editorView = null;
                         },
@@ -509,195 +468,69 @@ export const AutocompleteExtension = Extension.create<{}>({
                 },
 
                 state: {
-                    init(): AutocompletePluginState {
-                        return {
-                            suggestion: '',
-                            loading: false,
-                            recentlyBackspace: false,
-                        };
-                    },
+                    init: () => IDLE_STATE,
                     apply(
                         tr: Transaction,
                         value: AutocompletePluginState,
                         oldState: EditorState,
                         newState: EditorState
                     ): AutocompletePluginState {
-                        if (isOffline()) {
+                        // Offline work stops. Hydration and incoming sync are
+                        // replacements, not typing, so their queued context is stale.
+                        if (isOffline() || (tr.docChanged && tr.getMeta('preventUpdate'))) {
                             abortCurrentRequest();
-                            return { suggestion: '', loading: false, recentlyBackspace: false };
+                            return IDLE_STATE;
                         }
-                        // Hydration and incoming sync are replacements, not typing.
-                        // Cancel any queued request's context as well as its result.
-                        if (tr.docChanged && tr.getMeta('preventUpdate')) {
+                        // An empty paragraph has size 2: nothing to continue.
+                        if (tr.doc.content.size <= 2) return IDLE_STATE;
+
+                        const showing = !!(value.suggestion || value.loading);
+                        if (showing && !canShowAutocomplete(newState)) {
                             abortCurrentRequest();
-                            return { suggestion: '', loading: false, recentlyBackspace: false };
+                            return IDLE_STATE;
                         }
-                        // Don't make suggestions if the editor is empty
-                        if (tr.doc.content.size <= 2) {
-                            // size is 2 for an empty paragraph
+
+                        // Explicit outcomes win over anything inferred from the edit.
+                        // Accepting inserts text that could otherwise look typed.
+                        if (tr.getMeta('suggestionCleared') || tr.getMeta('suggestionAccepted')) {
+                            abortCurrentRequest();
+                            return IDLE_STATE;
+                        }
+                        // A failed request reports null and still ends loading.
+                        const incoming = tr.getMeta('suggestionSet') as string | null | undefined;
+                        if (incoming !== undefined) {
                             return {
-                                suggestion: '',
-                                loading: false,
-                                recentlyBackspace: false,
-                            };
-                        }
-
-                        const suggestionCleared =
-                            tr.getMeta('suggestionCleared');
-                        const suggestionAccepted =
-                            tr.getMeta('suggestionAccepted');
-                        const suggestionSet = tr.getMeta('suggestionSet') as
-                            | string
-                            | undefined;
-                        const suggestionFromAPI = tr.getMeta(
-                            'suggestionFromAPI'
-                        ) as string | undefined | null;
-                        const lastKeyBackspace = tr.getMeta('lastKeyBackspace');
-                        const loadingMeta = tr.getMeta('loading');
-
-                        if (
-                            !canShowAutocomplete(newState) &&
-                            (value.suggestion || value.loading)
-                        ) {
-                            abortCurrentRequest();
-                            return {
-                                suggestion: '',
-                                loading: false,
-                                recentlyBackspace: false,
-                            };
-                        }
-
-                        // Default next state to current value, we'll override if needed
-                        let nextState = { ...value };
-
-                        // Handle loading meta
-                        if (typeof loadingMeta === 'boolean') {
-                            nextState = {
-                                ...nextState,
-                                loading: loadingMeta,
-                                recentlyBackspace: false,
-                            };
-                        }
-
-                        // Handle Backspace: Clear state and set recentlyBackspace flag
-                        if (lastKeyBackspace) {
-                            // Use helper to abort current request
-                            abortCurrentRequest();
-                            // Set flag, clear suggestion/loading
-                            nextState = {
-                                suggestion: '',
-                                loading: false,
-                                recentlyBackspace: true,
-                            };
-                            // We return nextState at the end, allowing other conditions to potentially override parts of it
-                            // (except the recentlyBackspace flag, which should persist until the fetch check)
-                        }
-
-                        // --- Check other conditions BEFORE the fetch check ---
-
-                        // Auto-accept logic: Only run if we have an existing suggestion
-                        // This prevents clearing on every keystroke when there's no suggestion
-                        if (
-                            !lastKeyBackspace &&
-                            value.suggestion &&
-                            value.suggestion.length > 0
-                        ) {
-                            const lastCharacterTyped = newState.doc.textBetween(
-                                newState.selection.from - 1,
-                                newState.selection.from,
-                                ''
-                            );
-                            const firstCharFromSuggestion = value.suggestion[0];
-
-                            if (lastCharacterTyped && firstCharFromSuggestion) {
-                                if (
-                                    lastCharacterTyped.toLowerCase() ===
-                                    firstCharFromSuggestion.toLowerCase()
-                                ) {
-                                    // User typed the first character of the suggestion - advance it
-                                    const newSug = value.suggestion.slice(1);
-                                    nextState = {
-                                        suggestion: newSug,
-                                        loading: false,
-                                        recentlyBackspace: false,
-                                    };
-                                    return nextState; // Exit early after auto-accepting
-                                } else {
-                                    // User typed a different character - clear the suggestion
-                                    nextState = {
-                                        suggestion: '',
-                                        loading: false,
-                                        recentlyBackspace: false,
-                                    };
-                                    return nextState; // Exit early after clearing
-                                }
-                            }
-                        }
-
-                        // Handle API response
-                        if (suggestionFromAPI !== undefined) {
-                            const rawSuggestion = suggestionFromAPI ?? '';
-                            const finalSuggestion = canShowAutocomplete(newState)
-                                ? normalizeAutocompleteSuggestion(
-                                    rawSuggestion,
-                                    getTextBeforeCursor(newState),
-                                )
-                                : '';
-
-                            // Override nextState, ensure flag is false
-                            nextState = {
-                                suggestion: finalSuggestion,
-                                loading: false,
-                                recentlyBackspace: false,
-                            };
-                            return nextState; // Exit early
-                        }
-
-                        // Handle manual clear or accept
-                        if (suggestionCleared || suggestionAccepted) {
-                            if (abortController) {
-                                abortController.abort();
-                                abortController = null;
-                            }
-                            // Override nextState, ensure flag is false
-                            nextState = {
-                                suggestion: '',
-                                loading: false,
-                                recentlyBackspace: false,
-                            };
-                            return nextState;
-                        }
-
-                        if (suggestionSet !== undefined) {
-                            nextState = {
-                                suggestion: canShowAutocomplete(newState)
-                                    ? normalizeAutocompleteSuggestion(
-                                        suggestionSet,
-                                        getTextBeforeCursor(newState),
-                                    )
+                                suggestion: incoming && canShowAutocomplete(newState)
+                                    ? normalizeAutocompleteSuggestion(incoming, getTextBeforeCursor(newState))
                                     : '',
                                 loading: false,
-                                recentlyBackspace: false,
-                            };
-                            return nextState;
-                        }
-
-                        if (value.recentlyBackspace) {
-                            nextState = {
-                                ...nextState,
-                                recentlyBackspace: false,
                             };
                         }
 
-                        if (
-                            tr.docChanged &&
-                            !suggestionAccepted &&
-                            !suggestionCleared
-                        ) {
-                            debouncedFetchAndDispatch(newState.doc, requestId);
+                        if (!tr.docChanged) {
+                            // Moving the caret retires the suggestion. Focus, decoration
+                            // and other metadata-only updates leave it alone.
+                            if (value.suggestion && !newState.selection.eq(oldState.selection)) return IDLE_STATE;
+                            const loading = tr.getMeta('loading') as boolean | undefined;
+                            return loading === undefined || loading === value.loading ? value : { ...value, loading };
                         }
 
-                        return nextState;
+                        if (value.suggestion) {
+                            // An edit elsewhere keeps a suggestion that still fits the caret.
+                            const { $from } = newState.selection;
+                            if (tr.mapping.map(oldState.selection.from) === $from.pos
+                                && $from.parent.textContent === oldState.selection.$from.parent.textContent) return value;
+                            // Typing along with the suggestion consumes it.
+                            const typed = typedText(oldState, newState);
+                            if (typed && value.suggestion.length > typed.length
+                                && value.suggestion.toLowerCase().startsWith(typed.toLowerCase())) {
+                                return { suggestion: value.suggestion.slice(typed.length), loading: false };
+                            }
+                        }
+                        // The request in flight describes text that no longer exists.
+                        if (value.loading) abortCurrentRequest();
+                        debouncedFetchAndDispatch(newState.doc, requestId);
+                        return IDLE_STATE;
                     },
                 },
                 props: {
@@ -756,57 +589,9 @@ export const AutocompleteExtension = Extension.create<{}>({
                                                 if (!view || view.isDestroyed)
                                                     return;
 
-                                                const { state, dispatch } =
-                                                    view;
-                                                const pluginState =
-                                                    pluginKey.getState(state);
-                                                if (
-                                                    !pluginState?.suggestion ||
-                                                    !canShowAutocomplete(state)
-                                                )
-                                                    return;
-
-                                                const { from } =
-                                                    state.selection;
-                                                const $from =
-                                                    state.selection.$from;
-                                                const atNodeStart =
-                                                    $from.parentOffset === 0;
-
-                                                // Check if character before cursor is a space
-                                                const charBefore =
-                                                    state.doc.textBetween(
-                                                        from - 1,
-                                                        from,
-                                                        ''
-                                                    );
-                                                const hasSpaceBefore =
-                                                    charBefore === ' ';
-
-                                                let textToInsert =
-                                                    pluginState.suggestion;
-                                                // Trim leading space if at node start OR if there's already a space before cursor
-                                                if (
-                                                    (atNodeStart ||
-                                                        hasSpaceBefore) &&
-                                                    textToInsert.startsWith(' ')
-                                                ) {
-                                                    textToInsert =
-                                                        textToInsert.trimStart();
-                                                }
-
-                                                const tr = state.tr
-                                                    .insertText(
-                                                        textToInsert,
-                                                        from
-                                                    )
-                                                    .setMeta(
-                                                        'suggestionAccepted',
-                                                        true
-                                                    );
-
-                                                dispatch(tr);
-
+                                                const tr = view.state.tr;
+                                                if (!insertSuggestion(tr, view.state)) return;
+                                                view.dispatch(tr);
                                                 ensureFocus(view);
                                             }
                                         );
@@ -854,92 +639,21 @@ export const AutocompleteExtension = Extension.create<{}>({
     addKeyboardShortcuts() {
         return {
             Tab: ({ editor }: { editor: Editor }) => {
-                // Check if autocomplete is enabled
-                if (!AutocompleteState.value.isEnabled) {
-                    return false;
-                }
-
-                const pluginState = pluginKey.getState(editor.state);
-                if (
-                    pluginState?.suggestion &&
-                    !pluginState?.loading &&
-                    canShowAutocomplete(editor.state)
-                ) {
-                    const { state, dispatch } = editor.view;
-                    const { from } = state.selection;
-                    const $from = state.selection.$from;
-                    const atNodeStart = $from.parentOffset === 0;
-
-                    // Check if character before cursor is a space
-                    const charBefore = state.doc.textBetween(
-                        from - 1,
-                        from,
-                        ''
-                    );
-                    const hasSpaceBefore = charBefore === ' ';
-
-                    // Determine text to insert
-                    let textToInsert = pluginState.suggestion;
-
-                    // Trim leading space if we're at node start OR if there's already a space before cursor
-                    if (
-                        (atNodeStart || hasSpaceBefore) &&
-                        textToInsert.startsWith(' ')
-                    ) {
-                        textToInsert = textToInsert.trimStart();
-                    }
-
-                    const tr = state.tr
-                        .insertText(textToInsert, from)
-                        .setMeta('suggestionAccepted', true);
-
-                    if (dispatch) {
-                        dispatch(tr);
-                        if (!editor.isDestroyed) ensureFocus(editor.view);
-                        return true;
-                    }
-                }
-                return false;
+                if (!AutocompleteState.value.isEnabled) return false;
+                const { state } = editor;
+                const { tr } = state;
+                if (!insertSuggestion(tr, state)) return false;
+                editor.view.dispatch(tr);
+                if (!editor.isDestroyed) ensureFocus(editor.view);
+                return true;
             },
-            Escape: () => {
-                // Check if autocomplete is enabled
-                if (!AutocompleteState.value.isEnabled) {
-                    return false;
-                }
-
-                const pluginState = pluginKey.getState(this.editor.state);
-                if (pluginState?.suggestion || pluginState?.loading) {
-                    const tr = this.editor.state.tr.setMeta(
-                        'suggestionCleared',
-                        true
-                    );
-                    this.editor.view.dispatch(tr);
-                    return true;
-                }
-                return false;
+            Escape: ({ editor }: { editor: Editor }) => {
+                if (!AutocompleteState.value.isEnabled) return false;
+                return clearSuggestion(editor);
             },
-            Backspace: () => {
-                // Check if autocomplete is enabled
-                if (!AutocompleteState.value.isEnabled) {
-                    return false;
-                }
-
-                const pluginState = pluginKey.getState(this.editor.state);
-                const hadSuggestionOrLoading = !!(
-                    pluginState?.suggestion || pluginState?.loading
-                );
-
-                // Only dispatch metadata if we actually have a suggestion or loading state
-                if (hadSuggestionOrLoading) {
-                    const tr = this.editor.state.tr
-                        .setMeta('lastKeyBackspace', true)
-                        .setMeta('suggestionCleared', true);
-                    this.editor.view.dispatch(tr);
-                    // Return false to allow default backspace to still happen
-                    return false;
-                }
-
-                // No suggestion, let backspace work normally without any interference
+            Backspace: ({ editor }: { editor: Editor }) => {
+                // Always false: the deletion itself still has to happen.
+                if (AutocompleteState.value.isEnabled) clearSuggestion(editor);
                 return false;
             },
         };
@@ -949,68 +663,20 @@ export const AutocompleteExtension = Extension.create<{}>({
         return {
             setSuggestion:
                 (suggestion: string) =>
-                ({ dispatch, state }: any) => {
-                    if (dispatch) {
-                        dispatch(state.tr.setMeta('suggestionSet', suggestion));
-                        return true;
-                    }
-                    return false;
+                ({ tr }: { tr: Transaction }) => {
+                    tr.setMeta('suggestionSet', suggestion);
+                    return true;
                 },
             clearSuggestion:
                 () =>
-                ({ dispatch, state }: any) => {
-                    const pluginState = pluginKey.getState(state);
-                    if (
-                        (pluginState?.suggestion || pluginState?.loading) &&
-                        dispatch
-                    ) {
-                        dispatch(state.tr.setMeta('suggestionCleared', true));
-                        return true;
-                    }
-                    return false;
+                ({ tr, state }: { tr: Transaction; state: EditorState }) => {
+                    if (!hasSuggestion(state)) return false;
+                    tr.setMeta('suggestionCleared', true);
+                    return true;
                 },
             acceptSuggestion:
                 () =>
-                ({ tr, dispatch, state }: any) => {
-                    const { suggestion } = pluginKey.getState(state) || {
-                        suggestion: '',
-                    };
-                    const { selection } = state;
-
-                    if (
-                        suggestion &&
-                        selection.empty &&
-                        canShowAutocomplete(state) &&
-                        dispatch
-                    ) {
-                        const { from } = selection;
-                        const $from = selection.$from;
-                        const atNodeStart = $from.parentOffset === 0;
-
-                        // Check if character before cursor is a space
-                        const charBefore = state.doc.textBetween(
-                            from - 1,
-                            from,
-                            ''
-                        );
-                        const hasSpaceBefore = charBefore === ' ';
-
-                        let textToInsert = suggestion;
-                        // Trim leading space if at node start OR if there's already a space before cursor
-                        if (
-                            (atNodeStart || hasSpaceBefore) &&
-                            textToInsert.startsWith(' ')
-                        ) {
-                            textToInsert = textToInsert.trimStart();
-                        }
-
-                        tr.insertText(textToInsert, from);
-                        tr.setMeta(pluginKey, { suggestionAccepted: true });
-                        dispatch(tr);
-                        return true;
-                    }
-                    return false;
-                },
+                ({ tr, state }: { tr: Transaction; state: EditorState }) => insertSuggestion(tr, state),
         };
     },
 });

@@ -79,6 +79,7 @@ import type { JSONContent } from '@tiptap/core';
 import { useIcon } from '~/composables/useIcon';
 import { getLocalWorkspaceSession } from '~/composables/auth/useLocalWorkspaceSession';
 import { getDb, subscribeActiveWorkspaceDb } from '~/db/client';
+import { documentNodeText } from '~/utils/documents/document-content';
 import {
     listCompleteDocumentRevisions,
     type CompleteDocumentRevision,
@@ -212,14 +213,9 @@ function sourceLabel(source: string) {
         : 'Automatically saved';
 }
 
-function nodeText(node: JSONContent): string {
-    if (node.text) return node.text;
-    return (node.content ?? []).map(nodeText).join('');
-}
-
 function previewLines(content: JSONContent) {
     return (content.content ?? []).slice(0, 12)
-        .map(nodeText)
+        .flatMap((node) => documentNodeText(node, '\n').split('\n'))
         .map((line) => line.trim())
         .filter(Boolean);
 }

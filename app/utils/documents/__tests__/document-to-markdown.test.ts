@@ -37,3 +37,14 @@ it('refuses an incomplete export when a referenced image is unavailable', async 
     storage.read.mockResolvedValueOnce(null);
     await expect(documentToMarkdown(content)).rejects.toThrow();
 });
+
+it('exports table cells with pipes, line breaks and alignment as one valid table', async () => {
+    const cell = (type: string, content: object[], align?: string) => ({ type, attrs: { colspan: 1, rowspan: 1, colwidth: null, align }, content });
+    const paragraph = (...content: object[]) => ({ type: 'paragraph', content });
+    const text = (value: string, mark?: string) => ({ type: 'text', text: value, ...(mark && { marks: [{ type: mark }] }) });
+    const markdown = await documentToMarkdown({ type: 'doc', content: [{ type: 'table', content: [
+        { type: 'tableRow', content: [cell('tableHeader', [paragraph(text('Shell'))], 'center'), cell('tableHeader', [paragraph(text('Use'))])] },
+        { type: 'tableRow', content: [cell('tableCell', [paragraph(text('a | b', 'code'))], 'center'), cell('tableCell', [paragraph(text('x | y')), paragraph(text('z'))])] },
+    ] }] });
+    expect(markdown.trimEnd()).toBe('| Shell | Use |\n| :---: | --- |\n| `a \\| b` | x \\| y<br>z |');
+});

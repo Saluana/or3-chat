@@ -1,4 +1,5 @@
 import type { Editor, JSONContent } from '@tiptap/core';
+import type { Node as ProseMirrorNode } from '@tiptap/pm/model';
 import type {
     DocumentAiFrozenSnapshot,
     DocumentAiOperation,
@@ -6,6 +7,7 @@ import type {
 import {
     buildDocumentAiCandidate,
 } from './document-ai-operations';
+import { documentNodeText } from './document-content';
 
 export type DocumentAiHunkStatus = 'pending' | 'accepted' | 'discarded';
 
@@ -41,11 +43,6 @@ export interface DocumentAiHunkAnchor {
 /** Soft cap so a single hunk cannot explode UI memory. */
 const MAX_PREVIEW_CHARS = 4_000;
 
-function textOf(node: JSONContent): string {
-    if (typeof node.text === 'string') return node.text;
-    return (node.content ?? []).map(textOf).join(node.type === 'paragraph' ? '' : '\n');
-}
-
 export function clipDocumentAiPreview(value: string, max = 160): string {
     const trimmed = value.trim();
     if (trimmed.length <= max) return trimmed;
@@ -59,7 +56,7 @@ function fullPreview(value: string): string {
 }
 
 function contentPreview(nodes: JSONContent[]): string {
-    return fullPreview(nodes.map(textOf).join('\n\n'));
+    return fullPreview(nodes.map((node) => documentNodeText(node, '\n')).join('\n\n'));
 }
 
 function firstLineTitle(text: string, fallback: string): string {
@@ -195,18 +192,13 @@ export function projectFreezeRootsAfterOps(
 }
 
 export function findLiveTopLevelRange(
-    editor: Editor,
+    doc: ProseMirrorNode,
     topLevelIndex: number,
 ): { from: number; to: number } | null {
-    let from = -1;
-    let to = -1;
-    editor.state.doc.forEach((node, pos, index) => {
-        if (index !== topLevelIndex) return;
-        from = pos;
-        to = pos + node.nodeSize;
-    });
-    if (from < 0) return null;
-    return { from, to };
+    if (topLevelIndex < 0 || topLevelIndex >= doc.childCount) return null;
+    let from = 0;
+    for (let index = 0; index < topLevelIndex; index += 1) from += doc.child(index).nodeSize;
+    return { from, to: from + doc.child(topLevelIndex).nodeSize };
 }
 
 /**
@@ -214,13 +206,11 @@ export function findLiveTopLevelRange(
  * have already been applied to the live editor.
  */
 export function resolveHunkAnchor(
-    editor: Editor,
+    doc: ProseMirrorNode,
     snapshot: DocumentAiFrozenSnapshot,
     acceptedOps: readonly DocumentAiOperation[],
     operation: DocumentAiOperation,
 ): DocumentAiHunkAnchor | null {
-    const docSize = editor.state.doc.content.size;
-
     if (operation.kind === 'replace_selection') {
         if (!snapshot.selection || acceptedOps.length) return null;
         return {
@@ -233,7 +223,7 @@ export function resolveHunkAnchor(
     if (operation.kind === 'insert_end') {
         // Anchor at the document end (not inside the last textblock).
         return {
-            widgetPos: Math.max(0, docSize),
+            widgetPos: doc.content.size,
             side: -1,
             nodeRange: null,
         };
@@ -242,7 +232,7 @@ export function resolveHunkAnchor(
     const roots = projectFreezeRootsAfterOps(snapshot, acceptedOps);
     const index = roots.findIndex((entry) => entry.ref === operation.ref);
     if (index < 0) return null;
-    const range = findLiveTopLevelRange(editor, index);
+    const range = findLiveTopLevelRange(doc, index);
     if (!range) return null;
 
     switch (operation.kind) {
