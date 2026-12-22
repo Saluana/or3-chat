@@ -31,7 +31,7 @@ const descriptions = {
     'chat.editor.extension': 'Add features to the chat editor.',
     'workspace.read': 'Read workspace information.',
     'workspace.switch': 'Switch the active workspace.',
-    'workspace.connections.read': 'Read information about workspace connections.',
+    'workspace.connections.read': 'Read workspace connections, including access tokens that can control connected machines.',
     'workspace.connections.manage': 'Manage workspace connections.',
     'events.register': 'Listen for app events.',
     'ai.models': 'List available AI models.',
@@ -50,7 +50,7 @@ const descriptions = {
     'files.catalog.read': 'List saved files and documents, including Trash, and observe file lifecycle metadata in this workspace.',
     'files.catalog.write': 'Save, rename, index, trash, restore and permanently remove catalog entries; register file policy filters.',
     'files.actions.register': 'Add actions to saved file and document menus in this workspace.',
-    'files.pick': 'Ask you to select saved files.',
+    'files.pick': 'Request a saved-file picker (currently unavailable).',
     'files.read': 'Read saved files.',
     'files.write': 'Save files.',
     'network.stream': 'Stream responses from external services.',
@@ -75,4 +75,9 @@ export const TRUSTED_PLUGIN_GRANT_DESCRIPTIONS: Readonly<Record<string, string>>
 export function describePluginGrant(grant: string): string {
     const description = TRUSTED_PLUGIN_GRANT_DESCRIPTIONS[grant];
     return description ? `${grant}: ${description}` : grant;
+}
+
+/** Signed authority stores destination scopes in the historical pathPrefixes field. */
+export function describeDestinationScopes(scopes: readonly string[]): string {
+    return scopes.length ? `Scopes: ${scopes.join(', ')}` : 'No scopes declared';
 }

@@ -142,6 +142,7 @@ export default defineNuxtPlugin((nuxtApp) => {
         (existing) => applyTrustedEditorExtensions(existing as object[]),
         { kind: 'filter' }
     );
+    const installedPluginIds = new Set<string>();
     const manager = new TrustedV2ClientManager({
         async activate(descriptor, generation, signal, isCurrent) {
             const { loader, modules: [, { TRUSTED_HOST_FEATURES }, { buildPluginPackageAssetUrl }] } = await resolveRuntime();
@@ -183,6 +184,7 @@ export default defineNuxtPlugin((nuxtApp) => {
             const trusted = await Promise.resolve().then(() => nuxtApp.runWithContext(() => createTrustedHostContext({
                 pluginId: descriptor.id,
                 name: descriptor.name,
+                installedPluginIds,
                 activationId,
                 version: descriptor.version,
                 workspaceId: descriptor.workspaceId,
@@ -249,7 +251,11 @@ export default defineNuxtPlugin((nuxtApp) => {
     const unregister = getWorkspacePluginCoordinator().register({
         name: 'trusted-v2',
         stop: () => manager.stopAll(),
-        reconcile: (manifest, isCurrent) => manager.reconcile(manifest, manifest.workspaceId!, isCurrent),
+        reconcile: (manifest, isCurrent) => {
+            installedPluginIds.clear();
+            for (const id of manifest.installedPluginIds ?? Object.keys(manifest.runtime)) installedPluginIds.add(id);
+            return manager.reconcile(manifest, manifest.workspaceId!, isCurrent);
+        },
     });
     if (import.meta.hot) import.meta.hot.dispose(() => {
         offEditorFilter();

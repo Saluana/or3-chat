@@ -2,6 +2,7 @@ import { pathToFileURL } from 'node:url';
 import { extname, relative, resolve, sep } from 'node:path';
 import { createError, defineEventHandler, getMethod, getRouterParam } from 'h3';
 import { useRuntimeConfig } from '#imports';
+import { requireMutationOrigin } from '../../../utils/security/mutation-guard';
 import { isSsrAuthEnabled } from '../../../utils/auth/is-ssr-auth-enabled';
 import { listInstalledExtensions } from '../../../admin/extensions/extension-manager';
 import { EXTENSIONS_BASE_DIR } from '../../../admin/extensions/paths';
@@ -86,6 +87,8 @@ export default defineEventHandler(async (event) => {
     const pathParam = getRouterParam(event, 'path') ?? '';
     const requestPath = Array.isArray(pathParam) ? pathParam.join('/') : pathParam;
     const method = getMethod(event).toUpperCase();
+
+    if (!['GET', 'HEAD', 'OPTIONS'].includes(method)) requireMutationOrigin(event);
 
     const v2Enabled = moduleLoaderV2Enabled(runtimeConfig);
     const v2Policy = createModuleV2RuntimePolicy({
@@ -205,17 +208,8 @@ export default defineEventHandler(async (event) => {
                 default?: unknown;
                 handler?: unknown;
             };
-        } catch (error) {
-            throw createError({
-                statusCode: 500,
-                statusMessage: 'Failed to load plugin route handler',
-                data: {
-                    pluginId,
-                    method,
-                    path: requestPath,
-                    error: error instanceof Error ? error.message : String(error),
-                },
-            });
+        } catch {
+            throw createError({ statusCode: 500, statusMessage: 'Failed to load plugin route handler' });
         }
 
         const handler = (handlerModule.default ?? handlerModule.handler) as

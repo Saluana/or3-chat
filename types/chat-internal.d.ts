@@ -57,8 +57,8 @@ export interface ChatInstance {
     tailAssistant?: Ref<UiChatMessage | null>;
     flushTailAssistant?: () => void;
     send: (params: SendMessageParams & { content: string }) => Promise<SendResult>;
-    retryMessage: (messageId: string, model?: string) => Promise<SendResult | undefined>;
-    continueMessage?: (messageId: string, model?: string) => Promise<void>;
+    retryMessage: (messageId: string, model?: string, options?: import('~/utils/chat/types').ChatReasoningOptions) => Promise<SendResult | undefined>;
+    continueMessage?: (messageId: string, model?: string, options?: import('~/utils/chat/types').ChatReasoningOptions) => Promise<SendResult | undefined>;
     abort: () => void;
     clear: () => void;
     clearConversation?: (options?: { persistence?: 'preserve' }) => void;

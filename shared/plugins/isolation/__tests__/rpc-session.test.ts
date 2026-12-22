@@ -1,11 +1,21 @@
 import { describe, expect, it } from 'vitest';
 import {
     createRpcError,
+    createRpcRequest,
     createRpcResponse,
+    parseRpcEnvelope,
+    serializeRpcEnvelope,
 } from '../rpc-envelope';
-import { RpcSession } from '../rpc-session';
+import { respondOk, RpcSession } from '../rpc-session';
 
 describe('rpc-session (8.2)', () => {
+    it('keeps a void result valid after serialization', () => {
+        const request = createRpcRequest({ id: 'void', method: 'test.void', params: {} });
+        expect(parseRpcEnvelope(serializeRpcEnvelope(respondOk(request, undefined)))).toMatchObject({
+            ok: true, envelope: { kind: 'response', result: null },
+        });
+    });
+
     it('rejects duplicate/replayed request ids', async () => {
         const session = new RpcSession({
             send: () => {},

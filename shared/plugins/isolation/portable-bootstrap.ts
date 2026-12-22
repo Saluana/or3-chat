@@ -28,7 +28,7 @@ import { PORTABLE_FILES_FEATURE } from '@or3/plugin-sdk';
  */
 
 import { digestEquals, sha256Identity } from '../digest';
-import { PORTABLE_FRAME_CSP } from './containment-policy';
+import { assertNoContainmentRelaxation, PORTABLE_IFRAME_CONTAINMENT, PORTABLE_FRAME_CSP } from './containment-policy';
 import type { Sha256 } from '../runtime-descriptor';
 import type { PluginGrantReviewSnapshot } from '../grant-review';
 import {
@@ -148,14 +148,21 @@ export function assessPortableHost(input: {
     readonly abi: HostAbiDescriptor;
     readonly profile: PortableProfileRequirement;
     readonly engine: BrowserEngine;
+    readonly frameSandbox?: string;
+    readonly csp?: string;
 }): HostQualification {
     const codes: HostQualificationCode[] = [];
+    const containment = assertNoContainmentRelaxation({
+        ...PORTABLE_IFRAME_CONTAINMENT,
+        csp: input.csp ?? PORTABLE_FRAME_CSP,
+        sandbox: input.frameSandbox ?? PORTABLE_IFRAME_CONTAINMENT.sandbox,
+    });
 
     if (input.profile.profile !== PORTABLE_PROFILE_NAME) {
         codes.push('profile-unsupported');
     }
     if (
-        !input.abi.features.includes(PORTABLE_CLIENT_FEATURE) ||
+        !containment.ok || !input.abi.features.includes(PORTABLE_CLIENT_FEATURE) ||
         input.profile.requiredFeatures.some(
             (feature) => !input.abi.features.includes(feature)
         )
@@ -295,6 +302,7 @@ export const PORTABLE_TRANSPORT = 'opaque-frame-with-worker' as const;
 export interface StartPortableWorkerInput {
     readonly release: {
         readonly releaseId: string;
+        readonly version?: string;
         readonly pluginId: string;
         readonly packageTreeSha256: Sha256;
         /** Digest of the exact served client entry (the module URL below). */
@@ -479,6 +487,8 @@ async function startVerifiedWorker(
             ? {}
             : { defaultDeadlineMs: input.defaultDeadlineMs }),
         bootstrapPayload: {
+            version: input.release.version ?? 'unknown',
+            trust: 'isolated-client',
             abiVersion: input.abi.version,
             transport: PORTABLE_TRANSPORT,
             workspaceId: input.workspaceId,

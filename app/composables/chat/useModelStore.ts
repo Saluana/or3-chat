@@ -66,7 +66,7 @@ import modelsService, {
 } from '~/core/auth/models-service';
 
 import { isOpenAiModel } from '~~/shared/openai/models';
-import { openRouterModelListSchema } from '~~/shared/openrouter/types';
+import { openRouterModelSchema, openRouterModelListSchema } from '~~/shared/openrouter/types';
 import { openRouterCatalogLookupId } from '~~/shared/openrouter/selection';
 import type { ContextModelMetadata } from '~~/shared/chat/context-budget';
 import { canAdmitTurnModel } from '~/utils/chat/turn-model';
@@ -513,34 +513,42 @@ export function useModelStore() {
         return lookup() ?? { ok: false, code: 'model_metadata_unavailable' };
     }
 
-    function persistFavorites(): Promise<void> {
+    async function readFavorites(db: ReturnType<typeof getDb>) {
+        const record = await kv.get('favorite_models', db);
+        const rows: unknown = JSON.parse(record?.value ?? '[]');
+        if (!Array.isArray(rows)) throw new Error('Invalid favorite model list');
+        return rows.flatMap(row => {
+            const parsed = openRouterModelSchema.safeParse(row);
+            return parsed.success ? [parsed.data] : [];
+        });
+    }
+
+    function persistFavorites(update: (models: OpenRouterModel[]) => OpenRouterModel[]): Promise<void> {
         const db = getDb();
         const generation = getWorkspaceGeneration();
-        const value = JSON.stringify(favoriteModels.value);
         favoriteRevision++;
         const current = () => db === getDb() && generation === getWorkspaceGeneration();
         const write = favoriteWrites.then(async () => {
             if (!current()) return;
-            await kv.set('favorite_models', value, db, { isValid: current });
+            const next = update(await readFavorites(db));
+            if (!current()) return;
+            await kv.set('favorite_models', JSON.stringify(next), db, { isValid: current });
+            if (current()) favoriteModels.value = next;
         });
         favoriteWrites = write.catch(error => { console.warn('[useModelStore] persist favorites failed', error); });
         return favoriteWrites;
     }
 
     async function addFavoriteModel(model: OpenRouterModel) {
-        if (favoriteModels.value.some(entry => entry.id === model.id)) return;
-        favoriteModels.value.push(model);
-        await persistFavorites();
+        await persistFavorites(rows => rows.some(row => row.id === model.id) ? rows : [...rows, model]);
     }
 
     async function removeFavoriteModel(model: OpenRouterModel) {
-        favoriteModels.value = favoriteModels.value.filter(entry => entry.id !== model.id);
-        await persistFavorites();
+        await persistFavorites(rows => rows.filter(row => row.id !== model.id));
     }
 
     async function clearFavoriteModels() {
-        favoriteModels.value = [];
-        await persistFavorites();
+        await persistFavorites(() => []);
     }
 
     async function getFavoriteModels() {
@@ -551,13 +559,10 @@ export function useModelStore() {
         try {
             await favoriteWrites;
             if (!current()) return favoriteModels.value;
-            const record = await kv.get('favorite_models', db);
-            if (!current()) return favoriteModels.value;
-            const parsed: unknown = record?.value ? JSON.parse(record.value) : [];
-            const validated = openRouterModelListSchema.safeParse(parsed);
-            favoriteModels.value = validated.success ? validated.data : [];
+            const rows = await readFavorites(db);
+            if (current()) favoriteModels.value = rows;
         } catch {
-            if (current()) favoriteModels.value = [];
+            // A failed read says nothing about the saved choices.
         }
         return favoriteModels.value;
     }

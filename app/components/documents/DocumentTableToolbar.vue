@@ -2,6 +2,7 @@
     <div
         v-theme="'document.table-menu'"
         class="table-toolbar"
+        data-no-tab-swipe
         role="toolbar"
         aria-label="Table controls"
     >
@@ -71,7 +72,12 @@ function deleteTable(): void {
     min-height: 2.05rem;
     border-radius: var(--md-border-radius-small, var(--md-border-radius));
 }
+/* Let the rail handle swipes even when they start on a truncated button label. */
+.table-toolbar :deep(button > span) {
+    pointer-events: none;
+}
 .toolbar-separator {
+    flex-shrink: 0;
     width: 1px;
     height: 1.35rem;
     margin: 0 0.35rem;

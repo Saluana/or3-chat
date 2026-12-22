@@ -620,7 +620,7 @@ test('clean browser smoke proves owner session hydration before leaving sign-in'
   );
   const submit = signIn.indexOf("dialog.locator('button[type=\"submit\"]').click()");
   const session = signIn.indexOf('waitForOwnerSession(page, email)');
-  const shell = signIn.indexOf("page.locator('#chat-input-main')");
+  const shell = signIn.indexOf("page.locator('[data-chat-input]')");
   expect(submit).toBeGreaterThan(-1);
   expect(session).toBeGreaterThan(submit);
   expect(shell).toBeGreaterThan(session);

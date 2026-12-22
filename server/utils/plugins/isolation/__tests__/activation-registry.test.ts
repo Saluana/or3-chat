@@ -12,6 +12,7 @@ import {
     revokeHostActivationsForWorkspace,
 } from '../activation-registry';
 import {
+    MAX_ACTIVATIONS,
     clearAllActivationAdmissionsForTests,
     getActivationAdmissionStats,
     tryAdmitActivationCall,
@@ -55,6 +56,29 @@ describe('host activation registry lifecycle', () => {
     beforeEach(() => {
         clearHostActivationsForTests();
         clearAllActivationAdmissionsForTests();
+    });
+
+    it('refuses a full host before evicting anyone else and reclaims expired slots', () => {
+        const first = mint({ userId: 'user0' });
+        for (let i = 1; i < MAX_ACTIVATIONS; i++) mint({ userId: 'user' + i });
+        expect(() => mint({ userId: 'unique' })).toThrow('activation limit');
+        expect(resolveHostActivation(first.activationId).ok).toBe(true);
+        expect(getRetainedSelectionAuthority(first, first.generation)).not.toBeNull();
+        expect(revokeHostActivation(first.activationId, 'disable')).toBe(true);
+        mint({ userId: 'temporary', ttlMs: 0 });
+        expect(mint({ userId: 'unique' }).userId).toBe('unique');
+    });
+
+    it('isolates noisy users while retaining multiple tabs and their selection authorities', () => {
+        const victim = mint({ userId: 'other' });
+        const first = mint({});
+        for (let i = 0; i < 512; i++) mint({});
+        const last = mint({ pluginId: 'second' });
+        expect(resolveHostActivation(first.activationId).ok).toBe(false);
+        expect(resolveHostActivation(victim.activationId).ok).toBe(true);
+        expect(getRetainedSelectionAuthority(victim, victim.generation)).not.toBeNull();
+        expect(revokeHostActivationsForUser('user-1', 'logout')).toContain(last.activationId);
+        expect(revokeHostActivation(last.activationId, 'again')).toBe(false);
     });
 
     it('aborts in-flight calls when the activation is revoked mid-call', () => {

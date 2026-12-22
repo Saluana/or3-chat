@@ -63,7 +63,10 @@ export function buildThemeCSS(theme: SelectorTheme): string {
                 .map(([prop, value]) => `  ${toKebabCase(prop)}: ${value};`)
                 .join('\n');
 
-            const scopedSelector = splitSelectorList(selector)
+            // Older theme packages target per-message controls by static ID.
+            const scopedSelector = splitSelectorList(selector
+                .replace(/^#btn-reasoning-toggle(?=:|$)/, '.reasoning-toggle')
+                .replace(/^#btn-collapse-attachments(?=:|$)/, '.btn-collapse-attachments'))
                 .map((branch) => `[data-theme="${theme.name}"] ${branch}`)
                 .join(',\n');
             blocks.push(`${scopedSelector} {\n${declarations}\n}`);

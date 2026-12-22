@@ -283,7 +283,7 @@ test('a failed document save restores the local draft and recovery banner after 
 test('website draft links preserve other drafts and are consumed only once', async ({ page }) => {
     const first = 'A café for birds 🐦 #1 & <b>ideas</b>';
     const second = 'What should I draw?';
-    const field = page.locator('#chat-input-main [contenteditable=true]:visible');
+    const field = page.locator('[data-chat-input] [contenteditable=true]:visible');
     const tabs = page.getByRole('tab');
     const openDraft = async (text: string) => {
         await page.goto('/chat#or3-draft-' + Buffer.from(text).toString('base64url'));

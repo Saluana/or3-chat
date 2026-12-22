@@ -240,6 +240,16 @@ export function normalizeTerminalWorkflowState(
     };
 }
 
+// Compare JSON fields directly, including same-length result corrections.
+// Snapshot only after a successful write so in-place updates remain detectable.
+function sameSnapshot(a: unknown, b: unknown): boolean {
+    if (a === b) return true;
+    if (!a || !b || typeof a !== 'object' || typeof b !== 'object' || Array.isArray(a) !== Array.isArray(b)) return false;
+    const keys = Object.keys(a);
+    return keys.length === Object.keys(b).length && keys.every(key => Object.hasOwn(b, key) &&
+        sameSnapshot((a as Record<string, unknown>)[key], (b as Record<string, unknown>)[key]));
+}
+
 function durableTools(calls: BackgroundJobStatus['tool_calls']) {
     return Array.isArray(calls)
         ? calls.map((toolCall) => {
@@ -350,12 +360,8 @@ export async function persistBackgroundJobUpdate(
     // Live child activity is a viewer snapshot, not a durable outcome. Keeping
     // it in the local row would resurrect stale waiting/saving labels on reload.
     const persistedToolCalls = durableTools(status.tool_calls);
-    const toolStateFingerprint = JSON.stringify(persistedToolCalls ?? []);
-    const workflowFingerprint = JSON.stringify(status.workflow_state ?? null);
-    const toolStateChanged =
-        toolStateFingerprint !== (tracker.lastToolStateFingerprint ?? '[]');
-    const workflowChanged =
-        workflowFingerprint !== (tracker.lastWorkflowFingerprint ?? 'null');
+    const toolStateChanged = !sameSnapshot(persistedToolCalls ?? [], tracker.persistedTools ?? []);
+    const workflowChanged = !sameSnapshot(status.workflow_state ?? null, tracker.persistedWorkflow ?? null);
     const shouldPersistContent =
         contentChanged &&
         (replaceContent ||
@@ -524,15 +530,13 @@ export async function persistBackgroundJobUpdate(
     if (reasoning !== undefined) {
         tracker.lastPersistedReasoningLength = reasoning.length;
     }
-    tracker.lastToolStateFingerprint = toolStateFingerprint;
+    if (toolStateChanged) tracker.persistedTools = structuredClone(persistedToolCalls);
     if (persistedResult.usage || persistedResult.usageCleared) {
         tracker.lastPersistedUsageFingerprint = persistedResult.usage
             ? JSON.stringify(persistedResult.usage) : undefined;
     }
     tracker.usageResetPending = false;
-    tracker.lastWorkflowFingerprint = JSON.stringify(
-        persistedResult.workflowState ?? null
-    );
+    if (workflowChanged) tracker.persistedWorkflow = structuredClone(persistedResult.workflowState);
     if (persistedResult.workflowVersion >= tracker.lastWorkflowVersion) {
         tracker.lastWorkflowVersion = persistedResult.workflowVersion;
     }

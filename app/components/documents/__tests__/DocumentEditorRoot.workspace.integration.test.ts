@@ -405,6 +405,40 @@ describe('mounted document editor workspace lifecycle', () => {
         expect(await dbA.file_meta.count()).toBe(1); expect(await dbA.file_blobs.count()).toBe(1);
     });
 
+    it('adds images and tables after a selected image instead of replacing it', async () => {
+        vi.stubGlobal('Blob', NodeBlob); vi.stubGlobal('Image', undefined);
+        vi.stubGlobal('requestAnimationFrame', vi.fn(() => 0));
+        const { dbA, editor } = await mountedWorkspaces(undefined, true);
+        await vi.waitFor(() => expect(editor.isEditable).toBe(true));
+        const image = (name: string, byte: number) => Object.defineProperty(
+            new NodeBlob([Uint8Array.from([137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,byte])], { type: 'image/png' }),
+            'name', { value: `${name}.png` });
+        const pick = async (...files: unknown[]) => {
+            const input = wrapper!.get('input[type="file"]');
+            Object.defineProperty(input.element, 'files', { value: files, configurable: true });
+            await input.trigger('change');
+        };
+        const blocks = () => editor.getJSON().content!.map(node => node.type === 'or3Image' ? node.attrs!.alt : node.type);
+
+        // Two files picked at once for an empty document: the first is selected when the second arrives.
+        editor.commands.setContent({ type: 'doc', content: [{ type: 'paragraph' }] }, { emitUpdate: true });
+        await pick(image('first', 1), image('second', 2));
+        await vi.waitFor(() => expect(blocks()).toEqual(['first', 'second', 'paragraph']));
+
+        // Opening a document that starts with an image selects that image.
+        editor.commands.setNodeSelection(0);
+        await pick(image('third', 3));
+        await vi.waitFor(() => expect(blocks()).toEqual(['first', 'third', 'second', 'paragraph']));
+
+        editor.commands.setNodeSelection(0);
+        (wrapper!.vm as unknown as { insertTable(): void }).insertTable();
+        expect(blocks()).toEqual(['first', 'table', 'third', 'second', 'paragraph']);
+
+        const { getDocumentEditorSession } = await import('~/composables/documents/useDocumentEditorSessions');
+        await getDocumentEditorSession({ paneId: 'fixture-pane', tabId: 'fixture-tab' })!.ensureLocalDurability();
+        expect((await dbA.file_meta.toArray()).map(file => file.ref_count)).toEqual([1, 1, 1]);
+    });
+
     it('still blocks tab-close durability when real unsaved edits fail to persist', async () => {
         const { dbA, editor } = await mountedWorkspaces();
         const { getDocumentEditorSession } = await import('~/composables/documents/useDocumentEditorSessions');

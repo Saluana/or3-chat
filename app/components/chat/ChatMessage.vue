@@ -4,8 +4,8 @@
             `cm-${roleVariant}`,
             'chat-message-container',
             'group',
-            props.message.role === 'user' && 'bg-primary text-white dark:text-white/95 retro-message-user px-4 w-fit max-w-full self-end ml-auto pb-5 min-w-0',
-            props.message.role === 'assistant' && 'bg-white/5 chat-assistant-surface retro-message-assistant w-full min-w-0',
+            props.message.role === 'user' && 'bg-primary text-(--md-on-primary) retro-message-user px-4 w-fit max-w-full self-end ml-auto pb-5 min-w-0',
+            props.message.role === 'assistant' && 'bg-(--md-surface)/5 chat-assistant-surface retro-message-assistant w-full min-w-0',
             messageContainerProps?.class || '',
         ]"
         :data-theme-matches="messageContainerProps?.['data-theme-matches']"
@@ -44,7 +44,7 @@
             </p>
             <p
                 v-if="workflowFallbackError"
-                class="text-sm text-red-600 whitespace-pre-wrap break-words"
+                class="text-sm text-error whitespace-pre-wrap break-words"
                 role="alert"
             >
                 {{ workflowFallbackError }}
@@ -77,17 +77,17 @@
                         v-for="(hash, idx) in displayedHashes"
                         :key="`${hash}-${idx}`"
                         type="button"
-                        class="attachment-item flex items-center gap-2.5 pl-1.5 pr-3 py-1.5 rounded-[var(--md-border-radius-small,var(--md-border-radius))] bg-white/10 hover:bg-white/15 active:bg-white/20 transition-colors cursor-pointer shadow-sm"
+                        class="attachment-item flex items-center gap-2.5 pl-1.5 pr-3 py-1.5 rounded-[var(--md-border-radius-small,var(--md-border-radius))] bg-current/10 hover:bg-current/15 active:bg-current/20 transition-colors cursor-pointer shadow-sm"
                         @click="toggleExpanded"
                         :aria-label="'View attachment ' + (idx + 1)"
                     >
                         <!-- PDF thumbnail -->
                         <template v-if="pdfMeta[hash]">
                             <div
-                                class="attachment-icon w-10 h-10 flex items-center justify-center bg-red-500/15 dark:bg-red-500/30 rounded-[var(--md-border-radius-small,var(--md-border-radius))] border-[length:var(--md-border-width)] border-red-500/25 dark:border-red-400/30"
+                                class="attachment-icon w-10 h-10 flex items-center justify-center bg-error/15 dark:bg-error/30 rounded-[var(--md-border-radius-small,var(--md-border-radius))] border-[length:var(--md-border-width)] border-error/25 dark:border-error/30"
                             >
                                 <span
-                                    class="text-[11px] font-bold text-red-700 dark:text-red-200 tracking-wide"
+                                    class="text-[11px] font-bold text-error tracking-wide"
                                     >PDF</span
                                 >
                             </div>
@@ -145,7 +145,7 @@
                             v-else-if="thumbnails[hash]?.status === 'loading'"
                         >
                             <div
-                                class="attachment-icon w-10 h-10 flex items-center justify-center bg-white/10 rounded-[var(--md-border-radius-small,var(--md-border-radius))] or3-loading-delay animate-pulse"
+                                class="attachment-icon w-10 h-10 flex items-center justify-center bg-current/10 rounded-[var(--md-border-radius-small,var(--md-border-radius))] or3-loading-delay animate-pulse"
                             >
                                 <span class="text-xs opacity-40">···</span>
                             </div>
@@ -168,7 +168,7 @@
                         <!-- Error state -->
                         <template v-else>
                             <div
-                                class="attachment-icon w-10 h-10 flex items-center justify-center bg-white/10 rounded-[var(--md-border-radius-small,var(--md-border-radius))]"
+                                class="attachment-icon w-10 h-10 flex items-center justify-center bg-current/10 rounded-[var(--md-border-radius-small,var(--md-border-radius))]"
                             >
                                 <span class="text-xs opacity-40">?</span>
                             </div>
@@ -186,7 +186,7 @@
                     <button
                         v-if="hashList.length > maxDisplayedThumbs"
                         type="button"
-                        class="attachment-more flex items-center justify-center px-4 py-1.5 rounded-[var(--md-border-radius-small,var(--md-border-radius))] bg-white/10 hover:bg-white/15 active:bg-white/20 transition-colors cursor-pointer text-[13px] font-medium shadow-sm"
+                        class="attachment-more flex items-center justify-center px-4 py-1.5 rounded-[var(--md-border-radius-small,var(--md-border-radius))] bg-current/10 hover:bg-current/15 active:bg-current/20 transition-colors cursor-pointer text-[13px] font-medium shadow-sm"
                         @click="toggleExpanded"
                     >
                         +{{ hashList.length - maxDisplayedThumbs }} more
@@ -289,6 +289,7 @@
                         ]"
                     >
                         <div
+                            :id="userTextId"
                             :class="{
                                 'line-clamp-6 overflow-hidden':
                                     isUserMessageCollapsed && shouldCollapse,
@@ -298,6 +299,8 @@
                         </div>
                         <button
                             v-if="shouldCollapse"
+                            :aria-controls="userTextId"
+                            :aria-expanded="!isUserMessageCollapsed"
                             @click="toggleUserMessage"
                             class="mt-2 text-sm underline hover:no-underline opacity-80 hover:opacity-100 transition-opacity"
                         >
@@ -768,6 +771,7 @@ import {
     watch,
     nextTick,
     onBeforeUnmount,
+    useId,
 } from 'vue';
 import LoadingGenerating from './LoadingGenerating.vue';
 import { disclosureMotionDuration, makeLeavingInert } from '~/utils/motion';
@@ -1006,11 +1010,12 @@ const isStreamingReasoning = computed(() => {
 });
 
 // User message collapse/expand
+const userTextId = useId();
 const isUserMessageCollapsed = ref(true);
 const shouldCollapse = computed(() => {
     if (props.message.role !== 'user') return false;
     const lines = (props.message.text || '').split('\n').length;
-    return lines > 6;
+    return lines > 6 || props.message.text.length > 480;
 });
 
 function toggleUserMessage() {
@@ -1101,37 +1106,6 @@ const editor = shallowRef<ReturnType<typeof useMessageEditing>>();
 const editing = computed(() => editor.value?.editing.value ?? false);
 // Ensure focus cursor moves to end when entering edit mode (including for tail assistant post-stream)
 const editorRoot = ref<HTMLElement | null>(null);
-const IS_IOS =
-    typeof navigator !== 'undefined' &&
-    /iPad|iPhone|iPod/.test(navigator.userAgent || '');
-function focusEditorAtEnd() {
-    let tries = 0;
-    const maxTries = 25; // allow up to ~1.5s (25 * 60ms) for lazy editor mount on iOS
-    const attempt = () => {
-        if (!rowScope.active || !editing.value) return;
-        const rootEl = editorRoot.value;
-        const textarea = rootEl?.querySelector('textarea') || null;
-        if (textarea) {
-            try {
-                // iOS sometimes needs scroll into view before focus sticks
-                if (IS_IOS) textarea.scrollIntoView?.({ block: 'center' });
-                textarea.focus();
-                const setSel = () => {
-                    try {
-                        const len = textarea!.value.length;
-                        textarea!.setSelectionRange(len, len);
-                    } catch {}
-                };
-                // Use both rAF and timeout to satisfy iOS timing quirks
-                requestAnimationFrame(setSel);
-                setTimeout(setSel, 0);
-            } catch {}
-        } else if (tries++ < maxTries) {
-            setTimeout(attempt, IS_IOS ? 60 : 40);
-        }
-    };
-    attempt();
-}
 // MessageEditor flushes its 200 ms model debounce on blur. Drain it before
 // the unload guard runs or the row is removed from the virtual list.
 function flushFocusedEdit() {
@@ -1160,7 +1134,6 @@ function wrappedBeginEdit() {
     instance.beginEdit();
     if (!instance.editing.value) return;
     if (id) emit('begin-edit', id);
-    void nextTick(focusEditorAtEnd);
 }
 const editButton = ref<HTMLButtonElement | null>(null);
 
@@ -1374,7 +1347,6 @@ function onContinue() {
 // Branch popover state
 const branchMode = ref<'reference' | 'copy'>(policyString('workspaceDefaults.composer.branchMode', 'copy') === 'reference' ? 'reference' : 'copy');
 
-const branchTitle = ref('');
 const branching = ref(false);
 
 async function onBranch() {
@@ -1390,7 +1362,6 @@ async function onBranch() {
             sourceThreadId: originThreadId,
             anchorMessageId: messageId,
             mode: branchMode.value,
-            titleOverride: branchTitle.value || undefined,
         });
         emit('branch', res.thread.id, { originThreadId, anchorMessageId: messageId, generation });
         toast.add({
@@ -1566,6 +1537,7 @@ const streamMdClasses = [
 }
 
 .cm-actions[data-pending='true'] {
+    visibility: hidden;
     opacity: 0;
     pointer-events: none;
 }
@@ -1690,19 +1662,24 @@ const streamMdClasses = [
     }
 
     @layer utilities {
-        .cm-action-group :deep(button) {
+        .cm-action-group :deep(button),
+        .cm-version-arrow {
             position: relative;
-            width: 44px;
-            min-width: 44px;
             height: 32px !important;
             min-height: 32px !important;
             padding: 0 !important;
             flex-shrink: 0;
             margin-inline: 0 !important;
         }
+
+        .cm-action-group :deep(button) {
+            width: 44px;
+            min-width: 44px;
+        }
     }
 
-    .cm-action-group :deep(button::before) {
+    .cm-action-group :deep(button::before),
+    .cm-version-arrow::before {
         content: '';
         position: absolute;
         top: 50%;
@@ -1710,6 +1687,10 @@ const streamMdClasses = [
         width: min(100%, 44px);
         height: 44px;
         transform: translate(-50%, -50%);
+    }
+
+    .cm-version-arrow::before {
+        width: 44px;
     }
 }
 </style>

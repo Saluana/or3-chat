@@ -187,16 +187,20 @@
 
         <Transition name="or3-disclosure" @before-leave="makeLeavingInert">
         <div v-if="findOpen" class="or3-disclosure document-find-disclosure">
-        <div v-theme="'document.find-bar'" class="find-bar" role="search">
-            <UInput ref="findInput" v-model="findQuery" class="find-input" size="sm" placeholder="Find" aria-label="Find text" @keydown.enter.prevent="findNext" />
-            <span>{{ findStatus }}</span>
-            <UButton :icon="icons.previous" color="neutral" variant="ghost" size="sm" square aria-label="Previous match" @click="findPrevious" />
-            <UButton :icon="icons.next" color="neutral" variant="ghost" size="sm" square aria-label="Next match" @click="findNext" />
-            <UInput v-model="replaceQuery" :disabled="editorLocked" class="find-input" size="sm" placeholder="Replace" aria-label="Replacement text" />
-            <UButton :disabled="editorLocked || !searchMatches.length" color="neutral" variant="soft" size="sm" label="Replace" @click="replaceCurrent" />
-            <UButton :disabled="editorLocked || !searchMatches.length" color="neutral" variant="soft" size="sm" label="All" @click="replaceAll" />
-            <UButton :icon="icons.close" color="neutral" variant="ghost" size="sm" square aria-label="Close find" @click="findOpen = false" />
-        </div>
+            <div v-theme="'document.find-bar'" class="find-bar" role="search">
+                <div class="find-row">
+                    <UInput ref="findInput" v-model="findQuery" class="find-input" size="sm" placeholder="Find" aria-label="Find text" @keydown.enter.prevent="findNext" />
+                    <span class="find-status" role="status">{{ findStatus }}</span>
+                    <UButton :icon="icons.previous" color="neutral" variant="ghost" size="sm" square aria-label="Previous match" @click="findPrevious" />
+                    <UButton :icon="icons.next" color="neutral" variant="ghost" size="sm" square aria-label="Next match" @click="findNext" />
+                </div>
+                <div class="find-row">
+                    <UInput v-model="replaceQuery" :disabled="editorLocked" class="find-input" size="sm" placeholder="Replace" aria-label="Replacement text" />
+                    <UButton :disabled="editorLocked || !searchMatches.length" color="neutral" variant="soft" size="sm" label="Replace" @click="replaceCurrent" />
+                    <UButton :disabled="editorLocked || !searchMatches.length" color="neutral" variant="soft" size="sm" label="All" @click="replaceAll" />
+                </div>
+                <UButton class="find-close" :icon="icons.close" color="neutral" variant="ghost" size="sm" square aria-label="Close find" @click="findOpen = false" />
+            </div>
         </div>
         </Transition>
 
@@ -358,7 +362,7 @@ import { downloadBlob } from '~/utils/download-blob';
 import { MAX_SYNC_PAYLOAD_BYTES, sanitizePayloadForSync } from '~~/shared/sync/sanitize';
 import { isSyncPayloadTooLarge } from '~/core/sync/sync-payload-size';
 import { Editor, EditorContent } from '@tiptap/vue-3';
-import { EditorState, Selection } from '@tiptap/pm/state';
+import { EditorState, NodeSelection, Selection } from '@tiptap/pm/state';
 import { BubbleMenu } from '@tiptap/vue-3/menus';
 import { VIEW_ONLY_NOTICE, useViewOnlyAccess } from '~/composables/auth/useViewOnlyAccess';
 import ToolbarButton from './ToolbarButton.vue';
@@ -936,6 +940,15 @@ function onEditorUpdate(payload?: { transaction?: { docChanged?: boolean } }) {
     hooks.doActionSync('editor.updated:action:after', { editor: editor.value });
 }
 
+/** Inserting over a selected block (an image selects itself when added, or when it opens the document) would replace it. */
+function chainAfterSelectedBlock(current: Editor) {
+    const { selection } = current.state;
+    const chain = current.chain().focus();
+    if (!(selection instanceof NodeSelection) || !selection.node.isBlock) return chain;
+    // The next inserted block takes the place of this empty paragraph.
+    return chain.insertContentAt(selection.to, { type: 'paragraph' }).setTextSelection(selection.to + 1);
+}
+
 async function insertFiles(files: File[]) {
     const current = editor.value;
     const db = editorDb.value;
@@ -960,7 +973,7 @@ async function insertFiles(files: File[]) {
             let transferred = false;
             try {
                 owner.assertCurrent();
-                const inserted = current.chain().focus().insertContent({
+                const inserted = chainAfterSelectedBlock(current).insertContent({
                     type: 'or3Image',
                     attrs: { hash: stored.hash, alt: file.name.replace(/\.[^.]+$/u, ''), width: 100 },
                 }).run();
@@ -1916,7 +1929,7 @@ function insertTable() {
     const cols = normalizeTableDimension(tableColumns.value);
     tableRows.value = rows;
     tableColumns.value = cols;
-    editor.value?.chain().focus().insertTable({ rows, cols, withHeaderRow: tableHeaderRow.value }).run();
+    if (editor.value) chainAfterSelectedBlock(editor.value).insertTable({ rows, cols, withHeaderRow: tableHeaderRow.value }).run();
     tableDialogOpen.value = false;
     editorStateVersion.value += 1;
 }

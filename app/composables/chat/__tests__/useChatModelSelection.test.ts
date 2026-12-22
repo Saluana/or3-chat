@@ -362,8 +362,99 @@ describe('new-chat model choice', () => {
         expect(selection.modelVariant.value).toBe('online');
         await vi.waitFor(async () => {
             const row = await db.kv.where('name').equals('chat-model:fresh-chat').first();
-            expect(JSON.parse(row!.value as string)).toEqual({ model: 'provider/explicit', variant: 'online' });
+            expect(JSON.parse(row!.value as string)).toEqual({ model: 'provider/explicit', variant: 'online', thinking: true });
         });
+        wrapper.unmount();
+    });
+
+    it('restores explicit thinking and effort, resetting both for a legacy choice', async () => {
+        modelStore.favoriteModels!.value = [model({ id: 'provider/r', reasoning: {
+            default_effort: 'low', supported_efforts: ['low', 'medium', 'high'],
+        } })];
+        await db.threads.bulkPut([thread('a', 1), thread('b', 1)]);
+        for (const id of ['a', 'b']) await setKvByName('chat-model:' + id,
+            JSON.stringify({ model: 'provider/r', variant: 'off' }), db, { isValid: () => true });
+        const { selection, threadId, wrapper } = mountWithThread();
+        threadId.value = 'a';
+        await vi.waitFor(() => expect(selection.selectedModel.value).toBe('provider/r'));
+        selection.reasoningEffort.value = 'high';
+        selection.thinkingEnabled.value = false;
+        threadId.value = 'b';
+        await vi.waitFor(() => {
+            expect(selection.selectedModel.value).toBe('provider/r');
+            expect(selection.thinkingEnabled.value).toBe(true);
+            expect(selection.reasoningEffort.value).toBe('medium');
+        });
+        threadId.value = 'a';
+        await vi.waitFor(() => {
+            expect(selection.thinkingEnabled.value).toBe(false);
+            expect(selection.reasoningEffort.value).toBe('high');
+        });
+        wrapper.unmount();
+    });
+
+    const savedChoice = async (id: string) => {
+        const row = await db.kv.where('name').equals('chat-model:' + id).first();
+        return JSON.parse((row?.value as string | undefined) ?? 'null') as Record<string, unknown> | null;
+    };
+
+    it('remembers thinking without pinning the default model', async () => {
+        await db.threads.put(thread('inherits', 1));
+        const { selection, threadId, wrapper } = mountWithThread();
+        threadId.value = 'inherits';
+        await flushPromises();
+        selection.thinkingEnabled.value = false;
+        await vi.waitFor(async () => expect(await savedChoice('inherits')).toEqual({ thinking: false }));
+        expect(selection.modelInherited.value).toBe(true);
+        threadId.value = undefined;
+        await vi.waitFor(() => expect(selection.thinkingEnabled.value).toBe(true));
+        threadId.value = 'inherits';
+        await vi.waitFor(() => expect(selection.thinkingEnabled.value).toBe(false));
+        expect(selection.modelInherited.value).toBe(true);
+        wrapper.unmount();
+    });
+
+    it('carries thinking into the chat its first send creates', async () => {
+        const { selection, threadId, wrapper } = mountWithThread();
+        await flushPromises();
+        selection.thinkingEnabled.value = false;
+        selection.armNewChatSelection();
+        await db.threads.put(thread('quiet-chat', Math.floor(Date.now() / 1000)));
+        threadId.value = 'quiet-chat';
+        await vi.waitFor(async () => expect(await savedChoice('quiet-chat')).toEqual({ thinking: false }));
+        expect(selection.thinkingEnabled.value).toBe(false);
+        expect(selection.modelInherited.value).toBe(true);
+        wrapper.unmount();
+    });
+
+    it('keeps thinking off when the chat returns to the default model', async () => {
+        await setKvByName('chat-model:reset', JSON.stringify({ model: 'provider/saved', variant: 'off', thinking: false }), db, { isValid: () => true });
+        await db.threads.put(thread('reset', 1));
+        const { selection, threadId, wrapper } = mountWithThread();
+        threadId.value = 'reset';
+        await vi.waitFor(() => expect(selection.selectedModel.value).toBe('provider/saved'));
+        await selection.useInheritedModel();
+        await vi.waitFor(() => expect(selection.modelInherited.value).toBe(true));
+        await flushPromises();
+        expect(selection.thinkingEnabled.value).toBe(false);
+        expect(await savedChoice('reset')).toEqual({ thinking: false });
+        wrapper.unmount();
+    });
+
+    it('sends the effort picked last when it matches the first fallback', async () => {
+        modelStore.favoriteModels!.value = [model({ id: 'provider/two', reasoning: {
+            default_effort: 'low', supported_efforts: ['low', 'high'],
+        } })];
+        const { selection, threadId, wrapper } = mountWithThread();
+        await flushPromises();
+        selection.selectedModel.value = 'provider/two';
+        await vi.waitFor(() => expect(selection.reasoningEffort.value).toBe('low'));
+        selection.reasoningEffort.value = 'high';
+        selection.reasoningEffort.value = 'low';
+        selection.armNewChatSelection();
+        await db.threads.put(thread('effort', Math.floor(Date.now() / 1000)));
+        threadId.value = 'effort';
+        await vi.waitFor(async () => expect(await savedChoice('effort')).toMatchObject({ reasoningEffort: 'low' }));
         wrapper.unmount();
     });
 

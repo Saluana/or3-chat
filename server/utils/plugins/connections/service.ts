@@ -9,7 +9,6 @@
 import {
     connectionRefFor,
     parseConnectionRef,
-    type ConnectionFailureCode,
     type ConnectionRef,
     type ConnectionTestEvidence,
     type PluginConnectionView,
@@ -371,25 +370,6 @@ export class PluginConnectionService {
         return Boolean(
             connection && evidence && evidence.revision === connection.revision && evidence.ok
         );
-    }
-
-    async markTestFailure(
-        connectionId: string,
-        operationId: string,
-        code: ConnectionFailureCode,
-        detail?: string
-    ): Promise<void> {
-        const connection = await this.#store.get(connectionId);
-        if (!connection) return;
-        await this.#store.setTestEvidence({
-            connectionId,
-            revision: connection.revision,
-            operationId,
-            ok: false,
-            code,
-            checkedAt: this.#now(),
-            ...(detail === undefined ? {} : { detail }),
-        });
     }
 
     async #toView(connection: StoredPluginConnection): Promise<PluginConnectionView> {

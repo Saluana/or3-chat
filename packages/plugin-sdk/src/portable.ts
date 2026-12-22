@@ -32,7 +32,7 @@ export const PORTABLE_RPC_VERSION = 1;
  */
 export interface PortableOutboundEnvelope {
     readonly v: typeof PORTABLE_RPC_VERSION;
-    readonly kind: 'request' | 'event';
+    readonly kind: 'request' | 'event' | 'cancel';
     readonly id: string;
     readonly method?: string;
     readonly name?: string;
@@ -55,6 +55,7 @@ export interface PortableInboundEnvelope {
     readonly code?: string;
     readonly method?: string;
     readonly params?: Readonly<Record<string, unknown>>;
+    readonly ok?: boolean;
     readonly result?: unknown;
     readonly message?: string;
     readonly payload?: Readonly<Record<string, unknown>>;
@@ -86,6 +87,87 @@ export type PortableHostEvent = {
     readonly payload: Readonly<Record<string, unknown>>;
 };
 
+export interface PortableCallOptions {
+    readonly deadlineMs?: number;
+    readonly signal?: AbortSignal;
+}
+
+export const PORTABLE_CONCURRENCY = 8;
+const queues = new WeakMap<PortableClient, PortableClient>();
+
+/** FIFO per transport. Queue time counts against an explicit caller deadline. */
+export function queuePortableCalls(client: PortableClient): PortableClient {
+    const existing = queues.get(client);
+    if (existing) return existing;
+    let active = 0;
+    const waiting = new Set<() => void>();
+    const queued: PortableClient = {
+        emit: client.emit.bind(client),
+        render: client.render.bind(client),
+        contribute: client.contribute.bind(client),
+        withdraw: client.withdraw.bind(client),
+        onEvent: client.onEvent.bind(client),
+        onRequest: client.onRequest.bind(client),
+        call<T>(method: string, params = {}, options: PortableCallOptions = {}) {
+            const { signal, deadlineMs } = options;
+            const expires = deadlineMs && deadlineMs > 0 ? Date.now() + deadlineMs : undefined;
+            return new Promise<PortableHostResult<T>>((resolve, reject) => {
+                let timer: ReturnType<typeof setTimeout> | undefined;
+                const clear = () => {
+                    waiting.delete(start);
+                    clearTimeout(timer);
+                    signal?.removeEventListener('abort', cancel);
+                };
+                const cancel = () => {
+                    clear();
+                    resolve({ ok: false, code: 'cancelled', message: 'Call cancelled' });
+                };
+                const expire = () => {
+                    clear();
+                    resolve({ ok: false, code: 'deadline-exceeded', message: 'Call expired in queue' });
+                };
+                const start = () => {
+                    clear();
+                    if (signal?.aborted) return cancel();
+                    const remaining = expires === undefined ? deadlineMs : expires - Date.now();
+                    if (expires !== undefined && remaining! <= 0) return expire();
+                    active++;
+                    const release = () => {
+                        active--;
+                        // An overdue head can expire before its timer fires.
+                        // Keep filling the free slot until a live request starts.
+                        while (active < PORTABLE_CONCURRENCY && waiting.size) {
+                            waiting.values().next().value!();
+                        }
+                    };
+                    try {
+                        void client.call<T>(method, params, { ...options, deadlineMs: remaining })
+                            .then(
+                                result => { release(); resolve(result); },
+                                error => { release(); reject(error); }
+                            );
+                    } catch (error) {
+                        release();
+                        reject(error);
+                    }
+                };
+                if (signal?.aborted) return cancel();
+                if (active < PORTABLE_CONCURRENCY) return start();
+                if (waiting.size >= 1000) {
+                    resolve({ ok: false, code: 'backpressure', message: 'Portable call queue is full' });
+                    return;
+                }
+                waiting.add(start);
+                signal?.addEventListener('abort', cancel, { once: true });
+                if (expires !== undefined) timer = setTimeout(expire, deadlineMs);
+            });
+        },
+    };
+    queues.set(client, queued);
+    queues.set(queued, queued);
+    return queued;
+}
+
 export interface PortableClient {
     /** Emit a host-visible named event (logs, diagnostics, progress notes). */
     emit(name: string, payload?: Readonly<Record<string, unknown>>): void;
@@ -103,7 +185,7 @@ export interface PortableClient {
     call<T = unknown>(
         method: string,
         params?: Readonly<Record<string, unknown>>,
-        options?: { readonly deadlineMs?: number }
+        options?: PortableCallOptions
     ): Promise<PortableHostResult<T>>;
     /** Subscribe to host→plugin events. */
     onEvent(listener: (event: PortableHostEvent) => void): () => void;
@@ -162,7 +244,11 @@ export function createPortableClient(
             const waiter = pending.get(envelope.id);
             if (!waiter) return;
             pending.delete(envelope.id);
-            waiter.resolve({ ok: true, result: envelope.result });
+            if (envelope.ok === false || !Object.hasOwn(envelope, 'result')) {
+                waiter.resolve({ ok: false, code: 'internal', message: 'Invalid host response' });
+            } else {
+                waiter.resolve({ ok: true, result: envelope.result });
+            }
             return;
         }
         if (envelope.kind === 'error') {
@@ -246,7 +332,7 @@ export function createPortableClient(
         });
     };
 
-    return {
+    return queuePortableCalls({
         emit(name, payload) {
             emit(name, payload ?? {});
         },
@@ -273,24 +359,45 @@ export function createPortableClient(
         async call<T = unknown>(
             method: string,
             params: Readonly<Record<string, unknown>> = {},
-            callOptions: { readonly deadlineMs?: number } = {}
+            callOptions: PortableCallOptions = {}
         ) {
             if (!method) {
                 return { ok: false, code: 'policy-denied', message: 'method is required' };
             }
             const id = generateId();
             return await new Promise<PortableHostResult<T>>((resolve) => {
-                pending.set(id, { resolve: resolve as (result: PortableHostResult<unknown>) => void });
-                post({
-                    v: PORTABLE_RPC_VERSION,
-                    kind: 'request',
-                    id,
-                    method,
-                    params,
-                    ...(callOptions.deadlineMs === undefined
-                        ? {}
-                        : { deadlineMs: callOptions.deadlineMs }),
-                });
+                const { signal, deadlineMs } = callOptions;
+                let timer: ReturnType<typeof setTimeout> | undefined;
+                const finish = (result: PortableHostResult<unknown>) => {
+                    pending.delete(id);
+                    signal?.removeEventListener('abort', abort);
+                    clearTimeout(timer);
+                    resolve(result as PortableHostResult<T>);
+                };
+                const cancel = (code: 'cancelled' | 'deadline-exceeded') => {
+                    finish({ ok: false, code, message: code === 'cancelled' ? 'Call cancelled' : 'Call deadline exceeded' });
+                    try {
+                        post({ v: PORTABLE_RPC_VERSION, kind: 'cancel', id, reason: code });
+                    } catch {
+                        // Teardown may have closed the channel. The local call is already settled.
+                    }
+                };
+                const abort = () => cancel('cancelled');
+                pending.set(id, { resolve: finish });
+                signal?.addEventListener('abort', abort, { once: true });
+                if (deadlineMs && deadlineMs > 0) timer = setTimeout(() => cancel('deadline-exceeded'), deadlineMs);
+                try {
+                    post({
+                        v: PORTABLE_RPC_VERSION,
+                        kind: 'request',
+                        id,
+                        method,
+                        params,
+                        ...(deadlineMs === undefined ? {} : { deadlineMs }),
+                    });
+                } catch {
+                    finish({ ok: false, code: 'internal', message: 'Could not send portable request' });
+                }
             });
         },
         onEvent(listener) {
@@ -303,5 +410,5 @@ export function createPortableClient(
                 if (requestHandlers.get(method) === handler) requestHandlers.delete(method);
             };
         },
-    };
+    });
 }

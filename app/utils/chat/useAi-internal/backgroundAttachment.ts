@@ -143,7 +143,7 @@ export function createBackgroundAttachmentCoordinator(ports: {
                 error:
                     mappedStatus === 'error'
                         ? call.error ||
-                          `Tool "${call.name}" is not available in background mode.`
+                          'Tool failed without details.'
                         : call.error,
             };
         });

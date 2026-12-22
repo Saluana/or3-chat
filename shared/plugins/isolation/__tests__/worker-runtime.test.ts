@@ -1,3 +1,7 @@
+import { createPortableClient } from '@or3/plugin-sdk/portable';
+import { createPortablePlugin } from '@or3/plugin-sdk/portable-runtime';
+import { completeWithHostModel } from '../../../../packages/plugin-sdk/src/host-capabilities';
+import { createHttpCapabilityTransport, createRemoteCapabilityMethods } from '../capability-bridge';
 import { describe, expect, it, vi } from 'vitest';
 import type { PluginGrantReviewSnapshot } from '../../grant-review';
 import {
@@ -68,6 +72,107 @@ function createFakeWorkerFactory(inbox: RpcEnvelope[]) {
 }
 
 describe('worker-runtime (8.4-8.6)', () => {
+    it('queues parallel SDK stores and carries HTTP errors back through the broker', async () => {
+        const review = grants(['storage.read', 'network.http']);
+        const fake = createFakeWorkerFactory([]);
+        let receive!: (event: { data?: unknown }) => void;
+        const client = createPortableClient({
+            postMessage: fake.emit, addEventListener: (_, callback) => { receive = callback; },
+        });
+        const fetchImpl = vi.fn().mockRejectedValueOnce(new TypeError('offline'))
+            .mockResolvedValueOnce(Response.json({ data: { rpcCode: 'conflict', details: { revision: 42 } } }, { status: 409 }));
+        const runtime = new WorkerIsolationRuntime({
+            pluginId: 'iso.worker', workspaceId: 'w', generation: 1, moduleUrl: 'https://example.test/w',
+            grants: review, createWorker: () => ({ ...fake.factory(), postMessage: data => receive({ data }) }),
+            services: { storage: { get: async () => ({ value: 1 }) } },
+            methods: createRemoteCapabilityMethods({
+                grants: review, transport: createHttpCapabilityTransport({ endpoint: '/test', fetchImpl }),
+                session: () => ({ activationId: 'active' }),
+            }),
+        });
+        try {
+            await runtime.start();
+            await createPortablePlugin({
+                manifest: { id: 'iso.worker' } as never,
+                async setup(context) {
+                    const results = await Promise.all(Array.from({ length: 12 }, (_, i) => context.storage.get('k' + i)));
+                    expect(results).toEqual(Array(12).fill({ ok: true, value: 1 }));
+                },
+            }, { client, bootstrap: { pluginId: 'iso.worker', grants: ['storage.read'] } }).ready;
+            const request = { model: 'example', prompt: 'hello' };
+            expect(await completeWithHostModel(client.call, request)).toMatchObject({
+                ok: false, error: { code: 'network-error', retryable: true },
+            });
+            expect(await completeWithHostModel(client.call, request)).toMatchObject({
+                ok: false, error: { code: 'conflict', retryable: false, details: { revision: 42 } },
+            });
+        } finally { runtime.dispose(); }
+    });
+
+    it('can answer a slow UI action for the longest plugin id while a paid capability runs', async () => {
+        vi.useFakeTimers();
+        const inbox: RpcEnvelope[] = [];
+        const fake = createFakeWorkerFactory(inbox);
+        const runtime = new WorkerIsolationRuntime({
+            pluginId: 'x'.repeat(128), workspaceId: 'w', generation: 1, moduleUrl: 'https://example.test/w',
+            grants: grants(['network.http']), services: {}, createWorker: fake.factory,
+            methods: [{ method: 'ai.complete', grant: 'network.http', handler: async () => ({}) }],
+        });
+        try {
+            await runtime.start();
+            const pending = runtime.callPlugin('runtime.pane');
+            await vi.advanceTimersByTimeAsync(30_000);
+            const request = inbox.find(item => item.kind === 'request');
+            expect(request).toBeDefined();
+            fake.emit({ v: 1, kind: 'response', id: request!.id, ok: true, result: 'done' });
+            await expect(pending).resolves.toMatchObject({ ok: true, result: 'done' });
+        } finally { runtime.dispose(); vi.useRealTimers(); }
+    });
+
+    it.each(['ai.images.generate', 'ai.complete'])('drains an admitted %s before recycling and refuses new work', async method => {
+        vi.useFakeTimers();
+        const inbox: RpcEnvelope[] = [];
+        const fake = createFakeWorkerFactory(inbox);
+        const work = Promise.withResolvers<string>();
+        const handler = vi.fn(() => work.promise);
+        const runtime = new WorkerIsolationRuntime({
+            pluginId: 'iso.worker', workspaceId: 'w', generation: 1, moduleUrl: 'https://example.test/w',
+            grants: grants(['network.http']), services: {}, createWorker: fake.factory,
+            methods: [{ method, grant: 'network.http', handler }],
+        });
+        try {
+            await runtime.start();
+            await vi.advanceTimersByTimeAsync(30_000);
+            fake.emit(createRpcRequest({ id: 'paid', method, params: { maxOutputTokens: 4096 } }));
+            await vi.advanceTimersByTimeAsync(91_000);
+            expect(runtime.active).toBe(true);
+            fake.emit(createRpcRequest({ id: 'late', method, params: {} }));
+            expect(handler).toHaveBeenCalledTimes(1);
+            work.resolve('result');
+            await vi.advanceTimersByTimeAsync(1);
+            expect(inbox).toContainEqual(expect.objectContaining({ kind: 'response', id: 'paid', result: 'result' }));
+            expect(inbox).toContainEqual(expect.objectContaining({ kind: 'error', id: 'late' }));
+            await vi.advanceTimersByTimeAsync(1000);
+            expect(runtime.active).toBe(false);
+        } finally { runtime.dispose(); vi.useRealTimers(); }
+    });
+
+    it.each(['ui.contribute', 'ui.render'])('terminates an event flood of %s', async name => {
+        const fake = createFakeWorkerFactory([]);
+        const onEvent = vi.fn();
+        const runtime = new WorkerIsolationRuntime({
+            pluginId: 'iso.worker', workspaceId: 'w', generation: 1, moduleUrl: 'https://example.test/w',
+            grants: grants(['ui.dashboard.register']), services: {}, createWorker: fake.factory, onEvent,
+        });
+        await runtime.start();
+        for (let i = 0; i < 500; i++) fake.emit(createRpcEvent({
+            id: 'e' + i, name, payload: { id: 'card' + i, slot: 'dashboard', nodes: [{ type: 'text', text: 'test' }] },
+        }));
+        expect(runtime.active).toBe(false);
+        expect(onEvent.mock.calls.length).toBeLessThanOrEqual(name === 'ui.contribute' ? 33 : 200);
+        expect(runtime.contributions).toHaveLength(0);
+    });
+
     it('bootstraps, stops repeatedly, and leaves no pending RPC', async () => {
         for (let i = 0; i < 3; i += 1) {
             const inbox: RpcEnvelope[] = [];

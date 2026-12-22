@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { cp, lstat, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
-import { SUBPATH_ENTRIES } from '../../plugin-sdk/scripts/publish-entries.mjs';
+import { packedSdkManifest } from '../../plugin-sdk/scripts/publish-entries.mjs';
 
 const root = resolve(import.meta.dirname, '..');
 const sdk = resolve(root, '../plugin-sdk');
@@ -39,12 +39,9 @@ export async function buildCli(target = 'production') {
     await writeFile(join(dist, 'index.mjs'), await output.outputs[0].arrayBuffer());
     // Candidate identities hash the SDK source and the installed manifest. Copy
     // exactly that input, using the exports the SDK includes in a packed install.
-    const manifest = JSON.parse(await readFile(join(sdk, 'package.json'), 'utf8'));
-    manifest.exports = Object.fromEntries(Object.entries(SUBPATH_ENTRIES).map(([key, path]) =>
-        [key, { types: './dist/' + path + '.d.ts', import: './dist/' + path + '.js' }]));
-    delete manifest.private;
+    const manifest = packedSdkManifest(await readFile(join(sdk, 'package.json'), 'utf8'));
     await mkdir(sdkBundle, { recursive: true });
-    await writeFile(join(sdkBundle, 'package.json'), JSON.stringify(manifest, null, 2) + '\n');
+    await writeFile(join(sdkBundle, 'package.json'), manifest);
     const inputs = new Set(execFileSync('git', ['ls-files', '-z', '--', 'src'],
         { cwd: sdk, encoding: 'utf8' }).split('\0').filter(Boolean));
     // These new CLI entry points are also required when packing from the

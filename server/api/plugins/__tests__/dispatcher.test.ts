@@ -9,6 +9,8 @@ const getRouterParamMock = vi.fn();
 vi.mock('h3', () => ({
     defineEventHandler: (handler: unknown) => handler,
     getMethod: getMethodMock,
+    getRequestHeader: (event: H3Event, key: string) => event.node.req.headers[key],
+    getHeader: (event: H3Event, key: string) => event.node.req.headers[key],
     getRouterParam: getRouterParamMock,
     createError: (opts: { statusCode: number; statusMessage?: string; data?: unknown }) => {
         const err = new Error(opts.statusMessage ?? 'Error') as Error & {
@@ -28,7 +30,7 @@ const useRuntimeConfigMock = vi.fn(() => ({
     },
 }));
 vi.mock('#imports', () => ({
-    useRuntimeConfig: useRuntimeConfigMock as any,
+    useRuntimeConfig: () => ({ ...useRuntimeConfigMock(), security: { proxy: {} } }),
 }));
 
 const isSsrAuthEnabledMock = vi.fn(() => true);
@@ -90,7 +92,7 @@ vi.mock('../../../admin/plugins/server-module-resolver', () => ({
 }));
 
 function makeEvent(): H3Event {
-    return { context: {}, node: { req: { headers: {} } } } as H3Event;
+    return { context: {}, node: { req: { headers: { host: 'chat.example.com', origin: 'http://chat.example.com' } } } } as H3Event;
 }
 
 describe('plugin route dispatcher', () => {
@@ -140,6 +142,22 @@ describe('plugin route dispatcher', () => {
             },
         });
         requireCanMock.mockReset();
+    });
+
+    it('blocks sibling origins before either route loader', async () => {
+        const handler = (await import('../[pluginId]/[...path]')).default;
+        getMethodMock.mockReturnValue('POST');
+        const event = makeEvent();
+        event.node.req.headers.origin = 'http://sibling.example.com';
+        await expect(handler(event)).rejects.toMatchObject({ statusCode: 403 });
+        expect(readSelectedPackageMock).not.toHaveBeenCalled();
+    });
+
+    it('hides the original loader failure', async () => {
+        listInstalledExtensionsMock.mockResolvedValue([{ kind: 'plugin', id: 'plugin.a', path: pluginDir,
+            runtime: { server: { routes: [{ method: 'GET', path: 'health', handler: 'missing.mjs' }] } } }]);
+        const handler = (await import('../[pluginId]/[...path]')).default;
+        await expect(handler(makeEvent())).rejects.toMatchObject({ statusCode: 500, data: undefined });
     });
 
     it('dispatches declared route handler', async () => {

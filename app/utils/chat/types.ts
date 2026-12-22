@@ -193,3 +193,5 @@ export interface MessageFileRef {
     url: string;
     name?: string;
 }
+
+export type ChatReasoningOptions = { thinking?: boolean; reasoningEffort?: string | null };

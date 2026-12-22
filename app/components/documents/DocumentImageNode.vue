@@ -12,6 +12,7 @@
                 :src="objectUrl"
                 :alt="node.attrs.alt || ''"
                 draggable="false"
+                @mousedown.left="focusSelectedImage"
             />
             <div v-else class="image-placeholder image-error">Image unavailable</div>
         </div>
@@ -157,6 +158,14 @@ onBeforeUnmount(() => {
     stopWorkspaceSubscription();
     invalidateOwner();
 });
+
+// The first block can already be selected on reload. Focus through the
+// editor so the browser caret doesn't move into the following paragraph.
+function focusSelectedImage() {
+    if (props.selected && props.editor.isEditable && hasOwnerScope() && !props.editor.view.hasFocus()) {
+        props.editor.view.focus();
+    }
+}
 
 function setAlt(event: Event) {
     if (!props.editor.isEditable || !hasOwnerScope()) return;

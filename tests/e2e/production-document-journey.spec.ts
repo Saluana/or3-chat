@@ -155,20 +155,23 @@ test.describe('local document recovery faults', () => {
 
     test('a destroyed editor cancels an image intake held before file hashing completes', async ({ page }, info) => {
         await expect(page.getByRole('textbox', { name: 'Document body' })).toHaveAttribute('contenteditable', 'true');
-        await page.evaluate(() => {
+        await page.evaluate(image => {
             const original = crypto.subtle.digest.bind(crypto.subtle);
             let release!: () => void;
             const gate = new Promise<void>(resolve => { release = resolve; });
             const probe = { entered: 0, completed: false, release };
             crypto.subtle.digest = async (...args: Parameters<typeof original>) => {
-                if (probe.entered === 0) {
+                // Background workspace operations can hash other payloads before the image.
+                const input = args[1];
+                if (probe.entered === 0 && input instanceof ArrayBuffer && input.byteLength === image.length
+                    && new Uint8Array(input).every((byte, index) => byte === image[index])) {
                     probe.entered++; await gate;
                     const result = await original(...args); probe.completed = true; return result;
                 }
                 return original(...args);
             };
             (window as unknown as { imageIntakeProbe: typeof probe }).imageIntakeProbe = probe;
-        });
+        }, Array.from(intakePng.buffer));
         await page.locator('input[type="file"][accept="image/*"]').setInputFiles(intakePng);
         await expect.poll(() => page.evaluate(() => (window as unknown as { imageIntakeProbe: { entered: number } }).imageIntakeProbe.entered)).toBe(1);
         await page.evaluate(() => {
@@ -1522,6 +1525,74 @@ test('opening the docked inspector preserves desktop editor typography and spaci
 
 test.describe('touch document controls', () => {
     test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } });
+
+    test('table rail scrolls from buttons in both directions without editing cells', async ({ page, browserName }) => {
+        test.skip(browserName !== 'chromium', 'Native touch drags use the Chromium input protocol.');
+        await page.goto('/__or3-document-journey-test');
+        const body = page.getByRole('textbox', { name: 'Document body' });
+        await body.fill('');
+        await body.evaluate(element => {
+            const { editor } = element as HTMLElement & { editor: Editor };
+            editor.commands.setContent('<table><tr><th>The room was empty but the lamp was still lit.</th><th>Next</th><th>LongUnbrokenHeaderText</th></tr><tr><td>LongUnbrokenBodyText</td><td>B</td><td>C</td></tr></table>');
+        });
+        await body.locator('th').first().tap();
+        const rail = page.getByRole('toolbar', { name: 'Table controls' });
+        await expect(rail).toHaveCSS('overflow-x', 'auto');
+        const cells = body.locator('th, td');
+        await expect(cells).toHaveCount(6);
+        expect(await cells.evaluateAll(items => items.every(cell => cell.scrollWidth <= cell.clientWidth + 1))).toBe(true);
+
+        const input = await page.context().newCDPSession(page);
+        async function swipe(direction: -1 | 1) {
+            const start = await rail.evaluate((bar, direction) => {
+                const bounds = bar.getBoundingClientRect();
+                const button = [...bar.querySelectorAll('button')].map(b => b.getBoundingClientRect())
+                    .find(rect => {
+                        const center = rect.left + rect.width / 2;
+                        const inset = direction < 0 ? bounds.right - center : center - bounds.left;
+                        return inset > 20 && inset < 160;
+                    });
+                if (!button) throw Error('No visible button to swipe from');
+                return { x: button.x + button.width / 2, y: button.y + button.height / 2 };
+            }, direction);
+            for (let i = 0; i <= 10; i++) {
+                await input.send('Input.dispatchTouchEvent', {
+                    type: i ? 'touchMove' : 'touchStart',
+                    touchPoints: [{ x: start.x + direction * i * 15, y: start.y }],
+                });
+            }
+            const offset = await rail.evaluate(el => el.scrollLeft);
+            await input.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+            return offset;
+        }
+        expect(await swipe(-1)).toBeGreaterThan(50);
+        const before = await rail.evaluate(el => el.scrollLeft);
+        expect(await swipe(1)).toBeLessThan(before - 30);
+        await expect(cells).toHaveCount(6);
+        await rail.getByRole('button', { name: 'Row below' }).tap();
+        await expect(body.locator('tr')).toHaveCount(3);
+    });
+
+    test('find controls fit phone and narrow desktop panes without truncation', async ({ page }) => {
+        await page.goto('/__or3-document-journey-test');
+        await page.getByRole('button', { name: 'More editor tools' }).click();
+        await page.getByRole('menuitem', { name: 'Find in document' }).click();
+        const search = page.locator('.find-bar');
+        await expect(search).toBeVisible();
+        for (const width of [390, 320, 720, 1200]) {
+            if (width === 320) await page.setViewportSize({ width: 1280, height: 844 });
+            await page.locator('.document-editor-root').evaluate((el, width) => {
+                el.style.width = width + 'px';
+            }, width);
+            await expect.poll(() => search.evaluate(bar => {
+                const bounds = bar.getBoundingClientRect();
+                return [...bar.querySelectorAll('input, button, button span, .find-status')].every(el => {
+                    const rect = el.getBoundingClientRect();
+                    return rect.left >= bounds.left && rect.right <= bounds.right && el.scrollWidth <= el.clientWidth + 1;
+                }) && bar.scrollWidth <= bar.clientWidth;
+            })).toBe(true);
+        }
+    });
 
     test('keeps the caret visible after consecutive phone pane shrinks', async ({ page }) => {
         await page.goto('/__or3-document-journey-test');

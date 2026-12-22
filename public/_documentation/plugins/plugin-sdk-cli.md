@@ -13,15 +13,16 @@ For a standalone authoring workspace, pack a local SDK checkout:
 
 ```sh
 cd /absolute/path/to/or3-chat/packages/plugin-sdk
-bun pm pack --destination /absolute/path/to/sdk-artifacts
+bun run pack:local --destination /absolute/path/to/sdk-artifacts
 cd /absolute/path/to/authoring-workspace
-bun add /absolute/path/to/sdk-artifacts/or3-plugin-sdk-2.2.0.tgz
+bun add /absolute/path/to/sdk-artifacts/or3-plugin-sdk-2.3.0.tgz
 ```
 
 Create the destination directories first and use the tarball filename printed
 by packing if the SDK version differs. The tarball exposes prebuilt ESM/types;
-the repository itself resolves live `src/` exports. Bun 1.3.6 or newer is required
-for CLI builds and starter tests. A standalone SDK can scaffold without a host
+the packing script prepares them in a temporary copy and leaves the checkout
+on live `src/` exports. Bun 1.3.6 or newer is required to run the CLI and
+starter tests. Vue is an optional peer for Vue integrations. A standalone SDK can scaffold without a host
 checkout, but `dev` needs a linked OR3 Chat checkout to run the app.
 
 Invoke an installed CLI as `./node_modules/.bin/or3-plugin`, or use
@@ -55,7 +56,7 @@ keep it available, or relink it if the project moves.
 
 ```sh
 ./node_modules/.bin/or3-plugin create --id my-tools.greeting \
-    --dir ./greeting --sdk-source /absolute/path/to/sdk-artifacts/or3-plugin-sdk-2.2.0.tgz
+    --dir ./greeting --sdk-source /absolute/path/to/sdk-artifacts/or3-plugin-sdk-2.3.0.tgz
 cd greeting
 bun install
 ./node_modules/.bin/or3-plugin validate .

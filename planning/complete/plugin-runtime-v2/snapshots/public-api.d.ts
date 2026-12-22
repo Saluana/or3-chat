@@ -1430,6 +1430,7 @@ export interface TrustedPluginEditorClient {
 }
 export interface CreateTrustedHostContextInput {
     readonly pluginId: string;
+    readonly installedPluginIds?: ReadonlySet<string>;
     /** Display name, used to group the plugin's start screen widgets. */
     readonly name?: string;
     readonly signal?: AbortSignal;
@@ -1484,8 +1485,7 @@ export interface TrustedHostContext {
  * and `tools` delegate to the V1 workspace registries. Chat message actions
  * register through `context.ui.registerAction({ surface: 'message' })` and
  * contribution kind `chat.action`, because the SDK chat client is
- * create/open/append rather than a registry. Vue component transfer stays a
- * host placeholder until the trusted-host ABI proofs land.
+ * create/open/append rather than a registry. Trusted surfaces can supply Vue components.
  */
 export declare function createTrustedHostContext(input: CreateTrustedHostContextInput): TrustedHostContext;
 
@@ -2686,7 +2686,7 @@ import type { HookPayloadMap, FilesAttachInputPayload } from './hook-types';
  * Constraints:
  * - Keep this list stable; add only after a hook name is widely adopted
  */
-export type KnownHookKey = 'workspace.files:action:before' | 'workspace.files:action:after' | 'workspace.files:filter:policy' | 'ai.chat.job:action:finished' | 'ai.document.edit:action:reviewed' | 'project.source:action:processed' | 'ai.tool.catalog:action:changed' | 'ai.tool.approval:action:changed' | 'ai.chat.answer:action:selected' | 'ai.chat.delegation:action:changed' | 'project.memory:action:changed' | 'ai.chat.recovery:action:resumed' | 'ai.tool.catalog:filter:turn' | 'ai.tool.call:action:started' | 'ai.tool.call:action:finished' | 'ai.tool.call:action:settled' | 'ai.tool.task:action:completed' | 'ui.chat.tool-card:action:mounted' | 'ui.chat.tool-card:action:failed' | 'ui.chat.message:filter:outgoing' | 'ui.chat.message:filter:incoming' | 'ai.chat.model:filter:select' | 'ai.chat.messages:filter:input' | 'ai.chat.send:action:before' | 'ai.chat.send:filter:prepare' | 'ai.chat.send:filter:commit' | 'ai.chat.send:action:after' | 'ai.chat.stream:action:delta' | 'ai.chat.stream:action:reasoning' | 'ai.chat.stream:action:complete' | 'ai.chat.stream:action:error' | 'ai.chat.retry:action:before' | 'ai.chat.retry:action:after' | 'ai.document.edit:filter:request' | 'ai.document.edit:action:before' | 'ai.document.edit:action:after' | 'ai.document.edit:action:error' | 'ui.pane.active:action' | 'ui.pane.blur:action' | 'ui.pane.switch:action' | 'ui.pane.thread:filter:select' | 'ui.pane.thread:action:changed' | 'ui.pane.doc:filter:select' | 'ui.pane.doc:action:changed' | 'ui.pane.doc:action:saved' | 'ui.pane.msg:action:sent' | 'ui.pane.msg:action:received' | 'files.attach:filter:input' | 'sync.bootstrap:action:start' | 'sync.bootstrap:action:progress' | 'sync.bootstrap:action:complete' | 'sync.pull:action:received' | 'sync.pull:action:applied' | 'sync.pull:action:error' | 'sync.pull:action:after' | 'sync.subscription:action:statusChange' | 'sync.conflict:action:detected' | 'sync.op:action:captured' | 'sync.push:action:before' | 'sync.push:action:after' | 'sync.error:action' | 'sync.retry:action' | 'sync.queue:action:full' | 'sync.rescan:action:starting' | 'sync.rescan:action:progress' | 'sync.rescan:action:completed' | 'sync.stats:action' | 'notify:action:push' | 'notify:action:read' | 'notify:action:clicked' | 'notify:action:cleared' | 'notify:filter:before_store';
+export type KnownHookKey = 'workspace.files:action:before' | 'workspace.files:action:after' | 'workspace.files:filter:policy' | 'ai.chat.job:action:finished' | 'ai.document.edit:action:reviewed' | 'project.source:action:processed' | 'ai.tool.catalog:action:changed' | 'ai.tool.approval:action:changed' | 'ai.chat.answer:action:selected' | 'ai.chat.delegation:action:changed' | 'project.memory:action:changed' | 'ai.chat.recovery:action:resumed' | 'ai.tool.catalog:filter:turn' | 'ai.tool.call:action:started' | 'ai.tool.call:action:finished' | 'ai.tool.call:action:settled' | 'ai.tool.task:action:completed' | 'ui.chat.tool-card:action:mounted' | 'ui.chat.tool-card:action:failed' | 'ui.chat.message:filter:outgoing' | 'ui.chat.message:filter:incoming' | 'ai.chat.model:filter:select' | 'ai.chat.messages:filter:input' | 'ai.chat.send:action:before' | 'ai.chat.send:filter:prepare' | 'ai.chat.send:filter:commit' | 'ai.chat.send:action:after' | 'ai.chat.stream:action:delta' | 'ai.chat.stream:action:reasoning' | 'ai.chat.stream:action:complete' | 'ai.chat.stream:action:error' | 'ai.chat.retry:action:before' | 'ai.chat.retry:action:after' | 'ai.document.edit:filter:request' | 'ai.document.edit:action:before' | 'ai.document.edit:action:after' | 'ai.document.edit:action:error' | 'ui.pane.active:action' | 'ui.pane.blur:action' | 'ui.pane.switch:action' | 'ui.pane.thread:filter:select' | 'ui.pane.thread:action:changed' | 'ui.pane.doc:filter:select' | 'ui.pane.doc:action:changed' | 'ui.pane.doc:action:saved' | 'ui.pane.msg:action:sent' | 'ui.pane.msg:action:received' | 'files.attach:filter:input' | 'sync.bootstrap:action:start' | 'sync.bootstrap:action:progress' | 'sync.bootstrap:action:complete' | 'sync.bootstrap:action:end' | 'sync.pull:action:received' | 'sync.pull:action:applied' | 'sync.pull:action:error' | 'sync.pull:action:after' | 'sync.subscription:action:statusChange' | 'sync.conflict:action:detected' | 'sync.op:action:captured' | 'sync.push:action:before' | 'sync.push:action:after' | 'sync.error:action' | 'sync.retry:action' | 'sync.queue:action:full' | 'sync.rescan:action:starting' | 'sync.rescan:action:progress' | 'sync.rescan:action:completed' | 'sync.rescan:action:end' | 'sync.stats:action' | 'notify:action:push' | 'notify:action:read' | 'notify:action:clicked' | 'notify:action:cleared' | 'notify:filter:before_store';
 /**
  * Purpose:
  * Enumerates Dexie tables that may emit DB-related hooks.
@@ -3232,6 +3232,9 @@ export type CoreHookPayloadMap = {
     'sync.bootstrap:action:start': [{
         scope: SyncScopePayload;
     }];
+    'sync.bootstrap:action:end': [{
+        scope: SyncScopePayload;
+    }];
     'sync.bootstrap:action:progress': [
         {
             scope: SyncScopePayload;
@@ -3303,6 +3306,9 @@ export type CoreHookPayloadMap = {
         maxSize: number;
     }];
     'sync.rescan:action:starting': [{
+        scope: SyncScopePayload;
+    }];
+    'sync.rescan:action:end': [{
         scope: SyncScopePayload;
     }];
     'sync.rescan:action:progress': [

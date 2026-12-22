@@ -32,6 +32,7 @@ const expectedBytes = read('fixtures/expected-digest.json');
 
 function createHost(options = {}) {
     return createPluginTestHost({
+        simulateUnqualified: true, // Explicit synthetic command channel.
         approvedGrants,
         supportedFeatures: ['or3-portable-client-v1'],
         ...options,

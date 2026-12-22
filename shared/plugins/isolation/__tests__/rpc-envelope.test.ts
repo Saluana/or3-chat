@@ -12,6 +12,12 @@ import {
 } from '../rpc-envelope';
 
 describe('rpc-envelope (8.1)', () => {
+    it('normalizes an unknown wire failure to internal', () => {
+        const error = createRpcError({ id: 'req-1', code: 'internal', message: 'failed' });
+        expect(parseRpcEnvelope({ ...error, code: 'future-code' })).toMatchObject({
+            ok: true, envelope: { kind: 'error', code: 'internal' },
+        });
+    });
     it('parses each message kind', () => {
         const fixtures = [
             createRpcRequest({ id: 'req-1', method: 'storage.get', params: { key: 'a' } }),

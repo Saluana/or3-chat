@@ -41,7 +41,7 @@ vi.mock('#imports', async load => ({
     useRuntimeConfig: () => testRuntimeConfig.value,
     useHooks: (await import('~/core/hooks/useHooks')).useHooks,
 }));
-vi.mock('~/composables/chat/useModelStore', () => ({ useModelStore: () => ({ catalog: ref([]), favoriteModels: ref([]) }) }));
+vi.mock('~/composables/chat/useModelStore', () => ({ useModelStore: () => ({ catalog: ref([]), favoriteModels: ref([]), ensureCompleteCatalog: async () => {} }) }));
 vi.mock('~/core/auth/useUserApiKey', () => ({ useUserApiKey: () => ({ apiKey: ref('fixture'), connected: ref(false) }) }));
 vi.mock('~/composables/auth/useSessionContext', () => ({
     useSessionContext: () => ({ data: ref(null) }),
@@ -51,6 +51,7 @@ vi.mock('~/composables/auth/useSessionContext', () => ({
 vi.mock('~/utils/chat/tool-registry', () => ({ useToolRegistry: () => ({}) }));
 vi.mock('~/composables/useIcon', () => ({ useIcon: (name: string) => ref(name) }));
 
+import { createTrustedWorkspaceStorage } from '../trusted-workspace-storage';
 import { createTrustedRecords } from '../trusted-records';
 vi.mock('~/composables/plugins/trusted-ui-kit', () => ({ createTrustedUiKit: () => ({}) }));
 import { createTrustedRuntimeServices } from '../trusted-runtime-services';
@@ -167,6 +168,63 @@ const write = (kind: 'message' | 'image') => kind === 'message'
     : bridge.executionPorts.persistGeneratedImage('execution', png);
 
 describe('workflow host write authorization', () => {
+    it('isolates dotted plugin namespaces for direct reads, writes, listing and quota', async () => {
+        const store = (pluginId: string) => createTrustedWorkspaceStorage({ db, pluginId, ended: () => false,
+            grants: new Set(['storage.write', 'storage.read', 'settings.write']) });
+        const parent = store('acme');
+        const child = store('acme.storage.x');
+        const adjacent = store('acme.storage');
+        value(await adjacent.storage.set('private', 1));
+        value(await adjacent.settings.set('private', 2));
+        expect(await parent.storage.get('storage.private')).toMatchObject({ ok: false });
+        expect(await parent.storage.delete('settings')).toMatchObject({ ok: false });
+        value(await child.storage.set('item', 'child'));
+        value(await child.settings.set('value', 'private'));
+        value(await parent.storage.set('legacy.storage.item', 'parent'));
+        expect(value(await parent.storage.list()).map(row => row.key)).toEqual(['legacy.storage.item']);
+        expect(await parent.storage.get('x.storage.item')).toMatchObject({ ok: false });
+        expect(await parent.storage.set('x.settings', 'bad')).toMatchObject({ ok: false });
+        expect(await parent.storage.delete('x.storage.item')).toMatchObject({ ok: false });
+        expect(value(await child.storage.get('item'))).toBe('child');
+        await db.kv.bulkPut(Array.from({ length: 1000 }, (_, i) => {
+            const name = 'or3.plugin.acme.storage.x.storage.k' + i;
+            return { id: 'kv:' + name, name, value: '1', deleted: false, clock: 1, created_at: 1, updated_at: 1 };
+        }));
+        expect(await parent.storage.set('another', 1)).toMatchObject({ ok: true });
+    });
+
+    it('omits unknown limits and preserves trusted AI errors with safe details', async () => {
+        authenticate('editor');
+        const services = createTrustedRuntimeServices({ db, pluginId: 'fixture', activationId: 'act',
+            allow() {}, current: () => true, cleanup() {} });
+        expect(value(await services.ai.models()).limits).toEqual({});
+        vi.stubGlobal('fetch', async () => Response.json({ data: { rpcCode: 'backpressure', details: { limit: 8 } } }, { status: 429 }));
+        expect(await services.ai.complete({ model: 'fixture/model', prompt: 'hello' })).toMatchObject({
+            ok: false, error: { code: 'host-unavailable', retryable: true, details: { limit: 8 } },
+        });
+        vi.stubGlobal('fetch', async () => Response.json({ data: { code: 'activation-expired' } }, { status: 409 }));
+        expect(await services.ai.complete({ model: 'fixture/model', prompt: 'hello' })).toMatchObject({
+            ok: false, error: { code: 'stale-context' },
+        });
+    });
+
+    it('watches post edits without fetching the table, including updates at constant counts', async () => {
+        const records = createTrustedRecords({ db, allow() {}, current: () => true, cleanup() {},
+            postTypes: new Set(), messageTypes: new Set(), inBeforeSend: () => false });
+        const all = vi.spyOn(db.posts, 'toArray');
+        const listener = vi.fn();
+        const subscription = records.posts.onChange(listener);
+        try {
+            await vi.waitFor(() => expect(listener).toHaveBeenCalledOnce());
+            const post = { id: 'test', title: 'Test', content: 'first', postType: 'note', deleted: false, clock: 1, created_at: 1, updated_at: 1 };
+            await db.posts.put(post as Parameters<typeof db.posts.put>[0]);
+            await vi.waitFor(() => expect(listener).toHaveBeenCalledTimes(2));
+            await db.posts.update('test', { content: 'second' });
+            await vi.waitFor(() => expect(listener).toHaveBeenCalledTimes(3));
+            expect(all).not.toHaveBeenCalled();
+        } finally { subscription.dispose(); }
+    });
+
     it('refuses Cloud raw SDK disclosure and sends completion through authenticated host admission', async () => {
         authenticate('editor');
         const fetcher = vi.fn(async (_url: string, _init: RequestInit) => new Response(JSON.stringify({ ok: true, result: { text: 'hello', model: 'fixture/model' } })));

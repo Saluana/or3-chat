@@ -14,6 +14,7 @@ import { readTrustedExecutionModel } from '../trusted-models';
 
 beforeEach(() => { setHookEngine(createTypedHookEngine(createHookEngine())); });
 
+const registeredTools = vi.hoisted(() => new Map<string, (args: object) => Promise<string>>());
 const live = vi.hoisted(() => ({
     sidebar: new Set<string>(),
     panes: new Set<string>(),
@@ -68,7 +69,8 @@ vi.mock('~/composables/chat/useMessageActions', () => ({
 
 vi.mock('~/utils/chat/tools-public', () => ({
     useToolRegistry: vi.fn(() => ({
-        registerTool: vi.fn((def: { function: { name: string } }) => {
+        registerTool: vi.fn((def: { function: { name: string } }, handler: (args: object) => Promise<string>) => {
+            registeredTools.set(def.function.name, handler);
             live.tools.add(def.function.name);
             return {
                 _owner: Symbol(def.function.name),
@@ -125,6 +127,43 @@ describe('trusted host context', () => {
         delete (globalThis as { __or3MultiPaneApi?: unknown }).__or3MultiPaneApi;
     });
 
+    it('executes trusted contributions, retains Vue components and rejects empty definitions', async () => {
+        const { createTrustedHostContext } = await import('../trusted-host-context');
+        const trusted = createTrustedHostContext({ pluginId: 'fixture.execution', version: '1.0.0', grants: TRUSTED_HOST_GRANTS });
+        const register = trusted.context.contributions.register;
+        const handler = vi.fn(() => pluginOk(null));
+        register({ kind: 'chat.tool.client', id: 'test_tool', definition: {
+            ...toolDefinition('test_tool'), handler: async (args: object) => JSON.stringify(args),
+        } });
+        expect(await registeredTools.get('test_tool')!({ answer: 42 })).toBe('{"answer":42}');
+        register({ kind: 'ui.command-palette.command', id: 'cmd', definition: { id: 'cmd', label: 'Command', handler } });
+        const palette = await import('~/core/search/command-palette/registry');
+        const execute = vi.mocked(palette.registerPaletteCommand).mock.calls.at(-1)![1];
+        await (execute as () => Promise<unknown>)();
+        expect(handler).toHaveBeenCalledWith(expect.objectContaining({ commandId: 'cmd' }));
+        // External Agents registers a command, then presents it in the palette without a second handler.
+        const shared = { id: 'shared', label: 'Shared' };
+        const command = trusted.context.commands.register(shared, handler);
+        register({ kind: 'ui.command-palette.command', id: 'shared', definition: shared });
+        const present = vi.mocked(palette.registerPaletteCommand).mock.calls.at(-1)![1];
+        await (present as () => Promise<unknown>)();
+        expect(handler).toHaveBeenLastCalledWith(expect.objectContaining({ commandId: 'shared' }));
+        command.dispose();
+        expect(() => register({ kind: 'ui.command-palette.command', id: 'shared', definition: shared })).toThrow();
+        const component = defineComponent({ render: () => 'Content' });
+        register({ kind: 'ui.dashboard.card', id: 'card', definition: { title: 'Card', component } });
+        const dashboard = await import('~/composables/dashboard/useDashboardPlugins');
+        expect(vi.mocked(dashboard.registerDashboardPlugin).mock.calls.at(-1)![0].pages?.[0]?.component).toBe(component);
+        register({ kind: 'ui.sidebar.section', id: 'page', definition: { id: 'page', label: 'Page', component } });
+        const sidebar = await import('~/composables/sidebar/registerSidebarPage');
+        expect(vi.mocked(sidebar.registerSidebarPage).mock.calls.at(-1)![0].component).toBe(component);
+        for (const kind of ['ui.pane.app', 'ui.sidebar.section', 'ui.dashboard.card', 'chat.tool.client', 'ui.command-palette.command'] as const) {
+            expect(() => register({ kind, id: 'bad', definition: { id: 'bad', label: 'Bad', ...toolDefinition('bad') } } as never)).toThrow();
+        }
+        expect(await trusted.context.files.pick()).toMatchObject({ ok: false, error: { code: 'unsupported' } });
+        await trusted.dispose();
+    });
+
     it('registers sdk clients against the workspace registries and returns disposable handles', async () => {
         const { createTrustedHostContext } = await import('../trusted-host-context');
         const trusted = createTrustedHostContext({
@@ -174,7 +213,7 @@ describe('trusted host context', () => {
                 openTarget: { kind: 'pane-app', appId: 'trusted-pane' },
             },
         });
-        const listener = trusted.context.hooks.onAction('ui:ready', () => undefined);
+        const listener = trusted.context.hooks.onAction('workflow.execution:action:complete', () => undefined);
 
         expect(live.sidebar.has('trusted-sidebar')).toBe(true);
         const sidebarRegistry = await import('~/composables/sidebar/registerSidebarPage');
@@ -222,8 +261,8 @@ describe('trusted host context', () => {
             list: async () => pluginOk([]),
         });
         trusted.tools.register(toolDefinition('leak_tool'), async () => '{}');
-        trusted.context.hooks.onAction('ui:ready', () => undefined);
-        trusted.context.hooks.onFilter('ui:ready', (value: string) => value);
+        trusted.context.hooks.onAction('workflow.execution:action:complete', () => undefined);
+        trusted.context.hooks.onFilter('ai.chat.messages:filter:before_send', (value: string) => value);
 
         expect(trusted.liveListenerCount).toBe(2);
 
@@ -388,6 +427,7 @@ describe('trusted host context', () => {
         expect(seen).toEqual([context]);
         expect(await listeners.get('filter:ai.chat.messages:filter:before_send')?.({ messages: [1] }))
             .toEqual({ messages: [], original: { messages: [1] } });
+        // @ts-expect-error A JavaScript plugin can still request an unapproved hook.
         expect(() => trusted.context.hooks.onAction('auth.session:action:changed', () => {}))
             .toThrow(/not available/);
         await trusted.dispose();
@@ -624,12 +664,12 @@ describe('trusted host context', () => {
     });
 
     it.each([
-        ['editor.extension', { id: 'denied-editor', extension: Extension.create({ name: 'slash-fixture' }) }],
-        ['chat.message.renderer', { id: 'denied-renderer', match: () => true, component: defineComponent({}) }],
-    ] as const)('requires the reviewed grant for %s contributions', async (kind, definition) => {
+        { kind: 'editor.extension', id: 'denied-editor', definition: { extension: Extension.create({ name: 'slash-fixture' }) } },
+        { kind: 'chat.message.renderer', id: 'denied-renderer', definition: { match: () => true, component: defineComponent({}) } },
+    ] as const)('requires the reviewed grant for $kind contributions', async (contribution) => {
         const { createTrustedHostContext } = await import('../trusted-host-context');
         const trusted = createTrustedHostContext({ pluginId: 'fixture.denied', version: '1.0.0', grants: [] });
-        expect(() => trusted.context.contributions.register({ kind, id: definition.id, definition }))
+        expect(() => trusted.context.contributions.register(contribution))
             .toThrow(/Grant/);
         await trusted.dispose();
     });

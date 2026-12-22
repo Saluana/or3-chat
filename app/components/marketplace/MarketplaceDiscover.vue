@@ -7,7 +7,7 @@ import { formatDate } from '~/utils/date';
 import ToolCardAuthorityReview from '~/components/plugins/ToolCardAuthorityReview.vue';
 import { PLUGIN_LIBRARY_CATEGORIES, PLUGIN_LIBRARY_CATEGORY_LABELS } from '~~/shared/plugins/library-categories';
 import { marketplaceListing, marketplaceReleaseNotes, marketplaceRuntimeLabel, marketplaceWorksOffline } from '~~/shared/plugins/marketplace-display';
-import { describePluginGrant } from '~~/shared/plugins/grant-description';
+import { describeDestinationScopes, describePluginGrant } from '~~/shared/plugins/grant-description';
 /**
  * Dashboard > Marketplace > Discover.
  *
@@ -1258,7 +1258,7 @@ function blockActionLabel(block: { action: string }): string | null {
                             <ul class="list-disc pl-5">
                                 <li v-for="destination in selectedRelease.authority.destinations" :key="`${destination.host}:${destination.connection ?? ''}`">
                                     {{ destination.host }} — {{ destination.methods.join(', ') || 'no methods' }}
-                                    ({{ destination.pathPrefixes.join(', ') || 'all paths' }})
+                                    ({{ describeDestinationScopes(destination.pathPrefixes) }})
                                     <span v-if="destination.connection">via {{ destination.connection }}</span>
                                 </li>
                             </ul>

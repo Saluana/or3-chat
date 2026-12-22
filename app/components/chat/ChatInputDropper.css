@@ -273,7 +273,7 @@ textarea,
    landscape keyboard viewport, rather than spending it on optional chrome. */
 @container app-viewport (height < 140px) {
     /* The tiny keyboard viewport must win over each theme's multiline inset. */
-    #chat-input-main.chat-composer-shell .chat-input-inner-container {
+    [data-chat-input].chat-composer-shell .chat-input-inner-container {
         display: grid !important;
         grid-template-columns: minmax(0, 1fr) auto;
         align-items: center;

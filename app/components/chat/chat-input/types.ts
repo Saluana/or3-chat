@@ -50,7 +50,7 @@ export interface WorkspaceDraftComposerSettings {
     webSearchEnabled?: boolean;
     thinkingEnabled: boolean;
     reasoningEffort?: string;
-    imageSettings: ImageSettings;
+    imageSettings?: ImageSettings;
 }
 
 /** Serialized draft row. No `File` or blob URL: those cannot survive a restart. */

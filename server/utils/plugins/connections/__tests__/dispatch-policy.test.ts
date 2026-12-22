@@ -60,6 +60,27 @@ async function storedConnection(
 }
 
 describe('connection dispatch policy (findings 10, 11, 17)', () => {
+    it('requires explicit operation, destination and scope authority', () => {
+        for (const policy of [
+            { connections: [], destinations: [] },
+            { ...READ_ONLY_POLICY, connections: [] },
+            { ...READ_ONLY_POLICY, destinations: [] },
+            { ...READ_ONLY_POLICY, destinations: [{ ...READ_ONLY_POLICY.destinations[0]!, scopes: [] }] },
+        ]) {
+            expect(decideConnectionDispatch({
+                provider: FAKE_CONNECTION_PROVIDER, operationId: 'items.list',
+                url: 'https://fake.provider.test/v1/items', method: 'GET',
+                grantedScopes: ['read:items'], policyRequired: true, policy,
+            }).status).toBe('denied');
+        }
+    });
+
+    it('reports inspection exhaustion separately from a credential', () => {
+        expect(redactConnectionResponse({ status: 200, headers: {}, maxResponseBytes: 500_000,
+            body: JSON.stringify(Array.from({ length: 32_001 }, () => ({}))),
+        })).toMatchObject({ ok: false, code: 'response-too-large', message: expect.stringContaining('inspection') });
+    });
+
     it('refuses an operation the release does not approve', () => {
         const decision = decideConnectionDispatch({
             provider: FAKE_CONNECTION_PROVIDER,

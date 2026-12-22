@@ -70,6 +70,21 @@ export const DEFAULT_CONTAINMENT_BUDGETS: ContainmentBudgets = Object.freeze({
     maxAiOutputTokens: 4096,
 });
 
+// Allow startup plus 25 ms per output token, capped to the reviewed image window.
+export const MAX_PAID_CALL_MS = 105_000;
+export function completionDeadlineMs(tokens: unknown, budgets = DEFAULT_CONTAINMENT_BUDGETS): number {
+    const count = typeof tokens === 'number' && Number.isFinite(tokens)
+        ? Math.min(budgets.maxAiOutputTokens, Math.max(1, Math.trunc(tokens)))
+        : budgets.maxAiOutputTokens;
+    return Math.min(MAX_PAID_CALL_MS, budgets.defaultCallDeadlineMs + count * 25);
+}
+
+export function capabilityDeadlineMs(method: string, params: Readonly<Record<string, unknown>>): number {
+    if (method === 'ai.images.generate') return MAX_PAID_CALL_MS;
+    if (method === 'ai.complete') return completionDeadlineMs(params.maxOutputTokens);
+    return DEFAULT_CONTAINMENT_BUDGETS.defaultCallDeadlineMs;
+}
+
 export function resolveContainmentBudgets(
     overrides: Partial<ContainmentBudgets> = {}
 ): ContainmentBudgets {

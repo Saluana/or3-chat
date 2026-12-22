@@ -219,21 +219,6 @@ export {
 } from '~~/shared/chat/continuation';
 
 /**
- * `mergeFileHashes`
- *
- * Purpose:
- * Merges and deduplicates file hash arrays.
- */
-export function mergeFileHashes(
-    existing?: string[] | null,
-    fromAssistant?: string[]
-) {
-    const a = Array.isArray(existing) ? existing : [];
-    const b = Array.isArray(fromAssistant) ? fromAssistant : [];
-    return Array.from(new Set([...a, ...b]));
-}
-
-/**
  * `shouldKeepAssistantMessage`
  *
  * Purpose:
@@ -379,42 +364,4 @@ export async function trimOrMessagesByTokenBudget<T extends {
     }
 
     return messages.filter((_m, i) => !removed.has(i));
-}
-
-/**
- * `trimOrMessagesImages`
- *
- * Purpose:
- * Drops oldest image parts across OpenRouter messages to keep within a limit.
- */
-type ORMessagePart = { type: string };
-type ORMessage = { content: ORMessagePart[] };
-
-export function trimOrMessagesImages(orMessages: ORMessage[], max: number) {
-    try {
-        const totalImagesPre = orMessages.reduce(
-            (a: number, m: ORMessage) =>
-                a +
-                m.content.filter((p: ORMessagePart) => p.type === 'image_url')
-                    .length,
-            0
-        );
-        if (totalImagesPre <= max) return;
-
-        let toDrop = totalImagesPre - max;
-        for (const m of orMessages) {
-            if (toDrop <= 0) break;
-            const next: ORMessagePart[] = [];
-            for (const part of m.content) {
-                if (part.type === 'image_url' && toDrop > 0) {
-                    toDrop--;
-                    continue;
-                }
-                next.push(part);
-            }
-            m.content = next;
-        }
-    } catch {
-        // ignore trimming errors
-    }
 }

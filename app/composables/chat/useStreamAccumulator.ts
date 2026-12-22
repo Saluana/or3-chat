@@ -48,17 +48,17 @@
  * **Migration Notes**
  * - Replaces `useTailStream` (deprecated)
  * - `UnifiedStreamingState` type alias is deprecated; use `StreamingState` instead
- */
-
-/**
- * Unified streaming accumulator (Task 1 – Unified Streaming Core)
- * Minimal rAF‑batched token buffer replacing legacy useTailStream + ad hoc refs.
  *
- * Responsibilities:
- *  - Collect incoming text / reasoning deltas via append()
- *  - Batch DOM/reactive writes to ≤1 per animation frame
- *  - Provide finalize() with success / error / abort semantics (idempotent)
- *  - Expose readonly reactive StreamingState for UI consumption
+ * **Public entry points**
+ * - The composables barrel re-exports this module.
+ * - New callers can create an accumulator directly with `createStreamAccumulator()`.
+ * - The existing `useStreamAccumulator()` factory returns a separate instance per call.
+ *
+ * **Reading pending output**
+ * - Reactive text reflects the last flush, which may lag the provider.
+ * - Use getText() and getReasoning() when a checkpoint needs the latest deltas.
+ * - Use hydrate() to replace the displayed prefix when reconnecting.
+ * - Call reset() before reusing a finalized accumulator for a new reply.
  */
 import { reactive } from 'vue';
 import { normalizeStreamingMessage } from '~/utils/chat/messages';

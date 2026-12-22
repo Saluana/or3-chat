@@ -23,7 +23,7 @@
                     "category": "Start here",
                     "categoryOrder": 0,
                     "order": 1,
-                    "summary": "Swipe to close the mobile sidebar or switch tabs, use navigation and composer controls while drafting, connect OpenRouter, choose a model, send a message, enable decision-model system prompt selection, configure per-chat plugin and connector switches, pin chats and documents, recover drafts and saved work, and review older copies in Saved drafts. Confirm IME text before choosing mentions, tags or widgets."
+                    "summary": "Swipe to close the mobile sidebar or switch tabs, use navigation and composer controls while drafting, connect OpenRouter, choose a model, send a message, enable decision-model system prompt selection, check model compatibility, configure per-chat plugin and connector switches, pin chats and documents, recover drafts and saved work, and review or restore older copies in Saved drafts and reuse reasoning settings. Confirm IME text before choosing mentions, tags or widgets."
                 },
                 {
                     "name": "command-palette.md",
@@ -32,7 +32,7 @@
                     "category": "Start here",
                     "categoryOrder": 0,
                     "order": 2,
-                    "summary": "Open Search below the mobile composer, filter sidebar titles and linked project items, search workspace records and saved-file excerpts, launch plugins visible in the workspace profile, open the first available match with Enter, and preview results with workspace-scoped action feedback."
+                    "summary": "Open Search below the mobile composer, filter sidebar titles and linked project items, search workspace records and saved-file excerpts during startup, launch plugins visible in the workspace profile, open the first available match with Enter, and preview results with workspace-scoped action feedback."
                 },
                 {
                     "name": "projects.md",
@@ -215,7 +215,7 @@
                     "category": "Records",
                     "categoryOrder": 1,
                     "order": 5,
-                    "summary": "Create, edit, sync, recover, and manage native documents, including recovered copies, local draft recovery, Document AI review and instructions, mobile editing and slash commands with the keyboard open, autosave during continuous typing, History recovery of displaced open-editor edits, normalized conflict checks, project association for documents created from chat messages, AI edit progress and review, workspace navigation, and editor sessions."
+                    "summary": "Create, edit, sync, recover, and manage native documents, including inserting images and tables after a selected image, recovered copies, local draft recovery, Document AI review and instructions, mobile editing and slash commands with the keyboard open, autosave during continuous typing, History recovery of displaced open-editor edits, normalized conflict checks, project association for documents created from chat messages, AI edit progress and review, workspace navigation, and editor sessions."
                 },
                 {
                     "name": "prompts.md",
@@ -425,7 +425,7 @@
                     "category": "Source integration",
                     "categoryOrder": 1,
                     "order": 3,
-                    "summary": "Open file previews, browse and search within folders, find an item's Files and project locations, and use bulk selection and Trash in narrow panes. Covers workspace KV sync, text coverage, online and offline handling of missing saved attachments, shared-byte retention, and trusted Plugin SDK catalog actions."
+                    "summary": "Open the Files tab during startup, preview files, browse and search within folders, find an item's Files and project locations, and use bulk selection and Trash in narrow panes. Covers workspace KV sync, text coverage, online and offline handling of missing saved attachments, shared-byte retention, and trusted Plugin SDK catalog actions."
                 },
                 {
                     "name": "errors.md",
@@ -647,7 +647,7 @@
                     "category": "Using Cloud",
                     "categoryOrder": 1,
                     "order": 6,
-                    "summary": "Configure signed webhook delivery and understand sync changes, replay handling, authorization, retries, and network protections. Covers concurrent signup events."
+                    "summary": "Configure signed webhook delivery and understand sync changes, replay handling, authorization, retries, and network protections. Covers concurrent signup events and serialized public chat errors."
                 },
                 {
                     "name": "providers.md",
@@ -762,7 +762,7 @@
                     "category": "Reference",
                     "categoryOrder": 4,
                     "order": 16,
-                    "summary": "Edit and validate or3.config.json, migrate limits from the environment, choose model defaults, and apply changes on source, static and managed installs. Includes the typed base and Cloud settings reference. Includes workspace creation and public template counter limits."
+                    "summary": "Edit and validate or3.config.json, migrate limits from the environment, choose model defaults, and apply changes on source, static and managed installs. Includes the typed base and Cloud settings reference. Includes rolling model request limits, workspace creation and public template counter limits."
                 },
                 {
                     "name": "environment-reference.md",
@@ -771,7 +771,7 @@
                     "category": "Reference",
                     "categoryOrder": 4,
                     "order": 17,
-                    "summary": "Environment variables for OR3 and its providers, validated registration modes and Restart now requirements, optional invitations, gateway sync fairness, signing setup, and deployment overrides."
+                    "summary": "Environment variables for OR3 and its providers, validated registration modes and Restart now requirements, optional invitations, gateway sync fairness, rolling request limits, signing setup, and deployment overrides."
                 },
                 {
                     "name": "capability-matrix.md",
@@ -893,7 +893,7 @@
                     "category": "Architecture",
                     "categoryOrder": 0,
                     "order": 1,
-                    "summary": "Learn how to queue and remove quotes, edit replies and send plain text when the editor fails to load. Understand immediate send feedback, newest-first chat tab previews with immediate typing and tab-scoped actions, full history before context estimation and generation, pending reply checks, phone composer and drawer behavior during conversation switches, chat admission, persistence, direct OpenAI cache boundaries and live qualification, in-place Edit and Save with reload protection, latest-turn Retry using saved tool execution policy, output-limit continuation, synced answer selections and saved request recovery, draft-safe pane plugin sends, streaming checkpoint failures and recovery, mobile keyboard behavior in pickers and libraries, draft-safe notification navigation, sidebar tab shortcuts, closing the last New chat tab, live tab titles, draft and partial reply recovery, cleanup of saved draft versions, message edit conflicts, sidebar timestamps and action menus, background reply and approval indicators, tab and pane navigation ownership, dashboard subpages preserved across unrelated URL updates, retired command handles, durable layouts, attachment resource cleanup, and local token estimates, streaming Markdown prefix reuse with custom images and tail-only repair, cached Mermaid remounts, worker highlighting, pre-paint scroll anchoring and collapse refill, and restoring a loading tab on refresh."
+                    "summary": "Learn how to queue and remove quotes, edit replies and send plain text when the editor fails to load. Understand immediate send feedback, newest-first chat tab previews with immediate typing and tab-scoped actions, full history before context estimation and generation, pending reply checks, phone composer and drawer behavior during conversation switches, chat admission, persistence, direct OpenAI cache boundaries and live qualification, in-place Edit and Save with reload protection, latest-turn Retry using saved tool execution policy, output-limit continuation, per-reply image limits, project iteration history, synced answer selections, tool estimates and saved request recovery after tools reload, draft-safe pane plugin sends, streaming checkpoint failures and recovery, mobile keyboard behavior in pickers and libraries, draft-safe notification navigation, sidebar tab shortcuts, closing the last New chat tab, live tab titles, draft and partial reply recovery, cleanup of saved draft versions, message edit conflicts, sidebar timestamps and action menus, background reply and approval indicators, tab and pane navigation ownership, dashboard subpages preserved across unrelated URL updates, retired command handles, durable layouts, attachment resource cleanup, and local token estimates, streaming Markdown prefix reuse with custom images and tail-only repair, cached Mermaid remounts, worker highlighting, pre-paint scroll anchoring and collapse refill, and restoring a loading tab when refresh drops browser history state."
                 },
                 {
                     "name": "ai-preferences.md",
@@ -926,7 +926,7 @@
                     "category": "Using plugins",
                     "categoryOrder": 1,
                     "order": 0,
-                    "summary": "Find plugin panes, chat tools and setup options. Check browser support, including Safari and iPhone Home Screen apps. Site administrators signed in to Admin manage releases in Marketplace and configure site-wide Cloudflare invite email in Admin. Members use their Chat accounts. Site administrators can install the exact approved release from Marketplace Updates."
+                    "summary": "Find plugin panes, chat tools and setup options. Check browser support, including Safari and iPhone Home Screen apps. Site administrators signed in to Admin manage releases in Marketplace and configure site-wide Cloudflare invite email in Admin. Members use their Chat accounts. Site administrators can install the exact approved release from Marketplace Updates. Check source ZIP identifiers and URL installation limits."
                 },
                 {
                     "name": "library.md",
@@ -989,7 +989,7 @@
                     "category": "Building plugins",
                     "categoryOrder": 2,
                     "order": 3,
-                    "summary": "Check a plugin or portable app, sign in from the CLI, install the agent skill, prepare a draft in the browser or terminal, and connect a public GitHub repository for reviewed updates."
+                    "summary": "Check a plugin or portable app, sign in from the CLI, install the agent skill, prepare a draft in the browser or terminal, choose a license and include the SDK's MIT notice, and connect a public GitHub repository for reviewed updates."
                 },
                 {
                     "name": "manifest.md",
@@ -1007,7 +1007,7 @@
                     "category": "Reference",
                     "categoryOrder": 3,
                     "order": 1,
-                    "summary": "Find supported SDK operations and permissions for trusted OpenRouter media tools, video extension and scene joining, host UI, package-owned isolated panes, microphone capture, playback, capture metadata, file transfers, chat file references, storage, networking, and hooks."
+                    "summary": "Find supported SDK operations and permissions for trusted OpenRouter media tools, video extension and scene joining, host UI, package-owned isolated panes, microphone capture, playback, capture metadata, file transfers, chat file references, storage, networking, and hooks. Check trusted and portable subscriptions, handler requirements, access token permissions, call queues and errors."
                 },
                 {
                     "name": "plugin-sdk-cli.md",
@@ -1016,7 +1016,7 @@
                     "category": "Reference",
                     "categoryOrder": 3,
                     "order": 2,
-                    "summary": "SDK installation and command reference for scaffolding, validation, tests, deterministic builds, packing, inspection, and frozen candidates."
+                    "summary": "SDK installation and command reference for scaffolding, validation, tests, deterministic builds, packing, inspection, and frozen candidates. Build a standalone SDK tarball in a temporary staging directory with Bun."
                 },
                 {
                     "name": "connections.md",
@@ -1025,7 +1025,7 @@
                     "category": "Reference",
                     "categoryOrder": 3,
                     "order": 3,
-                    "summary": "Declare supported connection slots, configure and test credentials, and understand ownership, custody, dispatch policy, and refusals."
+                    "summary": "Declare supported connection slots, configure and test credentials, and understand ownership, custody, dispatch policy, and refusals. Review destination scopes and the OpenRouter model catalog limits."
                 },
                 {
                     "name": "chat-connectors.md",
@@ -1052,7 +1052,7 @@
                     "category": "Advanced",
                     "categoryOrder": 4,
                     "order": 0,
-                    "summary": "Configure plugin execution, permissions, credential custody, containment, recovery, and managed proxy policies for portable frames and streaming exports."
+                    "summary": "Configure plugin execution, permissions, credential custody, containment, recovery, and managed proxy policies for portable frames and streaming exports. Review same-origin route checks, event and activation limits, and paid call deadlines."
                 },
                 {
                     "name": "admin-plugins.md",
@@ -1079,7 +1079,7 @@
                     "category": "Building plugins",
                     "categoryOrder": 2,
                     "order": 3,
-                    "summary": "Build interactive tool cards or use host-rendered portable result cards, with runtime support and security limits."
+                    "summary": "Build interactive tool cards or use host-rendered portable result cards, with runtime support and security limits. Register trusted client tools with executable handlers."
                 },
                 {
                     "name": "chat-home-widgets.md",
