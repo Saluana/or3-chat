@@ -9,6 +9,7 @@ import type {
     ManagedWorkspaceOption,
 } from '~/components/dashboard/webhooks/types';
 import { useApiError } from '~/composables/useApiError';
+import { ADMIN_HEADERS } from '~/composables/admin/useAdminExtensions';
 
 export interface ManagedWebhooksWorkspaceOptionsConfig {
     endpoint: '/api/admin/workspaces';
@@ -24,6 +25,16 @@ export interface ManagedWebhooksBulkDisableConfig {
 }
 
 type WebhookEndpoint = '/api/webhooks' | '/api/admin/webhooks';
+
+/** Admin and user routes are guarded by different mutation intent headers. */
+export function webhookMutationHeaders(
+    endpoint: WebhookEndpoint | ManagedWebhooksBulkDisableConfig['endpoint']
+): Record<string, string> {
+    const intent: Record<string, string> = endpoint === '/api/admin/webhooks'
+        ? ADMIN_HEADERS
+        : { 'x-or3-cloud-intent': CLOUD_MUTATION_INTENT };
+    return { ...intent, 'Content-Type': 'application/json' };
+}
 
 export interface UseManagedWebhooksOptions {
     endpoint: WebhookEndpoint;
@@ -99,7 +110,10 @@ export function useManagedWebhooks(options: UseManagedWebhooksOptions) {
         invalidate();
         const cleared = epoch !== privateCacheEpoch();
         epoch = privateCacheEpoch();
-        if (!cleared) reload();
+        // A clear ends the app session's data. Admin requests are authorized by
+        // the admin session, and startup clears caches when there is no app
+        // session, so without a reload the admin list stays on its loading placeholders.
+        if (!cleared || options.endpoint === '/api/admin/webhooks') reload();
     });
     onScopeDispose(() => { revision++; stop(); });
     watch(owner, () => { invalidate(); reload(); }, { flush: 'sync' });
@@ -142,7 +156,7 @@ export function useManagedWebhooks(options: UseManagedWebhooksOptions) {
 
     async function deleteWebhook(webhook: ManagedWebhook) {
         if (busy.value) return;
-        if (!import.meta.client || !window.confirm(`Delete "${webhook.label || webhook.url}"?`)) {
+        if (!window.confirm(`Delete "${webhook.label || webhook.url}"?`)) {
             return;
         }
 
@@ -151,7 +165,7 @@ export function useManagedWebhooks(options: UseManagedWebhooksOptions) {
         try {
             await $fetch<void, `${WebhookEndpoint}/${string}`>(`${options.endpoint}/${webhook.id}`, {
                 method: 'DELETE',
-                headers: { 'x-or3-cloud-intent': CLOUD_MUTATION_INTENT, 'Content-Type': 'application/json' },
+                headers: webhookMutationHeaders(options.endpoint),
                 credentials: 'include',
             });
             if (request !== revision) return;
@@ -179,7 +193,7 @@ export function useManagedWebhooks(options: UseManagedWebhooksOptions) {
         try {
             await $fetch<void, `${WebhookEndpoint}/${string}/toggle`>(`${options.endpoint}/${webhook.id}/toggle`, {
                 method: 'POST',
-                headers: { 'x-or3-cloud-intent': CLOUD_MUTATION_INTENT, 'Content-Type': 'application/json' },
+                headers: webhookMutationHeaders(options.endpoint),
                 credentials: 'include',
                 // The list may be stale, so send the state the button named.
                 body: { enabled: !webhook.enabled },
@@ -203,7 +217,7 @@ export function useManagedWebhooks(options: UseManagedWebhooksOptions) {
             return;
         }
 
-        if (!import.meta.client || !window.confirm(options.bulkDisable.confirmMessage)) {
+        if (!window.confirm(options.bulkDisable.confirmMessage)) {
             return;
         }
 
@@ -214,7 +228,7 @@ export function useManagedWebhooks(options: UseManagedWebhooksOptions) {
                 options.bulkDisable.endpoint,
                 {
                     method: 'POST',
-                    headers: { 'x-or3-cloud-intent': CLOUD_MUTATION_INTENT, 'Content-Type': 'application/json' },
+                    headers: webhookMutationHeaders(options.bulkDisable.endpoint),
                     credentials: 'include',
                 }
             );
@@ -254,7 +268,7 @@ export function useManagedWebhooks(options: UseManagedWebhooksOptions) {
                 `${WebhookEndpoint}/${string}/test`
             >(`${options.endpoint}/${webhook.id}/test`, {
                 method: 'POST',
-                headers: { 'x-or3-cloud-intent': CLOUD_MUTATION_INTENT, 'Content-Type': 'application/json' },
+                headers: webhookMutationHeaders(options.endpoint),
                 credentials: 'include',
             });
             if (request !== revision) return;

@@ -4,18 +4,27 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { defineComponent, effectScope, nextTick, onBeforeUnmount, ref, useId } from 'vue';
 import { useApiError } from '~/composables/useApiError';
 import { useManagedWebhooks } from '~/composables/webhooks/useManagedWebhooks';
+import { clearPrivateCaches } from '~/utils/private-cache-reset';
+import { requireAdminMutation } from '~~/server/admin/guard';
+import { requireSameOriginMutation } from '~~/server/utils/security/mutation-guard';
+import { CLOUD_MUTATION_INTENT } from '~~/shared/sync/types';
+import type { H3Event } from 'h3';
 import WebhookForm from '../WebhookForm.vue';
 import WebhookTestPing from '../WebhookTestPing.vue';
 import WebhooksList from '../WebhooksList.vue';
 import type { ManagedWebhook } from '../types';
 
 const toast = vi.hoisted(() => vi.fn());
+const requests = vi.hoisted(() => [] as { url: string; refresh: () => void; clear: () => void }[]);
 vi.mock('#imports', async (importOriginal) => ({
     ...await importOriginal<object>(),
     useToast: () => ({ add: toast }),
-    useFetch: () => ({
-        data: ref(null), pending: ref(false), error: ref(null), status: ref('success'), refresh: vi.fn(), clear: vi.fn(),
-    }),
+    useRuntimeConfig: () => ({ security: { proxy: {} } }),
+    useFetch: (url: string) => {
+        const request = { url, refresh: vi.fn(), clear: vi.fn() };
+        requests.push(request);
+        return { data: ref(null), pending: ref(false), error: ref(null), status: ref('success'), ...request };
+    },
 }));
 vi.mock('~/components/ui/AppModal.vue', () => ({
     default: { template: '<div><slot /><slot name="footer" /></div>' },
@@ -143,5 +152,110 @@ describe('webhook list', () => {
         await manager.toggleWebhook(webhook);
         scope.stop();
         expect(fetchMock).toHaveBeenCalledWith('/api/webhooks/wh-1/toggle', expect.objectContaining({ body: { enabled: false } }));
+    });
+});
+
+describe('webhook mutation intent', () => {
+    // Runs the server guard against exactly the headers the client sends.
+    const clientEvent = (method: string, headers: Record<string, string>) => ({
+        method,
+        node: { req: { headers: {
+            host: 'or3.test', origin: 'http://or3.test',
+            ...Object.fromEntries(Object.entries(headers).map(([name, value]) => [name.toLowerCase(), value])),
+        } } },
+    }) as unknown as H3Event;
+    const userGuard = (event: H3Event) => requireSameOriginMutation(event, {
+        intentHeader: 'x-or3-cloud-intent', intentValue: CLOUD_MUTATION_INTENT, requireJson: true,
+    });
+
+    async function sendEveryMutation(admin: boolean) {
+        vi.stubGlobal('confirm', () => true);
+        const endpoint = admin ? '/api/admin/webhooks' as const : '/api/webhooks' as const;
+        const record = { ...webhook, scope: admin ? 'admin' as const : 'user' as const };
+        for (const props of [{ admin }, { admin, webhook: record }]) {
+            mountForm(props);
+            if (props.webhook) {
+                fetchMock.mockResolvedValueOnce({ webhook: record });
+                await button('Save Changes')!.trigger('click');
+                await flushPromises();
+            } else {
+                await create();
+            }
+            wrapper!.unmount();
+            wrapper = undefined;
+        }
+        const scope = effectScope();
+        const manager = scope.run(() => useManagedWebhooks({
+            endpoint, loadErrorMessage: '', deleteErrorMessage: '', updateErrorMessage: '', testErrorMessage: '',
+            bulkDisable: admin ? undefined : {
+                endpoint: '/api/webhooks/disable-all', confirmMessage: '', successTitle: '',
+                successDescription: () => '', failureDescription: '',
+            },
+        }))!;
+        fetchMock.mockResolvedValue({ disabled: 1 });
+        await manager.toggleWebhook(record);
+        await manager.sendTestPing(record);
+        await manager.deleteWebhook(record);
+        await manager.disableAll();
+        scope.stop();
+        return fetchMock.mock.calls.map(([url, options]) => ({
+            request: `${options.method} ${url}`,
+            method: options.method as string,
+            headers: options.headers as Record<string, string>,
+        }));
+    }
+
+    it('passes the admin guard on every admin mutation', async () => {
+        const sent = await sendEveryMutation(true);
+        expect(sent.map(call => call.request)).toEqual([
+            'POST /api/admin/webhooks',
+            'PATCH /api/admin/webhooks/wh-1',
+            'POST /api/admin/webhooks/wh-1/toggle',
+            'POST /api/admin/webhooks/wh-1/test',
+            'DELETE /api/admin/webhooks/wh-1',
+        ]);
+        for (const { method, headers } of sent) {
+            expect(headers).toEqual({ 'x-or3-admin-intent': 'admin', 'Content-Type': 'application/json' });
+            expect(() => requireAdminMutation(clientEvent(method, headers))).not.toThrow();
+        }
+    });
+
+    it('keeps the cloud intent on every user mutation', async () => {
+        const sent = await sendEveryMutation(false);
+        expect(sent.map(call => call.request)).toEqual([
+            'POST /api/webhooks',
+            'PATCH /api/webhooks/wh-1',
+            'POST /api/webhooks/wh-1/toggle',
+            'POST /api/webhooks/wh-1/test',
+            'DELETE /api/webhooks/wh-1',
+            'POST /api/webhooks/disable-all',
+        ]);
+        for (const { method, headers } of sent) {
+            expect(headers).toEqual({ 'x-or3-cloud-intent': CLOUD_MUTATION_INTENT, 'Content-Type': 'application/json' });
+            expect(() => userGuard(clientEvent(method, headers))).not.toThrow();
+        }
+    });
+});
+
+describe('webhook private cache clear', () => {
+    // Startup clears private caches after hydration when there is no app session,
+    // which is the normal state of the admin panel.
+    it.each([
+        { endpoint: '/api/admin/webhooks' as const, reloads: 1 },
+        { endpoint: '/api/webhooks' as const, reloads: 0 },
+    ])('clears $endpoint and reloads it $reloads times', ({ endpoint, reloads }) => {
+        requests.length = 0;
+        const scope = effectScope();
+        scope.run(() => useManagedWebhooks({
+            endpoint, loadErrorMessage: '', deleteErrorMessage: '', updateErrorMessage: '', testErrorMessage: '',
+            workspaceOptions: endpoint === '/api/admin/webhooks' ? { endpoint: '/api/admin/workspaces' } : undefined,
+        }));
+        clearPrivateCaches();
+        scope.stop();
+        expect(requests.length).toBeGreaterThan(0);
+        for (const request of requests) {
+            expect(request.clear).toHaveBeenCalledTimes(1);
+            expect(request.refresh).toHaveBeenCalledTimes(reloads);
+        }
     });
 });

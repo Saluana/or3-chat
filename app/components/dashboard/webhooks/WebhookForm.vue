@@ -225,9 +225,8 @@
 </template>
 
 <script setup lang="ts">
-import { CLOUD_MUTATION_INTENT } from '~~/shared/sync/types';
-
 import AppModal from '~/components/ui/AppModal.vue';
+import { webhookMutationHeaders } from '~/composables/webhooks/useManagedWebhooks';
 import {
     ADMIN_WEBHOOK_EVENT_DESCRIPTIONS,
     ADMIN_WEBHOOK_EVENT_TYPES,
@@ -476,7 +475,7 @@ async function submit() {
                 `${basePath}/${props.webhook.id}`,
                 {
                     method: 'PATCH',
-                    headers: { 'x-or3-cloud-intent': CLOUD_MUTATION_INTENT, 'Content-Type': 'application/json' },
+                    headers: webhookMutationHeaders(basePath),
                     body,
                     credentials: 'include',
                 }
@@ -492,7 +491,7 @@ async function submit() {
             signing_secret: string;
         }, typeof basePath>(basePath, {
             method: 'POST',
-            headers: { 'x-or3-cloud-intent': CLOUD_MUTATION_INTENT, 'Content-Type': 'application/json' },
+            headers: webhookMutationHeaders(basePath),
             body,
             credentials: 'include',
         });
