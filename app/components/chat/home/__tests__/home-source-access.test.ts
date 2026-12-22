@@ -1,4 +1,4 @@
-import { widgetStorage } from '../widget-alerts';
+import { widgetStorage } from '../widget-alert-state';
 import type { WidgetPayload, WidgetSource } from '~~/shared/workspace-chat-home/source';
 import { mount } from '@vue/test-utils';
 import { afterEach, expect, it, vi } from 'vitest';

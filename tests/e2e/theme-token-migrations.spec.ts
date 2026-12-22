@@ -568,10 +568,11 @@ async function openResponsiveChat(
     await page.goto(path);
     await expect(page.getByRole('textbox', { name: 'Message input' }).first())
         .toBeVisible({ timeout: 30_000 });
-    const dismiss = page.getByRole('button', { name: 'Dismiss welcome' });
     if (dismissWelcome) {
-        await dismiss.waitFor({ state: 'visible', timeout: 2000 }).catch(() => {});
-        if (await dismiss.isVisible()) await dismiss.click();
+        // A fresh profile always gets the first-run card, after an async storage
+        // read. Wait for it so it cannot open over later layout checks.
+        await page.getByRole('button', { name: 'Dismiss welcome' }).click();
+        await expect(page.locator('[data-welcome-backdrop]')).toHaveCount(0);
     }
     await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
 }
@@ -871,7 +872,33 @@ test.describe('responsive modal layouts', () => {
         await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
         await page.keyboard.press('ControlOrMeta+k');
         await setFrame(320, 74);
-        await expect.poll(() => fitsFrame('Command palette')).toBe(true);
+        // Phone search stays full height (the keyboard covers the end of the
+        // results), but follows the visible frame and keeps its controls and
+        // first choices above the keyboard.
+        const search = page.getByRole('dialog', { name: 'Command palette', exact: true });
+        await expect.poll(() => search.evaluate(el => {
+            const r = el.getBoundingClientRect();
+            return Math.abs(r.top - 74) <= 1 && r.bottom >= innerHeight - 1;
+        })).toBe(true);
+        for (const control of [
+            search.getByRole('combobox'),
+            search.getByRole('button', { name: 'Close search', exact: true }),
+            search.getByRole('option').nth(0),
+            search.getByRole('option').nth(1),
+        ]) {
+            await expect.poll(() => control.evaluate(el => {
+                const r = el.getBoundingClientRect();
+                const viewport = window.visualViewport!;
+                return r.top >= viewport.offsetTop - 1 && r.bottom <= viewport.offsetTop + viewport.height + 1;
+            })).toBe(true);
+        }
+        // The results reserve the covered height, so the last row can scroll clear.
+        await expect.poll(() => search.locator('.or3-palette-results').evaluate(el => {
+            const viewport = window.visualViewport!;
+            const covered = el.getBoundingClientRect().bottom - (viewport.offsetTop + viewport.height);
+            const zoom = Number.parseFloat(getComputedStyle(document.body).zoom) || 1;
+            return Number.parseFloat(getComputedStyle(el).paddingBottom) * zoom >= covered - 1;
+        })).toBe(true);
         await expect(page.locator('.or3-palette-preview')).toBeHidden();
         await expectSearchChoicesVisible(page);
         await captureChat(page, info, `modal-${theme}-light-390x844-keyboard-search`);
@@ -1130,6 +1157,9 @@ test.describe('responsive modal layouts', () => {
                 });
                 const trigger = page.getByRole('button', { name: 'View Responsive preview.png', exact: true }).first();
                 await expect(trigger).toBeVisible({ timeout: 15_000 });
+                // The card swaps its loading button for the image button, so
+                // wait for the control that focus has to return to.
+                await expect(trigger.getByRole('img')).toBeVisible();
                 await trigger.focus();
                 await trigger.click();
                 const preview = page.getByRole('dialog', { name: 'Image preview', exact: true });
@@ -1143,6 +1173,9 @@ test.describe('responsive modal layouts', () => {
                 }
                 await page.setViewportSize({ width: 390, height: 320 });
                 await expectDialogFocusLoop(page, 'Image preview');
+                // Tabbing quickly leaves toolbar tooltips animating out, and a
+                // leaving tooltip is still the layer that receives Escape.
+                await expect(page.getByRole('tooltip')).toHaveCount(0);
                 await page.keyboard.press('Escape');
                 await expect(preview).toBeHidden();
                 await expect(trigger).toBeFocused();
@@ -1201,28 +1234,25 @@ async function openThemeStudio(page: Page, isMobile: boolean, path = '/chat'): P
         localStorage.removeItem('or3:user-theme-overrides:dark');
         localStorage.removeItem('or3:user-theme-accessibility');
     });
+    // The first-run card opens after an async storage read, so it can cover the
+    // page at any later step. Dismiss it whenever it first blocks an action.
+    const dismissWelcome = page.getByRole('button', { name: 'Dismiss welcome' });
+    await page.addLocatorHandler(dismissWelcome, () => dismissWelcome.click(), { times: 1 });
     await page.goto(path);
 
     const readyInput = path.startsWith('/docs/') ? 'Document title' : 'Message input';
     await expect(page.getByRole('textbox', { name: readyInput, exact: true }).first())
         .toBeVisible({ timeout: 30_000 });
-    const dismissWelcome = page.getByRole('button', { name: 'Dismiss welcome' });
-    if (await dismissWelcome.isVisible()) await dismissWelcome.click();
 
-    const dashboard = page.getByRole('button', {
+    // Phones open the dashboard from the navigation below the composer; the
+    // desktop rail keeps its own button.
+    const dashboardScope = isMobile
+        ? page.getByRole('navigation', { name: 'Chat navigation', exact: true })
+        : page;
+    const dashboard = dashboardScope.getByRole('button', {
         name: 'Dashboard',
         exact: true,
     });
-    if (isMobile) {
-        const openSidebar = page.getByRole('button', {
-            name: 'Open sidebar',
-            exact: true,
-        });
-        await expect(openSidebar).toBeVisible({ timeout: 30_000 });
-        await openSidebar.click();
-        await expect.poll(async () => (await dashboard.boundingBox())?.x ?? -1)
-            .toBeGreaterThanOrEqual(0);
-    }
     await expect(dashboard).toBeVisible({ timeout: 30_000 });
     await dashboard.click();
 
@@ -1818,7 +1848,7 @@ for (const theme of themes) {
                         if (!viewport.mobile) {
                             await page
                                 .getByRole('button', {
-                                    name: 'Close',
+                                    name: 'Close dashboard',
                                     exact: true,
                                 })
                                 .click();
@@ -1988,18 +2018,34 @@ for (const mode of modes) test('empty chat: Blank ' + mode + ' cards fit continu
             // Card constraints are CSS pixels; rectangles include the app's zoom.
             const scale = bounds.width / pane.clientWidth;
             const violations: string[] = [];
+            // Phones keep three square shortcuts in a row. The desktop grid keeps
+            // its row until the cards would drop under their 130px minimum.
+            const phone = innerWidth < 768;
+            const home = pane.querySelector<HTMLElement>('.workspace-chat-home')!;
+            const rows = !phone && home.clientWidth < 414;
+            // Home scrolls above the composer when it cannot fit: short windows,
+            // and wide phones whose square shortcuts grow with the width. Ordinary
+            // sizes must show the shortcuts (its last row) without scrolling.
+            const scroller = pane.querySelector<HTMLElement>('.home-mobile-scroll, .home-desktop-scroll');
+            if (scroller) scroller.scrollTop = pane.clientHeight < 600 || phone && innerWidth > 440
+                ? scroller.scrollHeight : 0;
             if (cards.length !== 3 || wrapper.scrollHeight > wrapper.clientHeight + 1) violations.push(`pane ${paneIndex}: card count or wrapper scroll`);
             cards.forEach((card, i) => {
                 const r = card.getBoundingClientRect();
                 const copy = card.querySelector('.chat-empty-action-copy')!.getBoundingClientRect();
                 const previous = cards[i - 1]?.getBoundingClientRect();
-                const rows = pane.clientWidth < 900 && pane.clientHeight > 420;
+                // Under 400px tall (a phone keyboard's height, without the
+                // keyboard) a square shortcut can exceed the space left for
+                // Home. Its label must still be fully visible and tappable.
+                const visible = phone && innerHeight < 400 ? copy : r;
                 if (!(r.height >= 44 * scale - 0.5 && r.left >= bounds.left && r.right <= bounds.right &&
-                    r.top >= bounds.top && r.bottom <= composer.top - 6 * scale &&
+                    visible.top >= bounds.top && visible.bottom <= composer.top - 6 * scale &&
                     copy.top >= r.top + 6 * scale && copy.bottom <= r.bottom - 6 * scale &&
                     copy.left >= r.left + 6 * scale && copy.right <= r.right - 6 * scale &&
                     (!rows || (r.height <= 110 * scale + 0.5 && (!previous ||
-                        (Math.abs(r.x - previous.x) < 1 && r.y >= previous.bottom)))))) {
+                        (Math.abs(r.x - previous.x) < 1 && r.y >= previous.bottom)))) &&
+                    (rows || !previous ||
+                        (Math.abs(r.y - previous.y) < 1 && r.x >= previous.right)))) {
                     violations.push(JSON.stringify({ paneIndex, i, rows, paneWidth: pane.clientWidth, paneHeight: pane.clientHeight, card: r.toJSON(), copy: copy.toJSON(), composer: composer.toJSON(), bounds: bounds.toJSON(), previous: previous?.toJSON() }));
                 }
             });
@@ -2084,19 +2130,45 @@ for (const mode of modes) test('empty chat: Blank ' + mode + ' artwork, focus, a
         { width: 390, height: 320 },
     ]) {
         await page.setViewportSize(viewport); await expectComposerFits(page);
-        for (const button of await state.getByRole('button').all()) await expect(button).toBeInViewport({ ratio: 1 });
+        // On phones the start actions make way while the composer is focused.
+        // Check that, then leave the composer to lay out the actions themselves.
+        if (await input.evaluate(el => el.contains(document.activeElement))) {
+            await expect(state.getByRole('button', { name: 'Start a chat', exact: true })).toBeHidden();
+            await input.blur();
+        }
+        await expect(state.locator('[data-empty-chat-action]:visible')).toHaveCount(3);
+        const home = page.locator('.home-mobile-scroll:visible, .home-desktop-scroll:visible');
+        await home.evaluate(el => { el.scrollTop = 0; });
         if (viewport.width <= 440 && viewport.height >= 568) {
-            for (const description of await state.locator('.chat-empty-action-description').all()) await expect(description).toBeVisible();
-            await expect(state.locator('.chat-empty-action-chevron:visible')).toHaveCount(3);
-            const rows = await state.getByRole('button').evaluateAll(elements => elements.map(element => {
+            await expect(state.locator('.chat-empty-hero:visible')).toBeInViewport({ ratio: 1 });
+        }
+        // Only short windows may need Home scrolled to reach the shortcuts.
+        if (viewport.height < 600) await home.evaluate(el => { el.scrollTop = el.scrollHeight; });
+        for (const button of await state.getByRole('button').all()) {
+            // At keyboard-like heights the square can exceed Home's space;
+            // its label must still be completely visible.
+            const target = viewport.width <= 440 && viewport.height < 400
+                ? button.locator('.chat-empty-action-copy') : button;
+            await expect(target, `${viewport.width}x${viewport.height}`).toBeInViewport({ ratio: 1 });
+        }
+        if (viewport.width <= 440 && viewport.height >= 568) {
+            // Phones show three square shortcuts with short labels; the
+            // descriptions stay available to assistive technology only.
+            for (const description of await state.locator('.chat-empty-action-description').all()) await expect(description).toBeHidden();
+            await expect(state.locator('.chat-empty-action-chevron:visible')).toHaveCount(0);
+            for (const button of await state.locator('[data-empty-chat-action]').all()) {
+                await expect(button).toHaveAttribute('aria-description', /\S/);
+            }
+            const rows = await state.locator('[data-empty-chat-action]').evaluateAll(elements => elements.map(element => {
                 const r = element.getBoundingClientRect();
                 const copy = element.querySelector('.chat-empty-action-copy')!.getBoundingClientRect();
-                return { x: r.x, y: r.y, right: r.right, bottom: r.bottom,
-                    containsCopy: copy.top >= r.top + 6 && copy.bottom <= r.bottom - 6 && copy.right <= r.right - 20 };
+                return { y: r.y, x: r.x, right: r.right, width: r.width, height: r.height,
+                    containsCopy: copy.width > 0 && copy.top >= r.top && copy.bottom <= r.bottom &&
+                        copy.left >= r.left && copy.right <= r.right };
             }));
-            expect(rows.every(row => row.containsCopy), 'Every mobile card contains its complete title and description').toBe(true);
-            expect(rows.every((row, i) => i === 0 || (Math.abs(row.x - rows[0]!.x) < 1 && row.y >= rows[i - 1]!.bottom))).toBe(true);
-            await expect(state.locator('.chat-empty-hero:visible')).toBeInViewport({ ratio: 1 });
+            expect(rows.every(row => row.containsCopy), 'Every mobile shortcut contains its complete label').toBe(true);
+            expect(rows.every((row, i) => row.height >= 44 && (i === 0 ||
+                (Math.abs(row.y - rows[0]!.y) < 1 && row.x >= rows[i - 1]!.right)))).toBe(true);
         }
         await expect(input).toHaveText(draft);
         await captureChat(page, info, 'empty-chat-' + mode + '-' + viewport.width + 'x' + viewport.height);
@@ -2147,23 +2219,28 @@ test('empty chat: creation keeps the original draft and persists new resources',
     await captureChat(page, info, 'empty-chat-created-resources-draft');
 });
 
-for (const originalsAvailable of [true, false]) test(
-    originalsAvailable ? 'empty chat: missing responsive artwork falls back to originals'
+for (const installedAvailable of [true, false]) test(
+    installedAvailable ? 'empty chat: missing responsive artwork falls back to the installed copies'
         : 'empty chat: missing decoration keeps actions usable',
     async ({ page }, info) => {
-        await page.route('**/chat-artwork/**', route => route.abort());
-        if (!originalsAvailable) await page.route('**/bird-on-cloud.webp', route => route.abort());
+        // The smallest WebP copies are precached with the app; every other
+        // variant and the full originals are optional.
+        const installed = /\/chat-artwork\/(?:bird-on-cloud-480|blank-chat-background-768)\.webp$/;
+        await page.route('**/chat-artwork/**', route => installedAvailable && installed.test(route.request().url())
+            ? route.continue() : route.abort());
+        await page.route('**/bird-on-cloud.webp', route => route.abort());
         await openResponsiveChat(page, 'blank', 'light');
         await expect(page.locator('.chat-empty-state').getByRole('button', { name: 'Start a chat', exact: true })).toBeVisible();
         const hero = page.locator('.chat-empty-hero:visible');
-        if (originalsAvailable) {
+        if (installedAvailable) {
             await expect(hero).toBeVisible();
-            await expect.poll(() => hero.evaluate(image => (image as HTMLImageElement).naturalWidth)).toBe(1536);
-            expect(await hero.evaluate(image => new URL((image as HTMLImageElement).currentSrc).pathname)).toBe('/bird-on-cloud.webp');
+            await expect.poll(() => hero.evaluate(image => (image as HTMLImageElement).naturalWidth)).toBe(480);
+            expect(await hero.evaluate(image => new URL((image as HTMLImageElement).currentSrc).pathname))
+                .toBe('/chat-artwork/bird-on-cloud-480.webp');
             const background = page.locator('.chat-empty-background-image:visible');
-            await expect.poll(() => background.evaluate(image => (image as HTMLImageElement).naturalWidth)).toBe(1448);
+            await expect.poll(() => background.evaluate(image => (image as HTMLImageElement).naturalWidth)).toBe(768);
         } else await expect(hero).toHaveCount(0);
-        await captureChat(page, info, originalsAvailable ? 'empty-chat-original-fallback' : 'empty-chat-missing-hero');
+        await captureChat(page, info, installedAvailable ? 'empty-chat-installed-fallback' : 'empty-chat-missing-hero');
     },
 );
 

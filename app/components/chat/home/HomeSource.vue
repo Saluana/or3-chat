@@ -3,7 +3,7 @@ import { computed, ref, shallowRef, watch } from 'vue';
 import { useDocumentVisibility, useEventListener } from '@vueuse/core';
 import { discardSourceGrant, subscribeSource } from './widget-source-runtime';
 import { CLOUD_MUTATION_INTENT } from '~~/shared/sync/types';
-import { alertSignature, hasPreference, alertsEnabled, evaluateAlert, selectedOption, widgetStorage } from './widget-alerts';
+import { alertSignature, hasPreference, alertsEnabled, evaluateAlert, selectedOption, widgetStorage } from './widget-alert-state';
 import { sourceAddress, type WidgetSource, type WidgetPayload, type BindingValues } from '~~/shared/workspace-chat-home/source';
 
 const props = defineProps<{
