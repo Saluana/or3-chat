@@ -114,6 +114,9 @@ it.each([
     { change: 'added', current: [first, second], saved: [first] },
     { change: 'duplicate current name', current: [first, first] },
     { change: 'duplicate saved name', current: [first, second], saved: [first, first] },
+    { change: 'null saved entry', current: [first, second], saved: [null as unknown as ToolDefinition, second] },
+    { change: 'missing saved function', current: [first, second], saved: [{ type: 'function' } as ToolDefinition, second] },
+    { change: 'non-string saved name', current: [first, second], saved: [{ ...first, function: { ...first.function, name: 42 } } as unknown as ToolDefinition, second] },
     { change: 'schema', current: [second, { ...first, function: { ...first.function, parameters: { type: 'object' as const, required: ['id'] } } }] },
     { change: 'connector', current: [{ ...second, ui: { cloudConnector: { grant: 'grant', revision: 'changed' } } }, first] },
 ])('refuses a changed tool catalog ($change) before reopening the assistant', async ({ current, saved }) => {

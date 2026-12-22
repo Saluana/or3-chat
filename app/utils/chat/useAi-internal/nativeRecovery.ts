@@ -69,13 +69,15 @@ export function createNativeRecoveryCandidates() {
 
 // Deferred tool groups can finish registering in a different order after reload.
 // Restore the saved order, using only current definitions that still match one-to-one.
-function restoreToolOrder(current: ToolDefinition[], saved: ToolDefinition[]) {
+function restoreToolOrder(current: ToolDefinition[], saved: readonly (Partial<ToolDefinition> | null | undefined)[]) {
     if (current.length !== saved.length) return null;
     const byName = new Map(current.map(tool => [tool.function.name, tool]));
     if (byName.size !== current.length) return null;
     const ordered: ToolDefinition[] = [];
     for (const snapshot of saved) {
+        // A persisted checkpoint can contain incomplete or malformed tool entries.
         const name = snapshot?.function?.name;
+        if (!snapshot || typeof name !== 'string') return null;
         const tool = byName.get(name);
         if (!tool || !toolDefinitionEquals(tool, snapshot)
             || !cloudConnectorBindingEquals(tool.ui?.cloudConnector, snapshot.ui?.cloudConnector)) return null;
