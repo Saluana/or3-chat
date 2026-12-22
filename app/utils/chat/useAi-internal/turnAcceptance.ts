@@ -5,7 +5,7 @@ import type { UseMultiPaneApi } from '~/composables/core/useMultiPane';
 import type { WorkspaceOperationScope } from '~/utils/chat/workspace-access';
 import type { ChatMessage, ContentPart, SendMessageParams, SendResult } from '~/utils/chat/types';
 import type { confirmLossyRequest } from '~/utils/chat/lossy-request';
-import { createThreadInDb, prepareThreadCreate, type CreateThreadContext } from '~/db/threads';
+import { prepareThreadCreate, type CreateThreadContext } from '~/db/threads';
 import { appendTurnMessagesToDb } from '~/db/messages';
 import { getDb, getWorkspaceGeneration } from '~/db/client';
 import { getKvRecordByName, setKvByName } from '~/db/kv';
@@ -87,7 +87,7 @@ export async function acceptUserTurn(input: {
     async function bindThread(id: string) {
         requestScope.threadId = id;
         threadIdRef.value = id;
-        // Bind thread to active pane immediately (before first user message hook) if multi-pane present.
+        // Bind the pane only once the thread and first turn have committed together.
         try {
             const mpApi = (globalThis as GlobalWithPaneApi)
                 .__or3MultiPaneApi;
@@ -134,19 +134,10 @@ export async function acceptUserTurn(input: {
             system_prompt_id: firstTurnPromptId ?? (newPromptSelection || null),
         };
         const threadContext = { hooks, limits: ports.limits };
-        if (connectorDraft || firstTurnPromptId) {
-            pendingThread = await prepareThreadCreate(db, threadInput, { ...threadContext, requireAbsent: true, assertCurrent });
-            threadToSave = pendingThread.value.id;
-        } else {
-            threadToSave = (await createThreadInDb(db, threadInput, threadContext)).id;
-        }
+        pendingThread = await prepareThreadCreate(db, threadInput, { ...threadContext, requireAbsent: true, assertCurrent });
+        threadToSave = pendingThread.value.id;
         if (requestScope.cancelled) {
             return { result: { status: 'aborted', requestId, reason: 'aborted' } };
-        }
-        // A later new draft in this tab inherits the dashboard default.
-        if (!pendingThread) {
-            await clearDraftToolPreferences();
-            await bindThread(threadToSave);
         }
     }
     const requestThreadId = threadToSave;

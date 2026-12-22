@@ -1,12 +1,12 @@
 <template>
     <ChatComposerShell
-        id="chat-input-main"
+        data-chat-input
         ref="composerShell"
         size="sm"
         :class="[
             isDragging
-                ? 'border-blue-500 bg-blue-50 dark:bg-blue-900/20'
-                : 'hover:border-(--md-primary) focus-within:border-(--md-primary) dark:focus-within:border-gray-600',
+                ? 'border-primary bg-primary/10'
+                : 'hover:border-(--md-primary) focus-within:border-(--md-primary)',
             loading ? 'opacity-90 pointer-events-auto' : '',
             {
                 'chat-input-main--multiline': editorMultiline,
@@ -189,6 +189,7 @@
                                 <template #content>
                                     <ChatSettingsPopover
                                         :key="props.paneId"
+                                        :restore-version="restoreSavedVersion"
                                         :sheet="isMobile"
                                         :container-width="containerWidth"
                                         :loading="loading"
@@ -382,7 +383,7 @@
                 <img
                     :src="image.url"
                     :alt="'Uploaded Image ' + (image.displayIndex + 1)"
-                    class="chat-input-attachment-image w-full h-full object-cover rounded-[var(--md-border-radius-small,var(--md-border-radius))] shadow-sm border-[length:var(--md-border-width)] border-gray-200 dark:border-gray-700"
+                    class="chat-input-attachment-image w-full h-full object-cover rounded-[var(--md-border-radius-small,var(--md-border-radius))] shadow-sm border-[length:var(--md-border-width)] border-default"
                     @click.stop
                 />
                 <UButton
@@ -394,7 +395,7 @@
                 />
                 <div
                     :id="`${attachmentNameId}-${image.index}`"
-                    class="chat-input-attachment-image-name absolute bottom-0 left-0 right-0 bg-black/70 text-white text-[11px] p-1 truncate group-hover:opacity-100 opacity-0 transition-opacity duration-[var(--app-motion-duration-medium,200ms)] ease-[var(--app-motion-easing-standard,ease)] rounded-b-[var(--md-border-radius-small,var(--md-border-radius))]"
+                    class="chat-input-attachment-image-name absolute bottom-0 left-0 right-0 bg-(--md-inverse-surface)/80 text-(--md-inverse-on-surface) text-[11px] p-1 truncate group-hover:opacity-100 opacity-0 transition-opacity duration-[var(--app-motion-duration-medium,200ms)] ease-[var(--app-motion-easing-standard,ease)] rounded-b-[var(--md-border-radius-small,var(--md-border-radius))]"
                 >
                     {{ image.name }}
                 </div>
@@ -479,7 +480,7 @@
         <div
             v-if="isDragging"
             :class="[
-                'chat-input-drag-and-drop-overlay absolute inset-0 bg-blue-50 dark:bg-blue-900/20 border-blue-500 flex items-center justify-center z-50',
+                'chat-input-drag-and-drop-overlay absolute inset-0 bg-primary/10 border-primary flex items-center justify-center z-50',
                 dragOverlayProps?.class || '',
             ]"
             :data-theme-target="dragOverlayProps?.['data-theme-target']"
@@ -488,9 +489,9 @@
             <div class="text-center">
                 <UIcon
                     :name="iconUpload"
-                    class="w-12 h-12 mx-auto mb-3 text-blue-500"
+                    class="w-12 h-12 mx-auto mb-3 text-primary"
                 />
-                <p class="text-blue-600 dark:text-blue-400 text-sm font-medium">
+                <p class="text-primary text-sm font-medium">
                     Drop files to attach
                 </p>
             </div>
@@ -518,7 +519,7 @@ import { useWorkspaceModels } from '~/composables/chat/useWorkspaceModels';
 import { useChatConnectorsRead } from '~/composables/connectors/connector-bridge';
 import { useChatToolPreferences } from '~/composables/chat/useChatToolPreferences';
 import { openRouterToolCapability, stripLegacyThinkingSuffix } from '~~/shared/openrouter/selection';
-import { presentError } from '~~/shared/errors';
+import { errorDiagnostics, presentError } from '~~/shared/errors';
 import { claimAutomaticCompaction, CompactionError } from '~/db/compaction';
 import { useContextPreview } from '~/composables/chat/useContextPreview';
 import ResponsiveSettingsSurface from '~/components/ui/ResponsiveSettingsSurface.vue';
@@ -579,7 +580,7 @@ import {
     registerPaneInput,
     unregisterPaneInput,
 } from '~/composables/chat/useChatInputBridge';
-import type { ImageSettings, UploadedImage } from '~/components/chat/chat-input/types';
+import type { UploadedImage } from '~/components/chat/chat-input/types';
 import type { ChatInputSendPayload } from './chat-input/send-payload';
 import { releaseAttachment, useChatInputAttachments } from '~/components/chat/chat-input/useChatInputAttachments';
 import { importChatTextAttachment, type StoredAttachmentSource } from '~/components/chat/file-upload-utils';
@@ -1089,7 +1090,10 @@ async function initializeEditor(replaceExisting = false) {
                 }
                 if (next.length) extensions = next;
             }
-        } catch {}
+        } catch (error) {
+            console.warn('[composer] Editor extension failed', errorDiagnostics(error));
+            toast.add({ title: 'Some editor extensions could not load', color: 'warning' });
+        }
         if (componentDisposed || build !== editorBuild || fallbackComposing) return;
 
         const nextEditor = new TipTapEditor({
@@ -1115,7 +1119,6 @@ async function initializeEditor(replaceExisting = false) {
                 if (nextText || promptText.value) noteDraftEdit(true);
                 promptText.value = nextText;
                 if (!restoringDraft.value) scheduleDraftCapture(props.tabId);
-                autoResize();
             },
             content: '',
         });
@@ -1189,7 +1192,8 @@ async function initializeEditor(replaceExisting = false) {
             }
         }
     } catch (err) {
-        // Silently handle TipTap init failure
+        console.error('[composer] Editor initialization failed', errorDiagnostics(err));
+        if (!componentDisposed) toast.add({ title: 'Using the basic message editor', color: 'warning' });
     }
 }
 
@@ -1298,11 +1302,9 @@ function openModelCatalogFromSettings() {
 
 const emit = defineEmits<{
     (e: 'send', payload: ChatInputSendPayload): void;
-    (e: 'prompt-change', value: string): void;
     (e: 'image-add', image: UploadedImage): void;
     (e: 'image-remove', index: number): void;
     (e: 'model-change', model: string): void;
-    (e: 'settings-change', settings: ImageSettings): void;
     (e: 'trigger-file-input'): void;
     (e: 'pending-prompt-selected', promptId: string | null): void;
     (e: 'stop-stream'): void; // New event for stopping the stream
@@ -1345,7 +1347,6 @@ async function resetModel() {
 const attachmentProject = useChatProjectOwner(() => props.threadId);
 const promptText = ref('');
 // Fallback textarea ref (used while TipTap not yet integrated / or fallback active)
-const textareaRef = ref<HTMLTextAreaElement | null>(null);
 const editor = ref<Editor | null>(null);
 // The placeholder callback only runs on editor transactions; nudge one when
 // the session resolves so an empty composer updates without a keystroke.
@@ -1376,7 +1377,8 @@ async function handleComposerAction(entry: ComposerActionEntry) {
     try {
         await entry.action.handler(composerActionContext());
     } catch (error) {
-        // Silently handle composer action failure
+        console.error('[composer] Action failed', { action: entry.action.id, pluginId: entry.action.pluginId, error: errorDiagnostics(error) });
+        toast.add({ title: 'Action failed', description: 'Please try again.', color: 'error' });
     }
 }
 
@@ -1387,7 +1389,6 @@ const {
     settingsButtonProps,
     composerActionButtonProps,
     mainContainerProps,
-    containerProps,
     editorProps,
     attachmentPdfContainerProps,
     attachmentTextContainerProps,
@@ -1439,11 +1440,6 @@ const {
 const failedAttachmentNames = computed(() => attachments.value
     .filter(attachment => attachment.status === 'error')
     .map(attachment => attachment.name));
-const imageSettings = ref<ImageSettings>({
-    quality: 'medium',
-    numResults: 2,
-    size: '1024x1024',
-});
 const previewModels = useModelStore();
 const previewModel = computed(() => appendModelVariant(stripLegacyThinkingSuffix(selectedModel.value), modelVariant.value));
 const previewReasoning = computed(() => {
@@ -1618,7 +1614,6 @@ function draftComposerSettings(tabId: string) {
         modelVariant: modelVariant.value,
         thinkingEnabled: thinkingEnabled.value,
         reasoningEffort: reasoningEffort.value,
-        imageSettings: { ...imageSettings.value },
     };
 }
 
@@ -1655,6 +1650,16 @@ function saveDraftNow(): void {
     clearDraftCaptureTimer();
     captureDraft();
     void tabDrafts.flush();
+}
+
+async function restoreSavedVersion(row: import('~/db/client').WorkspaceDraftVersionRow) {
+    const current = await flushConnectorRecoveryDraft();
+    const tabId = props.tabId!;
+    await tabDrafts.restoreVersion(tabId, row, draftScope, current);
+    if (!current()) return;
+    await restoreDraft(tabId);
+    if (draftRestoreFailed) throw new Error('Draft could not be loaded.');
+    chatSettingsOpen.value = false;
 }
 
 async function flushConnectorRecoveryDraft(): Promise<() => boolean> {
@@ -1820,9 +1825,10 @@ async function restoreComposerDraft(tabId: string | undefined, retry: boolean): 
                         ? 'online'
                         : undefined)
             ));
-            thinkingEnabled.value = draft.composer.thinkingEnabled;
-            reasoningEffort.value = draft.composer.reasoningEffort;
-            imageSettings.value = { ...draft.composer.imageSettings };
+            if (!props.threadId) {
+                thinkingEnabled.value = draft.composer.thinkingEnabled;
+                reasoningEffort.value = draft.composer.reasoningEffort;
+            }
         } else {
             // New chat: apply the dashboard default variant.
             try {
@@ -1870,7 +1876,6 @@ async function restoreComposerDraft(tabId: string | undefined, retry: boolean): 
             restoringDraft.value = false;
             draftHydrated = restored;
             if (restored) requestConnectorStarter(draftEditRevision === revisionBeforeLoad ? pendingStarter : undefined);
-            autoResize();
             // Publish concurrent edits before another reader can pick up the stale
             // snapshot. The draft store still batches the IndexedDB write.
             if (editedDuringRestore || (revisionAfterContent !== undefined && draftEditRevision !== revisionAfterContent)) {
@@ -1912,7 +1917,7 @@ watch([attachments, largeTextBlocks], () => scheduleDraftCapture(props.tabId), {
     deep: true,
 });
 watch(
-    [selectedModel, modelVariant, thinkingEnabled, reasoningEffort, imageSettings, stagedPromptId],
+    [selectedModel, modelVariant, thinkingEnabled, reasoningEffort, stagedPromptId],
     () => scheduleDraftCapture(props.tabId),
     { deep: true }
 );
@@ -2019,19 +2024,6 @@ useResizeObserver(attachmentTray, measureAttachmentScroll);
 watch(() => imageAttachments.value.length + fileAttachments.value.length + largeTextBlocks.value.length,
     measureAttachmentScroll, { flush: 'post' });
 
-// hiddenFileInput removed
-// hiddenFileInputListener removed
-const showSettingsDropdown = ref(false);
-
-const autoResize = async () => {
-    await nextTick();
-    if (textareaRef.value) {
-        textareaRef.value.style.height = 'auto';
-        textareaRef.value.style.height =
-            Math.min(textareaRef.value.scrollHeight, 384) + 'px';
-    }
-};
-
 // Multiline drafts get the full composer width; the layout returns to one
 // line only once the draft is cleared, so wrapping cannot flip it back and forth.
 const editorContainer = ref<HTMLElement | null>(null);
@@ -2083,11 +2075,6 @@ onBeforeUnmount(() => {
     editorResizeObserver?.disconnect();
     if (multilineFrame) cancelAnimationFrame(multilineFrame);
 });
-
-const handlePromptInput = () => {
-    emit('prompt-change', promptText.value);
-    autoResize();
-};
 
 const triggerFileInput = () => {
     emit('trigger-file-input');
@@ -2194,7 +2181,8 @@ const attachmentWarningButton = ref<InstanceType<typeof AttachmentCompatibilityP
 const compatibilityConnectors = useChatConnectorsRead(toolScope, composerTools);
 const projectToolSettings = useChatProjectToolSettings(() => props.threadId);
 const selectedToolDefinitions = computed(() => contextTools.getEnabledDefinitions(
-    { workspaceId: getActiveWorkspaceId(), threadId: props.threadId ?? null },
+    // Match send admission in a local workspace, where the database id is null.
+    { workspaceId: getActiveWorkspaceId() ?? 'local', threadId: props.threadId ?? null },
     compatibilityConnectors.preferences.value,
 ));
 const needsToolCompatibility = computed(() => openRouterToolCapability(compatibilityModel.value) !== 'supported');
@@ -2320,7 +2308,7 @@ watch([() => props.threadId, () => props.contextRevision, selectedModel, modelVa
     () => contextTools.listTools.value.map((tool) => [tool.definition, tool.enabled.value])], invalidateContextDecision);
 // Attachment processing mutates the existing array and its pending/hash fields.
 // A shallow ref watch misses those changes and leaves an obsolete decision visible.
-watch([quotes, attachments, largeTextBlocks, imageSettings], invalidateContextDecision, { deep: true });
+watch([quotes, attachments, largeTextBlocks], invalidateContextDecision, { deep: true });
 function clearSubmittedDraft() {
     clearDraftCaptureTimer();
     if (isMobile.value && inputActive.value && editor.value?.isFocused) editor.value.view.dom.blur();
@@ -2337,7 +2325,6 @@ function clearSubmittedDraft() {
         attachmentTrayRevision.value++;
         replaceDraft([], []);
     }
-    void autoResize();
 }
 
 async function handleSend(decision: { inspectLossyRequest?: boolean; lossyConfirmation?: import('~/utils/chat/lossy-request').LossyRequestPreview } = {}, explicitText?: string): Promise<SendResult> {
@@ -2438,7 +2425,6 @@ const performSend = async (decision: { inspectLossyRequest?: boolean; lossyConfi
         const submittedWorkspaceGeneration = getWorkspaceGeneration();
         const submittedSettings = {
             model: selectedModel.value,
-            settings: { ...imageSettings.value },
             modelVariant: modelVariant.value,
             thinkingEnabled: thinkingEnabled.value && modelSupportsThinking.value,
             reasoningEffort: thinkingEnabled.value && modelSupportsThinking.value ? reasoningEffort.value ?? null : null,
@@ -2521,7 +2507,6 @@ const performSend = async (decision: { inspectLossyRequest?: boolean; lossyConfi
                     syncFallbackElementText(submittedText);
                 }
                 replaceDraft(submittedAttachments, submittedLargeTexts);
-                void autoResize();
             } else if (accepted && saved && current === saved) {
                 // A tab can leave and return during admission. Clear a restored
                 // copy only if the user hasn't edited it in the meantime.
@@ -2625,7 +2610,6 @@ function setText(t: string) {
             if (t) void ensureEditorInitialized();
         }
     } catch {}
-    autoResize();
 }
 function focus() {
     if (editor.value) {

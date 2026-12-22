@@ -130,14 +130,15 @@ release integration. Install it from a packed tarball:
 # From an SDK checkout with its build dependencies installed:
 cd <path-to-sdk-checkout>
 mkdir -p /absolute/path/to/external-workspace
-bun pm pack --destination /absolute/path/to/external-workspace
+bun run pack:local --destination /absolute/path/to/external-workspace
 cd /absolute/path/to/external-workspace
 printf '{"private":true,"type":"module"}\n' > package.json
 bun add ./or3-plugin-sdk-*.tgz
 ```
 
 Bun 1.3.6 or newer must be on PATH for the CLI, bundling and starter tests.
-The library also supports Node.js 24.24.0 or newer on the 24.x line. The tarball ships prebuilt ESM + type declarations under
+Vue is an optional peer for Vue integrations. Portable clients do not need
+Vue installed to run. The library also supports Node.js 24.24.0 or newer on the 24.x line. The tarball ships prebuilt ESM + type declarations under
 `dist/`; no TypeScript toolchain is required to consume it. The
 developer-oriented `src/` is included for source inspection.
 
@@ -193,9 +194,19 @@ the method returns a promise). Namespace presence does not establish operation
 support. Check the host's advertised features and grants, and still handle a
 refusal from each call.
 
+Use `createPluginTestHost()` for trusted packages and `createPortableTestHost()`
+for workers. Their default grants follow the host registry by trust mode.
+The trusted harness rejects unavailable grants and returns `unsupported` for
+`files.pick()`. Use `simulateUnqualified: true` only to exercise synthetic
+fixtures, including a file picker or workspace switching.
+
 The lightweight portable test host records `client.emit()` as outbound only.
-Use `host.emitHostEvent(name, payload)` to deliver a host-origin event; it copies
-payloads and does not loop plugin-origin events back into subscriptions.
+Only `host.emitHostEvent('settings.changed', payload)` is supported.
+Portable `workspace.onChange` and generic `events.on` are unavailable. The
+test transport enforces eight concurrent calls. SDK clients queue excess work,
+count queue time toward explicit deadlines, and accept an AbortSignal in call
+options. Network failures map to retryable `network-error` and backpressure to
+retryable `host-unavailable`. Never retry uncertain paid work automatically.
 Raw grant denials use the wire code `grant-denied`, which the SDK maps to
 `permission-denied`. Real-broker conformance covers cancellation, deadlines,
 in-flight limits and replacement across captured databases; the fake does not
@@ -366,10 +377,9 @@ OR3 repository for the full rule set.
 
 - The repository checkout exposes `exports` that resolve to `./src/*.ts` so the
   OR3 host can consume the live source.
-- `bun pm pack` runs `scripts/build.mjs` (Bun bundler + `tsc --emitDeclarationOnly`)
-  and `scripts/publish-manifest.mjs`, which rewrites the publish `exports` to
-  `./dist/*` for the tarball only, then restores the repository manifest. The package manager
-  does not apply `publishConfig.exports`, so this prepack rewrite is required.
+- `bun run pack:local --destination <directory>` builds and packs a temporary
+  copy with compiled `./dist/*` exports. The source manifest is never rewritten.
+  Use this command for local SDK tarballs so consumers receive built exports.
 - The published subpaths and the JavaScript build entries live together in
   `scripts/publish-entries.mjs`, and `tests/unit/plugin-sdk-publish-surface.test.ts`
   fails if a published subpath is not built: declarations are emitted for every
@@ -393,3 +403,10 @@ Portable plugins can declare `libraryCategory` in their V2 manifest to group the
 Declare the required feature in the portable profile. `or3-portable-keypad-v1` enables `ui.keypad(options)` with keyboard and touch input. `or3-portable-audio-recorder-v1` enables `ui.audioRecorder()` for a user-initiated microphone capture into workspace Files. Request `media.microphone.record` for the recorder and `recordings.metadata.read` for a tool marked `recordingMetadata: true`. Set `requiresChatOptIn: true` on tools that need an explicit per-chat selection. See [the authoring guide](../../public/_documentation/plugins/add-features.md#keypads-and-microphone-recording).
 
 Require `or3-isolated-pane-v1` to ship a package-owned interface. Use `ui.pane({ id, tree, stylesheet })`, handle `runtime.pane` in the isolated worker, and use semantic theme tokens. The host validates the tree and patches it in a script-disabled frame. Audio capture, playback and metadata each have a separate reviewed permission. See [the working example and media contract](../../public/_documentation/plugins/add-features.md#package-owned-isolated-panes).
+
+## License
+
+The SDK, its CLI and its starter templates are [MIT licensed](LICENSE). That
+license doesn't limit which license you choose for your plugin, free or paid.
+`or3-plugin build` bundles SDK code into portable plugins, so include the SDK's
+`LICENSE` text in your `THIRD_PARTY_NOTICES`. The OR3 Chat app itself is GPL-3.0.

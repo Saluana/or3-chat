@@ -22,7 +22,7 @@ const OPENROUTER_OPERATIONS: readonly ApprovedConnectionOperation[] = [
             scopes: ['models:read'],
             idempotent: true,
             readOnly: true,
-            maxResponseBytes: 512 * 1024,
+            maxResponseBytes: 2 * 1024 * 1024,
             classification: 'read',
             responseFields: ['data', 'object'],
             description: 'List available models (read-only; used as the setup test)',

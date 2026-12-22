@@ -858,6 +858,7 @@ async function startPortableClient(input: ActivatePortableInput, epoch: number, 
     const launch = {
         release: {
             releaseId: descriptor.artifact.packageDigest,
+            version: descriptor.version,
             pluginId,
             packageTreeSha256: descriptor.artifact.packageDigest,
             clientEntryDigest: clientEntry.digest,

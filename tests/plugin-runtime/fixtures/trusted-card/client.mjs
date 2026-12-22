@@ -7,6 +7,7 @@ export default {
             kind: 'chat.tool.client',
             id: 'fixture_trusted',
             definition: {
+                handler: async () => '{}',
                 type: 'function',
                 function: {
                     name: 'fixture_trusted',

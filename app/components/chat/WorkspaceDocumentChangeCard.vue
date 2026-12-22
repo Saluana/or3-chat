@@ -78,7 +78,7 @@ async function refresh(review = false) {
     } catch (caught) {
         if (disposed || generation !== refreshGeneration) return;
         error.value = presentError(caught, { fallbackMessage: 'This change is unavailable.' }).message;
-        stale.value = /document changed|proposal.*new read/iu.test(caught instanceof Error ? caught.message : "");
+        stale.value = caught instanceof Error && 'code' in caught && caught.code === 'stale_document_change';
         if (!stale.value) available.value = false;
         emit('resize');
     }
@@ -113,7 +113,7 @@ async function act(action: 'apply' | 'undo' | 'discard') {
         open.value = false;
     } catch (caught) {
         error.value = presentError(caught, { fallbackMessage: 'This change could not be saved.' }).message;
-        stale.value = /changed|later/iu.test(caught instanceof Error ? caught.message : "");
+        stale.value = caught instanceof Error && 'code' in caught && caught.code === 'stale_document_change';
         // Re-read host state: a post-commit notification/navigation failure cannot claim unsaved content.
         await refresh();
     } finally { busy.value = false; emit('resize'); }
@@ -161,18 +161,30 @@ onMounted(async () => {
         subscription?.unsubscribe();
         emit('resize');
     });
-    const module = await import('~/utils/chat/workspace-document-change');
+    await connect();
+});
+async function connect() {
+    const generation = ++refreshGeneration;
+    error.value = '';
+    subscription?.unsubscribe();
     try {
+        const module = await import('~/utils/chat/workspace-document-change');
         const { scope } = await module.loadWorkspaceDocumentChange(props.receipt);
-        if (disposed) return;
+        if (disposed || generation !== refreshGeneration) return;
+        scope.assertCurrent();
         subscription = liveQuery(async () => {
             await scope.db.messages.get(props.receipt.messageId);
             await scope.db.posts.get(props.receipt.documentId);
             return true;
         }).subscribe({ next: () => { if (!busy.value) void refresh(open.value); }, error: () => { available.value = false; } });
         await refresh();
-    } catch { available.value = false; }
-});
+    } catch {
+        if (disposed || generation !== refreshGeneration) return;
+        available.value = false;
+        error.value = 'Could not load this document change.';
+        emit('resize');
+    }
+}
 onBeforeUnmount(() => { disposed = true; refreshGeneration += 1; stop?.(); subscription?.unsubscribe(); });
 </script>
 
@@ -181,6 +193,7 @@ onBeforeUnmount(() => { disposed = true; refreshGeneration += 1; stop?.(); subsc
         <p class="font-medium text-[var(--md-on-surface)]">{{ receipt.source.title }}</p>
         <p role="status" class="mt-1 text-xs text-[var(--md-on-surface-variant)]" :class="{ 'or3-loading-delay': statusLoading }">{{ status }}</p>
         <div class="mt-2 flex flex-wrap gap-2">
+            <UButton size="touch" v-if="!available && error" label="Retry" color="neutral" variant="outline" class="min-h-11" @click="connect" />
             <UButton size="touch" v-if="pending" label="Review changes" color="neutral" variant="outline" class="min-h-11" :disabled="busy || !available || stale" @click="review" />
             <UButton size="touch" v-if="pending && stale" label="Update proposal" color="neutral" variant="outline" :disabled="busy || !available || requestPrepared" @click="updateProposal" />
             <UButton size="touch" v-if="pending" label="Discard" color="neutral" variant="ghost" class="min-h-11" :disabled="busy || !available" @click="act('discard')" />

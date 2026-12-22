@@ -235,7 +235,7 @@ export class ContinuationOwnershipLost extends Error {
 export async function continueMessageImpl(
     ctx: ContinueMessageContext,
     messageId: string,
-    modelOverride?: string
+    modelOverride?: string, options?: import('~/utils/chat/types').ChatReasoningOptions
 ): Promise<void> {
     if (ctx.request.phase.value !== 'admitted' || !ctx.threadIdRef.value)
         return;
@@ -375,7 +375,7 @@ export async function continueMessageImpl(
             });
         });
 
-        const selection = resolveOpenRouterLegacySelection({ model: modelOverride || ctx.defaultModelId });
+        const selection = resolveOpenRouterLegacySelection({ thinking: options?.thinking, model: modelOverride || ctx.defaultModelId });
         const beforeSend = 'ai.chat.messages:filter:before_send';
         const builtin = getBuiltinMentionFilter();
         const unchanged = ctx.hooks.captureFilterChain?.([beforeSend]);
@@ -424,7 +424,7 @@ export async function continueMessageImpl(
             selection.requestModel;
         // As in send, the filtered model's metadata owns the reasoning options.
         const reasoning = selection.thinking
-            ? resolveReasoningConfig({ model: ctx.catalogModel?.(modelId), enabled: true }) : undefined;
+            ? resolveReasoningConfig({ model: ctx.catalogModel?.(modelId), enabled: true, effort: options?.reasoningEffort }) : undefined;
         if (!ownsThread()) return;
         const resolvedPolicy = await ctx.resolveContextPolicy?.(modelId, continuationAbortController.signal);
         if (!resolvedPolicy) throw new ChatContextAdmissionError({ ok: false, code: 'model_metadata_unavailable' });
@@ -757,6 +757,7 @@ export async function continueMessageImpl(
         };
 
         innerStreamLifecycleStarted = true;
+        let skippedImages = 0;
         let finalProgressStarted = false;
         try {
             for await (const ev of stream) {
@@ -808,7 +809,7 @@ export async function continueMessageImpl(
                         current.file_hashes = [...assistantFileHashes];
                         publishMetadata();
                         writeCoalescer.markDirty(placeholder.length);
-                    }
+                    } else skippedImages++;
                 }
 
                 const progress = writeCoalescer.scheduleFlush();
@@ -817,6 +818,11 @@ export async function continueMessageImpl(
 
             stopHeartbeat();
             appendTextDelta(continuationNormalizer.finish());
+            if (skippedImages) {
+                const note = `\n\n${skippedImages} generated ${skippedImages === 1 ? 'image was' : 'images were'} not saved. This workspace allows ${chatLimits.generatedImages} per reply.`;
+                appendTextDelta(note);
+                writeCoalescer.markDirty(note.length);
+            }
             finalProgressStarted = true;
             await writeCoalescer.flush();
 

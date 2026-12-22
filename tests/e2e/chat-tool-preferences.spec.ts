@@ -62,7 +62,7 @@ test('chat tool suspension preserves selections, defaults and draft ownership ac
     await expect(page.getByRole('alert').filter({ hasText: 'Couldn’t save this change. Try again.' })).toBeVisible();
     await expect(master).toBeChecked();
     await page.getByRole('button', { name: /^Other/ }).click();
-    const categoryToggle = page.locator('#chat-tools-all');
+    const categoryToggle = page.locator('[id$="-chat-tools-all"]');
     await expect(categoryToggle).toBeChecked();
     await setSwitch(categoryToggle, false);
     await expect(page.getByRole('switch', { name: 'Enable test fail', exact: true })).not.toBeChecked();

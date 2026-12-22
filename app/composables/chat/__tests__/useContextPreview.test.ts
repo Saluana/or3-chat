@@ -1,14 +1,18 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { computed, effectScope, nextTick, ref } from 'vue';
 
+const registry = vi.hoisted(() => ({
+    workspace: vi.fn((): string | null => 'workspace'),
+    definitions: vi.fn((): unknown[] => []),
+}));
 const mocks = vi.hoisted(() => ({ projection: vi.fn(), countTokens: vi.fn(async (text: string) => text.length), db: { file_meta: { get: vi.fn() } }, generation: 1, listener: undefined as undefined | (() => void), settings: undefined as any }));
-vi.mock('~/db/client', () => ({ getDb: () => mocks.db, getWorkspaceGeneration: () => mocks.generation, getActiveWorkspaceId: () => 'workspace', subscribeActiveWorkspaceDb: (fn: () => void) => { mocks.listener = fn; return () => {}; } }));
+vi.mock('~/db/client', () => ({ getDb: () => mocks.db, getWorkspaceGeneration: () => mocks.generation, getActiveWorkspaceId: registry.workspace, subscribeActiveWorkspaceDb: (fn: () => void) => { mocks.listener = fn; return () => {}; } }));
 vi.mock('../useAiSettings', () => ({ useAiSettings: () => ({ settings: mocks.settings, ensureLoaded: async () => {} }) }));
 vi.mock('../useModelStore', () => ({ useModelStore: () => ({ catalog: ref([]), favoriteModels: ref([]), refreshModels: async () => {}, resolveContextModel: async () => ({ ok: true, modelId: 'model', metadata: { context_length: 100000 }, source: 'openrouter-cache' }) }) }));
 vi.mock('../useChatToolPreferences', () => ({
     useChatToolPreferences: vi.fn(() => ({ preferences: ref({}), ready: ref(true) })),
 }));
-vi.mock('~/utils/chat/tool-registry', () => ({ useToolRegistry: () => ({ listTools: ref([]), getEnabledDefinitions: () => [] }) }));
+vi.mock('~/utils/chat/tool-registry-store', () => ({ useToolRegistryRead: () => ({ listTools: ref([]), getEnabledDefinitions: registry.definitions }) }));
 vi.mock('~/utils/chat/tool-preferences', () => ({ readChatToolPreferences: vi.fn(async () => ({})) }));
 vi.mock('~/utils/chat/compaction/history', () => ({ resolveThreadProjection: mocks.projection }));
 vi.mock('~/utils/chat/transcript', () => ({ storedMessagesToCanonicalTranscript: (rows: unknown) => rows, projectTranscriptForOpenRouter: (rows: unknown) => rows }));
@@ -58,6 +62,36 @@ describe('context preview history caching', () => {
             await preview.refresh();
             expect(readChatToolPreferences).toHaveBeenCalledWith(mocks.db, 'saved', 'draft-two');
         } finally { scope.stop(); }
+    });
+
+    it('counts only the provider tool schema for a saved local chat with routing on or off', async () => {
+        const scope = effectScope();
+        registry.workspace.mockReturnValue(null);
+        registry.definitions.mockReturnValue([{ type: 'function', runtime: 'client',
+            function: { name: 'workspace_search', description: 'Search files', parameters: { type: 'object', properties: {} } } }]);
+        try {
+            mocks.settings.value.experimentalToolRouting = true;
+            const preview = scope.run(() => useContextPreview({ threadId: 'saved', model: 'model', text: 'draft' }))!;
+            const counted = async () => {
+                mocks.countTokens.mockClear();
+                await preview.refresh();
+                expect(preview.state.value.admission?.ok).toBe(true);
+                return mocks.countTokens.mock.calls.map(([text]) => text).join(' ');
+            };
+            const routed = await counted();
+            expect(registry.definitions).toHaveBeenCalledWith({ workspaceId: 'local', threadId: 'saved' }, expect.anything());
+            expect(routed).toContain('or3_find_or_use');
+            expect(routed).not.toContain('workspace_search');
+            mocks.settings.value.experimentalToolRouting = false;
+            await nextTick();
+            const direct = await counted();
+            expect(direct).toContain('workspace_search');
+            expect(direct).not.toContain('or3_find_or_use');
+        } finally {
+            scope.stop();
+            registry.workspace.mockReturnValue('workspace');
+            registry.definitions.mockReturnValue([]);
+        }
     });
 
     it('defers previews while streaming and resumes with the latest draft', async () => {

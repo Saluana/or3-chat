@@ -1,41 +1,24 @@
-import {
-    copyFileSync,
-    existsSync,
-    readFileSync,
-    rmSync,
-    writeFileSync,
-} from 'node:fs';
+import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
-import { SUBPATH_ENTRIES } from './publish-entries.mjs';
+import { packedSdkManifest } from './publish-entries.mjs';
 
 const packageRoot = resolve(import.meta.dirname, '..');
-const packageJsonPath = resolve(packageRoot, 'package.json');
-const backupPath = resolve(packageRoot, '.publish-backup.json');
 
-function distExports() {
-    const exports = {};
-    for (const [subpath, entry] of Object.entries(SUBPATH_ENTRIES)) {
-        exports[subpath] = {
-            types: `./dist/${entry}.d.ts`,
-            import: `./dist/${entry}.js`,
-        };
+// Build a disposable publish tree. Even an interrupted pack must never leave
+// the working checkout pointing at compiled files.
+const [flag, output] = process.argv.slice(2);
+if (flag !== '--destination' || !output) throw new Error('Expected --destination <directory>');
+const stage = mkdtempSync(resolve(tmpdir(), 'or3-sdk-pack-'));
+try {
+    const packed = packedSdkManifest(readFileSync(resolve(packageRoot, 'package.json'), 'utf8'));
+    for (const file of JSON.parse(packed).files) {
+        const source = resolve(packageRoot, file);
+        if (existsSync(source)) cpSync(source, resolve(stage, file), { recursive: true });
     }
-    return exports;
-}
-
-if (process.argv.includes('--restore')) {
-    if (existsSync(backupPath)) {
-        copyFileSync(backupPath, packageJsonPath);
-        rmSync(backupPath, { force: true });
-        process.stderr.write('[or3/plugin-sdk] repository package.json restored\n');
-    }
-} else {
-    if (!existsSync(backupPath)) copyFileSync(packageJsonPath, backupPath);
-    const manifest = JSON.parse(readFileSync(packageJsonPath, 'utf8'));
-    manifest.exports = distExports();
-    delete manifest.private;
-    writeFileSync(packageJsonPath, `${JSON.stringify(manifest, null, 2)}\n`);
-    process.stderr.write(
-        '[or3/plugin-sdk] publish manifest applied (exports -> ./dist/*)\n'
-    );
+    writeFileSync(resolve(stage, 'package.json'), packed);
+    execFileSync('bun', ['pm', 'pack', '--destination', resolve(output)], { cwd: stage, stdio: 'inherit' });
+} finally {
+    rmSync(stage, { recursive: true, force: true });
 }

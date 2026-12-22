@@ -260,6 +260,41 @@ describe('consumeBackgroundStreamWithTools', () => {
         resetJobViewersForTests();
     });
 
+    it.each(['chat', 'tools'])('sanitizes %s notification and webhook errors', async mode => {
+        const secret = 'connect ECONNREFUSED 10.0.3.17:8443 (internal-gateway)';
+        const registry = await import('../../notifications/registry');
+        const hooks = await import('../../webhooks/hook-emissions');
+        const { provider } = createProvider();
+        const notify = vi.fn(async () => null);
+        const webhook = vi.spyOn(hooks, 'emitBackgroundJobWebhookEvent').mockResolvedValue(undefined);
+        registry.registerNotificationEmitter(provider.name, {
+            emitBackgroundJobComplete: vi.fn(), emitBackgroundJobError: notify,
+        });
+        try {
+            if (mode === 'chat') {
+                const stream = new ReadableStream({ start(c) { c.error(new Error(secret)); } });
+                await consumeBackgroundStream({
+                    jobId: 'job-1', stream, provider, context: streamContext(), shouldNotify: () => true,
+                }).catch(() => {});
+            } else {
+                vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error(secret)));
+                await toolStream({
+                    body: { model: 'test-model', messages: [], tools: [toolDef] },
+                    provider, shouldNotify: () => true,
+                }).catch(() => {});
+            }
+            expect(notify).toHaveBeenCalledWith(expect.anything(), expect.anything(),
+                expect.anything(), expect.anything(), expect.any(String));
+            expect(JSON.stringify(notify.mock.calls)).not.toContain(secret);
+            const failure = webhook.mock.calls.at(-1)?.[0].error;
+            expect(failure).not.toContain(secret);
+            expect(JSON.parse(String(failure))).toHaveProperty('error.code');
+        } finally {
+            registry.resetNotificationEmitters();
+            webhook.mockRestore();
+        }
+    });
+
     it.each([false, true])('searches the job catalog with workspace restriction %s', async restricted => {
         registerServerTool({ ...modelSearchDefinition, runtime: 'server' }, () => {
             throw new Error('No host catalog service');

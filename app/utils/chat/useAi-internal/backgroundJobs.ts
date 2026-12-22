@@ -556,10 +556,6 @@ export const BACKGROUND_JOB_MAX_AUTH_POLLS = 2;
 export const BACKGROUND_JOB_MAX_RETRY_DELAY_MS = 10_000;
 
 /**
- * KV store key for muted thread list.
- * Array of thread IDs that should not trigger notifications.
- */
-/**
  * Global tracker map for all active background jobs.
  * Singleton shared across all useChat instances to prevent duplicate tracking.
  */
@@ -719,7 +715,7 @@ function observeConnectivity(tracker: BackgroundJobTracker): void {
 }
 
 /**
- * Internal helper. Promise-based delay for polling loops.
+ * Calculate the bounded delay before the next poll.
  */
 function retryDelayMs(error: BackgroundJobPollError, attempt: number): number {
     if (typeof error.retryAfterMs === 'number') {
@@ -1344,13 +1340,6 @@ export async function primeBackgroundJobUpdate(
                 ? initialStatus.content.length
                 : 0,
     });
-
-    // Handle terminal states
-    if (initialStatus.status !== 'streaming') {
-        tracker.active = true;
-        await handleBackgroundStatus(tracker, initialStatus);
-        return;
-    }
 
     tracker.active = true;
     await handleBackgroundStatus(tracker, initialStatus);
@@ -1991,8 +1980,6 @@ export function ensureBackgroundJobTracker(
         status: 'streaming',
         preferServerNotifications: Boolean(params.preferServerNotifications),
         lastWorkflowVersion: -1,
-        lastToolStateFingerprint: '[]',
-        lastWorkflowFingerprint: 'null',
         lastContent: seedContent,
         lastReasoning: seedReasoning,
         lastAttempt: params.initialAttempt,

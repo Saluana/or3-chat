@@ -210,7 +210,7 @@ const savedRows = computed<PromptRow[]>(() =>
             label: prompt.title || 'Untitled prompt',
             description,
             favorite: prompt.favorite,
-            searchText: `${prompt.title} ${description}`.toLowerCase(),
+            searchText: `${prompt.title} ${promptJsonToString(prompt.content)}`.toLowerCase(),
         };
     })
 );

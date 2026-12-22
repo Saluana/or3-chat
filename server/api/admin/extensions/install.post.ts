@@ -79,7 +79,7 @@ function canUseV2PackageIdentity(pluginId: string): boolean {
     return /^[a-z0-9][a-z0-9._-]*$/.test(pluginId) && !pluginId.includes('..');
 }
 
-async function readZipPayload(event: H3Event) {
+async function readZipPayload(event: H3Event, maxBytes: number) {
     const contentType = getRequestHeader(event, 'content-type') || '';
     if (contentType.includes('multipart/form-data')) {
         const form = await readMultipartFormData(event);
@@ -118,7 +118,7 @@ async function readZipPayload(event: H3Event) {
     const urlBody = UrlBodySchema.safeParse(rawBody);
     if (urlBody.success) {
         try {
-            const buffer = await fetchZipFromUrl(urlBody.data.url);
+            const buffer = await fetchZipFromUrl(urlBody.data.url, { maxBytes });
             return {
                 buffer,
                 force: Boolean(urlBody.data.force),
@@ -193,11 +193,6 @@ export default defineEventHandler(async (event) => {
         });
     }
 
-    const payload = await readZipPayload(event);
-    if (!payload) {
-        throw createError({ statusCode: 400, statusMessage: 'Invalid request' });
-    }
-
     const admin = runtimeConfig.admin as {
         extensionMaxZipBytes?: string;
         extensionMaxFiles?: string;
@@ -219,8 +214,13 @@ export default defineEventHandler(async (event) => {
                   .filter(Boolean)
             : undefined,
     });
+    const payload = await readZipPayload(event, limits.maxZipBytes);
+    if (!payload) {
+        throw createError({ statusCode: 400, statusMessage: 'Invalid request' });
+    }
+
     try {
-        const inspected = await inspectExtensionArchive(payload.buffer);
+        const inspected = await inspectExtensionArchive(payload.buffer, limits);
         if ('manifestVersion' in inspected) {
             if (payload.expectedKind !== 'plugin') {
                 throw createError({

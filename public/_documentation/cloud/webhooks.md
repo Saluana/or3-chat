@@ -91,6 +91,8 @@ Admin webhooks expose operational events. Payloads include `scope: "admin"` and 
 | `admin.job.completed` | A background job completes. |
 | `admin.job.failed` | A background job fails. |
 
+For failed chat streams with or without tools, the payload’s `error` string contains a JSON object. Parse it once and read `error.code` and `error.message` from that object. The message is safe to display. Older deliveries may contain plain text.
+
 ### Admin Custom Hooks
 
 Admin webhooks support subscribing to raw Nitro server hook names through `custom_hooks`. Use this when you need events not in the curated catalog.

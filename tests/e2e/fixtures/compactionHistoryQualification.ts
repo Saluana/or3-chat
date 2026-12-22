@@ -6,12 +6,15 @@ import { getKvByName, setKvByName } from '~/db/kv';
 import { useHooks } from '~/core/hooks/useHooks';
 import { useToolRegistry } from '~/utils/chat/tool-registry';
 import { createDocument } from '~/db/documents';
+import { ensureDeferredBootGroup } from '~/utils/deferred-boot';
 import { trackHistoryRevisions } from '~/utils/chat/history-revisions';
 import { familyExpansionPreferenceName, readFamilyPage, readFamilyMembers, latestFamilyCompaction } from '~/utils/sidebar/thread-families';
 
 /** Disposable browser scenario. All policy decisions belong to production APIs. */
 export async function qualifyCompactionHistory(current: string) {
     const db = getDb(); const registry = useToolRegistry();
+    // The app loads tools on first use, as sending a message does.
+    await ensureDeferredBootGroup('tools');
     const child = await db.threads.get(current);
     const parent = child?.parent_thread_id && await db.threads.get(child.parent_thread_id);
     const root = parent && parent.parent_thread_id;

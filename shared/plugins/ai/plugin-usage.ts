@@ -27,6 +27,7 @@
  */
 
 import {
+    completionDeadlineMs,
     ContainmentBudgetLedger,
     type ContainmentBudgets,
 } from '../isolation/budgets';
@@ -64,7 +65,7 @@ export function resolvePluginAiLimits(
 ): PluginAiLimits {
     return Object.freeze({
         maxOutputTokens: overrides.maxOutputTokens ?? budgets.maxAiOutputTokens,
-        deadlineMs: overrides.deadlineMs ?? budgets.defaultCallDeadlineMs,
+        deadlineMs: overrides.deadlineMs ?? completionDeadlineMs(overrides.maxOutputTokens, budgets),
         maxConcurrentCalls: overrides.maxConcurrentCalls ?? budgets.maxConcurrentCalls,
         spendLimitUsd: overrides.spendLimitUsd ?? budgets.maxAiSpendUsd,
     });
@@ -249,7 +250,7 @@ export class PluginAiGovernor {
             status: 'admitted',
             model: input.model,
             maxOutputTokens,
-            deadlineMs: this.#limits.deadlineMs,
+            deadlineMs: Math.min(this.#limits.deadlineMs, completionDeadlineMs(maxOutputTokens, this.#ledger.budgets)),
             reservedUsd,
             settle: (actual) => {
                 if (!settled) {

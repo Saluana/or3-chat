@@ -1,6 +1,7 @@
 <template>
     <p class="text-sm text-muted">
-        Drafts from other tabs may appear here. Copy any text you want to keep before discarding a draft.
+        These copies may include unsent messages from other tabs in this workspace.
+        Copy anything you need before discarding a version.
     </p>
     <p v-if="error" role="alert" class="text-sm text-error">{{ error }}</p>
     <p v-if="loading" role="status" class="text-sm">Loading saved drafts…</p>
@@ -29,7 +30,8 @@
                     <UButton size="sm" variant="outline" color="neutral" :disabled="busy" @click="confirming = null">Cancel</UButton>
                     <UButton size="sm" color="error" :loading="busy" @click="discard(row)">Confirm discard</UButton>
                 </template>
-                <UButton v-else size="sm" color="error" variant="soft" :disabled="busy" @click="confirming = row">Discard copy</UButton>
+                <UButton v-if="props.restoreVersion && confirming !== row" size="sm" :disabled="busy" @click="restore(row)">Restore</UButton>
+                <UButton v-if="confirming !== row" size="sm" color="error" variant="soft" :disabled="busy" @click="confirming = row">Discard copy</UButton>
             </div>
         </li>
     </ul>
@@ -39,6 +41,18 @@
 import { onScopeDispose, ref, shallowRef, watch } from 'vue';
 import { useWorkspaceTabDrafts } from '~/composables/core/useWorkspaceTabDrafts';
 import { subscribeActiveWorkspaceDb, type WorkspaceDraftVersionRow } from '~/db/client';
+
+const props = defineProps<{ restoreVersion?: (row: WorkspaceDraftVersionRow) => Promise<void> }>();
+async function restore(row: WorkspaceDraftVersionRow) {
+    if (!current() || busy.value || !props.restoreVersion) return;
+    const origin = scope;
+    busy.value = true;
+    error.value = '';
+    try { await props.restoreVersion(row); }
+    catch {
+        if (origin === scope && current()) error.value = 'Could not restore this copy. Check that your current draft has finished saving and try again.';
+    } finally { busy.value = false; }
+}
 
 const drafts = useWorkspaceTabDrafts();
 const rows = shallowRef<WorkspaceDraftVersionRow[]>([]);

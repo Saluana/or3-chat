@@ -158,7 +158,9 @@ const LazyChatMessage = defineComponent({
         </div>
     `,
 });
-const LazyChatInputDropper = { props: { historyLoading: Boolean }, template: '<div>Input</div>' };
+const LazyChatInputDropper = { methods: {
+    getSendOptions: () => ({ thinking: true, reasoningEffort: 'high' }),
+}, props: { historyLoading: Boolean }, template: '<div>Input</div>' };
 const lazyBoundaryUpdates = vi.fn<(id: string) => void>();
 const AsyncThemeMessage = Object.assign(defineAsyncComponent(async () => LazyChatMessage), {
     updated(this: { $attrs: { message: { id: string } } }) {
@@ -187,6 +189,34 @@ beforeEach(() => {
 afterEach(() => { vi.mocked(nuxtApp.useNuxtApp).mockRestore(); });
 
 describe('ChatContainer', () => {
+    it('does not block a second thread while retrying the first', async () => {
+        const sendFn = vi.fn().mockResolvedValue({ status: 'complete' });
+        const instance = makeChatInstance({ send: sendFn });
+        const held = Promise.withResolvers<unknown>();
+        instance.retryMessage.mockReturnValueOnce(held.promise);
+        instance.messages.value = [{ id: 'reply', role: 'assistant', text: 'Answer' }];
+        const wrapper = mountChatInstance(instance);
+        await flushPromises();
+        wrapper.getComponent(LazyChatMessage).vm.$emit('retry', 'reply');
+        await nextTick(); await nextTick();
+        const composer = () => wrapper.getComponent(LazyChatInputDropper);
+        const send = async () => { composer().vm.$emit('send', { text: 'Hello', model: 'model', settings: {}, registerResult: vi.fn() }); await flushPromises(); };
+        const text = () => /Preparing retry/.test(wrapper.text());
+        expect(instance.retryMessage.mock.calls[0]?.[2]).toEqual({ thinking: true, reasoningEffort: 'high' });
+        expect(text()).toBe(true);
+        wrapper.getComponent(LazyChatMessage).vm.$emit('continue', 'reply');
+        expect(instance.continueMessage).not.toHaveBeenCalled();
+        instance.messages.value = [{ id: 'other', role: 'assistant', text: 'Other chat' }];
+        await wrapper.setProps({ threadId: 'thread-2', messageHistory: [{ id: 'other', role: 'assistant', content: 'Other chat' }] });
+        await flushPromises();
+        await send();
+        expect(text()).toBe(false);
+        expect(sendFn).toHaveBeenCalledOnce();
+        held.resolve({ status: 'complete' });
+        await flushPromises();
+        wrapper.unmount();
+    });
+
     it.each(['rejected', 'exception'])('suppresses late retry %s notifications after workspace changes', async mode => {
         const add = vi.fn();
         const spy = vi.spyOn(nuxtImports, 'useToast').mockReturnValue({ ...nuxtImports.useToast(), add });

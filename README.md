@@ -194,4 +194,5 @@ Model platform integration, cache provenance, and workspace curation (including 
 
 ## License
 
-OR3.chat is licensed under [GPL-3.0](LICENSE).
+OR3.chat is licensed under [GPL-3.0](LICENSE). The [plugin SDK](packages/plugin-sdk) is
+licensed under [MIT](packages/plugin-sdk/LICENSE), so plugin authors can choose their own license.

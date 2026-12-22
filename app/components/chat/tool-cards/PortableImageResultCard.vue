@@ -5,7 +5,7 @@ import type { ToolCardContext } from '@or3/plugin-sdk/cards';
 import { useToolCardChatBridge } from '~/composables/chat/tool-card-chat-bridge';
 import { openFilesTab, useFilesExplorerReveal } from '~/composables/explorer/useExplorerReveal';
 import { readPortableWorkspaceFile } from '~/composables/plugins/portable-workspace-files';
-import { getPaletteHostContext } from '~/composables/search/useCommandPalette';
+import { ensurePaletteHostContext } from '~/composables/search/useCommandPalette';
 import { getActiveWorkspaceId, subscribeActiveWorkspaceDb } from '~/db/client';
 import { getFileBlob } from '~/db/files';
 import { imagePreview } from '~/utils/files/image-previews';
@@ -142,7 +142,7 @@ async function openInFiles() {
     opening.value = true;
     error.value = '';
     try {
-        const host = getPaletteHostContext();
+        const host = await ensurePaletteHostContext();
         if (!host || !await readPortableWorkspaceFile(origin, id)) throw new Error();
         const result = await openFilesTab(host);
         origin.assertCurrent();

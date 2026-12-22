@@ -741,6 +741,50 @@ describe('openrouterStream', () => {
 });
 
 describe('background streaming helpers', () => {
+    const startTurn = () => startBackgroundStream({
+        model: 'model-1', orMessages: [{ role: 'user', content: 'Hi' }],
+        modalities: ['text'], threadId: 't1', messageId: 'm1', history: testHistory(),
+    });
+    it.each([['ERR_DAILY_LIMIT', '43200'], ['ERR_RATE_LIMIT', '30']])(
+        'rejects %s without retry or lookup', async (code, delay) => {
+            const fetch = vi.fn().mockResolvedValue(new Response(JSON.stringify({ error: { code } }),
+                { status: 429, headers: { 'Retry-After': delay } }));
+            vi.stubGlobal('fetch', fetch);
+            await expect(startTurn()).rejects.toMatchObject({
+                code, retryAfterMs: Number(delay) * 1000, backgroundAdmissionRetryable: false,
+            });
+            expect(fetch).toHaveBeenCalledOnce();
+        });
+    it('still looks up an ambiguous admission when its next attempt is rate limited', async () => {
+        const fetch = vi.fn().mockResolvedValueOnce(createJsonResponse({}, 503))
+            .mockResolvedValueOnce(createJsonResponse({}, 429))
+            .mockResolvedValueOnce(createJsonResponse({}, 404));
+        vi.stubGlobal('fetch', fetch);
+        await expect(startTurn()).rejects.toMatchObject({ backgroundAdmissionUncertain: true });
+        expect(fetch).toHaveBeenCalledTimes(3);
+        expect(fetch.mock.calls[2]?.[0]).toContain('/api/jobs/admission/');
+    });
+    it('shows the full daily wait without sleeping or retrying the foreground request', async () => {
+        const fetch = vi.fn(async () => new Response('Daily limit reached', {
+            status: 429, headers: { 'Retry-After': '43200' },
+        }));
+        vi.stubGlobal('fetch', fetch);
+        runtimeConfigMock.public.ssrAuthEnabled = true;
+        const stream = openRouterStreamWithRetry({ apiKey: null, model: 'model-1', orMessages: [{ role: 'user', content: 'Hi' }] });
+        const failure = await stream.next().catch(error => error);
+        expect(presentError(failure).message).toContain('12 hours');
+        expect(fetch).toHaveBeenCalledOnce();
+    });
+
+    it.each([
+        [43_187_000, '12 hours'],
+        [5_000_000, '84 minutes'],
+        [25_000, '25 seconds'],
+        [1_000, '1 second'],
+    ])('rounds a %i ms wait up to %s', (retryAfterMs, wait) => {
+        expect(presentError({ status: 429, retryAfterMs }).message).toBe(`Please wait ${wait} before trying again.`);
+    });
+
     it('sends the captured originating workspace when cancelling an early admission', async () => {
         const fetchMock = vi.fn().mockResolvedValue(createJsonResponse({ pending: true, aborted: false }));
         vi.stubGlobal('fetch', fetchMock);

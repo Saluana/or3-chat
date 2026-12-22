@@ -204,7 +204,7 @@ describe('host-rpc-broker (8.3)', () => {
                     handler: () => {
                         throw Object.assign(new Error('boom'), {
                             rpcCode: 'not-a-wire-code',
-                            details: ['not', 'an', 'object'],
+                            details: { private: 'not for the worker' },
                         });
                     },
                 },
@@ -216,7 +216,7 @@ describe('host-rpc-broker (8.3)', () => {
                 createRpcRequest({ id: 'req-unknown', method: 'storage.set', params: {} })
             )
         ).resolves.toMatchObject({ status: 'rejected', code: 'internal' });
-        expect(sent[0]).toMatchObject({ kind: 'error', code: 'internal' });
+        expect(sent[0]).toMatchObject({ kind: 'error', code: 'internal', message: 'Internal RPC handler error' });
         expect(sent[0]).not.toMatchObject({ details: expect.anything() });
     });
 

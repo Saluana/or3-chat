@@ -1,4 +1,3 @@
-import { getPaletteHostContext } from '~/utils/search/palette-host-context';
 import { openFilesTab } from '~/composables/explorer/useExplorerReveal';
 import { usePaneApps } from '~/composables/core/usePaneApps';
 import { registerSidebarPage } from '~/composables/sidebar/registerSidebarPage';
@@ -16,8 +15,11 @@ export default defineNuxtPlugin(() => {
             component: () => import('~/components/files/WorkspaceFilesPane.vue') });
         const sidebar = registerSidebarPage({ id: 'sidebar-files', label: 'Files', icon: 'i-lucide-files', order: 35,
             component: () => import('~/components/files/WorkspaceFilesPane.vue'), usesDefaultHeader: false,
-            canActivate: async () => {
-                const host = getPaletteHostContext();
+            canActivate: async ({ isCurrent }) => {
+                // Workspace tabs finish loading after the page appears. Wait, so an early click still opens a tab.
+                const { ensurePaletteHostContext } = await import('~/composables/search/useCommandPalette');
+                const host = await ensurePaletteHostContext();
+                if (!isCurrent()) return false;
                 if (!host) return true;
                 const result = await openFilesTab(host);
                 if (!result.ok) throw new Error(result.error.message);

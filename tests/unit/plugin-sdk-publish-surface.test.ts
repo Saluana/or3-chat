@@ -1,4 +1,4 @@
-import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync, realpathSync, symlinkSync } from 'node:fs';
+import { statSync, cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync, realpathSync, symlinkSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
@@ -32,7 +32,7 @@ describe('plugin SDK published surface', () => {
             return result.stdout;
         }
         try {
-            // Prepack rewrites package.json and deletes dist: build a copy so
+            // The build deletes dist: build a copy so
             // concurrent tests and developer builds keep their own SDK intact.
             cpSync(packageRoot, buildSource, {
                 recursive: true,
@@ -41,7 +41,15 @@ describe('plugin SDK published surface', () => {
                 ),
             });
             symlinkSync(resolve(packageRoot, '../../node_modules'), resolve(buildSource, 'node_modules'), 'dir');
-            run('bun', ['pm', 'pack', '--destination', external], buildSource);
+            const source = resolve(buildSource, 'package.json');
+            const modified = statSync(source).mtimeMs;
+            run('bun', ['run', 'pack:local', '--destination', external], buildSource);
+            expect(statSync(source).mtimeMs).toBe(modified);
+            expect(readFileSync(resolve(packageRoot, 'LICENSE'), 'utf8')).toMatch(/^MIT License\n/);
+            expect(JSON.parse(originalManifest)).toMatchObject({
+                license: 'MIT',
+                peerDependenciesMeta: { vue: { optional: true } }, engines: { bun: expect.any(String) },
+            });
             expect(readFileSync(resolve(packageRoot, 'package.json'), 'utf8')).toBe(originalManifest);
             writeFileSync(resolve(external, 'package.json'), '{"private":true,"type":"module"}\n');
             const version = JSON.parse(originalManifest).version;
@@ -113,7 +121,7 @@ describe('plugin SDK published surface', () => {
         const manifest = JSON.parse(
             readFileSync(resolve(packageRoot, 'package.json'), 'utf8')
         ) as { exports: Record<string, { import: string }> };
-        // The repository manifest points at source; prepack rewrites it for the
+        // The repository manifest points at source; the staging script rewrites it for the
         // published tarball. Both must cover the same subpaths.
         expect(Object.keys(manifest.exports).sort()).toEqual(
             Object.keys(SUBPATH_ENTRIES).sort()

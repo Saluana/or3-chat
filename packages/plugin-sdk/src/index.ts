@@ -198,11 +198,13 @@ export type {
     PortableBootstrapPayload,
     PortablePluginDefinition,
     PortablePluginContext,
+    PortableSetupContext,
     PortableChatHomeWidgetMount,
     PortablePluginHandle,
 } from './portable-runtime';
 export type {
     PortableClient,
+    PortableCallOptions,
     PortableHostEvent,
     PortableHostResult,
 } from './portable';

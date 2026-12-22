@@ -917,6 +917,38 @@ describe('POST /api/plugins/isolation/capability', () => {
         });
     });
 
+    it.each([
+        ['unknown', 'internal', 500],
+        ['network-failure', 'network-failure', 502],
+        ['response-too-large', 'response-too-large', 502],
+        ['rate-limit', 'rate-limit', 429],
+        ['provider-outage', 'provider-outage', 503],
+        ['deadline-exceeded', 'deadline-exceeded', 504],
+    ] as const)(
+        'reports a connection %s as an RPC failure', async (code, rpcCode, statusCode) => {
+        resolveConnectionServiceMock.mockReturnValue({
+            service: {
+                resolve: vi.fn(async () => ({
+                    status: 'resolved',
+                    connection: { providerId: 'fake.provider', scopes: ['read:items'] },
+                })),
+                revealCredential: vi.fn(() => 'tok_live_123'),
+            },
+            storeId: 'durable',
+            durable: true,
+        });
+        listProvidersMock.mockReturnValue([{ id: 'fake.provider' }]);
+        descriptorsMock.mockResolvedValue({ setup: null, policy: { id: 'p' }, problems: [] });
+        toDispatchPolicyMock.mockReturnValue({ connections: [], destinations: [] });
+        dispatchMock.mockResolvedValue({ status: 'failed', code, operationId: 'items.list', message: 'failed' });
+        readBodyMock.mockResolvedValue({
+            activationId: record.activationId, method: 'connections.dispatch',
+            params: { ref: 'orc_a_r1', operationId: 'items.list', url: 'https://x.test/v1/' },
+            requestId: 'rpc-conn-failure',
+        });
+        await expect(handler(makeCloseableEvent().event)).rejects.toMatchObject({ statusCode, data: { rpcCode } });
+    });
+
     it('threads the broker cancellation signal into connection dispatch', async () => {
         resolveConnectionServiceMock.mockReturnValue({
             service: {

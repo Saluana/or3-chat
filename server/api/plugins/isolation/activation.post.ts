@@ -29,7 +29,8 @@ import { checkPluginAccess } from '../../../utils/plugins/access/require-plugin-
 import { readLimitedJsonBody } from '../../../utils/security/limited-json-body';
 import { requirePluginMutation } from '../../../utils/plugins/connections/api-context';
 import { resolvePluginPackage } from '../../../utils/plugins/setup/discovery';
-import { registerHostActivation } from '../../../utils/plugins/isolation/activation-registry';
+import { checkRateLimit } from '../../../utils/rate-limit';
+import { ActivationCapacityError, registerHostActivation } from '../../../utils/plugins/isolation/activation-registry';
 import { checkPluginRuntimePolicy } from '../../../utils/plugins/isolation/activation-authorization';
 
 type ActivationBody = {
@@ -51,6 +52,10 @@ export default defineEventHandler(async (event) => {
         throw createError({ statusCode: 401, statusMessage: 'Unauthorized' });
     }
     requireCan(session, 'workspace.write', { kind: 'workspace', id: workspaceId });
+
+    if (!await checkRateLimit(`plugin-activation:${userId}`, { max: 120, window: 60 })) {
+        throw createError({ statusCode: 429, statusMessage: 'Too many plugin activations' });
+    }
 
     const body = await readLimitedJsonBody<ActivationBody | undefined>(event);
     const pluginId = typeof body?.pluginId === 'string' ? body.pluginId.trim() : '';
@@ -129,13 +134,13 @@ export default defineEventHandler(async (event) => {
         });
     }
 
-    const record = registerHostActivation({
-        pluginId,
-        workspaceId,
-        userId,
-        packageDigest: selected.digest,
-        grants: review,
-    });
+    let record;
+    try {
+        record = registerHostActivation({ pluginId, workspaceId, userId, packageDigest: selected.digest, grants: review });
+    } catch (error) {
+        if (!(error instanceof ActivationCapacityError)) throw error;
+        throw createError({ statusCode: 503, statusMessage: 'Plugin activation capacity reached' });
+    }
 
     return {
         ok: true,

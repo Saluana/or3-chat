@@ -246,6 +246,19 @@ describe('background projection ownership across tabs', () => {
         });
     });
 
+    it('persists same-length tool corrections even when the status object is reused', async () => {
+        await db.messages.put({ id: 'assistant', thread_id: 'thread', role: 'assistant', index: 1,
+            created_at: 1, updated_at: 1, clock: 1, pending: true, deleted: false,
+            data: { content: '', generation_id: 'generation', background_job_id: 'job' } });
+        const tracker = trackerFor(db);
+        const call = { id: 'call', name: 'lookup', status: 'complete' as const, result: 'old' };
+        const status = { ...statusFor(), tool_calls: [call] };
+        await persistBackgroundJobUpdate(tracker, status, '');
+        call.result = 'new';
+        await persistBackgroundJobUpdate(tracker, status, '');
+        expect((await db.messages.get('assistant'))?.data).toMatchObject({ tool_calls: [{ result: 'new' }] });
+    });
+
     it('preserves a shorter server reset when a stale tab pauses tracking', async () => {
         await db.messages.put({ id: 'assistant', thread_id: 'thread', role: 'assistant', index: 1,
             created_at: 1, updated_at: 1, clock: 7, pending: true, deleted: false,

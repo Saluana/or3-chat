@@ -43,7 +43,7 @@ try {
         await expect(page.locator(`[data-family-kind="thread-member"][data-thread-family="${root}"]`)).toHaveCount(4);
         await capture('family-expanded-full');
         await capture('family-expanded-sidebar', page.getByTestId('sidebar-inner'));
-        await capture('context-and-compact', page.locator('#chat-input-main'));
+        await capture('context-and-compact', page.locator('[data-chat-input]'));
         await header.hover();
         await header.getByRole('button', { name: 'Open actions', exact: true }).click();
         await expect(page.getByRole('button', { name: 'Compact conversation', exact: true }).last()).toBeVisible();

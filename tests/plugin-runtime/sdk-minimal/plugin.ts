@@ -34,13 +34,13 @@ export default defineOr3Plugin({
     setup(context) {
         context.features.require('host.contributions');
         context.features.optional('host.telemetry');
-        context.hooks.onAction<[message: string]>('chat.message:created', (message) => {
-            context.logger.debug('message observed', { length: message.length });
+        context.hooks.onAction('workflow.execution:action:complete', (event) => {
+            context.logger.debug('workflow complete', { id: event.workflowId });
         });
         context.contributions.register({
             kind: 'ui.dashboard.card',
             id: 'sample.sdk-minimal.card',
-            definition: { title: 'SDK-only card' },
+            definition: { title: 'SDK-only card', component: () => 'Ready' },
         });
         void context.settings.get('display-mode');
         void context.storage.set('last-seen', { at: Date.now() });

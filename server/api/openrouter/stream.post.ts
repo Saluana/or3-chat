@@ -5,30 +5,10 @@ import { openChatUpstream, resolveChatCredential } from '../../utils/ai/chat-rou
 import { readChatLimits } from '../../utils/chat/chat-limits';
 import { publicErrorEnvelope, parseRetryAfter } from '~~/shared/errors';
 /**
- * @module server/api/openrouter/stream.post
- *
- * Purpose:
- * Proxies chat completion requests to OpenRouter, supporting both direct SSE streaming
- * and background job offloading for long-running tasks.
- *
- * Responsibilities:
- * - Validates API keys (Server-side env vs. Client-provided header).
- * - Enforces Rate Limits (via `checkAndRecordLlmRequest`).
- * - Forking Logic:
- *   - Direct Streaming: Pipes upstream SSE to client.
- *   - Background Job: Offloads via `startBackgroundStream` if requested or required.
- * - Error Handling: Translates upstream errors to 4xx/5xx responses.
- *
- * Behavior:
- * - Checks `x-or3-background`: If true (and available), spawns background job + returns 202.
- * - Checks Rate Limits ($Limit/User & $Limit/IP).
- * - Forwards headers (Referer, X-Title) for OpenRouter rankings.
- * - Aborts upstream request if client disconnects.
- *
- * Security:
- * - Key Precedence: User Key (if allowed) > Server Key.
- * - Rate Limiting: Strict token bucket enforcement.
- * - Logs: Never logs API keys.
+ * Authorized OpenRouter/OpenAI chat proxy. Apply per-minute and rolling
+ * daily provider limits. Body _background requests durable admission and
+ * a JSON acknowledgement. Foreground requests stream SSE until disconnect.
+ * Only the selected provider credential is forwarded upstream.
  */
 import { getRequestIP, setResponseHeader } from 'h3';
 import {
@@ -271,34 +251,31 @@ export default defineEventHandler(async (event) => {
         }
     }
 
-    // Check maxMessagesPerDay limit (24-hour rolling window)
-    // Uses pluggable provider with atomic check-and-record
-    // We'll check daily limit and record atomically
-    const provider = dailyConfig ? getRateLimitProvider() : null;
-    let dailyLimitResult: { allowed: boolean; remaining: number; retryAfterMs?: number } | null = null;
+    // A client-supplied turn ID or round label is never proof of a previous charge.
+    // Defer accounting until the final dispatch boundary after payload validation.
+    async function chargeDaily() {
+        if (!dailyConfig) return;
+        const provider = getRateLimitProvider();
+        const result = await provider.checkAndRecord(`daily:${rateKey}`, dailyConfig);
+        setResponseHeader(event, 'X-DailyLimit-Limit', String(dailyConfig.maxRequests));
+        setResponseHeader(event, 'X-DailyLimit-Remaining', String(result.remaining));
+        if (result.allowed) return;
+        setResponseHeader(event, 'Retry-After', Math.ceil((result.retryAfterMs ?? 1000) / 1000));
+        setResponseStatus(event, 429);
+        return publicErrorEnvelope({ code: 'ERR_DAILY_LIMIT', status: 429,
+            retryAfterMs: result.retryAfterMs, retryable: false });
+    }
 
-    if (dailyConfig && provider) {
-        const dailyKey = `daily:${rateKey}`;
-        // Atomic check-and-record to prevent race conditions
-        dailyLimitResult = await provider.checkAndRecord(dailyKey, dailyConfig);
-        if (!dailyLimitResult.allowed) {
-            const retryAfterSec = Math.ceil(
-                (dailyLimitResult.retryAfterMs ?? 1000) / 1000
-            );
-            setResponseHeader(event, 'Retry-After', retryAfterSec);
-            setResponseHeader(
-                event,
-                'X-DailyLimit-Limit',
-                String(dailyConfig.maxRequests)
-            );
-            setResponseHeader(
-                event,
-                'X-DailyLimit-Remaining',
-                String(dailyLimitResult.remaining)
-            );
-            setResponseStatus(event, 429);
-            return `Daily message limit reached (${dailyConfig.maxRequests}). Try again tomorrow.`;
-        }
+    const requestId = crypto.randomUUID();
+    function dispatchFailure(status: number, error: unknown) {
+        // Name and code identify the cause. Its message can hold hosts or keys.
+        const cause = error instanceof Error && error.cause instanceof Error ? error.cause : error;
+        const { name: errorName, code: errorCode } = (cause ?? {}) as { name?: unknown; code?: unknown };
+        console.error({ event: 'chat.dispatch.failed', status, provider: router ?? 'openrouter', requestId,
+            background: backgroundRequested, errorName, errorCode });
+        setResponseHeader(event, 'X-Request-Id', requestId);
+        setResponseStatus(event, status);
+        return publicErrorEnvelope({ status, source: 'provider', router, retryable: true });
     }
 
     await resolveCloudAttachments(event, modelSession, body);
@@ -312,7 +289,7 @@ export default defineEventHandler(async (event) => {
         ) ?? (normalizeHost(host) === 'localhost' ? 'http' : 'https');
 
         try {
-            // Only overlap reads after authorization and rate accounting. Report failures in admission order.
+            // Only overlap reads after authorization and per-minute rate accounting. Report failures in admission order.
             const [admission, limitsResult, modelsResult] = await Promise.allSettled([
                 (async () => {
                     const contextPolicy = await resolveServerContextPolicy(body, apiKey, config.openrouterBaseUrl);
@@ -329,6 +306,8 @@ export default defineEventHandler(async (event) => {
             const chatLimits = limitsResult.value.effective;
             const media = mediaDefaults === undefined ? undefined :
                 await (await import('../../utils/or-media/admission')).admitMedia(event, modelSession, body.tools, mediaDefaults);
+            const rejection = await chargeDaily();
+            if (rejection) return rejection;
             const result = await startBackgroundStream({
                 ...(media && { media }),
                 ...admission.value, bodyAdmitted: true,
@@ -395,8 +374,7 @@ export default defineEventHandler(async (event) => {
                 setResponseStatus(event, 429);
                 return { code: 'background_capacity_exceeded', error: err.message };
             }
-            setResponseStatus(event, 500);
-            return { error: err instanceof Error ? err.message : 'Background stream failed' };
+            return dispatchFailure(500, err);
         }
     }
     // =============================
@@ -463,6 +441,8 @@ export default defineEventHandler(async (event) => {
             throw error;
         }
 
+        const rejection = await chargeDaily();
+        if (rejection) return rejection;
         // Req 2: Proxy POST to OpenRouter with Accept: text/event-stream
         let upstream: Response;
         let upstreamErrorText: string | undefined;
@@ -486,15 +466,7 @@ export default defineEventHandler(async (event) => {
 
                 return;
             }
-            if (e instanceof OpenRouterTimeoutError) {
-
-                setResponseStatus(event, 504);
-                return e.message;
-            }
-            // Other network error
-
-            setResponseStatus(event, 502);
-            return publicErrorEnvelope({ status: 502, source: 'provider', retryable: true });
+            return dispatchFailure(e instanceof OpenRouterTimeoutError ? 504 : 502, e);
         }
 
         // Handle upstream non-OK responses
@@ -529,21 +501,6 @@ export default defineEventHandler(async (event) => {
                 event,
                 'X-RateLimit-Remaining',
                 String(minuteResult.remaining)
-            );
-        }
-
-        // Daily limit already recorded atomically in checkAndRecord
-        // Add daily limit headers for successful requests
-        if (dailyConfig && dailyLimitResult) {
-            setResponseHeader(
-                event,
-                'X-DailyLimit-Limit',
-                String(dailyConfig.maxRequests)
-            );
-            setResponseHeader(
-                event,
-                'X-DailyLimit-Remaining',
-                String(dailyLimitResult.remaining)
             );
         }
 

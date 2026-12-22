@@ -248,6 +248,10 @@ async function readErrorPayload(
     const data = (await response.json().catch(() => null)) as unknown;
     if (data && typeof data === 'object') {
         const error = (data as { error?: unknown }).error;
+        if (error && typeof error === 'object') {
+            const metadata = normalizeError({ data, status: response.status });
+            return { ...metadata, error: presentError(metadata).message };
+        }
         const code = (data as { code?: unknown }).code;
         return {
             error: typeof error === 'string' ? error : undefined,
@@ -447,7 +451,7 @@ export async function startBackgroundStream(params: {
                 }
                 const metadata = normalizeError({ data: payload, status: resp.status,
                     retryAfterMs: parseRetryAfter(resp.headers.get('retry-after')) });
-                const retryable = metadata.retryable === true;
+                const retryable = resp.status !== 429 && metadata.retryable === true;
                 const error = makeBackgroundAdmissionError(presentError(metadata).message, { retryable });
                 Object.assign(error, metadata);
                 if (!retryable || attempt === 2) throw error;

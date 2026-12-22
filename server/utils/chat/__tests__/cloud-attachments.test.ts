@@ -27,6 +27,22 @@ beforeEach(() => {
 });
 
 describe('Cloud chat attachment resolution', () => {
+    it('starts at most four reads and rechecks access for every attachment', async () => {
+        const request = body();
+        const gate = Promise.withResolvers<void>();
+        for (let index = 1; index < 5; index++) {
+            request.messages[0]!.content.push({ type: 'image_url', image_url: { url: 'or3-cloud-attachment:' + index } });
+            request._cloudAttachments.push({ ...request._cloudAttachments[0]!, partIndex: index + 1 });
+        }
+        mocks.read.mockImplementation(async () => { await gate.promise; return new Response(bytes); });
+        const resolving = resolveCloudAttachments(event, session, request);
+        try { await vi.waitFor(() => expect(mocks.read).toHaveBeenCalledTimes(4)); }
+        finally { gate.resolve(); }
+        await resolving;
+        expect(mocks.read).toHaveBeenCalledTimes(5);
+        expect(mocks.access).toHaveBeenCalledTimes(7);
+    });
+
     it('resolves committed workspace content before dispatch without changing message order or bytes', async () => {
         const request = body();
         await resolveCloudAttachments(event, session, request);

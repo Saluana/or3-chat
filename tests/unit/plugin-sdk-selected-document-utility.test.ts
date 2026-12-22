@@ -35,6 +35,7 @@ async function activateDefaultAndResolveHandler(): Promise<{
     run: (selection: unknown) => Record<string, unknown>;
 }> {
     const host = createPluginTestHost({
+        simulateUnqualified: true, // Explicit synthetic command channel.
         approvedGrants,
         supportedFeatures: [PORTABLE_PROFILE_ID],
     });
@@ -65,6 +66,7 @@ describe('selected-document-utility example package', () => {
 
     it('publishes and cleans up one mediated command on the shipped test host', async () => {
         const host = createPluginTestHost({
+            simulateUnqualified: true, // Explicit synthetic command channel.
             approvedGrants,
             supportedFeatures: [PORTABLE_PROFILE_ID],
         });
@@ -92,6 +94,7 @@ describe('selected-document-utility example package', () => {
 
     it('honours host settings for style, outline length and statistics', async () => {
         const host = createPluginTestHost({
+            simulateUnqualified: true, // Explicit synthetic command channel.
             approvedGrants,
             supportedFeatures: [PORTABLE_PROFILE_ID],
             initialSettings: {

@@ -5,7 +5,7 @@
 #   SDK_TARBALL=/path/to/or3-plugin-sdk-2.0.0.tgz sh container/run.sh
 #
 # SDK_TARBALL must point to a tarball produced by `npm pack @or3/plugin-sdk`
-# (or `npm pack <path-to-sdk>` while developing). This keeps the container
+# (or `bun run pack:local --destination <directory>` in the SDK checkout while developing). This keeps the container
 # command independent of any OR3 checkout layout: the package directory is
 # discovered relative to this script.
 set -eu

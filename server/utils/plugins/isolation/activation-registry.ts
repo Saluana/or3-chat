@@ -32,6 +32,7 @@
 import { randomBytes } from 'node:crypto';
 import type { PluginGrantReviewSnapshot } from '~~/shared/plugins/grant-review';
 import {
+    MAX_ACTIVATIONS,
     abortActivationCalls,
     clearAllActivationAdmissionsForTests,
 } from './activation-admission';
@@ -67,13 +68,10 @@ export type HostActivationResolution =
           readonly message: string;
       };
 
-interface ActivationEntry {
-    record: HostActivationRecord;
-    revoked: string | null;
-}
-
-const activations = new Map<string, ActivationEntry>();
-const MAX_ACTIVATIONS = 512;
+const activations = new Map<string, HostActivationRecord>();
+// Keep only opaque ids for diagnostic refusals, never revoked authority.
+const revoked = new Set<string>();
+const PER_USER = 32;
 export const DEFAULT_ACTIVATION_TTL_MS = 30 * 60 * 1000;
 
 let generationCounter = 0;
@@ -82,18 +80,20 @@ function defaultActivationId(): string {
     return `act_${randomBytes(24).toString('hex')}`;
 }
 
-function bound(): void {
-    while (activations.size > MAX_ACTIVATIONS) {
-        const oldest = activations.keys().next().value;
-        if (typeof oldest !== 'string') return;
-        const entry = activations.get(oldest);
-        if (entry) {
-            releaseSelectionAuthority(entry.record.generation);
-        }
-        abortActivationCalls(oldest, 'activation-evicted');
-        activations.delete(oldest);
+function makeRoom(userId: string, now: number): void {
+    const owned: string[] = [];
+    for (const [id, record] of activations) {
+        if (record.expiresAt <= now) revokeHostActivation(id, 'expired');
+        else if (record.userId === userId) owned.push(id);
+    }
+    if (owned.length >= PER_USER || activations.size >= MAX_ACTIVATIONS) {
+        const oldest = owned[0];
+        if (!oldest) throw new ActivationCapacityError('The host is at its activation limit');
+        revokeHostActivation(oldest, 'activation-evicted');
     }
 }
+
+export class ActivationCapacityError extends Error {}
 
 /**
  * Mint one activation. The caller has already verified that the plugin is
@@ -126,12 +126,13 @@ export function registerHostActivation(input: {
         expiresAt: issuedAt + (input.ttlMs ?? DEFAULT_ACTIVATION_TTL_MS),
         revoked: null,
     };
-    activations.set(record.activationId, { record, revoked: null });
+    makeRoom(record.userId, issuedAt);
+    revoked.delete(record.activationId);
+    activations.set(record.activationId, record);
     // The handle and the selection authority are minted together at the same
     // server generation, so a first-action handoff can only resolve a handle
     // into an activation the server itself registered.
     retainSelectionAuthority(record);
-    bound();
     return record;
 }
 
@@ -140,43 +141,27 @@ export function resolveHostActivation(
     activationId: string,
     options: { readonly now?: () => number } = {}
 ): HostActivationResolution {
-    const entry = activations.get(activationId);
-    if (!entry) {
-        return {
-            ok: false,
-            code: 'activation-unknown',
-            message: 'This activation was not minted by this host',
-        };
+    const record = activations.get(activationId);
+    if (!record) {
+        return revoked.has(activationId)
+            ? { ok: false, code: 'activation-revoked', message: 'Activation was revoked' }
+            : { ok: false, code: 'activation-unknown', message: 'This activation was not minted by this host' };
     }
-    if (entry.revoked !== null) {
-        return {
-            ok: false,
-            code: 'activation-revoked',
-            message: `Activation was revoked: ${entry.revoked}`,
-        };
+    if ((options.now ?? Date.now)() >= record.expiresAt) {
+        revokeHostActivation(activationId, 'expired');
+        return { ok: false, code: 'activation-expired', message: 'Activation has expired; start the plugin again' };
     }
-    if ((options.now ?? Date.now)() >= entry.record.expiresAt) {
-        // Expiry is teardown too: a stale handle must not keep the selection
-        // authority that lets first-action handoff mint a live-looking handle,
-        // nor any in-flight capability work.
-        entry.revoked = 'expired';
-        releaseSelectionAuthority(entry.record.generation);
-        abortActivationCalls(activationId, 'expired');
-        return {
-            ok: false,
-            code: 'activation-expired',
-            message: 'Activation has expired; start the plugin again',
-        };
-    }
-    return { ok: true, record: entry.record };
+    return { ok: true, record };
 }
 
 /** Revoke one handle (stale digest, disable, teardown) and drop its authority. */
 export function revokeHostActivation(activationId: string, reason: string): boolean {
     const entry = activations.get(activationId);
     if (!entry) return false;
-    entry.revoked = reason;
-    releaseSelectionAuthority(entry.record.generation);
+    activations.delete(activationId);
+    revoked.add(activationId);
+    if (revoked.size > MAX_ACTIVATIONS) revoked.delete(revoked.values().next().value!);
+    releaseSelectionAuthority(entry.generation);
     // Mid-call revocation aborts in-flight work; the capability route releases
     // its admission slot when the broker settles as cancelled.
     abortActivationCalls(activationId, reason);
@@ -195,8 +180,7 @@ export function revokeHostActivationsMatching(
 ): readonly string[] {
     const revoked: string[] = [];
     for (const [activationId, entry] of activations) {
-        if (entry.revoked !== null) continue;
-        if (!predicate(entry.record)) continue;
+        if (!predicate(entry)) continue;
         revokeHostActivation(activationId, reason);
         revoked.push(activationId);
     }
@@ -255,9 +239,10 @@ export function revokeHostActivationsForUser(userId: string, reason: string): re
 /** Test helper: forget every minted activation between cases. */
 export function clearHostActivationsForTests(): void {
     for (const entry of activations.values()) {
-        releaseSelectionAuthority(entry.record.generation);
+        releaseSelectionAuthority(entry.generation);
     }
     activations.clear();
+    revoked.clear();
     clearAllActivationAdmissionsForTests();
     generationCounter = 0;
 }

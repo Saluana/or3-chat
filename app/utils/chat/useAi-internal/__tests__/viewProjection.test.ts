@@ -157,3 +157,12 @@ it('notifies shallowRef tailAssistant watchers when projectTerminalMessages writ
         stop();
     }
 });
+
+it('replaces multipart text once and keeps non-text parts in order', () => {
+    const image = { type: 'image' as const, image: 'data:image/png;base64,AA==' };
+    const view = createChatViewProjection([{ id: 'user', role: 'user', content: [
+        { type: 'text', text: 'a' }, image, { type: 'text', text: 'b' },
+    ] }], createStreamAccumulator);
+    view.applyLocalEdit('user', 'edited');
+    expect(view.rawMessages.value[0]?.content).toEqual([{ type: 'text', text: 'edited' }, image]);
+});
