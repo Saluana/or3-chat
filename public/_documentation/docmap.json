@@ -23,7 +23,7 @@
                     "category": "Start here",
                     "categoryOrder": 0,
                     "order": 1,
-                    "summary": "Swipe to close the mobile sidebar or switch tabs, use navigation and composer controls while drafting, connect OpenRouter, choose a model, send a message, enable decision-model system prompt selection, configure per-chat plugin and connector switches, pin chats and documents, and recover drafts and saved work."
+                    "summary": "Swipe to close the mobile sidebar or switch tabs, use navigation and composer controls while drafting, connect OpenRouter, choose a model, send a message, enable decision-model system prompt selection, configure per-chat plugin and connector switches, pin chats and documents, recover drafts and saved work, and review older copies in Saved drafts. Confirm IME text before choosing mentions, tags or widgets."
                 },
                 {
                     "name": "command-palette.md",
@@ -128,7 +128,7 @@
                     "category": "Reference",
                     "categoryOrder": 2,
                     "order": 4,
-                    "summary": "Typed client and server hooks, composer snapshots before editor initialization, bounded sync observer completion, and global plugin rollback and uninstall payloads."
+                    "summary": "Typed client and server hooks, composer snapshots before editor initialization, bounded sync observer completion, and global plugin rollback and uninstall payloads. Includes bootstrap and rescan end events."
                 }
             ]
         },
@@ -314,7 +314,7 @@
                     "category": "Start here",
                     "categoryOrder": 0,
                     "order": 3,
-                    "summary": "Find Backup & Restore, request browser storage protection, export Cloud or local recovery copies and restore with file hash and workspace history checks."
+                    "summary": "Find Backup & Restore, request browser storage protection, export Cloud or local recovery copies and restore with file hash and workspace history checks. Explains slow Cloud downloads."
                 }
             ]
         },
@@ -443,7 +443,7 @@
                     "category": "Source integration",
                     "categoryOrder": 1,
                     "order": 5,
-                    "summary": "Maintain local JSONL privacy filters and export limits and workspace-scoped transactional restore, and Cloud binary archives with bounded buffers, original-file hashes, and fresh-workspace recovery."
+                    "summary": "Maintain local JSONL privacy filters and export limits and workspace-scoped transactional restore, and Cloud binary archives with bounded buffers, original-file hashes, and fresh-workspace recovery. Covers cancellation and idle timeouts."
                 }
             ]
         },
@@ -620,7 +620,7 @@
                     "category": "Using Cloud",
                     "categoryOrder": 1,
                     "order": 3,
-                    "summary": "Configure sign-in, registration, invitations, accounts, default workspace templates, workspace access, local imports, shared-device sign-out and recovery cleanup, offline reopening, session refresh and retry, and Basic Auth rate limits."
+                    "summary": "Configure sign-in, registration, invitations, accounts, default workspace templates, workspace access, local imports, shared-device sign-out and recovery cleanup, offline reopening, session refresh and retry, and Basic Auth rate limits. Includes concurrent registration and workspace creation limits."
                 },
                 {
                     "name": "background-execution.md",
@@ -647,7 +647,7 @@
                     "category": "Using Cloud",
                     "categoryOrder": 1,
                     "order": 6,
-                    "summary": "Configure signed webhook delivery and understand sync changes, replay handling, authorization, retries, and network protections."
+                    "summary": "Configure signed webhook delivery and understand sync changes, replay handling, authorization, retries, and network protections. Covers concurrent signup events."
                 },
                 {
                     "name": "providers.md",
@@ -673,7 +673,7 @@
                     "title": "Workspace signup templates",
                     "category": "Workspaces",
                     "order": 1,
-                    "summary": "Set the site default for new workspaces, publish signup pages, share workspace configuration, show plugin terms and recommendations, and resume interrupted setup after an ownership change."
+                    "summary": "Set the site default for new workspaces, publish signup pages, share workspace configuration, show plugin terms and recommendations, and resume interrupted setup after an ownership change. Includes visit counting and workspace creation limits."
                 },
                 {
                     "name": "workspace-chat-home.md",
@@ -762,7 +762,7 @@
                     "category": "Reference",
                     "categoryOrder": 4,
                     "order": 16,
-                    "summary": "Edit and validate or3.config.json, migrate limits from the environment, choose model defaults, and apply changes on source, static and managed installs. Includes the typed base and Cloud settings reference."
+                    "summary": "Edit and validate or3.config.json, migrate limits from the environment, choose model defaults, and apply changes on source, static and managed installs. Includes the typed base and Cloud settings reference. Includes workspace creation and public template counter limits."
                 },
                 {
                     "name": "environment-reference.md",
@@ -789,7 +789,7 @@
                     "category": "Advanced",
                     "categoryOrder": 5,
                     "order": 19,
-                    "summary": "SQLite sync and IndexedDB recovery, account-scoped transfers, snapshot request limits, offline retries, incomplete backup restores, history fencing, durable unavailable records and saved-work recovery, including qualified Convex direct/gateway setup, stored-record holds, bounded push deferrals, connection handoff without navigation and attachment-scoped held cache protection, birth-proven first-bind local adoption with durable startup writes, durable older-server protocol pauses distinct from transient proxy retries, checked reconnect and explicit authorized legacy-store evidence/attachment export. Cache eviction retains held, pending, streaming and draft attachment references; background projections check the installed history. Writer preparation deterministically fills missing legacy Dexie defaults while keeping reader schemas strict. An optional scoped read-only document excerpt can display while first sync finishes."
+                    "summary": "SQLite sync and IndexedDB recovery, account-scoped transfers, snapshot request limits, offline retries, incomplete backup restores, history fencing, durable unavailable records and saved-work recovery, including qualified Convex direct/gateway setup, stored-record holds, bounded push deferrals, connection handoff without navigation and attachment-scoped held cache protection, birth-proven first-bind local adoption with durable startup writes, durable older-server protocol pauses distinct from transient proxy retries, checked reconnect and explicit authorized legacy-store evidence/attachment export. Cache eviction retains held, pending, streaming and draft attachment references; background projections check the installed history. Writer preparation deterministically fills missing legacy Dexie defaults while keeping reader schemas strict. An optional scoped read-only document excerpt can display while first sync finishes. Covers scoped warning suppression and interrupted scans."
                 },
                 {
                     "name": "storage-layer.md",
@@ -893,7 +893,7 @@
                     "category": "Architecture",
                     "categoryOrder": 0,
                     "order": 1,
-                    "summary": "Learn how to queue and remove quotes, edit replies and send plain text when the editor fails to load. Understand immediate send feedback, newest-first chat tab previews with immediate typing and tab-scoped actions, full history before context estimation and generation, pending reply checks, phone composer and drawer behavior during conversation switches, chat admission, persistence, direct OpenAI cache boundaries and live qualification, in-place Edit and Save with reload protection, latest-turn Retry using saved tool execution policy, output-limit continuation, synced answer selections and saved request recovery, draft-safe pane plugin sends, streaming checkpoint failures and recovery, mobile keyboard behavior in pickers and libraries, draft-safe notification navigation, sidebar tab shortcuts, closing the last New chat tab, live tab titles, draft and partial reply recovery, message edit conflicts, sidebar timestamps and action menus, background reply and approval indicators, tab and pane navigation ownership, dashboard subpages preserved across unrelated URL updates, retired command handles, durable layouts, attachment resource cleanup, and local token estimates, streaming Markdown prefix reuse with custom images and tail-only repair, cached Mermaid remounts, worker highlighting, pre-paint scroll anchoring and collapse refill, and restoring a loading tab on refresh."
+                    "summary": "Learn how to queue and remove quotes, edit replies and send plain text when the editor fails to load. Understand immediate send feedback, newest-first chat tab previews with immediate typing and tab-scoped actions, full history before context estimation and generation, pending reply checks, phone composer and drawer behavior during conversation switches, chat admission, persistence, direct OpenAI cache boundaries and live qualification, in-place Edit and Save with reload protection, latest-turn Retry using saved tool execution policy, output-limit continuation, synced answer selections and saved request recovery, draft-safe pane plugin sends, streaming checkpoint failures and recovery, mobile keyboard behavior in pickers and libraries, draft-safe notification navigation, sidebar tab shortcuts, closing the last New chat tab, live tab titles, draft and partial reply recovery, cleanup of saved draft versions, message edit conflicts, sidebar timestamps and action menus, background reply and approval indicators, tab and pane navigation ownership, dashboard subpages preserved across unrelated URL updates, retired command handles, durable layouts, attachment resource cleanup, and local token estimates, streaming Markdown prefix reuse with custom images and tail-only repair, cached Mermaid remounts, worker highlighting, pre-paint scroll anchoring and collapse refill, and restoring a loading tab on refresh."
                 },
                 {
                     "name": "ai-preferences.md",

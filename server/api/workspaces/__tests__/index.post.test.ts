@@ -6,6 +6,7 @@ const readBodyMock = vi.fn();
 vi.mock('../../../utils/security/cloud-mutation', () => ({ requireCloudMutation: vi.fn() }));
 
 vi.mock('h3', () => ({
+    setResponseHeader: vi.fn(),
     defineEventHandler: (handler: unknown) => handler,
     readBody: (...args: unknown[]) => readBodyMock(...args),
     getHeader: (event: H3Event, key: string) => event.node?.req?.headers?.[key],
@@ -53,6 +54,18 @@ describe('POST /api/workspaces', () => {
         });
         createWorkspaceMock.mockReset().mockResolvedValue({ workspaceId: 'ws-created' });
         provisionWorkspaceDefaultsMock.mockReset().mockResolvedValue(undefined);
+    });
+
+    it('limits concurrent workspace creation attempts per account before provisioning', async () => {
+        const handler = (await import('../index.post')).default;
+        readBodyMock.mockResolvedValue({ name: 'New workspace' });
+        requireWorkspaceSessionMock.mockResolvedValue({ user: { id: 'rapid-creator' } });
+        const responses = await Promise.allSettled(Array.from({ length: 11 }, () => handler(makeEvent())));
+        expect(responses.filter(r => r.status === 'rejected')).toMatchObject([{ reason: { statusCode: 429 } }]);
+        expect(createWorkspaceMock).toHaveBeenCalledTimes(10);
+        expect(provisionWorkspaceDefaultsMock).toHaveBeenCalledTimes(10);
+        requireWorkspaceSessionMock.mockResolvedValue({ user: { id: 'another-creator' } });
+        await expect(handler(makeEvent())).resolves.toMatchObject({ id: 'ws-created' });
     });
 
     it('returns 400 for missing/blank name', async () => {

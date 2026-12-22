@@ -60,6 +60,10 @@ provider package; a host-only update does not replace the installed provider.
 
 The selected sync backend implements `AuthWorkspaceStore` for internal users and workspaces. The auth provider verifies external identity; it is not a second workspace database. This store is required even when sync transfer is disabled.
 
+During open registration, two requests can miss the same initial identity lookup. The SQLite and Convex workspace stores report `createdUser` from the atomic identity write so only the request that inserted the account emits `auth.user:action:created`. Stores that omit this optional field retain the earlier lookup-based behavior.
+
+Direct workspace creation, restores into a new workspace and new copies from template links share a default limit of 10 attempts per account per minute on each server process. A throttled request receives HTTP 429 and a `Retry-After` header.
+
 ## Roles and permissions
 
 | Workspace role | Permissions |

@@ -267,6 +267,21 @@
                             aria-hidden="true"
                         />
                     </UButton>
+                    <button
+                        type="button"
+                        aria-label="Saved drafts"
+                        class="chat-settings-model-trigger"
+                        @click="openLibraryPage('drafts')"
+                    >
+                        <span class="chat-settings-icon" aria-hidden="true">
+                            <UIcon :name="iconHistory" class="size-4" />
+                        </span>
+                        <span class="chat-settings-row-copy">
+                            <span class="chat-settings-row-title">Saved drafts</span>
+                            <span class="chat-settings-row-description">Review older copies in this browser.</span>
+                        </span>
+                        <UIcon :name="iconChevronRight" class="chat-settings-option-chevron size-4 shrink-0" aria-hidden="true" />
+                    </button>
                 </div>
             </nav>
         </div>
@@ -281,6 +296,11 @@
             @select="selectModelFromPage"
             @open-detail="openModelDetail"
         />
+        </Transition>
+        <Transition name="chat-settings-view" @before-leave="makeLeavingInert">
+        <div v-if="libraryPage === 'drafts'" class="chat-settings-body">
+            <ChatSettingsDraftsPage />
+        </div>
         </Transition>
         <Transition name="chat-settings-view" @before-leave="makeLeavingInert">
         <div v-if="libraryPage === 'prompts'" class="chat-settings-prompt-view">
@@ -573,6 +593,7 @@ import {
 } from '~/utils/chat/prompt-utils';
 import { isMobile } from '~/state/global';
 import ModelCatalogProviderLogo from '~/components/modal/model-catalog/ModelCatalogProviderLogo.vue';
+import ChatSettingsDraftsPage from './ChatSettingsDraftsPage.vue';
 import ChatSettingsModelsPage from './ChatSettingsModelsPage.vue';
 import { useButtonOverrides } from '~/composables/useTypedThemeOverrides';
 import { SETTINGS_LIBRARY_THEME_IDS } from '~/composables/chat/useSettingsLibraryTheme';
@@ -778,7 +799,7 @@ async function openTools() {
 }
 
 // Library pages (model and prompt pickers) open inside the panel like the tool views.
-type LibraryPage = 'models' | 'prompts';
+type LibraryPage = 'models' | 'prompts' | 'drafts';
 /** Library lists get at least this much room in the desktop popover. */
 const LIBRARY_MIN_HEIGHT = 480;
 const libraryPage = ref<LibraryPage | null>(null);
@@ -796,6 +817,7 @@ const viewTitle = computed(() => {
     if (toolsView.value) return 'Plugins & Connectors';
     if (libraryPage.value === 'models') return detailModelId.value ? 'Model details' : 'Models';
     if (libraryPage.value === 'prompts') return 'System prompts';
+    if (libraryPage.value === 'drafts') return 'Saved drafts';
     return 'Chat settings';
 });
 
@@ -976,6 +998,7 @@ const iconSystemPrompt = useIcon('chat.system_prompt');
 const iconModelCatalog = useIcon('chat.model.catalog');
 const iconOpenFull = useIcon('ui.fullscreen');
 const iconOpenExternal = useIcon('ui.open-external');
+const iconHistory = useIcon('editor.history');
 const iconNewPrompt = useIcon('ui.plus');
 
 // Theme overrides - Container

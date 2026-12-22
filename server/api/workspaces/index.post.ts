@@ -6,6 +6,8 @@
  */
 import { z } from 'zod';
 import { readLimitedJsonBody } from '../../utils/security/limited-json-body';
+import { enforceRateLimit } from '../../utils/rate-limit/enforce';
+import { checkAndRecordSyncRateLimit } from '../../utils/sync/rate-limiter';
 import { requireCloudMutation } from '../../utils/security/cloud-mutation';
 import { defineEventHandler, createError } from 'h3';
 import { requireWorkspaceSession, resolveWorkspaceStore } from './_helpers';
@@ -54,6 +56,7 @@ export default defineEventHandler(async (event) => {
         throw createError({ statusCode: 401, statusMessage: 'Unauthorized' });
     }
 
+    enforceRateLimit(event, checkAndRecordSyncRateLimit(session.user.id, 'workspace:create'));
     const result = await store.createWorkspace({
         userId: session.user.id,
         name,

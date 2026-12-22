@@ -172,6 +172,15 @@ describe('versioned S3 adapter', () => {
         expect(mixed.legacy.presignDownload).toHaveBeenCalledWith(event, { ...request, storageId: 'legacy' });
     });
 
+    it('passes the archive read signal through to S3', async () => {
+        const { adapter } = fixture('materialized');
+        const signal = new AbortController().signal;
+        vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('test')));
+        const response = await adapter.readBackupFile!(event, { ...request, storageId, signal });
+        expect(fetch).toHaveBeenCalledWith(expect.anything(), { redirect: 'error', signal });
+        expect(await response.text()).toBe('test');
+    });
+
     it('rechecks access and cancels retained backup response on revocation', async () => {
         const { adapter } = fixture('materialized');
         const response = new Response('test');

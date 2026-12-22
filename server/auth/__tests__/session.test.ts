@@ -13,6 +13,9 @@ import {
 } from '../session';
 import { testRuntimeConfig } from '../../../tests/setup';
 
+const emitWebhookSystemHook = vi.hoisted(() => vi.fn());
+vi.mock('../../utils/webhooks/runtime', () => ({ emitWebhookSystemHook }));
+
 const adminCheckerMock = vi.hoisted(() => ({
     checkDeploymentAdmin: vi.fn().mockResolvedValue(false),
 }));
@@ -183,6 +186,18 @@ describe('resolveSessionContext provisioning and caching', () => {
         authWorkspaceStoreMock.listUserWorkspaces.mockResolvedValueOnce([]);
         await expect(backgroundWorkspaceEvent(job, undefined, { previous: session, start })).rejects.toMatchObject({ statusCode: 403 });
         expect(providerGetSessionMock).not.toHaveBeenCalled();
+    });
+
+    it('emits user creation only for the winner when two lookups miss the identity', async () => {
+        emitWebhookSystemHook.mockClear();
+        authWorkspaceStoreMock.getOrCreateUser
+            .mockResolvedValueOnce({ userId: 'user-1', createdUser: true })
+            .mockResolvedValueOnce({ userId: 'user-1', createdUser: false });
+        const results = await Promise.all([resolveSessionContext(makeEvent()), resolveSessionContext(makeEvent())]);
+        expect(results.map(session => session.user?.id)).toEqual(['user-1', 'user-1']);
+        expect(authWorkspaceStoreMock.getOrCreateUser).toHaveBeenCalledTimes(2);
+        expect(emitWebhookSystemHook).toHaveBeenCalledOnce();
+        expect(emitWebhookSystemHook).toHaveBeenCalledWith('auth.user:action:created', expect.objectContaining({ userId: 'user-1' }));
     });
 
     it('checks durable closure on request and cross-request caches, including requests already in flight', async () => {

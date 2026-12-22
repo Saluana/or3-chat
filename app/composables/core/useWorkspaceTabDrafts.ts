@@ -13,7 +13,7 @@ import type {
 import { getActiveWorkspaceId, getDb, getWorkspaceDb, type Or3DB, type WorkspaceDraftVersionRow } from '~/db/client';
 import { getFileBlob } from '~/db/files';
 import { newId } from '~/db/util';
-import { commitDraftVersion, DraftVersionCapacityError, listDraftVersions, readDraftBaseline, removeDraftVersion, type DraftBaseline } from '~/db/workspace-draft-recovery';
+import { commitDraftVersion, DraftVersionCapacityError, listDraftVersions, readDraftBaseline, removeDraftVersion, type DraftBaseline, type DraftSource } from '~/db/workspace-draft-recovery';
 import { getLocalWorkspaceSession } from '~/composables/auth/useLocalWorkspaceSession';
 
 export interface WorkspaceChatTabDraft {
@@ -54,13 +54,15 @@ interface DraftEntry {
     scope: WorkspaceDraftScope;
     tabId: string;
     draft: WorkspaceChatTabDraft;
+    /** Hydration also caches orphan tabs that no editor has opened. */
+    unopened?: boolean;
 }
 
 const drafts = new Map<string, DraftEntry>();
 const discardTimers = new Map<string, ReturnType<typeof setTimeout>>();
 const dirty = new Map<string, { scope: WorkspaceDraftScope; tabId: string }>();
 /** Independent flushes may overlap; success for one tab cannot acknowledge another. */
-const failedDrafts = shallowReactive(new Set<string>());
+const failedDrafts = shallowReactive(new Map<string, 'capacity' | 'save'>());
 /** Local receipts keep unchanged large buffers from requesting needless confirmations. */
 const durableDrafts = new Map<string, PersistedWorkspaceTabDraft | null>();
 const inFlightDrafts = new Map<string, { scope: WorkspaceDraftScope; tabId: string; count: number }>();
@@ -78,6 +80,7 @@ const versionsRevision = ref(0);
 const writerId = newId();
 const sequences = new Map<string, number>();
 const baselines = new Map<string, DraftBaseline>();
+const restoredSources = new Map<string, DraftSource>();
 const hintKey = (scope: WorkspaceDraftScope, tab: string) => `or3:draft-restore:${encodeURIComponent(scope.key)}:${encodeURIComponent(tab)}`;
 function readHint(scope: WorkspaceDraftScope, tab: string): string | null {
     try { return typeof window === 'undefined' ? null : window.sessionStorage.getItem(hintKey(scope, tab)); } catch { return null; }
@@ -200,6 +203,7 @@ interface JournalRecord {
     writerId?: string;
     sequence?: number;
     baseline?: DraftBaseline;
+    source?: DraftSource;
 }
 function journalStorage(): Storage | null {
     try { return typeof window === 'undefined' ? null : window.localStorage; } catch { return null; }
@@ -207,17 +211,26 @@ function journalStorage(): Storage | null {
 function journalKey(scope: WorkspaceDraftScope, tabId: string, sequence = sequences.get(memoryKey(scope, tabId)) ?? 0): string {
     return `${JOURNAL_PREFIX}${encodeURIComponent(scope.key)}:${encodeURIComponent(tabId)}:${writerId}:${sequence}`;
 }
+// A new page has a unique writer. Remember its last successful journal even
+// across failed setItem calls, so typing never needs to scan all localStorage.
+const lastJournal = new Map<string, string>();
 function writeJournal(scope: WorkspaceDraftScope, tabId: string, draft: PersistedWorkspaceTabDraft | null): void {
     writeHint(scope, tabId, writerId);
     const storage = journalStorage();
     if (!storage || !scope.db) return;
     try {
+        const key = memoryKey(scope, tabId);
+        const source = restoredSources.get(key);
         const record: JournalRecord = { tabId, updatedAt: draft?.updatedAt ?? Date.now(), draft,
-            writerId, sequence: sequences.get(memoryKey(scope, tabId)) ?? 0,
-            baseline: baselines.get(memoryKey(scope, tabId)) };
+            writerId, sequence: sequences.get(key) ?? 0, source,
+            baseline: source === 'legacy' ? baselines.get(key) : undefined };
         const serialized = JSON.stringify(record);
-        if (serialized.length > MAX_JOURNAL_CHARS) storage.removeItem(journalKey(scope, tabId));
-        else storage.setItem(journalKey(scope, tabId), serialized);
+        if (serialized.length > MAX_JOURNAL_CHARS) return;
+        const next = journalKey(scope, tabId);
+        const previous = lastJournal.get(key);
+        storage.setItem(next, serialized);
+        lastJournal.set(key, next);
+        if (previous && previous !== next) storage.removeItem(previous);
     } catch { /* Native persistence still runs; unload guard checks the exact journal. */ }
 }
 function clearJournalCoveredBy(scope: WorkspaceDraftScope, tabId: string, sequence: number,
@@ -239,10 +252,16 @@ function clearJournalCoveredBy(scope: WorkspaceDraftScope, tabId: string, sequen
         }
     } catch { /* Unknown records remain available for recovery. */ }
 }
-function readJournals(scope: WorkspaceDraftScope, errors: Map<string, unknown>): Array<{ key: string; raw: string; record: JournalRecord }> {
+interface JournalEntry {
+    key: string;
+    raw: string;
+    record: JournalRecord;
+}
+function readJournals(scope: WorkspaceDraftScope, errors: Map<string, unknown>): JournalEntry[] {
     const storage = journalStorage(); if (!storage) return [];
     const prefixes = [JOURNAL_PREFIX, LEGACY_JOURNAL_PREFIX].map(prefix => `${prefix}${encodeURIComponent(scope.key)}:`);
-    const results: Array<{ key: string; raw: string; record: JournalRecord }> = [];
+    const results = new Map<string, JournalEntry>();
+    const older: JournalEntry[] = [];
     for (let index = 0; index < storage.length; index++) {
         const key = storage.key(index); if (!key) continue;
         const prefix = prefixes.find(prefix => key.startsWith(prefix)); if (!prefix) continue;
@@ -258,17 +277,40 @@ function readJournals(scope: WorkspaceDraftScope, errors: Map<string, unknown>):
                     || !Number.isSafeInteger(record.sequence) || record.sequence! < 0))) {
                 throw new Error('A saved draft journal could not be read.');
             }
-            results.push({ key, raw, record });
+            // Storage enumeration order is unspecified. Older clients left one
+            // immutable key per edit, including clears, even when IDB was full.
+            if (key.startsWith(JOURNAL_PREFIX)) {
+                const writerKey = `${prefix}${encodeURIComponent(tabId)}:${record.writerId}:`;
+                if (key !== writerKey + record.sequence || !record.writerId || record.writerId.includes(':')) {
+                    throw new Error('A saved draft journal does not match its key.');
+                }
+                const previous = results.get(writerKey);
+                if (previous && previous.record.sequence! >= record.sequence!) {
+                    older.push({ key, raw, record });
+                    continue;
+                }
+                if (previous) older.push(previous);
+                results.set(writerKey, { key, raw, record });
+            } else {
+                results.set(key, { key, raw, record });
+            }
         } catch (error) {
             // Keep unread bytes protected without blocking every other chat.
             errors.set(tabId, error);
         }
     }
-    return results;
+    // Never mutate Storage while enumerating it. A higher immutable sequence
+    // covers these edits even when the database cannot import the head yet.
+    for (const { key, raw, record } of older) {
+        try {
+            if (!errors.has(record.tabId) && storage.getItem(key) === raw) storage.removeItem(key);
+        } catch { /* Re-evaluate on the next load. */ }
+    }
+    return [...results.values()];
 }
 
 /** Return the confirmed snapshot, or a rejected write to retain for retry. */
-async function persist(scope: WorkspaceDraftScope, tabId: string): Promise<{ saved: boolean; persisted?: PersistedWorkspaceTabDraft | null }> {
+async function persist(scope: WorkspaceDraftScope, tabId: string): Promise<{ saved: boolean; full?: boolean; persisted?: PersistedWorkspaceTabDraft | null }> {
     let db = scope.db;
     if (!db) return { saved: true };
     // Eviction or history rebind may close a mounted composer's handle.
@@ -288,15 +330,18 @@ async function persist(scope: WorkspaceDraftScope, tabId: string): Promise<{ sav
         if (persisted === undefined) return { saved: false };
         const sequence = sequences.get(key) ?? advanceSequence(key);
         const receipt = await commitDraftVersion(db, { account: scope.accountKey, tab: tabId,
-            writer: writerId, sequence, draft: persisted, baseline: baselines.get(key) });
-        if (!receipt.superseded && sequence === sequences.get(key)) baselines.set(key, receipt.baseline);
+            writer: writerId, sequence, draft: persisted, baseline: baselines.get(key), source: restoredSources.get(key) });
+        if (!receipt.superseded && sequence === sequences.get(key)) {
+            baselines.set(key, receipt.baseline);
+            restoredSources.delete(key);
+        }
         if (matchesCurrentDraftReceipt(key, receipt.persisted)) durableDrafts.set(key, receipt.persisted);
         clearJournalCoveredBy(scope, tabId, sequence, receipt.persisted);
         notifyVersionsChanged(db, scope.accountKey);
         return { saved: !receipt.superseded, persisted: receipt.persisted };
     } catch (error) {
         console.warn('[tab-drafts] Draft was not saved to local storage', error);
-        return { saved: false };
+        return { saved: false, full: error instanceof DraftVersionCapacityError };
     } finally {
         flight.count--;
         if (flight.count === 0 && inFlightDrafts.get(key) === flight) inFlightDrafts.delete(key);
@@ -330,10 +375,10 @@ export async function flushWorkspaceTabDrafts(): Promise<void> {
         batch.map(async (entry) => ({ entry, ...await persist(entry.scope, entry.tabId) }))
     );
     const failed = outcomes.filter((outcome) => !outcome.saved);
-    for (const { entry, saved, persisted } of outcomes) {
+    for (const { entry, saved, persisted, full } of outcomes) {
         const key = memoryKey(entry.scope, entry.tabId);
         if (!saved) {
-            failedDrafts.add(key);
+            failedDrafts.set(key, full ? 'capacity' : 'save');
         } else {
             // Completion of an older same-tab save cannot acknowledge a later
             // failed edit. Compare the actual receipt, including attachment refs.
@@ -399,12 +444,7 @@ async function hydrate(scope: WorkspaceDraftScope, requestedTab: string): Promis
             const rows = await db.workspace_tab_drafts
                 .where('account_key').equals(scope.accountKey).toArray();
             const states = await db.workspace_draft_versions.where('account_key').equals(scope.accountKey).toArray();
-            const live = new Map(rows.filter(row => row.account_key === scope.accountKey).map(row => [row.tab_id, row]));
-            for (const row of rows) {
-                baselines.set(memoryKey(scope, row.tab_id), { canonical: row,
-                    state: states.find(state => state.kind === 'state' && state.tab_id === row.tab_id) ?? null });
-            }
-            const journalChoices = new Map<string, PersistedWorkspaceTabDraft | null>();
+            const journalChoices = new Map<string, { draft: PersistedWorkspaceTabDraft | null; source: DraftSource }>();
             // Import every independent journal before cleanup. Clock ties/age cannot authorize loss.
             for (const { key: journalStorageKey, raw, record } of readJournals(scope, entry.errors)) {
                 if (entry.errors.has(record.tabId)) continue;
@@ -416,7 +456,7 @@ async function hydrate(scope: WorkspaceDraftScope, requestedTab: string): Promis
                 try {
                     receipt = await commitDraftVersion(db, { account: scope.accountKey, tab: record.tabId,
                         writer: recordWriter, sequence: record.sequence ?? 1, draft: record.draft,
-                        baseline: record.baseline, archiveOnly: recordWriter !== writerId && !selected });
+                        baseline: record.baseline, source: record.source, archiveOnly: recordWriter !== writerId && !selected });
                 } catch (error) {
                     if (!(error instanceof DraftVersionCapacityError)) console.warn('[tab-drafts] Journal archive deferred', error);
                     // Archive failures are write limits, not read failures. Keep
@@ -425,7 +465,8 @@ async function hydrate(scope: WorkspaceDraftScope, requestedTab: string): Promis
                     receipt = { persisted: record.draft, superseded: false };
                 }
                 if (!receipt.superseded && selected) {
-                    journalChoices.set(record.tabId, receipt.persisted);
+                    journalChoices.set(record.tabId, { draft: receipt.persisted,
+                        source: { writer: recordWriter, sequence: record.sequence ?? 1 } });
                     writeHint(scope, record.tabId, recordWriter);
                 }
                 // v2 keys include sequence and are immutable. Legacy mutable keys remain untouched.
@@ -435,18 +476,27 @@ async function hydrate(scope: WorkspaceDraftScope, requestedTab: string): Promis
                 } catch { /* Already archived; retaining a journal is safe to retry. */ }
             }
             const versions = await listDraftVersions(db, scope.accountKey);
-            const tabs = new Set([...live.keys(), ...versions.map(row => row.tab_id), ...journalChoices.keys()]);
+            const tabs = new Set([...rows.map(row => row.tab_id), ...versions.map(row => row.tab_id), ...journalChoices.keys()]);
             for (const tabId of tabs) {
                 const key = memoryKey(scope, tabId);
                 if (drafts.has(key) || dirty.has(key) || entry.errors.has(tabId)) continue;
                 const hint = readHint(scope, tabId);
                 const hinted = versions.find(row => row.tab_id === tabId && row.writer_id === hint)
                     ?? states.find(row => row.kind === 'retired' && row.tab_id === tabId && row.writer_id === hint);
-                const value = journalChoices.has(tabId) ? journalChoices.get(tabId)! : hinted ? hinted.draft : live.get(tabId)?.draft;
+                const baseline = await readDraftBaseline(db, scope.accountKey, tabId);
+                if (drafts.has(key) || dirty.has(key) || inFlightDrafts.has(key)) continue;
+                baselines.set(key, baseline);
+                const journal = journalChoices.get(tabId);
+                const value = journal ? journal.draft : hinted ? hinted.draft : baseline.canonical?.draft;
                 if (value !== undefined) durableDrafts.set(key, value);
                 const restored = value ? fromPersisted(value) : null;
-                if (restored) drafts.set(key, { scope, tabId, draft: restored });
-                baselines.set(key, await readDraftBaseline(db, scope.accountKey, tabId));
+                if (restored) {
+                    drafts.set(key, { scope, tabId, draft: restored, unopened: true });
+                    const head = hinted ?? baseline.state;
+                    const source = head && JSON.stringify(head.draft) === JSON.stringify(value)
+                        ? { writer: head.writer_id, sequence: head.sequence } : 'legacy';
+                    restoredSources.set(key, journal?.source ?? source);
+                }
             }
             versionsRevision.value++;
         } catch (error) {
@@ -530,7 +580,9 @@ export function useWorkspaceTabDrafts() {
         if (!tabId) return undefined;
         const key = memoryKey(scope, tabId);
         clearDiscardTimer(key);
-        return drafts.get(key)?.draft;
+        const entry = drafts.get(key);
+        if (entry) entry.unopened = false;
+        return entry?.draft;
     }
 
     /** True when `read` already reflects everything saved, so a caller need not wait for `load`. */
@@ -555,6 +607,7 @@ export function useWorkspaceTabDrafts() {
         const key = memoryKey(scope, tabId);
         clearDiscardTimer(key);
         const entry = drafts.get(key);
+        if (entry) entry.unopened = false;
         const refs = entry?.draft.attachmentRefs;
         if (!entry || !refs?.length || !scope.db) {
             if (!entry && !dirty.has(key) && !inFlightDrafts.has(key)) durableDrafts.set(key, null);
@@ -592,6 +645,11 @@ export function useWorkspaceTabDrafts() {
         return next;
     }
 
+    /** Text typed before restoration did not replace a draft the user saw. */
+    function preserveUnreadVersion(tabId: string, scope: WorkspaceDraftScope): void {
+        restoredSources.delete(memoryKey(scope, tabId));
+    }
+
     function write(
         tabId: string | undefined,
         draft: WorkspaceChatTabDraft,
@@ -624,11 +682,11 @@ export function useWorkspaceTabDrafts() {
         writeJournal(scope, tabId, null);
         releaseDraftAttachments(draft);
         // Deleted right away: a pending debounce must not resurrect it. A failed delete is retried.
-        void persist(scope, tabId).then(({ saved, persisted }) => {
+        void persist(scope, tabId).then(({ saved, persisted, full }) => {
             if (saved) {
                 if (matchesCurrentDraftReceipt(key, persisted)) failedDrafts.delete(key);
             } else {
-                failedDrafts.add(key);
+                failedDrafts.set(key, full ? 'capacity' : 'save');
                 markDirty(scope, tabId);
             }
             saveFailed.value = failedDrafts.size > 0;
@@ -690,21 +748,41 @@ export function useWorkspaceTabDrafts() {
         await flushWorkspaceTabDrafts();
         if (failedDrafts.has(key)) throw new Error('The selected draft could not be saved. It remains available in saved versions.');
     }
+    function isRestoredVersion(key: string, version: WorkspaceDraftVersionRow) {
+        const source = restoredSources.get(key);
+        return source === 'legacy' ? version.id.startsWith('canonical:')
+            : source?.writer === version.writer_id && source.sequence === version.sequence;
+    }
+
+    function isComposerVersion(version: WorkspaceDraftVersionRow, scope = currentWorkspaceDraftScope()): boolean {
+        const key = memoryKey(scope, version.tab_id);
+        return (version.writer_id === writerId || isRestoredVersion(key, version)) && Boolean(
+            (drafts.has(key) && !drafts.get(key)?.unopened) || dirty.has(key) || inFlightDrafts.has(key));
+    }
+
     async function discardVersion(version: WorkspaceDraftVersionRow, scope = currentWorkspaceDraftScope()): Promise<void> {
         if (!scope.db) throw new Error('Browser storage is unavailable.');
-        const key = memoryKey(scope, version.tab_id);
-        if (version.writer_id === writerId && (drafts.has(key) || dirty.has(key) || inFlightDrafts.has(key))) {
+        if (isComposerVersion(version, scope)) {
             throw new Error('Clear this draft in its editor and wait for its save before discarding the saved version.');
         }
         await removeDraftVersion(scope.db, scope.accountKey, version);
+        const key = memoryKey(scope, version.tab_id);
+        if (drafts.get(key)?.unopened && isRestoredVersion(key, version)) {
+            drafts.delete(key);
+            restoredSources.delete(key);
+            durableDrafts.delete(key);
+        }
         notifyVersionsChanged(scope.db, scope.accountKey);
     }
 
     return {
-        read, peek, load, isLoaded, write, discard, discardAfter, clear, listVersions, restoreVersion, discardVersion,
+        read, peek, load, isLoaded, preserveUnreadVersion, write, discard, discardAfter, clear, listVersions, restoreVersion, discardVersion, isComposerVersion,
         versionsRevision: readonly(versionsRevision),
         hasSaveFailure: (tabId: string | undefined, scope = currentWorkspaceDraftScope()) =>
             Boolean(tabId && failedDrafts.has(memoryKey(scope, tabId))),
+        isArchiveFull: (tabId?: string, scope = currentWorkspaceDraftScope()) =>
+            tabId ? failedDrafts.get(memoryKey(scope, tabId)) === 'capacity'
+                : [...failedDrafts].some(([key, reason]) => reason === 'capacity' && key.startsWith(scope.key + '\u0000')),
         writerId,
         scope: currentWorkspaceDraftScope,
         flush: flushWorkspaceTabDrafts,

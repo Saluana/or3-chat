@@ -167,6 +167,7 @@ Notes
 | `sync.bootstrap:action:progress`         | action | `[{ scope: SyncScopePayload; cursor: number; pulledCount: number; hasMore: boolean }]`                      | —       |
 | `sync.bootstrap:action:complete`         | action | `[{ scope: SyncScopePayload; cursor: number; totalPulled: number; elapsedMs?: number }]`                    | —       |
 | `sync.bootstrap:action:error`            | action | `[{ scope: SyncScopePayload; error: string }]`                                                                | —       |
+| `sync.bootstrap:action:end`              | action | `[{ scope: SyncScopePayload }]`                                                                               | —       |
 | `sync.pull:action:received`              | action | `[{ scope: SyncScopePayload; changeCount: number }]`                                                          | —       |
 | `sync.pull:action:applied`               | action | `[{ scope: SyncScopePayload; applied: number; skipped: number; conflicts: number }]`                         | —       |
 | `sync.pull:action:error`                 | action | `[{ scope: SyncScopePayload; error: string }]`                                                                | —       |
@@ -180,6 +181,7 @@ Notes
 | `sync.rescan:action:starting`            | action | `[{ scope: SyncScopePayload }]`                                                                               | —       |
 | `sync.rescan:action:progress`            | action | `[{ scope: SyncScopePayload; progress: number }]` — typed only                                                 | —       |
 | `sync.rescan:action:completed`           | action | `[{ scope: SyncScopePayload }]`                                                                               | —       |
+| `sync.rescan:action:end`                 | action | `[{ scope: SyncScopePayload }]`                                                                               | —       |
 | `sync.stats:action`                      | action | `[{ pendingCount: number; cursor: number; lastSyncAt: number }]` — typed only                                | —       |
 | `sync:action:error`                      | action | `[{ message?: string } & Record<string, unknown>]` — emitted server-side via Nitro webhook events            | —       |
 

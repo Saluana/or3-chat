@@ -124,6 +124,29 @@ it('snaps a body drag onto an occupied cell with an explicit swap preview', asyn
     } finally { wrapper.unmount(); }
 });
 
+it('waits for composition to finish before adding the first widget', async () => {
+    const wrapper = await editor();
+    const scroll = HTMLElement.prototype.scrollIntoView;
+    HTMLElement.prototype.scrollIntoView = vi.fn();
+    try {
+        await wrapper.get('.grid-add').trigger('click');
+        const input = wrapper.get('[aria-label="Search widgets"]');
+        await input.setValue('Start chat');
+        for (const init of [{ isComposing: true }, { keyCode: 229 }]) {
+            const event = new KeyboardEvent('keydown', { key: 'Enter', cancelable: true, ...init });
+            input.element.dispatchEvent(event);
+            expect(event.defaultPrevented).toBe(false);
+            expect(writeWorkspaceHomeDraft).not.toHaveBeenCalled();
+        }
+        await input.trigger('keydown', { key: 'Enter' });
+        await flushPromises();
+        expect(writeWorkspaceHomeDraft).toHaveBeenCalledOnce();
+    } finally {
+        wrapper.unmount();
+        HTMLElement.prototype.scrollIntoView = scroll;
+    }
+});
+
 it('finds shortcut aliases, and opens a draft in chat for a new design without publishing', async () => {
     const wrapper = await editor();
     try {

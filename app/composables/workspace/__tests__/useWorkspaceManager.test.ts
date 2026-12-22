@@ -4,7 +4,7 @@ import { saveBeforeLeavingDocument, useWorkspaceTabTransition, workspaceSwitchWa
 const documents = new Map<string, object>();
 const capture = vi.fn();
 const flush = vi.fn();
-const drafts = { saveFailed: { value: false }, flush: vi.fn(), needsUnloadConfirmation: vi.fn() };
+const drafts = { isArchiveFull: vi.fn(), saveFailed: { value: false }, flush: vi.fn(), needsUnloadConfirmation: vi.fn() };
 vi.mock('~/composables/documents/useDocumentsStore', () => ({ useAllDocumentsState: () => documents, flush }));
 vi.mock('~/composables/documents/useDocumentEditorSessions', () => ({
     captureDocumentEditor: capture, ensureDocumentEditorLocalDurability: vi.fn(),
@@ -27,6 +27,14 @@ it.each([{ pendingTitle: 'draft', status: 'error' }, { editorConflicts: new Map(
         expect(flush).toHaveBeenCalledTimes(2);
     }
 );
+
+it('directs a full draft archive to cleanup before switching', async () => {
+    drafts.saveFailed.value = true;
+    drafts.isArchiveFull.mockReturnValueOnce(true);
+    expect(await workspaceSwitchWarning()).toMatch(/Settings → Saved drafts/);
+    expect(await workspaceSwitchWarning()).toMatch(/browser storage/);
+    drafts.saveFailed.value = false;
+});
 
 it('checks attachments after flushing pending tab drafts', async () => {
     drafts.needsUnloadConfirmation.mockReturnValueOnce(true);

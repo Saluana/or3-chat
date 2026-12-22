@@ -468,15 +468,23 @@ row and discard state, preserves displaced legacy content, and commits the
 writer head and canonical mirror. A delayed retry cannot resurrect a newer
 clear or an explicitly removed version. Reload hints select that page's saved
 branch; duplicated browser tabs receive independent writer identities.
-The composer quietly restores its own saved branch without a draft-history
-panel or version-management controls. Other branches and orphaned app-tab
-drafts remain protected in local recovery storage. The recovery APIs archive
-the current buffer before restoring a version and require the exact version
-for removal. Recovery versions never automatically evict unsent content;
-reaching the 200-version content capacity rejects new archived content. Empty
-composer and discard markers retain their sequence floors without consuming
-that capacity. A full archive never blocks reading drafts: journals that cannot
-be imported remain intact and can still restore their composer content.
+The composer remembers which writer and sequence it restored. Its next successful
+save, send or clear retires that copy in the same transaction. This releases the
+old attachment references and lets an edit reuse its slot even at capacity.
+A newer edit by that writer or an independent branch stays protected. Text
+typed before a saved draft loads starts a separate version when it differs
+from the unread text. A legacy draft without a writer is replaced only when
+the observed row still matches.
+
+In chat **Settings → Saved drafts**, review older copies for this account
+and workspace, including those left by older app versions. They can include
+unsent text from another browser tab. Choose **Discard copy** and **Confirm
+discard** to remove only the version you reviewed. Changes made after review
+require a fresh confirmation. Open drafts are managed in their editors.
+The default limit is 200 versions with content. Empty composers and discard
+markers retain their sequence numbers without consuming capacity. If the
+archive fills, discard an unneeded copy and retry. A full archive still allows
+reads, including recovery from a journal that cannot be imported.
 Restoring an imported journal reuses its writer head rather than publishing a
 duplicate recovery version. Recapturing unchanged durable content, including an
 empty composer, does not enqueue another write. Explicitly removed versions
@@ -487,8 +495,10 @@ missing-file hashes and names survive recapture. File deletion checks both
 canonical drafts and saved versions inside its transaction. Writes are debounced
 and retried with backoff; page hide captures the current editor immediately.
 Synchronous journals up to about 100k characters use immutable per-writer
-operation keys (`or3:tab-draft-journal:v2:*`). A confirmed newer own write
-compacts its older keys. Legacy v1 records are imported conservatively and
+operation keys (`or3:tab-draft-journal:v2:*`). Each edit stores its new backup
+before removing the previous one. If multiple backups remain, recovery selects
+the highest sequence for each app tab and writer, including a clear, regardless
+of storage order or whether the database accepts the write. Legacy v1 records are imported conservatively and
 retained because old writers can still mutate them. Unknown records remain
 untouched and block restoration only for their own app tab; retry rereads those
 records. A failed archive import or journal cleanup does not turn readable bytes

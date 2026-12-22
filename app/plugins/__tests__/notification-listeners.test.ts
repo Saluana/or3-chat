@@ -100,8 +100,8 @@ describe('notification listeners plugin', () => {
     });
 
     it.each([
-        ['sync.bootstrap:action:start', 'sync.bootstrap:action:complete'],
-        ['sync.rescan:action:starting', 'sync.rescan:action:completed'],
+        ['sync.bootstrap:action:start', 'sync.bootstrap:action:end'],
+        ['sync.rescan:action:starting', 'sync.rescan:action:end'],
     ] as const)('preserves suppression phases past a hung %s listener', async (start, complete) => {
         setClient(true);
         let release!: () => void;
@@ -113,22 +113,46 @@ describe('notification listeners plugin', () => {
             op: { tableName: 'messages', pk }, error: 'invalid', permanent: true,
         });
         try {
-            await observeSyncAction(hooks, start, { scope: { workspaceId: 'local' } } as never);
+            await observeSyncAction(hooks, start, { scope: { workspaceId } } as never);
             await notify('during');
             expect(createMock).not.toHaveBeenCalled();
-            await observeSyncAction(hooks, complete, { scope: { workspaceId: 'local' }, cursor: 1, totalPulled: 1 } as never);
+            await observeSyncAction(hooks, complete, { scope: { workspaceId }, cursor: 1, totalPulled: 1 } as never);
             release();
             await new Promise(resolve => setTimeout(resolve, 0));
             await notify('after');
             expect(createMock).toHaveBeenCalledTimes(1);
             // A second lifecycle still toggles suppression while its first start is unresolved.
             engine.addAction(start, () => new Promise(() => undefined), 0);
-            await observeSyncAction(hooks, start, { scope: { workspaceId: 'local' } } as never);
-            await observeSyncAction(hooks, complete, { scope: { workspaceId: 'local' }, cursor: 2, totalPulled: 1 } as never);
-            await observeSyncAction(hooks, start, { scope: { workspaceId: 'local' } } as never);
+            await observeSyncAction(hooks, start, { scope: { workspaceId } } as never);
+            await observeSyncAction(hooks, complete, { scope: { workspaceId }, cursor: 2, totalPulled: 1 } as never);
+            await observeSyncAction(hooks, start, { scope: { workspaceId } } as never);
             await notify('during-again');
             expect(createMock).toHaveBeenCalledTimes(1);
         } finally { release?.(); }
+    });
+
+    it.each([true, false])('limits suppression to the account and workspace until both interrupted scans end (principal %s)', async withPrincipal => {
+        setClient(true);
+        await import('~/plugins/notification-listeners.client');
+        const payload = { scope: { workspaceId, principalId: withPrincipal ? accountId : undefined } };
+        const notify = () => handlers.get('sync.error:action')!({
+            op: { tableName: 'messages', pk: 'item', accountId }, error: 'invalid', permanent: true,
+        });
+        await handlers.get('sync.bootstrap:action:start')!(payload);
+        await handlers.get('sync.rescan:action:starting')!(payload);
+        await handlers.get('sync.rescan:action:end')!(payload);
+        await notify();
+        expect(createMock).not.toHaveBeenCalled();
+        workspaceId = 'other';
+        await notify();
+        workspaceId = 'workspace-1';
+        accountId = 'other-user';
+        await notify();
+        expect(createMock).toHaveBeenCalledTimes(2);
+        await handlers.get('sync.bootstrap:action:end')!(payload);
+        accountId = 'user-1';
+        await notify();
+        expect(createMock).toHaveBeenCalledTimes(3);
     });
 
     it('groups a permanent rejection across rows while keeping notifications isolated by account and workspace', async () => {

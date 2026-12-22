@@ -7,6 +7,8 @@ export interface DraftBaseline {
     canonical: WorkspaceTabDraftRow | null;
     state: WorkspaceDraftVersionRow | null;
 }
+/** Only the head actually loaded into this composer can be handed to its new writer. */
+export type DraftSource = { writer: string; sequence: number } | 'legacy';
 const MAX_VERSIONS = policyNumber('chat.draftRecovery.maxVersionsPerAccount', 200);
 export class DraftVersionCapacityError extends Error {
     constructor() {
@@ -30,6 +32,7 @@ export async function readDraftBaseline(db: Or3DB, account: string, tab: string)
 export async function commitDraftVersion(db: Or3DB, input: {
     account: string; tab: string; writer: string; sequence: number;
     draft: PersistedWorkspaceTabDraft | null; baseline?: DraftBaseline;
+    source?: DraftSource;
     /** Journal import archives a foreign/legacy writer, never changes canonical. */
     archiveOnly?: boolean;
 }) {
@@ -46,9 +49,26 @@ export async function commitDraftVersion(db: Or3DB, input: {
         const conflict = input.baseline !== undefined
             ? !equal(input.baseline, { canonical, state })
             : canonical !== null;
+        // Reload gives the composer a new writer. Transfer its previous slot in
+        // this transaction only if the source has not advanced in another page.
+        const source = input.source;
+        let retired: WorkspaceDraftVersionRow | undefined;
+        let releasedSlot = false;
+        if (source && source !== 'legacy' && source.writer !== input.writer && !input.archiveOnly
+            && typeof source.writer === 'string' && Number.isSafeInteger(source.sequence) && source.sequence >= 0) {
+            const sourceId = draftVersionId(input.account, input.tab, source.writer);
+            const previous = await db.workspace_draft_versions.get(sourceId);
+            // A journal restored under quota pressure may be ahead of IDB or
+            // absent there. Fence its retries too, without claiming a free slot.
+            if (!previous || previous.sequence <= source.sequence) {
+                releasedSlot = previous?.kind === 'version' && previous.draft !== null;
+                retired = { id: sourceId, account_key: input.account, tab_id: input.tab, writer_id: source.writer,
+                    sequence: source.sequence, updated_at: previous?.updated_at ?? Date.now(), kind: 'retired', draft: null };
+            }
+        }
         const additions: WorkspaceDraftVersionRow[] = [];
-        // An old application may write canonical without a writer head. Never drop it.
-        if (canonical) {
+        // Preserve legacy content unless this exact canonical row was restored.
+        if (canonical && !(source === 'legacy' && !input.archiveOnly && input.baseline && !conflict)) {
             const matchesCanonical = (row: WorkspaceDraftVersionRow) => row.kind === 'version'
                 && row.account_key === input.account && row.tab_id === input.tab && equal(row.draft, canonical.draft);
             const archived = (own && matchesCanonical(own)) || await db.workspace_draft_versions
@@ -62,7 +82,7 @@ export async function commitDraftVersion(db: Or3DB, input: {
         // Empty composers persist null sequence floors. They protect against stale
         // retries, but must not consume the capacity reserved for unsent content.
         const addedContent = additions.length + (input.draft ? 1 : 0)
-            - (own?.kind === 'version' && own.draft !== null ? 1 : 0);
+            - (own?.kind === 'version' && own.draft !== null ? 1 : 0) - (releasedSlot ? 1 : 0);
         if (addedContent > 0) {
             const versions = await db.workspace_draft_versions.where('account_key').equals(input.account).toArray();
             const contentVersions = versions.filter(row => row.kind === 'version' && row.draft !== null).length;
@@ -71,6 +91,7 @@ export async function commitDraftVersion(db: Or3DB, input: {
         // Sharing file_meta with deletion serializes publication of attachment refs.
         // Missing bytes remain hash/name evidence and are reported by the loader.
         if (input.draft?.attachments.length) await db.file_meta.bulkGet(input.draft.attachments.map(ref => ref.hash));
+        if (retired) await db.workspace_draft_versions.put(retired);
         if (additions.length) await db.workspace_draft_versions.bulkPut(additions);
         const version: WorkspaceDraftVersionRow = { id, account_key: input.account, tab_id: input.tab,
             writer_id: input.writer, sequence: input.sequence, updated_at: input.draft?.updatedAt ?? Date.now(),

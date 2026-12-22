@@ -700,6 +700,8 @@ These are instance-level usage limits (mostly for SSR / hosted deployments).
 - Default: `{}`
 - Env: `OR3_RATE_LIMIT_OVERRIDES_JSON`
 - Purpose: Override per-operation thresholds for sync/storage/auth/workflow rate limits.
+- The default `workspace:create` limit is 10 attempts per account per minute across direct creation, restores and template copies. The default `workspace:template:view` limit is 30 counter writes per client IP per minute across public templates. Both limits apply per server process.
+
 - Example:
 
 ```json

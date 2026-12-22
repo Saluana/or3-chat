@@ -210,11 +210,12 @@ export interface StorageGatewayAdapter {
      * including retained Trash. Recheck current membership and object identity
      * before returning bytes. Never publish native URLs or modify/delete data.
      * Providers whose ordinary downloads already include retained originals
-     * can continue using presignDownload for backups.
+     * can continue using presignDownload for backups. Forward the host signal
+     * to the upstream fetch. It covers connection, read stalls and disconnects.
      */
     readBackupFile?(
         event: H3Event,
-        input: { workspaceId: string; hash: string; storageId: string }
+        input: { workspaceId: string; hash: string; storageId: string; signal?: AbortSignal }
     ): Promise<Response>;
 
     /** Server-only read of one live, committed original for chat. The provider

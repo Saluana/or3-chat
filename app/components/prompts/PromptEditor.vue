@@ -107,7 +107,7 @@
                             class="min-w-0 flex-1"
                             placeholder="Add a tag"
                             aria-label="Add prompt tag"
-                            @keydown.enter.prevent="addTag"
+                            @keydown.enter="acceptEnter($event) && addTag()"
                         />
                         <UButton
                             size="sm"
@@ -130,6 +130,7 @@
 </template>
 
 <script setup lang="ts">
+import { acceptEnter } from '~/utils/keyboard-composition';
 const hoistedShellBackIcon = useIcon('shell.back');
 const hoistedCatalogStarFilledIcon = useIcon('catalog.star.filled');
 const hoistedCatalogStarIcon = useIcon('catalog.star');

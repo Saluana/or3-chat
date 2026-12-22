@@ -206,7 +206,7 @@ async function download(pair: Pair, event: H3Event, input: Parameters<StorageGat
 
 // Workspace exports may include retained Trash. The public signer remains
 // live-only. The backup route streams and checks the bytes against its snapshot.
-async function backup(pair: Pair, event: H3Event, input: { workspaceId: string; hash: string; storageId: string }) {
+async function backup(pair: Pair, event: H3Event, { signal, ...input }: Parameters<NonNullable<StorageGatewayAdapter['readBackupFile']>>[1]) {
     const session = await authorize(event, input.workspaceId, 'workspace.settings.manage');
     await requireStorageWorkspaceAccess(event, session, input.workspaceId, 'workspace.settings.manage');
     const target = /^(?:sha256:)?[0-9a-f]{64}$/i.test(input.hash)
@@ -221,7 +221,7 @@ async function backup(pair: Pair, event: H3Event, input: { workspaceId: string; 
         if (managedId(input.storageId)) conflict();
         url = (await pair.legacy.presignDownload(event, { ...input, disposition: 'attachment' })).url;
     }
-    const response = await fetch(url, { redirect: 'error', signal: AbortSignal.timeout(120_000) });
+    const response = await fetch(url, { redirect: 'error', signal: signal ?? AbortSignal.timeout(120_000) });
     try {
         await requireStorageWorkspaceAccess(event, session, input.workspaceId, 'workspace.settings.manage');
         if (target) await confirmed(pair, target);

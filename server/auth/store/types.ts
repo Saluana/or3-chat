@@ -116,14 +116,15 @@ export interface AuthWorkspaceStore {
      * Resolves an internal user ID from an external provider's identity.
      * Must be idempotent; creates a new user if one does not exist.
      *
-     * @returns The internal unique ID for the user.
+     * @returns The internal user ID. Stores supporting createdUser report
+     * whether this request inserted the identity in the atomic write.
      */
     getOrCreateUser(input: {
         provider: string;
         providerUserId: string;
         email?: string;
         displayName?: string;
-    }): Promise<{ userId: string; firstWorkspace?: { workspaceId: string; workspaceName: string } }>;
+    }): Promise<{ userId: string; createdUser?: boolean; firstWorkspace?: { workspaceId: string; workspaceName: string } }>;
 
     /**
      * Purpose:

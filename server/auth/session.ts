@@ -522,11 +522,15 @@ async function resolveSessionContextAttempt(
                 userId = created.userId;
                 checkIdentity(userId);
                 if (created.firstWorkspace) signupWorkspace = { ...created.firstWorkspace, created: true };
-                await emitWebhookSystemHook('auth.user:action:created', {
-                    userId,
-                    provider: providerSession.provider,
-                    email: providerSession.user.email ?? null,
-                });
+                // Concurrent requests can both miss the initial lookup. Prefer
+                // the store's atomic result when the provider supports it.
+                if (created.createdUser !== false) {
+                    await emitWebhookSystemHook('auth.user:action:created', {
+                        userId,
+                        provider: providerSession.provider,
+                        email: providerSession.user.email ?? null,
+                    });
+                }
             }
         }
 

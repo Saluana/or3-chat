@@ -649,6 +649,7 @@ export type CoreHookPayloadMap = { [K in keyof ToolActions]: [ToolActions[K]] } 
         { scope: SyncScopePayload; successCount: number; failCount: number }
     ];
     'sync.bootstrap:action:start': [{ scope: SyncScopePayload }];
+    'sync.bootstrap:action:end': [{ scope: SyncScopePayload }];
     'sync.bootstrap:action:progress': [
         {
             scope: SyncScopePayload;
@@ -695,6 +696,7 @@ export type CoreHookPayloadMap = { [K in keyof ToolActions]: [ToolActions[K]] } 
     'sync.retry:action': [{ op: SyncPendingOpPayload; attempt: number }];
     'sync.queue:action:full': [{ pendingCount: number; maxSize: number }];
     'sync.rescan:action:starting': [{ scope: SyncScopePayload }];
+    'sync.rescan:action:end': [{ scope: SyncScopePayload }];
     'sync.rescan:action:progress': [
         { scope: SyncScopePayload; progress: number },
     ];

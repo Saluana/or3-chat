@@ -7,6 +7,8 @@ import { requireCan } from '../../auth/can';
 import { eventForWorkspace, invalidateSharedSessionCacheForIdentity } from '../../auth/session';
 import { parseRecord, published, templateStore } from '../../workspace-templates/store';
 import { beginSetup, claimSetup, defaultSetupKey, pendingSetups, type AssignedDefault, requiredTemplatePluginIds, useKey, type SetupRecord } from '../../workspace-templates/setup';
+import { enforceRateLimit } from '../../utils/rate-limit/enforce';
+import { checkAndRecordSyncRateLimit } from '../../utils/sync/rate-limiter';
 import { requireCloudMutation } from '../../utils/security/cloud-mutation';
 import { readLimitedJsonBody } from '../../utils/security/limited-json-body';
 import { applyTemplate } from '../../workspace-templates/apply';
@@ -76,8 +78,11 @@ export default defineEventHandler(async (event) => {
         if (!target) {
             if (!snapshot) throw createError({ statusCode: 500 });
             const marker = 'or3-template:' + id;
-            target = memberships.find(m => m.role === 'owner' && m.description === marker)?.id ??
-                (await store.createWorkspace({ userId: user, name: snapshot.page.title, description: marker })).workspaceId;
+            target = memberships.find(m => m.role === 'owner' && m.description === marker)?.id ?? null;
+            if (!target) {
+                enforceRateLimit(event, checkAndRecordSyncRateLimit(user, 'workspace:create'));
+                target = (await store.createWorkspace({ userId: user, name: snapshot.page.title, description: marker })).workspaceId;
+            }
             await claim.save({ target });
         }
         const targetSession = await resolveTargetWorkspaceSession(session, store, target);

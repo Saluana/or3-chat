@@ -637,8 +637,8 @@
                                         class="min-w-0 flex-1"
                                         placeholder="Add a tag"
                                         aria-label="Add prompt tag"
-                                        @keydown.enter.prevent="
-                                            addTag(selectedPrompt)
+                                        @keydown.enter="
+                                            acceptEnter($event) && addTag(selectedPrompt)
                                         "
                                     />
                                     <UButton
@@ -738,6 +738,7 @@
 </template>
 
 <script setup lang="ts">
+import { acceptEnter, isComposingKey } from '~/utils/keyboard-composition';
 import { isMobile } from '~/state/global';
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
 import { getDb, getWorkspaceGeneration, subscribeActiveWorkspaceDb } from '~/db/client';
@@ -1287,6 +1288,7 @@ async function confirmDeletePrompt(): Promise<void> {
 }
 
 function handleKeydown(event: KeyboardEvent): void {
+    if (isComposingKey(event)) return;
     if (event.key === '/' && view.value === 'library') {
         const target = event.target as HTMLElement | null;
         if (

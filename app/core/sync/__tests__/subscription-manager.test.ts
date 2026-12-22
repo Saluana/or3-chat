@@ -526,6 +526,20 @@ describe('SubscriptionManager', () => {
         ).toBe(false);
     });
 
+    it.each(['bootstrap', 'rescan'] as const)('ends a failed %s without reporting success', async phase => {
+        const provider = makeSubscriptionProvider({ id: 'failed-' + phase,
+            pull: vi.fn(async () => { throw new Error('offline'); }) });
+        const scope = { workspaceId: 'ws-1', principalId: 'account' };
+        const manager = new SubscriptionManager(createMockDb({}) as unknown as Or3DB, provider, scope);
+        const internal = manager as unknown as { status: string; bootstrap(n: number): Promise<void>; rescan(n: number): Promise<void> };
+        internal.status = 'connecting';
+        await expect(internal[phase](0)).rejects.toThrow('offline');
+        expect(hookState.doAction).toHaveBeenCalledWith('sync.' + phase + ':action:end', { scope });
+        expect(manager.isCurrentlyBootstrapping()).toBe(false);
+        expect(hookState.doAction.mock.calls.some(call => String((call as unknown[])[0]).includes(':complete'))).toBe(false);
+        await manager.stop();
+    });
+
     it('does not mark an incomplete bootstrap as synchronized', async () => {
         const cursorApi = (
             cursorManagerModule as unknown as {
@@ -798,6 +812,7 @@ describe('SubscriptionManager', () => {
         const starting = manager.start();
         for (let i = 0; i < 20 && !vi.mocked(provider.pull).mock.calls.length; i++) await Promise.resolve();
         await manager.stop();
+        expect(hookState.doAction).toHaveBeenCalledWith('sync.bootstrap:action:end', { scope: { workspaceId: 'ws-1' } });
         releasePull?.({
             changes: [buildChange(1)],
             nextCursor: 1,
@@ -806,6 +821,7 @@ describe('SubscriptionManager', () => {
         });
         await starting;
 
+        expect(hookState.doAction.mock.calls.filter(call => (call as unknown[])[0] === 'sync.bootstrap:action:end')).toHaveLength(1);
         expect(await messages.get('m-1')).toBeUndefined();
         expect(provider.subscribe).not.toHaveBeenCalled();
         expect(manager.getStatus()).toBe('disconnected');

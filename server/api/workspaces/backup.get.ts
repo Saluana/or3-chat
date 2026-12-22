@@ -10,6 +10,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { requireWorkspaceSession } from './_helpers';
+import { backupOriginal } from '../../utils/storage/backup-original';
 import { requireStorageWorkspaceAccess } from '../../utils/storage/workspace-access';
 import { getActiveSyncGatewayAdapter } from '../../sync/gateway/registry';
 import { getActiveStorageGatewayAdapter } from '../../storage/gateway/registry';
@@ -104,6 +105,7 @@ export default defineEventHandler(async event => {
         } finally { await file.close(); }
     } catch (error) { await cleanup(); throw error; }
 
+    const disconnected = new AbortController();
     async function* stream() {
         const digest = createHash('sha256');
         const header = (value: CloudBackupHeader) => { const bytes = encodeCloudHeader(value); digest.update(bytes); return bytes; };
@@ -124,40 +126,34 @@ export default defineEventHandler(async event => {
                 if (typeof row.storage_id !== 'string' || row.storage_provider_id !== storage!.id) throw new Error('An original is not committed to the active Cloud provider.');
                 const hash = String(row.hash), size = Number(row.size_bytes);
                 await requireStorageWorkspaceAccess(event, session, workspaceId, 'workspace.settings.manage');
-                let response: Response;
-                if (storage!.readBackupFile) {
-                    response = await storage!.readBackupFile(event, { workspaceId, hash, storageId: row.storage_id });
-                } else {
-                    const grant = await storage!.presignDownload(event, { workspaceId, hash, storageId: row.storage_id, disposition: 'attachment' });
+                const storageId = row.storage_id;
+                const original = backupOriginal(async signal => {
+                    if (storage!.readBackupFile) {
+                        return storage!.readBackupFile(event, { workspaceId, hash, storageId, signal });
+                    }
+                    const grant = await storage!.presignDownload(event, { workspaceId, hash, storageId, disposition: 'attachment' });
                     const headers = new Headers(grant.headers);
-                    const options = { headers, redirect: 'error' as const, signal: AbortSignal.timeout(120_000) };
+                    const options = { headers, redirect: 'error' as const, signal };
                     if (grant.url.startsWith('/') && !grant.url.startsWith('//') && !grant.url.includes('\\')) {
                         // Root-relative grants target the local app. The incoming Host never chooses a socket.
                         for (const key of ['cookie', 'authorization']) {
                             const value = getHeader(event, key);
                             if (value) headers.set(key, value);
                         }
-                        response = await useNitroApp().localFetch(grant.url, options);
-                    } else {
-                        const url = new URL(grant.url);
-                        if (url.protocol !== 'https:' && url.protocol !== 'http:') throw new Error('Invalid storage grant URL.');
-                        response = await fetch(url, options);
+                        return useNitroApp().localFetch(grant.url, options);
                     }
-                }
-                if (!response.ok || !response.body) throw new Error('An original file is unavailable.');
+                    const url = new URL(grant.url);
+                    if (url.protocol !== 'https:' && url.protocol !== 'http:') throw new Error('Invalid storage grant URL.');
+                    return fetch(url, options);
+                }, disconnected.signal);
                 yield header({ type: 'file', hash, size });
-                const reader = response.body.getReader();
                 const content = createHash(hash.startsWith('md5:') ? 'md5' : 'sha256');
                 let received = 0;
-                try {
-                    for (;;) {
-                        const chunk = await reader.read();
-                        if (chunk.done) break;
-                        received += chunk.value.length;
-                        if (received > size) throw new Error('Original file size mismatch.');
-                        content.update(chunk.value); digest.update(chunk.value); yield chunk.value;
-                    }
-                } finally { await reader.cancel().catch(() => {}); }
+                for await (const chunk of original) {
+                    received += chunk.length;
+                    if (received > size) throw new Error('Original file size mismatch.');
+                    content.update(chunk); digest.update(chunk); yield chunk;
+                }
                 if (received !== size || content.digest('hex') !== hash.split(':')[1]) throw new Error('Original file checksum mismatch.');
                 files++;
             }
@@ -169,13 +165,14 @@ export default defineEventHandler(async event => {
     const dispose = () => { void cleanup().catch(() => console.warn('[backup] Temporary directory cleanup failed')); };
     output.once('close', dispose).once('error', dispose);
     const transport: { node?: { res?: Partial<typeof event.node.res> } } = event;
-    transport.node?.res?.once?.('close', () => output.destroy());
+    transport.node?.res?.once?.('close', () => { disconnected.abort(); output.destroy(); });
     try {
         if (transport.node?.res?.destroyed) throw createError({ statusCode: 499 });
         setResponseHeader(event, 'Content-Type', 'application/octet-stream');
         setResponseHeader(event, 'Content-Disposition', 'attachment; filename="or3-cloud-workspace.or3cloud"');
         return await sendStream(event, output);
     } catch (error) {
+        disconnected.abort();
         output.destroy();
         await cleanup();
         throw error;

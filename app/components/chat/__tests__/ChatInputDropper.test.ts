@@ -1271,6 +1271,8 @@ describe('ChatInputDropper', () => {
             await vi.waitFor(() => expect(drafts.read(tabId)?.text).toBe('new input'));
             await drafts.flush();
             expect((await db.workspace_tab_drafts.get(id))?.draft.text).toBe('new input');
+            // The user typed before seeing the older text. This is an independent draft.
+            expect((await drafts.listVersions()).map(version => version.draft?.text)).toContain('older');
         } finally {
             gate.resolve(); wrapper.unmount(); await clearDraftFixtures();
             setActiveWorkspaceDb(null); evictWorkspaceDb(workspace); await Dexie.delete(db.name);

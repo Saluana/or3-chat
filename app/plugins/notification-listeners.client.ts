@@ -18,7 +18,7 @@ import { getActiveWorkspaceId, getDb, getWorkspaceGeneration } from '~/db/client
 import { newId } from '~/db/util';
 import { useSessionContext } from '~/composables/auth/useSessionContext';
 import { getGlobalMultiPaneApi } from '~/utils/multiPaneApi';
-import type { NotificationAction } from '~~/shared/hooks/hook-domain-types';
+import type { NotificationAction, SyncScopePayload } from '~~/shared/hooks/hook-domain-types';
 
 /**
  * Create a notification for system warnings and errors
@@ -81,25 +81,32 @@ export default defineNuxtPlugin(() => {
 
     const SYNC_WARNING_WINDOW_MS = 30_000;
 
-    // Track bootstrap/rescan state to suppress notifications during initial sync
-    let isInitialSyncing = false;
-
-    // Listen for bootstrap/rescan start/complete to suppress notifications
-    hooks.addAction('sync.bootstrap:action:start', () => {
-        isInitialSyncing = true;
-    });
-
-    hooks.addAction('sync.bootstrap:action:complete', () => {
-        isInitialSyncing = false;
-    });
-
-    hooks.addAction('sync.rescan:action:starting', () => {
-        isInitialSyncing = true;
-    });
-
-    hooks.addAction('sync.rescan:action:completed', () => {
-        isInitialSyncing = false;
-    });
+    // Scans may overlap or nest. A failed or cancelled scan ends without a
+    // success notification, and must only release its own scope's mute.
+    const scans = new Map<string, number>();
+    // Older scopes lack a principal. Remember the account at start even if
+    // the session has switched by the time the manager emits the end event.
+    const owners = new WeakMap<SyncScopePayload, string>();
+    const scanKey = (scope: SyncScopePayload) =>
+        JSON.stringify([scope.workspaceId, scope.principalId ?? owners.get(scope) ?? getNotificationUserId()]);
+    function beginScan({ scope }: { scope: SyncScopePayload }) {
+        const key = scanKey(scope);
+        if (!scope.principalId && !owners.has(scope)) owners.set(scope, getNotificationUserId());
+        scans.set(key, (scans.get(key) ?? 0) + 1);
+    }
+    function endScan({ scope }: { scope: SyncScopePayload }) {
+        const key = scanKey(scope);
+        const remaining = (scans.get(key) ?? 0) - 1;
+        if (remaining > 0) scans.set(key, remaining);
+        else {
+            scans.delete(key);
+            owners.delete(scope);
+        }
+    }
+    hooks.addAction('sync.bootstrap:action:start', beginScan);
+    hooks.addAction('sync.bootstrap:action:end', endScan);
+    hooks.addAction('sync.rescan:action:starting', beginScan);
+    hooks.addAction('sync.rescan:action:end', endScan);
 
     function isThreadOpen(threadId?: string): boolean {
         if (!threadId) return false;
@@ -164,9 +171,6 @@ export default defineNuxtPlugin(() => {
         try {
             if (!permanent) return;
 
-            // Skip error notifications during bootstrap/rescan to avoid noise
-            if (isInitialSyncing) return;
-
             if (op.tableName === 'notifications' || op.tableName === 'pending_ops') {
                 return;
             }
@@ -177,6 +181,7 @@ export default defineNuxtPlugin(() => {
             const workspaceId = getActiveWorkspaceId();
             const generation = getWorkspaceGeneration();
             const userId = getNotificationUserId();
+            if (scans.has(scanKey({ workspaceId: workspaceId ?? 'local', principalId: userId }))) return;
             const isCurrent = () => {
                 const session = sessionContext?.data.value?.session;
                 return getDb() === db && generation === getWorkspaceGeneration() &&

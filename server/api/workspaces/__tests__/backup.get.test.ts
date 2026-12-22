@@ -139,6 +139,33 @@ describe('GET /api/workspaces/backup message ordering', () => {
         expect(received[0]?.redirect).toBe('error');
     });
 
+    it('completes a checksummed export when the original takes over two minutes with steady progress', async () => {
+        const hash = 'sha256:' + createHash('sha256').update('ab').digest('hex');
+        const row = { hash, storage_id: 'slow', storage_provider_id: 'fixture', size_bytes: 2,
+            created_at: 1, updated_at: 2, clock: 2, deleted: false };
+        backupSnapshot.mockResolvedValue({ workspaceId: 'ws-audit', snapshotId: 'snapshot-audit', highWatermark: 2,
+            nextPageToken: null, items: [{ kind: 'row', tableName: 'file_meta', pk: hash, payload: row,
+                revision: { clock: 2, hlc, opId: 'op-file' } }] });
+        presignDownload.mockResolvedValue({ url: 'https://files.example.test/slow' });
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+        try {
+            vi.stubGlobal('fetch', async (_url: URL, { signal }: RequestInit) => {
+                let n = 0;
+                return new Response(new ReadableStream({
+                    async pull(controller) {
+                        await vi.advanceTimersByTimeAsync(90_000);
+                        expect(signal?.aborted).toBe(false);
+                        controller.enqueue(Uint8Array.of(97 + n++));
+                        if (n === 2) controller.close();
+                    },
+                }, { highWaterMark: 0 }));
+            });
+            expect(await exportRows()).toMatchObject([{ hash }]);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
     it('still rejects malformed message payloads', async () => {
         delete payload.thread_id;
         await expect(exportRows()).rejects.toThrow();

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { acceptEnter, isComposingKey } from '~/utils/keyboard-composition';
 import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
 import { createReusableTemplate, useEventListener, useManualRefHistory, useResizeObserver, useTimeoutFn } from '@vueuse/core';
 import { useNuxtApp } from '#imports';
@@ -861,7 +862,7 @@ function shortcutCopy(id: string, field: string, text: string | false) {
 
 // Catch Escape before TemplateEditableText blurs and commits the field.
 function cancelCopy(event: KeyboardEvent, id: string) {
-    if (event.isComposing) return;
+    if (isComposingKey(event)) return;
     event.preventDefault();
     event.stopPropagation();
     pendingCopy.value = undefined;
@@ -892,7 +893,7 @@ function undo(redo = false) {
     announce(redo ? 'Redid the last change.' : 'Undid the last change.');
 }
 function keyboard(event: KeyboardEvent) {
-    if (event.defaultPrevented || event.isComposing) return;
+    if (event.defaultPrevented || isComposingKey(event)) return;
     if (event.key === 'Escape') {
         if (event.target instanceof HTMLElement && event.target.closest('[contenteditable]')) return;
         event.preventDefault();
@@ -1770,7 +1771,7 @@ onMounted(() => { announce('Editing the start screen. Select anything to change 
             <div class="home-gallery" :class="{ 'home-gallery--phone': isMobile }">
                 <UInput ref="searchField" v-model="query" v-bind="widgetSearch" :icon="searchIcon"
                     placeholder="Search widgets" aria-label="Search widgets" autocomplete="off"
-                    :autofocus="!isMobile" maxlength="120" class="w-full shrink-0" @keydown.enter.prevent="pickerGroups[0]?.items[0]?.onSelect()">
+                    :autofocus="!isMobile" maxlength="120" class="w-full shrink-0" @keydown.enter="acceptEnter($event) && pickerGroups[0]?.items[0]?.onSelect()">
                     <template v-if="query" #trailing>
                         <UButton type="button" color="neutral" variant="ghost" :icon="closeIcon"
                             aria-label="Clear search" @pointerdown.prevent @click="query = ''; searchField?.inputRef?.focus()" />

@@ -1630,8 +1630,9 @@ function captureDraft(tabId = props.tabId): void {
     // composer settings that the user may already have selected.
     if (!editor.value && !draftHydrated && !promptText.value.trim() && !attachments.value.length && !largeTextBlocks.value.length && !quotes.value.length && !getPanePendingPrompt(tabId)) return;
     if (draftRestoreFailed && !promptText.value.trim() && !attachments.value.length && !largeTextBlocks.value.length && !quotes.value.length) return;
-    draftRestoreFailed = false;
     const scope = draftScope ?? tabDrafts.scope();
+    if (!draftHydrated) tabDrafts.preserveUnreadVersion(tabId, scope);
+    draftRestoreFailed = false;
     const saved = tabDrafts.read(tabId, scope);
     tabDrafts.write(tabId, {
         version: 1,
@@ -1684,7 +1685,7 @@ function saveDraftWhenHidden(): void {
 }
 
 // A failure in another tab/account must not warn about this composer's text.
-watch([() => props.tabId, draftAccountId, () => tabDrafts.hasSaveFailure(props.tabId)], ([tabId, , failed]) => {
+watch([() => props.tabId, draftAccountId, () => tabDrafts.hasSaveFailure(props.tabId), () => tabDrafts.isArchiveFull(props.tabId)], ([tabId, , failed, full]) => {
     if (draftSaveNoticeId) toast.remove(draftSaveNoticeId);
     draftSaveNoticeId = undefined;
     if (!tabId || !failed) return;
@@ -1693,7 +1694,9 @@ watch([() => props.tabId, draftAccountId, () => tabDrafts.hasSaveFailure(props.t
     toast.add({
         id: draftSaveNoticeId,
         title: 'Draft could not be saved',
-        description: 'Your unsent message is still here, but the latest changes will not survive a reload. Browser storage may be full or blocked, or this draft may be too large.',
+        description: full
+            ? 'Saved drafts are full. Open Settings → Saved drafts, discard a copy you no longer need, then retry.'
+            : 'Your unsent message is still here. Recent edits may be lost on reload. Browser storage may be full or blocked, or this draft may be too large.',
         color: 'warning',
         duration: 0,
         actions: [{ label: 'Retry', onClick: () => {
@@ -1782,6 +1785,8 @@ async function restoreComposerDraft(tabId: string | undefined, retry: boolean): 
                 syncFallbackElementText(draft?.text ?? '');
                 if (draft?.editorJson || draft?.text) void ensureEditorInitialized();
             }
+        } else if (draft && draft.text !== promptText.value) {
+            tabDrafts.preserveUnreadVersion(tabId, scope);
         }
         if (!editedDuringRestore && !pendingTextImports.value) {
             replaceDraft(draft?.attachments ?? [], draft?.largeTextBlocks ?? []);

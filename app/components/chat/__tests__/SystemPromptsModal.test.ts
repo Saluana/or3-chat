@@ -243,6 +243,34 @@ describe('SystemPromptsModal', () => {
         }
     });
 
+    it.each(['editor', 'detail'])('leaves composition Enter to the IME in the tag %s', async view => {
+        const wrapper = view === 'editor' ? openEditor() : mount(SystemPromptsModal, {
+            props: { showModal: true, mode: 'home', paneId: 'pane-1' }, global: { stubs },
+        });
+        const tags = promptState.prompts[0]!.tags;
+        try {
+            await flushPromises();
+            if (view === 'detail') await wrapper.get('[data-test="system-prompt-row-prompt-1"]').trigger('click');
+            const input = wrapper.get<HTMLInputElement>('[aria-label="Add prompt tag"]');
+            await input.setValue('東京');
+            for (const init of [{ isComposing: true }, { keyCode: 229 }]) {
+                const event = new KeyboardEvent('keydown', { key: 'Enter', cancelable: true, bubbles: true, ...init });
+                input.element.dispatchEvent(event);
+                await flushPromises();
+                expect(event.defaultPrevented).toBe(false);
+                expect(input.element.value).toBe('東京');
+                expect(updatePrompt).not.toHaveBeenCalled();
+            }
+            await input.trigger('keydown', { key: 'Enter' });
+            await flushPromises();
+            expect(input.element.value).toBe('');
+        } finally {
+            wrapper.unmount();
+            await flushPromises();
+            promptState.prompts[0]!.tags = tags;
+        }
+    });
+
     it('renders the library with tag filters and content previews', async () => {
         const wrapper = mount(SystemPromptsModal, {
             props: { showModal: true, mode: 'home', paneId: 'pane-1' },

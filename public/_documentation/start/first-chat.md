@@ -16,6 +16,8 @@ On phones, the navigation bar below the composer hides while you type. You can s
 
 Tap **Chat** in the navigation bar to return to the start screen, **Search** to open the [command palette](/documentation/start/command-palette), **Plugins** to browse installed plugins, or **Dashboard** to manage your workspace. Plugins and Dashboard only appear when available.
 
+If you use an input method editor for Japanese, Chinese or Korean, press **Enter** to confirm the word. Press **Enter** again to choose a mention, add a prompt tag or insert the first matching home widget.
+
 ## 1. Connect a model provider
 
 OR3 supports OpenRouter and, when an OR3 server is available, direct OpenAI models. Model usage may cost money; check pricing with the chosen provider before chatting.
@@ -70,6 +72,7 @@ Open the **...** menu on a chat or document in the sidebar and choose **Pin** (o
 | Sign-in is requested | Sign in to OR3 Cloud before connecting or sending. |
 | A model request fails | Read the error, check connectivity and provider account access, and try a model available to your account. |
 | An attachment fails | Reattach it and check that the selected model supports its input type. |
+| Saved drafts are full or an older draft prevents file deletion | Open **Settings → Saved drafts** in the chat. Expand a copy to review its text and attachment names. Some copies may still be in use in another browser tab. Copy anything you need, then choose **Discard copy** and **Confirm discard**. Retry the save or deletion. |
 | Saved work seems missing | Check the browser profile, site address, and active workspace before changing storage. |
 
 Before clearing browser data, export the active workspace from **Workspace Backup**. Clearing site data can remove chats, documents, files, and your locally stored key.

@@ -133,7 +133,7 @@ export class SubscriptionManager {
     private status: SubscriptionStatus = 'disconnected';
     private reconnectAttempts = 0;
     private reconnectTimeout: ReturnType<typeof setTimeout> | null = null;
-    private isBootstrapping = false;
+    private initialSyncs = 0;
     private boundBeforeUnload: (() => void) | null = null;
     private lastSubscriptionCursor: number | null = null;
     private recoveringExpiredCursor = false;
@@ -355,7 +355,6 @@ export class SubscriptionManager {
             this.boundBeforeUnload = null;
         }
 
-        this.isBootstrapping = false;
         this.setStatus('disconnected');
         // Ownership may move to another window as soon as stop resolves. Fence
         // queued callbacks above, then finish any transaction already applying.
@@ -373,7 +372,25 @@ export class SubscriptionManager {
      * Check if currently bootstrapping
      */
     isCurrentlyBootstrapping(): boolean {
-        return this.isBootstrapping;
+        return this.initialSyncs > 0;
+    }
+
+    // An expired cursor can nest a rescan inside bootstrap. End each phase
+    // exactly once, even when a stopped provider never settles its pull.
+    private trackInitialSync(action: 'sync.bootstrap:action:end' | 'sync.rescan:action:end') {
+        const hooks = useHooks();
+        const signal = this.requestController.signal;
+        this.initialSyncs++;
+        let ended = false;
+        const end = () => {
+            if (ended) return;
+            ended = true;
+            signal.removeEventListener('abort', end);
+            this.initialSyncs--;
+            return observeSyncAction(hooks, action, { scope: this.scope });
+        };
+        signal.addEventListener('abort', end, { once: true });
+        return end;
     }
 
     /**
@@ -390,7 +407,7 @@ export class SubscriptionManager {
             );
         }
 
-        this.isBootstrapping = true;
+        const end = this.trackInitialSync('sync.bootstrap:action:end');
         const startTime = Date.now();
 
         try {
@@ -516,7 +533,7 @@ export class SubscriptionManager {
                 );
             }
         } finally {
-            this.isBootstrapping = false;
+            await end();
         }
     }
 
@@ -861,7 +878,7 @@ export class SubscriptionManager {
             throw new Error('Circuit breaker is open; rescan cannot complete');
         }
 
-        this.isBootstrapping = true;
+        const end = this.trackInitialSync('sync.rescan:action:end');
 
         try {
             await observeSyncAction(useHooks(), 'sync.rescan:action:starting', {
@@ -956,7 +973,7 @@ export class SubscriptionManager {
                 scope: this.scope,
             });
         } finally {
-            this.isBootstrapping = false;
+            await end();
         }
     }
 

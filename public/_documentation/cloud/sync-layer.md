@@ -615,9 +615,11 @@ The sync engine emits lifecycle hooks that plugins can listen to:
 | `sync.bootstrap:action:progress` | Bootstrap progress update (cursor, pulled count). |
 | `sync.bootstrap:action:complete` | Bootstrap has completed.                          |
 | `sync.bootstrap:action:error`    | Bootstrap failed.                                 |
+| `sync.bootstrap:action:end`      | Bootstrap finished, failed or was cancelled.      |
 | `sync.rescan:action:starting`    | Rescan (cursor reset) has started.                |
 | `sync.rescan:action:progress`    | Rescan progress update.                           |
 | `sync.rescan:action:completed`   | Rescan has completed.                             |
+| `sync.rescan:action:end`         | Rescan finished, failed or was cancelled.         |
 
 ### Subscription Hooks
 
@@ -629,11 +631,7 @@ The sync engine emits lifecycle hooks that plugins can listen to:
 
 ### Notification Suppression During Bootstrap
 
-**Important:** During bootstrap and rescan operations, sync error notifications are suppressed to avoid overwhelming the user:
-
-- **Sync error notifications** - Not created during bootstrap/rescan
-- **Burst suppression** - More than 5 sync errors within 10 seconds starts a 60-second cooldown
-- **Deduplication** - Repeated errors for the same record and message are deduplicated within a 15-second window
+OR3 pauses permanent sync error notifications only for the account and workspace being scanned. Each start has a matching `end`, including after errors and workspace switches. If scans overlap, notifications resume when the last one ends. Use `scope.workspaceId` and, when available, `scope.principalId` to track the affected session. The `complete` and `completed` hooks signal success only.
 
 Sync conflict events (`sync.conflict:action:detected`) are not user-facing at all. They only emit development logs, so loading a workspace for the first time can never produce a "notification storm".
 
@@ -643,7 +641,7 @@ hooks.addAction("sync.bootstrap:action:start", () => {
   showLoadingState("Syncing workspace data...");
 });
 
-hooks.addAction("sync.bootstrap:action:complete", () => {
+hooks.addAction("sync.bootstrap:action:end", () => {
   hideLoadingState();
 });
 ```

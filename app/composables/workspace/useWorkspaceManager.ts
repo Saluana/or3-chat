@@ -80,13 +80,18 @@ export async function workspaceSwitchWarning(): Promise<string | undefined> {
     } catch {
         return documentSaveWarning;
     }
-    const draftWarning = 'Wait for attachments to finish or remove failed attachments, then retry saving your chat drafts.';
+    const draftWarning = 'Your chat drafts could not be saved. Check browser storage and retry saving before switching workspaces.';
     try {
         const { useWorkspaceTabDrafts } = await import('~/composables/core/useWorkspaceTabDrafts');
         for (const capture of draftCaptures) capture();
         const drafts = useWorkspaceTabDrafts();
         await drafts.flush();
-        if (drafts.saveFailed.value || drafts.needsUnloadConfirmation()) return draftWarning;
+        if (drafts.saveFailed.value) {
+            return drafts.isArchiveFull()
+                ? 'Saved drafts are full. Open chat Settings → Saved drafts, discard an unneeded copy, then retry.'
+                : draftWarning;
+        }
+        if (drafts.needsUnloadConfirmation()) return 'Check pending attachments and retry saving your chat drafts before switching workspaces.';
     } catch {
         return draftWarning;
     }

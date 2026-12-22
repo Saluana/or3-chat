@@ -100,7 +100,7 @@ async function assertFilesUnreferenced(db: ReturnType<typeof getDb>, hashes: str
     }
     if ((db as Partial<typeof db>).workspace_draft_versions && await db.workspace_draft_versions.where('kind').equals('version')
         .filter((row: { kind: string; draft?: { attachments?: Array<{ hash: string }> } | null }) => row.kind === 'version' && (row.draft?.attachments?.some(attachment => targets.has(attachment.hash)) ?? false)).first()) {
-        throw new Error('This file is attached to a saved draft version. Review and discard that version first.');
+        throw new Error('This file is attached to a saved draft version. Review it in chat Settings → Saved drafts and discard it there first.');
     }
 
 }

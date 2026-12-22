@@ -163,6 +163,7 @@
 </template>
 
 <script setup lang="ts">
+import { isComposingKey } from '~/utils/keyboard-composition';
 import { motionScrollBehavior } from '~/utils/motion';
 import { mentionResultsPerGroup } from './useChatMentions';
 const hoistedUiSearchIcon = useIcon('ui.search');
@@ -298,7 +299,7 @@ function flatIndex(section: SectionBucket, idx: number) {
 }
 
 function handleSearchKeydown(event: KeyboardEvent) {
-    if (!flatItems.value.length) {
+    if (isComposingKey(event) || !flatItems.value.length) {
         return;
     }
     if (event.key === 'ArrowDown') {
@@ -314,7 +315,7 @@ function handleSearchKeydown(event: KeyboardEvent) {
 }
 
 function onKeyDown({ event }: { event: KeyboardEvent }) {
-    if (!flatItems.value.length) return false;
+    if (isComposingKey(event) || !flatItems.value.length) return false;
 
     if (event.key === 'ArrowUp') {
         upHandler();

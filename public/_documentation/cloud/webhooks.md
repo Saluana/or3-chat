@@ -79,7 +79,7 @@ Admin webhooks expose operational events. Payloads include `scope: "admin"` and 
 
 | Event | Description |
 |---|---|
-| `admin.user.created` | A new user is provisioned. |
+| `admin.user.created` | A new user is provisioned. During simultaneous signups, updated SQLite and Convex stores identify the request that created the account so only that request emits the event. |
 | `admin.workspace.created` | A workspace is created. |
 | `admin.workspace.deleted` | A workspace is deleted. |
 | `admin.user.role_changed` | A user role changes. |

@@ -216,6 +216,7 @@ export interface SessionContext {
 
 export interface SyncScopePayload {
     workspaceId: string;
+    principalId?: string;
     projectId?: string;
 }
 

@@ -377,8 +377,8 @@ test.describe('chat draft storage recovery faults', () => {
         await writeFile(info.outputPath('native-draft-trace.json'), JSON.stringify(receipt, null, 2));
     });
 
-    async function savedTexts(page: Page): Promise<string[]> {
-        return page.evaluate(async () => {
+    async function savedTexts(page: Page, store = 'current_workspace_tab_drafts'): Promise<string[]> {
+        return page.evaluate(async store => {
             const texts: string[] = [];
             for (const { name } of await indexedDB.databases()) {
                 if (!name?.startsWith('or3-db')) continue;
@@ -387,19 +387,19 @@ test.describe('chat draft storage recovery faults', () => {
                     open.onsuccess = () => resolve(open.result);
                     open.onerror = () => reject(open.error);
                 });
-                if (db.objectStoreNames.contains('current_workspace_tab_drafts')) {
-                    const rows = await new Promise<Array<{ draft: { text: string } }>>((resolve, reject) => {
-                        const tx = db.transaction('current_workspace_tab_drafts', 'readonly');
-                        const read = tx.objectStore('current_workspace_tab_drafts').getAll();
+                if (db.objectStoreNames.contains(store)) {
+                    const rows = await new Promise<Array<{ draft: { text: string } | null }>>((resolve, reject) => {
+                        const tx = db.transaction(store, 'readonly');
+                        const read = tx.objectStore(store).getAll();
                         tx.oncomplete = () => resolve(read.result);
                         tx.onabort = () => reject(tx.error);
                     });
-                    texts.push(...rows.map(row => row.draft.text));
+                    texts.push(...rows.flatMap(row => row.draft ? [row.draft.text] : []));
                 }
                 db.close();
             }
             return texts;
-        });
+        }, store);
     }
 
     async function savedAttachmentReferences(page: Page): Promise<number> {
@@ -419,6 +419,94 @@ test.describe('chat draft storage recovery faults', () => {
             return count;
         });
     }
+
+    test('reload chooses the highest journal sequence when IndexedDB keeps failing', async ({ page }, info) => {
+        const input = page.getByRole('textbox', { name: 'Message input' });
+        await input.fill('Earlier save');
+        await expect.poll(() => savedTexts(page)).toContain('Earlier save');
+        const latest = '1234567890123456789012345';
+        // Recreate an older browser profile with several immutable keys for one writer.
+        await page.evaluate(latest => {
+            const prefix = 'or3:draft-restore:';
+            const hint = Object.keys(sessionStorage).find(key => key.startsWith(prefix))!;
+            const owner = hint.slice(prefix.length);
+            const writerId = sessionStorage.getItem(hint)!;
+            const tabId = decodeURIComponent(owner.split(':').at(-1)!);
+            for (const sequence of [25, 9, 20]) {
+                localStorage.setItem(`or3:tab-draft-journal:v2:${owner}:${writerId}:${sequence}`,
+                    JSON.stringify({ tabId, writerId, sequence, updatedAt: 1, draft: {
+                        version: 1, text: latest.slice(0, sequence), attachments: [], largeTextBlocks: [], updatedAt: 1,
+                    } }));
+            }
+        }, latest);
+        await page.addInitScript(() => {
+            const put = IDBObjectStore.prototype.put;
+            IDBObjectStore.prototype.put = function (...args: Parameters<typeof put>) {
+                if (this.name === 'current_workspace_draft_versions') throw new DOMException('Synthetic quota', 'QuotaExceededError');
+                return put.apply(this, args);
+            };
+        });
+        await page.reload();
+        await expect(input).toHaveText(latest, { timeout: 60_000 });
+        const keys = await page.evaluate(() => Object.keys(localStorage).filter(key => key.startsWith('or3:tab-draft-journal:v2:')));
+        expect(keys).toHaveLength(1);
+        expect(keys[0]).toMatch(/:25$/);
+        await info.attach('draft-journal-recovery', { contentType: 'application/json',
+            body: JSON.stringify({ recovered: await input.innerText(), retained: keys.length }) });
+    });
+
+    test('sending after reload releases the restored version and Settings discards only a confirmed old copy', async ({ page }, info) => {
+        await page.goto(`${chatPage}?workspace=1`);
+        const input = page.getByRole('textbox', { name: 'Message input' });
+        const message = 'journey:complete';
+        const store = 'current_workspace_draft_versions';
+        await expect(input).toBeVisible({ timeout: 60_000 });
+        await input.fill(message);
+        await expect.poll(() => savedTexts(page)).toContain(message);
+        // Older installations can have a separate version with no send evidence.
+        await page.evaluate(async store => {
+            for (const { name } of await indexedDB.databases()) {
+                if (!name?.startsWith('or3-db')) continue;
+                const db = await new Promise<IDBDatabase>((resolve, reject) => {
+                    const request = indexedDB.open(name);
+                    request.onsuccess = () => resolve(request.result);
+                    request.onerror = () => reject(request.error);
+                });
+                if (db.objectStoreNames.contains(store)) await new Promise<void>((resolve, reject) => {
+                    const tx = db.transaction(store, 'readwrite');
+                    const versions = tx.objectStore(store);
+                    const read = versions.index('kind').get('version');
+                    read.onsuccess = () => {
+                        const row = read.result;
+                        if (row?.draft) versions.put({ ...row, id: 'historical-copy', writer_id: 'historical',
+                            draft: { ...row.draft, text: 'Keep until reviewed' } });
+                    };
+                    tx.oncomplete = () => resolve();
+                    tx.onabort = () => reject(tx.error);
+                });
+                db.close();
+            }
+        }, store);
+        await page.reload();
+        await expect(input).toHaveText(message, { timeout: 60_000 });
+        await page.getByRole('button', { name: 'Send message', exact: true }).click();
+        await expect(page.locator('.cm-text-user').getByText(message, { exact: true })).toBeVisible();
+        await expect.poll(() => savedTexts(page, store)).toEqual(['Keep until reviewed']);
+        await page.getByRole('button', { name: 'Settings', exact: true }).click();
+        await page.getByRole('button', { name: 'Saved drafts', exact: true }).click();
+        const list = page.getByRole('list', { name: 'Saved draft versions' });
+        await list.locator('summary').filter({ hasText: 'Keep until reviewed' }).click();
+        await expect(list.locator('details p')).toHaveText('Keep until reviewed');
+        await page.getByRole('button', { name: 'Discard copy' }).click();
+        await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+        expect(await savedTexts(page, store)).toEqual(['Keep until reviewed']);
+        await page.getByRole('button', { name: 'Discard copy' }).click();
+        await page.getByRole('button', { name: 'Confirm discard' }).click();
+        await expect(page.getByText('No older drafts saved.')).toBeVisible();
+        expect(await savedTexts(page, store)).toEqual([]);
+        await info.attach('draft-cleanup', { contentType: 'application/json',
+            body: JSON.stringify({ sentAfterReload: true, preservedAlternative: true, remaining: await savedTexts(page, store) }) });
+    });
 
     for (const text of ['', 'Draft with a selected prompt']) {
         test(`restores an unsent chat prompt after reload (${text ? 'with text' : 'empty'})`, async ({ page }) => {
