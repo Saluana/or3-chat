@@ -169,7 +169,7 @@ export async function checkRemoteTarget(directory: string, image: ImageIdentity,
 }
 
 export function isSupportedS3BackupVersion(version: unknown) {
-  return version === '0.0.15' || version === '0.0.16' || version === '0.0.17' || version === '0.0.18' || version === '0.0.19' || version === '0.0.20';
+  return version === '0.0.15' || version === '0.0.16' || version === '0.0.17' || version === '0.0.18' || version === '0.0.19' || version === '0.0.20' || version === '0.0.21';
 }
 
 function assertSummary(summary: Summary) {

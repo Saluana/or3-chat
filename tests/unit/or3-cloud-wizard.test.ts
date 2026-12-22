@@ -715,7 +715,7 @@ describe('or3 cloud wizard apply', () => {
             'or3-provider-basic-auth@0.0.23'
         );
         expect(plan.commands.npm).toContain('or3-provider-fs@0.0.20');
-        expect(plan.commands.npm).toContain('or3-provider-sqlite@0.0.38');
+        expect(plan.commands.npm).toContain('or3-provider-sqlite@0.0.39');
     });
 
     it('keeps installed release-qualified provider plugins valid JavaScript', async () => {

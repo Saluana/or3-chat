@@ -117,7 +117,7 @@ describe('managed Docker profile projection', () => {
         const { result, manifest } = await project('clerk-sqlite-s3');
         expect(result.status, result.stderr).toBe(0);
         expect(manifest.dependencies).toMatchObject({
-            'or3-provider-clerk': '0.0.15', 'or3-provider-sqlite': '0.0.38', 'or3-provider-s3': '0.0.20',
+            'or3-provider-clerk': '0.0.16', 'or3-provider-sqlite': '0.0.39', 'or3-provider-s3': '0.0.21',
         });
         expect(manifest.dependencies['or3-provider-basic-auth']).toBeUndefined();
         expect(manifest.dependencies['or3-provider-fs']).toBeUndefined();
@@ -147,12 +147,12 @@ describe('managed Docker profile projection', () => {
             const packages = JSON.parse(original.stdout).packages;
             // The provider imports Vue directly. A private nested copy would
             // either fail resolution or split Clerk's injection context.
-            expect(packages['node_modules/or3-provider-clerk'].dependencies['@clerk/nuxt']).toBe('3.1.44');
-            expect(packages['node_modules/@clerk/nuxt'].version).toBe('3.1.44');
+            expect(packages['node_modules/or3-provider-clerk'].dependencies['@clerk/nuxt']).toBe('3.2.1');
+            expect(packages['node_modules/@clerk/nuxt'].version).toBe('3.2.1');
             expect(packages['node_modules/@clerk/vue'].version).toMatch(/^2[.]/);
             expect(Object.keys(packages).filter(path => path.endsWith('/@clerk/vue')))
                 .toEqual(['node_modules/@clerk/vue']);
-            expect(packages['node_modules/or3-provider-s3'].version).toBe('0.0.20');
+            expect(packages['node_modules/or3-provider-s3'].version).toBe('0.0.21');
             expect(packages['node_modules/or3-provider-fs']).toBeUndefined();
 
             const basePath = join(directory, 'package-lock.json');
@@ -176,7 +176,7 @@ describe('managed Docker profile projection', () => {
     it('makes the published 039 Basic profile executable without accepting old or future reset runtimes', async () => {
         const directory = await realpath(await mkdtemp(join(tmpdir(), 'or3-history-profile-')));
         try {
-            for (const [name, version] of [['or3-provider-sqlite', '0.0.38'], ['or3-provider-fs', '0.0.20']]) {
+            for (const [name, version] of [['or3-provider-sqlite', '0.0.39'], ['or3-provider-fs', '0.0.20']]) {
                 const target = join(directory, 'node_modules', name);
                 await mkdir(target, { recursive: true });
                 await writeFile(join(target, 'package.json'), JSON.stringify({ version }));
@@ -210,7 +210,7 @@ describe('managed Docker profile projection', () => {
             await writeFile(join(migrations, '040_unqualified.js'), '');
             expect(generate().status).not.toBe(0);
             await rm(join(migrations, '040_unqualified.js'));
-            for (const version of ['0.0.31', '0.0.35', '0.0.37', '0.0.39']) {
+            for (const version of ['0.0.31', '0.0.35', '0.0.37', '0.0.38', '0.0.40']) {
                 await writeFile(join(directory, 'node_modules/or3-provider-sqlite/package.json'), JSON.stringify({ version }));
                 expect(generate().status).not.toBe(0);
             }
@@ -220,7 +220,7 @@ describe('managed Docker profile projection', () => {
     it('builds the exact launch inspection contract without filesystem dependencies', async () => {
         const directory = await mkdtemp(join(tmpdir(), 'or3-inspection-profile-'));
         try {
-            for (const [name, version] of [['or3-provider-sqlite', '0.0.38'], ['or3-provider-s3', '0.0.20']]) {
+            for (const [name, version] of [['or3-provider-sqlite', '0.0.39'], ['or3-provider-s3', '0.0.21']]) {
                 const packageDir = join(directory, 'node_modules', name);
                 await mkdir(packageDir, { recursive: true });
                 await writeFile(join(packageDir, 'package.json'), JSON.stringify({ version }));
@@ -237,7 +237,7 @@ describe('managed Docker profile projection', () => {
             const profile = JSON.parse(await readFile(join(directory, 'scripts/docker/backup-inspection-profile.json'), 'utf8'));
             expect(() => assertInspectionProfile(profile)).toThrow('Unsupported');
             expect(() => assertS3InspectionProfile(profile)).not.toThrow();
-            expect(profile).toEqual({ contract: 2, sqlite: '0.0.38', s3: '0.0.20', historyIncarnation: 'unqualified', healthValidation: 'unqualified' });
+            expect(profile).toEqual({ contract: 2, sqlite: '0.0.39', s3: '0.0.21', historyIncarnation: 'unqualified', healthValidation: 'unqualified' });
             await writeFile(join(directory, 'node_modules/or3-provider-s3/package.json'), JSON.stringify({ version: '0.0.14' }));
             expect(run('clerk-sqlite-s3').status).not.toBe(0);
             expect(run('unknown').status).not.toBe(0);

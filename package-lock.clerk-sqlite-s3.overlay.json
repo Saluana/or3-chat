@@ -1,5 +1,5 @@
 {
-  "sha256": "c1d17617dc8d4546aecd3d4e535d7086e9f8268e08a40163fd372fdaf96414c3",
+  "sha256": "6d763bf1ad7f200b6d2266ec03b4af4ef694b490a30df8992e11044d399a6520",
   "remove": [
     "node_modules/or3-provider-basic-auth",
     "node_modules/or3-provider-fs"
@@ -47,9 +47,9 @@
         "lru-cache": "^11.6.4",
         "mammoth": "^1.13.1",
         "nuxt": "4.7.1",
-        "or3-provider-clerk": "0.0.15",
-        "or3-provider-s3": "0.0.20",
-        "or3-provider-sqlite": "0.0.38",
+        "or3-provider-clerk": "0.0.16",
+        "or3-provider-s3": "0.0.21",
+        "or3-provider-sqlite": "0.0.39",
         "or3-scroll": "0.1.9",
         "pathe": "2.0.3",
         "pdfjs-dist": "^6.5.438",
@@ -487,12 +487,12 @@
     },
     "node_modules/@clack/prompts": {
       "node_modules/@clerk/backend": {
-        "version": "3.39.0",
-        "resolved": "https://registry.npmjs.org/@clerk/backend/-/backend-3.39.0.tgz",
-        "integrity": "sha512-lK8FIY7KqnE+i4QGQzGyDUPUg+Qy9/zvJ2X23L0D8zKG6OzkYmvJtFwaxA9qgIfEdlWulGCE92LrAYJ7GiFN5A==",
+        "version": "3.41.0",
+        "resolved": "https://registry.npmjs.org/@clerk/backend/-/backend-3.41.0.tgz",
+        "integrity": "sha512-sDGzXhdLW5JvB/KgEZNrXwPnfP96ojq0M1xv33xnf0THYnqEjbYrx+paBezLoXm1ABMNMAROmdECypexDk63Yw==",
         "license": "MIT",
         "dependencies": {
-          "@clerk/shared": "^4.53.3",
+          "@clerk/shared": "^4.55.0",
           "standardwebhooks": "^1.0.0"
         },
         "engines": {
@@ -500,14 +500,14 @@
         }
       },
       "node_modules/@clerk/nuxt": {
-        "version": "3.1.44",
-        "resolved": "https://registry.npmjs.org/@clerk/nuxt/-/nuxt-3.1.44.tgz",
-        "integrity": "sha512-2xwru6moWiePJMsYz3QeRvqyILrz+YgdWmhtizicLEngbNYQCqhhuwNWQxzPhe3ZRmhHLop69qCktn1jABA5jA==",
+        "version": "3.2.1",
+        "resolved": "https://registry.npmjs.org/@clerk/nuxt/-/nuxt-3.2.1.tgz",
+        "integrity": "sha512-LuEYgd6qf4zbIRuoEIEzkLPOvjFrOHlRRbLZE7LjrA+YDRc5p1ZxyyYyNul0Vt7C+qVr66jJOY9urzteFHy2SA==",
         "license": "MIT",
         "dependencies": {
-          "@clerk/backend": "^3.39.0",
-          "@clerk/shared": "^4.53.3",
-          "@clerk/vue": "^2.5.35",
+          "@clerk/backend": "^3.41.0",
+          "@clerk/shared": "^4.55.0",
+          "@clerk/vue": "^2.5.37",
           "@nuxt/kit": "^4.1.3",
           "@nuxt/schema": "^4.1.3"
         },
@@ -516,9 +516,9 @@
         }
       },
       "node_modules/@clerk/shared": {
-        "version": "4.53.3",
-        "resolved": "https://registry.npmjs.org/@clerk/shared/-/shared-4.53.3.tgz",
-        "integrity": "sha512-L4g4gKD+PL2IqJX5Oh3ANRVo6MBQuWXT3PW2KJ9Qd5JWxGhRfBBy1v8X4byTTVTlpFsWhgbyQSz6Eg6u0Gcg5w==",
+        "version": "4.55.0",
+        "resolved": "https://registry.npmjs.org/@clerk/shared/-/shared-4.55.0.tgz",
+        "integrity": "sha512-cOh2FU5tMyU0eyDArcdfSWJDyvpYzL/JeXcQnarBTDzI1p6QGLcdTEN1l56imR8Hs6Af7JQ7DrAXwGizVIai0g==",
         "license": "MIT",
         "dependencies": {
           "@tanstack/query-core": "^5.101.4",
@@ -543,12 +543,12 @@
         }
       },
       "node_modules/@clerk/vue": {
-        "version": "2.5.35",
-        "resolved": "https://registry.npmjs.org/@clerk/vue/-/vue-2.5.35.tgz",
-        "integrity": "sha512-oQFOoVAAJPoY+rIhUeoNfWjLjlLVEPeewSlT+DoTPzI/RX1mk4vhADN/GcWMFxPdYpLjl8bF9+bBDBJ1QCE3Aw==",
+        "version": "2.5.37",
+        "resolved": "https://registry.npmjs.org/@clerk/vue/-/vue-2.5.37.tgz",
+        "integrity": "sha512-8KUvstfTp2EtMKQcTVJmNtDYcLthBx0hn1Ufv8Zs/rPdhe+aDdrNu0eazeViwTGdDTAKWfiy3FGAPPjaEtEX3w==",
         "license": "MIT",
         "dependencies": {
-          "@clerk/shared": "^4.53.3"
+          "@clerk/shared": "^4.55.0"
         },
         "engines": {
           "node": ">=20.9.0"
@@ -643,9 +643,9 @@
     },
     "node_modules/@tailwindcss/vite": {
       "node_modules/@tanstack/query-core": {
-        "version": "5.108.7",
-        "resolved": "https://registry.npmjs.org/@tanstack/query-core/-/query-core-5.108.7.tgz",
-        "integrity": "sha512-xtKF9iDnfshAv9PCytGLAjt7CmZASPhDLa+7CacrrvvAo4ZEMyIlYxM0hcXHsWjoMzbLuPlqcgungQibpaDsyA==",
+        "version": "5.108.9",
+        "resolved": "https://registry.npmjs.org/@tanstack/query-core/-/query-core-5.108.9.tgz",
+        "integrity": "sha512-ymbA7PTXmWQPAxCnw6FyOzsQuUQih6RbA0SE3hUIVitjIbgR0uni2RBg/hmCs5TiPJlQTidtDfwK6DRUrb7zRw==",
         "license": "MIT",
         "funding": {
           "type": "github",
@@ -671,12 +671,12 @@
     },
     "node_modules/optionator": {
       "node_modules/or3-provider-clerk": {
-        "version": "0.0.15",
-        "resolved": "https://registry.npmjs.org/or3-provider-clerk/-/or3-provider-clerk-0.0.15.tgz",
-        "integrity": "sha512-FZr7J3554ezUzIU3mtqRAaFKat/9ecI9qEAX5Cl6RS7e9vvvduQdbLy3kZSebbQQLOIDSX6r1MxECl9BtaVEpQ==",
+        "version": "0.0.16",
+        "resolved": "https://registry.npmjs.org/or3-provider-clerk/-/or3-provider-clerk-0.0.16.tgz",
+        "integrity": "sha512-uCu7jSezNwha3xjB3DHpWvlnubElGCcCH88wEsM+zuqTHIDwFDSszevjCGcfN2JxCgq/HSckR3af45LSUUsKfg==",
         "license": "MIT",
         "dependencies": {
-          "@clerk/nuxt": "3.1.44"
+          "@clerk/nuxt": "3.2.1"
         },
         "engines": {
           "node": "^24.22.1"
@@ -687,13 +687,13 @@
         }
       },
       "node_modules/or3-provider-s3": {
-        "version": "0.0.20",
-        "resolved": "https://registry.npmjs.org/or3-provider-s3/-/or3-provider-s3-0.0.20.tgz",
-        "integrity": "sha512-iSq1TZCRmbV6syUSshWCLEuIsQpd8j73RHxZh4tkNEEKSl6E2nUXKxhAcdg03u7gp+smQ6dWWaVVofK6Bek2MA==",
+        "version": "0.0.21",
+        "resolved": "https://registry.npmjs.org/or3-provider-s3/-/or3-provider-s3-0.0.21.tgz",
+        "integrity": "sha512-oJQUHMrdeLdBEe3WguuAkpQMlRmYV/pye78eGoDdB8a9wkc3TVZl7JzALrINoE8xX/mHuHZaqZdwBnzrU7GaOQ==",
         "license": "MIT",
         "dependencies": {
-          "@aws-sdk/client-s3": "^3.1156.0",
-          "@aws-sdk/s3-request-presigner": "^3.1156.0"
+          "@aws-sdk/client-s3": "^3.1194.0",
+          "@aws-sdk/s3-request-presigner": "^3.1194.0"
         },
         "engines": {
           "node": "^24.22.1"

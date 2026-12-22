@@ -142,7 +142,7 @@ build and bucket with disposable fixtures:
 
 ## How the default adapter works
 
-The pinned `or3-provider-s3@0.0.20` client allows up to three attempts per
+The pinned `or3-provider-s3@0.0.21` client allows up to three attempts per
 server-side operation. Each attempt has 2 seconds to connect and normally
 5 seconds to receive response headers. Object reads allow 15 seconds for
 headers and between chunks. Commit-marker reads and writes have a 20-second
@@ -151,7 +151,7 @@ lost, the server checks the stored marker on retry without uploading the file
 again. These limits leave direct browser transfer timeouts unchanged.
 
 For the default adapter, Managed Cloud recognizes S3 provider versions 0.0.15
-through 0.0.20 in backup manifests. Each backup must still pass inspection.
+through 0.0.21 in backup manifests. Each backup must still pass inspection.
 The [SQLite inspection profile](/documentation/cloud/provider-sqlite) specifies
 the exact provider versions required in the current image.
 

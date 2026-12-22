@@ -25,7 +25,7 @@ its module does not install those adapters for another auth provider.
 
 ## Clerk Core 3 compatibility
 
-Provider 0.0.14 pins Clerk Nuxt 3.1.44 and uses the Vue SDK’s `Show`
+Provider 0.0.16 pins Clerk Nuxt 3.2.1 and uses the Vue SDK’s `Show`
 component. The sidebar and lock page work without a local provider patch.
 Keep the [minimum ClerkJS version protection](https://clerk.com/docs/guides/protect/protections/require-minimum-clerkjs-version)
 enabled. If a sign-in dialog reports an outdated SDK, check the deployed

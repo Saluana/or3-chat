@@ -14,10 +14,10 @@ import { restoreBackupData, restorePreMutationSnapshot } from '../src/backup/res
 import { isSupportedS3BackupVersion, preflightRemoteRestore, remoteSource } from '../src/backup/remote';
 
 test('S3 backup summaries accept known writer versions only', () => {
-  for (const version of ['0.0.15', '0.0.16', '0.0.17', '0.0.18', '0.0.19', '0.0.20']) {
+  for (const version of ['0.0.15', '0.0.16', '0.0.17', '0.0.18', '0.0.19', '0.0.20', '0.0.21']) {
     expect(isSupportedS3BackupVersion(version)).toBe(true);
   }
-  for (const version of ['0.0.14', '0.0.21', 'latest', undefined]) {
+  for (const version of ['0.0.14', '0.0.22', 'latest', undefined]) {
     expect(isSupportedS3BackupVersion(version)).toBe(false);
   }
 });
@@ -137,21 +137,21 @@ test('S3 reference summary counts recoverable bytes and refuses malformed rows',
 
 test('S3 inspection refuses unsupported profile and provider versions', () => {
   // A backup writer can remain readable after its image is no longer the pinned helper.
-  const current = { contract: 2, sqlite: '0.0.38', s3: '0.0.20' };
+  const current = { contract: 2, sqlite: '0.0.39', s3: '0.0.21' };
   expect(() => inspector.assertS3InspectionProfile(current)).not.toThrow();
   for (const profile of [
     { ...current, contract: 0 }, { ...current, sqlite: '0.0.27' },
-    { ...current, s3: '0.0.14' }, { ...current, s3: '0.0.19' }, { ...current, s3: '0.0.21' },
+    { ...current, s3: '0.0.14' }, { ...current, s3: '0.0.20' }, { ...current, s3: '0.0.22' },
   ]) {
     expect(() => inspector.assertS3InspectionProfile(profile)).toThrow('Unsupported');
   }
 });
 
 test('archive inventory accepts only a qualified filesystem or S3 inspection profile', () => {
-  expect(() => inspector.assertArchiveInspectionProfile({ contract: 1, sqlite: '0.0.38', filesystem: '0.0.20' })).not.toThrow();
+  expect(() => inspector.assertArchiveInspectionProfile({ contract: 1, sqlite: '0.0.39', filesystem: '0.0.20' })).not.toThrow();
   expect(() => inspector.assertArchiveInspectionProfile(inspector.S3_INSPECTION_PROFILE)).not.toThrow();
   expect(() => inspector.assertArchiveInspectionProfile({ ...inspector.S3_INSPECTION_PROFILE, contract: 0 })).toThrow('Unsupported');
-  expect(() => inspector.assertArchiveInspectionProfile({ contract: 2, sqlite: '0.0.38', s3: '0.0.14' })).toThrow('Unsupported');
+  expect(() => inspector.assertArchiveInspectionProfile({ contract: 2, sqlite: '0.0.39', s3: '0.0.14' })).toThrow('Unsupported');
 });
 
 test('S3 references are bound to canonical live rows and normalized object keys', () => {

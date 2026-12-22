@@ -157,7 +157,7 @@ Migration 036 (or next unallocated) initializes `sync_history` once, invalidates
 old device/snapshot state, and preserves unavailable evidence. Managed offline
 reset uses `/app/scripts/docker/sync-history-reset.mjs`: one transaction rotates
 the existing singleton and deletes all device cursors/snapshot headers/items.
-The Basic image generator verifies pinned published SQLite 0.0.38 and its complete
+The Basic image generator verifies pinned published SQLite 0.0.39 and its complete
 installed migration list before writing `historyIncarnation:'v1'`, exact
 `historyMigrations` and `healthValidation:'health-only-v1'`. This enables mandatory
 candidate qualification; metadata alone does not certify the native image,
