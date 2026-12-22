@@ -463,7 +463,7 @@ describe('CSS Selector Runtime', () => {
                 'link[data-theme-css="test-theme"]'
             ) as HTMLLinkElement;
             expect(link).toBeTruthy();
-            expect(link?.getAttribute('href')).toBe('/themes/test-theme.css');
+            expect(link?.getAttribute('href')).toBe('/themes/selectors/test-theme.css');
 
             // Simulate load event
             link.dispatchEvent(new Event('load'));

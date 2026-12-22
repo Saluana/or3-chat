@@ -370,7 +370,8 @@ export default defineNuxtPlugin(async (nuxtApp) => {
                 target,
                 compiledTheme,
                 resolvedStylesheets,
-                runtimeConfig.app.buildId
+                runtimeConfig.app.buildId,
+                import.meta.dev
             );
             const fontHref = primaryBundledFontHref(compiledTheme.cssVariables);
             themeHead.value = (fontHref

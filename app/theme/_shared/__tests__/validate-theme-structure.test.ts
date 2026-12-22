@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { validateThemeDefinition } from '../validate-theme';
 import type { ThemeDefinition } from '../types';
 
@@ -42,6 +42,17 @@ it('rejects unsafe keys and legacy fonts in both modes', () => {
     }
 });
 
+it('reports malformed font maps and tolerates a null selector entry', () => {
+    for (const bad of [null, 'serif', ['serif']]) {
+        for (const [path, fonts] of [['fonts', bad], ['fonts.dark', { dark: bad }]] as const) {
+            expect(errors({ fonts }), `${path}: ${JSON.stringify(bad)}`).toEqual([
+                expect.objectContaining({ code: 'THEME_034', message: `${path} must be an object` }),
+            ]);
+        }
+    }
+    expect(errors({ cssSelectors: { '.a': null } })).toEqual([]);
+});
+
 it('allows local background images and rejects external or unsafe URLs', () => {
     const imageErrors = (image: string) => errors({ backgrounds: { dark: { content: { base: { image } } } } });
     for (const image of ['/img.jpg', './assets/img.jpg', 'images/bg.png', 'internal-file://sha256:abc']) {
@@ -49,6 +60,44 @@ it('allows local background images and rejects external or unsafe URLs', () => {
     }
     for (const image of ['https://example.org/a', 'http://example.org/a', '//example.org', 'javascript:x',
         'data:x', 'blob:x', '/a"b', '/a(b)', '/a\nb', '/\\example.org']) expect(imageErrors(image)).not.toEqual([]);
+});
+
+it('accepts only theme assets among same-origin and file URLs', () => {
+    const imageErrors = (image: string) => errors({ backgrounds: { content: { base: { image } } } });
+    const origin = 'http://localhost:3000';
+    vi.stubGlobal('location', { origin });
+    try {
+        for (const image of [
+            `${origin}/_nuxt/theme/cyberpunk/assets/cyberpunk.webp`,
+            `${origin}/sub/path/_nuxt/theme/my-theme/assets/nested/bg%20one.webp`,
+            `${origin}/_nuxt/@fs/repo/app/theme/retro/assets/bg.webp`,
+            'file:///repo/app/theme/retro/assets/bg.webp',
+        ]) expect(imageErrors(image), image).toEqual([]);
+        const asset = '_nuxt/theme/cyberpunk/assets';
+        for (const image of [
+            `https://example.org/${asset}/a.webp`,
+            `http://localhost:30001/${asset}/a.webp`,
+            `//localhost:3000/${asset}/a.webp`,
+            `blob:${origin}/${asset}/a.webp`,
+            `${origin}/a.webp`,
+            `${origin}/api/private`,
+            `${origin}/theme/cyberpunk/assets/a.webp`,
+            `${origin}/_nuxt/theme/cyberpunk/styles/a.webp`,
+            `${origin}/api?next=/${asset}/a.webp`,
+            `${origin}//example.org/${asset}/a.webp`,
+            `${origin}/${asset}/a.webp?x=1`,
+            `${origin}/${asset}/../../../api`,
+            `${origin}/${asset}/%2e%2e/%2E%2E/api`,
+            `${origin}/${asset}/.%2e/api`,
+            `${origin}/${asset}/..%2fapi`,
+            `${origin}/app/theme/cyberpunk/assets/%2e%2e/api`,
+            `file:///repo/${asset}/a.webp`,
+            'file:///repo/app/theme/retro/assets/%2e%2e/secret',
+            'file:///etc/passwd',
+        ]) expect(imageErrors(image), image).not.toEqual([]);
+    } finally {
+        vi.unstubAllGlobals();
+    }
 });
 
 it.each(['blank', 'carbon', 'cyberpunk', 'liquid-glass', 'material', 'retro'])(

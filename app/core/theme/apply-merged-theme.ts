@@ -555,11 +555,11 @@ function buildMergedBackgrounds(
 
     if (overrides.ui?.reducePatternsInHighContrast && isHighContrastActive()) {
         for (const layer of [
-            result.content?.base,
-            result.content?.overlay,
+            result.content.base,
+            result.content.overlay,
             result.sidebar,
         ]) {
-            if (layer?.opacity !== undefined) {
+            if (layer.opacity !== undefined) {
                 layer.opacity = Math.min(layer.opacity, 0.04);
             }
         }

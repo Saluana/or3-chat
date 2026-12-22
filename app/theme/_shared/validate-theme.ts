@@ -18,6 +18,7 @@
 import type {
     ThemeDefinition,
     ThemeBackgroundLayer,
+    CSSelectorConfig,
     ThemeTypeStyle,
     ValidationError,
 } from './types';
@@ -181,7 +182,8 @@ export function validateThemeDefinition(
     }
 
     if (config.cssSelectors) {
-        for (const [selector, value] of Object.entries(config.cssSelectors)) {
+        // Theme files are unchecked at runtime, so an entry can be null.
+        for (const [selector, value] of Object.entries<Partial<CSSelectorConfig> | null | undefined>(config.cssSelectors)) {
             if (!themeSelectorBranches(selector)) {
                 error('THEME_033', `Invalid or unsafe CSS selector "${selector}"`);
             }
@@ -205,7 +207,8 @@ export function validateThemeDefinition(
         }
     }
 
-    for (const [path, fonts] of [['fonts', config.fonts], ['fonts.dark', config.fonts?.dark]] as const) {
+    const fontMaps: [string, unknown][] = [['fonts', config.fonts], ['fonts.dark', config.fonts?.dark]];
+    for (const [path, fonts] of fontMaps) {
         if (fonts === undefined) continue;
         if (!fonts || typeof fonts !== 'object' || Array.isArray(fonts)) {
             error('THEME_034', `${path} must be an object`);
@@ -601,9 +604,15 @@ function isSafeCssReference(value: string): boolean {
 function isLocalThemeImage(value: unknown): boolean {
     if (typeof value !== 'string' || !value || /[\s\\'"()<>;{}\x00-\x1f]/.test(value)) return false;
     if (/^internal-file:\/\/[\w:-]+$/.test(value)) return true;
+    // Encoded dots and separators decode into path traversal.
+    if (/%(?:2e|2f|5c)/i.test(value)) return false;
     // Source themes use new URL('./assets/...', import.meta.url) in Node and Vite.
-    if (/^file:\/\/\//.test(value) || (typeof location !== 'undefined' && value.startsWith(location.origin + '/'))) {
-        return /\/app\/theme\/[\w-]+\/assets\/[\w./%-]+$/.test(value) && !value.includes('..');
+    const sameOrigin = typeof location !== 'undefined' && value.startsWith(location.origin + '/');
+    if (/^file:\/\/\//.test(value) || sameOrigin) {
+        if (value.includes('..')) return false;
+        if (/\/app\/theme\/[\w-]+\/assets\/[\w./%-]+$/.test(value)) return true;
+        // Vite serves assets in app/ (Nuxt srcDir) without that prefix, below the base URL's _nuxt/.
+        return sameOrigin && /^(?:\/[\w.~-]+)*\/_nuxt\/theme\/[\w-]+\/assets\/[\w./%-]+$/.test(value.slice(location.origin.length));
     }
     return !value.startsWith('//') && !value.includes(':') && !value.split('/').includes('..');
 }

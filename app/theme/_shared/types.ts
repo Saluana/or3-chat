@@ -785,7 +785,8 @@ export interface ThemePlugin {
     current: Ref<string>;
     activeTheme: Ref<string>;
     resolversVersion: Ref<number>;
-    setTemplateWorkspace?: (workspace: string | null, base: string | null, isValid: () => boolean, commitPalette?: () => void) => Promise<void>;
+    setTemplateWorkspace?: (workspace: string | null, base: string | null, isValid: () => boolean, commitPalette?: () => void, requestIntent?: number) => Promise<void>;
+    beginTemplateResolution?: (workspace: string) => void;
     clearTemplateOwner?: () => void;
     getUserIntentRevision?: () => number;
     prewarmTheme?: (themeName: string) => Promise<void>;

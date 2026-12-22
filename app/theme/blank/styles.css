@@ -323,7 +323,8 @@ html[data-theme="blank"] {
     .page-link-btn.page-link-btn--compact {
         gap: 10px;
         /* The full page link is a 56px card with a gap below; these rows are not. */
-        min-height: 36px !important;
+        /* Follow the density tier like other list rows (36px by default). */
+        min-height: var(--app-control-height-medium, 36px) !important;
         margin-bottom: 0 !important;
         padding-block: 0 !important;
     }

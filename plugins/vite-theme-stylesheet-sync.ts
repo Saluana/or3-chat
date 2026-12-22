@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { createJiti } from 'jiti';
-import { bundlesThemeSelectors } from '../app/theme/_shared/selector-stylesheet';
+import { bundlesThemeSelectors, themeSelectorAssetPath } from '../app/theme/_shared/selector-stylesheet';
 import type { GeneratedThemeMetadata } from '../app/theme/_shared/theme-manifest.generated';
 import type { Plugin } from 'vite';
 
@@ -125,7 +125,7 @@ export function themeStylesheetSyncPlugin(options: {
             for (const entry of selectorThemes().values()) {
                 if (bundlesThemeSelectors(entry)) continue;
                 const file = entry.name + '.css';
-                this.emitFile({ type: 'asset', fileName: 'themes/' + file, source: readFileSync(resolve(dir, file)) });
+                this.emitFile({ type: 'asset', fileName: themeSelectorAssetPath(entry.name), source: readFileSync(resolve(dir, file)) });
             }
             const payload: ThemeCssMapFile = {
                 byRel: Object.fromEntries(clientUrlByThemeRel),

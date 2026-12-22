@@ -389,12 +389,30 @@ export default defineNuxtPlugin(async (nuxtApp) => {
 
     function authOwner() {
         const payload = sessionData.value;
-        const session = payload?.session;
+        if (!payload) return null;
+        const session = payload.session;
         return JSON.stringify([session?.authenticated, session?.user?.id, session?.workspace?.id,
-            session?.authorizationRevision, session?.role, payload?.appAccessAllowed]);
+            session?.authorizationRevision, session?.role, payload.appAccessAllowed]);
     }
+    // An unresolved session is not an account yet, so its first answer cannot
+    // make work stale. DB and generation checks still fence workspace changes.
+    const ownerUnchanged = (owner: ReturnType<typeof authOwner>) =>
+        owner === null || owner === authOwner();
 
     let templateWorkspace: string | null = null;
+    // Until the defaults response confirms ownership, don't put a manual
+    // workspace selection into personal KV or the global boot cookie.
+    let pendingTemplate: {
+        workspace: string;
+        generation: number;
+        owner: ReturnType<typeof authOwner>;
+        db: ReturnType<typeof getDb>;
+        choice?: string;
+        intent: number;
+    } | null = null;
+    const currentTemplateRequest = () => pendingTemplate &&
+        pendingTemplate.generation === getWorkspaceGeneration() &&
+        pendingTemplate.owner === authOwner() && pendingTemplate.db === getDb() ? pendingTemplate : null;
     let restorePending = false;
     let transitionRevision = 0;
     function freezeTransitions() {
@@ -405,12 +423,17 @@ export default defineNuxtPlugin(async (nuxtApp) => {
         }));
     }
 
-    function persistChoice(target: string, db: ReturnType<typeof getDb>) {
+    function persistChoice(target: string, db: ReturnType<typeof getDb>, manual = true) {
         if (templateWorkspace) {
             const owner = sessionData.value;
             if (owner?.appAccessAllowed && owner.session?.workspace?.id === templateWorkspace) {
                 writeStorage(activeThemeStorageKey + ':' + templateWorkspace, target);
             }
+            return;
+        }
+        const pending = currentTemplateRequest();
+        if (manual && pending && pending.db === db) {
+            pending.choice = target;
             return;
         }
         writeCookie(activeThemeCookieKey, target);
@@ -460,7 +483,7 @@ export default defineNuxtPlugin(async (nuxtApp) => {
         if (source === 'user') userIntentRevision++;
         const transaction = activationCoordinator.begin();
         const canCommit = () => transaction.isCurrent() && generation === getWorkspaceGeneration() &&
-            capturedDb === getDb() && owner === authOwner() && (isValid?.() ?? true);
+            capturedDb === getDb() && ownerUnchanged(owner) && (isValid?.() ?? true);
         const previousThemeName = activeTheme.value;
         const requested = sanitizeTheme(themeName);
         if (!requested || (disabledThemes.has(requested) && (source === 'user' || requested !== DEFAULT_THEME))) {
@@ -469,7 +492,7 @@ export default defineNuxtPlugin(async (nuxtApp) => {
         if (requested === appliedThemeName && !needsResourceRetry) {
             if (!canCommit()) return result('superseded');
             commitPalette?.();
-            if (persist) persistChoice(requested, capturedDb);
+            if (persist) persistChoice(requested, capturedDb, source === 'user');
             return result('noop');
         }
 
@@ -546,7 +569,7 @@ export default defineNuxtPlugin(async (nuxtApp) => {
         appliedThemeName = target;
         needsResourceRetry = resourceFailure;
         void behaviorHost.activate(target, manifest.dirName, theme.behavior);
-        if (persist && activation.reason === 'requested' && canCommit()) persistChoice(target, capturedDb);
+        if (persist && activation.reason === 'requested' && canCommit()) persistChoice(target, capturedDb, source === 'user');
         return result('applied', activation.reason);
     }
 
@@ -560,7 +583,7 @@ export default defineNuxtPlugin(async (nuxtApp) => {
         const intent = startup ? startupIntent : userIntentRevision;
         const owner = startup ? startupOwner : authOwner();
         const valid = () => generation === getWorkspaceGeneration() && intent === userIntentRevision &&
-            owner === authOwner() && !templateWorkspace;
+            ownerUnchanged(owner) && !templateWorkspace;
         await (startup ? kvSelectionPromise : selectionRepository.ensureLoaded());
         // A failed read is not an absent choice. Keep the rendered state and
         // leave the migration marker untouched so the next load can retry.
@@ -582,6 +605,7 @@ export default defineNuxtPlugin(async (nuxtApp) => {
 
     registerCleanup(subscribeActiveWorkspaceDb(({ oldWorkspaceId, newWorkspaceId }) => {
         activationCoordinator.supersede();
+        pendingTemplate = null;
         if (templateWorkspace && oldWorkspaceId === newWorkspaceId && newWorkspaceId === templateWorkspace) return;
         templateWorkspace = null;
         restorePending = false;
@@ -651,33 +675,62 @@ export default defineNuxtPlugin(async (nuxtApp) => {
         resolversVersion, // Bumps whenever a theme finishes applying
         prewarmTheme,
         getUserIntentRevision: () => userIntentRevision,
+        beginTemplateResolution(workspace) {
+            const previous = currentTemplateRequest();
+            if (previous?.workspace === workspace) return;
+            pendingTemplate = { workspace, generation: getWorkspaceGeneration(),
+                owner: authOwner(), db: getDb(), intent: userIntentRevision };
+        },
         clearTemplateOwner() {
             if (templateWorkspace) restorePending = true;
             templateWorkspace = null;
+            pendingTemplate = null;
         },
-        async setTemplateWorkspace(workspace, base, isValid, commitPalette) {
+        async setTemplateWorkspace(workspace, base, isValid, commitPalette, requestIntent = userIntentRevision) {
             if (!isValid()) return;
+            const pending = currentTemplateRequest();
+            const manualIntent = requestIntent !== userIntentRevision ||
+                (pending !== null && pending.intent !== userIntentRevision);
             const restore = !!templateWorkspace || restorePending;
             templateWorkspace = workspace;
+            pendingTemplate = null;
             restorePending = false;
-            if (!workspace && !restore) {
-                commitPalette?.();
+            if (pending?.choice) persistChoice(pending.choice, pending.db);
+            const generation = getWorkspaceGeneration();
+            const owner = authOwner();
+            const stillOwned = () => isValid() && owner === authOwner() &&
+                generation === getWorkspaceGeneration() && workspace === templateWorkspace;
+            const intent = userIntentRevision;
+            const valid = () => stillOwned() && intent === userIntentRevision;
+            let paletteCommitted = false;
+            const applyPalette = () => {
+                if (!paletteCommitted && stillOwned()) {
+                    commitPalette?.();
+                    paletteCommitted = true;
+                }
+            };
+            // Ownership and palette remain valid even if a user selected
+            // another base during the fetch. Never supersede their activation.
+            if (manualIntent || (!workspace && !restore)) {
+                applyPalette();
                 return;
             }
-            const intent = userIntentRevision;
-            const generation = getWorkspaceGeneration();
-            const valid = () => isValid() && intent === userIntentRevision &&
-                generation === getWorkspaceGeneration() && workspace === templateWorkspace;
             if (!workspace) {
                 await selectionRepository.ensureLoaded();
                 if (!selectionRepository.isLoaded()) return;
             }
-            if (!valid()) return;
+            if (!valid()) {
+                applyPalette();
+                return;
+            }
             const stored = workspace
                 ? readStorage(activeThemeStorageKey + ':' + workspace) || base
                 : selectionRepository.selectedTheme.value;
             const preferred = enabledStoredTheme(stored) || DEFAULT_THEME;
-            await setActiveTheme(preferred, valid, false, 'template', commitPalette);
+            await setActiveTheme(preferred, valid, false, 'template', applyPalette);
+            // A later user selection may have superseded the base load, but
+            // that alone is not permission to discard the workspace palette.
+            if (intent !== userIntentRevision) applyPalette();
         },
         setActiveTheme, // Function to switch themes
         getResolver, // Function to get resolver for a theme

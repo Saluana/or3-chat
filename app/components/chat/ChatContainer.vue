@@ -331,7 +331,6 @@ import ChatInputDropper from '~/components/chat/ChatInputDropper.vue';
 import type { ChatInputSendPayload } from './chat-input/send-payload';
 import { useCachedViewActivity } from '~/composables/core/useCachedViewActivity';
 import ChatMessageHost from '~/components/chat/ChatMessageHost.vue';
-import { hydrateInNextTask } from '~/utils/hydrate-in-next-task';
 import WorkspaceChatHome from './home/WorkspaceChatHome.vue';
 import { homeForPane } from './home/widget-assets';
 import WorkspaceChatHomeBackdrop from './home/WorkspaceChatHomeBackdrop.vue';
@@ -2198,7 +2197,10 @@ const activeWorkspaceHome = computed(() =>
 const activeWorkspaceHomeId = computed(() => authSessionState.value?.session?.workspace?.id);
 const canCustomizeWorkspaceHome = computed(() => workspaceHome.value?.canEdit === true
     || (workspaceHome.value?.readFailed === true && authSessionState.value?.session?.role === 'owner'));
-const WorkspaceChatHomeView = hydrateInNextTask(WorkspaceChatHome);
+// Home props can change during draft restoration and responsive startup.
+// Hydrate this already-loaded component with its parent to avoid invalidating
+// a queued lazy hydration before it starts.
+const WorkspaceChatHomeView = WorkspaceChatHome;
 const WorkspaceChatHomeEditor = defineAsyncComponent(() => import('./home/WorkspaceChatHomeEditor.vue'));
 const workspaceHomeEditorOpen = ref(false);
 const homePublished = ref(false);
