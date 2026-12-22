@@ -104,7 +104,7 @@ export function useThemeResolver(): UseThemeResolverReturn {
     const activeTheme = computed(() => theme.activeTheme.value);
 
     const resolveOverrides = (params: ResolveParams): OverrideProps => {
-        void theme.resolversVersion?.value;
+        void theme.resolversVersion.value;
         const currentTheme = theme.activeTheme.value;
         const resolver = theme.getResolver(currentTheme);
 
@@ -165,7 +165,7 @@ export function useThemeOverrides(
     const proxy = getCurrentInstance()?.proxy;
 
     return computed<OverrideProps>((previous) => {
-        void theme.resolversVersion?.value;
+        void theme.resolversVersion.value;
         const resolver = theme.getResolver(theme.activeTheme.value);
         if (!resolver) return EMPTY_PROPS;
         const input = unref(params);

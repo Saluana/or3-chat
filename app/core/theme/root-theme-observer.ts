@@ -11,7 +11,8 @@ function readRootTheme() {
     const root = document.documentElement;
     const style = getComputedStyle(root);
     // Tool cards inherit body-level theme tokens as well as root variables.
-    const card = document.body ? readToolCardTheme(document.body) : readToolCardTheme(root, style);
+    const body = document.body as HTMLElement | null;
+    const card = body ? readToolCardTheme(body) : readToolCardTheme(root, style);
     Object.freeze(card.tokens);
     const ui: Record<string, string> = {};
     for (const suffix of uiNames) {
@@ -50,7 +51,8 @@ export function observeRootTheme(listener: Listener, immediate = true) {
             attributeFilter: ['class', 'style', 'data-theme', 'data-color-mode', 'data-theme-mode'],
         };
         observer.observe(document.documentElement, options);
-        if (document.body) observer.observe(document.body, options);
+        const body = document.body as HTMLElement | null;
+        if (body) observer.observe(body, options);
     }
     snapshot ??= readRootTheme();
     const notify: Listener = (value) => listener(value);

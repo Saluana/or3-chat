@@ -135,7 +135,8 @@ export class IconRegistry {
         }
 
         // 2. Fallback to default
-        return this.defaults[token] || 'pixelarticons:alert';
+        // Plugins and themes can pass a token this build does not know.
+        return (this.defaults as Partial<Record<string, string>>)[token] || 'pixelarticons:alert';
     }
 
     /**
