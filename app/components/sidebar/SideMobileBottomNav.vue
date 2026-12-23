@@ -95,6 +95,10 @@
                         />
                         <span>New project</span>
                     </button>
+                    <button v-if="connectedAgents.length && !agentViewOnly" v-bind="createItemProps" id="mobile-nav-create-agent" type="button" @click="onCreate('agent')">
+                        <UIcon name="i-lucide-bot" class="mobile-nav-menu-icon" />
+                        <span>New agent thread</span>
+                    </button>
                 </div>
             </template>
         </UPopover>
@@ -465,6 +469,10 @@ const DEFAULT_PAGE_ID = 'sidebar-home';
 const iconPageHome = useIcon('sidebar.page.home');
 const iconPageDefault = useIcon('sidebar.page.default');
 const iconSearch = useIcon('sidebar.search');
+import { useViewOnlyAccess } from '~/composables/auth/useViewOnlyAccess';
+import { useAgentNavigation } from '~/composables/agents/useAgentNavigation';
+const agentViewOnly = useViewOnlyAccess();
+const { connected: connectedAgents, newAgentThread } = useAgentNavigation();
 const iconPlus = useIcon('ui.plus');
 const iconMore = useIcon('ui.more');
 const iconNewChat = useIcon('sidebar.new_chat');
@@ -674,10 +682,11 @@ const emit = defineEmits<{
     (e: 'toggle-dashboard'): void;
 }>();
 
-function onCreate(kind: 'chat' | 'document' | 'project') {
+function onCreate(kind: 'chat' | 'document' | 'project' | 'agent') {
     createOpen.value = false;
     if (kind === 'chat') emit('new-chat');
     else if (kind === 'document') emit('new-document');
+    else if (kind === 'agent') newAgentThread();
     else emit('new-project');
 }
 

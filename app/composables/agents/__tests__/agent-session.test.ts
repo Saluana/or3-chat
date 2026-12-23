@@ -1,0 +1,295 @@
+import { describe, expect, it, vi } from 'vitest';
+import { watch } from 'vue';
+import { bannerCopy } from '~~/shared/agents/copy';
+import { AgentRequestError } from '../agentTransport';
+import { createAgentSession } from '../useAgentSession';
+import { evaluateAgentSendReadiness, checkAgentAttachments } from '../useAgentThreadIsolation';
+import {
+    createAgentAccessTracker,
+    evaluateExperimentalAgentsAccess,
+    type AgentAccessInputs,
+} from '~~/shared/agents/policy';
+import { THREAD, agentBinding, agentThread, approvalRequest, fakeConnector } from './fake-connector';
+
+async function connected(connector = fakeConnector()) {
+    let next = 0;
+    const session = createAgentSession({ transport: connector.transport, createId: () => `local-${++next}` });
+    expect(await session.connect()).toBe(true);
+    return { session, connector };
+}
+
+describe('experimental access', () => {
+    const combos = Array.from({ length: 16 }, (_, bits): AgentAccessInputs => ({
+        instanceEnabled: !!(bits & 1),
+        userEnabled: !!(bits & 2),
+        hostRemoteEnabled: !!(bits & 4),
+        isStaticBuild: !!(bits & 8),
+    }));
+
+    it.each(combos)('needs every switch for remote access %o', (input) => {
+        const access = evaluateExperimentalAgentsAccess(input);
+        expect(access.relayAllowed).toBe(
+            input.instanceEnabled && input.userEnabled && input.hostRemoteEnabled && !input.isStaticBuild
+        );
+        // The local OR3 app works without a hosted server.
+        expect(access.localPreviewAllowed).toBe(input.userEnabled);
+        expect(access.featureEnabled).toBe(input.userEnabled && (input.isStaticBuild || input.instanceEnabled));
+    });
+
+    it('bumps the generation on every switch-off and never restores it on re-enable', () => {
+        const tracker = createAgentAccessTracker();
+        const on = { instanceEnabled: true, userEnabled: true, hostRemoteEnabled: true, isStaticBuild: false };
+        expect(tracker.update(on)).toMatchObject({ authorizationGeneration: 0, disconnect: null });
+        expect(tracker.update({ ...on, userEnabled: false })).toMatchObject({ authorizationGeneration: 1, disconnect: 'all' });
+        expect(tracker.update(on)).toMatchObject({ authorizationGeneration: 1, disconnect: null });
+        expect(tracker.update({ ...on, instanceEnabled: false })).toMatchObject({ authorizationGeneration: 2, disconnect: 'all' });
+        tracker.update(on);
+        expect(tracker.update({ ...on, hostRemoteEnabled: false })).toMatchObject({ authorizationGeneration: 3, disconnect: 'relay' });
+    });
+});
+
+describe('send readiness', () => {
+    it('depends on the agent connection, not on any OR3 model', () => {
+        expect(evaluateAgentSendReadiness({ linked: true, binding: agentBinding() }).ready).toBe(true);
+        for (const [status, reason] of [['offline', 'offline'], ['paused', 'paused'], ['needs_auth', 'sign_in']] as const) {
+            expect(evaluateAgentSendReadiness({ linked: true, binding: agentBinding({ status }) })).toMatchObject({ ready: false, reason });
+        }
+    });
+
+    it('explains an unsupported attachment before anything is uploaded', () => {
+        const check = checkAgentAttachments(agentBinding().capabilities, [{ name: 'photo.png', type: 'image/png', size: 10 }], 'Hermes');
+        expect(check).toMatchObject({ ok: false, blockedNames: ['photo.png'] });
+    });
+});
+
+describe('agent session', () => {
+    const base = { threadId: THREAD, bindingId: 'binding-1', requestId: 'r1', timestamp: 2 };
+    const answer = { ...base, type: 'message.complete', eventId: 'done', messageId: 'm1',
+        role: 'assistant', content: 'Complete', seq: 5 } as const;
+
+    it('keeps a finished answer when an older history read arrives late', async () => {
+        const { connector, session } = await connected();
+        let resolve!: (value: unknown) => void;
+        connector.on(`GET /api/threads/${THREAD}/messages`, () => new Promise(done => { resolve = done; }));
+        const opening = session.openThread(THREAD);
+        connector.emit(answer);
+        connector.emit({ ...base, eventId: 'finished', seq: 6, type: 'turn.state', state: 'completed' });
+        resolve({ messages: [], turns: [{ ...base, state: 'agent_accepted', lastConfirmedSeq: 3 }],
+            approvals: [], lastEventId: 3 });
+        await opening;
+        expect(session.state.messages[THREAD]).toMatchObject([{ content: 'Complete' }]);
+        expect(session.state.turns.r1?.state).toBe('completed');
+        expect(session.activeTurn(THREAD)).toBeUndefined();
+    });
+
+    it('keeps one answer when a history read races the stream and its final event', async () => {
+        const { connector, session } = await connected();
+        connector.detail.messages = [answer];
+        await session.openThread(THREAD);
+        connector.emit({ ...base, eventId: 'delta', seq: 4, type: 'message.delta', role: 'assistant', delta: 'Com' });
+        connector.emit(answer);
+        expect(session.state.messages[THREAD]).toMatchObject([{ content: 'Complete', streaming: false }]);
+    });
+
+    it('matches an interrupted send by its key on reconnect and never resends it', async () => {
+        const { connector, session } = await connected();
+        connector.on(`POST /api/threads/${THREAD}/messages`, () => { throw new AgentRequestError(null); });
+        await session.sendMessage(THREAD, { text: 'Test' });
+        connector.detail.messages = [{ ...answer, role: 'user', content: 'Test' }];
+        connector.detail.turns = [{ ...base, idempotencyKey: 'local-1', state: 'completed', lastConfirmedSeq: 6 } as never];
+        await session.refresh();
+        expect(session.state.messages[THREAD]).toMatchObject([{ id: 'm1', requestId: 'r1' }]);
+        expect(session.activeTurn(THREAD)).toBeUndefined();
+        expect(connector.sends()).toHaveLength(1);
+    });
+
+    it('shows the connector failure detail immediately', async () => {
+        const { connector, session } = await connected();
+        const errorMessage = 'Nothing was sent. Review your draft and try again.';
+        connector.emit({ ...base, type: 'turn.state', eventId: 'failed', seq: 7, state: 'failed',
+            reason: 'not_sent', errorMessage });
+        expect(session.state.turns.r1?.reason).toBe(errorMessage);
+    });
+
+    it('keeps enrollment separate from clearing a workspace or disabling Agents', async () => {
+        const { session, connector } = await connected();
+        const clear = connector.transport.clear = vi.fn();
+        session.disconnect('scope');
+        session.disconnect('disabled');
+        session.disconnect('logout');
+        expect(clear.mock.calls).toEqual([[false], [false], [true]]);
+    });
+
+    it('distinguishes a terminal pause from a paused agent', () => {
+        const host = bannerCopy({ kind: 'paused', hostPaused: true }, 'Hermes', 'Mac');
+        expect(host.detail).toContain('or3-agent-connector resume');
+        expect(host.action?.id).toBe('retry');
+        expect(bannerCopy({ kind: 'paused' }, 'Hermes', 'Mac').action?.id).toBe('resume');
+    });
+
+    it('loads history when a restored pane opens as the first snapshot arrives', async () => {
+        const connector = fakeConnector();
+        const session = createAgentSession({ transport: connector.transport });
+        const stop = watch(() => session.state.threads[0]?.id, id => {
+            if (id) void session.openThread(id);
+        });
+        await session.connect();
+        stop();
+        expect(connector.calls.filter(c => c.method === 'GET' && c.path === `/api/threads/${THREAD}/messages`)).toHaveLength(1);
+    });
+
+    it('waits for a stopped connector on a fresh page, preserving drafts and cancelling retries on logout', async () => {
+        vi.useFakeTimers();
+        try {
+            const connector = fakeConnector();
+            let online = false;
+            connector.on('GET /api/state', () => {
+                if (!online) throw new AgentRequestError(null);
+                return connector.snapshot;
+            });
+            const session = createAgentSession({ transport: connector.transport });
+            session.setDraft(THREAD, { text: 'Unsent', attachments: [], largeTexts: [] });
+            await session.connect();
+            expect(session.state.status).toBe('reconnecting');
+            online = true;
+            await vi.advanceTimersByTimeAsync(1000);
+            expect(session.state.status).toBe('ready');
+            expect(session.draft(THREAD)?.text).toBe('Unsent');
+            expect(connector.sends()).toHaveLength(0);
+            online = false;
+            await session.refresh();
+            session.disconnect('logout');
+            const count = connector.calls.length;
+            await vi.advanceTimersByTimeAsync(30000);
+            expect(connector.calls).toHaveLength(count);
+            expect(session.state.status).toBe('idle');
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it('stops retrying an unlinked browser until it gets a new link', async () => {
+        const connector = fakeConnector();
+        connector.on('GET /api/state', () => { throw new AgentRequestError(401, 'session_required'); });
+        const session = createAgentSession({ transport: connector.transport });
+        await session.connect();
+        expect(session.state.status).toBe('unavailable');
+    });
+
+    it('sends to the connector with its own key and keeps one copy of the message', async () => {
+        const { session, connector } = await connected();
+        connector.on(`POST /api/threads/${THREAD}/messages`, () => {
+            // The journal echo can arrive before the response does.
+            connector.emit({ eventId: 'e1', seq: 1, threadId: THREAD, bindingId: 'binding-1', requestId: 'server-1', timestamp: 2,
+                type: 'message.complete', messageId: 'm1', role: 'user', content: 'Hello' });
+            return { turn: { requestId: 'server-1', state: 'agent_accepted' } };
+        });
+        await expect(session.sendMessage(THREAD, { text: 'Hello' })).resolves.toMatchObject({ outcome: 'accepted', requestId: 'server-1' });
+        expect(connector.sends()[0]!.body).toEqual({ text: 'Hello', idempotencyKey: 'local-1', hostGeneration: 1, bindingGeneration: 1 });
+        expect(session.state.messages[THREAD]).toHaveLength(1);
+    });
+
+    it('never resends an unconfirmed message; Check result asks about it', async () => {
+        const { session, connector } = await connected();
+        connector.on(`POST /api/threads/${THREAD}/messages`, () => {
+            throw new AgentRequestError(null);
+        });
+        await expect(session.sendMessage(THREAD, { text: 'Pay the invoice' })).resolves.toMatchObject({ outcome: 'uncertain' });
+        await session.refresh();
+        expect(session.state.messages[THREAD]).toMatchObject([{ content: 'Pay the invoice' }]);
+        expect(session.activeTurn(THREAD)?.state).toBe('uncertain');
+
+        connector.detail.turns = [{ requestId: 'server-9', idempotencyKey: 'local-1', threadId: THREAD, state: 'uncertain' } as never];
+        connector.on(`POST /api/threads/${THREAD}/turns/server-9/check`, () => ({ turn: { state: 'completed' } }));
+        await expect(session.checkResult(THREAD)).resolves.toMatchObject({ ok: true, state: 'completed' });
+        expect(connector.sends()).toHaveLength(1);
+    });
+
+    it('drops everything on disconnect, ignores late answers and stays isolated', async () => {
+        const { session, connector } = await connected();
+        let answer!: (value: unknown) => void;
+        connector.on(`POST /api/threads/${THREAD}/messages`, () => new Promise((resolve) => (answer = resolve)));
+        session.setDraft(THREAD, { text: 'private draft', attachments: [], largeTexts: [] });
+        const sending = session.sendMessage(THREAD, { text: 'Hello' });
+        session.disconnect('logout');
+        answer({ turn: { requestId: 'server-1', state: 'agent_accepted' } });
+        await expect(sending).resolves.toMatchObject({ outcome: 'stale' });
+        expect(session.state.messages).toEqual({});
+        expect(session.state.threads).toEqual([]);
+        expect(session.draft(THREAD)).toBeUndefined();
+        expect(session.isAgentThread(THREAD)).toBe(true);
+    });
+
+    it('answers a permission once, with exactly what was shown, and not after it expires', async () => {
+        const connector = fakeConnector();
+        connector.snapshot.needsYou = [{ threadId: THREAD }];
+        connector.detail.approvals = [approvalRequest(), approvalRequest({ approvalId: 'old', expiresAt: Date.now() - 1 })];
+        const { session } = await connected(connector);
+        connector.on('POST /api/approvals/approval-1/resolve', () => ({ approval: { status: 'allowed_once' } }));
+        const results = await Promise.all([session.decide('approval-1', 'yes'), session.decide('approval-1', 'no')]);
+        expect(results.map((r) => r.ok)).toEqual([true, false]);
+        await expect(session.decide('old', 'yes')).resolves.toMatchObject({ ok: false });
+        const resolves = connector.calls.filter((c) => c.path.endsWith('/resolve'));
+        expect(resolves).toHaveLength(1);
+        expect(resolves[0]!.body).toEqual({ optionId: 'yes', action: 'Delete a file', target: '/tmp/scratch', hostGeneration: 1, bindingGeneration: 1 });
+    });
+
+    it('cancels a permission whose connection has since changed', async () => {
+        const connector = fakeConnector({ binding: agentBinding({ bindingGeneration: 2 }) });
+        connector.snapshot.needsYou = [{ threadId: THREAD }];
+        connector.detail.approvals = [approvalRequest()];
+        const { session } = await connected(connector);
+        await expect(session.decide('approval-1', 'yes')).resolves.toMatchObject({ ok: false });
+        expect(connector.calls.some((c) => c.path.endsWith('/resolve'))).toBe(false);
+    });
+
+    it('unlocks an uncertain conversation without resending', async () => {
+        const { session, connector } = await connected();
+        connector.on(`POST /api/threads/${THREAD}/messages`, () => {
+            throw new AgentRequestError(null);
+        });
+        await session.sendMessage(THREAD, { text: 'Pay the invoice' });
+        connector.detail.turns = [{ requestId: 'server-9', idempotencyKey: 'local-1', threadId: THREAD, state: 'uncertain' } as never];
+        connector.on(`POST /api/threads/${THREAD}/turns/server-9/acknowledge`, () => {
+            connector.detail.turns = [{ requestId: 'server-9', idempotencyKey: 'local-1', threadId: THREAD, state: 'acknowledged' } as never];
+            return { turn: { state: 'acknowledged' } };
+        });
+        await expect(session.acknowledgeTurn(THREAD)).resolves.toMatchObject({ ok: true, state: 'acknowledged' });
+        expect(session.activeTurn(THREAD)).toBeUndefined();
+        expect(connector.sends()).toHaveLength(1);
+    });
+
+    it('keeps history isolated and starts fresh with only the reviewed summary', async () => {
+        const connector = fakeConnector();
+        connector.snapshot.pastThreads = [agentThread({ id: 'old-thread', bindingId: 'gone' })];
+        connector.snapshot.pastBindings = [agentBinding({ id: 'gone', status: 'disconnected' })];
+        const { session } = await connected(connector);
+        expect(session.state.pastThreads.map((t) => t.id)).toEqual(['old-thread']);
+        expect(session.isAgentThread('old-thread')).toBe(true);
+
+        connector.on(`POST /api/threads/${THREAD}/fresh-session`, () => ({ thread: agentThread({ id: 'or3-agent-next' }) }));
+        await expect(session.freshSession(THREAD, '  We were fixing the fence.  ')).resolves.toEqual({ ok: true, threadId: 'or3-agent-next' });
+        expect(connector.calls.find((c) => c.path.endsWith('/fresh-session'))?.body).toEqual({ summaryText: 'We were fixing the fence.' });
+        await session.reconnect('binding-1');
+        expect(connector.calls.some((c) => c.path === '/api/bindings/binding-1/reconnect')).toBe(true);
+    });
+
+    it('tells unavailable detection apart from finding nothing', async () => {
+        const { session, connector } = await connected();
+        connector.on('POST /api/catalog/detect', () => ({ catalog: [] }));
+        await session.rescan();
+        expect(session.state.detection).toBe('ready');
+        connector.on('POST /api/catalog/detect', () => {
+            throw new AgentRequestError(500);
+        });
+        await expect(session.rescan()).resolves.toMatchObject({ ok: false });
+        expect(session.state.detection).toBe('unavailable');
+    });
+
+    it('offers nothing private on a hosted page', async () => {
+        const session = createAgentSession({ transport: null });
+        await expect(session.connect()).resolves.toBe(false);
+        expect(session.state.status).toBe('launcher');
+        await expect(session.sendMessage(THREAD, { text: 'Hello' })).resolves.toMatchObject({ outcome: 'rejected' });
+    });
+});

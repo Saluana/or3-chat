@@ -1,0 +1,103 @@
+/**
+ * Whether this OR3 app should show Agents at all.
+ *
+ * Both switches default off. Turning either off closes the session at once, and
+ * turning it back on starts clean: nothing queued is replayed.
+ */
+import { computed, effectScope, ref, watch } from 'vue';
+import { useRuntimeConfig } from '#imports';
+import { createAgentAccessTracker, evaluateExperimentalAgentsAccess, type AgentAccessInputs } from '~~/shared/agents/policy';
+import type { ExperimentalAgentsPolicy } from '~~/shared/agents/types';
+import { useAiSettings } from '~/composables/chat/useAiSettings';
+import { isTrustedAgentClient } from './agentTransport';
+import { useAgentSession } from './useAgentSession';
+
+const policy = ref<ExperimentalAgentsPolicy | null>(null);
+const policyAvailable = ref(false);
+let request: Promise<void> | null = null;
+let watching = false;
+
+function isStaticBuild(): boolean {
+    try {
+        return useRuntimeConfig().public.ssrAuthEnabled !== true;
+    } catch {
+        return true;
+    }
+}
+
+/** An unavailable policy blocks hosted access without simulating a revocation. */
+export function refreshAgentPolicy(): Promise<void> {
+    if (isStaticBuild() || typeof $fetch !== 'function') return Promise.resolve();
+    return (request ??= (async () => {
+        try {
+            const next = await $fetch<ExperimentalAgentsPolicy>('/api/agents/policy', { cache: 'no-store' });
+            const previous = policy.value;
+            policy.value = next;
+            policyAvailable.value = true;
+            // A disable and re-enable between two reads still ends old work.
+            if (!isTrustedAgentClient() && previous?.instanceEnabled && next.instanceEnabled &&
+                previous.policyGeneration !== next.policyGeneration) {
+                useAgentSession().disconnect('disabled');
+            }
+        } catch {
+            policyAvailable.value = false;
+        } finally {
+            request = null;
+        }
+    })());
+}
+
+export function useAgentAccess() {
+    const ai = useAiSettings();
+    const userEnabled = computed(() => ai.settings.value.experimentalAgents === true);
+    const staticBuild = isStaticBuild();
+    const trustedClient = isTrustedAgentClient();
+    const inputs = computed<AgentAccessInputs>(() => ({
+        instanceEnabled: policy.value?.instanceEnabled === true,
+        userEnabled: userEnabled.value,
+        hostRemoteEnabled: useAgentSession().state.host?.hostRemoteEnabled === true,
+        isStaticBuild: staticBuild,
+    }));
+    const access = computed(() => evaluateExperimentalAgentsAccess({
+        ...inputs.value, instanceEnabled: policyAvailable.value && inputs.value.instanceEnabled,
+    }));
+
+    if (!watching && typeof window !== 'undefined') {
+        watching = true;
+        const tracker = createAgentAccessTracker();
+        // Detached so it outlives whichever component asked first.
+        effectScope(true).run(() => {
+            watch(inputs, (next) => {
+                // The local preview depends only on the personal switch.
+                const change = tracker.update(trustedClient ? { ...next, instanceEnabled: false } : next);
+                if (change.disconnect === 'all') useAgentSession().disconnect('disabled');
+            }, { immediate: true, flush: 'sync' });
+        });
+        document.addEventListener('visibilitychange', () => {
+            if (document.visibilityState === 'visible') void refreshAgentPolicy();
+        });
+        void refreshAgentPolicy();
+    }
+
+    return {
+        access,
+        userEnabled,
+        instanceEnabled: computed(() => policyAvailable.value && inputs.value.instanceEnabled),
+        /** The instance answered and Agents is off there. */
+        instanceOff: computed(() => !staticBuild && policyAvailable.value && policy.value !== null && !policy.value.instanceEnabled),
+        isStaticBuild: staticBuild,
+        trustedClient,
+        /** The local app needs only the personal opt-in; hosted needs both. */
+        visible: computed(() => (trustedClient ? access.value.localPreviewAllowed : access.value.featureEnabled)),
+        async setUserEnabled(enabled: boolean) {
+            await ai.set({ experimentalAgents: enabled });
+        },
+    };
+}
+
+/** Test helper: forget the cached instance answer. */
+export function resetAgentPolicyCache(value: ExperimentalAgentsPolicy | null = null) {
+    policy.value = value;
+    policyAvailable.value = value !== null;
+    request = null;
+}

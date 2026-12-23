@@ -85,6 +85,8 @@ export interface AiSettingsV1 {
     defaultConnectorsEnabled: boolean;
     experimentalToolRouting: boolean;
     experimentalPromptSelection: boolean;
+    /** Personal opt-in for Agents. Never authorizes a computer by itself. */
+    experimentalAgents: boolean;
     autoCompactContext: boolean;
     /** Estimated context usage that triggers automatic compaction, in 10% steps. */
     autoCompactThresholdPercent: number;
@@ -123,6 +125,7 @@ export const DEFAULT_AI_SETTINGS: AiSettingsV1 = {
     defaultConnectorsEnabled: DEFAULT_CHAT_TOOL_PREFERENCES.connectorsEnabled,
     experimentalToolRouting: true,
     experimentalPromptSelection: false,
+    experimentalAgents: false,
     autoCompactContext: false,
     autoCompactThresholdPercent: 80,
 };
@@ -189,6 +192,8 @@ export function sanitizeAiSettings(
             ? inObj.experimentalToolRouting : defaults.experimentalToolRouting,
         experimentalPromptSelection: typeof inObj.experimentalPromptSelection === 'boolean'
             ? inObj.experimentalPromptSelection : defaults.experimentalPromptSelection,
+        experimentalAgents: typeof inObj.experimentalAgents === 'boolean'
+            ? inObj.experimentalAgents : defaults.experimentalAgents,
         autoCompactContext: typeof inObj.autoCompactContext === 'boolean' ? inObj.autoCompactContext : defaults.autoCompactContext,
         defaultModelVariant: sanitizeModelVariant(
             inObj.defaultModelVariant,

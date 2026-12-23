@@ -1,4 +1,5 @@
 import { Or3RunsBridge, createOr3RunsHttpHandler } from "./src/bridge.js";
+import { createOr3ChannelPlugin } from "./src/channel-plugin.js";
 import { resolveApprovalOverGateway } from "openclaw/plugin-sdk/approval-gateway-runtime";
 import {
   callGatewayFromCli,
@@ -7,8 +8,8 @@ import {
 
 export default {
   id: "or3-runs",
-  name: "OR3 Runs",
-  description: "Connect OR3 Chat to OpenClaw's native agent lifecycle",
+  name: "OR3",
+  description: "Two-way OR3 Chat channel for OpenClaw",
   register(api) {
     const agentId =
       typeof api.pluginConfig?.agentId === "string" &&
@@ -55,6 +56,19 @@ export default {
         params,
         { expectFinal: false, scopes },
       );
+    api.registerChannel({
+      plugin: createOr3ChannelPlugin({
+        agentId,
+        pluginId: "or3-runs",
+        request: gatewayRequest,
+        resolveStateDir: () => api.runtime.state.resolveStateDir(process.env),
+        log: api.logger,
+      }),
+    });
+    // The older Sessions/Runs API holds operator.admin and accepts commands, so
+    // it exists only when the owner asks for it.
+    if (api.pluginConfig?.enableLegacyRunsApi !== true) return;
+
     let bridge;
     let eventClient;
     let eventReady;

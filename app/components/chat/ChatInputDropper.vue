@@ -4,7 +4,7 @@
         ref="composerShell"
         size="sm"
         :class="[
-            isDragging
+            dragging
                 ? 'border-primary bg-primary/10'
                 : 'hover:border-(--md-primary) focus-within:border-(--md-primary)',
             loading ? 'opacity-90 pointer-events-auto' : '',
@@ -20,6 +20,9 @@
         :data-theme-matches="mainContainerProps?.['data-theme-matches']"
         @click="handleContainerClick"
     >
+        <AgentCommandMenu v-if="agentCommands?.length && !pendingCommand && !agentBlocked"
+            ref="commandMenu" :key="props.threadId" :commands="agentCommands" :agent="agentName"
+            :focused="commandFocused" :text="promptText" @choose="insertAgentCommand" />
         <PassageQuoteQueue :model-value="quotes" :added-id="addedQuoteId" @update:model-value="updateQuotes" />
         <Teleport to="body">
             <template v-if="quoteAnchor && !touchQuote && !alreadyQuoted">
@@ -41,7 +44,30 @@
             </template>
         </Teleport>
         <div class="chat-input-inner-container flex flex-col gap-3.5 m-3.5">
-            <p v-if="!online" role="status" class="text-xs text-(--md-on-surface-variant)">
+            <template v-if="agentMode">
+                <div v-if="pendingCommand" role="alert" class="rounded-xl bg-current/5 p-3 text-sm" @click.stop>
+                    <p class="font-medium">Run /{{ pendingCommand.name }} with {{ agentName }}?</p>
+                    <p class="mt-1 text-xs text-(--md-on-surface-variant)">{{ pendingCommand.description }}</p>
+                    <div class="mt-3 flex justify-end gap-2">
+                        <UButton size="sm" color="neutral" variant="ghost" @click="pendingCommand = null">Cancel</UButton>
+                        <UButton size="sm" color="primary" :disabled="agentBlocked" @click="confirmAgentCommand">Run command</UButton>
+                    </div>
+                </div>
+                <AgentConnectionBanner v-if="agentBanner" :state="agentBanner" :agent-name="agentName"
+                    :host-name="agentHost" :busy="agentBanner.kind === 'uncertain' && agentBanner.checking"
+                    @retry="agentComposer.retry()" @reconnect="agentComposer.reconnect()"
+                    @check-result="agentComposer.checkResult()" @acknowledge="agentComposer.acknowledge()"
+                    @sign-in="signInAgent" @resume="resumeAgent"
+                    @remove-attachment="agentComposer.removeUnsupported()" />
+                <AgentApprovalCard v-for="approval in agentApprovals" :key="approval.approvalId"
+                    :approval="approval" :agent-name="agentName"
+                    :busy="Boolean(agentSession.state.deciding[approval.approvalId])"
+                    :error="agentSession.state.decisionErrors[approval.approvalId]"
+                    @decide="agentSession.decide(approval.approvalId, $event)" />
+                <input ref="agentFileInput" type="file" multiple class="hidden" tabindex="-1" aria-hidden="true"
+                    :accept="agentFileTypes" data-agent-file-input @change="onAgentFiles" />
+            </template>
+            <p v-if="!online && !agentMode" role="status" class="text-xs text-(--md-on-surface-variant)">
                 Offline. Keep drafting here and reconnect for AI replies.
             </p>
             <p v-if="unavailableModelMessage" role="status" class="text-xs text-muted">{{ unavailableModelMessage }}
@@ -91,15 +117,17 @@
                     <UButton v-if="toolModelOffer" size="xs" variant="ghost" color="neutral" @click.stop="showModelCatalog = true">Choose model</UButton>
                 </div>
             </div>
-            <ChatConnectorKeyNotice :chat="compatibilityConnectors" @open="openConnectorSettings" />
-            <ConnectorReadRecovery v-if="props.threadId && runtimeConfig.public.ssrAuthEnabled === true"
+            <ChatConnectorKeyNotice v-if="!agentMode" :chat="compatibilityConnectors" @open="openConnectorSettings" />
+            <ConnectorReadRecovery v-if="!agentMode && props.threadId && runtimeConfig.public.ssrAuthEnabled === true"
                 :thread-id="props.threadId" :loading="loading" :flush-draft="flushConnectorRecoveryDraft"
                 @recovered="emit('connector-read-recovered', $event)" />
-            <ChatProjectChoice :thread-id="props.threadId" />
+            <ChatProjectChoice v-if="!agentMode" :thread-id="props.threadId" />
             <!-- Main Input Area -->
             <div class="relative">
                 <div
                     ref="editorContainer"
+                    @focusin="commandFocused = true" @focusout="commandFocused = false"
+                    @keydown.capture="commandMenu?.keydown($event)"
                     class="chat-input-editor-container w-full overflow-y-auto wrap-anywhere min-h-4 md:min-h-12"
                     :class="editorProps?.class || ''"
                     :data-overflow-top="editorOverflowTop || undefined"
@@ -126,7 +154,7 @@
                             :role="composerMounted ? 'textbox' : undefined"
                             :aria-label="composerMounted ? 'Message input' : undefined"
                             :aria-multiline="composerMounted ? 'true' : undefined"
-                            :contenteditable="composerMounted && !viewOnly ? 'true' : undefined"
+                            :contenteditable="composerMounted && !readOnly ? 'true' : undefined"
                             @focus="onFallbackFocus"
                             @blur="pendingFocusAfterInit = false"
                             @pointerdown="onFallbackInteract"
@@ -168,8 +196,9 @@
                                 v-if="settingsSurfaceActivated || chatSettingsOpen"
                                 v-model:open="chatSettingsOpen"
                                 :mobile="isMobile"
-                                title="Chat settings"
-                                description="Manage the model, memory, and preferences for this chat."
+                                :fit-content="agentMode"
+                                :title="agentMode ? 'Agent settings' : 'Chat settings'"
+                                :description="agentMode ? 'Connection and notifications for this agent.' : 'Manage the model, memory, and preferences for this chat.'"
                                 popover-class="chat-input-settings-popover"
                             >
                                 <UButton
@@ -235,6 +264,7 @@
                                             (id: string) => emit('pending-prompt-selected', id)
                                         "
                                         @prompt-selected="promptSelectionRevision++"
+                                        @new-agent-thread="(threadId: string) => emit('agent-thread-created', { threadId })"
                                     />
                                 </template>
                             </ResponsiveSettingsSurface>
@@ -266,6 +296,10 @@
                             </template>
                         </ClientOnly>
                     </div>
+                    <AgentPermissionSelector v-if="agentMode && props.threadId && agentSession.state.modelCatalogs[props.threadId]?.permission"
+                        :key="'permission-' + props.threadId" :thread-id="props.threadId" :disabled="agentComposer.sending.value" />
+                    <AgentModelSelector v-if="agentMode && props.threadId && agentComposer.binding.value?.protocol === 'acp' && agentComposer.binding.value.agentKey !== 'simulated'"
+                        :key="props.threadId" :thread-id="props.threadId" :sending="agentComposer.sending.value" />
                 </div>
 
                 <div
@@ -297,7 +331,7 @@
 
                 <!-- Model Selector extracted -->
                 <div
-                    v-if="!isMobile && containerWidth && containerWidth > 400 && selectedModel && previewModels.favoriteModels.value.length"
+                    v-if="!agentMode && !isMobile && containerWidth && containerWidth > 400 && selectedModel && previewModels.favoriteModels.value.length"
                     class="chat-input-model-select hidden sm:block sm:flex-1 min-w-0 sm:min-w-[200px] sm:max-w-full"
                 >
                     <component
@@ -310,6 +344,8 @@
 
                 <!-- Send / Stop Button -->
                 <div class="chat-input-bottom-controls-right flex items-center gap-1">
+                    <AgentContextUsage v-if="agentMode && agentComposer.thread.value?.usage"
+                        :usage="agentComposer.thread.value.usage" />
                     <AttachmentCompatibilityPopover v-if="modelCannotReadAttachments && !streaming"
                         ref="attachmentWarningButton" :title="attachmentWarningTitle" @choose-model="showModelCatalog = true" />
                     <UButton v-if="showTouchQuote" key="quote" data-quote-control
@@ -323,7 +359,7 @@
                         <Transition name="or3-fade" @before-leave="makeLeavingInert">
                         <UButton
                             class="chat-input-send-btn"
-                            v-if="!streaming"
+                            v-if="!showStop"
                             key="send"
                             v-bind="sendButtonProps"
                             @touchstart.passive="sendTouch.onTouchstart"
@@ -332,15 +368,17 @@
                             @touchend="sendTouch.onTouchend($event, undefined)"
                             @click="handleSendClick"
                             :disabled="
-                                !!unavailableModelMessage || modelCannotReadAttachments ||
-                                sendBusy ||
-                                !!toolPolicyError ||
-                                viewOnly ||
-                                !hasSendableDraft
+                                agentMode
+                                    ? agentBlocked || !hasSendableDraft
+                                    : !!unavailableModelMessage || modelCannotReadAttachments ||
+                                        sendBusy ||
+                                        !!toolPolicyError ||
+                                        viewOnly ||
+                                        !hasSendableDraft
                             "
                             type="button"
                             aria-label="Send message"
-                            :title="historyLoading ? 'Loading conversation history' : undefined"
+                            :title="sendTitle"
                             :aria-busy="sendBusy"
                         >
                             <UIcon :name="sendBusy ? iconLoading : iconSend" class="w-4 h-4" :class="{ 'animate-spin': sendBusy }" aria-hidden="true" />
@@ -350,7 +388,7 @@
                             v-else
                             key="stop"
                             v-bind="stopButtonProps"
-                            @click="emit('stop-stream')"
+                            @click="handleStopClick"
                             type="button"
                             aria-label="Stop generation"
                         >
@@ -478,7 +516,7 @@
 
         <!-- Drag and Drop Overlay -->
         <div
-            v-if="isDragging"
+            v-if="dragging"
             :class="[
                 'chat-input-drag-and-drop-overlay absolute inset-0 bg-primary/10 border-primary flex items-center justify-center z-50',
                 dragOverlayProps?.class || '',
@@ -510,7 +548,7 @@
 
 <script setup lang="ts">
 import { disclosureMotionDuration, holdLeavingPosition, makeLeavingInert } from '~/utils/motion';
-import { policyString } from '~~/shared/config/operator-policy';
+import { policyNumber, policyString } from '~~/shared/config/operator-policy';
 import { useCachedViewActivity } from '~/composables/core/useCachedViewActivity';
 import { acceptsAudioInput, acceptsVideoInput, acceptsImageInput, findToolCapableAlternative, formatModelName, formatPerMillion } from '~/utils/modelCatalog';
 import { modelPrices } from '~~/shared/ai/model-catalog';
@@ -587,6 +625,8 @@ import { releaseAttachment, useChatInputAttachments } from '~/components/chat/ch
 import { importChatTextAttachment, type StoredAttachmentSource } from '~/components/chat/file-upload-utils';
 import { FileOriginalUnavailableError } from '~/db/files-util';
 import AttachmentCompatibilityPopover from './AttachmentCompatibilityPopover.vue';
+import { agentCommandWarning } from '~~/shared/agents/commands';
+import AgentCommandMenu from '~/components/agents/AgentCommandMenu.vue';
 import ChatComposerShell from '~/components/chat/ChatComposerShell.vue';
 import ChatProjectChoice from '~/components/projects/ChatProjectChoice.vue';
 import ChatConnectorKeyNotice from '~/components/connectors/ChatConnectorKeyNotice.vue';
@@ -608,9 +648,23 @@ import type { PassageQuote } from './chat-input/types';
 import { useWorkspaceTabDrafts, type WorkspaceChatTabDraft } from '~/composables/core/useWorkspaceTabDrafts';
 import { getLocalWorkspaceSession } from '~/composables/auth/useLocalWorkspaceSession';
 import { useAiSettings } from '~/composables/chat/useAiSettings';
+import { useAgentSession } from '~/composables/agents/useAgentSession';
+import { useAgentComposer, type AgentComposerDraft } from '~/composables/agents/useAgentComposer';
 import { sanitizeModelVariant } from '~~/shared/openrouter/model-variants';
 
 const online = useOnline();
+
+const AgentPermissionSelector = defineAsyncComponent(() => import('~/components/agents/AgentPermissionSelector.vue'));
+const AgentContextUsage = defineAsyncComponent(() => import('~/components/agents/AgentContextUsage.vue'));
+const AgentModelSelector = defineAsyncComponent(
+    () => import('~/components/agents/AgentModelSelector.vue')
+);
+const AgentConnectionBanner = defineAsyncComponent(
+    () => import('~/components/agents/AgentConnectionBanner.vue')
+);
+const AgentApprovalCard = defineAsyncComponent(
+    () => import('~/components/agents/AgentApprovalCard.vue')
+);
 
 const OpenRouterKeyModal = defineAsyncComponent(
     () => import('~/components/chat/OpenRouterKeyModal.vue')
@@ -846,6 +900,13 @@ const loading = computed(() => composerMounted.value && props.loading);
 const streaming = computed(() => composerMounted.value && props.streaming);
 onMounted(() => { composerMounted.value = true; });
 
+// Which kind of conversation is this? Decided before any ordinary behaviour:
+// agent threads never reach plugin hooks, editor extensions, programmatic
+// sends, workspace drafts or an OR3 model.
+const agentSession = useAgentSession();
+const agentMode = computed(() => agentSession.isAgentThread(props.threadId));
+const ordinaryThreadId = () => (agentMode.value ? undefined : props.threadId);
+
 const iconLoading = useIcon('ui.loading');
 const iconNotice = useIcon('ui.info');
 const iconAttach = useIcon('chat.attach');
@@ -866,8 +927,15 @@ const { apiKey, connected } = useUserApiKey();
 const { startLogin } = useOpenRouterAuth();
 const { signInRequired, promptSignIn } = useSignInGate();
 const viewOnly = useViewOnlyAccess();
-const composerPlaceholder = computed(() =>
-    viewOnly.value ? VIEW_ONLY_NOTICE : signInRequired.value ? SIGN_IN_PROMPT : 'Write something…');
+// A private agent thread isn't workspace content, so a view-only role doesn't apply.
+const readOnly = computed(() => viewOnly.value && !agentMode.value);
+const composerPlaceholder = computed(() => {
+    if (agentMode.value) {
+        if (agentSession.state.status === 'launcher') return 'Connect your agent in the sidebar';
+        return `Message ${agentSession.bindingFor(props.threadId!)?.displayName ?? 'your agent'}…`;
+    }
+    return viewOnly.value ? VIEW_ONLY_NOTICE : signInRequired.value ? SIGN_IN_PROMPT : 'Write something…';
+});
 const hooks = useHooks();
 const openRouterAvailability = computed(() =>
     resolveOpenRouterKeyAvailability(runtimeConfig.public?.openRouter)
@@ -1081,32 +1149,35 @@ async function initializeEditor(replaceExisting = false) {
             TipTapStarterKit.configure(PLAIN_TEXT_STARTER_KIT),
         ];
 
-        // Request mentions extension (lazy loads if plugin is installed)
-        await hooks.doAction('editor:request-extensions');
-        if (componentDisposed || build !== editorBuild) return;
+        // Plugin editor extensions never see a private agent draft.
+        if (!agentMode.value) {
+            // Request mentions extension (lazy loads if plugin is installed)
+            await hooks.doAction('editor:request-extensions');
+            if (componentDisposed || build !== editorBuild) return;
 
-        // Allow plugins to add editor extensions via filter
-        try {
-            const filtered = await hooks.applyFilters(
-                'ui.chat.editor:filter:extensions',
-                extensions
-            );
-            if (Array.isArray(filtered)) {
-                const next: Array<Extension | Node> = [];
-                for (const item of filtered) {
-                    if (isEditorExtension(item, TipTapExtension, TipTapNode)) next.push(item);
+            // Allow plugins to add editor extensions via filter
+            try {
+                const filtered = await hooks.applyFilters(
+                    'ui.chat.editor:filter:extensions',
+                    extensions
+                );
+                if (Array.isArray(filtered)) {
+                    const next: Array<Extension | Node> = [];
+                    for (const item of filtered) {
+                        if (isEditorExtension(item, TipTapExtension, TipTapNode)) next.push(item);
+                    }
+                    if (next.length) extensions = next;
                 }
-                if (next.length) extensions = next;
+            } catch (error) {
+                console.warn('[composer] Editor extension failed', errorDiagnostics(error));
+                toast.add({ title: 'Some editor extensions could not load', color: 'warning' });
             }
-        } catch (error) {
-            console.warn('[composer] Editor extension failed', errorDiagnostics(error));
-            toast.add({ title: 'Some editor extensions could not load', color: 'warning' });
         }
         if (componentDisposed || build !== editorBuild || fallbackComposing) return;
 
         const nextEditor = new TipTapEditor({
             extensions,
-            editable: !viewOnly.value,
+            editable: !readOnly.value,
             editorProps: {
                 attributes: {
                     'aria-label': 'Message input',
@@ -1230,7 +1301,8 @@ onBeforeUnmount(() => {
     editorBuild++;
     draftRestoreRevision++;
     clearDraftCaptureTimer();
-    if (props.tabId) captureDraft(props.tabId);
+    if (agentMode.value) captureDraft();
+    else if (props.tabId) captureDraft(props.tabId);
     else releaseAll();
     try {
         editor.value?.destroy();
@@ -1314,6 +1386,9 @@ const emit = defineEmits<{
     (e: 'resize', payload: { height: number }): void;
     (e: 'cancel-compaction'): void;
     (e: 'connector-read-recovered', threadId: string): void;
+    // Agent events carry ids only; private text never leaves the agent session.
+    (e: 'agent-send', payload: { threadId: string; requestId: string }): void;
+    (e: 'agent-thread-created', payload: { threadId: string }): void;
 }>();
 
 const {
@@ -1330,14 +1405,14 @@ const {
     armNewChatSelection,
     chooseForThisChat,
 } = useChatModelSelection({
-    threadId: () => props.threadId,
+    threadId: ordinaryThreadId,
     isConnected: hasModelConnection,
-    shouldFetchCatalog: () => Boolean(workspaceModelPolicy.value.selection || props.threadId || connected.value || apiKey.value || hasInstanceKey.value || chatSettingsOpen.value || showModelCatalog.value),
-    onChange: (modelId) => emit('model-change', modelId),
+    shouldFetchCatalog: () => !agentMode.value && Boolean(workspaceModelPolicy.value.selection || props.threadId || connected.value || apiKey.value || hasInstanceKey.value || chatSettingsOpen.value || showModelCatalog.value),
+    onChange: (modelId) => { if (!agentMode.value) emit('model-change', modelId); },
 });
 
 const unavailableModelMessage = computed(() => {
-    if (!workspaceModelPolicy.value.selection) return '';
+    if (agentMode.value || !workspaceModelPolicy.value.selection) return '';
     if (!selectedModel.value) return 'Connect a model service or ask the workspace owner to update Available models.';
     if (isModelHidden(workspaceModelPolicy.value, selectedModel.value)) return 'Choose an available model for this chat.';
     return '';
@@ -1347,22 +1422,22 @@ async function resetModel() {
     try { await useInheritedModel(); }
     catch (error) { reportError(error, { message: 'Could not restore the default model.', toast: true }); }
 }
-const attachmentProject = useChatProjectOwner(() => props.threadId);
+const attachmentProject = useChatProjectOwner(ordinaryThreadId);
 const promptText = ref('');
 // Fallback textarea ref (used while TipTap not yet integrated / or fallback active)
 const editor = ref<Editor | null>(null);
 // The placeholder callback only runs on editor transactions; nudge one when
 // the session resolves so an empty composer updates without a keystroke.
-watch([signInRequired, viewOnly], () => {
+watch([signInRequired, readOnly], () => {
     const current = editor.value;
     if (!current || current.isDestroyed) return;
-    current.setEditable(!viewOnly.value, false);
+    current.setEditable(!readOnly.value, false);
     current.commands.setMeta('signInGate', true);
 });
 
 const composerActionContext = (): ComposerActionContext => ({
-    editor: editor.value as any,
-    threadId: props.threadId ?? null,
+    editor: agentMode.value ? null : (editor.value as any),
+    threadId: ordinaryThreadId() ?? null,
     paneId: props.paneId ?? null,
     isStreaming: !!props.streaming,
     isMobile: isMobile.value,
@@ -1373,7 +1448,9 @@ const composerActionContext = (): ComposerActionContext => ({
 
 const composerActions = useComposerActions(composerActionContext);
 // Chat memory owns compaction; other extension actions keep their toolbar slots.
-const toolbarComposerActions = computed(() => composerActions.value.filter((entry) => entry.action.id !== 'or3:compact-thread'));
+const toolbarComposerActions = computed(() => agentMode.value
+    ? []
+    : composerActions.value.filter((entry) => entry.action.id !== 'or3:compact-thread'));
 
 async function handleComposerAction(entry: ComposerActionEntry) {
     if (entry.disabled) return;
@@ -1416,7 +1493,7 @@ const {
     releaseLeftPreviews,
     dispose: disposeAttachmentIntake,
     replaceDraft,
-    handlePaste,
+    handlePaste: handleWorkspacePaste,
     openFileDialog,
     processAttachment,
     processStoredAttachment,
@@ -1429,7 +1506,7 @@ const {
             toast.add({ id: 'attachment-compatibility', title: 'Attachment needs another model', description: attachmentWarningMessage.value, color: 'warning' });
         }
     },
-    onImageRemove: (index) => emit('image-remove', index),
+    onImageRemove: (index) => { if (!agentMode.value) emit('image-remove', index); },
     onTextFile: async (file: File, owner) => {
         owner.assertCurrent();
         const initiatingTab = props.tabId;
@@ -1440,6 +1517,95 @@ const {
         }
     },
 });
+const agentComposer = useAgentComposer({
+    threadId: () => props.threadId,
+    read: () => ({ text: promptText.value, attachments: attachments.value, largeTexts: largeTextBlocks.value }),
+    write: writeAgentDraft,
+    maxFiles: MAX_IMAGES,
+    largePasteWords: policyNumber('workspaceDefaults.composer.largePasteThresholdWords', 600),
+    notify: (title, description) => toast.add({ title, description, color: 'warning' }),
+});
+const { banner: agentBanner, approvals: agentApprovals, blocked: agentBlocked } = agentComposer;
+const agentName = computed(() => agentComposer.binding.value?.displayName ?? 'Your agent');
+const commandMenu = ref<InstanceType<typeof AgentCommandMenu>>();
+const commandFocused = ref(false);
+const agentCommands = computed(() => agentMode.value && props.threadId
+    ? agentSession.state.modelCatalogs[props.threadId]?.commands : undefined);
+const pendingCommand = ref<{ name: string; description: string } | null>(null);
+watch([promptText, () => props.threadId, () => agentComposer.binding.value?.bindingGeneration], () => {
+    pendingCommand.value = null;
+}, { flush: 'sync' });
+
+function insertAgentCommand(text: string) {
+    if (!agentMode.value) return;
+    writeAgentDraft({ text, attachments: attachments.value, largeTexts: largeTextBlocks.value });
+    focus();
+}
+
+function confirmAgentCommand() {
+    if (!pendingCommand.value || !agentMode.value) return;
+    pendingCommand.value = null;
+    void sendToAgent(undefined, true);
+}
+const agentHost = computed(() => agentComposer.binding.value?.hostName ?? agentSession.state.host?.hostName ?? 'your computer');
+const agentFileTypes = computed(() => {
+    const rules = agentComposer.binding.value?.capabilities.attachments;
+    const images = rules?.supported ? rules.allowedMimeTypes?.filter(type => type.startsWith('image/')) : [];
+    return [...(images ?? []), '.txt', '.md', '.csv', '.json', '.log'].join(',');
+});
+function writeAgentDraft(draft: AgentComposerDraft): void {
+    pendingRestoredEditorJson = undefined;
+    promptText.value = draft.text;
+    if (editor.value) replaceEditorDocument(editor.value as Editor, literalTextDoc(draft.text));
+    else syncFallbackElementText(draft.text);
+    replaceDraft(draft.attachments, draft.largeTexts);
+}
+function handlePaste(event: ClipboardEvent): void | Promise<void> {
+    // The workspace intake saves files; agent files stay in memory.
+    return agentMode.value ? agentComposer.handlePaste(event) : handleWorkspacePaste(event);
+}
+const agentFileInput = ref<HTMLInputElement | null>(null);
+function onAgentFiles(event: Event): void {
+    const input = event.target as HTMLInputElement;
+    const files = Array.from(input.files ?? []);
+    input.value = '';
+    if (agentMode.value) void agentComposer.addFiles(files);
+}
+const agentDragging = ref(false);
+const dragging = computed(() => (agentMode.value ? agentDragging.value : isDragging.value));
+const carriesFiles = (event: DragEvent) => agentMode.value && !!event.dataTransfer?.types.includes('Files');
+const composerElement = () => composerShell.value?.rootElement;
+useEventListener(composerElement, 'dragover', (event: DragEvent) => {
+    if (!carriesFiles(event)) return;
+    event.preventDefault();
+    agentDragging.value = true;
+});
+useEventListener(composerElement, 'dragleave', (event: DragEvent) => {
+    if (!composerElement()?.contains(event.relatedTarget as globalThis.Node | null)) agentDragging.value = false;
+});
+useEventListener(composerElement, 'drop', (event: DragEvent) => {
+    agentDragging.value = false;
+    if (!carriesFiles(event)) return;
+    event.preventDefault();
+    void agentComposer.addFiles(Array.from(event.dataTransfer?.files ?? []));
+});
+watch(agentMode, (agent) => {
+    agentDragging.value = false;
+    dropZoneRef.value = agent ? null : (composerElement() ?? null);
+});
+async function signInAgent() {
+    const id = agentComposer.binding.value?.id;
+    if (!id) return;
+    const result = await agentSession.signIn(id);
+    if (!result.ok && result.error) toast.add({ title: 'Sign in on your computer', description: result.error });
+}
+async function resumeAgent() {
+    const id = agentComposer.binding.value?.id;
+    if (!id) return;
+    const result = await agentSession.setPaused(id, false);
+    if (!result.ok && result.error) toast.add({ title: result.error, color: 'warning' });
+}
+
 const failedAttachmentNames = computed(() => attachments.value
     .filter(attachment => attachment.status === 'error')
     .map(attachment => attachment.name));
@@ -1452,7 +1618,7 @@ const previewReasoning = computed(() => {
 const quotes = ref<PassageQuote[]>([]);
 const { passage, touch: touchQuote, anchor: quoteAnchor, inComposer: quoteInComposer, position: quotePosition, editing: editingQuote,
     comment: quoteComment, clear: clearSelection, dismiss: dismissPassage, restoreRange } = usePassageSelection(
-    () => composerShell.value?.rootElement ?? null, () => inputActive.value && !viewOnly.value);
+    () => composerShell.value?.rootElement ?? null, () => inputActive.value && !viewOnly.value && !agentMode.value);
 const quotePopoverStyle = computed(() => ({
     left: quotePosition.value.left + 'px',
     top: quotePosition.value.top + 'px',
@@ -1488,13 +1654,14 @@ const quoteTouch = useTouchActivation<void>(queuePassage);
 const quotedText = computed(() => quotes.value.map(q =>
     [q.text.split(/\r?\n/u).map(line => '> ' + line).join('\n'), q.comment].filter(Boolean).join('\n\n')
 ).join('\n\n'));
-const toolScope = { threadId: () => props.threadId, draftId: () => promptOwnerId.value };
+const toolScope = { threadId: ordinaryThreadId, draftId: () => promptOwnerId.value };
 const composerTools = useChatToolPreferences(toolScope);
 const contextPreview = useContextPreview({ ...toolScope, toolPreferences: composerTools, model: previewModel,
-    enabled: () => inputActive.value && !props.historyLoading && !props.streaming && !props.loading &&
+    enabled: () => !agentMode.value && inputActive.value && !props.historyLoading && !props.streaming && !props.loading &&
         Boolean(props.threadId || connected.value || apiKey.value || hasInstanceKey.value || isOpenAiModel(selectedModel.value) || chatSettingsOpen.value || showModelCatalog.value),
-    text: promptText, extraText: () => [quotedText.value, ...largeTextBlocks.value.map(block => block.text)].filter(Boolean).join('\n\n'),
-    attachments: () => attachments.value, promptSelection: stagedPromptId,
+    text: () => (agentMode.value ? '' : promptText.value),
+    extraText: () => agentMode.value ? '' : [quotedText.value, ...largeTextBlocks.value.map(block => block.text)].filter(Boolean).join('\n\n'),
+    attachments: () => (agentMode.value ? [] : attachments.value), promptSelection: stagedPromptId,
     revision: () => [props.contextRevision, promptSelectionRevision.value], reasoning: previewReasoning });
 const compactionInProgress = computed(() => props.compactionState && ['capturing', 'generating', 'correcting', 'committing'].includes(props.compactionState.status));
 const tabDrafts = useWorkspaceTabDrafts();
@@ -1551,7 +1718,7 @@ function automaticCompactionDue() {
 let autoCompactionAttempt: string | undefined;
 watch(() => [inputActive.value, contextPreview.state.value, aiSettings.value.autoCompactContext, aiSettings.value.autoCompactThresholdPercent, props.contextRevision,
     props.threadId, props.loading, props.streaming, compactionInProgress.value], async () => {
-    if (!import.meta.client || componentDisposed || !inputActive.value || !aiSettings.value.autoCompactContext || !props.threadId || !props.compactThread
+    if (!import.meta.client || componentDisposed || agentMode.value || !inputActive.value || !aiSettings.value.autoCompactContext || !props.threadId || !props.compactThread
         || props.loading || props.streaming || compactionInProgress.value || props.compactionBlockedReason) return;
     if (!automaticCompactionDue()) return;
     const threadId = props.threadId; const generation = getWorkspaceGeneration();
@@ -1583,7 +1750,7 @@ let draftRestoreRevision = 0;
 // The picker belongs to this composer. Its grant can settle before the editor's first draft read.
 function requestConnectorStarter(text?: string) {
     pendingStarter = undefined;
-    if (!text || !inputActive.value) return;
+    if (!text || !inputActive.value || agentMode.value) return;
     if (!draftHydrated || !editor.value) {
         pendingStarter = text;
         return;
@@ -1620,7 +1787,12 @@ function draftComposerSettings(tabId: string) {
     };
 }
 
-function captureDraft(tabId = props.tabId): void {
+function captureDraft(tabId = props.tabId, leavingOrdinary = false): void {
+    // Agent drafts stay in the agent session's memory, never in saved drafts.
+    if (agentMode.value && !leavingOrdinary) {
+        if (props.threadId) agentComposer.save(props.threadId);
+        return;
+    }
     if (pendingClear && pendingClear.tabId === tabId && pendingClear.revision === composerRevision) return;
     // Protect unread drafts unless the user edited this load's composer.
     if (!tabId || (draftContentLoading && draftEditRevision === loadingEditRevision)) return;
@@ -1666,6 +1838,7 @@ async function restoreSavedVersion(row: import('~/db/client').WorkspaceDraftVers
 }
 
 async function flushConnectorRecoveryDraft(): Promise<() => boolean> {
+    if (agentMode.value) throw new Error('Open an ordinary chat to do this.');
     const readyAttachments = () => pendingTextImports.value === 0 && attachments.value.every(attachment => attachment.status === 'ready' && !!attachment.hash);
     if (!readyAttachments()) throw new Error('Wait for draft attachments to finish saving or remove files that could not be saved.');
     const tabId = props.tabId;
@@ -1737,6 +1910,12 @@ async function restoreComposerDraft(tabId: string | undefined, retry: boolean): 
     draftContentLoading = false;
     draftHydrated = false;
     draftRestoreFailed = false;
+    if (agentMode.value) {
+        agentComposer.load(props.threadId!);
+        restoringDraft.value = false;
+        draftHydrated = true;
+        return;
+    }
     if (!tabId) {
         dismissDraftRestoreNotice();
         restoringDraft.value = false;
@@ -1893,10 +2072,62 @@ async function restoreComposerDraft(tabId: string | undefined, retry: boolean): 
     }
 }
 
+// Rebuild the editor whenever the conversation changes kind, so plugin
+// extensions never hold a private draft.
+function resetEditor(): void {
+    cancelIdleEditorInit();
+    editorBuild++;
+    editorInitPromise = null;
+    try { editor.value?.destroy(); } catch { /* already gone */ }
+    editor.value = null;
+}
+async function switchAgentDraft(
+    previousTab: string | undefined,
+    previousAgent: string | null | undefined,
+    nextTab: string | undefined,
+    nextAgent: string | null
+): Promise<void> {
+    if (previousAgent === nextAgent) return;
+    if (previousAgent) agentComposer.save(previousAgent);
+    else if (previousTab) captureDraft(previousTab, true);
+    draftRestoreRevision++;
+    draftContentLoading = false;
+    restoringDraft.value = true;
+    quotes.value = [];
+    clearSelection();
+    const changesKind = !previousAgent !== !nextAgent;
+    if (changesKind) resetEditor();
+    if (nextAgent) {
+        agentComposer.load(nextAgent);
+        restoringDraft.value = false;
+        draftHydrated = true;
+    } else {
+        writeAgentDraft({ text: '', attachments: [], largeTexts: [] });
+        draftScope = tabDrafts.scope();
+        await restoreDraft(nextTab);
+    }
+    if (!changesKind) return;
+    await nextTick();
+    if (componentDisposed) return;
+    syncFallbackElementText(promptText.value);
+    scheduleIdleEditorInit();
+}
+
+// A ref, so ordinary thread changes don't reorder the draft watcher below.
+const agentDraftKey = ref<string | null>(null);
 watch(
-    [() => props.tabId, draftAccountId],
-    async ([next, account], [previous, previousAccount]) => {
+    () => (agentMode.value ? props.threadId! : null),
+    (key) => { agentDraftKey.value = key; },
+    { immediate: true, flush: 'sync' }
+);
+watch(
+    [() => props.tabId, draftAccountId, agentDraftKey],
+    async ([next, account, nextAgent], [previous, previousAccount, previousAgent]) => {
         clearDraftCaptureTimer();
+        if (nextAgent || previousAgent) {
+            await switchAgentDraft(previous, previousAgent, next, nextAgent);
+            return;
+        }
         if (previous) captureDraft(previous);
         if (account !== previousAccount && previous) clearPanePendingPrompt(previous);
         // An async restore may fail or take long enough for the new owner to
@@ -2083,6 +2314,7 @@ onBeforeUnmount(() => {
 });
 
 const triggerFileInput = () => {
+    if (agentMode.value) return agentFileInput.value?.click();
     emit('trigger-file-input');
     openFileDialog();
 };
@@ -2168,6 +2400,7 @@ const compatibilityModel = computed(() => previewModels.resolveKnownModel(select
 const hasImageAttachments = computed(() => attachments.value.some(file => file.kind === 'image'));
 const hasAudioAttachments = computed(() => attachments.value.some(file => file.kind === 'audio'));
 function unsupportedAttachment(file: UploadedImage) {
+    if (agentMode.value) return false;
     const model = compatibilityModel.value;
     if (file.kind === 'audio') return !acceptsAudioInput(model);
     if (file.kind === 'pdf' || (file.kind === 'image' ? acceptsImageInput(model) : acceptsVideoInput(model))) return false;
@@ -2185,7 +2418,7 @@ const attachmentWarningTitle = computed(() => {
 const attachmentWarningMessage = computed(() => `${attachmentWarningTitle.value}. Switch models or remove the attachment to send.`);
 const attachmentWarningButton = ref<InstanceType<typeof AttachmentCompatibilityPopover> | null>(null);
 const compatibilityConnectors = useChatConnectorsRead(toolScope, composerTools);
-const projectToolSettings = useChatProjectToolSettings(() => props.threadId);
+const projectToolSettings = useChatProjectToolSettings(ordinaryThreadId);
 const selectedToolDefinitions = computed(() => contextTools.getEnabledDefinitions(
     // Match send admission in a local workspace, where the database id is null.
     { workspaceId: getActiveWorkspaceId() ?? 'local', threadId: props.threadId ?? null },
@@ -2195,18 +2428,18 @@ const needsToolCompatibility = computed(() => openRouterToolCapability(compatibi
 const needsProjectToolPolicy = computed(() => Boolean(props.threadId) && composerTools.ready.value
     && (selectedToolDefinitions.value.length > 0 || hasConnectorGrant(composerTools.preferences.value)));
 const toolPolicyError = computed(() => {
-    if (!needsToolCompatibility.value) return '';
+    if (agentMode.value || !needsToolCompatibility.value) return '';
     if (!composerTools.ready.value && composerTools.error.value)
         return 'Couldn’t load this chat’s tool settings. Reload this chat to try again.';
     if (needsProjectToolPolicy.value && projectToolSettings.value === 'unavailable')
         return 'Couldn’t load this chat’s project tool policy. Reload this chat to try again.';
     return '';
 });
-const toolPolicyPending = computed(() => needsToolCompatibility.value && !toolPolicyError.value
+const toolPolicyPending = computed(() => !agentMode.value && needsToolCompatibility.value && !toolPolicyError.value
     && (!composerTools.ready.value || (needsProjectToolPolicy.value && projectToolSettings.value === undefined)));
 const toolPolicyBlocksSend = computed(() => toolPolicyPending.value || Boolean(toolPolicyError.value));
 // Like `loading`, busy states start after mount so the server and client render the same button.
-const sendBusy = computed(() => composerMounted.value && (props.historyLoading || loading.value || toolPolicyPending.value || getPendingAttachmentCount(attachments.value) > 0));
+const sendBusy = computed(() => agentMode.value ? agentComposer.sending.value : composerMounted.value && (props.historyLoading || loading.value || toolPolicyPending.value || getPendingAttachmentCount(attachments.value) > 0));
 const canRunBackgroundTools = computed(() => {
     const config = runtimeConfig.public;
     if (config.ssrAuthEnabled !== true || config.sync?.enabled !== true
@@ -2223,7 +2456,7 @@ const effectiveToolsFor = (modelId: string) => {
 };
 const blockedToolNames = computed(() => {
     const current = compatibilityModel.value;
-    if (!current || toolsAcknowledged.value || toolPolicyBlocksSend.value
+    if (agentMode.value || !current || toolsAcknowledged.value || toolPolicyBlocksSend.value
         || openRouterToolCapability(current) !== 'unsupported') return [];
     return effectiveToolsFor(current.id).map(tool => tool.function.name);
 });
@@ -2333,7 +2566,42 @@ function clearSubmittedDraft() {
     }
 }
 
+/** Agent sends go to the connector only; no ordinary hook or payload sees them. */
+async function sendToAgent(explicitText?: string, confirmed = false): Promise<SendResult> {
+    // Programmatic and plugin sends never reach a private agent.
+    if (explicitText !== undefined) return { status: 'rejected', reason: 'filtered' };
+    const threadId = props.threadId!;
+    if (!confirmed && agentComposer.binding.value?.protocol === 'acp') {
+        const [word, args] = promptText.value.trim().split(/\s+/, 2);
+        const name = word?.startsWith('/') ? word.slice(1).toLowerCase() : '';
+        const warning = agentCommandWarning(name, !!args);
+        if (warning) {
+            pendingCommand.value = { name, description: warning };
+            return { status: 'rejected', reason: 'filtered' };
+        }
+    }
+    const sent = agentComposer.send();
+    if (isMobile.value && editor.value?.isFocused) editor.value.view.dom.blur();
+    const result = await sent;
+    if (result.status === 'accepted' || result.status === 'detached') emit('agent-send', { threadId, requestId: result.requestId });
+    return result;
+}
+const showStop = computed(() => agentMode.value
+    ? agentComposer.working.value && agentComposer.binding.value?.capabilities.cancellation === true
+    : streaming.value);
+async function handleStopClick() {
+    if (!agentMode.value) return emit('stop-stream');
+    const result = await agentComposer.cancel();
+    if (!result.ok && result.error) toast.add({ title: result.error, color: 'warning' });
+}
+const sendTitle = computed(() => {
+    if (agentMode.value) return agentComposer.readiness.value.message;
+    return props.historyLoading ? 'Loading conversation history' : undefined;
+});
+
 async function handleSend(decision: { inspectLossyRequest?: boolean; lossyConfirmation?: import('~/utils/chat/lossy-request').LossyRequestPreview } = {}, explicitText?: string): Promise<SendResult> {
+    // Resolve the conversation type before anything ordinary runs.
+    if (agentMode.value) return sendToAgent(explicitText);
     const result = await performSend(decision, explicitText);
     if (explicitText !== undefined) return result;
     // A blocked send moves keyboard focus to the notice's first way forward.
@@ -2495,7 +2763,8 @@ const performSend = async (decision: { inspectLossyRequest?: boolean; lossyConfi
         }));
         const accepted = hasDurableSendAcceptance(acceptance) && acceptance.status !== 'failed' && acceptance.status !== 'aborted';
         const sameScope = getWorkspaceGeneration() === submittedWorkspaceGeneration && submittedScope.key === tabDrafts.scope().key;
-        const sameView = sameScope && !componentDisposed && props.tabId === submittedTabId &&
+        // An agent composer is never the view an ordinary send came from.
+        const sameView = sameScope && !componentDisposed && !agentMode.value && props.tabId === submittedTabId &&
             (!submittedThreadId || props.threadId === submittedThreadId);
         const untouched = sameView && composerRevision === cleared.revision;
         if (pendingClear === cleared) pendingClear = undefined;
@@ -2601,6 +2870,7 @@ async function showInTextField(id: string) {
 }
 
 function setText(t: string) {
+    if (agentMode.value) return;
     const previousText = promptText.value;
     promptText.value = t;
     pendingRestoredEditorJson = undefined;
@@ -2633,7 +2903,7 @@ function sendText(text: string): Promise<SendResult> {
     return handleSend({}, text);
 }
 async function insertReference(reference: { id: string; source: 'document' | 'chat' | 'file'; label: string }, afterText = ''): Promise<boolean> {
-    if (!isMentionSourceEnabled(reference.source === 'chat' ? 'conversations' : 'documents')) return false;
+    if (agentMode.value || !isMentionSourceEnabled(reference.source === 'chat' ? 'conversations' : 'documents')) return false;
     const tab = props.tabId;
     const generation = getWorkspaceGeneration();
     if (!editor.value) await ensureEditorInitialized();
@@ -2647,6 +2917,7 @@ async function insertReference(reference: { id: string; source: 'document' | 'ch
     return inserted;
 }
 async function attachFile(file: File): Promise<boolean> {
+    if (agentMode.value) return false;
     const initiatingTab = props.tabId;
     const attachment = await processAttachment(file);
     if (componentDisposed || props.tabId !== initiatingTab || attachment?.status !== 'ready') return false;
@@ -2654,6 +2925,7 @@ async function attachFile(file: File): Promise<boolean> {
     return true;
 }
 async function attachStoredFile(reference: StoredAttachmentSource): Promise<boolean> {
+    if (agentMode.value) return false;
     const initiatingTab = props.tabId;
     const attachment = await processStoredAttachment(reference);
     if (componentDisposed || props.tabId !== initiatingTab || attachment?.status !== 'ready') return false;
@@ -2678,6 +2950,7 @@ async function attachMentionImage(id: string): Promise<void> {
     }
 }
 async function appendWidgetPrompt(text: string) {
+    if (agentMode.value) return;
     const owner = registeredInput;
     const generation = getWorkspaceGeneration();
     const revision = draftRestoreRevision;
@@ -2700,7 +2973,18 @@ async function appendWidgetPrompt(text: string) {
     if (!editor.value.isEmpty) chain.insertContent({ type: 'paragraph' });
     if (chain.insertContent({ type: 'text', text }).run()) captureDraft();
 }
-defineExpose({ setText, focus, triggerSend, sendText, insertReference, attachFile, attachStoredFile, captureDraft,
+// Only the agent pane can put a prior message back in the private composer.
+function reuseAgentText(text: string) {
+    if (!agentMode.value) return;
+    writeAgentDraft({
+        text: [promptText.value, text].filter(Boolean).join('\n\n'),
+        attachments: attachments.value,
+        largeTexts: largeTextBlocks.value,
+    });
+    focus();
+}
+
+defineExpose({ reuseAgentText, setText, focus, triggerSend, sendText, insertReference, attachFile, attachStoredFile, captureDraft,
     getSendOptions: () => ({
         model: selectedModel.value,
         modelVariant: modelVariant.value,
@@ -2715,7 +2999,8 @@ function canUseMediaTool(name: string) {
         && workspaceFilesAvailable() && effectiveToolsFor(selectedModel.value).some(tool => tool.function.name === name);
 }
 function registerOwnedInput() {
-    if (!props.paneId) return;
+    // Pane plugins can't address an agent composer.
+    if (!props.paneId || agentMode.value) return;
     registeredInput = { paneId: props.paneId, tabId: props.tabId };
     registerPaneInput(props.paneId, { tabId: props.tabId, canUseMediaTool, appendWidgetPrompt, setText, focus, triggerSend, sendText, insertReference, attachFile, attachStoredFile });
 }
@@ -2734,6 +3019,10 @@ watch(inputActive, (active) => {
         registerOwnedInput();
     }
 }, { flush: 'sync' });
+watch(agentMode, (agent) => {
+    if (agent) unregisterOwnedInput();
+    else if (!componentDisposed && inputReady && inputActive.value) registerOwnedInput();
+}, { flush: 'sync' });
 
 const handlePromptSelected = (id: string) => {
     promptSelectionRevision.value++;
@@ -2741,7 +3030,7 @@ const handlePromptSelected = (id: string) => {
 };
 
 // Emit live height via useResizeObserver (VueUse handles cleanup automatically)
-import { useOnline, useResizeObserver } from '@vueuse/core';
+import { useEventListener, useOnline, useResizeObserver } from '@vueuse/core';
 import { useTouchActivation } from '~/composables/ui/useTouchActivation';
 
 const componentRootRef = ref<HTMLElement | null>(null);
@@ -2768,7 +3057,7 @@ const readEntryHeight = (entry: ResizeObserverEntry): number | null => {
 };
 
 onMounted(() => {
-    dropZoneRef.value = composerShell.value?.rootElement ?? null;
+    dropZoneRef.value = agentMode.value ? null : (composerShell.value?.rootElement ?? null);
     const inst = getCurrentInstance();
     const rootEl = inst?.proxy?.$el;
     // Hydration-mismatch recovery can leave $el pointing at a bare text
@@ -2837,6 +3126,7 @@ if (import.meta.client) {
     background: var(--md-surface-variant);
     position: relative;
 }
+.chat-composer-shell.chat-input-main:has(> .agent-commands) { overflow: visible; }
 .chat-input-main .passage-quote-button::before { content: ''; position: absolute; inset: -5px; }
 ::highlight(or3-passage) { background-color: color-mix(in srgb, var(--md-primary) 32%, transparent); }
 .passage-popover {

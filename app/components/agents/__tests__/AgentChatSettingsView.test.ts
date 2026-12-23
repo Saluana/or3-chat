@@ -1,0 +1,103 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { ComponentPublicInstance } from 'vue';
+import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils';
+import AgentChatSettingsView from '../AgentChatSettingsView.vue';
+import { createAgentSession, setAgentSession } from '../../../composables/agents/useAgentSession';
+import { THREAD, agentBinding, agentThread, fakeConnector } from '../../../composables/agents/__tests__/fake-connector';
+
+enableAutoUnmount(afterEach);
+afterEach(() => setAgentSession(null));
+
+vi.mock('~/composables/useIcon', async () => {
+    const { ref } = await import('vue');
+    return { useIcon: (name: string) => ref(name) };
+});
+
+async function open(binding = agentBinding(), isResponsibleDevice = false) {
+    const connector = fakeConnector({ binding, threads: [agentThread(), agentThread({ id: 'thread-2' })] });
+    const session = createAgentSession({ transport: connector.transport });
+    setAgentSession(session);
+    await session.connect();
+    const wrapper = mount(AgentChatSettingsView, {
+        props: { threadId: THREAD, isResponsibleDevice },
+        global: { stubs: { USwitch: true } },
+    });
+    return { wrapper, connector };
+}
+
+const withDashboard = () => {
+    const binding = agentBinding();
+    return { ...binding, capabilities: { ...binding.capabilities, localDashboardUrl: 'http://127.0.0.1:9119/' } };
+};
+
+describe('AgentChatSettingsView', () => {
+    it('hides controls the agent does not support', async () => {
+        const binding = agentBinding();
+        const { wrapper } = await open({ ...binding, capabilities: { ...binding.capabilities, sessionResume: false }, protocol: 'channel' });
+        expect(wrapper.find('[data-agent-model]').exists()).toBe(false);
+    });
+
+    it('keeps long explanations out of the panel and behind one info button', async () => {
+        const { wrapper } = await open();
+        expect(wrapper.text()).toContain('Office Mac');
+        expect(wrapper.text()).not.toMatch(/separate OR3|\.or3|provider|synced/i);
+        const tip = wrapper.get('[data-about]').element.parentElement!;
+        expect(tip.getAttribute('text')).toContain('aren’t synced to OR3');
+        expect(tip.getAttribute('text')).toContain('permissions on that computer');
+    });
+
+    const openclaw = { agentKey: 'openclaw', displayName: 'OpenClaw', protocol: 'channel' } as const;
+
+    it('lets the owner start a new conversation with a connected OpenClaw channel', async () => {
+        const { wrapper, connector } = await open(agentBinding(openclaw));
+        const button = wrapper.get('[data-new-session]');
+        expect(button.attributes('disabled')).toBeUndefined();
+        await button.trigger('click');
+        await flushPromises();
+        expect(connector.calls).toContainEqual(expect.objectContaining({ method: 'POST', path: '/api/threads', body: { bindingId: 'binding-1' } }));
+    });
+
+    it('holds a new conversation while the channel is offline, and hides it where the connector can’t start one', async () => {
+        const offline = await open(agentBinding({ ...openclaw, status: 'offline' }));
+        expect(offline.wrapper.get('[data-new-session]').attributes('disabled')).toBeDefined();
+        offline.wrapper.unmount();
+        const unsupported = await open(agentBinding({ ...openclaw, supportsNewSession: false }));
+        expect(unsupported.wrapper.find('[data-new-session]').exists()).toBe(false);
+    });
+
+    it('opens agent settings only on the computer that runs the agent', async () => {
+        const remote = await open(withDashboard(), false);
+        expect(remote.wrapper.find('[data-open-dashboard]').exists()).toBe(false);
+        remote.wrapper.unmount();
+        const local = await open(withDashboard(), true);
+        expect(local.wrapper.find('[data-open-dashboard]').exists()).toBe(true);
+    });
+
+    it('returns to the main view on a thread switch and reassures before disconnecting', async () => {
+        const { wrapper } = await open();
+        await wrapper.get('[data-connection]').trigger('click');
+        await wrapper.get('[data-disconnect]').trigger('click');
+        expect(wrapper.text()).toMatch(/files/i);
+        expect(wrapper.find('[data-confirm-disconnect]').exists()).toBe(true);
+        await wrapper.setProps({ threadId: 'thread-2' });
+        expect(wrapper.find('[data-disconnect]').exists()).toBe(false);
+        expect(wrapper.find('[data-connection]').exists()).toBe(true);
+    });
+
+    it('pauses and resumes from one switch', async () => {
+        const { wrapper, connector } = await open();
+        await wrapper.get('[data-connection]').trigger('click');
+        wrapper.getComponent<ComponentPublicInstance>('[data-pause]').vm.$emit('update:modelValue', true);
+        await flushPromises();
+        expect(connector.calls).toContainEqual(expect.objectContaining({ method: 'POST', path: '/api/bindings/binding-1/pause' }));
+    });
+
+    it('never writes OR3 model preferences', async () => {
+        const before = JSON.stringify({ ...localStorage });
+        const { wrapper } = await open();
+        await wrapper.get('[data-new-session]').trigger('click');
+        await wrapper.get('[data-connection]').trigger('click');
+        await wrapper.get('[data-pause]').trigger('click');
+        expect(JSON.stringify({ ...localStorage })).toBe(before);
+    });
+});

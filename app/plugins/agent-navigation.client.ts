@@ -1,0 +1,63 @@
+import { watch } from 'vue';
+import { registerSidebarPage } from '~/composables/sidebar/registerSidebarPage';
+import { usePaneApps } from '~/composables/core/usePaneApps';
+import { useAgentAccess } from '~/composables/agents/useAgentAccess';
+import { AGENT_PANE } from '~/composables/agents/useAgentNavigation';
+import { useAgentSession } from '~/composables/agents/useAgentSession';
+
+// Consume the fragment before Vue Router treats it as a scroll selector.
+function takeLaunch() {
+    if (!import.meta.dev || location.origin !== 'http://127.0.0.1:3000') return null;
+    const launch = new URLSearchParams(location.hash.slice(1)).get('or3-agent');
+    if (launch) history.replaceState(history.state, '', location.pathname + location.search);
+    return launch;
+}
+const launch = takeLaunch();
+
+export default defineNuxtPlugin(() => {
+    const { visible, trustedClient } = useAgentAccess();
+    const stop = watch(() => trustedClient || visible.value, (enabled, _, cleanup) => {
+        if (!enabled) return;
+        cleanup(registerSidebarPage({
+            id: 'sidebar-agents', label: 'Agents', icon: 'i-lucide-bot', order: 31,
+            component: () => import('~/components/sidebar/SidebarAgentsPage.vue'),
+            usesDefaultHeader: true,
+        }));
+        if (!trustedClient) return;
+        const pane = usePaneApps().registerPaneApp({
+            id: AGENT_PANE, label: 'Agent chat', icon: 'i-lucide-bot',
+            component: () => import('~/components/agents/AgentChatPane.vue'),
+        });
+        const session = useAgentSession();
+        const links = typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel('or3-agent-links') : null;
+        // A scope change clears private tab state. Only the matching saved
+        // browser link can establish a new session in the selected workspace.
+        cleanup(watch([visible, () => session.state.status], ([allowed, status]) => {
+            if (allowed && (status === 'idle' || status === 'disabled')) void session.connect();
+        }));
+        const wake = () => {
+            if (session.state.status === 'reconnecting' || session.state.status === 'unavailable') void session.connect();
+        };
+        links?.addEventListener('message', wake);
+        window.addEventListener('online', wake);
+        window.addEventListener('focus', wake);
+        void session.connect(launch || undefined).then(ok => {
+            if (launch && ok) links?.postMessage('linked');
+        });
+        // Opening a fresh launch link in this same browser tab can be
+        // a fragment-only navigation. Bootstrap the new session once.
+        const onLaunch = () => {
+            if (location.hash.startsWith('#or3-agent=')) location.reload();
+        };
+        window.addEventListener('hashchange', onLaunch);
+        cleanup(() => {
+            window.removeEventListener('hashchange', onLaunch);
+            window.removeEventListener('online', wake);
+            window.removeEventListener('focus', wake);
+            links?.close();
+            pane.dispose();
+            session.disconnect();
+        });
+    }, { immediate: true });
+    if (import.meta.hot) import.meta.hot.dispose(stop);
+});

@@ -91,6 +91,7 @@ function signedIn(session: Record<string, unknown>) {
 }
 vi.mock('~/composables/auth/useSessionContext', () => ({
     useSessionContext: () => ({ data: mockSessionData }),
+    getCachedSessionContext: () => mockSessionData.value,
 }));
 
 vi.mock('~/core/auth-ui/registry', () => ({

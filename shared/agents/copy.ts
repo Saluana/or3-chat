@@ -1,0 +1,142 @@
+/** Plain-language strings shared by the Agents components. No protocol names. */
+import type { AgentBinding, AgentTurnBannerState, ApprovalRequest } from './types';
+
+export function relativeTime(timestamp: number | undefined, now = Date.now()): string {
+    if (!timestamp) return 'not yet';
+    const seconds = Math.round((timestamp - now) / 1000);
+    const abs = Math.abs(seconds);
+    if (abs < 45) return 'just now';
+    const format = new Intl.RelativeTimeFormat('en', { numeric: 'auto' });
+    if (abs < 3600) return format.format(Math.round(seconds / 60), 'minute');
+    if (abs < 86400) return format.format(Math.round(seconds / 3600), 'hour');
+    return format.format(Math.round(seconds / 86400), 'day');
+}
+
+export function agentStatusLabel(
+    binding: Pick<AgentBinding, 'status' | 'lastContactAt' | 'pausedAt'>,
+    now = Date.now()
+): string {
+    switch (binding.status) {
+        case 'connected':
+            return 'Online';
+        case 'connecting':
+            return 'Connecting…';
+        case 'paused':
+            return 'Paused';
+        case 'needs_auth':
+            return 'Needs sign-in';
+        case 'disconnected':
+            return 'Disconnected';
+        case 'error':
+            return 'Needs attention';
+        default:
+            return binding.lastContactAt
+                ? `Offline · last connected ${relativeTime(binding.lastContactAt, now)}`
+                : 'Offline';
+    }
+}
+
+type BannerActionId = 'retry' | 'reconnect' | 'check' | 'acknowledge' | 'sign_in' | 'remove_attachment' | 'resume';
+
+export interface BannerCopy {
+    tone: 'info' | 'warning' | 'error';
+    title: string;
+    detail: string;
+    action?: { id: BannerActionId; label: string };
+    secondary?: { id: BannerActionId; label: string };
+}
+
+export function bannerCopy(
+    state: AgentTurnBannerState,
+    agentName: string,
+    hostName: string,
+    now = Date.now()
+): BannerCopy {
+    switch (state.kind) {
+        case 'reconnecting':
+            return { tone: 'info', title: 'Reconnecting to the local connector…',
+                detail: 'Your draft is here. Nothing will be sent automatically.',
+                action: { id: 'retry', label: 'Retry now' } };
+        case 'relink':
+            return { tone: 'warning', title: 'Link this browser again',
+                detail: 'Run or3-agent-connector open on this computer. Keep this tab open for your draft.' };
+        case 'offline':
+            return {
+                tone: 'warning',
+                title: `${agentName} is offline`,
+                detail: 'Your draft is kept here. Reconnect to continue.',
+                action: state.reconnectable
+                    ? { id: 'reconnect', label: 'Reconnect' }
+                    : { id: 'retry', label: 'Try again' },
+            };
+        case 'private':
+            return {
+                tone: 'info',
+                title: 'Open this conversation in local OR3 Chat',
+                detail: 'Open it on the computer that runs your agent. This page can’t read or send it.',
+            };
+        case 'paused':
+            if (state.hostPaused) return {
+                tone: 'info',
+                title: 'The connector is paused',
+                detail: 'Run or3-agent-connector resume on this computer, then reconnect your agent.',
+                action: { id: 'retry', label: 'Check status' },
+            };
+            return {
+                tone: 'info',
+                title: `${agentName} is paused`,
+                detail: 'Nothing new is sent while paused. Your draft is kept here.',
+                action: { id: 'resume', label: 'Resume' },
+            };
+        case 'sign_in':
+            return {
+                tone: 'warning',
+                title: `${agentName} needs you to sign in again`,
+                detail: `Sign in on ${hostName}. This conversation and your draft stay here.`,
+                action: { id: 'sign_in', label: 'Sign in again' },
+            };
+        case 'uncertain':
+            return {
+                tone: 'warning',
+                title: 'We couldn’t confirm if this finished',
+                detail: `${agentName} may have completed it. Nothing is sent again on its own.`,
+                action: { id: 'check', label: state.checking ? 'Checking…' : 'Check result' },
+                secondary: { id: 'acknowledge', label: 'Got it, continue' },
+            };
+        case 'send_failed':
+            return { tone: 'error', title: 'Message not sent', detail: state.message };
+        case 'unsupported_attachment':
+            return {
+                tone: 'warning',
+                title: 'Attachment can’t be sent',
+                detail: state.message,
+                action: { id: 'remove_attachment', label: 'Remove attachment' },
+            };
+        case 'disconnected':
+            return {
+                tone: 'info',
+                title: `${agentName} is disconnected`,
+                detail: `Nothing new is sent. Connect it again from Add agent on ${hostName}.`,
+            };
+    }
+}
+
+export const APPROVAL_CHAT_NOTE = 'Chat replies cannot approve actions.';
+
+/**
+ * Permission buttons keep fixed verbs so an agent can't relabel them into
+ * standing access. Its own wording goes underneath, and two buttons never read
+ * the same.
+ */
+export function decisionOptions(approval: Pick<ApprovalRequest, 'options'>) {
+    const options = approval.options.filter((o) => o.kind === 'allow_once' || o.kind === 'deny');
+    return options.map((option) => {
+        const verb = option.kind === 'allow_once' ? 'Allow once' : 'Deny';
+        const peers = options.filter((o) => o.kind === option.kind);
+        const label = option.label.trim();
+        const twins = peers.filter((o) => o.label.trim() === label);
+        const wording = label && (label.toLowerCase() !== verb.toLowerCase() || peers.length > 1) ? label : '';
+        const suffix = peers.length > 1 && twins.length > 1 ? ` (option ${peers.indexOf(option) + 1})` : '';
+        return { option, verb, description: `${wording}${suffix}`.trim() };
+    });
+}

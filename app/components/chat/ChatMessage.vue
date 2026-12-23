@@ -62,6 +62,12 @@
 
         <!-- Regular Chat Message Handling -->
         <template v-else>
+            <div v-if="agent && agentAttachmentNames?.length" class="flex flex-wrap gap-2 mb-2">
+                <span v-for="(name, index) in agentAttachmentNames" :key="index"
+                    class="inline-flex items-center max-w-full gap-1.5 rounded-lg bg-current/10 px-2 py-1 text-sm">
+                    <UIcon name="i-lucide-paperclip" class="size-4 shrink-0" /><span class="truncate">{{ name }}</span>
+                </span>
+            </div>
             <!-- Attachments bar (above message content) -->
             <!-- Expanded attachments show below the text; an empty bar keeps no gap. -->
             <div
@@ -370,6 +376,7 @@
                 >
                     {{ responseNotice }}
                 </p>
+                <slot v-if="agent" name="agent-media" />
             </div>
             <!-- Editing surface -->
             <Transition v-if="editor" name="or3-fade" appear @before-leave="makeLeavingInert">
@@ -430,7 +437,7 @@
             <!-- A streaming reply keeps the row's space but hides its buttons, so
                  nothing flickers or becomes focusable until the reply is done. -->
             <div
-                v-if="!editing && interactive"
+                v-if="!editing && interactive && (!agent || props.message.text)"
                 role="group"
                 aria-label="Message actions"
                 :inert="props.message.pending || undefined"
@@ -476,6 +483,7 @@
                         <UIcon v-else :name="continueButtonProps.icon" :class="continueButtonProps.iconClass" aria-hidden="true" />
                     </button>
                     <button
+                        v-if="!agent"
                         v-bind="branchButtonProps.attrs"
                         title="Branch"
                         aria-label="Branch conversation"
@@ -486,18 +494,19 @@
                         <UIcon v-else :name="branchButtonProps.icon" :class="branchButtonProps.iconClass" aria-hidden="true" />
                     </button>
                     <button
+                        v-if="!agent || (props.message.role === 'user' && props.message.text)"
                         ref="editButton"
                         v-bind="editButtonProps.attrs"
-                        title="Edit"
-                        aria-label="Edit message"
+                        :title="agent ? 'Edit as new message' : 'Edit'"
+                        :aria-label="agent ? 'Edit as new message' : 'Edit message'"
                         :disabled="props.message.pending === true || editButtonProps.attrs.disabled"
-                        @click="wrappedBeginEdit"
+                        @click="agent ? emit('reuse-text', props.message.text) : wrappedBeginEdit()"
                     >
                         <span v-if="actionIconClasses?.has(editButtonProps.icon)" :class="[actionIconClasses.get(editButtonProps.icon), editButtonProps.iconClass]" aria-hidden="true" />
                         <UIcon v-else :name="editButtonProps.icon" :class="editButtonProps.iconClass" aria-hidden="true" />
                     </button>
                     <button
-                        v-if="canRememberProjectMemory"
+                        v-if="!agent && canRememberProjectMemory"
                         v-bind="pluginActionButtonProps.attrs"
                         title="Remember for this project"
                         aria-label="Remember for this project"
@@ -803,6 +812,8 @@ const props = withDefaults(
         message: MessageWithUiState;
         threadId?: string;
         interactive?: boolean;
+        agent?: boolean;
+        agentAttachmentNames?: string[];
         canRetry?: boolean;
         retryDisabled?: boolean;
         revisionDisabled?: boolean;
@@ -859,7 +870,7 @@ const responseError = computed(() => {
 });
 const projectMessageContext = ref<InstanceType<typeof ProjectMessageContext>>();
 const customMessageRenderer = computed(
-    () => resolveMessageRenderer(props.message)?.component ?? null
+    () => props.agent ? null : resolveMessageRenderer(props.message)?.component ?? null
 );
 const workflowFallbackError = computed(() =>
     props.message.workflowState?.nodeStates
@@ -867,6 +878,7 @@ const workflowFallbackError = computed(() =>
         : null
 );
 const emit = defineEmits<{
+    (e: 'reuse-text', text: string): void;
     (e: 'retry', id: string): void;
     (e: 'select-answer-version', currentId: string, targetId: string): void;
     (e: 'continue', id: string): void;
@@ -1309,7 +1321,7 @@ watch(
 );
 
 function copyMessage() {
-    copyToClipboard(props.message.text || '')
+    copyToClipboard(props.message.text ?? '')
         .then(() => {
             // Confirm on the button itself; only a failure needs a toast.
             copied.value = true;
@@ -1386,6 +1398,7 @@ async function onBranch() {
 
 const messageActionContext = () => ({ message: props.message, threadId: props.threadId, compaction: props.compactionAction });
 const extraActions = computed(() => {
+    if (props.agent) return [];
     const actions = props.message.role === 'assistant' ? assistantActions.value : userActions.value;
     if (!actions.length) return actions;
     const context = messageActionContext();

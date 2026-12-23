@@ -302,6 +302,8 @@ if (compactViewport) {
     }
 }
 
+import { useAgentNavigation } from '~/composables/agents/useAgentNavigation';
+const { connected: connectedAgents, newAgentThread } = useAgentNavigation();
 const iconPlus = useIcon('ui.plus');
 const iconNewChat = useIcon('sidebar.new_chat');
 const iconNewNote = useIcon('sidebar.new_note');
@@ -322,7 +324,7 @@ const props = defineProps<{
 const DEFAULT_PAGE_ID = 'sidebar-home';
 const DASHBOARD_RAIL_ID = 'dashboard';
 
-type CreateKind = 'chat' | 'document' | 'project';
+type CreateKind = 'chat' | 'document' | 'project' | 'agent';
 
 const createOpen = ref(false);
 // Tones match the Chats/Documents/Projects page links in the expanded sidebar.
@@ -352,12 +354,20 @@ const createItems = computed(() => [
         accent: 'projects',
         tone: 'bg-[color:var(--md-secondary)]/15 text-[color:var(--md-on-surface-variant)]',
     }] : []),
+    ...(connectedAgents.value.length && !viewOnly.value ? [{
+        kind: 'agent' as const,
+        label: 'New agent thread',
+        icon: 'i-lucide-bot',
+        accent: 'agents',
+        tone: 'bg-[color:var(--md-warning)]/10 text-[color:var(--md-warning)]',
+    }] : []),
 ]);
 
 function onCreate(kind: CreateKind) {
     createOpen.value = false;
     if (kind === 'chat') emit('new-chat');
     else if (kind === 'document') emit('new-document');
+    else if (kind === 'agent') newAgentThread();
     else emit('new-project');
 }
 
@@ -459,6 +469,7 @@ const orderedPages = computed(() => {
         'sidebar-chats',
         'sidebar-docs',
         'sidebar-projects-home',
+        'sidebar-agents',
     ]);
     // Plugin pages live in the plugin library until pinned.
     const filtered = projectedPages.value.filter(

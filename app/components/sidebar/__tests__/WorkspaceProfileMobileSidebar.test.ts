@@ -297,6 +297,7 @@ describe('workspace profile mobile expanded sidebar', () => {
             expect(wrapper.find('#page-loading-fallback').exists()).toBe(false);
             expect(wrapper.find('sidebar-list-skeleton-stub').exists()).toBe(false);
             expect(wrapper.text()).toContain('Loading history');
+            expect(wrapper.text()).not.toContain('Recent projects');
             expect(wrapper.text()).not.toContain('Nothing here yet');
         } finally {
             historyPending.value = false;

@@ -25,11 +25,14 @@
                         @focus="prefetchTabSwitcher"
                         @click="switcherOpen = true"
                     >
-                        <AppIcon
-                            :image="activeImage"
-                            :icon="activeIcon"
+                        <WorkspaceTabResourceIcon
+                            v-if="activeTab"
+                            :tab="activeTab"
+                            :image="props.imageByTabId?.get(activeTab.id)"
+                            :icon="props.iconByTabId?.get(activeTab.id)"
                             class="workspace-chrome-active-icon"
                         />
+                        <UIcon v-else :name="tabsIcon" class="workspace-chrome-active-icon" />
                         <span class="workspace-chrome-active-label">{{
                             activeTitle
                         }}</span>
@@ -99,14 +102,13 @@ import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, watch 
 import type { WorkspaceTab, WorkspaceTabStatus } from '~/core/workspace-tabs/types';
 import { workspaceTabTitle } from '~/core/workspace-tabs/display';
 import { useIcon } from '~/composables/useIcon';
-import { useWorkspaceTabIcon } from '~/composables/core/useWorkspaceTabIcon';
 import { useThemeOverrides } from '~/composables/useThemeResolver';
 import WorkspaceNewTabControl, {
     type WorkspaceNewTabCreateKind,
     type WorkspaceNewTabItem,
 } from './WorkspaceNewTabControl.vue';
 import WorkspaceTabBar from './WorkspaceTabBar.vue';
-import AppIcon from '~/components/ui/AppIcon.vue';
+import WorkspaceTabResourceIcon from './WorkspaceTabResourceIcon.vue';
 
 // Fetch the switcher before the first tap so opening it never waits on its
 // chunk (prefetched on idle on phones, and on hover/focus of the trigger).
@@ -213,20 +215,12 @@ const chromeProps = useThemeOverrides({
 });
 
 const tabsIcon = useIcon('shell.tabs');
-const tabIcon = useWorkspaceTabIcon();
 
 const activeTab = computed(
     () => props.tabs.find((tab) => tab.id === props.activeTabId) ?? props.tabs[0]
 );
 const activeTitle = computed(() =>
     activeTab.value ? workspaceTabTitle(activeTab.value, props.tabs) : 'OR3'
-);
-const activeIcon = computed(() => {
-    if (!activeTab.value) return tabsIcon.value;
-    return tabIcon(activeTab.value, props.iconByTabId?.get(activeTab.value.id));
-});
-const activeImage = computed(() =>
-    activeTab.value ? props.imageByTabId?.get(activeTab.value.id) : undefined
 );
 
 function openTabSwitcher() {

@@ -40,7 +40,7 @@
                 v-if="workspaceTabsChromeVisible"
                 ref="workspaceChromeRef"
                 :inert="!workspaceTabsHydrated || undefined"
-                :tabs="workspaceTabs.tabs.value"
+                :tabs="displayTabs"
                 :active-tab-id="workspaceTabs.activeTabId.value"
                 :visible-tab-ids="workspaceTabs.visibleTabIds.value"
                 :status-by-tab-id="activity.statusByTabId.value"
@@ -481,7 +481,7 @@
                 <div v-if="isMobile" data-swipe-placeholder aria-hidden="true" inert>
                     <div v-if="swipeHint" class="workspace-swipe-hint">
                         <UIcon :name="swipeIcon(swipeHint, workspaceTabIcons.get(swipeHint.id))" class="size-9 text-(--md-primary)" />
-                        <span class="max-w-64 truncate">{{ workspaceTabTitle(swipeHint, workspaceTabs.tabs.value) }}</span>
+                        <span class="max-w-64 truncate">{{ workspaceTabTitle(displayTabs.find(t => t.id === swipeHint?.id) ?? swipeHint, displayTabs) }}</span>
                     </div>
                 </div>
             </div>
@@ -574,6 +574,7 @@ import { useCloudAccess } from '~/core/cloud/access';
 import { useDeepLinkDocumentPreview } from '~/composables/core/useDeepLinkDocumentPreview';
 import { useDeepLinkSyncGate } from '~/composables/core/useDeepLinkSyncGate';
 import { isViewOnlyMember, VIEW_ONLY_NOTICE } from '~/composables/auth/useViewOnlyAccess';
+import { AGENT_PANE } from '~/composables/agents/useAgentNavigation';
 import { useWorkspaceTabMetadata } from '~/composables/core/useWorkspaceTabMetadata';
 import { useWorkspaceBootstrapStatus } from '~/composables/core/useWorkspaceBootstrapStatus';
 import WorkspaceBootstrapStatus from '~/components/workspace-tabs/WorkspaceBootstrapStatus.vue';
@@ -1173,6 +1174,12 @@ const workspaceTabMetadata = useWorkspaceTabMetadata({
         ? workspaceTabs.tabs.value : [],
     updateCachedTitle: workspaceTabs.updateCachedTitle,
 });
+// Keep private agent titles in the rendered tabs, outside workspace persistence.
+const displayTabs = computed(() => workspaceTabs.tabs.value.map(tab =>
+    tab.resource.kind === 'app' && tab.resource.appId === AGENT_PANE
+        ? { ...tab, cachedTitle: workspaceTabMetadata.titleFor(tab).title }
+        : tab
+));
 const workspaceTabIcons = computed(
     () =>
         new Map(
@@ -2435,7 +2442,9 @@ const shellTitle = computed(() => {
     // The server only knows a blank tab; name it once saved tabs are restored.
     if (!props.routeSync || !workspaceTabsEnabled.value || !hasSyncedInitial.value) return appName;
     const tab = workspaceTabs.state.value.tabs.find(item => item.id === workspaceTabs.activeTabId.value);
-    const title = tab ? workspaceTabMetadata.titleFor(tab).title : '';
+    // Keep the agent transcript out of browser history.
+    const title = tab?.resource.kind === 'app' && tab.resource.appId === AGENT_PANE
+        ? 'Agent chat' : tab ? workspaceTabMetadata.titleFor(tab).title : '';
     return title ? `${title} · ${appName}` : appName;
 });
 useHead({ title: shellTitle });

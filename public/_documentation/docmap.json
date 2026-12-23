@@ -41,7 +41,7 @@
                     "category": "Start here",
                     "categoryOrder": 0,
                     "order": 3,
-                    "summary": "Project navigation and deletion, expanding and pinning Home shortcuts, settings access and folder creation, Explorer touch moves, device-local reordering and item removal feedback, the fixed project header and New menu, preserved editor drafts, canonical briefs, project-scoped document and chat retrieval, Knowledge previews, context choices and revision history, reusable prompt context, Memory examples, editing and copying, continuity, and tool permissions."
+                    "summary": "Project navigation and deletion, when Recent projects appears on Home, expanding and pinning shortcuts, settings access and folder creation, Explorer touch moves, device-local reordering and item removal feedback, the fixed project header and New menu, preserved editor drafts, canonical briefs, project-scoped document and chat retrieval, Knowledge previews, context choices and revision history, reusable prompt context, Memory examples, editing and copying, continuity, and tool permissions."
                 },
                 {
                     "name": "development-setup.md",
@@ -1089,6 +1089,21 @@
                     "categoryOrder": 2,
                     "order": 4,
                     "summary": "Build portable widgets with static previews and live views or register trusted Vue widgets. Handle loading, errors and unavailable placements."
+                }
+            ]
+        },
+        {
+            "title": "Experimental",
+            "path": "/guides",
+            "files": [
+                {
+                    "name": "experimental-agent-chat.md",
+                    "path": "/guides/experimental-agent-chat",
+                    "title": "Experimental Agent Chat",
+                    "category": "Start here",
+                    "categoryOrder": 0,
+                    "order": 0,
+                    "summary": "Reconnect across tabs, workspace switches and connector restarts. Resolve uncertain sends, busy ports and connector pauses. Find recent agent threads on Home, search by title or agent name, open conversations from the Agents sidebar, choose a model and reasoning effort, check context usage, find automatically titled conversations, browse slash commands, change session permissions, fork conversations, follow native checklists, tool calls and subagent activity, rename agents, attach images and text files, and reopen encrypted uploads and generated media in chat. Check supported versions and set up the OR3 Agent Connector to chat privately with Hermes, Codex or OpenClaw on your computer. Review permissions, reconnect after signing in, recover messages and summaries, read earlier messages while an agent works, jump to the latest reply, and learn what stays on this computer."
                 }
             ]
         }

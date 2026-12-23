@@ -33,17 +33,14 @@
             ref="scroller"
             :items="scrollItems"
             :item-key="messageKey"
-            :estimate-height="160"
-            :overscan="chatOverscan"
+            v-bind="listProps"
             :tail-count="retainedImageRows"
             :class="{ 'chat-stable-rows': retainedImageRows > 0 }"
             :prefetch-overscan="2400"
             :content-key="scrollContentKey"
             mutation-mode="append-prepend"
             :maintain-bottom="!anyEditing"
-            :bottom-threshold="5"
             :padding-bottom="bottomPad"
-            :padding-top="28"
             class="chat-message-list"
             :data-scrolled="hasScrolledPastTop || undefined"
             :aria-busy="historyLoading || undefined"
@@ -213,26 +210,11 @@
                     'relative',
                 ]"
             >
-                <Transition name="or3-fade">
-                <div v-show="scrollToBottomVisible"
-                    class="absolute bottom-full left-0 right-0 mb-2 flex justify-center pointer-events-none"
-                    :inert="!scrollToBottomVisible"
-                >
-                    <!-- The distance fade lives on an inner layer so it cannot
-                         override the wrapper's enter fade. -->
-                    <div
-                        class="chat-scroll-to-bottom-backdrop transition-opacity duration-200"
-                        :style="{ opacity: scrollToBottomOpacity }"
-                    >
-                        <UButton
-                            v-bind="scrollToBottomButtonProps"
-                            @click="scrollToBottom"
-                            class="chat-scroll-to-bottom"
-                            :class="{ 'pointer-events-auto': scrollToBottomVisible }"
-                        />
-                    </div>
-                </div>
-                </Transition>
+                <ChatScrollToBottom
+                    :distance="jumpDistance"
+                    :gap="bottomPad - effectiveInputHeight"
+                    @jump="scroller?.scrollToBottom?.($event)"
+                />
                 <Transition name="or3-reveal">
                 <div
                     v-if="retryPending && !loading"
@@ -343,12 +325,13 @@ import { appendHomePrompt, focusPaneInput } from '~/composables/chat/useChatInpu
 import { useNuxtApp } from '#app';
 import { loadAsyncComponent } from '~/utils/prefetch-when-idle';
 import { CORE_APP_COMPONENT_DEFAULTS } from '~/theme/_shared/theme-components-registry';
+import './message-list.css';
 import 'or3-scroll/style.css';
-import { useEventListener, useMediaQuery, useTimeoutFn } from '@vueuse/core';
+import { useEventListener, useTimeoutFn } from '@vueuse/core';
 import { isMobile } from '~/state/global';
 import { ensureUiMessage } from '~/utils/chat/uiMessages';
 import { useThemeOverrides } from '~/composables/useThemeResolver';
-import { useIcon } from '~/composables/useIcon';
+import ChatScrollToBottom from './ChatScrollToBottom.vue';
 import { useToast, useHooks, useChat, useRuntimeConfig, useRoute, useState } from '#imports';
 import { getMaxMessageFileHashes } from '~/db/files-util';
 import { newId } from '~/db/util';
@@ -377,7 +360,10 @@ import {
 } from '~/core/auth/useUserApiKey';
 import { resolveOpenRouterKeyAvailability } from '~/core/auth/openRouterKeyAvailability';
 import ChatWelcomeCard from '~/components/chat/ChatWelcomeCard.vue';
-import { CHAT_MESSAGE_ROW_CLASS } from '~/components/chat/message-layout';
+import {
+    CHAT_MESSAGE_ROW_CLASS, chatBottomPadding, useChatList,
+    DEFAULT_INPUT_HEIGHT, inputWrapperClass, innerInputContainerClass,
+} from '~/components/chat/message-layout';
 import { guardPendingAttachmentSend } from '~/composables/chat/pendingAttachmentGuard';
 import { mediaKindForTool } from '~~/shared/or-media/registry';
 import { warmImageSizes } from '~/utils/or-media/image-sizes';
@@ -409,9 +395,6 @@ const mobileNav = inject(mobileChatNavigationKey, null);
 const navigationBar = ref<InstanceType<typeof MobilePaneNavigation> | null>(null);
 const { height: navigationHeight } = useObservedElementSize(navigationBar, undefined, 'border-box');
 const emittedInputHeight = ref<number | null>(null);
-// CLS fix: use a stable default height that matches typical input to prevent shift during initial render
-// Conservative estimate for chat input (single line + padding + controls)
-const DEFAULT_INPUT_HEIGHT = 140;
 // Rely on emitted height; fallback to stable default when unavailable
 const effectiveInputHeight = computed(
     () => (emittedInputHeight.value ?? DEFAULT_INPUT_HEIGHT) + (navigationBar.value ? navigationHeight.value : 0)
@@ -423,11 +406,7 @@ const effectiveInputHeight = computed(
 // Freeze the padding while detached and apply the latest measurement on return.
 const bottomPad = computed<number>((previous) => {
     if (!viewActive.value && previous !== undefined) return previous;
-    const input = effectiveInputHeight.value;
-    if (!isMobile.value) return Math.round(input + 84);
-    const available = containerHeight.value - input;
-    const gap = containerHeight.value ? Math.min(108, Math.max(32, available - 120)) : 108;
-    return Math.round(input + gap);
+    return chatBottomPadding(effectiveInputHeight.value, containerHeight.value, isMobile.value);
 });
 
 // Use typed CSSProperties for template binding
@@ -436,20 +415,11 @@ const scrollParentStyle = computed<CSSProperties>(() => ({
     '--composer-height': `${effectiveInputHeight.value}px`,
 }));
 
-// Mobile fixed wrapper classes/styles
-// Use CSS breakpoints (not JS isMobile) so SSR HTML matches the first client
-// render. ChatContainer is async-hydrated after useResponsiveState may already
-// have flipped global isMobile, which previously caused hydration class mismatches.
-// Breakpoint matches useResponsiveState and Tailwind's md boundary.
-const inputWrapperClass =
-    'pointer-events-none absolute inset-x-0 bottom-0 z-10 max-md:z-40';
 const inputWrapperStyle = computed<CSSProperties>(() => ({
     minHeight: `${DEFAULT_INPUT_HEIGHT}px`, // Reserve space to prevent CLS
     // Prevent child content from changing wrapper height during hydration
     contain: 'layout' as const,
 }));
-const innerInputContainerClass =
-    'pointer-events-none flex justify-center md:pr-[11px] px-1 pb-2 max-md:pb-[calc(env(safe-area-inset-bottom)+6px)]';
 function onInputResize(e: { height: number }) {
     // Detached or temporarily hidden composers can report zero during layout.
     if (e?.height > 0) emittedInputHeight.value = e.height;
@@ -1178,10 +1148,7 @@ watch(
     { immediate: true }
 );
 
-// Mount extra pixels above and below the viewport for fast touch flings
-// so image-heavy rows have more time to render before they come into view.
-const finePointer = useMediaQuery('(hover: hover) and (pointer: fine)');
-const chatOverscan = computed(() => finePointer.value ? 700 : 1200);
+const { finePointer, listProps, atBottom, historyNavigation, hasScrolledPastTop, jumpDistance, updateScroll } = useChatList();
 
 // A short thread fits the initial estimated window, but measuring tall images
 // can evict the very rows we just loaded. Keep their DOM nodes through a fling.
@@ -1316,69 +1283,15 @@ function onEndEdit(id: string) {
         editingIds.value = next;
     }
 }
-// Scroll state from VirtualMessageList (Task 5.1.2)
-const atBottom = ref(true);
-// Initial row measurement and anchoring can emit scroll events. Offer the
-// shortcut once the reader navigates the list or returns to a saved position.
-const historyNavigation = ref(false);
-const distanceFromBottom = ref(0);
-const isScrollable = ref(false);
-const hasScrolledPastTop = ref(false);
 let lastScrollTop = 0;
 let lastScrollActivityAt = 0;
-const iconScrollToBottom = useIcon('chat.scrollToBottom');
-
-const scrollToBottomOverrides = useThemeOverrides({
-    component: 'button',
-    context: 'chat',
-    identifier: 'chat.scroll-to-bottom',
-    isNuxtUI: true,
-});
-
-const scrollToBottomButtonProps = computed(() => ({
-    icon: iconScrollToBottom.value || 'heroicons:arrow-down-20-solid',
-    size: 'sm' as const,
-    color: 'primary' as const,
-    variant: 'solid' as const,
-    ui: { base: 'rounded-[var(--app-radius-pill,9999px)]' },
-    class: 'shadow-lg',
-    ...scrollToBottomOverrides.value,
-}));
-
-const scrollToBottomVisible = computed(() =>
-    historyNavigation.value && !atBottom.value && isScrollable.value &&
-    // Traversing the trailing padding still leaves the latest message visible.
-    distanceFromBottom.value > bottomPad.value - effectiveInputHeight.value
-);
-const scrollToBottomOpacity = computed(() => {
-    // DOM height can grow before the virtualizer's measurement catches up.
-    // Its bottom state remains authoritative while following that growth.
-    if (atBottom.value) return 0;
-    return Math.min(1, Math.max(0, distanceFromBottom.value) / 150);
-});
-
-function scrollToBottom() {
-    scroller.value?.scrollToBottom?.({ smooth: disclosureMotionDuration() > 0 });
-}
-
-function onScroll(payload: {
-    scrollTop: number;
-    scrollHeight: number;
-    clientHeight: number;
-    isAtBottom: boolean;
-}) {
+function onScroll(payload: Parameters<typeof updateScroll>[0]) {
     // Once the cached view's DOM is detached the scroller reports zeros;
     // keep the last real position for reactivation.
     if (!viewActive.value || !(scroller.value as { $el?: HTMLElement } | null)?.$el?.isConnected) return;
     lastScrollActivityAt = Date.now();
     lastScrollTop = payload.scrollTop;
-    hasScrolledPastTop.value = payload.scrollTop > 0 && payload.scrollHeight > payload.clientHeight;
-    atBottom.value = payload.isAtBottom;
-    const nextDistance = payload.scrollHeight - payload.scrollTop - payload.clientHeight;
-    if (atBottom.value || distanceFromBottom.value <= 200 || nextDistance <= 200) {
-        distanceFromBottom.value = nextDistance;
-    }
-    isScrollable.value = payload.scrollHeight > payload.clientHeight;
+    updateScroll(payload);
 }
 
 function captureViewState() {
@@ -2481,36 +2394,6 @@ html[data-or3-tab-restore] .chat-container--empty > * { visibility: hidden; }
     display: grid;
     place-items: center;
     color: var(--md-on-surface-variant);
-}
-/* With a stable window the slice never moves to recycle rows. Let WebKit
-   paint it with the native scroll content instead of promoting the whole thread. */
-.chat-message-list.chat-stable-rows .or3-scroll-slice {
-    will-change: auto;
-}
-
-/* Mask the scrolling content so the pane's image stays visible behind the composer. */
-.chat-message-list {
-    --or3-composer-fade: linear-gradient(to bottom,
-        var(--or3-chat-top-stops, black 0px),
-        black calc(100% - var(--composer-height, 0px) - 12px),
-        transparent calc(100% - var(--composer-height, 0px)));
-    mask-image: var(--app-chat-list-mask, none);
-}
-/* A soft, blurred surface ring keeps the control readable over message text,
-   including translucent theme buttons. */
-.chat-scroll-to-bottom-backdrop {
-    padding: 4px;
-    border-radius: var(--app-radius-pill, 9999px);
-    background: color-mix(in srgb, var(--md-surface) 72%, transparent);
-    -webkit-backdrop-filter: blur(10px);
-    backdrop-filter: blur(10px);
-}
-@media (prefers-reduced-transparency: reduce) {
-    .chat-scroll-to-bottom-backdrop {
-        background: var(--md-surface);
-        -webkit-backdrop-filter: none;
-        backdrop-filter: none;
-    }
 }
 .home-published {
     position: absolute;

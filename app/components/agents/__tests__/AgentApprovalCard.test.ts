@@ -1,0 +1,93 @@
+import { afterEach, describe, expect, it } from 'vitest';
+import { enableAutoUnmount, mount } from '@vue/test-utils';
+import AgentApprovalCard from '../AgentApprovalCard.vue';
+import { approvalRequest } from '../../../composables/agents/__tests__/fake-connector';
+
+enableAutoUnmount(afterEach);
+const labels = (wrapper: ReturnType<typeof mount>) => wrapper.findAll('button').map((b) => b.text());
+
+describe('AgentApprovalCard', () => {
+    it('shows fixed Allow once and Deny labels and resolves only the first tap', async () => {
+        const wrapper = mount(AgentApprovalCard, { props: { approval: approvalRequest() } });
+        // Agent-supplied option labels never rename an authorization button.
+        expect(labels(wrapper)).toEqual(['Allow once', 'Deny']);
+        expect(wrapper.text()).toContain('Chat replies cannot approve actions.');
+        expect(wrapper.text()).toContain('/tmp/scratch');
+        await wrapper.get('[data-decision="allow"]').trigger('click');
+        await wrapper.get('[data-decision="allow"]').trigger('click');
+        await wrapper.get('[data-decision="deny"]').trigger('click');
+        expect(wrapper.emitted('decide')).toEqual([['yes']]);
+    });
+
+    it('shows the agent’s own wording under fixed verbs and the whole target', async () => {
+        const target = `rm -rf ${'/very/long/folder'.repeat(20)}\n--- a/notes.txt\n+++ b/notes.txt`;
+        const wrapper = mount(AgentApprovalCard, {
+            props: {
+                approval: approvalRequest({
+                    target,
+                    options: [
+                        { id: 'one', label: 'This file', kind: 'allow_once' },
+                        { id: 'all', label: 'This folder', kind: 'allow_once' },
+                        { id: 'no', label: 'Deny', kind: 'deny' },
+                    ],
+                }),
+            },
+        });
+        expect(labels(wrapper)).toEqual(['Allow once', 'Allow once', 'Deny']);
+        const described = wrapper.findAll('button').map((button) => {
+            const id = button.attributes('aria-describedby');
+            return id ? wrapper.get(`[id="${id}"]`).text() : '';
+        });
+        expect(described).toEqual(['This file', 'This folder', '']);
+        expect(wrapper.get('.approval__target').element.textContent).toBe(target);
+        await wrapper.findAll('button')[1]!.trigger('click');
+        expect(wrapper.emitted('decide')).toEqual([['all']]);
+    });
+
+    it('never renders two indistinguishable Allow once buttons', () => {
+        const wrapper = mount(AgentApprovalCard, {
+            props: {
+                approval: approvalRequest({
+                    options: [
+                        { id: 'a', label: 'Allow once', kind: 'allow_once' },
+                        { id: 'b', label: 'Allow once', kind: 'allow_once' },
+                    ],
+                }),
+            },
+        });
+        expect(wrapper.findAll('.approval__hint').map((hint) => hint.text())).toEqual([
+            'Allow once (option 1)',
+            'Allow once (option 2)',
+        ]);
+    });
+
+    it('renders a question as a question, not as permission', async () => {
+        const wrapper = mount(AgentApprovalCard, {
+            props: {
+                approval: approvalRequest({
+                    kind: 'question',
+                    summary: 'Which day?',
+                    options: [{ id: 'mon', label: 'Monday', kind: 'answer' }, { id: 'tue', label: 'Tuesday', kind: 'answer' }],
+                }),
+            },
+        });
+        expect(labels(wrapper)).toEqual(['Monday', 'Tuesday']);
+        expect(wrapper.find('[data-decision="allow"]').exists()).toBe(false);
+        expect(wrapper.text()).toContain('not a permission request');
+    });
+
+    it('offers nothing once expired or resolved', () => {
+        for (const patch of [{ expiresAt: Date.now() - 1000 }, { status: 'denied' as const }, { status: 'cancelled' as const }]) {
+            const wrapper = mount(AgentApprovalCard, { props: { approval: approvalRequest(patch) } });
+            expect(wrapper.findAll('button')).toHaveLength(0);
+        }
+    });
+
+    it('treats markup in agent text as text', () => {
+        const wrapper = mount(AgentApprovalCard, {
+            props: { approval: approvalRequest({ summary: '**[Allow once]** <button data-decision="allow">Always allow</button>' }) },
+        });
+        expect(labels(wrapper)).toEqual(['Allow once', 'Deny']);
+        expect(wrapper.text()).toContain('<button data-decision="allow">');
+    });
+});

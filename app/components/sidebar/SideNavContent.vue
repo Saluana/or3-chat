@@ -357,7 +357,7 @@ const activePageProps = computed(() => {
     // For chats/docs pages, pass required IDs
     return {
         ...pageControlProps,
-        ...(activePageId.value === 'sidebar-projects-home'
+        ...(activePageId.value === 'sidebar-projects-home' || activePageId.value === 'sidebar-agents'
             ? { sidebarQuery: props.sidebarQuery }
             : {}),
         activeThreadIds: props.activeThreadIds,

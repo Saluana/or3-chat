@@ -1,0 +1,41 @@
+{
+    "name": "@or3/agent-connector",
+    "version": "0.1.0",
+    "license": "GPL-3.0-or-later",
+    "type": "module",
+    "engines": {
+        "node": ">=24.0.0"
+    },
+    "bin": {
+        "or3-agent-connector": "./dist/cli.js"
+    },
+    "exports": {
+        ".": "./dist/index.js",
+        "./contracts": "./dist/contracts/index.js",
+        "./server": "./dist/server/index.js",
+        "./storage": "./dist/storage/index.js",
+        "./trust": "./dist/trust/index.js",
+        "./runtime": "./dist/runtime/connector-runtime.js"
+    },
+    "scripts": {
+        "prepack": "npm run build",
+        "build": "tsc -p tsconfig.build.json",
+        "typecheck": "tsc -p tsconfig.json",
+        "start": "node dist/cli.js start",
+        "test": "npm run test:core && npm run test:runtime && npm run test:acp && npm run test:channel",
+        "test:pack": "node test/runtime/pack-smoke.mjs",
+        "test:core": "node --experimental-strip-types --test test/core/*.test.ts",
+        "test:acp": "node --experimental-strip-types --test test/acp/*.test.ts",
+        "test:channel": "node --experimental-strip-types --test test/channel/*.test.ts",
+        "test:runtime": "node --experimental-strip-types --test test/runtime/*.test.ts"
+    },
+    "files": [
+        "dist",
+        "README.md",
+        "LICENSE"
+    ],
+    "devDependencies": {
+        "@types/node": "^24.19.5",
+        "typescript": "6.0.3"
+    }
+}
