@@ -146,8 +146,27 @@ const char *or3_save(const char *name) {
 - (void)reload:(id)sender {
     [_workspace reload];
 }
+- (void)workspace:(id)sender {
+    [self showWorkspace];
+    or3_open();
+}
 - (BOOL)validateMenuItem:(NSMenuItem *)item {
-    return item.action != @selector(reload:) || (_workspace && !_workspace.view.hidden);
+    if (item.action == @selector(workspace:))
+        item.title = hostOf(_origin);
+    BOOL workspace = _workspace && !_workspace.view.hidden;
+    return item.action == @selector(reload:) ? workspace : item.action != @selector(workspace:) || self.inUse;
+}
+/// The app menu's View: the server's OR3, the app's own screens, and loading the page again.
+- (void)viewMenu {
+    NSMenu *menu = [NSApp.mainMenu itemWithTitle:@"View"].submenu;
+    if (!menu)
+        return;
+    // Tauri turns this off, and then `validateMenuItem:` is never asked.
+    menu.autoenablesItems = YES;
+    [menu insertItem:NSMenuItem.separatorItem atIndex:0];
+    NSArray *items = @[ @[ hostOf(_origin), @"workspace:", @"1" ], @[ @"On this Mac", @"thisMac:", @"2" ], @[ @"Reload", @"reload:", @"r" ] ];
+    for (NSArray *item in items.reverseObjectEnumerator)
+        [menu insertItemWithTitle:item[0] action:NSSelectorFromString(item[1]) keyEquivalent:item[2] atIndex:0].target = self;
 }
 - (void)toggle:(id)sender {
     if (_connector.ready)
@@ -182,6 +201,10 @@ const char *or3_save(const char *name) {
     [_tray.menu addItem:NSMenuItem.separatorItem];
     [self add:@"Quit OR3" action:@selector(quit:)];
     [self offline];
+    // Tauri sets the app's own menu after this.
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [self viewMenu];
+    });
     NSNotificationCenter *center = NSWorkspace.sharedWorkspace.notificationCenter;
     [center addObserver:self selector:@selector(sleep:) name:NSWorkspaceWillSleepNotification object:nil];
     [center addObserver:self selector:@selector(wake:) name:NSWorkspaceDidWakeNotification object:nil];

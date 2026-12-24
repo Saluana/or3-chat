@@ -31,7 +31,7 @@ async function tryAgain() {
         <LinkedNotice v-if="device.problem" class="mb-2" tone="warning" :text="device.problem" action="Try again"
             :busy="trying" @act="tryAgain" />
         <div v-else-if="device.covered || session.state.readingLocked" class="linked-sidebar__lock">
-            <LinkedUnlock v-if="asking" :title="session.state.readingLocked ? 'Unlock to read and send' : 'Unlock to send'" />
+            <LinkedUnlock v-if="asking" :now="unlocking" :title="session.state.readingLocked ? 'Unlock to read and send' : 'Unlock to send'" />
             <template v-else>
                 <UIcon :name="iconLock" class="size-4 shrink-0" aria-hidden="true" />
                 <span class="linked-sidebar__text">Locked. You can still read.</span>

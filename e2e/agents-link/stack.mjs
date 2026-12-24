@@ -85,7 +85,8 @@ export async function until(check, label, ms = 15000) {
     throw Error('Timed out waiting for ' + label);
 }
 
-export async function siteStack(dir, relayBinary) {
+/** `relay: false` starts a site that has none yet. `extra` adds settings. */
+export async function siteStack(dir, relayBinary, { relay: withRelay = true, extra = {} } = {}) {
     const site = join(dir, 'site');
     for (const folder of ['admin', 'home', 'files', 'agents']) mkdirSync(join(site, folder), { recursive: true });
     const config = join(dir, 'relay.toml');
@@ -99,16 +100,18 @@ export async function siteStack(dir, relayBinary) {
             'enable_metrics = false',
         ].join('\n'),
     );
-    const relay = launch(
-        resolve(relayBinary),
-        ['--dev', '--config-path', config],
-        { ...env(dir), RUST_LOG: 'info' },
-        join(site, 'relay.log'),
-    );
-    await until(async () => {
-        assert.equal(relay.exitCode, null, 'Relay failed to start');
-        return fetch(relayUrl).catch(() => null);
-    }, 'local relay');
+    if (withRelay) {
+        const relay = launch(
+            resolve(relayBinary),
+            ['--dev', '--config-path', config],
+            { ...env(dir), RUST_LOG: 'info' },
+            join(site, 'relay.log'),
+        );
+        await until(async () => {
+            assert.equal(relay.exitCode, null, 'Relay failed to start');
+            return fetch(relayUrl).catch(() => null);
+        }, 'local relay');
+    }
     const sitePort = await port();
     const origin = 'http://localhost:' + sitePort;
     writeFileSync(
@@ -158,7 +161,8 @@ export async function siteStack(dir, relayBinary) {
         NUXT_PUBLIC_STORAGE_PROVIDER: 'fs',
         OR3_STORAGE_FS_ROOT: join(site, 'files'),
         OR3_STORAGE_FS_TOKEN_SECRET: secret(),
-        NUXT_PUBLIC_AGENT_RELAY_URL: relayUrl,
+        ...(withRelay && { NUXT_PUBLIC_AGENT_RELAY_URL: relayUrl }),
+        ...extra,
     };
     async function start() {
         const server = launch(

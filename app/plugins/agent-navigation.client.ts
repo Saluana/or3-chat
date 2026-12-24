@@ -1,6 +1,7 @@
-import { watch } from 'vue';
+import { nextTick, watch } from 'vue';
 import { findThisMac } from '../../packages/agent-link/src/providers/this-mac/device';
 import { registerSidebarPage } from '~/composables/sidebar/registerSidebarPage';
+import { setActiveSidebarPage } from '~/composables/sidebar/useActiveSidebarPage';
 import { usePaneApps } from '~/composables/core/usePaneApps';
 import { useAgentAccess } from '~/composables/agents/useAgentAccess';
 import { AGENT_PANE } from '~/composables/agents/useAgentNavigation';
@@ -18,14 +19,24 @@ const launch = takeLaunch();
 const page = { id: 'sidebar-agents', label: 'Agents', icon: 'i-lucide-bot', order: 31 };
 
 export default defineNuxtPlugin(() => {
-    const { visible, trustedClient, clientKind } = useAgentAccess();
+    const { visible, trustedClient, clientKind, instanceEnabled, userEnabled, setUserEnabled } = useAgentAccess();
     // The Mac app always has its own agents, also where this server doesn't offer them.
     const mac = findThisMac(window);
     const stop = watch(() => trustedClient || visible.value, (enabled, _, cleanup) => {
         if (!enabled || (mac && clientKind === 'none')) {
             if (mac) cleanup(registerSidebarPage({
                 ...page, component: { render: () => null },
-                canActivate() {
+                async canActivate() {
+                    // This page may use them too, so asking for Agents is all it takes.
+                    if (mac.openPipe && clientKind === 'linked' && instanceEnabled.value && !userEnabled.value) {
+                        await setUserEnabled(true);
+                        await nextTick();
+                        if (visible.value) {
+                            // This entry was just replaced by the page itself.
+                            setTimeout(() => void setActiveSidebarPage(page.id));
+                            return 'handled';
+                        }
+                    }
                     mac.showAgents();
                     return 'handled';
                 },

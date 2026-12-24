@@ -19,7 +19,8 @@ window.checkMac = async (step) => {
             break;
         case 'practice': {
             const state = await api('GET', '/api/state');
-            if (!state.host.userEnabled) return;
+            // A person's own agents are connected on this screen. This one is only for tests.
+            if (!state.host.userEnabled) await api('PATCH', '/api/host/toggles', { instanceEnabled: true, userEnabled: true });
             if (!state.bindings.length) await api('POST', '/api/bindings', { agentKey: 'simulated' });
             return 'ok';
         }

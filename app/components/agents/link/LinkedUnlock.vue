@@ -1,13 +1,17 @@
 <script setup lang="ts">
 /** The unlock button, or PIN, or set up, or "blocked": whatever stands between this device and sending. */
-import { computed, nextTick, ref, useId, watch } from 'vue';
+import { computed, nextTick, onMounted, ref, useId, watch } from 'vue';
 import { useIcon } from '~/composables/useIcon';
 import { useLinkedDevice } from '~/composables/agents/linked/useLinkedDevice';
 import { linkErrorText, type ChallengeRefusal } from '../../../../packages/agent-link/src/contract';
 import LinkedPinInput from './LinkedPinInput.vue';
 import LinkedSetup from './LinkedSetup.vue';
 
-defineProps<{ title: string }>();
+const { now } = defineProps<{
+    title: string;
+    /** The person just pressed Unlock, so a passkey or macOS asks straight away. */
+    now?: boolean;
+}>();
 const emit = defineEmits<{ unlocked: [] }>();
 const device = useLinkedDevice()!;
 const ids = useId();
@@ -39,6 +43,7 @@ async function unlock(value?: string) {
     pin.value?.clear();
     pin.value?.focus();
 }
+onMounted(() => { if (now && (method.value === 'passkey' || method.value === 'mac')) void unlock(); });
 </script>
 
 <template>

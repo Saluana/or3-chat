@@ -171,6 +171,8 @@ try {
         assert.match(await step('where'), /^agents\|OR3\|\|/);
         const status = await ask({ action: 'status' });
         assert.deepEqual([status.origin, status.inUse], [origin, false]);
+        // The View menu offers the server only once it is used, and Reload only for its page.
+        assert.deepEqual([await step(`view 127.0.0.1:${port}`), await step('view Reload')], ['off', 'off']);
         assert.equal(JSON.parse(await step('get /api/link')).available, true, 'the relay came from the server');
     });
 
@@ -221,6 +223,12 @@ try {
         assert.equal(handed.code, code);
         assert.equal(createHash('sha256').update(handed.verifier).digest('base64url'), challenge);
         assert.equal(await page('take'), 'null', 'given once');
+        assert.equal(await step('view On this Mac'), 'ok');
+        await where('agents');
+        assert.equal(await step(`view 127.0.0.1:${port}`), 'ok');
+        await where('workspace');
+        assert.equal(await step('view Reload'), 'ok');
+        await see('page path', '/desktop/finish');
     });
 
     await test('the server’s page has the pipe and nothing else', async () => {
@@ -259,10 +267,11 @@ try {
         await see('screen', 'Link your device');
         await until(async () => (await step('link')) === 'ok', 'the button');
         // No relay answers at that address, so the offer itself is made up.
-        const offer = { offerId: 'made-up' };
+        const offer = { offerId: 'made-up', route: { provider: 'iroh', version: 1, data: 'made-up' }, endsAt: 1 };
         await step('open-offer ' + JSON.stringify({ origin, offer }));
         await until(() => main.posted.length, 'the offer');
-        assert.deepEqual(JSON.parse(main.posted[0].body), offer);
+        // The server refuses any other field, and calls the end time something else.
+        assert.deepEqual(JSON.parse(main.posted[0].body), { offerId: offer.offerId, route: offer.route, expiresAt: offer.endsAt });
         assert.deepEqual([main.posted[0].intent, main.posted[0].cookie], ['link', 'kept=first']);
     });
 

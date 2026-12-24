@@ -85,9 +85,9 @@ export async function linkSite(
             confirm: 'Allow', cancel: 'Don’t allow', origin,
         }, stop.signal);
         if (!allowed) return await line.refuse('link_refused');
-        const state = store.getHostState();
-        if (state.paused || !state.userEnabled) return await line.refuse('remote_off');
-        store.setToggles({ instanceEnabled: true });
+        if (store.getHostState().paused) return await line.refuse('remote_off');
+        // Someone may sign in to their server without ever opening the app's own agent screen. This is their yes.
+        store.setToggles({ instanceEnabled: true, userEnabled: true });
         // Whoever used this server here before, perhaps with another account, is replaced.
         for (const device of store.linkedDevices())
             if (device.method?.kind === 'mac' && device.origin === origin) store.removeLinkedDevice(device.deviceId);

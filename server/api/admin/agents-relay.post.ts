@@ -25,13 +25,14 @@ const Body = z.discriminatedUnion('action', [
 export default defineEventHandler(async event => {
     const { principal } = await requireAdminApiContext(event, { superAdminOnly: true, mutation: true });
     setResponseHeader(event, 'Cache-Control', 'no-store');
-    enforceGenericAdminRateLimit(event, 'agents-relay-write');
     const parsed = Body.safeParse(await readLimitedJsonBody(event, 1024));
     if (!parsed.success) {
         const contact = parsed.error.issues.some(({ path }) => path[0] === 'contact');
         throw createError({ statusCode: 400, statusMessage: contact ? 'Enter an email address for the certificate.' : 'That can’t be done here.' });
     }
     const body = parsed.data;
+    // One check asks about its own ID every second. Starting a check still counts like any change.
+    enforceGenericAdminRateLimit(event, body.action === 'checked' ? `agents-relay-check:${body.id}` : 'agents-relay-write');
     const { source, url, active, draft } = await readAgentRelay(event);
     const store = relaySettings();
     const journal = <T>(action: string, address: string, work: () => Promise<T>) => withAdminJournal({

@@ -62,7 +62,7 @@ cp icons/OR3.icns icons/menubar-*.png "$resources/"
 )
 if [[ $mode == check ]]; then
     plutil -replace CFBundleIdentifier -string net.or3.check "$app/Contents/Info.plist"
-    cp check.js check-link.js "$resources/"
+    cp check.js check-link.js check-workspace.js "$resources/"
 fi
 
 # Pin both the exact Node release and the hash from its official checksum list.

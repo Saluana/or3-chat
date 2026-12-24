@@ -6,10 +6,10 @@ import { linkErrorText } from '../../../../packages/agent-link/src/contract';
 
 const device = useLinkedDevice()!;
 const site = window.location.host;
-/** The computer's offer lasts two minutes. The server allows far more looks than this. */
+/** The computer's offer lasts two minutes. The server allows far more looks than this. The Mac app asks no server. */
 let timer: ReturnType<typeof setInterval> | undefined;
 const look = () => {
-    if (!document.hidden && (device.linking.step === 'ready' || device.linking.step === 'failed')) void device.lookForOffer();
+    if ((!document.hidden || device.showAgents) && (device.linking.step === 'ready' || device.linking.step === 'failed')) void device.lookForOffer();
 };
 onMounted(() => {
     look();

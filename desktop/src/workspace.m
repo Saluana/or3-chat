@@ -225,6 +225,12 @@ static BOOL isGoogle(NSURL *url) { return [url.host.lowercaseString isEqual:@"ac
 #endif
         ;
 }
+#ifdef OR3_CHECK
+/// Saved keys are sealed with one from the Mac's keychain. A test has a home without one, and must not ask.
+- (void)_webCryptoMasterKeyForWebView:(WKWebView *)view completionHandler:(void (^)(NSData *))then {
+    then([@"only-for-testing" dataUsingEncoding:NSUTF8StringEncoding]);
+}
+#endif
 - (void)online {
     [_web evaluateJavaScript:@"dispatchEvent(new Event('online'))" completionHandler:nil];
 }
@@ -259,8 +265,11 @@ static BOOL isGoogle(NSURL *url) { return [url.host.lowercaseString isEqual:@"ac
         return;
     }
     [_web callAsyncJavaScript:
-              @"const stop = new AbortController(); setTimeout(() => stop.abort(), 10000);"
-               "const answer = await fetch('/api/agents/link-offers', { method: 'POST', body: offer, signal: stop.signal, "
+              // The agent-link contract calls the end time `endsAt`; the server calls it `expiresAt`.
+              @"const { offerId, route, endsAt } = JSON.parse(offer);"
+               "const stop = new AbortController(); setTimeout(() => stop.abort(), 10000);"
+               "const answer = await fetch('/api/agents/link-offers', { method: 'POST', signal: stop.signal, "
+               "body: JSON.stringify({ offerId, route, expiresAt: endsAt }), "
                "headers: { 'content-type': 'application/json', 'x-or3-agents-intent': 'link' } });"
                "return answer.ok;"
                     arguments:@{@"offer" : offer}

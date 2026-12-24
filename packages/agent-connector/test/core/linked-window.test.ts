@@ -44,6 +44,17 @@ async function windowSetup(t: TestContext, options: Parameters<typeof linkedSetu
     return { ...f, page, kinds, unlock, resolve, get remote() { return f.remote; } };
 }
 
+test('someone who signed in to their server first never has to find another switch', async (t) => {
+    const f = await windowSetup(t);
+    f.store.setToggles({ userEnabled: false });
+    f.app.allow = false;
+    assert.equal((await f.page().link()).allowed, false);
+    assert.equal(f.store.getHostState().userEnabled, false);
+    f.app.allow = true;
+    assert.equal((await f.page().link()).allowed, true);
+    assert.equal(f.store.getHostState().userEnabled, true);
+});
+
 test('allow once, unlock with macOS, send, approve, and lock when the window goes', async (t) => {
     const f = await windowSetup(t);
     const { access, link } = f.page();

@@ -1,6 +1,7 @@
 // Only compiled by the isolated shell-check build. No dynamic script or command input.
 static void snapshot(void) {
-    [shell.view takeSnapshotWithConfiguration:nil
+    WKWebView *view = shell.view.hidden ? [shell.workspace valueForKey:@"web"] : shell.view;
+    [view takeSnapshotWithConfiguration:nil
                             completionHandler:^(NSImage *image, NSError *error) {
                                 if (!image)
                                     return;
@@ -85,6 +86,15 @@ static void linkTick(NSTimer *timer, int ticks) {
         NSInteger index = [menu indexOfItemWithTitle:@"Link your device"];
         if (index >= 0)
             [menu performActionForItemAtIndex:index];
+    } else if ([step hasPrefix:@"view "]) {
+        NSMenu *menu = [NSApp.mainMenu itemWithTitle:@"View"].submenu;
+        [menu update];
+        NSInteger index = [menu indexOfItemWithTitle:[step substringFromIndex:5]];
+        BOOL on = index >= 0 && [menu itemAtIndex:index].enabled;
+        if (on)
+            [menu performActionForItemAtIndex:index];
+        [index < 0 ? @"missing" : on ? @"ok" : @"off" writeToFile:[dataDirectory() stringByAppendingPathComponent:@"result"]
+                                                       atomically:YES encoding:NSUTF8StringEncoding error:nil];
     } else if ([step isEqual:@"snapshot"]) {
         snapshot();
     } else if ([step isEqual:@"show"]) {
@@ -109,8 +119,13 @@ static void linkTick(NSTimer *timer, int ticks) {
                              error:nil];
             return;
         }
-        if (page)
+        if (page) {
             step = [step substringFromIndex:5];
+            // A real server's page has no check of its own, so it gets the bundled one.
+            NSString *script = [NSBundle.mainBundle pathForResource:@"check-workspace" ofType:@"js"];
+            [view evaluateJavaScript:[NSString stringWithContentsOfFile:script encoding:NSUTF8StringEncoding error:nil]
+                   completionHandler:nil];
+        }
         [view callAsyncJavaScript:@"return await window.checkMac?.(step) || 'pending'"
                               arguments:@{@"step" : step}
                                 inFrame:nil
