@@ -7,17 +7,21 @@ import { useAgentSession } from '~/composables/agents/useAgentSession';
 import { detectedCardId, type DetectedAgentCard } from '~~/shared/agents/types';
 import { agentPresence } from './agent-presence';
 import AgentConnectCard from './AgentConnectCard.vue';
+import DesktopAgentList from '~/features/desktop/DesktopAgentList.vue';
+import { desktopBridge } from '~/features/desktop/shell';
+import { useAgentCardActions } from '~/features/desktop/useAgentCardActions';
 
 const props = defineProps<{ open: boolean }>();
 const emit = defineEmits<{ 'update:open': [open: boolean]; 'open-thread': [threadId: string] }>();
 
 const session = useAgentSession();
 const access = useAgentAccess();
+/** The Mac app's own rows: they can install, and there is nothing to switch on first. */
+const inApp = !!desktopBridge();
 const unreachable = computed(() => ['reconnecting', 'idle', 'disabled'].includes(session.state.status));
 const userEnabled = computed(() => session.state.host?.userEnabled === true);
-const busyCard = ref<string | null>(null);
 const enabling = ref(false);
-const errors = ref<Record<string, string>>({});
+const { busyCard, errors, connect, openChat: openBinding, signIn, checkAgain } = useAgentCardActions(openThread);
 
 watch(() => props.open, (open) => {
     if (open) {
@@ -37,34 +41,9 @@ const cards = computed(() => session.state.detected.map(card => {
     };
 }).sort((a, b) => rank(a) - rank(b)));
 
-async function connect(card: DetectedAgentCard) {
-    const id = detectedCardId(card);
-    if (busyCard.value) return;
-    busyCard.value = id;
-    delete errors.value[id];
-    const result = await session.connectAgent(card);
-    busyCard.value = null;
-    if (!result.ok) {
-        errors.value[id] = result.error;
-        return;
-    }
-    openThread(result.threadId);
-}
-
 function openThread(threadId: string) {
     emit('open-thread', threadId);
     emit('update:open', false);
-}
-
-function openBinding(bindingId: string) {
-    const latest = session.state.threads
-        .filter(thread => thread.bindingId === bindingId && !thread.archived)
-        .sort((a, b) => b.updatedAt - a.updatedAt)[0];
-    if (latest) openThread(latest.id);
-    else void session.newSession(bindingId).then(result => {
-        if (result.ok) openThread(result.threadId);
-        else errors.value.optin = result.error;
-    });
 }
 
 /** One choice turns Agents on here and on the connector, so nobody is asked twice. */
@@ -86,24 +65,12 @@ async function enable() {
         enabling.value = false;
     }
 }
-
-async function signIn(card: DetectedAgentCard) {
-    const id = detectedCardId(card);
-    delete errors.value[id];
-    const result = await session.signIn(card);
-    if (!result.ok && result.error) errors.value[id] = result.error;
-}
-
-async function checkAgain(card: DetectedAgentCard) {
-    busyCard.value = detectedCardId(card);
-    await session.rescan();
-    busyCard.value = null;
-}
 </script>
 
 <template>
     <AppModal :open="open" title="Add agent" @update:open="emit('update:open', $event)">
-        <div class="agent-connect">
+        <DesktopAgentList v-if="inApp" @open-thread="openThread" />
+        <div v-else class="agent-connect">
             <p v-if="errors.optin" role="alert" class="text-error">{{ errors.optin }}</p>
             <template v-if="!access.visible.value">
                 <p class="agent-connect__lead">Chat with the AI agents on this computer</p>

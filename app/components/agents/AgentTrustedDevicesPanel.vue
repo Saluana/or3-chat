@@ -1,162 +1,336 @@
 <script setup lang="ts">
 /**
- * Devices the host owner allowed. Only the connector can grant or keep access;
- * this panel asks it, and shows pending until it confirms.
+ * Link your device, and the devices already linked. Shown by the Mac app and by agent settings on the
+ * computer running a connector. Everything here is the connector's answer: it draws the Allow dialog,
+ * and nothing on this screen can grant access by itself.
  */
-import { computed, ref, useId } from 'vue';
+import { computed, nextTick, ref, useId, watch } from 'vue';
+import { useAgentSession } from '~/composables/agents/useAgentSession';
+import { isHostClient } from '~/composables/agents/agentTransport';
+import { useIcon } from '~/composables/useIcon';
+import { useLinkedDevices } from '~/features/desktop/useLinkedDevices';
+import { desktopBridge, linkPageUrl } from '~/features/desktop/shell';
 import { relativeTime } from '~~/shared/agents/copy';
-import { formatMatchCode, safeQrImage } from '~~/shared/agents/safety';
-import type { DeviceScope, PairingInvitation, TrustedDevice } from '~~/shared/agents/types';
+import { linkErrorText, type LinkedDevice, type LinkedDeviceChange, type LinkOffer } from '../../../packages/agent-link/src/contract';
 
-const props = defineProps<{
-    devices: TrustedDevice[];
-    agentName: string;
-    agentId: string;
-    computerName: string;
-    pairing?: PairingInvitation | null;
-    /** False until a reviewed remote path ships. */
-    remoteAvailable?: boolean;
-    remoteEnabled?: boolean;
-    busy?: boolean;
-    error?: string;
-    now?: number;
-}>();
-const emit = defineEmits<{
-    'remove-device': [deviceId: string];
-    'start-pairing': [scope: DeviceScope];
-    'approve-pairing': [invitationId: string, verificationCode: string];
-    'cancel-pairing': [invitationId: string];
-    'set-remote': [enabled: boolean];
-    'stop-all': [];
-}>();
+defineOptions({ inheritAttrs: false });
+const props = defineProps<{ computerName?: string }>();
 
+const session = useAgentSession();
+const onHost = isHostClient();
+const bridge = desktopBridge();
 const ids = useId();
-const choosingScope = ref(false);
-const scope = ref<'chat' | 'approve'>('chat');
-const confirmingRemove = ref<string | null>(null);
-const active = computed(() => props.devices.filter(device => device.revokedAt === undefined));
-/** Nothing to stop until a device could actually get in. */
-const canStop = computed(() => Boolean(props.remoteEnabled || active.value.length || props.pairing));
-const qr = computed(() => safeQrImage(props.pairing?.qrDataUrl));
-const pairingStep = computed(() => {
-    const invitation = props.pairing;
-    if (!invitation) return null;
-    if (invitation.consumed) return 'approved';
-    if (invitation.expiresAt <= (props.now ?? Date.now())) return 'expired';
-    return invitation.pendingPeer?.proofVerified && invitation.verificationCode ? 'confirm' : 'scan';
+const iconNext = useIcon('ui.chevron.down');
+const iconShield = useIcon('ui.shield');
+
+const host = computed(() => (props.computerName ?? session.state.host?.hostName ?? 'your computer').replace(/\.local$/, ''));
+/** The person is sitting at it when this is the Mac app. */
+const here = computed(() => bridge ? 'this Mac' : host.value);
+const { link, devices, loaded, start, cancel, change, allowAgain, remove, stopAll } = useLinkedDevices();
+
+const root = ref<HTMLElement>();
+/** The button that was pressed is gone, so the keyboard goes to what took its place. */
+async function focusOn(selector: string) {
+    await nextTick();
+    root.value?.querySelector<HTMLElement>(selector)?.focus();
+}
+
+const busy = ref('');
+const error = ref('');
+const notice = ref('');
+async function run(name: string, action: () => Promise<{ ok: boolean; error?: string }>) {
+    busy.value = name;
+    error.value = '';
+    notice.value = '';
+    const result = await action();
+    busy.value = '';
+    if (!result.ok && result.error) error.value = result.error;
+    return result.ok;
+}
+
+/** Said once, until the first device has been linked. */
+const NOTICE_KEY = 'or3:agents:link-notice';
+const seen = () => {
+    try {
+        return localStorage.getItem(NOTICE_KEY) === 'seen';
+    } catch {
+        return false;
+    }
+};
+const trustNotice = ref(!seen());
+watch(() => link.value.phase === 'done' || devices.value.length > 0, linked => {
+    if (!linked) return;
+    try {
+        localStorage.setItem(NOTICE_KEY, 'seen');
+    } catch { /* Said again next time. */ }
+    trustNotice.value = false;
 });
 
-const scopeLabel = (device: TrustedDevice) => device.scope.approve ? 'Chat and approve' : 'Chat only';
-
-function start() {
-    choosingScope.value = false;
-    emit('start-pairing', { chat: true, approve: scope.value === 'approve', admin: false });
-    scope.value = 'chat';
+/** Opens the OR3 site with the offer, so the person's other device can find this computer. */
+async function openLinkPage(offer: LinkOffer) {
+    try {
+        if (bridge) await bridge.openLink(linkPageUrl((await bridge.settings()).siteOrigin, offer));
+        else window.open(linkPageUrl(window.location.origin, offer), '_blank', 'noopener');
+    } catch {
+        error.value = 'Couldn’t open your browser. Try again.';
+    }
 }
+
+async function startLinking() {
+    if (!await run('start', start)) return;
+    void focusOn('[data-open-page]');
+    // Only the Mac app may open a tab by itself. A browser would block it.
+    if (bridge && link.value.phase === 'waiting') await openLinkPage(link.value.offer);
+}
+
+const ENDED = {
+    offer_expired: 'That took too long. Nothing was linked.',
+    cancelled: 'Linking was cancelled.',
+    link_refused: 'That device wasn’t allowed. Nothing was linked.',
+} as const;
+const ended = computed(() => {
+    if (link.value.phase !== 'ended') return '';
+    const { reason } = link.value;
+    return reason in ENDED ? ENDED[reason as keyof typeof ENDED] : linkErrorText(reason as 'code_mismatch', host.value);
+});
+const retryLabel = computed(() => link.value.phase === 'ended' && link.value.reason !== 'cancelled' ? 'Try again' : 'Link your device');
+
+function askRemove(deviceId: string) {
+    confirmingRemove.value = deviceId;
+    void focusOn('[data-keep-device]');
+}
+function keepDevice(deviceId: string) {
+    confirmingRemove.value = '';
+    void focusOn(`[data-remove="${deviceId}"]`);
+}
+function askStop(asking: boolean) {
+    confirmingStop.value = asking;
+    void focusOn(asking ? '[data-keep-all]' : '[data-stop-all]');
+}
+
+const openDevice = ref('');
+const confirmingRemove = ref('');
+const confirmingStop = ref(false);
+/** The connector asks in a macOS dialog before approvals are turned on. */
+const asking = ref('');
+
+const lastUsed = (device: LinkedDevice) => device.connected ? 'Connected now' :
+    device.lastUsedAt ? `Used ${relativeTime(device.lastUsedAt)}` : 'Never used';
+
+async function update(device: LinkedDevice, next: LinkedDeviceChange) {
+    if (next.approvals) asking.value = device.deviceId;
+    await run(device.deviceId, () => change(device.deviceId, next));
+    asking.value = '';
+}
+
+const agents = computed(() => session.state.bindings.map(binding => ({ id: binding.id, name: binding.displayName })));
+function toggleAgent(device: LinkedDevice, agentId: string, on: boolean) {
+    const next = on ? [...device.agentIds, agentId] : device.agentIds.filter(id => id !== agentId);
+    if (next.length) void update(device, { agentIds: next });
+}
+
+async function removeDevice(device: LinkedDevice) {
+    confirmingRemove.value = '';
+    if (await run(device.deviceId, () => remove(device.deviceId)))
+        notice.value = `${device.name} was removed. What it already saw can’t be taken back.`;
+}
+
+async function stopEverything() {
+    confirmingStop.value = false;
+    if (await run('stop', stopAll)) notice.value = 'All access stopped.';
+}
+
+/** Not once that device is gone again. */
+const linked = computed(() => {
+    const state = link.value;
+    return state.phase === 'done' && devices.value.some(device => device.name === state.deviceName) ? state.deviceName : '';
+});
 </script>
 
 <template>
-    <div class="devices">
-        <p v-if="error" role="alert" class="devices__error">{{ error }}</p>
-
-        <ul v-if="active.length" class="devices__list" aria-label="Trusted devices">
-            <li v-for="device in active" :key="device.deviceId" class="devices__row">
-                <div class="min-w-0 flex-1">
-                    <p class="devices__name">{{ device.name }}</p>
-                    <p v-if="device.removalPending" class="devices__pending" role="status">Removing…</p>
-                    <p v-else class="devices__muted">
-                        {{ scopeLabel(device) }} · {{ device.lastUsedAt ? `Used ${relativeTime(device.lastUsedAt, now)}` : 'Never used' }}
-                    </p>
-                </div>
-                <template v-if="!device.removalPending">
-                    <div v-if="confirmingRemove === device.deviceId" class="devices__actions">
-                        <UButton size="xs" color="error" :disabled="busy"
-                            @click="confirmingRemove = null; emit('remove-device', device.deviceId)">Remove</UButton>
-                        <UButton size="xs" color="neutral" variant="ghost" @click="confirmingRemove = null">Keep</UButton>
-                    </div>
-                    <UButton v-else size="xs" color="neutral" variant="ghost" :disabled="busy"
-                        :aria-label="`Remove ${device.name}`" @click="confirmingRemove = device.deviceId">Remove</UButton>
-                </template>
-            </li>
-        </ul>
-
-        <div v-if="!remoteAvailable" class="devices__row" data-link-device>
-            <span class="devices__name flex-1">Link your device</span>
-            <span class="devices__muted">Not available yet</span>
-        </div>
+    <div ref="root" class="devices">
+        <p v-if="!onHost" class="devices__muted">Do this on {{ host }}.</p>
         <template v-else>
-            <div class="devices__row">
-                <span class="devices__name flex-1" :id="`${ids}-remote`">Access from other devices</span>
-                <USwitch size="sm" :aria-labelledby="`${ids}-remote`" :model-value="remoteEnabled === true" :disabled="busy"
-                    @update:model-value="emit('set-remote', $event)" />
-            </div>
+            <p v-if="error" role="alert" class="devices__error">{{ error }}</p>
 
-            <div v-if="pairingStep === 'scan' && pairing" class="devices__step">
-                <p class="devices__muted">Scan this with OR3 on your other device.</p>
-                <img v-if="qr" :src="qr" alt="Temporary QR code to link your device" class="devices__qr" />
-                <p v-else class="devices__muted" role="status">Preparing the code…</p>
-                <UButton size="sm" color="neutral" variant="ghost" @click="emit('cancel-pairing', pairing.invitationId)">Cancel</UButton>
-            </div>
-
-            <div v-else-if="pairingStep === 'confirm' && pairing" class="devices__match" role="alertdialog"
-                :aria-labelledby="`${ids}-match`">
-                <p :id="`${ids}-match`" class="devices__match-question">
-                    Let this device message {{ agentName }} on {{ computerName }}? Only continue if you started this on both devices and the code matches.
-                </p>
-                <p class="devices__code" :aria-label="`Matching code ${formatMatchCode(pairing.verificationCode)}`">{{ formatMatchCode(pairing.verificationCode) }}</p>
-                <p class="devices__muted">
-                    {{ pairing.pendingPeer?.deviceName }} ·
-                    {{ pairing.scope.approve ? 'Chat and approve' : 'Chat only' }}
-                </p>
-                <div class="devices__actions">
-                    <UButton color="primary" :disabled="busy" :loading="busy" data-allow-device
-                        @click="emit('approve-pairing', pairing.invitationId, pairing.verificationCode)">Allow this device</UButton>
-                    <UButton color="neutral" variant="outline" @click="emit('cancel-pairing', pairing.invitationId)">Cancel</UButton>
-                </div>
-            </div>
-
-            <div v-else-if="remoteEnabled" class="devices__step">
-                <p v-if="pairingStep === 'approved'" class="devices__success" role="status">Device linked.</p>
-                <p v-else-if="pairingStep === 'expired'" class="devices__muted" role="status">That code expired. Nothing was added.</p>
-                <fieldset v-if="choosingScope" class="devices__scope">
-                    <legend class="devices__muted">What can this device do with {{ agentName }}?</legend>
-                    <label><input v-model="scope" type="radio" value="chat" :name="`${ids}-scope`" />
-                        <span><strong>Chat only</strong> Send and read messages.</span></label>
-                    <label><input v-model="scope" type="radio" value="approve" :name="`${ids}-scope`" />
-                        <span><strong>Chat and approve</strong> Also allow actions once when asked.</span></label>
+            <section class="devices__link" aria-live="polite" :aria-busy="busy === 'start'">
+                <template v-if="link.phase === 'waiting'">
+                    <p class="devices__waiting">
+                        <span class="devices__pulse" aria-hidden="true" />
+                        Open OR3 on your other device and go to Agents.
+                    </p>
+                    <p class="devices__muted">
+                        {{ bridge ? 'OR3 opened in your browser so your other device can find this Mac. Sign in there if asked.' :
+                            'Open the linking page on this computer and sign in, so your other device can find it.' }}
+                    </p>
                     <div class="devices__actions">
-                        <UButton size="sm" color="primary" :disabled="busy" @click="start">Show code</UButton>
-                        <UButton size="sm" color="neutral" variant="ghost" @click="choosingScope = false">Cancel</UButton>
+                        <UButton color="neutral" variant="soft" data-open-page
+                            @click="openLinkPage(link.offer)">{{ bridge ? 'Open it again' : 'Open linking page' }}</UButton>
+                        <UButton color="neutral" variant="ghost" data-cancel-link :disabled="busy !== ''"
+                            @click="run('cancel', cancel)">Cancel</UButton>
                     </div>
-                </fieldset>
-                <UButton v-else color="neutral" variant="soft" :disabled="busy" data-link-device
-                    @click="choosingScope = true">Link your device</UButton>
+                </template>
+
+                <div v-else-if="link.phase === 'code'" class="devices__match" role="group" :aria-labelledby="`${ids}-code`">
+                    <p :id="`${ids}-code`" class="devices__match-name">{{ link.deviceName }}</p>
+                    <p class="devices__code" :aria-label="`Matching code ${link.code.replace(/\D/g, '').split('').join(' ')}`">{{ link.code }}</p>
+                    <p class="devices__muted">
+                        Check that your other device shows the same code. Then choose Allow in the box on {{ here }}.
+                    </p>
+                    <div class="devices__actions">
+                        <UButton color="neutral" variant="ghost" data-cancel-link :disabled="busy !== ''"
+                            @click="run('cancel', cancel)">Cancel</UButton>
+                    </div>
+                </div>
+
+                <template v-else-if="loaded || session.state.status !== 'ready'">
+                    <p v-if="linked" class="devices__success">{{ linked }} is linked.</p>
+                    <p v-else-if="ended" class="devices__muted">{{ ended }}</p>
+                    <p v-else-if="!devices.length" class="devices__lead">
+                        Chat with your agents from a laptop, tablet or another computer.
+                    </p>
+                    <div class="devices__actions">
+                        <UButton color="primary" data-link-device :variant="devices.length ? 'soft' : 'solid'"
+                            :loading="busy === 'start'" :disabled="busy !== '' || session.state.status !== 'ready'"
+                            @click="startLinking">{{ retryLabel }}</UButton>
+                    </div>
+                </template>
+
+                <p v-if="trustNotice && !devices.length" class="devices__trust">
+                    <UIcon :name="iconShield" class="devices__trust-icon" aria-hidden="true" />
+                    Only link devices on an OR3 site you trust.
+                </p>
+            </section>
+
+            <ul v-if="devices.length" class="devices__list" aria-label="Linked devices">
+                <li v-for="device in devices" :key="device.deviceId" class="devices__item">
+                    <div v-if="confirmingRemove === device.deviceId" class="devices__confirm">
+                        <p>Remove {{ device.name }}? It stops right away. What it already saw can’t be taken back.</p>
+                        <div class="devices__actions">
+                            <UButton color="error" variant="soft" data-confirm-remove @click="removeDevice(device)">Remove</UButton>
+                            <UButton color="neutral" variant="ghost" data-keep-device
+                                    @click="keepDevice(device.deviceId)">Keep</UButton>
+                        </div>
+                    </div>
+                    <template v-else>
+                        <div class="devices__row">
+                            <div class="devices__who">
+                                <p class="devices__name">{{ device.name }}</p>
+                                <p v-if="device.blocked" class="devices__blocked">Blocked after too many wrong PINs.</p>
+                                <p v-else class="devices__muted">
+                                    {{ lastUsed(device) }} · {{ device.approvals ? 'Can approve' : 'Approvals off' }}
+                                </p>
+                            </div>
+                            <UButton color="neutral" variant="ghost" size="sm" :data-remove="device.deviceId" :disabled="busy === device.deviceId"
+                                :aria-label="`Remove ${device.name}`" @click="askRemove(device.deviceId)">Remove</UButton>
+                            <UButton color="neutral" variant="ghost" size="sm" square data-access
+                                :aria-label="`Access for ${device.name}`" title="Access"
+                                :aria-expanded="openDevice === device.deviceId"
+                                :aria-controls="openDevice === device.deviceId ? `${ids}-${device.deviceId}` : undefined"
+                                @click="openDevice = openDevice === device.deviceId ? '' : device.deviceId">
+                                <UIcon :name="iconNext" class="size-4 transition-transform motion-reduce:transition-none"
+                                    :class="{ 'rotate-180': openDevice === device.deviceId }" />
+                            </UButton>
+                        </div>
+                        <div v-if="device.blocked" class="devices__actions">
+                            <UButton color="primary" variant="soft" data-allow-again :loading="busy === device.deviceId"
+                                @click="run(device.deviceId, () => allowAgain(device.deviceId))">Allow again</UButton>
+                        </div>
+                        <div v-if="openDevice === device.deviceId" :id="`${ids}-${device.deviceId}`" class="devices__access">
+                            <div class="devices__switch">
+                                <span>
+                                    <span :id="`${ids}-approve`" class="devices__label">Approvals from this device</span>
+                                    <span class="devices__muted">
+                                        {{ asking === device.deviceId ? `Answer the box on ${here}.` : 'Asks for its passkey every time.' }}
+                                    </span>
+                                </span>
+                                <USwitch :aria-labelledby="`${ids}-approve`" :model-value="device.approvals"
+                                    :disabled="busy !== ''" @update:model-value="update(device, { approvals: $event })" />
+                            </div>
+                            <div class="devices__switch">
+                                <span>
+                                    <span :id="`${ids}-read`" class="devices__label">Also lock reading</span>
+                                    <span class="devices__muted">Unlock before chats are shown.</span>
+                                </span>
+                                <USwitch :aria-labelledby="`${ids}-read`" :model-value="device.lockReading"
+                                    :disabled="busy !== ''" @update:model-value="update(device, { lockReading: $event })" />
+                            </div>
+                            <fieldset v-if="agents.length" class="devices__agents">
+                                <legend class="devices__label">Agents it can use</legend>
+                                <label v-for="agent in agents" :key="agent.id">
+                                    <input type="checkbox" :checked="device.agentIds.includes(agent.id)"
+                                        :disabled="busy !== '' || (device.agentIds.length === 1 && device.agentIds[0] === agent.id)"
+                                        @change="toggleAgent(device, agent.id, ($event.target as HTMLInputElement).checked)" />
+                                    {{ agent.name }}
+                                </label>
+                            </fieldset>
+                        </div>
+                    </template>
+                </li>
+            </ul>
+
+            <p v-if="notice" class="devices__muted" role="status">{{ notice }}</p>
+
+            <div v-if="devices.length" class="devices__stop">
+                <div v-if="confirmingStop" class="devices__confirm">
+                    <p>Stop all access? Every linked device stops right away.</p>
+                    <div class="devices__actions">
+                        <UButton color="error" variant="soft" data-confirm-stop @click="stopEverything">Stop all access</UButton>
+                        <UButton color="neutral" variant="ghost" data-keep-all @click="askStop(false)">Keep</UButton>
+                    </div>
+                </div>
+                <UButton v-else color="error" variant="ghost" class="-ms-2.5" data-stop-all :disabled="busy !== ''"
+                    @click="askStop(true)">Stop all access</UButton>
             </div>
         </template>
-
-        <UButton v-if="canStop" color="error" variant="soft" class="devices__stop-button" data-stop-all
-            :disabled="busy" @click="emit('stop-all')">Stop all remote access</UButton>
     </div>
 </template>
 
 <style scoped>
-.devices { display: flex; flex-direction: column; gap: 0.125rem; color: var(--md-on-surface); }
-.devices__muted { margin: 0; font-size: 0.75rem; color: var(--md-on-surface-variant); }
-.devices__error { margin: 0; padding: 0 0.5rem; font-size: 0.8125rem; color: var(--md-error); }
-.devices__pending { margin: 0.25rem 0 0; font-size: 0.75rem; color: var(--md-warning); }
-.devices__success { margin: 0; font-size: 0.8125rem; color: var(--md-success); }
-.devices__list { display: flex; flex-direction: column; gap: 0.125rem; margin: 0; padding: 0; list-style: none; }
-.devices__row { display: flex; min-height: 2.75rem; align-items: center; gap: 0.75rem; padding: 0.375rem 0.5rem; }
-.devices__name { margin: 0; font-size: 0.875rem; font-weight: 500; overflow-wrap: anywhere; }
+.devices { display: flex; flex-direction: column; gap: 1.25rem; color: var(--md-on-surface); }
+.devices p { margin: 0; }
+.devices__muted { font-size: 0.8125rem; line-height: 1.45; color: var(--md-on-surface-variant); overflow-wrap: anywhere; }
+.devices__error { font-size: 0.875rem; color: var(--md-error); }
+.devices__lead { font-size: 0.9375rem; line-height: 1.5; }
+.devices__link { display: flex; flex-direction: column; align-items: flex-start; gap: 0.75rem; }
 .devices__actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
-.devices__step { display: flex; flex-direction: column; align-items: flex-start; gap: 0.5rem; padding: 0.375rem 0.5rem; }
-.devices__stop-button { min-height: 2.5rem; margin-top: 0.5rem; justify-content: center; }
-.devices__qr { width: 11rem; height: 11rem; border-radius: var(--md-border-radius-small); background: #fff; padding: 0.5rem; image-rendering: pixelated; }
-.devices__match { display: flex; width: 100%; flex-direction: column; gap: 0.5rem; padding: 0.875rem; border: 2px solid var(--md-primary); border-radius: var(--md-border-radius-large); }
-.devices__match-question { margin: 0; font-size: 0.875rem; }
-.devices__code { margin: 0; font-size: 2rem; font-weight: 700; letter-spacing: 0.08em; font-variant-numeric: tabular-nums; }
-.devices__scope { display: flex; flex-direction: column; gap: 0.5rem; margin: 0; padding: 0; border: 0; }
-.devices__scope label { display: flex; align-items: flex-start; gap: 0.5rem; font-size: 0.8125rem; }
-.devices__scope input { width: 1.125rem; height: 1.125rem; flex: none; accent-color: var(--md-primary); }
-.devices__scope strong { display: block; }
+.devices__success { font-size: 0.9375rem; color: var(--md-success); }
+.devices__waiting { display: flex; align-items: flex-start; gap: 0.625rem; font-size: 1rem; font-weight: 600; line-height: 1.45; }
+.devices__pulse { flex: none; width: 0.5rem; height: 0.5rem; margin-top: 0.45rem; border-radius: 50%; background: var(--md-primary); }
+@media (prefers-reduced-motion: no-preference) {
+    .devices__pulse { animation: devices-pulse 1.8s ease-in-out infinite; }
+}
+@keyframes devices-pulse { 50% { opacity: 0.25; } }
+.devices__trust { display: flex; align-items: center; gap: 0.5rem; font-size: 0.8125rem; color: var(--md-on-surface-variant); }
+.devices__trust-icon { flex: none; width: 1rem; height: 1rem; }
+.devices__match {
+    display: flex;
+    width: 100%;
+    flex-direction: column;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 1.5rem 1rem;
+    border: var(--md-border-width) solid color-mix(in srgb, var(--md-border-color) 55%, transparent);
+    border-radius: var(--md-border-radius-large, var(--md-border-radius));
+    text-align: center;
+}
+.devices__match-name { font-size: 0.9375rem; font-weight: 600; overflow-wrap: anywhere; }
+.devices__code { font-size: clamp(2.25rem, 12vw, 3rem); font-weight: 700; line-height: 1.15; letter-spacing: 0.08em; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.devices__match .devices__muted { max-width: 22rem; text-wrap: balance; }
+.devices__list { display: flex; flex-direction: column; margin: 0; padding: 0; list-style: none; }
+.devices__item { display: flex; flex-direction: column; gap: 0.75rem; padding: 0.875rem 0; border-top: var(--md-border-width) solid color-mix(in srgb, var(--md-border-color) 55%, transparent); }
+.devices__item:last-child { border-bottom: var(--md-border-width) solid color-mix(in srgb, var(--md-border-color) 55%, transparent); }
+.devices__row { display: flex; align-items: center; gap: 0.25rem; }
+.devices__who { flex: 1; min-width: 0; }
+.devices__name { font-size: 0.9375rem; font-weight: 600; overflow-wrap: anywhere; }
+.devices__blocked { font-size: 0.8125rem; color: var(--md-warning); }
+.devices__access { display: flex; flex-direction: column; gap: 1rem; padding: 0.25rem 0 0.25rem; }
+.devices__switch { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
+.devices__switch > span { display: flex; flex-direction: column; min-width: 0; }
+.devices__label { font-size: 0.875rem; font-weight: 500; }
+.devices__agents { display: flex; flex-direction: column; gap: 0.5rem; margin: 0; padding: 0; border: 0; }
+.devices__agents legend { margin-bottom: 0.25rem; padding: 0; }
+.devices__agents label { display: flex; align-items: center; gap: 0.625rem; min-height: 1.75rem; font-size: 0.875rem; }
+.devices__agents input { width: 1.125rem; height: 1.125rem; flex: none; accent-color: var(--md-primary); }
+.devices__confirm { display: flex; flex-direction: column; gap: 0.625rem; font-size: 0.875rem; }
 </style>

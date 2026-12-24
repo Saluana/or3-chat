@@ -1,0 +1,87 @@
+/**
+ * Everything the Mac app adds to OR3: the first screen, a dashboard entry for linking and settings, the
+ * addresses the menu bar opens, and one offer to start at login. Does nothing anywhere else.
+ */
+import { defineComponent, h, type Component } from 'vue';
+import type { Router } from 'vue-router';
+import { useAgentAccess } from '~/composables/agents/useAgentAccess';
+import { useAgentSession } from '~/composables/agents/useAgentSession';
+import { registerDashboardPlugin } from '~/composables/dashboard/useDashboardPlugins';
+import { offerStartAtLogin, type LoginOfferToast } from './loginOffer';
+import { desktopBridge, SCREEN_PATH, screenFromHash } from './shell';
+import { startsOnAgents } from './start';
+
+const AGENTS_ON_KEY = 'or3:desktop:agents-on';
+
+/** A screen of ours as a dashboard page, padded and sized like every other one. */
+const framed = (load: () => Promise<{ default: Component }>) => async () => {
+    const { default: page } = await load();
+    return defineComponent(() => () => h('div', { class: 'dashboard-page-frame' }, [h(page)]));
+};
+
+/** `afterHydration` is given when the page was rendered ahead of time, so it must hydrate before we move. */
+export function registerDesktopApp(router: Router, toast: LoginOfferToast, afterHydration?: (run: () => void) => void) {
+    const bridge = desktopBridge();
+    if (!bridge) return () => {};
+
+    const removeRoute = router.addRoute({
+        path: SCREEN_PATH,
+        name: 'or3-this-mac',
+        component: () => import('./DesktopScreen.vue'),
+    });
+    let opening = true;
+    const removeGuard = router.beforeEach(to => {
+        const first = opening;
+        opening = false;
+        // The menu bar opens a screen by its hash, whatever page the window is on.
+        const screen = screenFromHash(to.hash);
+        if (screen && to.path !== SCREEN_PATH) {
+            return { path: SCREEN_PATH, hash: screen === 'agents' ? '' : to.hash, replace: true };
+        }
+        if (!first || to.path !== '/' || to.hash || !startsOnAgents()) return true;
+        if (!afterHydration) return { path: SCREEN_PATH, replace: true };
+        afterHydration(() => void router.replace(SCREEN_PATH));
+        return true;
+    });
+
+    // Opening the Mac app is the choice to use agents. Asked once, so turning them off later sticks.
+    const access = useAgentAccess();
+    try {
+        if (!localStorage.getItem(AGENTS_ON_KEY)) {
+            void access.setUserEnabled(true).then(() => localStorage.setItem(AGENTS_ON_KEY, 'yes'));
+        }
+    } catch { /* The first screen turns them on. */ }
+
+    const dashboard = registerDashboardPlugin({
+        id: 'core:this-mac',
+        icon: 'pixelarticons:device-laptop',
+        label: 'This Mac',
+        description: 'Link your devices and change Mac app settings',
+        order: 46,
+        pages: [
+            {
+                id: 'devices',
+                title: 'Link your device',
+                icon: 'pixelarticons:devices',
+                description: 'Use your agents from another device, and choose what it can do',
+                component: framed(() => import('~/components/agents/AgentTrustedDevicesPanel.vue')),
+            },
+            {
+                id: 'settings',
+                title: 'Mac app settings',
+                icon: 'pixelarticons:sliders',
+                description: 'Start at login, staying awake and updates',
+                component: framed(() => import('./DesktopSettings.vue')),
+            },
+        ],
+    });
+
+    const stopOffer = offerStartAtLogin(useAgentSession(), bridge, toast);
+
+    return () => {
+        removeGuard();
+        removeRoute();
+        stopOffer();
+        dashboard.dispose();
+    };
+}

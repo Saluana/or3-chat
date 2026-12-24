@@ -1,10 +1,12 @@
 <script setup lang="ts">
 /** One row: who it is, one plain sentence, one action. The rest waits behind Details. */
-import { computed, ref, useId, watch } from 'vue';
+import { computed, nextTick, ref, useId, watch } from 'vue';
 import { useIcon } from '~/composables/useIcon';
 import AgentAvatar from './AgentAvatar.vue';
 import AgentCommand from './AgentCommand.vue';
+import { isInstalling } from '~/features/desktop/useInstalls';
 import type { DetectedAgentCard } from '~~/shared/agents/types';
+import type { InstallState } from '../../../packages/agent-link/src/contract';
 
 const props = defineProps<{
     card: DetectedAgentCard;
@@ -17,6 +19,9 @@ const props = defineProps<{
     /** OR3 can't start its sign-in here, so only the command helps. */
     manualSignIn?: boolean;
     error?: string;
+    /** In the Mac app, which can install. Elsewhere the person is told what to run. */
+    app?: boolean;
+    install?: InstallState;
 }>();
 const emit = defineEmits<{
     connect: [];
@@ -24,11 +29,15 @@ const emit = defineEmits<{
     'sign-in': [];
     'cancel-sign-in': [];
     'open-chat': [bindingId: string];
+    /** Install, finish, update or add OR3's part. `thenConnect` when the button said Connect. */
+    install: [thenConnect: boolean];
+    'cancel-install': [];
 }>();
 
 const ids = useId();
 const confirmed = ref(false);
 const iconMore = useIcon('ui.chevron.down');
+const iconWarning = useIcon('ui.warning');
 const detailsOpen = ref(false);
 const setupOpen = ref(false);
 const connected = computed(() => !!props.card.connectedBindingId);
@@ -37,9 +46,27 @@ const practice = computed(() => props.card.agentKey === 'simulated');
 const name = computed(() => practice.value ? 'Practice agent' : props.card.displayName);
 const fullName = computed(() => props.card.profileId === 'default' ? name.value : `${name.value} · ${props.card.profileLabel}`);
 const needsSetup = computed(() => !connected.value && props.card.status === 'missing_prerequisite');
-const canSignIn = computed(() => props.card.recoveryAction?.kind === 'sign_in' && !!props.card.recoveryAction.methodId &&
-    !props.manualSignIn);
-const showSetup = computed(() => needsSetup.value && !canSignIn.value && (setupOpen.value || props.manualSignIn));
+const installing = computed(() => !connected.value && isInstalling(props.install));
+const failed = computed(() => !connected.value && props.install?.phase === 'failed');
+const finishing = computed(() => props.card.recoveryAction?.label.startsWith('Finish installing') === true);
+/** OpenClaw's own setup happens in its app, which the installer waits for. */
+const finishInApp = computed(() => props.app && props.card.agentKey === 'openclaw' &&
+    props.card.recoveryAction?.kind === 'sign_in' && !props.card.recoveryAction.methodId);
+const canSignIn = computed(() => props.card.recoveryAction?.kind === 'sign_in' && !finishInApp.value &&
+    !props.manualSignIn && (props.app || !!props.card.recoveryAction.methodId));
+/** The one button that gets this agent installed, when the Mac app can do it. */
+const installLabel = computed(() => {
+    if (!props.app || !needsSetup.value) return undefined;
+    if (finishInApp.value || finishing.value) return 'Finish installing';
+    switch (props.card.recoveryAction?.kind) {
+        case 'install': return 'Install';
+        case 'update': return 'Update';
+        case 'enable_plugin': return 'Connect';
+        default: return undefined;
+    }
+});
+const showSetup = computed(() => needsSetup.value && !installLabel.value && !canSignIn.value &&
+    !installing.value && !failed.value && (setupOpen.value || props.manualSignIn));
 const folder = computed(() => props.card.workingDirectory.path);
 const existingProject = computed(() => !props.card.workingDirectory.isDefaultSafeDir);
 watch(folder, () => { confirmed.value = false; });
@@ -47,12 +74,18 @@ watch(folder, () => { confirmed.value = false; });
 const SETUP = { install: 'Not installed yet.', sign_in: 'Sign in to use it.', enable_plugin: 'One step left.', update: 'Needs an update.' };
 /** Before connecting, this sentence is what the owner agrees to: whose account, and what it can reach. */
 const summary = computed(() => {
+    if (installing.value || failed.value) return props.install!.sentence;
     if (connected.value) return props.presence && !props.presence.online ? props.presence.label.split(' · ')[0] : 'Connected';
     if (props.signingIn) return 'Finish signing in on the page that opened.';
-    if (needsSetup.value) return SETUP[props.card.recoveryAction?.kind ?? 'enable_plugin'];
+    if (needsSetup.value) {
+        if (props.install?.phase === 'needs_sign_in' || props.install?.phase === 'ready') return props.install.sentence;
+        return finishing.value ? 'Installing didn’t finish.' : SETUP[props.card.recoveryAction?.kind ?? 'enable_plugin'];
+    }
+    if (props.install?.phase === 'ready') return props.install.sentence;
     if (practice.value) return 'Try it out. Nothing leaves this computer.';
     return `Uses your ${name.value} account and permissions.`;
 });
+const progress = computed(() => props.install?.progress === undefined ? undefined : Math.round(props.install.progress * 100));
 const facts = computed(() => {
     const account = props.card.billingAccountSummary?.replace(/^Managed by your agent · /, '');
     return [
@@ -65,38 +98,65 @@ const facts = computed(() => {
 
 const ready = computed(() => props.userEnabled && (!existingProject.value || confirmed.value));
 
+/** The button is replaced as the row moves on. A keyboard that was on it stays on it. */
+const row = ref<HTMLElement>();
+watch(() => [installing.value, failed.value, needsSetup.value, connected.value, props.signingIn].join(), async () => {
+    const held = row.value?.querySelector('.connect-row__action') === document.activeElement;
+    if (!held) return;
+    await nextTick();
+    row.value?.querySelector<HTMLElement>('button.connect-row__action')?.focus();
+});
+
 function connect() {
     if (ready.value && !props.busy) emit('connect');
 }
 </script>
 
 <template>
-    <article class="connect-row" :aria-labelledby="`${ids}-title`">
+    <article ref="row" class="connect-row" :class="{ 'connect-row--installing': installing }" :aria-labelledby="`${ids}-title`">
         <header class="connect-row__header">
-            <AgentAvatar :agent-key="card.agentKey" :sleeping="presence ? !presence.online : needsSetup" />
-            <div class="connect-row__identity">
-                <h3 :id="`${ids}-title`" class="connect-row__title" :title="fullName">{{ fullName }}</h3>
-                <p class="connect-row__summary" role="status" :title="presence?.label">{{ summary }}</p>
-            </div>
+            <AgentAvatar class="connect-row__avatar" :agent-key="card.agentKey"
+                :sleeping="presence ? !presence.online : needsSetup && !installing" />
+            <h3 :id="`${ids}-title`" class="connect-row__title" :title="fullName">{{ fullName }}</h3>
+            <p class="connect-row__summary" role="status" :title="presence?.label">
+                <UIcon v-if="failed" :name="iconWarning" class="connect-row__warning" aria-hidden="true" />
+                {{ summary }}
+            </p>
             <UButton color="neutral" variant="ghost" size="sm" square :aria-label="`About ${fullName}`" title="Details"
-                data-details :aria-expanded="detailsOpen" :aria-controls="detailsOpen ? `${ids}-details` : undefined"
-                @click="detailsOpen = !detailsOpen">
+                class="connect-row__details" data-details :aria-expanded="detailsOpen"
+                :aria-controls="detailsOpen ? `${ids}-details` : undefined" @click="detailsOpen = !detailsOpen">
                 <UIcon :name="iconMore" class="size-4 transition-transform motion-reduce:transition-none" :class="{ 'rotate-180': detailsOpen }" />
             </UButton>
-            <UButton v-if="card.connectedBindingId" color="neutral" variant="soft" class="connect-row__action"
+            <UButton v-if="installing" color="neutral" variant="soft" class="connect-row__action"
+                :class="{ invisible: !install!.canCancel }" data-cancel-install :aria-label="`Cancel installing ${fullName}`"
+                @click="emit('cancel-install')">Cancel</UButton>
+            <UButton v-else-if="failed" color="primary" variant="soft" class="connect-row__action" data-retry
+                :aria-label="`Try installing ${fullName} again`" :disabled="busy" @click="emit('install', false)">Try again</UButton>
+            <UButton v-else-if="card.connectedBindingId" color="neutral" variant="soft" class="connect-row__action"
                 :aria-label="`Open chat with ${fullName}`" @click="emit('open-chat', card.connectedBindingId)">Open chat</UButton>
             <template v-else-if="needsSetup">
-                <UButton v-if="canSignIn && signingIn" color="neutral" variant="soft" class="connect-row__action"
+                <UButton v-if="signingIn" color="neutral" variant="soft" class="connect-row__action"
                     data-cancel-sign-in aria-label="Cancel sign-in" @click="emit('cancel-sign-in')">Cancel</UButton>
-                <UButton v-else-if="canSignIn" color="primary" class="connect-row__action" data-sign-in
-                    :aria-label="card.recoveryAction!.label" :disabled="busy" @click="emit('sign-in')">Sign in</UButton>
+                <UButton v-else-if="installLabel" color="primary" :variant="installLabel === 'Connect' ? 'solid' : 'soft'"
+                    class="connect-row__action" data-install :aria-label="`${installLabel} ${fullName}`" :disabled="busy"
+                    :loading="busy" @click="emit('install', installLabel === 'Connect')">{{ installLabel }}</UButton>
+                <UButton v-else-if="canSignIn" color="primary" :variant="app ? 'soft' : 'solid'" class="connect-row__action"
+                    data-sign-in :aria-label="app ? `Sign in to ${fullName}` : card.recoveryAction!.label" :disabled="busy"
+                    @click="emit('sign-in')">Sign in</UButton>
                 <UButton v-else-if="!showSetup" color="neutral" variant="soft" class="connect-row__action" data-setup
                     :aria-label="`Set up ${fullName}`" @click="setupOpen = true">Set up</UButton>
+                <span v-else class="connect-row__action" aria-hidden="true" />
             </template>
             <UButton v-else :color="practice ? 'neutral' : 'primary'" :variant="practice ? 'soft' : 'solid'"
                 class="connect-row__action" data-connect :aria-label="`Connect ${fullName}`"
                 :disabled="!ready || busy" :loading="busy" @click="connect">Connect</UButton>
         </header>
+
+        <div v-if="installing" class="connect-row__progress" role="progressbar" :aria-label="`Installing ${fullName}`"
+            aria-valuemin="0" aria-valuemax="100" :aria-valuenow="progress">
+            <span :class="{ 'connect-row__progress-unknown': progress === undefined }"
+                :style="progress === undefined ? undefined : { inlineSize: `${progress}%` }" />
+        </div>
 
         <p v-if="error" role="alert" class="connect-row__error">{{ error }}</p>
 
@@ -131,14 +191,52 @@ function connect() {
 </template>
 
 <style scoped>
-.connect-row { display: flex; flex-direction: column; gap: 0.75rem; padding: 0.875rem 0; color: var(--md-on-surface); }
+.connect-row { position: relative; display: flex; flex-direction: column; gap: 0.75rem; padding: 0.875rem 0; color: var(--md-on-surface); container-type: inline-size; }
 .connect-row:first-child { padding-top: 0; }
 .connect-row + .connect-row { border-top: var(--md-border-width) solid color-mix(in srgb, var(--md-border-color) 55%, transparent); }
-.connect-row__header { display: flex; align-items: center; gap: 0.5rem; }
-.connect-row__identity { flex: 1; min-width: 0; margin-inline-start: 0.25rem; }
-.connect-row__title { margin: 0; font-size: 1rem; font-weight: 600; line-height: 1.3; overflow-wrap: anywhere; }
-.connect-row__summary { margin: 0; font-size: 0.8125rem; line-height: 1.4; color: var(--md-on-surface-variant); overflow-wrap: anywhere; }
-.connect-row__action { flex: none; min-width: 6.25rem; min-height: 2.25rem; justify-content: center; }
+/* Name over one sentence, beside the bird. The row keeps its height whatever the sentence or button becomes. */
+.connect-row__header {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto auto;
+    grid-template-rows: auto auto;
+    grid-template-areas: 'avatar title details action' 'avatar summary details action';
+    align-content: center;
+    column-gap: 0.5rem;
+    min-height: 3rem;
+}
+.connect-row__avatar { grid-area: avatar; align-self: center; margin-inline-end: 0.25rem; }
+.connect-row__title { grid-area: title; align-self: end; margin: 0; font-size: 1rem; font-weight: 600; line-height: 1.3; overflow-wrap: break-word; }
+.connect-row__summary { grid-area: summary; align-self: start; margin: 0; font-size: 0.8125rem; line-height: 1.4; color: var(--md-on-surface-variant); overflow-wrap: anywhere; }
+.connect-row__warning { width: 0.875rem; height: 0.875rem; margin-inline-end: 0.25rem; vertical-align: -0.125rem; color: var(--md-error); }
+.connect-row__details { grid-area: details; align-self: center; }
+.connect-row__action { grid-area: action; align-self: center; flex: none; min-width: 6.25rem; min-height: 2.25rem; justify-content: center; }
+@container (max-width: 24rem) {
+    .connect-row__header {
+        grid-template-areas: 'avatar title details action' 'avatar summary summary summary';
+        row-gap: 0.125rem;
+    }
+    .connect-row__title { align-self: center; }
+    .connect-row__avatar { align-self: start; }
+    .connect-row__action { min-width: 5.5rem; padding-inline: 0.625rem; }
+}
+.connect-row__progress {
+    position: absolute;
+    inset-inline: 3.25rem 0;
+    bottom: 0.25rem;
+    height: 2px;
+    overflow: hidden;
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--md-primary) 16%, transparent);
+}
+.connect-row__progress span { display: block; height: 100%; border-radius: inherit; background: var(--md-primary); transition: inline-size 400ms ease; }
+.connect-row__progress-unknown { width: 35%; }
+@media (prefers-reduced-motion: no-preference) {
+    .connect-row__progress-unknown { animation: connect-row-working 1.6s ease-in-out infinite; }
+}
+@keyframes connect-row-working {
+    from { transform: translateX(-100%); }
+    to { transform: translateX(290%); }
+}
 .connect-row__setup { display: flex; flex-direction: column; gap: 0.625rem; font-size: 0.8125rem; color: var(--md-on-surface-variant); }
 .connect-row__setup p { margin: 0; }
 .connect-row__consent { display: flex; align-items: flex-start; gap: 0.5rem; font-size: 0.8125rem; overflow-wrap: anywhere; }

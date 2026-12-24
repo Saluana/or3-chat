@@ -85,7 +85,7 @@ async function saveName() {
     }
 }
 const backButton = ref<HTMLButtonElement | null>(null);
-const title = computed(() => view.value === 'devices' ? 'Trusted devices'
+const title = computed(() => view.value === 'devices' ? 'Devices'
     : view.value === 'connection' ? 'Connection' : 'Agent settings');
 
 watch(() => props.threadId, () => {
@@ -287,7 +287,7 @@ async function disconnect() {
                         @update:model-value="run(() => session.setPaused(binding!.id, $event))" />
                 </div>
                 <button type="button" class="agent-settings__row" data-devices @click="go('devices')">
-                    <span class="agent-settings__row-title">Trusted devices</span>
+                    <span class="agent-settings__row-title">Devices</span>
                     <UIcon :name="iconNext" class="agent-settings__icon" aria-hidden="true" />
                 </button>
                 <div v-if="confirmingDisconnect" class="agent-settings__confirm">
@@ -303,16 +303,7 @@ async function disconnect() {
                 </button>
             </div>
 
-            <AgentTrustedDevicesPanel v-else :devices="session.state.devices" :agent-name="binding.displayName"
-                :agent-id="binding.id" :computer-name="binding.hostName" :pairing="session.state.pairing"
-                :remote-available="session.state.host?.remoteAccessAvailable"
-                :remote-enabled="session.state.host?.hostRemoteEnabled" :busy="busy" :error="error"
-                @remove-device="run(() => session.removeDevice($event))"
-                @start-pairing="run(() => session.startPairing($event, [binding!.id]))"
-                @approve-pairing="(id, code) => run(() => session.approvePairing(id, code))"
-                @cancel-pairing="run(() => session.cancelPairing($event))"
-                @set-remote="run(() => session.setRemoteEnabled($event))"
-                @stop-all="run(() => session.stopAllRemote())" />
+            <AgentTrustedDevicesPanel v-else :computer-name="binding.hostName" />
 
             <p v-if="error && view !== 'devices'" role="alert" class="agent-settings__error">{{ error }}</p>
         </div>
