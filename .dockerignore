@@ -31,3 +31,6 @@ tests
 .or3-plugin-dev/
 npm-debug.log*
 bun-error.log*
+
+# The Mac app and its build output are not part of the server image.
+desktop
