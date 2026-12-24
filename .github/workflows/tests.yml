@@ -75,6 +75,14 @@ jobs:
         if: github.event_name != 'workflow_dispatch'
         with:
           filters: |
+            iroh_web:
+              - 'packages/agent-link/iroh-web/**'
+              - '.github/workflows/tests.yml'
+            agent_link:
+              - 'packages/agent-link/**'
+              - 'packages/agent-connector/**'
+              - 'desktop/test/**'
+              - '.github/workflows/tests.yml'
             banned_imports:
               - 'app/**'
               - 'server/**'
@@ -149,6 +157,13 @@ jobs:
           OR3_DOCKER_PROFILE=clerk-sqlite-s3 bun scripts/release/check-lock-drift.mjs
       - name: Check Nitro storage profile isolation
         run: bunx vitest run --project=integration tests/integration/nitro-storage-profile.test.ts
+      # The browser's iroh build is committed. This catches a source or output changed without a rebuild.
+      - name: Check the committed iroh build against its source
+        if: github.event_name == 'workflow_dispatch' || steps.changes.outputs.iroh_web == 'true'
+        run: sh packages/agent-link/iroh-web/build.sh --check
+      - name: Test device linking and the desktop control socket
+        if: github.event_name == 'workflow_dispatch' || steps.changes.outputs.agent_link == 'true'
+        run: node --experimental-strip-types --test packages/agent-link/test/*.test.ts desktop/test/control.test.mjs
       - name: Check banned provider imports
         if: github.event_name == 'workflow_dispatch' || steps.changes.outputs.banned_imports == 'true'
         run: bash scripts/check-banned-imports.sh
