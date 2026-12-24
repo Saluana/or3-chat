@@ -57,19 +57,25 @@ env:
   OR3_BACKGROUND_STREAMING_ENABLED: 'false'
 
 jobs:
-  core:
-    name: Core checks
+  changes:
+    name: Detect changed paths
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 5
     outputs:
+      banned_imports: ${{ steps.changes.outputs.banned_imports }}
+      browser: ${{ steps.changes.outputs.browser }}
+      recovery: ${{ steps.changes.outputs.recovery }}
       runtime: ${{ steps.changes.outputs.runtime }}
+      cloud: ${{ steps.changes.outputs.cloud }}
+      plugin_runtime: ${{ steps.changes.outputs.plugin_runtime }}
     steps:
-      # paths-filter compares push events against the repository's default
-      # branch. A depth-1 checkout makes it repeatedly deepen both refs and can
-      # fail before any project check runs; fetch the history once instead.
+      # On pull_request, paths-filter reads changed files from the GitHub API and
+      # needs no git history. On push, it compares against the default branch, so
+      # fetch history once here rather than in every downstream job.
       - uses: actions/checkout@v7
+        if: github.event_name != 'workflow_dispatch'
         with:
-          fetch-depth: 0
+          fetch-depth: ${{ github.event_name == 'pull_request' && 1 || 0 }}
       - uses: dorny/paths-filter@v4
         id: changes
         if: github.event_name != 'workflow_dispatch'
@@ -134,108 +140,6 @@ jobs:
               - 'server/**'
               - 'shared/**'
               - 'tests/plugin-runtime/**'
-      - uses: actions/setup-node@v7
-        with:
-          node-version: "24.24.0"
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: 1.5.0
-      - run: bun install --frozen-lockfile
-      - name: Install optional billing dependency for source lint
-        run: bun install --cwd packages/hosted-billing --frozen-lockfile
-      - name: Check fixed-profile Docker lockfiles
-        run: |
-          bun scripts/release/check-lock-drift.mjs
-          OR3_DOCKER_PROFILE=clerk-sqlite-s3 bun scripts/release/check-lock-drift.mjs
-      - name: Check Nitro storage profile isolation
-        run: bunx vitest run --project=integration tests/integration/nitro-storage-profile.test.ts
-      - name: Check banned provider imports
-        if: github.event_name == 'workflow_dispatch' || steps.changes.outputs.banned_imports == 'true'
-        run: bash scripts/check-banned-imports.sh
-      - name: Check documentation
-        run: bun run check:docs
-      - name: Lint changed source files
-        env:
-          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          PUSH_BEFORE_SHA: ${{ github.event.before }}
-          # Type-aware ESLint over a large changed-file set exceeds the default
-          # V8 heap (exit 134), as the type-check step below also does.
-          NODE_OPTIONS: --max-old-space-size=6144
-        run: |
-          set -euo pipefail
-          base_sha="${PR_BASE_SHA:-${PUSH_BEFORE_SHA:-}}"
-          if [ -z "$base_sha" ] || ! git cat-file -e "$base_sha^{commit}" 2>/dev/null; then
-            base_sha="$(git rev-parse HEAD^ 2>/dev/null || git rev-parse HEAD)"
-          fi
-          mapfile -t files < <(
-            git diff --name-only --diff-filter=ACMR "$base_sha...HEAD" -- \
-              '*.js' '*.jsx' '*.mjs' '*.cjs' '*.ts' '*.tsx' '*.vue'
-          )
-          if ((${#files[@]} == 0)); then
-            echo 'No changed JavaScript or TypeScript source files to lint.'
-          else
-            bun run lint:changed -- "${files[@]}"
-          fi
-      - name: Type-check application and run core tests in parallel
-        run: |
-          set +e
-          # The type-check shares the runner with the core tests; the default V8 heap
-          # can abort it (exit 134) on a large project graph.
-          NODE_OPTIONS=--max-old-space-size=6144 bun run type-check > "$RUNNER_TEMP/type-check.log" 2>&1 &
-          typecheck_pid=$!
-          bun run test
-          test_status=$?
-          wait "$typecheck_pid"
-          typecheck_status=$?
-          set -e
-          cat "$RUNNER_TEMP/type-check.log"
-          if [ "$test_status" -ne 0 ] || [ "$typecheck_status" -ne 0 ]; then
-            echo "Core tests exit=$test_status; type-check exit=$typecheck_status" >&2
-            exit 1
-          fi
-
-      - name: Install Chromium for browser checks
-        if: github.event_name == 'workflow_dispatch' || steps.changes.outputs.browser == 'true' || steps.changes.outputs.recovery == 'true'
-        # The runner image already has Chromium's libraries. --with-deps adds
-        # optional fonts from the Ubuntu mirror, which can stall this job past
-        # its timeout; these behavioral suites do not depend on those fonts.
-        run: bunx playwright install --only-shell chromium
-      - name: Check local backup, draft recovery, and original-message navigation
-        if: github.event_name == 'workflow_dispatch' || steps.changes.outputs.recovery == 'true'
-        run: bun run test:e2e:journeys tests/e2e/persistent-projects.spec.ts --grep @workspace-recovery --workers=1 --retries=0
-      - name: Verify chat tool lifecycle and recovery
-        if: github.event_name == 'workflow_dispatch' || steps.changes.outputs.browser == 'true'
-        id: chat_tools
-        run: bun run test:e2e:chat-tools
-      - name: Verify authenticated Cloud tools and claim settlement
-        if: github.event_name == 'workflow_dispatch' || steps.changes.outputs.browser == 'true'
-        run: bun run test:e2e:chat-tools:cloud
-      - name: Verify OpenAI adapter and provider credential isolation
-        if: github.event_name == 'workflow_dispatch' || steps.changes.outputs.browser == 'true'
-        run: bun run test:e2e:openai-adapter
-      - uses: actions/upload-artifact@v7
-        if: always() && (steps.chat_tools.outcome == 'success' || steps.chat_tools.outcome == 'failure')
-        with:
-          name: chat-tool-reliability
-          path: |
-            test-results/chat-tools
-            test-results/chat-tools-cloud
-            output/openai-adapter-e2e
-          if-no-files-found: error
-
-  contracts:
-    name: Contracts and compatibility
-    runs-on: ubuntu-latest
-    timeout-minutes: 25
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-      - uses: dorny/paths-filter@v4
-        id: changes
-        if: github.event_name != 'workflow_dispatch'
-        with:
-          filters: |
             cloud:
               - '.github/workflows/tests.yml'
               - 'bun.lock'
@@ -266,41 +170,334 @@ jobs:
               - 'planning/complete/plugin-runtime-v2/**'
               - 'nuxt.config.ts'
               - 'vitest.config.ts'
+
+  core-lint-typecheck:
+    name: Core lint, docs, and type-check
+    needs: changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      # Changed-file lint diffs "$base_sha...HEAD", so retain full history only here.
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
       - uses: actions/setup-node@v7
         with:
           node-version: "24.24.0"
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.5.0
+      - name: Restore Bun package cache
+        id: bun_cache
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/.bun/install/cache
+          key: bun-clean-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bun.lock', 'packages/hosted-billing/bun.lock') }}
+          restore-keys: bun-clean-v2-${{ runner.os }}-${{ runner.arch }}-
+      # Only this job saves the cache. Keep postinstall patches off Bun's
+      # hardlinked cache files so future installs start from pristine packages.
+      - run: bun install --frozen-lockfile --backend=copyfile
+      - name: Install optional billing dependency for source lint
+        run: bun install --cwd packages/hosted-billing --frozen-lockfile
+      # Save shared caches only on branch pushes so pull requests never evict each other.
+      - name: Save Bun package cache
+        if: github.event_name == 'push' && steps.bun_cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: ~/.bun/install/cache
+          key: ${{ steps.bun_cache.outputs.cache-primary-key }}
+      - name: Check fixed-profile Docker lockfiles
+        run: |
+          bun scripts/release/check-lock-drift.mjs
+          OR3_DOCKER_PROFILE=clerk-sqlite-s3 bun scripts/release/check-lock-drift.mjs
+      - name: Check Nitro storage profile isolation
+        run: bunx vitest run --project=integration tests/integration/nitro-storage-profile.test.ts
+      - name: Check banned provider imports
+        if: github.event_name == 'workflow_dispatch' || needs.changes.outputs.banned_imports == 'true'
+        run: bash scripts/check-banned-imports.sh
+      - name: Check documentation
+        run: bun run check:docs
+      - name: Lint changed source files
+        env:
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE_SHA: ${{ github.event.before }}
+          # Type-aware ESLint over a large changed-file set exceeds the default
+          # V8 heap (exit 134), as the type-check step below also does.
+          NODE_OPTIONS: --max-old-space-size=6144
+        run: |
+          set -euo pipefail
+          base_sha="${PR_BASE_SHA:-${PUSH_BEFORE_SHA:-}}"
+          if [ -z "$base_sha" ] || ! git cat-file -e "$base_sha^{commit}" 2>/dev/null; then
+            base_sha="$(git rev-parse HEAD^ 2>/dev/null || git rev-parse HEAD)"
+          fi
+          mapfile -t files < <(
+            git diff --name-only --diff-filter=ACMR "$base_sha...HEAD" -- \
+              '*.js' '*.jsx' '*.mjs' '*.cjs' '*.ts' '*.tsx' '*.vue'
+          )
+          if ((${#files[@]} == 0)); then
+            echo 'No changed JavaScript or TypeScript source files to lint.'
+          else
+            bun run lint:changed -- "${files[@]}"
+          fi
+      - name: Type-check application
+        env:
+          NODE_OPTIONS: --max-old-space-size=6144
+        run: bun run type-check
+
+  core-tests:
+    name: Core tests (${{ matrix.shard }}/4)
+    needs: changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24.24.0"
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.5.0
+      - name: Restore Bun package cache
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/.bun/install/cache
+          key: bun-clean-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bun.lock', 'packages/hosted-billing/bun.lock') }}
+          restore-keys: bun-clean-v2-${{ runner.os }}-${{ runner.arch }}-
       - run: bun install --frozen-lockfile
-      - name: Verify source secret-store setup and custody lifecycle
-        run: bun run test:e2e:source-secrets
-      - name: Run script tests
-        run: bun run test:scripts
-      - name: Run release policy tests
-        run: bun run test:release-policy
-      - name: Run skills package tests
-        working-directory: packages/or3-skills
-        run: bun run test:all
+      - name: Run core tests shard ${{ matrix.shard }}/4
+        run: >-
+          bunx vitest run --project=core-node --project=core-app --project=app-integration
+          --shard=${{ matrix.shard }}/${{ strategy.job-total }}
+          --reporter=dot --silent=passed-only --hideSkippedTests
+
+  browser-e2e:
+    name: Browser E2E (${{ matrix.label }})
+    needs: changes
+    if: github.event_name == 'workflow_dispatch' || needs.changes.outputs.browser == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - suite: chat-tools
+            label: Chat tools
+            command: bun run test:e2e:chat-tools
+            artifact_path: test-results/chat-tools
+          - suite: chat-tools-cloud
+            label: Cloud chat tools
+            command: bun run test:e2e:chat-tools:cloud
+            artifact_path: test-results/chat-tools-cloud
+          - suite: openai-adapter
+            label: OpenAI adapter
+            command: bun run test:e2e:openai-adapter
+            artifact_path: output/openai-adapter-e2e
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24.24.0"
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.5.0
+      - name: Restore Bun package cache
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/.bun/install/cache
+          key: bun-clean-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bun.lock', 'packages/hosted-billing/bun.lock') }}
+          restore-keys: bun-clean-v2-${{ runner.os }}-${{ runner.arch }}-
+      - run: bun install --frozen-lockfile
+      - name: Resolve Playwright version
+        id: playwright_version
+        run: echo "version=$(node -p "require('./node_modules/@playwright/test/package.json').version")" >> "$GITHUB_OUTPUT"
+      - name: Restore Chromium
+        id: chromium_cache
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-chromium-shell-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright_version.outputs.version }}
+      - name: Install Chromium for browser checks
+        if: steps.chromium_cache.outputs.cache-hit != 'true'
+        # The runner image already has Chromium's libraries. --with-deps adds
+        # optional fonts from the Ubuntu mirror, which can stall this job past
+        # its timeout; these behavioral suites do not depend on those fonts.
+        run: bunx playwright install --only-shell chromium
+      - name: Save Chromium
+        if: github.event_name == 'push' && matrix.suite == 'chat-tools' && steps.chromium_cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: ~/.cache/ms-playwright
+          key: ${{ steps.chromium_cache.outputs.cache-primary-key }}
+      - name: Run ${{ matrix.label }} browser suite
+        id: suite
+        run: ${{ matrix.command }}
+      - uses: actions/upload-artifact@v7
+        if: always() && (steps.suite.outcome == 'success' || steps.suite.outcome == 'failure')
+        with:
+          name: chat-tool-reliability-${{ matrix.suite }}
+          path: ${{ matrix.artifact_path }}
+          if-no-files-found: error
+
+  browser-recovery:
+    name: Browser E2E (Workspace recovery)
+    needs: changes
+    if: github.event_name == 'workflow_dispatch' || needs.changes.outputs.recovery == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24.24.0"
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.5.0
+      - name: Restore Bun package cache
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/.bun/install/cache
+          key: bun-clean-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bun.lock', 'packages/hosted-billing/bun.lock') }}
+          restore-keys: bun-clean-v2-${{ runner.os }}-${{ runner.arch }}-
+      - run: bun install --frozen-lockfile
+      - name: Resolve Playwright version
+        id: playwright_version
+        run: echo "version=$(node -p "require('./node_modules/@playwright/test/package.json').version")" >> "$GITHUB_OUTPUT"
+      - name: Restore Chromium
+        id: chromium_cache
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-chromium-shell-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright_version.outputs.version }}
+      - name: Install Chromium for browser checks
+        if: steps.chromium_cache.outputs.cache-hit != 'true'
+        run: bunx playwright install --only-shell chromium
+      - name: Check local backup, draft recovery, and original-message navigation
+        run: bun run test:e2e:journeys tests/e2e/persistent-projects.spec.ts --grep @workspace-recovery --workers=1 --retries=0
+
+  # Blocking aggregator gate: preserves the single `Core checks` status check
+  # and `needs: core` contract for `dev-image`, while failing closed if any
+  # parallel lane failed, was cancelled, or was unexpectedly skipped.
+  core:
+    name: Core checks
+    if: always()
+    needs: [changes, core-lint-typecheck, core-tests, browser-e2e, browser-recovery]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      runtime: ${{ needs.changes.outputs.runtime }}
+    steps:
+      - name: Require all applicable core lanes to pass
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          echo "$RESULTS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
+          echo "$RESULTS" | jq -e --arg ev "$EVENT_NAME" '
+            .changes.outputs as $gates
+            | all(to_entries[];
+                .value.result == "success"
+                or (.key == "browser-e2e" and .value.result == "skipped" and $ev != "workflow_dispatch" and $gates.browser != "true")
+                or (.key == "browser-recovery" and .value.result == "skipped" and $ev != "workflow_dispatch" and $gates.recovery != "true"))
+          ' > /dev/null
+
+  contracts:
+    name: Contracts and compatibility
+    needs: changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24.24.0"
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.5.0
+      - name: Restore Bun package cache
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/.bun/install/cache
+          key: bun-clean-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bun.lock', 'packages/hosted-billing/bun.lock') }}
+          restore-keys: bun-clean-v2-${{ runner.os }}-${{ runner.arch }}-
+      - run: bun install --frozen-lockfile
+      - name: Run core contract test suites in parallel
+        run: |
+          set -euo pipefail
+          log_dir="$(mktemp -d)"
+          declare -A names logs
+          started() { logs[$!]="$log_dir/$1"; names[$!]="$2"; }
+
+          ( bun run test:e2e:source-secrets ) > "$log_dir/source-secrets" 2>&1 &
+          started source-secrets "Verify source secret-store setup and custody lifecycle"
+
+          ( bun run test:scripts ) > "$log_dir/scripts" 2>&1 &
+          started scripts "Run script tests"
+
+          ( bun run test:release-policy ) > "$log_dir/release-policy" 2>&1 &
+          started release-policy "Run release policy tests"
+
+          ( cd packages/or3-skills && bun run test:all ) > "$log_dir/skills" 2>&1 &
+          started skills "Run skills package tests"
+
+          failed=0
+          for _ in "${!names[@]}"; do
+            status=0
+            wait -n -p pid || status=$?
+            echo "::group::${names[$pid]} (exit $status)"
+            cat "${logs[$pid]}"
+            echo "::endgroup::"
+            if [ "$status" -ne 0 ]; then
+              echo "::error::${names[$pid]} failed with exit code $status"
+              failed=1
+            fi
+          done
+          exit "$failed"
       - name: Check Cloud package contracts
-        if: github.event_name == 'workflow_dispatch' || steps.changes.outputs.cloud == 'true'
+        if: github.event_name == 'workflow_dispatch' || needs.changes.outputs.cloud == 'true'
         run: |
           bun run release:cloud:check
           bun run --cwd packages/or3-cloud check:smoke
       - name: Prepare plugin declarations
-        if: github.event_name == 'workflow_dispatch' || steps.changes.outputs.plugin_runtime == 'true'
+        if: github.event_name == 'workflow_dispatch' || needs.changes.outputs.plugin_runtime == 'true'
         run: bunx nuxt prepare
       - name: Check plugin compatibility ledger and snapshots
-        if: github.event_name == 'workflow_dispatch' || steps.changes.outputs.plugin_runtime == 'true'
+        if: github.event_name == 'workflow_dispatch' || needs.changes.outputs.plugin_runtime == 'true'
         run: bun run plugin-runtime:compatibility:check
-      - name: Run plugin compatibility contracts
-        if: github.event_name == 'workflow_dispatch' || steps.changes.outputs.plugin_runtime == 'true'
-        run: bun run test:plugin-compatibility
-      - name: Compile plugin compatibility fixtures
-        if: github.event_name == 'workflow_dispatch' || steps.changes.outputs.plugin_runtime == 'true'
+      - name: Run plugin compatibility contracts and compile fixtures in parallel
+        if: github.event_name == 'workflow_dispatch' || needs.changes.outputs.plugin_runtime == 'true'
         run: |
-          bun run plugin-runtime:examples:check
-          bun run plugin-runtime:external-v1:check
+          set -euo pipefail
+          log_dir="$(mktemp -d)"
+          declare -A names logs
+          started() { logs[$!]="$log_dir/$1"; names[$!]="$2"; }
+
+          ( bun run test:plugin-compatibility ) > "$log_dir/plugin-compat" 2>&1 &
+          started plugin-compat "Run plugin compatibility contracts"
+
+          ( bun run plugin-runtime:examples:check ) > "$log_dir/examples" 2>&1 &
+          started examples "Compile V1/V2 plugin example fixtures"
+
+          ( bun run plugin-runtime:external-v1:check ) > "$log_dir/external-v1" 2>&1 &
+          started external-v1 "Compile external V1 plugin fixtures"
+
+          failed=0
+          for _ in "${!names[@]}"; do
+            status=0
+            wait -n -p pid || status=$?
+            echo "::group::${names[$pid]} (exit $status)"
+            cat "${logs[$pid]}"
+            echo "::endgroup::"
+            if [ "$status" -ne 0 ]; then
+              echo "::error::${names[$pid]} failed with exit code $status"
+              failed=1
+            fi
+          done
+          exit "$failed"
 
   dev-image:
     name: Development image
