@@ -157,7 +157,7 @@ const linked = computed(() => {
                 <template v-if="link.phase === 'waiting'">
                     <p class="devices__waiting">
                         <span class="devices__pulse" aria-hidden="true" />
-                        Open OR3 on your other device and go to Agents.
+                        Open OR3 on your other device, then choose Link your device.
                     </p>
                     <p class="devices__muted">
                         {{ bridge ? 'OR3 opened in your browser so your other device can find this Mac. Sign in there if asked.' :

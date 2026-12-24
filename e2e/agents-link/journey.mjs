@@ -319,7 +319,7 @@ export async function journey({ origin, relayUrl, dir, out, mode, result, marker
         await shot('20-restarted');
         pass('site outage and restart');
 
-        const openChat = async (page, reload) => {
+        const openChat = async (page, reload, name = reload ? 'reload' : 'tab') => {
             const start = performance.now();
             if (reload) await page.reload({ timeout: 120000 });
             else await page.goto('/chat', { timeout: 120000 });
@@ -331,9 +331,11 @@ export async function journey({ origin, relayUrl, dir, out, mode, result, marker
                 await page.locator('.agent-open').first().click();
             }
             await chat.waitFor();
-            timed(reload ? 'reload' : 'tab', start);
+            timed(name, start);
         };
+        // The first one also waits for the restarted development site to build its pages.
         await openChat(b, true);
+        await openChat(b, true, 'reloadWarm');
         await shot('21-reload');
         const tab = await b.context().newPage();
         await openChat(tab, false);

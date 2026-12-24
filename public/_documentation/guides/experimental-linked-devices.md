@@ -12,12 +12,11 @@ Use the agents on your computer from another device, in the ordinary OR3 web app
 - The same OR3 account on both devices.
 - [OR3 for Mac](/documentation/guides/experimental-mac-app) with an agent connected, or the terminal connector ([see below](#without-the-mac-app)).
 - On the Mac, the **OR3 site** setting points to your site. It is under **Settings**, then **Advanced**.
-- On the other device, **Agents** turned on in **Settings → Experimental**.
 
 ## Link
 
 1. On the Mac, open **Link your device** and choose the **Link your device** button. Your browser opens a page on your OR3 site. Sign in if asked. It says **This computer is ready to link.**
-2. On the other device, open OR3, sign in and open **Agents**. It says **A computer is ready to link.** Choose **Link your device**.
+2. On the other device, open OR3 and sign in. It says **A computer is ready to link.** Choose **Link your device**. You can also find it under **Agents**.
 3. Both show a six-digit code. Check that they match.
 4. On the Mac, choose **Allow** in the macOS dialog. Choose **Cancel** if the codes differ, or if you didn't start this.
 

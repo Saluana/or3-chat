@@ -202,7 +202,7 @@ describe('linking and devices', () => {
         await wrapper.get('[data-link-device]').trigger('click');
         await see(() => expect(bridge.opened).toHaveLength(1));
         expect(bridge.opened[0]).toContain('https://or3.example/agents/link#offer=');
-        expect(wrapper.text()).toContain('Open OR3 on your other device and go to Agents.');
+        expect(wrapper.text()).toContain('Open OR3 on your other device, then choose Link your device.');
 
         const attempt = host.device().link(offerIn(bridge.opened[0]!), 'Safari on iPad');
         const code = await attempt.code;
