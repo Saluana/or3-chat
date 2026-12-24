@@ -57,6 +57,19 @@ Approving needs all of these: the device's own switch (off at first, turned on b
 
 Answers and events for a device go through an allow-list (`remote/device-view.ts`). Paths, accounts, the computer's id, other devices and agents that aren't shared are left out. What an agent itself writes is not altered, so paths in its messages are visible.
 
+## The Mac app's workspace window (`providers/this-mac`, `remote/mac-questions.ts`, `desktop/src/workspace.m`)
+
+Off by default (`workspaceAgents`) until somebody outside the project has reviewed it. The app shows the OR3 server's own pages in a second web view. That view shares nothing with the one that has the app's bridge: its own scripts, message handler and data store, one store for each server.
+
+When it is on, the page is a linked device like any other. It uses the same handshake, signed sends, allow-list and limits. What differs:
+
+- **The pipe** goes through the shell and the connector's private socket instead of a relay. The shell takes messages only from the top frame at exactly the chosen address, and it tells the connector that address. A page that claims another origin in the handshake is refused.
+- **Linking** has no code, because both ends are this Mac. macOS asks **Let example.com use the agents on this Mac?** A new yes for the same address replaces the one before it.
+- **Unlocking and approving** ask macOS for Touch ID or the Mac's password. On a Mac without a password it is a plain dialog. An approval first shows the whole action. One longer than 3,000 characters has to be answered on the app's own screens.
+- The connector writes every word that is asked. A question appears only while that page is in front, one at a time, and three refusals in a row mean a minute of silence. A page can start a question but not answer it.
+
+Signing in uses `ASWebAuthenticationSession` with PKCE (S256) and a random state. The one-minute code is bound to the server's address and works once, and the page's own session is separate from the browser's.
+
 ## Taking it back
 
 Removing a device, changing it, pausing, switching access off and **Stop all** end live connections at once. Each is committed to disk first. A device's revision is also in a separate sealed file (`authority.fence`), so a database restored from before a change can't bring that device back.
@@ -71,10 +84,11 @@ Limits: 32 devices, 8 connections for each, 64 KiB messages.
 - **Overwriting keys in JavaScript is best effort.** The engine or WebAssembly may hold copies.
 - **"Only yes or no" is a list of English words.** Another language gets through as an ordinary message. It can't press the approval, but an agent that reads chat text as permission might accept it.
 - **The terminal's Allow** needs a terminal and the code, which stops pages and devices. A program running as the same user could fake a terminal.
+- **The server behind the workspace window** is trusted like any website the person links on. While unlocked its code can read and send, and it can choose when to ask. It can't approve without macOS showing the action.
 - **The relay sees** both addresses, when they talk and how much. OR3's server sees who opens offers. With OR3's own relay it is also told each computer's and each open page's iroh ID, so it can say who may use the relay. Those IDs give no access.
 - **A computer clock that jumps** more than two minutes makes sends fail until the device reconnects.
 - **The first IK message has no forward secrecy.** It holds only the device's public key. Someone who later steals the computer's channel key could learn from a recording which device connected, but not what was said.
 
 ## Tests
 
-`agent-connector/test/core/linked-attacks.test.ts` tries each attack above. `linked-devices.test.ts` covers ordinary use and `agent-link/test/secure.test.ts` the pieces. `agent-connector/test/browser/linked.mjs` runs real browsers over iroh. `iroh-web/test/vectors.mjs` checks snow against published Noise vectors.
+`agent-connector/test/core/linked-attacks.test.ts` tries each attack above. `linked-devices.test.ts` covers ordinary use and `agent-link/test/secure.test.ts` the pieces. `agent-connector/test/browser/linked.mjs` runs real browsers over iroh. `agent-connector/test/core/linked-window.test.ts` and `desktop/test/workspace.mjs` cover the workspace window, the second with pages that try to get out of it. `iroh-web/test/vectors.mjs` checks snow against published Noise vectors.

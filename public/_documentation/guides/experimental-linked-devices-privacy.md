@@ -16,9 +16,12 @@ A device that you allowed at your computer can read and send to the agents you g
 | The relay | See network addresses, when you talk and how much. Block the connection | Read, change or replay messages |
 | A linked device someone picks up | Read your chats, unless **Also lock reading** is on | Send without your passkey or PIN |
 | The OR3 website's own code, or a harmful plugin in it | Read chats open on a linked device, and send while it is unlocked. It could also mislead you | Link another device, install agents, change access, send while locked, approve without your passkey, or carry on after you remove the device |
+| The OR3 server your Mac app shows in its window | Everything in your workspace there, and what you type into its pages. It learns that you use the Mac app | Read your agent chats, reach your agents, open files, or change the app. Its pages run apart from the app's own screens |
 | Your computer, or the agent itself | Everything the agent can do | OR3 cannot protect you from this |
 
-Whoever runs or breaks into the server that serves the website controls the website's code. That line is the price of using the normal web app. **Only link devices on an OR3 site you trust.** The Mac app carries its own screens, so a hacked website does not reach your Mac that way.
+Whoever runs or breaks into the server that serves the website controls the website's code. That line is the price of using the normal web app. **Only link devices on an OR3 site you trust.** The Mac app carries its own screens for agents, installing, approving and linking. Your server's pages run in a separate view that has none of those rights, so a hacked website does not reach your Mac that way.
+
+The app can also let those pages use your agents, like a linked device does. That is off, and no setting turns it on, until somebody outside the project has reviewed it.
 
 ## What it does not protect against
 
@@ -31,7 +34,7 @@ Whoever runs or breaks into the server that serves the website controls the webs
 
 ## Also worth knowing
 
-- Your OR3 server learns that your account offered to link a computer. If you use your own relay, the server is also told a connection ID for the computer and for each open page, so the relay knows whom to let in. Those IDs give no access to anything.
+- Your OR3 server learns that your account offered to link a computer. The server is also told a connection ID for the computer and for each open page, so the relay knows whom to let in. Those IDs give no access to anything.
 - Removing a device ends its access right away. What it already saw can't be taken back.
 - A passkey does not encrypt anything by itself. The computer checks it before it accepts a message.
 - We wrote no cryptography of our own. The encryption uses the Noise protocol through the `snow` library, which has had no formal audit that we know of.

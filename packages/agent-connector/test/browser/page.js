@@ -4,7 +4,7 @@ import { canUsePasskey, createLinkedSupport, nameThisDevice } from '../../../age
 
 const relayUrl = new URLSearchParams(location.search).get('relay');
 let offers = [];
-setLinkedSupport(createLinkedSupport({ relayUrl, readOffers: async () => ({ offers }) }));
+setLinkedSupport(createLinkedSupport({ relayUrl: async () => relayUrl, readOffers: async () => ({ offers }) }));
 const linked = useLinkedConnection();
 const events = [];
 const result = (work) => work.then((value) => ({ value }), (error) => ({ status: error.status, code: error.code }));

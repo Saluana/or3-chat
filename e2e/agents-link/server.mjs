@@ -7,15 +7,13 @@
  */
 import { chromium, expect } from '@playwright/test';
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
-import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
-import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { unzipSync, strFromU8 } from 'fflate';
 import { JournalStore } from '../../packages/agent-connector/src/storage/index.ts';
 import { account, setupPin } from './journey.mjs';
-import { env, launch, siteStack, stopAll, until } from './stack.mjs';
+import { env, forgetMac, launch, siteStack, stopAll, until } from './stack.mjs';
 
 process.umask(0o077);
 const [, , binary, output, bundle, provider] = process.argv;
@@ -268,7 +266,5 @@ try {
     await browser?.close().catch(() => {});
     await stopAll();
     rmSync(dir, { recursive: true, force: true });
-    const settings = 'net.or3.check.' + createHash('sha256').update(data).digest('hex').slice(0, 12);
-    try { execFileSync('defaults', ['delete', settings], { stdio: 'ignore' }); } catch { /* Never written. */ }
-    rmSync(join(homedir(), 'Library/Preferences', settings + '.plist'), { force: true });
+    forgetMac(data);
 }

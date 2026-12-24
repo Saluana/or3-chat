@@ -12,6 +12,19 @@ The practice agent keeps session IDs in memory. An existing session fails to res
 
 The output directory keeps 390 and 1280 px screenshots, millisecond timings in `results.json`, and a search record in `privacy.json`. A synced ordinary chat must be found in both the site's SQLite data and a SQLite backup. Agent markers must be absent from the entire site data directory, including logs and relay output. The runner stops its processes and deletes the temporary homes, credentials and databases on completion or interruption.
 
+## A server of your own, from nothing to two devices
+
+With this checkout's Nuxt dev server stopped, run
+
+```sh
+PLAYWRIGHT_BROWSERS_PATH=/path/to/browsers node e2e/agents-link/server.mjs /path/to/iroh-relay /private/tmp/or3-server-results \
+    /path/to/Check.app /path/to/or3-provider-basic-auth/dist/module.mjs
+```
+
+An admin sets up a relay in the browser. The check has to name each thing that can go wrong: a name that leads nowhere, no relay, an old secret, and a relay that can't reach OR3. Then the Mac app signs in through that browser, uses the practice agent in the server's own page, and links a second browser without opening one on the Mac. Signing out in the browser must leave the app signed in.
+
+Leave out the last two arguments to run only the admin's part. The provider is an or3-provider-basic-auth build that has app sign-in. The relay runs from the downloaded folder's secret, but directly and without Docker, so the gate and certificates are not covered here.
+
 ## Packaged Mac app with two browsers
 
 On an Apple Silicon Mac, build a signed check app following the [desktop instructions](../../desktop/README.md#verify-without-an-account). With this checkout’s Nuxt dev server stopped, run
@@ -20,6 +33,6 @@ On an Apple Silicon Mac, build a signed check app following the [desktop instruc
 PLAYWRIGHT_BROWSERS_PATH=/path/to/browsers node e2e/agents-link/mac.mjs /path/to/Check.app /path/to/iroh-relay /private/tmp/or3-mac-link-results
 ```
 
-This runs the packaged connector, local site and relay. It opens the check app with `open --args -siteOrigin` on both launches. The check app passes the local link address to a signed-in Chromium context. A second context on the same account starts with Agents off. The runner compares the codes in both windows before giving the shell the device’s six digits. Only the check build with `OR3_CHECK_ALLOW_DEVICE=1` can accept the matching device prompt this way. It never clicks a real macOS dialog or uses the default browser.
+This runs the packaged connector, local site and relay. It opens the check app with `open --args -siteOrigin` on both launches and chooses **Use without an account**, so the offer goes through the browser. The check app passes the local link address to a signed-in Chromium context. A second context on the same account starts with Agents off. The runner compares the codes in both windows before giving the shell the device’s six digits. Only the check build with `OR3_CHECK_ALLOW_DEVICE=1` can accept the matching device prompt this way. It never clicks a real macOS dialog or uses the default browser.
 
 The journey sets a PIN, sends from both windows, quits, holds the first message of a new practice chat, relaunches, unlocks, checks both saved conversations and removes the device in the app. The output directory contains Mac web view snapshots, 1280 px browser screenshots and timings in `mac-results.json`. Keep it private because the screenshots include a short-lived practice code. Temporary homes and account data are removed on exit.

@@ -15,6 +15,8 @@ window.checkMac = async (step) => {
     const chat = visible('.chat-container-root:has(.agent-name)');
     switch (step) {
         case 'site':
+            // Nobody signs in here.
+            click(visible('[data-without-account]'));
             if (visible('.desktop-screen [data-chats]')) return (await bridge.settings()).siteOrigin;
             break;
         case 'practice': {

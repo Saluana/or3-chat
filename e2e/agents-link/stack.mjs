@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
-import { randomBytes, randomInt } from 'node:crypto';
+import { execFileSync, spawn } from 'node:child_process';
+import { createHash, randomBytes, randomInt } from 'node:crypto';
 import { once } from 'node:events';
-import { mkdirSync, openSync, closeSync, writeFileSync } from 'node:fs';
+import { mkdirSync, openSync, closeSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
+import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
 import { JournalStore } from '../../packages/agent-connector/src/storage/index.ts';
@@ -83,6 +84,13 @@ export async function until(check, label, ms = 15000) {
         await wait(100);
     } while (Date.now() < deadline);
     throw Error('Timed out waiting for ' + label);
+}
+
+/** macOS keeps a check app's settings outside its pretend home, under a name made from its data folder. */
+export function forgetMac(data) {
+    const settings = 'net.or3.check.' + createHash('sha256').update(data).digest('hex').slice(0, 12);
+    try { execFileSync('defaults', ['delete', settings], { stdio: 'ignore' }); } catch { /* Never written. */ }
+    rmSync(join(homedir(), 'Library/Preferences', settings + '.plist'), { force: true });
 }
 
 /** `relay: false` starts a site that has none yet. `extra` adds settings. */

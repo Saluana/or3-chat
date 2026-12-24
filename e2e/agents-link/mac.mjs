@@ -16,7 +16,7 @@ import { join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { JournalStore } from '../../packages/agent-connector/src/storage/index.ts';
 import { account, pin, setupPin } from './journey.mjs';
-import { env, launch, siteStack, stopAll, until } from './stack.mjs';
+import { env, forgetMac, launch, siteStack, stopAll, until } from './stack.mjs';
 
 process.umask(0o077);
 const [, , bundle, binary, output] = process.argv;
@@ -127,6 +127,7 @@ function cleanup() {
         await browser?.close().catch(() => {});
         await stopAll();
         rmSync(dir, { recursive: true, force: true });
+        forgetMac(data);
     })());
 }
 for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP'])

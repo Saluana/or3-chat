@@ -124,13 +124,15 @@ hdiutil create -quiet -format UDZO -fs HFS+ -volname OR3 -srcfolder "$work/image
 if [[ $identity != - ]]; then codesign --sign "$identity" "$timestamp" "$work/OR3.dmg"; fi
 if [[ -n ${OR3_NOTARY_PROFILE:-} ]]; then notarize "$work/OR3.dmg" "$work/OR3.dmg"; fi
 hdiutil verify -quiet "$work/OR3.dmg"
-mkdir -p dist
+# Somewhere else when the app in dist is open.
+dest=${OR3_DEST:-dist}
+mkdir -p "$dest"
 if [[ -n ${OR3_UPDATE_PUBLIC_KEY:-} && -n ${TAURI_SIGNING_PRIVATE_KEY_PATH:-} ]]; then
     COPYFILE_DISABLE=1 tar -C "$work/image" -czf "$work/OR3.app.tar.gz" OR3.app
     "$tauri" signer sign --app-version "$version" "$work/OR3.app.tar.gz"
-    mv "$work"/OR3.app.tar.gz* dist/
+    mv "$work"/OR3.app.tar.gz* "$dest/"
 fi
-if [[ -e dist/OR3.app ]]; then mv dist/OR3.app "$work/previous.app"; fi
-mv "$app" dist/OR3.app
-mv "$work/OR3.dmg" dist/
-echo "$desktop/dist/OR3.app"
+if [[ -e $dest/OR3.app ]]; then mv "$dest/OR3.app" "$work/previous.app"; fi
+mv "$app" "$dest/OR3.app"
+mv "$work/OR3.dmg" "$dest/"
+echo "$(cd "$dest" && pwd)/OR3.app"

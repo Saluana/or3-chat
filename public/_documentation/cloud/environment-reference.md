@@ -430,14 +430,15 @@ See [OR3 Connect](/documentation/cloud/or3-connect) before enabling this feature
 
 ## Linked devices (experimental)
 
-These settings are for [Link your device](/documentation/guides/experimental-linked-devices) with your own relay. Leave them all unset to try it with the free public relays of the iroh project, which are for development only. OR3's relay setup is in `deploy/agent-relay/README.md` in the source folder.
+You don't need these for [Link your device](/documentation/guides/experimental-linked-devices#set-up-a-relay). Set the relay up in the admin area, under **Features**. Values here win over what was set up there, and the admin area then only shows them. Without either, linking is not offered.
 
 | Variable | Set on | Default | Purpose |
 |---|---|---:|---|
-| `NUXT_AGENT_RELAY_TOKEN` | OR3 server | unset | Secret your relay sends when it asks whether to admit a connection. At least 32 characters. Set it when the server starts, not at build time. Without it the admission route does not exist. |
-| `NUXT_PUBLIC_AGENT_RELAY_URL` | OR3 server | unset | Address of your relay, such as `https://relay.example.com/`, that the web app uses. |
-| `OR3_AGENT_RELAY_ORIGINS` | Managed public setup (Caddy) | empty | The relay the browser may reach, such as `https://relay.example.com wss://relay.example.com`. It is added to the Content Security Policy. While it is empty, linked devices can't connect on that setup. |
-| `OR3_AGENT_RELAY_URL` | The computer running the agents | unset | The same relay address, read by the connector. The Mac app reads it from its own environment and has no setting for it. An app opened from Finder does not read your shell profile. |
+| `NUXT_AGENT_RELAY_TOKEN` | OR3 server | unset | Secret your relay sends when it asks whether to admit a connection. At least 32 characters. Set it when the server starts, not at build time. |
+| `NUXT_PUBLIC_AGENT_RELAY_URL` | OR3 server | unset | Address of your relay, such as `https://relay.example.com/`, that browsers and the Mac app use. The word `development` uses the free public relays of the iroh project, for trying things out with made-up data only. |
+| `OR3_AGENT_RELAY_URL` | The computer running the agents | unset | The same relay address, or `development`, for the terminal connector. The Mac app learns the relay from its server and needs nothing here. |
+
+The Content Security Policy allows the relay by itself. A web server of your own that sets another policy must add `https://relay.example.com wss://relay.example.com` to `connect-src`.
 
 The relay holds the same secret as `OR3_AGENT_RELAY_TOKEN` in its own `.env`. Link offers wait in the server's memory, so run one OR3 server process.
 

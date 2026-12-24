@@ -1112,7 +1112,7 @@
                     "category": "Start here",
                     "categoryOrder": 0,
                     "order": 1,
-                    "summary": "Build OR3 for Mac from source, connect or install Codex, Hermes and OpenClaw, keep agents working from the menu bar, change Mac app settings and learn what stays on the Mac. No download is available yet."
+                    "summary": "Build OR3 for Mac from source, sign in through your browser or use it without an account, use your own OR3 server, switch or remove a server, connect or install Codex, Hermes and OpenClaw, keep agents working from the menu bar, change Mac app settings and learn what stays on the Mac. No download is available yet."
                 },
                 {
                     "name": "experimental-linked-devices.md",
@@ -1121,7 +1121,7 @@
                     "category": "Start here",
                     "categoryOrder": 0,
                     "order": 2,
-                    "summary": "Link a laptop, tablet or other device to the computer running your agents, unlock with a passkey or PIN, handle locked and blocked devices, turn on approvals, see what happens while the computer is asleep, remove devices, link without the Mac app with or3-agent-connector allow, and use your own relay."
+                    "summary": "Link a laptop, tablet or other device to the computer running your agents, unlock with a passkey or PIN, handle locked and blocked devices, turn on approvals, see what happens while the computer is asleep, remove devices, link without the Mac app with or3-agent-connector allow, and set up, check, change or turn off a relay in the admin area."
                 },
                 {
                     "name": "experimental-linked-devices-privacy.md",
@@ -1130,7 +1130,7 @@
                     "category": "Start here",
                     "categoryOrder": 0,
                     "order": 3,
-                    "summary": "Plain account of what linked devices protect against and what they do not: your OR3 server, the relay, a lost device, the website code, the computer itself and known gaps. Nobody outside the project has reviewed the security."
+                    "summary": "Plain account of what linked devices protect against and what they do not: your OR3 server, the server shown in the Mac app, the relay, a lost device, the website code, the computer itself and known gaps. Nobody outside the project has reviewed the security."
                 }
             ]
         }

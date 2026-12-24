@@ -8,14 +8,14 @@ Use the agents on your computer from another device, in the ordinary OR3 web app
 
 ## Before you start
 
-- An OR3 site with accounts that runs this version of OR3. Its administrator turns on **Agents (Experimental)** in the admin area, under Features.
+- An OR3 site with accounts that runs this version of OR3. Its administrator turns on **Agents (Experimental)** in the admin area, under Features, and [sets up a relay](#set-up-a-relay). Without a relay, **Link your device** doesn't appear.
 - The same OR3 account on both devices.
 - [OR3 for Mac](/documentation/guides/experimental-mac-app) with an agent connected, or the terminal connector ([see below](#without-the-mac-app)).
-- On the Mac, the **OR3 site** setting points to your site. It is under **Settings**, then **Advanced**.
+- On the Mac, the app uses that same site. **Sign in** or **Switch server** in its **Settings**.
 
 ## Link
 
-1. On the Mac, open **Link your device** and choose the **Link your device** button. Your browser opens a page on your OR3 site. Sign in if asked. It says **This computer is ready to link.**
+1. On the Mac, open **Link your device** and choose the **Link your device** button. If you are signed in to the app, that is all. Otherwise your browser opens a page on your OR3 site. Sign in if asked. It says **This computer is ready to link.**
 2. On the other device, open OR3 and sign in. It says **A computer is ready to link.** Choose **Link your device**. You can also find it under **Agents**.
 3. Both show a six-digit code. Check that they match.
 4. On the Mac, choose **Allow** in the macOS dialog. Choose **Cancel** if the codes differ, or if you didn't start this.
@@ -99,6 +99,19 @@ Type the six numbers your device shows, or press Return to refuse. The installed
 
 Turning on approvals asks in the same way. `node dist/cli.js stop-remote` removes every linked device.
 
-## Your own relay
+## Set up a relay
 
-A linked device and the computer meet through a relay, which only passes sealed traffic along. Without your own, OR3 uses the free public relays of the iroh project. Those are for development only. To run your own, see the settings under [Linked devices](/documentation/cloud/environment-reference#linked-devices-experimental) and `deploy/agent-relay/README.md` in the source folder.
+This part is for whoever runs the OR3 site.
+
+A linked device and the computer meet through a relay, which only passes sealed traffic along. It needs a small Linux server of its own with Docker, a name such as `relay.example.com`, and ports 80 and 443.
+
+1. In the admin area, open **Features**. Under **Agents from other devices**, choose **Set up**.
+2. Enter the relay's name and your email. OR3 downloads a folder with everything filled in. It holds a secret, so keep it private.
+3. Copy the folder to the relay's server and run `docker compose up -d` in it.
+4. Choose **Check**. When the relay works, linking is on. Nothing has to be restarted.
+
+If the check fails, it says what to fix. **Change** moves to another relay without breaking any link, and the old one keeps working until the new one has passed. **Turn off** hides linking again. Devices stay linked and connect again once it is back on.
+
+Without a relay, OR3 shows nothing about linking, and the agents on a Mac work as before.
+
+The free public relays of the iroh project are for development only. You have to ask for them by name, with the settings under [Linked devices](/documentation/cloud/environment-reference#linked-devices-experimental). The file `deploy/agent-relay/README.md` in the source folder has the details, including a relay behind a web server you already have.
