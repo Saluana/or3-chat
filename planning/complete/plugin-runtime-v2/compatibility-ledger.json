@@ -2836,7 +2836,7 @@
     },
     {
       "source": "app/composables/index.ts",
-      "apiSha256": "2d508dfa1fd469520ff1140e7e0b582e62ba4ae2df79e18ee8729bd85d7cc92a",
+      "apiSha256": "ebe0185676fd92b382481f1d51081ae101e32f1c8c4ed5cae48f3757a4a0f1fb",
       "runtime": "client",
       "publicPaths": [
         "~/composables"
@@ -2961,7 +2961,7 @@
           "declarations": [
             {
               "source": "app/composables/chat/useAiSettings.ts",
-              "line": 109,
+              "line": 111,
               "syntaxKind": "VariableDeclaration",
               "text": "AI_SETTINGS_STORAGE_KEY = LEGACY_STORAGE_KEY"
             }
@@ -2977,7 +2977,7 @@
               "source": "app/composables/chat/useAiSettings.ts",
               "line": 71,
               "syntaxKind": "InterfaceDeclaration",
-              "text": "export interface AiSettingsV1 {\n    version: 1;\n    /** The fast model for titles, editor autocomplete and project memory; named for its original use. */\n    titleGenerationModel: string;\n    decisionModel: string;\n    masterSystemPrompt: string;\n    defaultModelMode: 'lastSelected' | 'fixed';\n    fixedModelId: string | null;\n    defaultModelVariant: OpenRouterModelVariant;\n    /** Null means the full advertised model capacity; values remain independent of model selection. */\n    maxContextTokens: number | null;\n    maxToolRounds: number | null;\n    defaultToolsEnabled: boolean;\n    defaultToolOverrides: Record<string, boolean>;\n    defaultConnectorsEnabled: boolean;\n    experimentalToolRouting: boolean;\n    experimentalPromptSelection: boolean;\n    autoCompactContext: boolean;\n    /** Estimated context usage that triggers automatic compaction, in 10% steps. */\n    autoCompactThresholdPercent: number;\n}"
+              "text": "export interface AiSettingsV1 {\n    version: 1;\n    /** The fast model for titles, editor autocomplete and project memory; named for its original use. */\n    titleGenerationModel: string;\n    decisionModel: string;\n    masterSystemPrompt: string;\n    defaultModelMode: 'lastSelected' | 'fixed';\n    fixedModelId: string | null;\n    defaultModelVariant: OpenRouterModelVariant;\n    /** Null means the full advertised model capacity; values remain independent of model selection. */\n    maxContextTokens: number | null;\n    maxToolRounds: number | null;\n    defaultToolsEnabled: boolean;\n    defaultToolOverrides: Record<string, boolean>;\n    defaultConnectorsEnabled: boolean;\n    experimentalToolRouting: boolean;\n    experimentalPromptSelection: boolean;\n    /** Personal opt-in for Agents. Never authorizes a computer by itself. */\n    experimentalAgents: boolean;\n    autoCompactContext: boolean;\n    /** Estimated context usage that triggers automatic compaction, in 10% steps. */\n    autoCompactThresholdPercent: number;\n}"
             }
           ]
         },
@@ -3055,7 +3055,7 @@
           "declarations": [
             {
               "source": "app/composables/chat/useAiSettings.ts",
-              "line": 94,
+              "line": 96,
               "syntaxKind": "InterfaceDeclaration",
               "text": "export interface CapturedContextPreference {\n    readonly db: Or3DB;\n    readonly workspaceGeneration: number;\n    readonly maxContextTokens: number | null;\n    readonly maxToolRounds: number | null;\n    readonly experimentalToolRouting: boolean;\n    readonly experimentalPromptSelection: boolean;\n    readonly decisionModel: string;\n    readonly fastModel: string;\n}"
             }
@@ -3329,9 +3329,9 @@
           "declarations": [
             {
               "source": "app/composables/chat/useAiSettings.ts",
-              "line": 111,
+              "line": 113,
               "syntaxKind": "VariableDeclaration",
-              "text": "DEFAULT_AI_SETTINGS: AiSettingsV1 = {\n    version: 1,\n    titleGenerationModel: DEFAULT_FAST_MODEL,\n    decisionModel: DEFAULT_OPENROUTER_DECISION_MODEL,\n    masterSystemPrompt: '',\n    defaultModelMode: 'lastSelected',\n    fixedModelId: null,\n    defaultModelVariant: DEFAULT_MODEL_VARIANT,\n    maxContextTokens: null,\n    maxToolRounds: null,\n    defaultToolsEnabled: DEFAULT_CHAT_TOOL_PREFERENCES.enabled,\n    defaultToolOverrides: {},\n    defaultConnectorsEnabled: DEFAULT_CHAT_TOOL_PREFERENCES.connectorsEnabled,\n    experimentalToolRouting: true,\n    experimentalPromptSelection: false,\n    autoCompactContext: false,\n    autoCompactThresholdPercent: 80,\n}"
+              "text": "DEFAULT_AI_SETTINGS: AiSettingsV1 = {\n    version: 1,\n    titleGenerationModel: DEFAULT_FAST_MODEL,\n    decisionModel: DEFAULT_OPENROUTER_DECISION_MODEL,\n    masterSystemPrompt: '',\n    defaultModelMode: 'lastSelected',\n    fixedModelId: null,\n    defaultModelVariant: DEFAULT_MODEL_VARIANT,\n    maxContextTokens: null,\n    maxToolRounds: null,\n    defaultToolsEnabled: DEFAULT_CHAT_TOOL_PREFERENCES.enabled,\n    defaultToolOverrides: {},\n    defaultConnectorsEnabled: DEFAULT_CHAT_TOOL_PREFERENCES.connectorsEnabled,\n    experimentalToolRouting: true,\n    experimentalPromptSelection: false,\n    experimentalAgents: false,\n    autoCompactContext: false,\n    autoCompactThresholdPercent: 80,\n}"
             }
           ]
         },
@@ -4245,7 +4245,7 @@
           "declarations": [
             {
               "source": "app/composables/chat/useAiSettings.ts",
-              "line": 107,
+              "line": 109,
               "syntaxKind": "VariableDeclaration",
               "text": "LEGACY_STORAGE_KEY = 'or3.ai.settings.v1'"
             }
@@ -5943,7 +5943,7 @@
               "resolvedReturnType": "AiSettingsV1",
               "declaration": {
                 "source": "app/composables/chat/useAiSettings.ts",
-                "line": 155,
+                "line": 158,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function sanitizeAiSettings(\n    input: unknown,\n    defaults: AiSettingsV1 = DEFAULT_AI_SETTINGS\n): AiSettingsV1;"
               }
@@ -5952,7 +5952,7 @@
           "declarations": [
             {
               "source": "app/composables/chat/useAiSettings.ts",
-              "line": 155,
+              "line": 158,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function sanitizeAiSettings(\n    input: unknown,\n    defaults: AiSettingsV1 = DEFAULT_AI_SETTINGS\n): AiSettingsV1;"
             }
@@ -6891,7 +6891,7 @@
               "resolvedReturnType": null,
               "declaration": {
                 "source": "app/composables/chat/useAiSettings.ts",
-                "line": 335,
+                "line": 340,
                 "syntaxKind": "FunctionDeclaration",
                 "text": "export function useAiSettings();"
               }
@@ -6900,7 +6900,7 @@
           "declarations": [
             {
               "source": "app/composables/chat/useAiSettings.ts",
-              "line": 335,
+              "line": 340,
               "syntaxKind": "FunctionDeclaration",
               "text": "export function useAiSettings();"
             }

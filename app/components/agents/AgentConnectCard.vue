@@ -131,7 +131,7 @@ function connect() {
                 :class="{ invisible: !install!.canCancel }" data-cancel-install :aria-label="`Cancel installing ${fullName}`"
                 @click="emit('cancel-install')">Cancel</UButton>
             <UButton v-else-if="failed" color="primary" variant="soft" class="connect-row__action" data-retry
-                :aria-label="`Try installing ${fullName} again`" :disabled="busy" @click="emit('install', false)">Try again</UButton>
+                :aria-label="`Try again with ${fullName}`" :disabled="busy" @click="emit('install', false)">Try again</UButton>
             <UButton v-else-if="card.connectedBindingId" color="neutral" variant="soft" class="connect-row__action"
                 :aria-label="`Open chat with ${fullName}`" @click="emit('open-chat', card.connectedBindingId)">Open chat</UButton>
             <template v-else-if="needsSetup">
@@ -196,6 +196,7 @@ function connect() {
 .connect-row + .connect-row { border-top: var(--md-border-width) solid color-mix(in srgb, var(--md-border-color) 55%, transparent); }
 /* Name over one sentence, beside the bird. The row keeps its height whatever the sentence or button becomes. */
 .connect-row__header {
+    position: relative;
     display: grid;
     grid-template-columns: auto minmax(0, 1fr) auto auto;
     grid-template-rows: auto auto;
@@ -208,8 +209,11 @@ function connect() {
 .connect-row__title { grid-area: title; align-self: end; margin: 0; font-size: 1rem; font-weight: 600; line-height: 1.3; overflow-wrap: break-word; }
 .connect-row__summary { grid-area: summary; align-self: start; margin: 0; font-size: 0.8125rem; line-height: 1.4; color: var(--md-on-surface-variant); overflow-wrap: anywhere; }
 .connect-row__warning { width: 0.875rem; height: 0.875rem; margin-inline-end: 0.25rem; vertical-align: -0.125rem; color: var(--md-error); }
-.connect-row__details { grid-area: details; align-self: center; }
-.connect-row__action { grid-area: action; align-self: center; flex: none; min-width: 6.25rem; min-height: 2.25rem; justify-content: center; }
+.connect-row__header:hover { box-shadow: -0.5rem 0 var(--md-surface-hover), 0.5rem 0 var(--md-surface-hover); background: var(--md-surface-hover); }
+/* Stretch the disclosure over the header, keeping the separate action above it. */
+.connect-row__details { position: static; scale: none !important; grid-area: details; align-self: center; }
+.connect-row__details::after { content: ''; position: absolute; inset: 0; cursor: pointer; }
+.connect-row__action { position: relative; z-index: 1; grid-area: action; align-self: center; flex: none; min-width: 6.25rem; min-height: 2.25rem; justify-content: center; }
 @container (max-width: 24rem) {
     .connect-row__header {
         grid-template-areas: 'avatar title details action' 'avatar summary summary summary';

@@ -277,7 +277,8 @@ describe('linking and devices', () => {
         await see(() => expect(boxes()).toHaveLength(2));
         await boxes()[1]!.setValue(false);
         await see(() => expect(host.devices()[0]!.agentIds).toHaveLength(1));
-        await see(() => expect(boxes()[0]!.element.disabled).toBe(true));
+        // Everything is disabled while a change is saved. After that, only the last agent left is.
+        await see(() => expect(boxes().map(box => box.element.disabled)).toEqual([true, false]));
         await wrapper.findAll('[role=switch]')[1]!.trigger('click');
         await see(() => expect(host.devices()[0]!.lockReading).toBe(true));
     });
@@ -378,4 +379,96 @@ it('knows the addresses the menu bar opens', () => {
     expect(screenFromHash('#or3-mac=settings')).toBe('settings');
     expect(screenFromHash('#or3-mac=nope')).toBeUndefined();
     expect(screenFromHash('')).toBeUndefined();
+});
+
+describe('signing in to Hermes from the app', () => {
+    /**
+     * The pretend computer, with a Hermes that is installed and waiting for its sign-in. It answers the
+     * sign-in and install routes as the connector does when Hermes's installer is the one signing in.
+     */
+    async function waitingForSignIn(signIn: (signal?: AbortSignal) => Promise<'done' | 'busy'>) {
+        const asked: string[] = [];
+        let signedIn = false;
+        let line: { agentKey: string; phase: string; sentence: string; canCancel: boolean } | undefined;
+        let news = () => {};
+        const show = (phase?: string, sentence = '') => {
+            line = phase ? { agentKey: 'hermes', phase, sentence, canCancel: phase === 'needs_sign_in' } : undefined;
+            news();
+        };
+        const { host } = await mac({ connected: ['codex'] }, bridge => {
+            const request = bridge.request.bind(bridge);
+            const card = (item: Record<string, unknown>) => item.agentKey !== 'hermes' ? item : signedIn ? { ...item, status: 'ready' } : {
+                ...item, status: 'missing_prerequisite',
+                recoveryAction: { kind: 'sign_in', label: 'Sign in with Hermes', instructions: '', requiresConfirmation: true },
+            };
+            bridge.request = async (message, signal) => {
+                asked.push(`${message.method} ${message.path}`);
+                if (message.path === '/api/sign-in') {
+                    show('needs_sign_in', 'Finish signing in in your browser.');
+                    let result;
+                    try {
+                        result = await signIn(signal);
+                    } catch (error) {
+                        show();
+                        throw error;
+                    }
+                    if (result === 'busy') {
+                        show('failed', 'Another sign-in is open on this computer. Finish it, then try again.');
+                        return { status: 500, body: { code: 'sign_in_failed' } };
+                    }
+                    signedIn = true;
+                    show('ready', 'Ready.');
+                    return { status: 200, body: { ok: true } };
+                }
+                if (message.path === '/api/installs' && message.method === 'GET') return { status: 200, body: { installs: line ? [line] : [] } };
+                if (message.path === '/api/installs/hermes') {
+                    show();
+                    return { status: 200, body: { installs: [] } };
+                }
+                const answer = await request(message, signal);
+                const body = answer.body as { catalog?: Record<string, unknown>[] };
+                return body?.catalog ? { ...answer, body: { ...body, catalog: body.catalog.map(card) } } : answer;
+            };
+        });
+        news = () => host.agents.changed('installs');
+        const wrapper = mount(DesktopAgentList, { global: { stubs } });
+        await see(() => expect(row(wrapper, 'Hermes').find('[data-sign-in]').exists()).toBe(true));
+        return { wrapper, asked };
+    }
+
+    it('signs in without a command to type, then offers Connect', async () => {
+        let finish!: (result: 'done') => void;
+        const { wrapper, asked } = await waitingForSignIn(() => new Promise(resolve => { finish = resolve; }));
+        await row(wrapper, 'Hermes').get('[data-sign-in]').trigger('click');
+        await see(() => expect(row(wrapper, 'Hermes').find('[data-cancel-sign-in]').exists()).toBe(true));
+        expect(row(wrapper, 'Hermes').get('[role=status]').text()).toContain('Finish signing in');
+        expect(row(wrapper, 'Hermes').text()).not.toContain('hermes model');
+        finish('done');
+        await see(() => expect(row(wrapper, 'Hermes').find('[data-connect]').exists()).toBe(true));
+        expect(asked).toContain('POST /api/sign-in');
+    });
+
+    it('goes back to Sign in when cancelled', async () => {
+        const { wrapper } = await waitingForSignIn(signal => new Promise((_resolve, reject) =>
+            signal!.addEventListener('abort', () => reject(signal!.reason as Error))));
+        await row(wrapper, 'Hermes').get('[data-sign-in]').trigger('click');
+        await see(() => expect(row(wrapper, 'Hermes').find('[data-cancel-sign-in]').exists()).toBe(true));
+        await row(wrapper, 'Hermes').get('[data-cancel-sign-in]').trigger('click');
+        await see(() => expect(row(wrapper, 'Hermes').find('[data-sign-in]').exists()).toBe(true));
+        expect(row(wrapper, 'Hermes').find('[role=alert]').exists()).toBe(false);
+    });
+
+    it('says one sentence after a failed sign-in, and Try again signs in', async () => {
+        let result: 'done' | 'busy' = 'busy';
+        const { wrapper, asked } = await waitingForSignIn(async () => result);
+        await row(wrapper, 'Hermes').get('[data-sign-in]').trigger('click');
+        await see(() => expect(row(wrapper, 'Hermes').find('[data-retry]').exists()).toBe(true));
+        await flushPromises();
+        expect(row(wrapper, 'Hermes').get('[role=status]').text()).toContain('Another sign-in is open');
+        expect(row(wrapper, 'Hermes').find('[role=alert]').exists()).toBe(false);
+        result = 'done';
+        await row(wrapper, 'Hermes').get('[data-retry]').trigger('click');
+        await see(() => expect(row(wrapper, 'Hermes').find('[data-connect]').exists()).toBe(true));
+        expect(asked).not.toContain('POST /api/installs');
+    });
 });

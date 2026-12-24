@@ -3046,6 +3046,31 @@ if (import.meta.client) {
 <style scoped src="./ChatInputDropper.css"></style>
 
 <style>
+/* Attach, Send and Stop keep their painted size and take taps over 44px on touch screens. In the
+   base layer so it beats every theme's own hit area. The margins keep neighbours from overlapping. */
+@media (pointer: coarse) {
+    @layer base {
+        .chat-input-main { --composer-hit: calc(44px / var(--app-ui-zoom, 1)); }
+        .chat-input-main .chat-input-attachment-btn > button::before,
+        .chat-input-main .chat-input-send-btn::before,
+        .chat-input-main .chat-input-stop-btn::before {
+            width: auto !important;
+            height: auto !important;
+            transform: none !important;
+            inset-block: calc((100% - var(--composer-hit)) / 2) !important;
+            inset-inline: calc((100% - var(--composer-hit)) / 2) !important;
+        }
+        /* The composer's edge clips the start side, so Attach reaches towards Settings instead. */
+        .chat-input-main .chat-input-attachment-btn { margin-inline-end: 0.3125rem; }
+        .chat-input-main .chat-input-attachment-btn > button::before {
+            inset-inline: calc(100% + 7px - var(--composer-hit)) -7px !important;
+        }
+        .chat-input-main .chat-input-bottom-controls-right > * + .or3-view-stack { margin-inline-start: 0.25rem; }
+        .chat-input-main .chat-input-bottom-controls-right > .chat-input-stop-btn {
+            margin-inline: 0.25rem 0.75rem !important;
+        }
+    }
+}
 @layer utilities {
     .chat-input-main .passage-quote-button {
         display: inline-grid;

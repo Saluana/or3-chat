@@ -40,6 +40,8 @@ const { installs, errors: installErrors, start, cancel } = useInstalls(async sta
 });
 
 async function install(card: DetectedAgentCard, thenConnect: boolean) {
+    // Installed and only signed out: "Try again" means sign in. OpenClaw signs in inside its own installer.
+    if (!thenConnect && card.recoveryAction?.kind === 'sign_in' && card.agentKey !== 'openclaw') return finishSignIn(card);
     if (thenConnect) connectAfter.add(card.agentKey);
     delete errors.value[detectedCardId(card)];
     await start(card.agentKey);
@@ -123,7 +125,7 @@ function retry() {
             <div v-if="!ready || (session.state.detection !== 'ready' && !cards.length)" class="desktop-agents__looking">
                 <p class="sr-only" role="status">Looking for agents on this Mac…</p>
                 <div v-for="row in 3" :key="row" class="desktop-agents__placeholder" aria-hidden="true">
-                    <span /><span><i /><i /></span><b />
+                    <span /><i /><i /><b />
                 </div>
             </div>
             <p v-else-if="!cards.length" class="desktop-agents__line">
@@ -132,7 +134,7 @@ function retry() {
             <div v-else>
                 <AgentConnectCard v-for="card in cards" :key="detectedCardId(card)" app :card="card" :presence="card.presence"
                     :user-enabled="session.state.host?.userEnabled === true" :busy="busyCard === detectedCardId(card)"
-                    :error="errors[detectedCardId(card)] || installErrors[card.agentKey]"
+                    :error="installs[card.agentKey]?.phase === 'failed' ? undefined : errors[detectedCardId(card)] || installErrors[card.agentKey]"
                     :install="installs[card.agentKey]"
                     :signing-in="session.state.signingIn === detectedCardId(card)"
                     :manual-sign-in="session.state.manualSignIn[detectedCardId(card)]"
@@ -150,15 +152,26 @@ function retry() {
 .desktop-agents__notice p, .desktop-agents__line, .desktop-agents__error { margin: 0; }
 .desktop-agents__line { font-size: 0.875rem; color: var(--md-on-surface-variant); }
 .desktop-agents__error { font-size: 0.875rem; color: var(--md-error); }
-/* The same height as a row, so nothing jumps when the agents arrive. */
-.desktop-agents__placeholder { display: grid; grid-template-columns: 40px 1fr 6.25rem; align-items: center; gap: 0.75rem; padding: 0.875rem 0; min-height: 4.75rem; }
+/* Mirror the card header, including the summary below the action on narrow screens. */
+.desktop-agents__looking { container-type: inline-size; }
+.desktop-agents__placeholder {
+    display: grid;
+    grid-template-columns: 40px minmax(0, 1fr) 6.25rem;
+    grid-template-rows: 1.5rem 1.5rem;
+    align-items: center;
+    column-gap: 0.75rem;
+    padding: 0.875rem 0;
+}
 .desktop-agents__placeholder:first-of-type { padding-top: 0; }
-.desktop-agents__placeholder > span:first-child { width: 40px; height: 40px; border-radius: 50%; }
-.desktop-agents__placeholder > span:nth-child(2) { display: flex; flex-direction: column; gap: 0.5rem; }
-.desktop-agents__placeholder i { display: block; width: 6rem; height: 0.625rem; border-radius: 999px; }
-.desktop-agents__placeholder i + i { width: 11rem; max-width: 100%; }
-.desktop-agents__placeholder b { height: 2.25rem; border-radius: var(--md-border-radius); }
-.desktop-agents__placeholder > span:first-child, .desktop-agents__placeholder i, .desktop-agents__placeholder b {
-    background: color-mix(in srgb, var(--md-on-surface) 7%, transparent);
+.desktop-agents__placeholder + .desktop-agents__placeholder { border-top: var(--md-border-width) solid color-mix(in srgb, var(--md-border-color) 55%, transparent); }
+.desktop-agents__placeholder > * { background: color-mix(in srgb, var(--md-on-surface) 7%, transparent); }
+.desktop-agents__placeholder span { grid-row: 1 / 3; height: 40px; border-radius: 50%; }
+.desktop-agents__placeholder i { grid-column: 2; width: min(6rem, 100%); height: 0.625rem; border-radius: 999px; }
+.desktop-agents__placeholder i + i { width: min(11rem, 100%); }
+.desktop-agents__placeholder b { grid-area: 1 / 3 / 3; height: 2.25rem; border-radius: var(--md-border-radius); }
+@container (max-width: 24rem) {
+    .desktop-agents__placeholder { grid-template-rows: 40px 1lh; row-gap: 0.125rem; font-size: 0.8125rem; line-height: 1.4; }
+    .desktop-agents__placeholder span, .desktop-agents__placeholder b { grid-row: 1; height: 40px; }
+    .desktop-agents__placeholder i + i { grid-column: 2 / -1; }
 }
 </style>

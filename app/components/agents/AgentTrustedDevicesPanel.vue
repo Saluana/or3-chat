@@ -186,9 +186,6 @@ const linked = computed(() => {
                 <template v-else-if="loaded || session.state.status !== 'ready'">
                     <p v-if="linked" class="devices__success">{{ linked }} is linked.</p>
                     <p v-else-if="ended" class="devices__muted">{{ ended }}</p>
-                    <p v-else-if="!devices.length" class="devices__lead">
-                        Chat with your agents from a laptop, tablet or another computer.
-                    </p>
                     <div class="devices__actions">
                         <UButton color="primary" data-link-device :variant="devices.length ? 'soft' : 'solid'"
                             :loading="busy === 'start'" :disabled="busy !== '' || session.state.status !== 'ready'"
@@ -238,21 +235,21 @@ const linked = computed(() => {
                         </div>
                         <div v-if="openDevice === device.deviceId" :id="`${ids}-${device.deviceId}`" class="devices__access">
                             <div class="devices__switch">
-                                <span>
+                                <label :for="`${ids}-approve-switch`">
                                     <span :id="`${ids}-approve`" class="devices__label">Approvals from this device</span>
                                     <span class="devices__muted">
                                         {{ asking === device.deviceId ? `Answer the box on ${here}.` : 'Asks for its passkey every time.' }}
                                     </span>
-                                </span>
-                                <USwitch :aria-labelledby="`${ids}-approve`" :model-value="device.approvals"
+                                </label>
+                                <USwitch :id="`${ids}-approve-switch`" :aria-labelledby="`${ids}-approve`" :model-value="device.approvals"
                                     :disabled="busy !== ''" @update:model-value="update(device, { approvals: $event })" />
                             </div>
                             <div class="devices__switch">
-                                <span>
+                                <label :for="`${ids}-read-switch`">
                                     <span :id="`${ids}-read`" class="devices__label">Also lock reading</span>
                                     <span class="devices__muted">Unlock before chats are shown.</span>
-                                </span>
-                                <USwitch :aria-labelledby="`${ids}-read`" :model-value="device.lockReading"
+                                </label>
+                                <USwitch :id="`${ids}-read-switch`" :aria-labelledby="`${ids}-read`" :model-value="device.lockReading"
                                     :disabled="busy !== ''" @update:model-value="update(device, { lockReading: $event })" />
                             </div>
                             <fieldset v-if="agents.length" class="devices__agents">
@@ -291,7 +288,6 @@ const linked = computed(() => {
 .devices p { margin: 0; }
 .devices__muted { font-size: 0.8125rem; line-height: 1.45; color: var(--md-on-surface-variant); overflow-wrap: anywhere; }
 .devices__error { font-size: 0.875rem; color: var(--md-error); }
-.devices__lead { font-size: 0.9375rem; line-height: 1.5; }
 .devices__link { display: flex; flex-direction: column; align-items: flex-start; gap: 0.75rem; }
 .devices__actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
 .devices__success { font-size: 0.9375rem; color: var(--md-success); }
@@ -320,13 +316,18 @@ const linked = computed(() => {
 .devices__list { display: flex; flex-direction: column; margin: 0; padding: 0; list-style: none; }
 .devices__item { display: flex; flex-direction: column; gap: 0.75rem; padding: 0.875rem 0; border-top: var(--md-border-width) solid color-mix(in srgb, var(--md-border-color) 55%, transparent); }
 .devices__item:last-child { border-bottom: var(--md-border-width) solid color-mix(in srgb, var(--md-border-color) 55%, transparent); }
-.devices__row { display: flex; align-items: center; gap: 0.25rem; }
+.devices__row { position: relative; display: flex; align-items: center; gap: 0.25rem; }
+.devices__row:hover, .devices__switch:hover { box-shadow: -0.5rem 0 var(--md-surface-hover), 0.5rem 0 var(--md-surface-hover); background: var(--md-surface-hover); }
+.devices__row [data-access] { position: static; scale: none !important; }
+.devices__row [data-access]::after { content: ''; position: absolute; inset: 0; cursor: pointer; }
+.devices__row [data-remove] { position: relative; z-index: 1; }
 .devices__who { flex: 1; min-width: 0; }
 .devices__name { font-size: 0.9375rem; font-weight: 600; overflow-wrap: anywhere; }
 .devices__blocked { font-size: 0.8125rem; color: var(--md-warning); }
 .devices__access { display: flex; flex-direction: column; gap: 1rem; padding: 0.25rem 0 0.25rem; }
-.devices__switch { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
-.devices__switch > span { display: flex; flex-direction: column; min-width: 0; }
+.devices__switch { position: relative; display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
+.devices__switch > label::after { content: ''; position: absolute; inset: 0; cursor: pointer; }
+.devices__switch > label { display: flex; flex-direction: column; min-width: 0; }
 .devices__label { font-size: 0.875rem; font-weight: 500; }
 .devices__agents { display: flex; flex-direction: column; gap: 0.5rem; margin: 0; padding: 0; border: 0; }
 .devices__agents legend { margin-bottom: 0.25rem; padding: 0; }

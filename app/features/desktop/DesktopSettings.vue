@@ -22,7 +22,7 @@ async function apply(change?: DesktopSettingsChange) {
         site.value = settings.value.siteOrigin;
         return true;
     } catch {
-        error.value = change ? 'Couldn’t change that. Try again.' : 'Couldn’t read the settings. Try again.';
+        error.value = change ? 'Couldn’t change that. Try again.' : 'Couldn’t read the settings.';
         return false;
     }
 }
@@ -53,7 +53,7 @@ const switches = computed(() => [
         key: 'automaticUpdates' as const, label: 'Update automatically',
         hint: settings.value?.updateReady
             ? `Version ${settings.value.updateReady} installs when you restart OR3.`
-            : 'Updates wait for a restart and never stop a working agent.',
+            : 'Updates install when you restart OR3.',
     },
 ]);
 </script>
@@ -67,24 +67,24 @@ const switches = computed(() => [
         <template v-if="settings">
             <ul class="desktop-settings__list">
                 <li v-for="item in switches" :key="item.key">
-                    <span class="desktop-settings__text">
+                    <label class="desktop-settings__text" :for="`${ids}-${item.key}-switch`">
                         <span :id="`${ids}-${item.key}`" class="desktop-settings__label">{{ item.label }}</span>
                         <span v-if="item.hint" :id="`${ids}-${item.key}-hint`" class="desktop-settings__hint">{{ item.hint }}</span>
-                    </span>
-                    <USwitch :data-setting="item.key" :aria-labelledby="`${ids}-${item.key}`"
+                    </label>
+                    <USwitch :id="`${ids}-${item.key}-switch`" :data-setting="item.key" :aria-labelledby="`${ids}-${item.key}`"
                         :aria-describedby="item.hint ? `${ids}-${item.key}-hint` : undefined" :model-value="settings[item.key]"
                         @update:model-value="apply({ [item.key]: $event })" />
                 </li>
             </ul>
 
             <div>
-                <UButton color="neutral" variant="ghost" class="-ms-2.5" data-advanced :aria-expanded="advanced"
+                <UButton color="neutral" variant="ghost" class="desktop-settings__more w-full justify-between" data-advanced :aria-expanded="advanced"
                     :aria-controls="advanced ? `${ids}-advanced` : undefined" trailing :icon="iconNext"
                     :ui="{ trailingIcon: advanced ? 'rotate-180' : '' }" @click="advanced = !advanced">Advanced</UButton>
                 <div v-if="advanced" :id="`${ids}-advanced`" class="desktop-settings__advanced">
                     <div class="desktop-settings__field">
                         <span class="desktop-settings__label">Connection provider</span>
-                        <span class="desktop-settings__hint">{{ settings.provider }}, the only one for now.</span>
+                        <span class="desktop-settings__hint">{{ settings.provider }}</span>
                     </div>
                     <form class="desktop-settings__field" novalidate @submit.prevent="saveSite">
                         <label :for="`${ids}-site`" class="desktop-settings__label">OR3 site</label>
@@ -106,13 +106,17 @@ const switches = computed(() => [
 .desktop-settings { display: flex; flex-direction: column; gap: 1.25rem; color: var(--md-on-surface); }
 .desktop-settings p { margin: 0; }
 .desktop-settings__list { margin: 0; padding: 0; list-style: none; }
-.desktop-settings__list li { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: 0.875rem 0; border-bottom: var(--md-border-width) solid color-mix(in srgb, var(--md-border-color) 55%, transparent); }
+.desktop-settings__list li { position: relative; display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: 0.875rem 0; border-bottom: var(--md-border-width) solid color-mix(in srgb, var(--md-border-color) 55%, transparent); }
 .desktop-settings__list li:first-child { padding-top: 0; }
+.desktop-settings__list li:hover { box-shadow: -0.5rem 0 var(--md-surface-hover), 0.5rem 0 var(--md-surface-hover); background: var(--md-surface-hover); }
+.desktop-settings__text::after { content: ''; position: absolute; inset: 0; cursor: pointer; }
 .desktop-settings__text { display: flex; flex-direction: column; min-width: 0; }
 .desktop-settings__label { font-size: 0.9375rem; font-weight: 500; }
 .desktop-settings__hint { font-size: 0.8125rem; line-height: 1.45; color: var(--md-on-surface-variant); }
 .desktop-settings__advanced { display: flex; flex-direction: column; gap: 1.25rem; padding-top: 0.75rem; }
 .desktop-settings__field { display: flex; flex-direction: column; gap: 0.25rem; }
 .desktop-settings__error { font-size: 0.8125rem; color: var(--md-error); }
+/* In the base layer so it beats the app's padding for every button on a phone. */
+@layer base { .desktop-settings__more { padding-inline: 0 !important; } }
 .desktop-settings__version { font-size: 0.75rem; color: var(--md-on-surface-variant); }
 </style>

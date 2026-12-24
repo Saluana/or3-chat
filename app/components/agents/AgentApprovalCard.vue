@@ -227,4 +227,13 @@ function choose(optionId: string, values?: AgentAnswers) {
     .approval__choice { flex: 1 1 8rem; }
     .approval__button { width: 100%; min-height: 2.75rem; }
 }
+/* In the base layer so it beats the app's smaller height for every button on a phone. */
+@media (pointer: coarse) {
+    @layer base {
+        .approval__buttons button, .approval :deep(.question__actions button), .approval :deep(.question__pill) {
+            min-height: calc(44px / var(--app-ui-zoom, 1)) !important;
+        }
+        .approval :deep(.question__actions button) { min-width: calc(44px / var(--app-ui-zoom, 1)); justify-content: center; }
+    }
+}
 </style>

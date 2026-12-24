@@ -42,7 +42,6 @@ async function openThread(threadId: string) {
     await openAgentThread(threadId);
 }
 
-const connected = computed(() => session.state.bindings.length > 0);
 const ready = computed(() => session.state.status === 'ready');
 </script>
 
@@ -65,7 +64,7 @@ const ready = computed(() => session.state.status === 'ready');
                 <!-- Holds its place while agents load, so nothing below the rows jumps. -->
                 <p class="desktop-screen__more" :class="{ invisible: !ready }">
                     <UButton color="primary" variant="link" class="px-0" data-link-screen @click="show('link')">
-                        {{ connected ? 'Use them from your other devices' : 'Link your device' }}
+                        Link your device
                     </UButton>
                 </p>
             </template>
