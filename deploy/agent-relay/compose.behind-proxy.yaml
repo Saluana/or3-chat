@@ -1,0 +1,19 @@
+# Runs the relay behind a web server you already have, such as Caddy, on the same machine. See README.md.
+# docker compose -f compose.yaml -f compose.behind-proxy.yaml up -d
+services:
+  relay:
+    volumes: !override
+      - ./relay.behind-proxy.toml:/etc/iroh-relay/relay.toml:ro
+  gate:
+    # No public port. The web server reaches http://agent-relay:8082 over its own Docker network.
+    ports: !reset []
+    networks:
+      default:
+      web:
+        aliases:
+          - agent-relay
+
+networks:
+  web:
+    external: true
+    name: ${WEB_NETWORK:?Set WEB_NETWORK in .env to the Docker network your web server is on}

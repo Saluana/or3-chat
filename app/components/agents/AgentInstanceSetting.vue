@@ -1,12 +1,14 @@
 <script setup lang="ts">
 /** The instance switch, for the admin Features page. Off by default. */
-import { onMounted, ref, useId } from 'vue';
+import { onMounted, ref, useId, watch } from 'vue';
 
+const emit = defineEmits<{ change: [enabled: boolean] }>();
 const enabled = ref(false);
 const busy = ref(true);
 const loaded = ref(false);
 const forbidden = ref(false);
 const saved = ref(false);
+watch(enabled, on => emit('change', on));
 const error = ref('');
 const ids = useId();
 
