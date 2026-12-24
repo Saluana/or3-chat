@@ -8,7 +8,31 @@ import { computer, until, env } from './stack.mjs';
 const wide = { width: 1280, height: 800 };
 const narrow = { width: 390, height: 844 };
 const notice = 'A computer is ready to link';
-const pin = '493817';
+export const pin = '493817';
+
+export function account(browser, origin, owner) {
+    return async function signedIn(register, email = owner.email) {
+        const context = await browser.newContext({ baseURL: origin, viewport: wide });
+        const response = await context.request.post('/api/basic-auth/' + (register ? 'register' : 'sign-in'), {
+            headers: { origin, 'x-or3-cloud-intent': 'mutation' },
+            data: { email, password: owner.password, ...(register && { confirmPassword: owner.password }) },
+        });
+        assert.ok(response.ok(), 'Sign in ' + response.status());
+        const page = await context.newPage();
+        page.setDefaultTimeout(15000);
+        return page;
+    };
+}
+
+export async function setupPin(area) {
+    const setup = area.locator('.linked-setup').first();
+    if (await setup.getByText('Use a PIN instead').isVisible())
+        await setup.getByText('Use a PIN instead').click();
+    const input = setup.locator('input');
+    await input.fill(pin);
+    await setup.getByText('Enter it again').waitFor();
+    await input.fill(pin);
+}
 
 export async function journey({ origin, relayUrl, dir, out, mode, result, markers, restart }) {
     const tag = randomUUID().slice(0, 8);
@@ -34,26 +58,7 @@ export async function journey({ origin, relayUrl, dir, out, mode, result, marker
         console.log(mode, name);
     };
     const timed = (name, start) => console.log(mode, name, (stats[name] = Math.round(performance.now() - start)));
-    async function signedIn(register, email = owner.email) {
-        const context = await browser.newContext({ baseURL: origin, viewport: wide });
-        const response = await context.request.post('/api/basic-auth/' + (register ? 'register' : 'sign-in'), {
-            headers: { origin, 'x-or3-cloud-intent': 'mutation' },
-            data: { email, password: owner.password, ...(register && { confirmPassword: owner.password }) },
-        });
-        assert.ok(response.ok(), 'Sign in ' + response.status());
-        const page = await context.newPage();
-        page.setDefaultTimeout(15000);
-        return page;
-    }
-    async function setupPin(area) {
-        const setup = area.locator('.linked-setup').first();
-        if (await setup.getByText('Use a PIN instead').isVisible())
-            await setup.getByText('Use a PIN instead').click();
-        const input = setup.locator('input');
-        await input.fill(pin);
-        await setup.getByText('Enter it again').waitFor();
-        await input.fill(pin);
-    }
+    const signedIn = account(browser, origin, owner);
     let b, a;
     async function shot(name, page = b) {
         for (const size of [narrow, wide]) {

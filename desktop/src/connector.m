@@ -346,6 +346,16 @@ static int connectPeer(NSString *name, pid_t pid) {
                    self->_prompting = NO;
                    return;
                }
+#ifdef OR3_CHECK
+               // Keep servicing the window while the driver compares the two screens.
+               if ([prompt[@"kind"] isEqual:@"allow_device"] &&
+                   [NSProcessInfo.processInfo.environment[@"OR3_CHECK_ALLOW_DEVICE"] isEqual:@"1"] &&
+                   ![NSFileManager.defaultManager fileExistsAtPath:[dataDirectory() stringByAppendingPathComponent:@"allow"]]) {
+                   self->_prompting = NO;
+                   later(0.1, ^{ [self prompts]; });
+                   return;
+               }
+#endif
                NSUInteger generation = self->_generation;
                BOOL yes = [self.ui ask:prompt];
                if (!self.ready || generation != self->_generation)

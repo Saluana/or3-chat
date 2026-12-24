@@ -70,17 +70,51 @@ static void checkTick(NSTimer *timer, int ticks) {
     }
 }
 
+// A single command at a time, in the check app's private temporary directory.
+// Pass the step as data. The only script we run is part of the signed bundle.
+static void linkTick(NSTimer *timer, int ticks) {
+    NSString *path = [dataDirectory() stringByAppendingPathComponent:@"step"];
+    NSString *step = [NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:nil];
+    if (step)
+        [NSFileManager.defaultManager removeItemAtPath:path error:nil];
+    if (ticks >= 3000 || [step isEqual:@"quit"]) {
+        [timer invalidate];
+        [shell quit:nil];
+    } else if ([step isEqual:@"menu"]) {
+        NSMenu *menu = shell.tray.menu;
+        NSInteger index = [menu indexOfItemWithTitle:@"Link your device"];
+        if (index >= 0)
+            [menu performActionForItemAtIndex:index];
+    } else if ([step isEqual:@"snapshot"]) {
+        snapshot();
+    } else if (step) {
+        [shell.view callAsyncJavaScript:@"return await window.checkMac?.(step) || 'pending'"
+                              arguments:@{@"step" : step}
+                                inFrame:nil
+                         inContentWorld:WKContentWorld.pageWorld
+                      completionHandler:^(id value, NSError *error) {
+                          NSString *result = !error && [value isKindOfClass:NSString.class] ? value : @"failed";
+                          [result writeToFile:[dataDirectory() stringByAppendingPathComponent:@"result"]
+                                  atomically:YES encoding:NSUTF8StringEncoding error:nil];
+                      }];
+    }
+}
+
 static void runCheck(void) {
-    NSString *path = [NSBundle.mainBundle pathForResource:@"check" ofType:@"js"];
+    BOOL link = [NSProcessInfo.processInfo.environment[@"OR3_CHECK_LINK"] isEqual:@"1"];
+    NSString *path = [NSBundle.mainBundle pathForResource:link ? @"check-link" : @"check" ofType:@"js"];
     NSString *script = [NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:nil];
     [shell.view.configuration.userContentController
         addUserScript:[[WKUserScript alloc] initWithSource:script
                                              injectionTime:WKUserScriptInjectionTimeAtDocumentEnd
                                           forMainFrameOnly:YES]];
     __block int ticks = 0;
-    [NSTimer scheduledTimerWithTimeInterval:1
+    [NSTimer scheduledTimerWithTimeInterval:link ? 0.1 : 1
                                     repeats:YES
                                       block:^(NSTimer *timer) {
-                                          checkTick(timer, ++ticks);
+                                          if (link)
+                                              linkTick(timer, ++ticks);
+                                          else
+                                              checkTick(timer, ++ticks);
                                       }];
 }

@@ -34,7 +34,7 @@ async function port() {
 }
 
 const children = new Set();
-function launch(command, args, environment, log) {
+export function launch(command, args, environment, log) {
     const fd = log && openSync(log, 'a', 0o600);
     const child = spawn(command, args, {
         cwd: root,

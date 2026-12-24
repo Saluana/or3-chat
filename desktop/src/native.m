@@ -103,8 +103,12 @@ static BOOL openLink(NSURL *url) {
         return NO;
     }
 #ifdef OR3_CHECK
-    if (ownSite(url) && [url.fragment hasPrefix:@"offer="] && url.fragment.length > 6)
+    if (ownSite(url) && [url.fragment hasPrefix:@"offer="] && url.fragment.length > 6) {
         NSLog(@"CHECK local offer");
+        if ([NSProcessInfo.processInfo.environment[@"OR3_CHECK_LINK"] isEqual:@"1"])
+            return [url.absoluteString writeToFile:[dataDirectory() stringByAppendingPathComponent:@"handoff"]
+                                        atomically:YES encoding:NSUTF8StringEncoding error:nil];
+    }
     return YES;
 #else
     return [NSWorkspace.sharedWorkspace openURL:url];
@@ -266,6 +270,14 @@ const char *or3_save(const char *name) {
 - (BOOL)ask:(NSDictionary *)prompt {
 #ifdef OR3_CHECK
     NSLog(@"CHECK dialog %@", prompt[@"kind"] ?: @"restart");
+    if ([prompt[@"kind"] isEqual:@"allow_device"] &&
+        [NSProcessInfo.processInfo.environment[@"OR3_CHECK_ALLOW_DEVICE"] isEqual:@"1"]) {
+        NSString *path = [dataDirectory() stringByAppendingPathComponent:@"allow"];
+        NSString *answer = [NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:nil];
+        [NSFileManager.defaultManager removeItemAtPath:path error:nil];
+        NSString *code = [prompt[@"message"] componentsSeparatedByString:@"\n"].firstObject;
+        return answer.length == 6 && [answer isEqual:[code stringByReplacingOccurrencesOfString:@" " withString:@""]];
+    }
     return [prompt[@"kind"] isEqual:@"take_over"] &&
            [prompt[@"id"] isEqual:NSProcessInfo.processInfo.environment[@"OR3_CHECK_TAKEOVER_PID"]];
 #else
