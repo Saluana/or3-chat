@@ -139,8 +139,8 @@ jobs:
         uses: actions/cache/restore@v6
         with:
           path: ~/.bun/install/cache
-          key: bun-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bun.lock', 'packages/hosted-billing/bun.lock') }}
-          restore-keys: bun-${{ runner.os }}-${{ runner.arch }}-
+          key: bun-clean-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bun.lock', 'packages/hosted-billing/bun.lock') }}
+          restore-keys: bun-clean-v2-${{ runner.os }}-${{ runner.arch }}-
       - run: npm install --global npm@11.6.2
       - run: bun install --frozen-lockfile
       - name: Run candidate source checks without rebuilding the production app
@@ -174,8 +174,8 @@ jobs:
         uses: actions/cache/restore@v6
         with:
           path: ~/.bun/install/cache
-          key: bun-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bun.lock', 'packages/hosted-billing/bun.lock') }}
-          restore-keys: bun-${{ runner.os }}-${{ runner.arch }}-
+          key: bun-clean-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bun.lock', 'packages/hosted-billing/bun.lock') }}
+          restore-keys: bun-clean-v2-${{ runner.os }}-${{ runner.arch }}-
       - run: bun install --frozen-lockfile
       - name: Install optional billing dependency for Shop testing
         run: bun install --cwd packages/hosted-billing --frozen-lockfile
@@ -332,8 +332,8 @@ jobs:
         uses: actions/cache/restore@v6
         with:
           path: ~/.bun/install/cache
-          key: bun-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bun.lock', 'packages/hosted-billing/bun.lock') }}
-          restore-keys: bun-${{ runner.os }}-${{ runner.arch }}-
+          key: bun-clean-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bun.lock', 'packages/hosted-billing/bun.lock') }}
+          restore-keys: bun-clean-v2-${{ runner.os }}-${{ runner.arch }}-
       - run: npm install --global npm@11.6.2
       - run: bun install --frozen-lockfile
       - name: Bind package metadata to qualified image digests
