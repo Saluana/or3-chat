@@ -35,7 +35,7 @@ export interface DeviceRequest {
     /** From an answered `approve` challenge. */
     approval?: string;
 }
-interface Waiting { resolve(value: any): void; reject(error: Error): void }
+interface Waiting { resolve(value: never): void; reject(error: Error): void }
 
 export class DeviceSession {
     /** The first thing the host says. Rejects if the connection ends before it. */
@@ -79,7 +79,7 @@ export class DeviceSession {
         if (this.#welcomed) {
             if (frame.type === 'bye') return this.#finish(frame.reason);
             if (frame.type !== 'welcome') throw new Error('Expected a welcome.');
-            this.#welcomed.resolve(frame);
+            this.#welcomed.resolve(frame as never);
             this.#welcomed = undefined;
             return;
         }
@@ -121,7 +121,7 @@ export class DeviceSession {
     }
     /** An answer nobody waits for any more is dropped. */
     #settle(id: number, value: unknown) {
-        this.#waiting.get(id)?.resolve(value);
+        this.#waiting.get(id)?.resolve(value as never);
         this.#waiting.delete(id);
     }
     #finish(end: SessionEnd) {

@@ -465,7 +465,8 @@ export function createAgentSession(options: AgentSessionOptions) {
             });
         }
         for (const turn of detail.turns) {
-            const seq = turn.lastConfirmedSeq ?? through;
+            // An older computer may leave it out.
+            const seq = (turn.lastConfirmedSeq as number | undefined) ?? through;
             if (seq < (turnSeq.get(turn.requestId) ?? 0)) continue;
             if (turn.plan) applyPlan(turn.requestId, seq, turn.plan);
             turnSeq.set(turn.requestId, seq);
@@ -1632,7 +1633,7 @@ export function createAgentSession(options: AgentSessionOptions) {
     }
 
     const cardFor = (binding: Pick<AgentBinding, 'agentKey' | 'profileId'>) =>
-        state.detected.find(card => card.agentKey === binding.agentKey && card.profileId === (binding.profileId ?? 'default'));
+        state.detected.find(card => card.agentKey === binding.agentKey && card.profileId === ((binding.profileId as string | undefined) ?? 'default'));
 
     /** Opens the agent's own sign-in page. No key or token passes through OR3. */
     async function signIn(card: DetectedAgentCard): Promise<AgentActionResult> {

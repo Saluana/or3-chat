@@ -80,8 +80,10 @@ const transitions: Record<TurnState, TurnState[]> = {
 function scoped<T extends { hostGeneration: number; bindingGeneration: number }>(
     value: T & { authorizationGeneration?: number },
 ) {
-    value.hostGeneration ??= value.authorizationGeneration ?? 0;
-    value.bindingGeneration ??= 1;
+    // Records from the first versions have one number, or none.
+    const old: { hostGeneration?: number; bindingGeneration?: number } = value;
+    old.hostGeneration ??= value.authorizationGeneration ?? 0;
+    old.bindingGeneration ??= 1;
     delete value.authorizationGeneration;
     return value;
 }
@@ -1227,7 +1229,7 @@ export class JournalStore extends ChannelRecords {
             const { replyToRequestId: requestId, turnOutcome } = input;
             check(
                 turnOutcome === undefined ||
-                    (requestId && (turnOutcome === 'completed_no_reply' || turnOutcome === 'outcome_unknown')),
+                    (requestId && ['completed_no_reply', 'outcome_unknown'].includes(turnOutcome)),
                 'invalid_event',
             );
             const turn = requestId === undefined ? undefined : this.getTurn(ownerId, requestId);

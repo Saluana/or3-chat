@@ -26,7 +26,7 @@ export default defineNuxtPlugin(() => {
         if (!enabled || (mac && clientKind === 'none')) {
             if (mac) cleanup(registerSidebarPage({
                 ...page, component: { render: () => null },
-                async canActivate() {
+                async canActivate(): Promise<'handled'> {
                     // This page may use them too, so asking for Agents is all it takes.
                     if (mac.openPipe && clientKind === 'linked' && instanceEnabled.value && !userEnabled.value) {
                         await setUserEnabled(true);

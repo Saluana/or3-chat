@@ -19,7 +19,7 @@ export interface LinkedAccessOptions {
     now?: () => number;
 }
 
-export function createLinkedAccess({ provider, store = browserStore(), origin = globalThis.location?.origin, now = Date.now }: LinkedAccessOptions): LinkedAccess {
+export function createLinkedAccess({ provider, store = browserStore(), origin = (globalThis as { location?: Location }).location?.origin as string, now = Date.now }: LinkedAccessOptions): LinkedAccess {
     /** How far this device's clock is behind the host's. The host says its time in every handshake. */
     let behind = 0;
 

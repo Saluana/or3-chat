@@ -60,7 +60,7 @@ export interface PretendAgentsOptions {
     host?: (action: MatchedAction, body: Record<string, unknown>, caller: Caller) => Promise<unknown> | unknown;
 }
 
-const known = { codex: 'Codex', hermes: 'Hermes', openclaw: 'OpenClaw' } as const;
+const known: Partial<Record<string, string>> = { codex: 'Codex', hermes: 'Hermes', openclaw: 'OpenClaw' };
 
 export class PretendAgents {
     readonly hostName: string;
@@ -100,7 +100,7 @@ export class PretendAgents {
     connect(agentKey: string) {
         const existing = this.bindings.find((item) => item.agentKey === agentKey);
         if (existing) return existing;
-        const made = binding(agentKey, known[agentKey as keyof typeof known] ?? agentKey, this.hostName);
+        const made = binding(agentKey, known[agentKey] ?? agentKey, this.hostName);
         this.installed.add(agentKey);
         this.bindings.push(made);
         this.#emit({ type: 'reset' });

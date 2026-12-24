@@ -26,6 +26,7 @@ import type {
   ChannelFileInfo,
   ChannelReplyPort,
   ChannelReplyRecord,
+  ChannelReplyResult,
 } from './channel-contract.ts'
 
 const ENROLLMENT_TTL_MS = 5 * 60_000
@@ -501,7 +502,8 @@ export class ChannelHostBridge {
     if (!port) return this.#save({ ...sending, state: 'not_sent', errorCode: 'agent_offline' })
     let next: ChannelReplyRecord
     try {
-      const result = await port.deliverReply(delivery)
+      // It came from another process, which may answer nothing.
+      const result = (await port.deliverReply(delivery)) as ChannelReplyResult | undefined
       if (result?.status === 'accepted') next = { ...sending, state: 'accepted', consumed: true }
       else if (result?.status === 'rejected') next = { ...sending, state: 'rejected', errorCode: rejectionCode(result.code) }
       else next = { ...sending, state: 'uncertain' }

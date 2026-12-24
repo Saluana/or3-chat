@@ -166,7 +166,7 @@ export class Challenges {
                     response: answer.response as never, expectedChallenge: challenge!, expectedOrigin: origin,
                     expectedRPID: new URL(origin).hostname, requireUserVerification: true,
                 });
-                if (!verified || !registrationInfo) return 'passkey_failed';
+                if (!verified) return 'passkey_failed';
                 const { id, publicKey, counter, transports } = registrationInfo.credential;
                 method = {
                     kind: 'passkey', id, publicKey: Buffer.from(publicKey).toString('base64url'), counter,

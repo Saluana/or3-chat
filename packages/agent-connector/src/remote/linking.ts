@@ -172,6 +172,8 @@ export class Linking {
             current.used = true;
             mine = current;
             const { offer, stop } = current;
+            /** Asked again after every wait. */
+            const stopped = () => stop.signal.aborted;
             if (offer.endsAt <= store.now()) {
                 this.end('offer_expired');
                 return await refuse('offer_expired');
@@ -179,7 +181,7 @@ export class Linking {
             if (!readSendingKey(hello.sendingKey)) throw Error('unusable_key');
 
             const code = await compareNumbers(line, hello, store.getHostState().hostName);
-            if (stop.signal.aborted) return await refuse(stop.signal.reason === 'offer_expired' ? 'offer_expired' : 'link_refused');
+            if (stopped()) return await refuse(stop.signal.reason === 'offer_expired' ? 'offer_expired' : 'link_refused');
             this.set({ phase: 'code', offerId: offer.offerId, deviceName: hello.deviceName, code, endsAt: offer.endsAt });
 
             // The device has nothing more to say. Anything from it, or its leaving, ends this.
@@ -189,8 +191,8 @@ export class Linking {
                 message: `${code}\n\nOnly allow it if your device shows the same numbers and you use OR3 at ${new URL(origin).host}.`, confirm: 'Allow', cancel: 'Cancel',
                 expiresAt: offer.endsAt, code,
             }, stop.signal);
-            if (stop.signal.aborted || !allowed || offer.endsAt <= store.now()) {
-                if (!stop.signal.aborted) this.end(offer.endsAt <= store.now() ? 'offer_expired' : 'link_refused');
+            if (stopped() || !allowed || offer.endsAt <= store.now()) {
+                if (!stopped()) this.end(offer.endsAt <= store.now() ? 'offer_expired' : 'link_refused');
                 return await refuse(stop.signal.reason === 'offer_expired' ? 'offer_expired' : 'link_refused');
             }
             const host = store.getHostState();

@@ -24,13 +24,14 @@ const parts: RelayCheckParts = {
         const nobody = new wasm.Identity();
         return { id: me.id, connect: relay => wasm.IrohPipe.connect(me, nobody.id, relay) };
     },
-    post: body => $fetch('/api/admin/agents-relay', { method: 'POST', headers: { 'x-or3-admin-intent': 'admin' }, body }),
+    post: <T>(body: Record<string, unknown>) => $fetch<T>('/api/admin/agents-relay', { method: 'POST', headers: { 'x-or3-admin-intent': 'admin' }, body }),
     wait: ms => new Promise(resolve => setTimeout(resolve, ms)),
 };
 
 /** Whether anything answers there with a certificate this browser trusts. */
 export async function relayAnswers(url: string): Promise<'yes' | 'no' | 'blocked'> {
     let blocked = false;
+    const isBlocked = () => blocked;
     const { host } = new URL(url);
     const seen = ({ blockedURI }: SecurityPolicyViolationEvent) => {
         try {
@@ -44,7 +45,7 @@ export async function relayAnswers(url: string): Promise<'yes' | 'no' | 'blocked
     } catch {
         // The browser says so a moment after the refusal.
         await new Promise(resolve => setTimeout(resolve, 50));
-        return blocked ? 'blocked' : 'no';
+        return isBlocked() ? 'blocked' : 'no';
     } finally {
         document.removeEventListener('securitypolicyviolation', seen);
     }

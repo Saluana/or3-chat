@@ -104,6 +104,8 @@ export class LoopbackConnectorServer {
     #heartbeat?: NodeJS.Timeout;
     #timer?: NodeJS.Timeout;
     #closing = false;
+    /** Asked again after reading a body, because stopping can start in between. */
+    #isOpen = () => !this.#closing;
     constructor(opts: LoopbackServerOptions) {
         this.api = new AgentApi(opts);
         this.#onExchange = opts.onExchange;
@@ -313,7 +315,7 @@ export class LoopbackConnectorServer {
             const cookie = cookies.get(name);
             requireApi(cookie, 401, 'session_required');
             const link = this.store.browserLink(cookie, ...scope);
-            requireApi(link && !this.#closing && (body.publicKey === undefined || link.publicKey === body.publicKey), 401, 'session_required');
+            requireApi(link && this.#isOpen() && (body.publicKey === undefined || link.publicKey === body.publicKey), 401, 'session_required');
             if (path.endsWith('/challenge')) {
                 requireApi(this.#challenges.size < 128, 429);
                 const challenge = token();
@@ -353,7 +355,7 @@ export class LoopbackConnectorServer {
             return json(res, body, status);
         }
         const body = await readBody(req, bodyLimit(method ?? '', path));
-        requireApi(!this.#closing && session.expiresAt > this.store.now(), 401, 'session_required');
+        requireApi(this.#isOpen() && session.expiresAt > this.store.now(), 401, 'session_required');
         if (method === 'POST' && path === '/api/events/ticket') {
             const after = body.lastEventId;
             requireApi(

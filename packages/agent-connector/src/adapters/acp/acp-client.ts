@@ -71,7 +71,7 @@ function isAuthFailure(error: unknown, turn: Turn): boolean {
     // After a tool runs, generic errors can describe an unrelated service's credentials.
     if (turn.toolActivity) return false;
     if (turn.text.length <= AUTH_NOTICE_LIMIT && AUTH_FAILURE.test(turn.text)) return true;
-    const data = typeof error.data === 'string' ? error.data : (JSON.stringify(error.data) ?? '');
+    const data = typeof error.data === 'string' ? error.data : ((JSON.stringify(error.data) as string | undefined) ?? '');
     return AUTH_FAILURE.test(error.message) || AUTH_FAILURE.test(data.slice(0, 4_000));
 }
 
@@ -170,14 +170,17 @@ interface InitializeResponse {
     authMethods?: unknown;
 }
 
+// What an agent says is not checked yet, so any item can be missing.
 interface ModelChoice {
     description?: string;
     value?: string;
     name?: string;
-    options?: ModelChoice[];
+    options?: (ModelChoice | null)[];
 }
+/** A choice with a usable ID. */
+const isChoice = (item: ModelChoice | null | undefined): item is ModelChoice & { value: string } => isIdentifier(item?.value);
 interface SessionResponse {
-    modes?: { availableModes?: { name?: string; description?: string }[] };
+    modes?: { availableModes?: ({ name?: string; description?: string } | null)[] };
     sessionId?: string;
     models?: { availableModels?: Array<{ modelId?: string; name?: string }>; currentModelId?: string };
     configOptions?: Array<{
@@ -185,30 +188,30 @@ interface SessionResponse {
         category?: string;
         currentValue?: string;
         type?: string;
-        options?: ModelChoice[];
-    }>;
+        options?: (ModelChoice | null)[];
+    } | null>;
 }
 
 interface SessionUpdate {
     sessionUpdate?: string;
     sessionId?: string;
-    availableCommands?: Array<{ name?: string; description?: string; input?: { hint?: string } }>;
+    availableCommands?: Array<{ name?: string; description?: string; input?: { hint?: string } } | null>;
     title?: string;
     used?: number;
     size?: number;
     configOptions?: SessionResponse['configOptions'];
     messageId?: string;
     content?: unknown;
-    entries?: Array<{ content?: string; status?: string }>;
+    entries?: Array<{ content?: string; status?: string } | null>;
     toolCallId?: string;
 }
 
-const TOOL_STATUS = {
+const TOOL_STATUS: Partial<Record<string, 'pending' | 'running' | 'completed' | 'failed'>> = {
     pending: 'pending',
     in_progress: 'running',
     completed: 'completed',
     failed: 'failed',
-} as const;
+};
 
 export class AcpAdapter implements AgentAdapter {
     readonly id: string;
@@ -286,7 +289,8 @@ export class AcpAdapter implements AgentAdapter {
             sessionId, configId: this.permissionConfigId, value,
         }) as SessionResponse | null;
         if (result?.configOptions) this.applyConfig(sessionId, session, result);
-        if (session.permission?.current !== value) {
+        const { permission: now } = session as Session;
+        if (now?.current !== value) {
             throw new AgentAdapterError('unsupported_capability', 'The agent did not confirm this permission mode.');
         }
     }
@@ -336,7 +340,8 @@ export class AcpAdapter implements AgentAdapter {
                         sessionId, configId: session.effortConfigId, value: effortId,
                     }) as SessionResponse | null;
                     if (Array.isArray(result?.configOptions)) this.applyConfig(sessionId, session, result);
-                    if (session.effort?.current !== effortId) {
+                    const { effort: now } = session as Session;
+                    if (now?.current !== effortId) {
                         throw new AgentAdapterError('unsupported_capability', 'Reasoning effort was not confirmed.');
                     }
                 }
@@ -1306,7 +1311,7 @@ export class AcpAdapter implements AgentAdapter {
                     turn.emit({
                         type: 'tool.activity', toolKind: 'delegation', toolCallId: update.toolCallId,
                         subagent: { id: update.toolCallId, name: 'Delegated task' }, title,
-                        status: TOOL_STATUS[call.status as keyof typeof TOOL_STATUS] ?? 'pending',
+                        status: TOOL_STATUS[String(call.status)] ?? 'pending',
                     });
                     return;
                 }
@@ -1315,7 +1320,7 @@ export class AcpAdapter implements AgentAdapter {
                     toolCallId: update.toolCallId,
                     title: oneLine(this.redact(String(call.title ?? 'Tool'))),
                     ...(call.kind ? { toolKind: oneLine(this.redact(String(call.kind)), 64) } : {}),
-                    status: TOOL_STATUS[call.status as keyof typeof TOOL_STATUS] ?? 'pending',
+                    status: TOOL_STATUS[String(call.status)] ?? 'pending',
                 });
                 return;
             }
@@ -1414,10 +1419,10 @@ export class AcpAdapter implements AgentAdapter {
             const permission = response.configOptions.find(item => item?.id === this.permissionConfigId &&
                 item.category === 'mode' && item.type === 'select' && Array.isArray(item.options));
             const choices = (permission?.options ?? []).flatMap(item => Array.isArray(item?.options) ? item.options : [item])
-                .filter(item => isIdentifier(item?.value)).map(item => {
-                    const name = typeof item.name === 'string' ? item.name : item.value!;
+                .filter(isChoice).map(item => {
+                    const name = typeof item.name === 'string' ? item.name : item.value;
                     const description = item.description ?? session.modeDescriptions?.get(name);
-                    return { id: item.value!, label: oneLine(this.redact(name), 80),
+                    return { id: item.value, label: oneLine(this.redact(name), 80),
                         ...(typeof description === 'string' ? { description: oneLine(this.redact(description), 350) } : {}) };
                 });
             session.permission = isIdentifier(permission?.currentValue) && choices.some(c => c.id === permission.currentValue)
@@ -1425,14 +1430,14 @@ export class AcpAdapter implements AgentAdapter {
             const effort = response.configOptions.find(option => option?.category === 'thought_level' &&
                 option.type === 'select' && isIdentifier(option.id) && Array.isArray(option.options));
             const options = (effort?.options ?? []).flatMap(item => item?.options ?? [item])
-                .filter(item => isIdentifier(item?.value))
-                .map(item => ({ id: item.value!, label: oneLine(typeof item.name === 'string' ? item.name : item.value!, 64) }));
+                .filter(isChoice)
+                .map(item => ({ id: item.value, label: oneLine(typeof item.name === 'string' ? item.name : item.value, 64) }));
             session.effortConfigId = effort?.id;
             session.effort = options.length ? {
                 options, current: isIdentifier(effort?.currentValue) ? effort.currentValue : undefined,
             } : undefined;
         }
-        const config = response.configOptions?.find(option =>
+        const config = response.configOptions?.find(option => option &&
             (option.category === 'model' || (!option.category && option.id === 'model')) &&
             (!option.type || option.type === 'select') && isIdentifier(option.id) && Array.isArray(option.options));
         const models = new Map<string, AgentModelCatalog['models'][number]>();
@@ -1443,9 +1448,9 @@ export class AcpAdapter implements AgentAdapter {
         }
         if (config) {
             for (const choice of config.options!) {
-                if (Array.isArray(choice.options)) {
-                    for (const item of choice.options) add(item.value, item.name, choice.name);
-                } else add(choice.value, choice.name);
+                if (Array.isArray(choice?.options)) {
+                    for (const item of choice.options) add(item?.value, item?.name, choice.name);
+                } else add(choice?.value, choice?.name);
             }
         } else if (Array.isArray(response.models?.availableModels)) {
             for (const item of response.models.availableModels) add(item.modelId, item.name);

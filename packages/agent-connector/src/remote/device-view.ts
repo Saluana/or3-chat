@@ -38,7 +38,7 @@ const approval = <T extends ApprovalRequest>(a: T, deviceId: string): T =>
     ({ ...a, resolvedByDeviceId: a.resolvedByDeviceId === deviceId ? deviceId : undefined });
 
 const same = (value: unknown) => value;
-const shown: Record<string, (value: any, viewer: Viewer) => unknown> = {
+const shown: Record<string, (value: never, viewer: Viewer) => unknown> = {
     // The state
     host: ({ hostName, hostGeneration, paused, hostRemoteEnabled, instanceEnabled, userEnabled }: HostState) =>
         ({ hostName, hostGeneration, paused, hostRemoteEnabled, instanceEnabled, userEnabled }),
@@ -69,7 +69,7 @@ const shown: Record<string, (value: any, viewer: Viewer) => unknown> = {
 export function answerForDevice(value: unknown, viewer: Viewer): unknown {
     if (!isRecord(value)) return null;
     return Object.fromEntries(Object.entries(value).flatMap(([name, part]) =>
-        Object.hasOwn(shown, name) ? [[name, part === undefined ? undefined : shown[name]!(part, viewer)]] : []));
+        Object.hasOwn(shown, name) ? [[name, part === undefined ? undefined : shown[name]!(part as never, viewer)]] : []));
 }
 
 export function eventForDevice(item: ApiEvent, { deviceId }: Viewer): ApiEvent {

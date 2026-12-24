@@ -92,7 +92,8 @@ export async function connect(access: LinkedAccess, link?: SavedLink) {
         access.prove({ link, method, path, body, deviceGeneration: welcome.deviceGeneration });
     const ask = async (method: RequestMethod, path: string, body?: unknown, extra: { proof?: SendProof; approval?: string } = {}) => {
         const { status, body: answer } = await session.request({ method, path, body, ...extra });
-        return { status, ...(answer as Record<string, any>) } as Record<string, any>;
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any -- each test knows which answer it asked for
+        return { status, ...(answer as object) } as Record<string, any>;
     };
     /** Signed, as every send is. */
     const send = async (method: RequestMethod, path: string, body?: unknown, approval?: string) =>
@@ -173,7 +174,8 @@ export async function linkedSetup(t: TestContext, options: RemoteHostOptions & {
     t.after(stop);
     const owner = async (method: string, path: string, body?: unknown) => {
         const { status, body: answer } = await api.connect({ kind: 'owner', from: 'window' }).request({ method, path, body });
-        return { status, ...(answer as Record<string, any>) } as Record<string, any>;
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any -- each test knows which answer it asked for
+        return { status, ...(answer as object) } as Record<string, any>;
     };
     const offer = async () => (await owner('POST', '/api/link')).link.offer as LinkOffer;
     const newDevice = () => {

@@ -60,9 +60,11 @@ export class EventStreams {
         const full = sink.send(item);
         if (!full) return;
         client.blocked = true;
+        // Delivering the next one may block it again.
+        const free = () => !client.blocked;
         void full.then(() => {
             client.blocked = false;
-            while (this.#clients.get(sink) === client && !client.blocked && client.queue.length) {
+            while (this.#clients.get(sink) === client && free() && client.queue.length) {
                 const next = client.queue.shift()!;
                 client.bytes -= next.bytes;
                 this.deliver(sink, client, next.item);

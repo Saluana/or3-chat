@@ -27,7 +27,8 @@ class MemoryPipe implements MessagePipe {
         if (this.#end) throw new Error('This pipe has ended.');
         if (message.length > MAX_MESSAGE_BYTES) throw new Error('That message is too large.');
         await this.#deliver(message.slice());
-        if (this.#end && this.#end !== 'closed') throw new Error('This pipe has ended.');
+        const end = this.#end as PipeEnd | undefined;
+        if (end && end !== 'closed') throw new Error('This pipe has ended.');
     }
     close() {
         this.finish('closed');

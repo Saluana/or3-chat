@@ -79,7 +79,7 @@ export class SqliteChannelPersistencePort implements ChannelPersistencePort {
         return this.store.transaction(() => {
             this.active(event);
             const { bindingId, eventId, conversationId, sessionKey, replyToRequestId } = event;
-            check(event.senderBindingId === bindingId && event.trust === 'untrusted');
+            check(event.senderBindingId === bindingId && (event.trust as unknown) === 'untrusted');
             const { media, ...envelope } = event;
             const mediaInfo = media?.map(fileInfo);
             const old = this.store.channelRecord<ChannelInboundRecord & { mediaInfo?: ChannelFileInfo[] }>('inbound', bindingId, eventId);

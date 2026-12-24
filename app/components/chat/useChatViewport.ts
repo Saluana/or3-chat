@@ -118,13 +118,15 @@ export function useChatViewport(
         };
     }
 
+    /** Asked again after waiting, because a cached view can come back in between. */
+    const isKept = () => keptViewRestored;
     async function restoreViewState(saved?: ReturnType<typeof captureViewState>) {
         // A cached view that is putting back its exact pixel position wins over
         // the tab's anchor memento, which cannot re-anchor reattached rows.
         if (!saved?.scroll || keptViewRestored) return;
         const revision = scrollRestoreRevision;
         await nextTick();
-        if (revision !== scrollRestoreRevision || keptViewRestored || empty()) return;
+        if (revision !== scrollRestoreRevision || isKept() || empty()) return;
         if (!scroller.value) {
             await new Promise<void>((resolve) => {
                 const stop = watch(scroller, (mountedScroller) => {
@@ -138,7 +140,7 @@ export function useChatViewport(
                 pendingScrollRestores.add(finish);
             });
         }
-        if (revision !== scrollRestoreRevision || keptViewRestored) return;
+        if (revision !== scrollRestoreRevision || isKept()) return;
         if (saved.scroll.mode === 'bottom') {
             scroller.value?.scrollToBottom?.({ smooth: false });
             return;

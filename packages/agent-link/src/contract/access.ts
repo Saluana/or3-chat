@@ -30,7 +30,8 @@ export interface Proven {
 export function refusal(caller: Caller, action: MatchedAction, proven: Proven = {}): LinkErrorCode | undefined {
     if (caller.kind === 'owner' || caller.kind === 'local')
         return action.shellOnly && !(caller.kind === 'owner' && caller.from === 'shell') ? 'mac_app_required' : undefined;
-    const access = caller.kind === 'device' ? caller.access() : undefined;
+    // Anything that isn't a device by name gets nothing.
+    const access = (caller.kind as unknown) === 'device' ? caller.access() : undefined;
     if (!access) return 'removed';
     const locked = access.needsSetup ? 'setup_required' : 'locked';
     switch (action.class) {

@@ -439,7 +439,7 @@ export class ConnectorRuntime implements AdapterRuntime {
         const { env, homeDir } = this.#options.detection ?? {};
         try {
             const plan = buildAcpLaunch('codex', {
-                profileId: binding.profileId ?? 'default', env: env ?? process.env, homeDir, pathValue: '',
+                profileId: (binding.profileId as string | undefined) ?? 'default', env: env ?? process.env, homeDir, pathValue: '',
             });
             if (plan.env.CODEX_HOME) return codexImage(plan.env.CODEX_HOME, thread.remoteSessionId, callId);
         } catch {
