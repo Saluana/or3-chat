@@ -2,6 +2,7 @@
 // against a managed-deployment fixture and a scripted stand-in for `docker`.
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -19,7 +20,8 @@ export const OLD_VERSION = '0.1.74';
 export const OLD_DIGEST = `sha256:${'a'.repeat(64)}`;
 // The candidate lane binds the manifest before running this real CLI fixture.
 // Docker must serve those input identities, rather than a conflicting fake digest.
-const releaseMetadata = (JSON.parse(await readFile(join(import.meta.dir, '../package.json'), 'utf8')) as {
+// Synchronous read avoids top-level await TDZ hazards when test files run in parallel workers.
+const releaseMetadata = (JSON.parse(readFileSync(join(import.meta.dir, '../package.json'), 'utf8')) as {
   or3Cloud?: { imageDigest?: string; sourceRevision?: string };
 }).or3Cloud;
 export const NEW_DIGEST = releaseMetadata?.imageDigest ?? `sha256:${'b'.repeat(64)}`;
