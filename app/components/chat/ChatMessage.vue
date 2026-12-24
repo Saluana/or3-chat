@@ -437,7 +437,7 @@
             <!-- A streaming reply keeps the row's space but hides its buttons, so
                  nothing flickers or becomes focusable until the reply is done. -->
             <div
-                v-if="!editing && interactive && (!agent || props.message.text)"
+                v-if="!editing && interactive && (!agent || props.message.text || props.canFork || props.canRetry)"
                 role="group"
                 aria-label="Message actions"
                 :inert="props.message.pending || undefined"
@@ -451,15 +451,11 @@
                 <div
                     class="relative inline-flex bg-(--md-surface) rounded-[var(--md-border-radius-small,var(--md-border-radius))] cm-action-group"
                 >
-                    <button
-                        v-bind="copyButtonProps.attrs"
-                        title="Copy"
-                        aria-label="Copy message"
-                        @click="copyMessage"
-                    >
-                        <span v-if="actionIconClasses?.has(copyButtonProps.icon)" :class="[actionIconClasses.get(copyButtonProps.icon), copyButtonProps.iconClass]" aria-hidden="true" />
-                        <UIcon v-else :name="copyButtonProps.icon" :class="copyButtonProps.iconClass" aria-hidden="true" />
-                    </button>
+                    <ChatMessageCopyButton
+                        v-if="!agent || props.message.text"
+                        :key="props.message.id"
+                        :text="props.message.text ?? ''"
+                    />
                     <button
                         v-if="props.canRetry"
                         v-bind="retryButtonProps.attrs"
@@ -483,12 +479,12 @@
                         <UIcon v-else :name="continueButtonProps.icon" :class="continueButtonProps.iconClass" aria-hidden="true" />
                     </button>
                     <button
-                        v-if="!agent"
+                        v-if="!agent || props.canFork"
                         v-bind="branchButtonProps.attrs"
-                        title="Branch"
-                        aria-label="Branch conversation"
-                        :disabled="props.message.pending === true || branching || branchButtonProps.attrs.disabled"
-                        @click="onBranch"
+                        :title="agent ? 'Fork conversation' : 'Branch'"
+                        :aria-label="agent ? 'Fork conversation' : 'Branch conversation'"
+                        :disabled="props.message.pending === true || branching || (agent && retryDisabled) || branchButtonProps.attrs.disabled"
+                        @click="agent ? emit('fork') : onBranch()"
                     >
                         <span v-if="actionIconClasses?.has(branchButtonProps.icon)" :class="[actionIconClasses.get(branchButtonProps.icon), branchButtonProps.iconClass]" aria-hidden="true" />
                         <UIcon v-else :name="branchButtonProps.icon" :class="branchButtonProps.iconClass" aria-hidden="true" />
@@ -685,84 +681,10 @@
 </template>
 
 <script lang="ts">
-import { prefetchMarkdownAndCode, StreamMarkdown, streamMarkdownComponents } from '~/utils/stream-markdown';
+import { StreamMarkdown } from '~/utils/stream-markdown';
 import { processAssistantMarkdown } from '~/composables/chat/useMessageMarkdown';
-import { assistantMessageParts } from '~/utils/chat/assistant-message-parts';
-import { toolCallForDisplay } from '~/utils/chat/tool-routing';
-import { resolveToolCard } from '~/composables/chat/tool-cards';
 import type { ToolCallInfo, UiChatMessage } from '~/utils/chat/uiMessages';
-import ChatMessageImage from './ChatMessageImage.vue';
-
-const ALLOWED_IMAGE_PREFIXES = ['data:image/', 'blob:'];
-const CHAT_MARKDOWN_COMPONENTS = { ...streamMarkdownComponents, img: ChatMessageImage };
-const CHAT_MARKDOWN_PREFETCH_OPTIONS = {
-    allowedImagePrefixes: ALLOWED_IMAGE_PREFIXES,
-    components: CHAT_MARKDOWN_COMPONENTS,
-    codeBlockShowLineNumbers: true,
-    codeBlockSelectable: true,
-};
-const EMPTY_ARRAY = [] as const;
-
-function endedToolCall(call: ToolCallInfo): ToolCallInfo {
-    if (call.status !== 'loading' && call.status !== 'pending') return call;
-    return { ...call, status: 'error', error: call.error ?? 'The response ended before this tool finished.' };
-}
-
-function orderedParts(message: UiChatMessage, calls: ToolCallInfo[] | undefined) {
-    if (message.role !== 'assistant') return EMPTY_ARRAY;
-    if (Array.isArray(message.parts) && message.parts.length) return message.parts;
-    if (!calls?.length) return EMPTY_ARRAY;
-
-    // Internal discovery and deferred cards must not split the reply's Markdown.
-    const inlineCalls = calls.filter(raw => {
-        const call = toolCallForDisplay(raw);
-        if (!call) return false;
-        const binding = resolveToolCard(call.name);
-        return binding?.placement !== 'end' ||
-            (binding.renderWhile !== 'always' && call.status !== 'complete');
-    });
-    return assistantMessageParts(message.text, inlineCalls, message.pending);
-}
-
-export async function prefetchChatMessageMarkdown(message: UiChatMessage, shikiTheme: string) {
-    const prefetch = (text: string) => prefetchMarkdownAndCode(
-        processAssistantMarkdown(text), shikiTheme, CHAT_MARKDOWN_PREFETCH_OPTIONS,
-    );
-    const calls = message.error ? message.toolCalls?.map(endedToolCall) : message.toolCalls;
-    const parts = orderedParts(message, calls);
-    if (parts.length) {
-        for (const part of parts) {
-            if (part.type === 'text' && part.text) await prefetch(part.text);
-        }
-    } else if (message.text) {
-        await prefetch(message.text);
-    }
-}
-
-async function copyToClipboard(text: string): Promise<void> {
-    try {
-        if (navigator.clipboard?.writeText) {
-            await navigator.clipboard.writeText(text);
-            return;
-        }
-    } catch {
-        // WebViews and insecure contexts may require the selection-based API.
-    }
-    const focused = document.activeElement;
-    const textarea = document.createElement('textarea');
-    textarea.value = text;
-    textarea.readOnly = true;
-    textarea.style.cssText = 'position:fixed;inset:0;opacity:0;pointer-events:none;';
-    document.body.append(textarea);
-    try {
-        textarea.focus({ preventScroll: true });
-        textarea.select();
-        if (!document.execCommand('copy')) throw new Error('Clipboard unavailable');
-    } finally {
-        textarea.remove();
-        if (focused instanceof HTMLElement) focused.focus({ preventScroll: true });
-    }
-}
+import { ALLOWED_IMAGE_PREFIXES, CHAT_MARKDOWN_COMPONENTS, endedToolCall, orderedParts } from './message-markdown';
 </script>
 
 <script setup lang="ts">
@@ -782,6 +704,7 @@ import {
     onBeforeUnmount,
     useId,
 } from 'vue';
+import ChatMessageCopyButton from './ChatMessageCopyButton.vue';
 import LoadingGenerating from './LoadingGenerating.vue';
 import { disclosureMotionDuration, makeLeavingInert } from '~/utils/motion';
 import MessageAttachmentsGallery from './MessageAttachmentsGallery.vue';
@@ -815,6 +738,7 @@ const props = withDefaults(
         agent?: boolean;
         agentAttachmentNames?: string[];
         canRetry?: boolean;
+        canFork?: boolean;
         retryDisabled?: boolean;
         revisionDisabled?: boolean;
         compactionAction?: { start: (anchorMessageId?: string) => Promise<void>; blockedReason?: string };
@@ -879,6 +803,7 @@ const workflowFallbackError = computed(() =>
 );
 const emit = defineEmits<{
     (e: 'reuse-text', text: string): void;
+    (e: 'fork'): void;
     (e: 'retry', id: string): void;
     (e: 'select-answer-version', currentId: string, targetId: string): void;
     (e: 'continue', id: string): void;
@@ -912,8 +837,6 @@ const {
     saveMemoryIcon,
     previousIcon,
     nextIcon,
-    baseCopyButtonProps,
-    copiedButtonProps,
     retryButtonProps,
     continueButtonProps,
     branchButtonProps,
@@ -927,13 +850,6 @@ const {
     userActions,
     assistantActions,
 } = useChatMessageSharedTheme();
-
-const copied = ref(false);
-let copiedTimer: ReturnType<typeof setTimeout> | undefined;
-
-const copyButtonProps = computed(() =>
-    copied.value ? copiedButtonProps.value : baseCopyButtonProps.value
-);
 
 const messageContainerProps = computed(() =>
     props.message.role === 'user'
@@ -1289,7 +1205,6 @@ onBeforeUnmount(() => {
     if (editing.value) flushFocusedEdit();
     if (hydrateFrame !== undefined) cancelAnimationFrame(hydrateFrame);
     clearTimeout(hydrateTimer);
-    clearTimeout(copiedTimer);
     clearTimeout(versionTimer);
     cancelUsageHover();
 });
@@ -1319,24 +1234,6 @@ watch(
     },
     { flush: 'post' }
 );
-
-function copyMessage() {
-    copyToClipboard(props.message.text ?? '')
-        .then(() => {
-            // Confirm on the button itself; only a failure needs a toast.
-            copied.value = true;
-            clearTimeout(copiedTimer);
-            copiedTimer = setTimeout(() => { copied.value = false; }, 1500);
-        })
-        .catch(() => {
-            toast.add({
-                title: 'Copy failed',
-                description: 'Could not copy message to clipboard.',
-                color: 'error',
-                duration: 2000,
-            });
-        });
-}
 
 function selectAnswerVersion(targetId: string | undefined) {
     const currentId = props.message.answerVersions?.versionId;

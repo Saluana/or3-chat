@@ -4,6 +4,7 @@ import AppModal from '~/components/ui/AppModal.vue';
 import { useAgentAccess } from '~/composables/agents/useAgentAccess';
 import { useAgentSession } from '~/composables/agents/useAgentSession';
 import { detectedCardId, type DetectedAgentCard } from '~~/shared/agents/types';
+import { agentPresence } from './agent-presence';
 import AgentConnectCard from './AgentConnectCard.vue';
 
 const props = defineProps<{ open: boolean }>();
@@ -19,16 +20,18 @@ const errors = ref<Record<string, string>>({});
 watch(() => props.open, (open) => {
     if (open) {
         errors.value = {};
-        void session.connect();
+        if (access.visible.value) void session.connect();
     }
 }, { immediate: true });
 
 /** A card whose profile is already linked opens its chat instead. */
-const cards = computed(() => session.state.detected.map(card => ({
-    ...card,
-    connectedBindingId: session.state.bindings
-        .find(b => b.agentKey === card.agentKey && b.profileId === card.profileId)?.id,
-})));
+const cards = computed(() => session.state.detected.map(card => {
+    const binding = session.state.bindings.find(b => b.agentKey === card.agentKey && b.profileId === card.profileId);
+    return {
+        ...card, connectedBindingId: binding?.id,
+        presence: binding && agentPresence(session.state, binding),
+    };
+}));
 
 async function connect(card: DetectedAgentCard) {
     const id = detectedCardId(card);
@@ -66,6 +69,7 @@ async function enable() {
     delete errors.value.optin;
     try {
         await access.setUserEnabled(true);
+        if (session.state.status !== 'ready') return;
         const result = await session.setUserEnabled(true);
         if (!result.ok) errors.value.optin = result.error || 'Couldn’t enable Agents on the connector. Try again.';
     } catch {
@@ -73,6 +77,13 @@ async function enable() {
     } finally {
         enabling.value = false;
     }
+}
+
+async function signIn(card: DetectedAgentCard) {
+    const id = detectedCardId(card);
+    delete errors.value[id];
+    const result = await session.signIn(card);
+    if (!result.ok && result.error) errors.value[id] = result.error;
 }
 
 async function checkAgain(card: DetectedAgentCard) {
@@ -86,7 +97,8 @@ async function checkAgain(card: DetectedAgentCard) {
     <AppModal :open="open" title="Add agent" @update:open="emit('update:open', $event)">
         <div class="agent-connect">
             <p v-if="errors.optin" role="alert" class="text-error">{{ errors.optin }}</p>
-            <p v-if="session.state.status === 'connecting'" role="status" class="agent-connect__muted">
+            <UButton v-if="!access.visible.value" :loading="enabling" @click="enable">Enable Agents</UButton>
+            <p v-else-if="session.state.status === 'connecting'" role="status" class="agent-connect__muted">
                 Looking for agents on this computer…
             </p>
 
@@ -107,9 +119,12 @@ async function checkAgain(card: DetectedAgentCard) {
                 <p v-else-if="!cards.length" class="agent-connect__muted">
                     No agents found on this computer yet. Install one, such as Hermes or Codex, then check again.
                 </p>
-                <AgentConnectCard v-for="card in cards" :key="detectedCardId(card)" :card="card"
+                <AgentConnectCard v-for="card in cards" :key="detectedCardId(card)" :card="card" :presence="card.presence"
                     :user-enabled="session.state.host?.userEnabled === true" :busy="enabling || busyCard === detectedCardId(card)"
                     :error="errors[detectedCardId(card)]" @connect="connect(card)"
+                    :signing-in="session.state.signingIn === detectedCardId(card)"
+                    :manual-sign-in="session.state.manualSignIn[detectedCardId(card)]"
+                    @sign-in="signIn(card)" @cancel-sign-in="session.cancelSignIn()"
                     @enable-agents="enable" @check-again="checkAgain(card)" @open-chat="openBinding" />
                 <UButton color="neutral" variant="ghost" size="sm" class="self-start" @click="session.rescan()">
                     Check again

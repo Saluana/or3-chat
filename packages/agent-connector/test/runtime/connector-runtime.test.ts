@@ -1,11 +1,12 @@
 import test, { type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { installMock } from '../acp/fixtures/install-mock.ts';
 import { keys, toggles } from '../core/fixture.ts';
 import { SimulatedAdapter } from '../../src/adapters/simulated/simulated-adapter.ts';
+import { AcpAdapter } from '../../src/adapters/acp/index.ts';
 import { ChannelTransportError, type ChannelReply } from '../../src/adapters/channel/index.ts';
 import {
     JournalStore,
@@ -20,7 +21,8 @@ import {
     type AgentThread,
 } from '../../src/index.ts';
 
-async function setup(t: TestContext, detection?: ConnectorRuntimeOptions['detection'], agentKey = 'simulated') {
+async function setup(t: TestContext, detection?: ConnectorRuntimeOptions['detection'], agentKey = 'simulated',
+    extra: Partial<ConnectorRuntimeOptions> = {}) {
     const dataDir = mkdtempSync(join(import.meta.dirname, '.runtime-'));
     const store = new JournalStore({ dataDir, hostName: 'Test Host' });
     let server: LoopbackConnectorServer;
@@ -30,6 +32,7 @@ async function setup(t: TestContext, detection?: ConnectorRuntimeOptions['detect
             store,
             detection: { homeDir: dataDir, env: {}, pathOverride: '', ...detection },
             simulated: { delayMs: 2 },
+            ...extra,
         });
         server = new LoopbackConnectorServer({ store, runtime });
         const { origin, launchNonce } = await server.start();
@@ -97,6 +100,39 @@ async function setup(t: TestContext, detection?: ConnectorRuntimeOptions['detect
         ).turn;
     };
     return { store, api, restart, binding, thread, wait, send, catalog, authority: server!.authority };
+}
+
+for (const action of ['stop', 'delete']) {
+    test(action + ' during session opening prevents dispatch', async t => {
+        const s = await setup(t);
+        let release!: () => void;
+        const gate = new Promise<void>(resolve => { release = resolve; });
+        const open = SimulatedAdapter.prototype.openSession;
+        t.mock.method(SimulatedAdapter.prototype, 'openSession', async function (
+            this: SimulatedAdapter, params: Parameters<typeof open>[0],
+        ) {
+            const session = await open.call(this, params);
+            await gate;
+            return session;
+        });
+        const send = t.mock.method(SimulatedAdapter.prototype, 'sendTurn');
+        const turn = await s.send('do not dispatch');
+        const path = 'threads/' + s.thread.id;
+        try {
+            if (action === 'stop') {
+                await s.api(path + '/turns/' + turn.requestId + '/cancel', {});
+                await s.wait(turn, 'cancelled');
+            } else {
+                const { hostGeneration, bindingGeneration } = s.binding;
+                await s.api(path, { hostGeneration, bindingGeneration }, 'DELETE');
+                assert.equal(s.store.listThreads(owner).length, 0);
+            }
+        } finally {
+            release();
+        }
+        await new Promise(resolve => setImmediate(resolve));
+        assert.equal(send.mock.callCount(), 0);
+    });
 }
 
 test('remote stop revokes a paired device while a local approval and its turn finish normally', async (t) => {
@@ -348,7 +384,8 @@ test('restart never resends, read-only check and acknowledgment survive fences, 
         summaryText: 'Reviewed summary',
     });
     assert.equal(fresh.previousThreadId, thread.id);
-    assert.equal(store.getThread(owner, thread.id).archived, true);
+    const { threads } = await api<{ threads: AgentThread[] }>('state');
+    assert.ok(threads.some((t) => t.id === thread.id), 'the old chat can still be opened');
     assert.equal(store.listMessages(owner, thread.id).length, 2);
     const next = await api<{ turn: TurnRecord }>('threads/' + fresh.id + '/messages', {
         ...message,
@@ -627,4 +664,423 @@ test('offline OpenClaw send reports agent_offline before dispatch', async (t) =>
         message: 'The agent is offline. Reconnect and try again.',
     });
     assert.equal(store.getTurn(owner, turn.requestId).errorCode, 'agent_offline');
+});
+
+async function setupCodex(t: TestContext, env: Record<string, string> = {}, extra: Partial<ConnectorRuntimeOptions> = {}) {
+    const home = realpathSync(mkdtempSync(join(import.meta.dirname, '.codex-')));
+    t.after(() => rmSync(home, { recursive: true, force: true }));
+    mkdirSync(join(home, '.codex'));
+    writeFileSync(join(home, '.codex/auth.json'), '{}');
+    const log = join(home, 'agent.jsonl');
+    installMock(home, {
+        MOCK_ACP_FULL: '1', MOCK_ACP_CONTROLS: '1', MOCK_ACP_LOG: log, MOCK_ACP_STATE: join(home, 'sessions.json'), ...env,
+    });
+    const s = await setup(t, { homeDir: home, pathOverride: home }, 'codex', extra);
+    const auth = { hostGeneration: s.binding.hostGeneration, bindingGeneration: s.binding.bindingGeneration };
+    const received = (method: string) => readFileSync(log, 'utf8').trim().split('\n').map((line) => JSON.parse(line))
+        .filter((entry) => entry.received === method).map((entry) => entry.params);
+    return { ...s, home, auth, received };
+}
+
+test('the owner picks a folder on the host, once, and it follows the conversation', async (t) => {
+    let answer: string | undefined;
+    const pickFolder = t.mock.fn(async () => answer);
+    const s = await setupCodex(t, {}, { pickFolder });
+    const project = join(s.home, 'shop');
+    mkdirSync(project);
+    const choose = (id: string, choice = 'choose', change = {}) =>
+        s.api<{ thread: AgentThread }>('threads/' + id + '/folder', { choice, ...s.auth, ...change });
+
+    await assert.rejects(choose(s.thread.id, project), /400 !== 200/, 'the browser cannot name a path');
+    await assert.rejects(choose(s.thread.id, 'choose', { hostGeneration: 0 }), /stale_authority/);
+    assert.equal(pickFolder.mock.callCount(), 0);
+    assert.equal((await choose(s.thread.id)).thread.workingDirectory, undefined, 'cancelling changes nothing');
+    answer = s.home;
+    await assert.rejects(choose(s.thread.id), /folder_refused/);
+    answer = project + '/';
+    const { thread } = await choose(s.thread.id);
+    assert.deepEqual([thread.workingDirectory?.path, thread.workingDirectory?.hostConfirmed], [project, true]);
+    assert.equal(s.store.listEvents(owner, thread.id).at(-1)?.type, 'session.info');
+
+    await s.wait(await s.send('hello'), 'completed');
+    assert.equal(s.received('session/new').at(-1).cwd, project);
+    await assert.rejects(choose(thread.id, 'default'), /not_sent/, 'fixed once the session started');
+    const { thread: child } = await s.api<{ thread: AgentThread }>('threads/' + thread.id + '/fork', s.auth);
+    assert.equal(child.workingDirectory?.path, project);
+    assert.equal(s.received('session/fork')[0].cwd, project);
+    const { thread: next } = await s.api<{ thread: AgentThread }>('threads', { bindingId: s.binding.id });
+    assert.equal(next.workingDirectory?.path, project, 'the last choice is remembered');
+    assert.equal((await choose(next.id, 'default')).thread.workingDirectory, undefined);
+    assert.equal(s.store.getBinding(owner, s.binding.id).lastFolder, undefined);
+    const { thread: fresh } = await s.api<{ thread: AgentThread }>('threads/' + thread.id + '/fresh-session', {});
+    assert.equal(fresh.workingDirectory?.path, project);
+});
+
+test('a form is answered, checked before it closes, and never needs an approval', async (t) => {
+    const { api, store, send, wait } = await setupCodex(t);
+    const form = JSON.stringify({ requestedSchema: { type: 'object', required: ['q'], properties: { q: { type: 'string', pattern: '^[a-z]+$' } } } });
+    const card = async () => {
+        await t.waitFor(() => assert.ok(store.listApprovals(owner).some((a) => a.status === 'pending')));
+        return store.listApprovals(owner).find((a) => a.status === 'pending')!;
+    };
+    const turn = await send('[elicit]' + form);
+    const a = await card();
+    assert.deepEqual([a.kind, a.options.map((o) => o.kind), a.form?.length], ['question', ['answer', 'deny'], 1]);
+    const resolve = (optionId: string, answers?: unknown) => api('approvals/' + a.approvalId + '/resolve', { ...a, optionId, answers });
+    await assert.rejects(resolve('submit'), /invalid_answer/);
+    await assert.rejects(resolve('submit', { q: 'NO' }), /invalid_answer/);
+    await assert.rejects(resolve('or3-deny', { q: 'x' }), /invalid_answer/);
+    assert.equal(store.getApproval(owner, a.approvalId).status, 'pending');
+    await resolve('submit', { q: 'blue' });
+    await wait(turn, 'completed');
+    assert.equal(store.getApproval(owner, a.approvalId).status, 'answered');
+    assert.doesNotMatch(JSON.stringify(store.listEvents(owner, a.threadId)), /blue/, 'answers are not kept');
+
+    const withdrawn = await send('[elicit]' + form.replace('{', '{"cancelAfter":400,'));
+    const gone = await card();
+    await wait(withdrawn, 'completed');
+    assert.equal(store.getApproval(owner, gone.approvalId).status, 'cancelled');
+});
+
+test('thinking is streamed, encrypted, redacted and still there after a restart', async (t) => {
+    const s = await setupCodex(t);
+    const turn = await s.send('[think]' + JSON.stringify([{ text: 'Plan it. token: abcd1234efgh ' }, { reply: 'One. ', wait: 90 }, { text: 'More.' }, { reply: 'Two.' }]));
+    await s.wait(turn, 'completed');
+    const read = async (api: typeof s.api) =>
+        (await api<{ reasoning: unknown[]; messages: { content: string }[] }>('threads/' + s.thread.id + '/messages'));
+    const expected = [{ requestId: turn.requestId, text: 'Plan it. token: [redacted] \n\nMore.' }];
+    assert.deepEqual((await read(s.api)).reasoning, expected);
+    assert.equal((await read(s.api)).messages.at(-1)?.content, 'One. Two.');
+    assert.deepEqual((await read(await s.restart())).reasoning, expected);
+    assert.equal(readFileSync(s.store.databasePath).includes('Plan it'), false);
+});
+
+interface QueueReply { outcome?: string; message?: { messageId: string }; queue: { id: string; text: string; state: string; fileNames: string[] }[] }
+function follow(s: Awaited<ReturnType<typeof setup>>) {
+    const path = 'threads/' + s.thread.id + '/queue';
+    const auth = () => {
+        const { hostGeneration, bindingGeneration } = s.store.getBinding(owner, s.binding.id);
+        return { hostGeneration, bindingGeneration };
+    };
+    return {
+        path, auth,
+        add: (idempotencyKey: string, text: string, change = {}) => s.api<QueueReply>(path, { idempotencyKey, text, ...auth(), ...change }),
+        states: () => s.store.listQueued(owner, s.thread.id).map((item) => item.text + ':' + item.state),
+        said: () => s.store.listMessages(owner, s.thread.id).filter((m) => m.role === 'user').map((m) => m.content),
+        idle: (count: number) => s.store.listTurns(owner, s.thread.id).filter((turn) => turn.state === 'completed').length === count,
+    };
+}
+
+test('Codex queues plain text by default and Undo restores its position without dispatching', async (t) => {
+    const s = await setupCodex(t);
+    const f = follow(s);
+    const turn = await s.send('[steerable]');
+    await t.waitFor(() => assert.equal(s.received('session/prompt').length, 1));
+    await f.add('first', 'one');
+    await f.add('second', 'two');
+    assert.deepEqual(f.states(), ['one:waiting', 'two:waiting']);
+    assert.equal(s.received('_session/steering').length, 0);
+    await s.api('threads/' + s.thread.id + '/turns/' + turn.requestId + '/cancel', {});
+    await s.api(f.path + '/first', {}, 'DELETE');
+    const restore = () => s.api(f.path + '/first/restore', {
+        ...f.auth(), idempotencyKey: 'first', text: 'one', before: 'second',
+    });
+    await restore();
+    await restore();
+    assert.deepEqual(f.states(), ['one:held', 'two:held']);
+    assert.equal(s.received('session/prompt').length, 1);
+});
+
+test('a message joins the running reply once, and starts the next one when that reply is over', async (t) => {
+    const s = await setupCodex(t);
+    const f = follow(s);
+    const turn = await s.send('[steerable]');
+    await t.waitFor(() => assert.equal(s.received('session/prompt').length, 1));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    await assert.rejects(f.add('k', 'x', { bindingGeneration: 9 }), /stale_authority/);
+    const [first, second] = await Promise.all([f.add('k', 'and tests', { steer: true }), f.add('k', 'and tests', { steer: true })]);
+    assert.deepEqual([first.outcome, second.outcome, second.message, first.queue], ['sent', 'sent', first.message, []]);
+    await s.wait(turn, 'completed');
+    assert.equal((await f.add('k', 'and tests', { steer: true })).outcome, 'sent', 'a repeated request is not sent again');
+    assert.equal(s.received('_session/steering').length, 1);
+    assert.deepEqual(s.store.listMessages(owner, s.thread.id).map((m) => [m.role, m.content]),
+        [['user', '[steerable]'], ['user', 'and tests'], ['assistant', 'working steered and tests']]);
+    // The browser still thought the agent was working.
+    const late = await f.add('late', 'one more');
+    assert.deepEqual([late.outcome, late.message?.messageId, late.queue], ['sent', 'late', []]);
+    await t.waitFor(() => assert.ok(f.idle(2)));
+});
+
+test('a refused message goes out after the reply, a command waits for its own reply, and an unconfirmed one is never resent', async (t) => {
+    const s = await setupCodex(t);
+    const f = follow(s);
+    await s.send('[steerable]');
+    await t.waitFor(() => assert.equal(s.received('session/prompt').length, 1));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    await f.add('no', 'refuse this', { steer: true });
+    assert.deepEqual(f.states(), ['refuse this:waiting']);
+    assert.deepEqual((await f.add('command', '/status')).queue.at(-1), { id: 'command', text: '/status', state: 'waiting', fileNames: [] });
+    await s.api(f.path + '/command', {}, 'DELETE');
+    await s.api(f.path + '/no', {}, 'DELETE');
+    s.store.enqueue(owner, s.thread.id, { id: 'maybe', text: 'maybe', files: [], state: 'unsure' });
+    await f.add('go', 'finish', { steer: true });
+    await t.waitFor(() => assert.ok(f.idle(1)));
+    assert.deepEqual(f.states(), ['maybe:unsure']);
+});
+
+test('queued messages go out in order with no browser open, and survive a restart', async (t) => {
+    const s = await setup(t);
+    const f = follow(s);
+    let release!: () => void;
+    let gate = new Promise<void>((resolve) => { release = resolve; });
+    const sendTurn = SimulatedAdapter.prototype.sendTurn;
+    t.mock.method(SimulatedAdapter.prototype, 'sendTurn', async function (this: SimulatedAdapter, params: Parameters<typeof sendTurn>[0]) {
+        await gate;
+        return sendTurn.call(this, params);
+    });
+    await s.send('one');
+    assert.deepEqual((await f.add('two', 'two')).queue.map((item) => item.state), ['waiting']);
+    await f.add('three', 'three');
+    assert.equal((await f.add('three', 'three')).outcome, 'queued');
+    assert.deepEqual(f.states(), ['two:waiting', 'three:waiting']);
+    const read = async (api: typeof s.api) => (await api<QueueReply>('threads/' + s.thread.id + '/messages')).queue.map((item) => item.text);
+    assert.deepEqual(await read(s.api), ['two', 'three'], 'a reloaded page finds them');
+    assert.equal(readFileSync(s.store.databasePath).includes('three'), false, 'encrypted');
+    release();
+    await t.waitFor(() => assert.ok(f.idle(3)));
+    assert.deepEqual([f.said(), f.states()], [['one', 'two', 'three'], []]);
+
+    gate = new Promise<void>((resolve) => { release = resolve; });
+    const four = await s.send('four');
+    await f.add('five', 'five');
+    const closing = s.restart();
+    release();
+    const api = await closing;
+    await s.wait(four, 'uncertain');
+    assert.deepEqual([await read(api), f.states()], [['five'], ['five:held']], 'kept, but not sent by itself');
+    await api('bindings/' + s.binding.id + '/reconnect', {});
+    await api('threads/' + s.thread.id + '/turns/' + four.requestId + '/acknowledge', {});
+    await assert.rejects(api(f.path + '/five/send', { hostGeneration: 1, bindingGeneration: 1 }), /stale_authority/);
+    await api(f.path + '/five/send', f.auth());
+    await t.waitFor(() => assert.equal(f.said().at(-1), 'five'));
+    // This agent forgot the session, so nothing left. The message follows the owner to the fresh one.
+    await t.waitFor(() => assert.deepEqual(f.states(), ['five:held']));
+    const { thread: fresh } = await api<{ thread: AgentThread }>('threads/' + s.thread.id + '/fresh-session', {});
+    const [moved] = s.store.listQueued(owner, fresh.id);
+    await api('threads/' + fresh.id + '/queue/' + moved!.id + '/send', f.auth());
+    await t.waitFor(() => assert.equal(s.store.listTurns(owner, fresh.id).at(-1)?.state, 'completed'));
+    assert.deepEqual(s.store.listQueued(owner, fresh.id), []);
+});
+
+test('Stop holds what was waiting, but not what is written after it', async (t) => {
+    const s = await setupCodex(t, { MOCK_ACP_FULL: '' });
+    const f = follow(s);
+    const turn = await s.send('[slow]');
+    await t.waitFor(() => assert.equal(s.received('session/prompt').length, 1));
+    await f.add('before', 'before');
+    const cancel = t.mock.method(AcpAdapter.prototype, 'cancelTurn');
+    const stopping = s.api('threads/' + s.thread.id + '/turns/' + turn.requestId + '/cancel', {});
+    await t.waitFor(() => assert.equal(cancel.mock.callCount(), 1));
+    await f.add('after', 'after');
+    await stopping;
+    await t.waitFor(() => assert.equal(f.said().at(-1), 'after'));
+    assert.deepEqual(f.states(), ['before:held']);
+    const { message } = await s.api<{ message: { text: string } }>(f.path + '/before', {}, 'DELETE');
+    assert.equal(message.text, 'before');
+    await assert.rejects(s.api(f.path + '/before/send', f.auth()), /404/);
+});
+
+test('Stop also holds a message that is being handed over, which stays visible meanwhile', async (t) => {
+    const s = await setupCodex(t);
+    const f = follow(s);
+    const turn = await s.send('[steerable]');
+    await t.waitFor(() => assert.equal(s.received('session/prompt').length, 1));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    const adding = f.add('late', '[late] delete the files', { steer: true });
+    await t.waitFor(() => assert.equal(s.received('_session/steering').length, 1));
+    const { queue } = await s.api<QueueReply>('threads/' + s.thread.id + '/messages');
+    assert.deepEqual(queue.map((item) => item.state), ['sending']);
+    await assert.rejects(s.api('threads/' + s.thread.id + '/queue', { idempotencyKey: 'late', text: 'other', ...f.auth() }), /stale_authority/);
+    await s.api('threads/' + s.thread.id + '/turns/' + turn.requestId + '/cancel', {});
+    assert.deepEqual((await adding).queue.map((item) => item.state), ['held']);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    assert.equal(s.received('session/prompt').length, 1, 'nothing started after Stop');
+});
+
+test('a sender that missed the running reply joins the queue, and a late Stop stops what came next', async (t) => {
+    const s = await setupCodex(t, { MOCK_ACP_FULL: '' });
+    const f = follow(s);
+    const post = (idempotencyKey: string, text: string) => s.api<QueueReply & { turn?: TurnRecord; duplicate?: boolean }>(
+        'threads/' + s.thread.id + '/messages', { idempotencyKey, text, ...f.auth() });
+    const first = (await post('one', 'one [elicit]' + JSON.stringify({ requestedSchema: { type: 'object', properties: { q: { type: 'string' } } } }))).turn!;
+    await t.waitFor(() => assert.equal(s.store.listApprovals(owner).length, 1));
+    assert.equal((await post('two', '[slow] two')).outcome, 'queued');
+    assert.equal((await post('two', '[slow] two')).outcome, 'queued', 'a repeat adds nothing');
+    assert.equal((await post('one', first.userText)).duplicate, true);
+    await post('three', 'three');
+    assert.deepEqual(f.states(), ['[slow] two:waiting', 'three:waiting']);
+    const [question] = s.store.listApprovals(owner);
+    await s.api('approvals/' + question!.approvalId + '/resolve', { ...question, optionId: 'submit', answers: { q: 'x' } });
+    await s.wait(first, 'completed');
+    await t.waitFor(() => assert.equal(s.received('session/prompt').length, 2));
+    // This tab still shows Stop for the first reply.
+    await s.api('threads/' + s.thread.id + '/turns/' + first.requestId + '/cancel', {});
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    assert.deepEqual([s.store.listTurns(owner, s.thread.id).map((turn) => turn.state), f.states()],
+        [['completed', 'cancelled'], ['three:held']]);
+    s.store.freshSession(owner, s.thread.id);
+});
+
+test('a queued message that never left goes back in front, with its files', async (t) => {
+    const s = await setup(t);
+    const f = follow(s);
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    let count = 0;
+    t.mock.method(SimulatedAdapter.prototype, 'sendTurn', async () => {
+        if (count++) return { dispatched: false, accepted: false, completed: false, code: 'needs_auth', message: 'Sign in' };
+        await gate;
+        return { dispatched: true, accepted: true, completed: true };
+    });
+    await s.send('one');
+    const file = { name: 'a.txt', mimeType: 'text/plain', sizeBytes: 2, dataBase64: Buffer.from('hi').toString('base64') };
+    s.store.enqueue(owner, s.thread.id, { id: 'two', text: 'two', files: [file], state: 'waiting' });
+    await f.add('three', 'three');
+    release();
+    await t.waitFor(() => assert.deepEqual(f.states(), ['two:held', 'three:held']));
+    const [two] = s.store.listQueued(owner, s.thread.id);
+    assert.deepEqual([two!.id === 'two', two!.fileNames], [false, ['a.txt']]);
+    assert.deepEqual(s.store.getQueued(owner, s.thread.id, two!.id)!.files, [file]);
+    assert.equal(count, 2);
+});
+
+test('a question the agent did not wait for stays until it is answered, and the answer starts the next reply', async (t) => {
+    const s = await setupCodex(t);
+    const form = { message: 'Which color?', _meta: { codex: { delivery: 'async' } }, requestedSchema: { type: 'object', properties: {
+        color: { type: 'string', title: 'Which color?', oneOf: [{ const: 'Blue' }, { const: 'Red' }] },
+        size: { type: 'string', title: 'Which size?' },
+    } } };
+    const { auth } = follow(s);
+    let api = s.api;
+    const ask = async (extra = '') => {
+        const { turn } = await api<{ turn: TurnRecord }>('threads/' + s.thread.id + '/messages',
+            { idempotencyKey: randomUUID(), text: extra + '[elicit]' + JSON.stringify(form), ...auth() });
+        await t.waitFor(() => assert.ok(s.store.listApprovals(owner).some((a) => a.requestId === turn.requestId)));
+        return { turn, a: s.store.listApprovals(owner).find((a) => a.requestId === turn.requestId)! };
+    };
+    const status = (a: { approvalId: string }) => s.store.getApproval(owner, a.approvalId).status;
+    const { turn, a } = await ask();
+    await s.wait(turn, 'completed');
+    assert.deepEqual([a.detached, status(a)], [true, 'pending'], 'the reply ended; the question did not');
+
+    api = await s.restart();
+    assert.equal(status(a), 'pending', 'nor does a restart end it');
+    await api('bindings/' + s.binding.id + '/reconnect', {});
+    const resolve = (target: typeof a, optionId: string, answers?: unknown) => api<{ approval: { status: string } }>(
+        'approvals/' + target.approvalId + '/resolve', { ...target, ...auth(), optionId, answers });
+    await assert.rejects(resolve(a, 'submit', {}), /invalid_answer/, 'nothing filled in');
+    await assert.rejects(api('approvals/' + a.approvalId + '/resolve', { ...a, optionId: 'submit', answers: { color: 'Red' } }), /stale_authority/);
+    assert.equal(status(a), 'pending');
+    assert.equal((await resolve(a, 'submit', { color: 'Red' })).approval.status, 'answered');
+    await t.waitFor(() => assert.equal(s.store.listTurns(owner, s.thread.id).at(-1)?.state, 'completed'));
+    assert.equal(s.received('session/prompt').at(-1).prompt[0].text, '> Which color?\n\nRed');
+    assert.equal((await resolve(a, 'submit', { color: 'Blue' })).approval.status, 'answered', 'asked twice, sent once');
+    assert.equal(s.received('session/prompt').length, 2);
+
+    const paused = await ask();
+    await s.wait(paused.turn, 'completed');
+    await api('host/toggles', { userEnabled: false }, 'PATCH');
+    await api('host/toggles', { userEnabled: true }, 'PATCH');
+    await api('bindings/' + s.binding.id + '/reconnect', {});
+    assert.equal(status(paused.a), 'pending', 'withdrawing access and giving it back keeps the question');
+    assert.equal((await resolve(paused.a, 'submit', { color: 'Blue' })).approval.status, 'answered');
+    await t.waitFor(() => assert.equal(s.store.listTurns(owner, s.thread.id).at(-1)?.state, 'completed'));
+    assert.equal(s.received('session/prompt').length, 4);
+
+    const skipped = await ask();
+    await s.wait(skipped.turn, 'completed');
+    assert.equal((await resolve(skipped.a, 'or3-deny')).approval.status, 'denied');
+    assert.equal(s.received('session/prompt').length, 5, 'skipping sends nothing');
+
+    const stopped = await ask('[stay]');
+    await api('threads/' + s.thread.id + '/turns/' + stopped.turn.requestId + '/cancel', {});
+    assert.equal(status(stopped.a), 'cancelled', 'Stop takes its question away');
+
+    const said = () => s.store.listMessages(owner, s.thread.id).filter((m) => m.role === 'system').length;
+    const secret = { ...form, requestedSchema: { type: 'object', properties: { password: { type: 'string', title: 'Password' } } } };
+    const { turn: declined } = await api<{ turn: TurnRecord }>('threads/' + s.thread.id + '/messages',
+        { idempotencyKey: randomUUID(), text: '[elicit]' + JSON.stringify(secret), ...auth() });
+    await s.wait(declined, 'completed');
+    assert.equal(said(), 1, 'a question that can’t be shown leaves a note');
+});
+
+test('an owner title wins over the agent and reaches it once there is a session', async (t) => {
+    const s = await setupCodex(t);
+    const rename = (title: unknown) => s.api<{ thread: AgentThread }>('threads/' + s.thread.id, { title }, 'PATCH');
+    for (const bad of ['', '   ', 'x'.repeat(121), 'a\nb', 'a\u202eb', 7]) await assert.rejects(rename(bad));
+    assert.equal((await rename(' Shop work ')).thread.title, 'Shop work');
+    await s.wait(await s.send('first message'), 'completed');
+    await t.waitFor(() => assert.deepEqual(s.received('session/set_title').map((p) => p.title), ['Shop work']));
+    const thread = s.store.getThread(owner, s.thread.id);
+    s.store.updateSessionInfo(owner, s.binding.id, thread.id, thread.remoteSessionId!, { title: 'Agent idea', usage: { used: 1, size: 9 } });
+    assert.deepEqual([s.store.getThread(owner, thread.id).title, s.store.getThread(owner, thread.id).usage?.used], ['Shop work', 1]);
+    assert.equal(s.store.freshSession(owner, thread.id).titleLocked, true);
+});
+
+test('deleting stops the reply, removes every row and tells open tabs', async (t) => {
+    const s = await setupCodex(t);
+    await s.wait(await s.send('hello'), 'completed');
+    const { thread: child } = await s.api<{ thread: AgentThread }>('threads/' + s.thread.id + '/fork', s.auth);
+    const running = await s.send('[elicit]' + JSON.stringify({ requestedSchema: { type: 'object', properties: { q: { type: 'string' } } } }));
+    await t.waitFor(() => assert.equal(s.store.listApprovals(owner).length, 1));
+    const before = s.store.latestSeq();
+    const remove = (body = {}, id = s.thread.id) => s.api('threads/' + id, { ...s.auth, ...body }, 'DELETE');
+    await assert.rejects(remove({ hostGeneration: 0 }), /stale_authority/);
+    await assert.rejects(remove({ deleteAgentCopy: 'yes' }), /400 !== 200/);
+    await remove();
+    assert.equal(s.received('session/delete').length, 0, 'the agent copy is kept unless asked');
+    const { DatabaseSync } = await import('node:sqlite');
+    const db = new DatabaseSync(s.store.databasePath, { readOnly: true });
+    t.after(() => db.close());
+    for (const table of ['approvals', 'agent_messages', 'agent_media', 'journal_events', 'delivery_journal'])
+        assert.equal(db.prepare(`SELECT count(*) AS n FROM ${table} WHERE thread_id=?`).get(s.thread.id)!.n, 0, table);
+    assert.throws(() => s.store.getThread(owner, s.thread.id), /thread_unavailable/);
+    assert.throws(() => s.store.getTurn(owner, running.requestId), /turn_unavailable/);
+    assert.equal(s.store.getThread(owner, child.id).previousThreadId, undefined);
+    assert.ok(s.store.latestSeq() >= before, 'open cursors stay valid');
+    await s.wait(await s.send('still works', child.id), 'completed');
+    await remove({ deleteAgentCopy: true }, child.id);
+    assert.deepEqual(s.received('session/delete').map((p) => p.sessionId), [child.remoteSessionId]);
+    await assert.rejects(remove({}, child.id), /409|404/);
+});
+
+test('a failed agent deletion keeps the conversation, and a reply that will not stop blocks it', async (t) => {
+    const s = await setupCodex(t, { MOCK_ACP_DELETE_FAILS: '1' });
+    await s.wait(await s.send('hello'), 'completed');
+    const remove = (body = {}, id = s.thread.id) => s.api('threads/' + id, { ...s.auth, ...body }, 'DELETE');
+    await assert.rejects(remove({ deleteAgentCopy: true }), /agent_error/);
+    assert.equal(s.store.listMessages(owner, s.thread.id).length, 2);
+    s.store.enqueue(owner, s.thread.id, { id: 'q', text: 'q', files: [], state: 'waiting' });
+    await assert.rejects(remove({ deleteAgentCopy: true }), /agent_error/);
+    assert.equal(s.store.getQueued(owner, s.thread.id, 'q')!.state, 'held', 'it does not go out later by itself');
+    await s.wait(await s.send('and it still answers'), 'completed');
+    await remove();
+
+    const simulated = await setup(t);
+    const turn = await simulated.send('[sim:reject_cancel]');
+    await simulated.wait(turn, 'agent_accepted');
+    await assert.rejects(simulated.api('threads/' + simulated.thread.id + '/turns/' + turn.requestId + '/cancel', {}), /agent_still_running/);
+    const { hostGeneration, bindingGeneration } = simulated.binding;
+    await assert.rejects(simulated.api('threads/' + simulated.thread.id, { hostGeneration, bindingGeneration }, 'DELETE'), /agent_still_running/);
+    assert.ok(simulated.store.getThread(owner, simulated.thread.id));
+});
+
+test('sign-in runs beside the live connection and says when it is not possible', async (t) => {
+    const s = await setupCodex(t, { MOCK_ACP_AUTH_METHODS: '[{"id":"chat-gpt"}]' });
+    assert.equal(s.catalog.find((c) => c.agentKey === 'codex')?.signIn?.methodId, 'chat-gpt');
+    assert.deepEqual(await s.api('sign-in', { agentKey: 'codex', profileId: 'default' }), { ok: true });
+    await s.wait(await s.send('still connected'), 'completed');
+    await assert.rejects(s.api('sign-in', { agentKey: 'simulated' }), /agent_error|sign_in/);
+    await assert.rejects(s.api('sign-in', { agentKey: '../evil' }), /409|400/);
+    assert.equal(existsSync(join(s.home, 'credentials')), false);
 });

@@ -528,6 +528,7 @@
                 :layout="deepLinkSession.workspaceHome.layout" :user="deepLinkSession.session.user.id"
                 :workspace="deepLinkSession.session.workspace.id" />
         </ClientOnly>
+        <AgentThreadDialog v-if="agentDialogMounted" />
         <LazySearchCommandPalette v-if="shellActive && commandPaletteActivated" />
     </resizable-sidebar-layout>
 </template>
@@ -575,6 +576,8 @@ import { useDeepLinkDocumentPreview } from '~/composables/core/useDeepLinkDocume
 import { useDeepLinkSyncGate } from '~/composables/core/useDeepLinkSyncGate';
 import { isViewOnlyMember, VIEW_ONLY_NOTICE } from '~/composables/auth/useViewOnlyAccess';
 import { AGENT_PANE } from '~/composables/agents/useAgentNavigation';
+import { useAgentSession } from '~/composables/agents/useAgentSession';
+import { agentThreadDialog } from '~/composables/agents/useAgentThreadDialog';
 import { useWorkspaceTabMetadata } from '~/composables/core/useWorkspaceTabMetadata';
 import { useWorkspaceBootstrapStatus } from '~/composables/core/useWorkspaceBootstrapStatus';
 import WorkspaceBootstrapStatus from '~/components/workspace-tabs/WorkspaceBootstrapStatus.vue';
@@ -3540,6 +3543,24 @@ function handleDocumentDeletion(payload: DbDeletePayload<DocumentEntity>) {
         if (p.mode === 'doc' && p.documentId === deletedId) resetPaneToBlank(i);
     });
 }
+// Agent chats live in the connector, so their deletion never reaches a database hook.
+if (import.meta.client) onScopeDispose(useAgentSession().onThreadDeleted((deletedId) => {
+    if (workspaceTabsEnabled.value) {
+        for (const tab of workspaceTabs.state.value.tabs) {
+            const { resource } = tab;
+            if (resource.kind === 'app' && resource.appId === AGENT_PANE && resource.recordId === deletedId) {
+                void workspaceTabs.closeTab(tab.id);
+            }
+        }
+        return;
+    }
+    panes.value.forEach((p, i) => {
+        if (p.mode === AGENT_PANE && p.documentId === deletedId) resetPaneToBlank(i);
+    });
+}));
+const AgentThreadDialog = defineAsyncComponent(() => import('~/components/agents/AgentThreadDialog.vue'));
+const agentDialogMounted = ref(false);
+watch(agentThreadDialog, (dialog) => { if (dialog) agentDialogMounted.value = true; });
 useHookEffect('db.threads.delete:action:soft:after', handleThreadDeletion, {
     kind: 'action',
     priority: 10,

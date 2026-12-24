@@ -57,6 +57,8 @@ const alive = (pid: number) => {
     }
 };
 
+const confirmed = (folder: string) =>
+    createWorkingDirectoryPolicy(evaluateWorkingDirectory(folder, undefined, { homeDir: home }), { hostConfirmed: true });
 const policy = () => createWorkingDirectoryPolicy(evaluateWorkingDirectory(undefined, undefined, { homeDir: home }));
 
 function createAdapter(options: Partial<AcpAdapterOptions> = {}, env: Record<string, string> = {}) {
@@ -83,7 +85,7 @@ async function setup(
     const adapter = createAdapter(options, env);
     const workingDirectory = policy();
     const capabilities = await adapter.connect({ hostName: 'Office Mac', workingDirectory });
-    const session = await adapter.openSession({ threadId: 't1', cwd: workingDirectory.path, summaryContext });
+    const session = await adapter.openSession({ threadId: 't1', workingDirectory, summaryContext });
     const events: AdapterEvent[] = [];
     let request = 0;
     const send = (text: string, extra: Partial<SendTurnParams> = {}) =>
@@ -130,7 +132,7 @@ describe('reconnect after sign-in', () => {
         const { adapter, workingDirectory, remoteSessionId, send } = await setup({}, env);
         const connect = () => adapter.connect({ hostName: 'Office Mac', workingDirectory });
         const open = () =>
-            adapter.openSession({ threadId: 't1', cwd: workingDirectory.path, resumeSessionId: remoteSessionId });
+            adapter.openSession({ threadId: 't1', workingDirectory, resumeSessionId: remoteSessionId });
 
         assert.equal((await send('hello', { requestId: 'r1' })).code, 'needs_auth');
         const stale = adapter.childPid!;
@@ -178,7 +180,7 @@ describe('reconnect after sign-in', () => {
         assert.notEqual(adapter.childPid, stale);
         assert.equal(alive(stale), false);
         // Resume without another copy from storage to check the adapter kept its own.
-        await adapter.openSession({ threadId: 't1', cwd: workingDirectory.path, resumeSessionId: remoteSessionId });
+        await adapter.openSession({ threadId: 't1', workingDirectory, resumeSessionId: remoteSessionId });
         assert.equal((await send('retry')).completed, true);
         assert.equal((await send('more')).completed, true);
         const [first, retry, later] = prompts();
@@ -200,7 +202,7 @@ describe('reconnect after sign-in', () => {
         assert.equal(ofType(events, 'error')[0]?.code, 'needs_auth');
         assert.equal(ofType(events, 'connection.status')[0]?.status, 'needs_auth');
         await adapter.connect({ hostName: 'Office Mac', workingDirectory });
-        await adapter.openSession({ threadId: 't1', cwd: workingDirectory.path, resumeSessionId: remoteSessionId });
+        await adapter.openSession({ threadId: 't1', workingDirectory, resumeSessionId: remoteSessionId });
         assert.equal((await send('retry')).completed, true);
         assert.equal((await send('more')).completed, true);
         const [first, retry, later] = prompts();
@@ -214,7 +216,7 @@ describe('reconnect after sign-in', () => {
         const adapter = createAdapter({}, env);
         const workingDirectory = policy();
         const connect = () => adapter.connect({ hostName: 'h', workingDirectory });
-        const open = () => adapter.openSession({ threadId: 't1', cwd: workingDirectory.path });
+        const open = () => adapter.openSession({ threadId: 't1', workingDirectory });
 
         await connect();
         await assert.rejects(open(), { code: 'needs_auth' });
@@ -229,9 +231,8 @@ describe('reconnect after sign-in', () => {
         const adapter = createAdapter({}, env);
         const workingDirectory = policy();
         const connect = () => adapter.connect({ hostName: 'h', workingDirectory });
-        const cwd = workingDirectory.path;
         await connect();
-        const { remoteSessionId } = await adapter.openSession({ threadId: 't1', cwd, summaryContext: SUMMARY });
+        const { remoteSessionId } = await adapter.openSession({ threadId: 't1', workingDirectory, summaryContext: SUMMARY });
         const send = (requestId: string, text: string) =>
             adapter.sendTurn({ threadId: 't1', remoteSessionId, requestId, text, onEvent: () => {} });
 
@@ -239,7 +240,7 @@ describe('reconnect after sign-in', () => {
         signIn();
         await connect();
         // As the runtime does once the thread has a destination: resume, with no summary.
-        await adapter.openSession({ threadId: 't1', cwd, resumeSessionId: remoteSessionId });
+        await adapter.openSession({ threadId: 't1', workingDirectory, resumeSessionId: remoteSessionId });
         assert.equal((await send('r1', 'continue')).completed, true);
         assert.equal((await send('r2', 'and then?')).completed, true);
 
@@ -252,14 +253,13 @@ describe('reconnect after sign-in', () => {
     it('delivers the summary a cold connector restart passes on resume, until accepted', async () => {
         const first = createAdapter();
         const workingDirectory = policy();
-        const cwd = workingDirectory.path;
         await first.connect({ hostName: 'h', workingDirectory });
-        const { remoteSessionId } = await first.openSession({ threadId: 't1', cwd, summaryContext: SUMMARY });
+        const { remoteSessionId } = await first.openSession({ threadId: 't1', workingDirectory, summaryContext: SUMMARY });
         await first.disconnect();
 
         const adapter = createAdapter();
         await adapter.connect({ hostName: 'h', workingDirectory });
-        const resume = { threadId: 't1', cwd, resumeSessionId: remoteSessionId, summaryContext: SUMMARY };
+        const resume = { threadId: 't1', workingDirectory, resumeSessionId: remoteSessionId, summaryContext: SUMMARY };
         assert.equal((await adapter.openSession(resume)).resumed, true);
         const send = (requestId: string, text: string) =>
             adapter.sendTurn({ threadId: 't1', remoteSessionId, requestId, text, onEvent: () => {} });
@@ -277,7 +277,7 @@ describe('reconnect after sign-in', () => {
         const { adapter, workingDirectory, events } = await setup();
         const { remoteSessionId } = await adapter.openSession({
             threadId: 't2',
-            cwd: workingDirectory.path,
+            workingDirectory,
             summaryContext: SUMMARY,
         });
         const send = (requestId: string, text: string) =>
@@ -304,13 +304,17 @@ describe('ACP adapter over real stdio', () => {
         const { capabilities, workingDirectory, adapter } = await setup();
         const init = received('initialize')[0]!.params;
         assert.equal(init.protocolVersion, 1);
-        assert.deepEqual(init.clientCapabilities, { fs: { readTextFile: false, writeTextFile: false }, terminal: false });
+        assert.deepEqual(init.clientCapabilities, {
+            fs: { readTextFile: false, writeTextFile: false }, terminal: false, elicitation: { form: {} },
+        });
         assert.equal(capabilities.streaming, true);
         assert.equal(capabilities.sessionResume, true);
         assert.equal(capabilities.approvals, true);
         assert.equal(capabilities.scheduling, false);
         assert.equal(capabilities.proactiveMessages, false);
-        assert.equal(capabilities.questions, false);
+        assert.equal(capabilities.questions, true);
+        assert.equal(capabilities.steering, false);
+        assert.equal(capabilities.sessionDelete, false);
         assert.equal(capabilities.files, false);
         assert.deepEqual(capabilities.attachments.allowedMimeTypes, ['image/png', 'image/jpeg', 'image/gif', 'image/webp']);
         assert.equal(capabilities.modelSelection, false, 'unknown until a session lists models');
@@ -408,6 +412,13 @@ describe('ACP adapter over real stdio', () => {
         assert.equal(calls[0]!.toolCallId, calls[3]!.toolCallId);
     });
 
+    it('redacts tool titles before publishing both initial and merged updates', async () => {
+        const { events, send } = await setup();
+        await send('[tool][secret]');
+        assert.deepEqual(ofType(events, 'tool.activity').map(e => e.title), ['Read [redacted]', 'Read [redacted]']);
+        assert.doesNotMatch(JSON.stringify(events), /sk-testsecret123/);
+    });
+
     it('reports a harmless tool call', async () => {
         const { events, send } = await setup();
         await send('[tool]');
@@ -461,13 +472,18 @@ describe('ACP adapter over real stdio', () => {
         assert.equal(reply(events), 'outcome no');
     });
 
-    it('declines a question at once when the agent was not negotiated to ask one', async () => {
-        const { events, send } = await setup();
-        await send('[question]');
-        assert.equal(ofType(events, 'question.prompt').length, 0);
+    it('asks a question-type permission as a question, and Skip cancels only the question', async () => {
+        const { adapter, events, send } = await setup();
+        for (const answer of [{ decision: 'answer', selectedOptionId: 'b' }, { decision: 'deny' }] as const) {
+            const seen = ofType(events, 'question.prompt').length;
+            const running = send('[question]');
+            const { approvalId } = await until(() => ofType(events, 'question.prompt')[seen]);
+            assert.equal(await adapter.resolvePermission({ approvalId, decision: 'allow_once' }), false);
+            assert.equal(await adapter.resolvePermission({ approvalId, ...answer }), true);
+            assert.equal((await running).completed, true);
+        }
         assert.equal(ofType(events, 'approval.request').length, 0);
-        assert.equal(reply(events), 'picked cancelled');
-        assert.match(ofType(events, 'progress.update')[0]!.label, /Declined a question/);
+        assert.equal(reply(events), 'picked bpicked cancelled');
     });
 
     it('treats ambiguous or unshowable permissions strictly', () => {
@@ -535,7 +551,7 @@ describe('ACP adapter over real stdio', () => {
         const before = events.length;
         const again = await adapter.openSession({
             threadId: 't1',
-            cwd: workingDirectory.path,
+            workingDirectory,
             resumeSessionId: remoteSessionId,
         });
         assert.equal(again.resumed, true);
@@ -557,7 +573,7 @@ describe('ACP adapter over real stdio', () => {
             });
         const failed = await adapter.openSession({
             threadId: 't2',
-            cwd: workingDirectory.path,
+            workingDirectory,
             resumeSessionId: 'sess-forgotten',
             summaryContext: 'We were sorting invoices.',
         });
@@ -570,7 +586,7 @@ describe('ACP adapter over real stdio', () => {
 
         const fresh = await adapter.openSession({
             threadId: 't2',
-            cwd: workingDirectory.path,
+            workingDirectory,
             summaryContext: 'We were sorting invoices.',
         });
         await send(fresh.remoteSessionId, 'a');
@@ -583,7 +599,7 @@ describe('ACP adapter over real stdio', () => {
     it('does not call a session forgotten when the agent merely fails to answer', async () => {
         const { adapter, workingDirectory } = await setup({ requestTimeoutMs: 1_500 }, { MOCK_ACP_LOAD_HANG: '1' });
         await assert.rejects(
-            adapter.openSession({ threadId: 't2', cwd: workingDirectory.path, resumeSessionId: 'sess-slow' }),
+            adapter.openSession({ threadId: 't2', workingDirectory, resumeSessionId: 'sess-slow' }),
             { code: 'timeout' },
         );
     });
@@ -596,7 +612,7 @@ describe('ACP adapter over real stdio', () => {
         await adapter.disconnect();
         await adapter.connect({ hostName: 'h', workingDirectory });
         const open = (resumeSessionId: string, threadId: string) =>
-            adapter.openSession({ threadId, cwd: workingDirectory.path, resumeSessionId });
+            adapter.openSession({ threadId, workingDirectory, resumeSessionId });
         assert.equal((await open(remoteSessionId, 't1')).resumed, true);
         assert.equal((await open('sess-forgotten', 't2')).resumed, false);
         assert.equal(events.length, 0);
@@ -605,7 +621,7 @@ describe('ACP adapter over real stdio', () => {
     it('never crosses threads or working folders', async () => {
         const { adapter, workingDirectory, remoteSessionId, events } = await setup();
         await assert.rejects(
-            adapter.openSession({ threadId: 'other', cwd: workingDirectory.path, resumeSessionId: remoteSessionId }),
+            adapter.openSession({ threadId: 'other', workingDirectory, resumeSessionId: remoteSessionId }),
             { code: 'session_unknown' },
         );
         const crossed = await adapter.sendTurn({
@@ -617,8 +633,8 @@ describe('ACP adapter over real stdio', () => {
         });
         assert.deepEqual([crossed.dispatched, crossed.code], [false, 'not_sent']);
         assert.equal(received('session/prompt').length, 0);
-        await assert.rejects(adapter.openSession({ threadId: 't9', cwd: home }), {
-            code: 'unconfirmed_working_directory',
+        await assert.rejects(adapter.openSession({ threadId: 't9', workingDirectory: confirmed(home) }), {
+            code: 'folder_refused',
         });
     });
 
@@ -701,7 +717,7 @@ describe('ACP adapter over real stdio', () => {
         );
         const workingDirectory = policy();
         await adapter.connect({ hostName: 'h', workingDirectory });
-        await assert.rejects(adapter.openSession({ threadId: 't1', cwd: workingDirectory.path }), {
+        await assert.rejects(adapter.openSession({ threadId: 't1', workingDirectory }), {
             code: 'needs_auth',
         });
         assert.equal(statuses.at(-1), 'needs_auth');

@@ -2,6 +2,8 @@ import { once } from 'node:events';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
+import { mkdirSync, realpathSync } from 'node:fs';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { enroll, fixture, owner, toggles } from './fixture.ts';
 
@@ -42,6 +44,18 @@ test('offline CLI controls the same host and preserves the private transcript', 
     assert.equal(f.store.getHostState().paused, false);
     run('stop-remote');
     assert.equal(f.store.getHostState().hostRemoteEnabled, false);
+    const project = join(realpathSync(f.dataDir), 'project');
+    mkdirSync(project);
+    assert.match(run('folder', project), /New chats/);
+    assert.equal(f.store.getBinding(owner, 'binding').lastFolder?.path, project);
+    const refused = spawnSync(process.execPath, [cli, 'folder', '/'], {
+        encoding: 'utf8', env: { ...process.env, OR3_AGENT_DATA_DIR: f.dataDir },
+    });
+    assert.equal(refused.status, 1);
+    assert.match(refused.stderr, /Choose a project folder/);
+    assert.equal(f.store.getBinding(owner, 'binding').lastFolder?.path, project);
+    run('folder', 'default');
+    assert.equal(f.store.getBinding(owner, 'binding').lastFolder, undefined);
     run('unlink', 'binding');
     assert.equal(f.store.getBinding(owner, 'binding').status, 'disconnected');
     assert.equal(f.store.listMessages(owner, f.thread.id).length, 1);

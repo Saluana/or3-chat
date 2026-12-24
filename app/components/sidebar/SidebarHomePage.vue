@@ -563,6 +563,7 @@ const allActiveIds = computed(() => [
 ]);
 
 const { state: agentState } = useAgentSession();
+const askingThreads = computed(() => new Set(agentState.approvals.filter(a => a.status === 'pending').map(a => a.threadId)));
 const { openAgentThread } = useAgentNavigation();
 const showAgents = computed(() => listSidebarPages.value.some(page => page.id === 'sidebar-agents') &&
     !resolvedWorkspaceProfile.value.navigation.hidden.includes('sidebar-agents'));
@@ -572,7 +573,8 @@ const includeAgents = computed(() => showAgents.value && agentState.status === '
 const groupedItems = computed(() => {
     const groups = new Map<TimeGroup, HomeHistoryItem[]>();
     const history = includeAgents.value
-        ? homeHistory(items.value, agentState.threads, agentState.bindings, sidebarQuery.value, hasMore.value)
+        ? homeHistory(items.value, agentState.threads, agentState.bindings, sidebarQuery.value, hasMore.value,
+            agentState.host?.paused, askingThreads.value)
         : items.value;
     for (const item of history) {
         if (item.type !== 'agent' && item.family?.kind !== 'load-more-members' && pinnedIds.value[item.type].has(item.id)) continue;

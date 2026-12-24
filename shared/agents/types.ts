@@ -8,8 +8,11 @@
 import type {
     AgentBinding as HostAgentBinding,
     AgentEvent,
+    AgentAnswer,
+    AgentAnswers,
     AgentCapabilities,
     AgentConnectionStatus,
+    AgentQuestionField,
     AgentThread,
     ApprovalRequest,
     DeviceScope,
@@ -20,8 +23,11 @@ import type {
 } from '../../packages/agent-connector/src/contracts';
 
 export type {
+    AgentAnswer,
+    AgentAnswers,
     AgentCapabilities,
     AgentConnectionStatus,
+    AgentQuestionField,
     AgentThread,
     ApprovalRequest,
     DeviceScope,
@@ -67,6 +73,8 @@ export interface AgentRecoveryAction {
     instructions: string;
     /** Shown to the owner to run themselves. Nothing executes it for them. */
     displayCommand?: string;
+    /** Present when the connector may start the agent's own browser sign-in. */
+    methodId?: string;
     requiresConfirmation: boolean;
 }
 
@@ -80,6 +88,8 @@ export interface DetectedAgentCard {
     status: 'ready' | 'missing_prerequisite';
     prerequisiteHint?: string;
     recoveryAction?: AgentRecoveryAction;
+    /** How to sign in again, whatever the status is now. */
+    signIn?: AgentRecoveryAction;
     workingDirectory: WorkingDirectoryPolicy;
     billingAccountSummary: string;
     dataDestinationSummary: string;
@@ -147,13 +157,33 @@ export interface ExperimentalAgentsPolicy {
     connectorInstallHint: string;
 }
 
+/** Written while the agent was busy. The connector keeps and sends it, so it outlives this tab. */
+export interface AgentQueuedMessage {
+    /** Also its idempotency key and later its message id, so it can't be delivered twice. */
+    id: string;
+    text: string;
+    fileNames: string[];
+    /**
+     * `waiting` is sent when the reply ends. `held` waits for the owner.
+     * `sending` is on its way, and `unsure` may already have reached the agent.
+     */
+    state: 'sending' | 'waiting' | 'held' | 'unsure';
+}
+
+export interface AgentDraft {
+    text: string;
+    attachments: unknown[];
+    largeTexts: unknown[];
+}
+
 export type AgentTurnBannerState =
     | { kind: 'reconnecting' | 'relink' }
     | { kind: 'offline'; lastContactAt?: number; reconnectable?: boolean }
     /** A hosted page: local conversations are unavailable. */
     | { kind: 'private' }
     | { kind: 'paused'; hostPaused?: boolean }
-    | { kind: 'sign_in' }
+    /** With a command, the owner runs it. Without one, OR3 can start the sign-in. */
+    | { kind: 'sign_in'; command?: string; signingIn?: boolean }
     | { kind: 'uncertain'; requestId: string; checking?: boolean }
     | { kind: 'send_failed'; message: string }
     | { kind: 'unsupported_attachment'; message: string }

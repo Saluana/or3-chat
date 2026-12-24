@@ -20,6 +20,8 @@ export interface AgentCapabilities {
     scheduling: boolean;
     proactiveMessages: boolean;
     localDashboardUrl?: string;
+    steering?: boolean;
+    sessionDelete?: boolean;
 }
 
 export interface WorkingDirectoryPolicy {
@@ -66,9 +68,17 @@ export interface MessageDeltaEvent extends AdapterEventBase {
     delta: string;
 }
 
+/** Redacted text of the agent's thinking. */
+export interface ReasoningDeltaEvent extends AdapterEventBase {
+    type: 'reasoning.delta';
+    delta: string;
+}
+
 export interface MessageCompleteEvent extends AdapterEventBase {
     type: 'message.complete';
     messageId: string;
+    /** `system` is OR3 speaking, not the agent. */
+    role?: 'system';
     text: string;
     finalOnly: boolean;
     media?: MediaFile[];
@@ -119,7 +129,6 @@ export interface ApprovalResolvedEvent extends AdapterEventBase {
     type: 'approval.resolved';
     approvalId: string;
     outcome: ApprovalDecision | 'expired' | 'cancelled';
-    selectedOptionId?: string;
 }
 
 export interface QuestionPromptEvent extends AdapterEventBase {
@@ -131,6 +140,10 @@ export interface QuestionPromptEvent extends AdapterEventBase {
     hostName: string;
     expiresAt: number;
     options: PermissionChoice[];
+    /** Fields to fill in. The answer goes back with option `submit`. */
+    form?: import('../contracts/index.ts').AgentQuestionField[];
+    /** The agent isn't waiting. OR3 keeps the question and sends the answer as a message. */
+    detached?: true;
 }
 
 export interface TurnStateEvent extends AdapterEventBase {
@@ -155,6 +168,7 @@ export interface AdapterErrorEvent extends AdapterEventBase {
 
 export type AdapterEvent =
     | MessageDeltaEvent
+    | ReasoningDeltaEvent
     | MessageCompleteEvent
     | MessageIncompleteEvent
     | (AdapterEventBase & { type: 'plan.update'; entries: import('../contracts/index.ts').AgentPlanStep[] })
@@ -186,7 +200,8 @@ export interface AdapterConnectConfig {
 
 export interface OpenSessionParams {
     threadId: string;
-    cwd: string;
+    /** Checked again on every open and resume. */
+    workingDirectory: WorkingDirectoryPolicy;
     resumeSessionId?: string;
     /** User-reviewed summary. Only used when a fresh session is created. */
     summaryContext?: string;
@@ -237,6 +252,15 @@ export function notDispatched(code: NotDispatchedCode, message: string): SendTur
     return { dispatched: false, accepted: false, completed: false, code, message };
 }
 
+export interface SteerParams {
+    remoteSessionId: string;
+    requestId: string;
+    text: string;
+    attachments?: AdapterAttachment[];
+}
+/** `not_running`: nothing was delivered. `unconfirmed`: it may have been. */
+export type SteerOutcome = 'sent' | 'not_running' | 'unconfirmed';
+
 export interface AgentAdapter {
     readonly id: string;
     readonly protocol: AgentProtocol;
@@ -259,7 +283,18 @@ export interface AgentAdapter {
         approvalId: string;
         decision: ApprovalDecision;
         selectedOptionId?: string;
+        answers?: import('../contracts/index.ts').AgentAnswers;
     }): Promise<boolean>;
+    /** Adds a message to the running turn. Throws when the agent refused it. */
+    steerTurn?(params: SteerParams): Promise<SteerOutcome>;
+    /** Does nothing when the agent cannot store titles. */
+    renameSession?(remoteSessionId: string, title: string): Promise<void>;
+    /** Stops any work in the session and forgets it. The agent keeps its saved copy. */
+    closeSession?(remoteSessionId: string): Promise<void>;
+    /** Deletes the agent's own copy. */
+    deleteSession?(remoteSessionId: string): Promise<void>;
+    /** Runs the agent's own reviewed sign-in. OR3 never sees the credential. */
+    signIn?(config: AdapterConnectConfig, signal: AbortSignal): Promise<void>;
     reconcileTurn?(params: {
         remoteSessionId: string;
         requestId: string;
@@ -269,11 +304,15 @@ export interface AgentAdapter {
 export type AdapterErrorCode =
     | 'unreviewed_agent'
     | 'unconfirmed_working_directory'
+    | 'folder_refused'
+    | 'sign_in_unavailable'
+    | 'sign_in_failed'
     | 'missing_executable'
     | 'not_connected'
     | 'needs_auth'
     | 'session_unknown'
     | 'busy'
+    | 'agent_still_running'
     | 'duplicate_request'
     | 'unsupported_attachment'
     | 'unsupported_capability'

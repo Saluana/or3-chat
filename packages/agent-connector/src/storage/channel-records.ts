@@ -46,6 +46,18 @@ export abstract class ChannelRecords extends HostStore {
         );
         return true;
     }
+    /** Everything kept about one conversation. Its event IDs stay known, so nothing old is delivered again. */
+    protected deleteChannelConversation(bindingId: string, conversationId: string) {
+        for (const row of this.all(
+            "SELECT kind,lookup,payload FROM channel_records WHERE binding_id=? AND kind IN ('route','inbound','reply')",
+            bindingId,
+        )) {
+            const [kind, lookup] = [String(row.kind), String(row.lookup)];
+            const record = this.envelope.decrypt<{ conversationId?: string }>(row.payload, 'channel', kind, bindingId, lookup);
+            if (record.conversationId === conversationId)
+                this.run('DELETE FROM channel_records WHERE kind=? AND binding_id=? AND lookup=?', kind, bindingId, lookup);
+        }
+    }
     markChannelNotified(bindingId: string, eventId: string) {
         this.run(
             "UPDATE channel_records SET pending=0 WHERE kind='inbound' AND binding_id=? AND lookup=?",

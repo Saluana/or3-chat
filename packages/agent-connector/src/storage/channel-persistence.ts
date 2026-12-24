@@ -91,7 +91,6 @@ export class SqliteChannelPersistencePort implements ChannelPersistencePort {
             }
             const route = this.store.channelRecord<ChannelConversationRoute>('route', bindingId, conversationId);
             check(route?.remoteSessionKey === sessionKey, 'stale_authority');
-            this.store.putChannelRecord('inbound', bindingId, eventId, event);
             const result = this.store.persistChannelMessage(event.ownerId, {
                 bindingId,
                 eventId,
@@ -102,7 +101,9 @@ export class SqliteChannelPersistencePort implements ChannelPersistencePort {
                 replyToRequestId,
                 turnOutcome: event.turnOutcome,
             });
-            check(!result.duplicate, 'event_id_conflict');
+            // Already delivered once, to a conversation the owner has since deleted.
+            if (result.duplicate) return { persisted: false, duplicate: true, conflict: false };
+            this.store.putChannelRecord('inbound', bindingId, eventId, event);
             return { persisted: true, duplicate: false };
         });
     }

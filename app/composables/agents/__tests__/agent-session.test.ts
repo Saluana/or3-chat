@@ -67,6 +67,63 @@ describe('agent session', () => {
     const answer = { ...base, type: 'message.complete', eventId: 'done', messageId: 'm1',
         role: 'assistant', content: 'Complete', seq: 5 } as const;
 
+    it('merges a partial snapshot with newer live text and skips replayed deltas', async () => {
+        const { connector, session } = await connected();
+        const delta = (seq: number, text: string) => connector.emit({ ...base, type: 'message.delta',
+            role: 'assistant', eventId: 'part-' + seq, seq, delta: text });
+        connector.detail.partials = [{ requestId: 'r1', timestamp: 1, text: 'First' }];
+        connector.detail.lastEventId = 2;
+        await session.openThread(THREAD);
+        delta(2, 'First');
+        delta(3, ' second');
+        await session.openThread(THREAD);
+        expect(session.state.messages[THREAD]).toMatchObject([{ streaming: true, content: 'First second' }]);
+        connector.emit(answer);
+        await session.openThread(THREAD);
+        expect(session.state.messages[THREAD]).toMatchObject([{ streaming: false, content: 'Complete' }]);
+    });
+
+    it('coalesces unknown thread events and discovers the new binding and approvals', async () => {
+        const { connector, session } = await connected();
+        const threadId = 'or3-agent-other';
+        const bindingId = 'second';
+        connector.snapshot.bindings.push(agentBinding({ id: bindingId }));
+        connector.snapshot.threads.push(agentThread({ id: threadId, bindingId }));
+        connector.snapshot.needsYou.push({ threadId });
+        connector.detail.approvals = [approvalRequest({ threadId, bindingId })];
+        for (let seq = 1; seq <= 10; seq++) connector.emit({ ...base, bindingId, threadId,
+            eventId: 'new-' + seq, seq, type: 'message.delta', role: 'assistant', delta: 'a' });
+        await vi.waitFor(() => expect(session.bindingFor(threadId)?.id).toBe(bindingId));
+        expect(session.state.approvals[0]?.threadId).toBe(threadId);
+        expect(connector.calls.filter(c => c.path === '/api/state')).toHaveLength(2);
+    });
+
+    it('marks the reply read when history arrives before the completion event', async () => {
+        const { connector, session } = await connected();
+        connector.detail.lastEventId = answer.seq;
+        connector.detail.thread = agentThread({ unreadCount: 1 });
+        connector.detail.messages = [answer];
+        await session.openThread(THREAD);
+        connector.emit(answer);
+        expect(connector.calls.filter(c => c.body?.markRead)).toHaveLength(1);
+        expect(session.unreadCount.value).toBe(0);
+    });
+
+    it('acknowledges both split panes and stops when one is deactivated', async () => {
+        const other = 'or3-agent-2';
+        const { connector, session } = await connected(fakeConnector({ threads: [agentThread(), agentThread({ id: other })] }));
+        const left = Symbol();
+        await session.openThread(THREAD, left);
+        await session.openThread(other, Symbol());
+        connector.emit(answer);
+        connector.emit({ ...answer, eventId: 'right', threadId: other, seq: 6 });
+        expect(session.unreadCount.value).toBe(0);
+        await session.openThread(null, left);
+        connector.emit({ ...answer, eventId: 'later', messageId: 'later', seq: 7 });
+        expect(session.unreadCount.value).toBe(1);
+        expect(connector.calls.some(c => c.body?.viewed)).toBe(false);
+    });
+
     it('keeps a finished answer when an older history read arrives late', async () => {
         const { connector, session } = await connected();
         let resolve!: (value: unknown) => void;

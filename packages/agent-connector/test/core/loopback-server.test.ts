@@ -112,6 +112,32 @@ test('single-use session exchange, CSRF protection and session expiry', async (t
     advance(8 * 60 * 60 * 1000);
     assert.equal((await call('/api/state', 'GET', undefined, headers)).status, 401);
 });
+test('metadata changes notify another tab without exposing chat data', async t => {
+    const f = await setup(t);
+    const headers = await f.login();
+    const reader = (await f.call('/api/events', 'GET', undefined, headers)).body!.getReader();
+    await reader.read();
+    const res = await f.call('/api/threads/' + f.thread.id, 'PATCH', { muted: true }, headers);
+    assert.equal(res.status, 200);
+    assert.equal(new TextDecoder().decode((await reader.read()).value), 'event: reset\ndata: {}\n\n');
+    await reader.cancel();
+});
+
+test('history contains only the unfinished portion of a streamed answer', async t => {
+    const f = await setup(t);
+    const headers = await f.login();
+    const turn = f.queue();
+    f.store.markDispatched(owner, turn.requestId);
+    const base = { threadId: f.thread.id, bindingId: turn.bindingId, requestId: turn.requestId,
+        timestamp: f.store.now(), role: 'assistant' as const };
+    f.store.appendEvent(owner, { ...base, eventId: 'delta', type: 'message.delta', delta: 'beginning' });
+    f.store.flushDeltas();
+    const history = async () => (await f.call('/api/threads/' + f.thread.id + '/messages', 'GET', undefined, headers)).json();
+    assert.equal((await history()).partials[0].text, 'beginning');
+    f.store.appendEvent(owner, { ...base, eventId: 'done', type: 'message.complete', messageId: 'answer', content: 'beginning end' });
+    assert.deepEqual((await history()).partials, []);
+});
+
 test('loopback API persists before dispatch, deduplicates sends and publishes committed SSE events', async (t) => {
     let dispatches = 0;
     const f = await setup(t, {
@@ -194,7 +220,10 @@ test('failed adapter dispatch becomes uncertain and an unconfirmed cancellation 
     assert.equal(turn.state, 'uncertain');
     for (const action of ['cancel', 'check']) {
         const result = await f.call(path + '/turns/' + turn.requestId + '/' + action, 'POST', {}, headers);
-        assert.equal(((await result.json()) as { turn: { state: string } }).turn.state, 'uncertain');
+        if (action === 'cancel') {
+            assert.equal(result.status, 409);
+            assert.equal(f.store.getTurn(owner, turn.requestId).state, 'uncertain');
+        } else assert.equal(((await result.json()) as { turn: { state: string } }).turn.state, 'uncertain');
     }
     assert.equal(checks, 1);
 });
@@ -291,6 +320,46 @@ test('cookie theft does not bootstrap either secret, pairing is disabled and tic
     const expired = await ticket();
     f.advance(16000);
     assert.equal((await f.call('/api/events?ticket=' + expired, 'GET', undefined, { cookie })).status, 403);
+});
+test('new routes keep every loopback check, and open tabs hear about a deleted chat', async (t) => {
+    let calls = 0;
+    const touched = async () => { calls++; return undefined; };
+    const f = await setup(t, { chooseFolder: touched, signIn: touched, removeThread: touched });
+    const headers = await f.login();
+    const path = '/api/threads/' + f.thread.id;
+    const auth = { hostGeneration: 1, bindingGeneration: 1 };
+    const { cookie } = headers;
+    for (const [route, method, body] of [
+        [path + '/folder', 'POST', { choice: 'choose', ...auth }],
+        [path, 'DELETE', auth],
+        [path, 'PATCH', { title: 'x' }],
+        [path + '/queue', 'POST', { idempotencyKey: 'k', text: 'x', ...auth }],
+        [path + '/queue/k/send', 'POST', auth],
+        [path + '/queue/k', 'DELETE', {}],
+        ['/api/sign-in', 'POST', { agentKey: 'codex' }],
+    ] as const) {
+        const { 'x-or3-csrf': _csrf, ...noCsrf } = headers;
+        for (const stolen of [{ cookie }, noCsrf, { ...headers, origin: 'http://evil.test' }, { ...headers, cookie: '' }])
+            assert.ok([401, 403].includes((await f.call(route, method, body, stolen)).status), route);
+    }
+    assert.equal(calls, 0);
+    const ticket = async () =>
+        ((await (await f.call('/api/events/ticket', 'POST', {}, headers)).json()) as { ticket: string }).ticket;
+    const listen = async (id: string) => {
+        const reader = (await f.call('/api/events?ticket=' + id, 'GET', undefined, { cookie })).body!.getReader();
+        return async () => {
+            let text = '';
+            while (!text.includes('thread-deleted')) text += new TextDecoder().decode((await reader.read()).value);
+            await reader.cancel();
+            assert.match(text, new RegExp('event: thread-deleted\\ndata: {"threadId":"' + f.thread.id));
+        };
+    };
+    const away = await ticket();
+    const heard = await listen(await ticket());
+    assert.equal((await f.call(path, 'DELETE', auth, headers)).status, 200);
+    await heard();
+    await (await listen(away))();
+    assert.equal((await f.call(path + '/messages', 'GET', undefined, headers)).status, 409);
 });
 test('safe dispatch results, acknowledgment across generations, duplicate prevention and opt-in', async (t) => {
     let count = 0;

@@ -108,6 +108,8 @@ export async function createLocalChannelPeer(
     deliverReply: (reply) => call<ChannelReplyResult>('reply', reply),
     lookupReply: (bindingId, requestId) => call<ChannelReplyLookup>('reply-status', { bindingId, requestId }),
     diagnostics: () => call<ChannelPeerDiagnostics>('diagnostics', {}),
+    pendingApprovals: (input) => call<{ approvals: unknown }>('approvals', input),
+    decideApproval: (input) => call<{ status: 'accepted' | 'rejected' }>('decide', input),
     async flushQueue() {
       await call('flush', { callbackOrigin })
     },

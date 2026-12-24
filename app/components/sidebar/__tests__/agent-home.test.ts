@@ -22,6 +22,13 @@ describe('Home agent history', () => {
             .toEqual(['doc', 'agent-6', 'root', 'child', 'agent-5', 'agent-4', 'agent-3', 'agent-2']);
     });
 
+    it('keeps the right sleep state for each profile and a paused host', () => {
+        const profiles = [agentBinding(), agentBinding({ id: 'second', profileId: 'work', status: 'offline' })];
+        const list = [agentThread({ title: 'First' }), agentThread({ id: 'other', bindingId: 'second', title: 'Second' })];
+        expect(homeHistory([], list, profiles, '', false)).toMatchObject([{ online: true }, { online: false }]);
+        expect(homeHistory([], list, profiles, '', false, true)).toMatchObject([{ online: false }, { online: false }]);
+    });
+
     it('finds older conversations by agent or title and excludes empty, archived and unlinked threads', () => {
         const list = [...threads, agentThread(), agentThread({ archived: true, updatedAt: 99 }),
             agentThread({ bindingId: 'gone', updatedAt: 99 })];

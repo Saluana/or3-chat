@@ -6,9 +6,10 @@ import type { SimulatedAdapterOptions } from '../../src/adapters/simulated/simul
 import type { AdapterEvent } from '../../src/adapters/types.ts';
 
 const adapters: SimulatedAdapter[] = [];
+const workingDirectory = { path: '/unused', isDefaultSafeDir: true, hostConfirmed: false, accessScopeLabel: 'none' };
 const config = {
     hostName: 'Office Mac',
-    workingDirectory: { path: '/unused', isDefaultSafeDir: true, hostConfirmed: false, accessScopeLabel: 'none' },
+    workingDirectory,
 };
 
 afterEach(async () => {
@@ -19,7 +20,7 @@ async function setup(options: SimulatedAdapterOptions = {}) {
     const adapter = new SimulatedAdapter(options);
     adapters.push(adapter);
     await adapter.connect(config);
-    const { remoteSessionId } = await adapter.openSession({ threadId: 't1', cwd: '/unused' });
+    const { remoteSessionId } = await adapter.openSession({ threadId: 't1', workingDirectory });
     const events: AdapterEvent[] = [];
     let request = 0;
     const send = (text: string, requestId = `r${++request}`) =>
@@ -73,7 +74,7 @@ describe('simulated adapter scenarios', () => {
         assert.deepEqual([partial.incomplete, partial.text], [true, streamed(events)]);
 
         await adapter.connect(config);
-        const resumed = await adapter.openSession({ threadId: 't1', cwd: '/unused', resumeSessionId: remoteSessionId });
+        const resumed = await adapter.openSession({ threadId: 't1', workingDirectory, resumeSessionId: remoteSessionId });
         assert.equal(resumed.resumed, true);
         const count = events.length;
         assert.deepEqual(await send('[sim:half_stream_disconnect]', 'r1'), first);
@@ -86,14 +87,14 @@ describe('simulated adapter scenarios', () => {
         await send('[sim:forgot_session]');
         await adapter.disconnect();
         await adapter.connect(config);
-        const failed = await adapter.openSession({ threadId: 't1', cwd: '/unused', resumeSessionId: remoteSessionId });
+        const failed = await adapter.openSession({ threadId: 't1', workingDirectory, resumeSessionId: remoteSessionId });
         assert.deepEqual([failed.resumed, failed.errorCode], [false, 'session_resume_failed']);
         const refused = await send('continue');
         assert.deepEqual([refused.dispatched, refused.code], [false, 'session_resume_failed']);
 
         const fresh = await adapter.openSession({
             threadId: 't1',
-            cwd: '/unused',
+            workingDirectory,
             summaryContext: 'We discussed invoices.',
         });
         assert.notEqual(fresh.remoteSessionId, remoteSessionId);

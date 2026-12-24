@@ -8,10 +8,12 @@ import { realpathSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { JournalStore } from './storage/index.ts';
 import { LoopbackConnectorServer, type AdapterRuntime } from './server/index.ts';
+import { AgentAdapterError } from './adapters/types.ts';
+import { confirmPickedDirectory } from './catalog/working-directory.ts';
 import { HostAuthority, LOCAL_OWNER_ID } from './trust/index.ts';
 
 const usage =
-    'Usage: or3-agent-connector start [--port NUMBER] [--print-url] | open [--print-url] | status | pause [binding-id] | resume | stop-remote | unlink [binding-id]';
+    'Usage: or3-agent-connector start [--port NUMBER] [--print-url] | open [--print-url] | status | pause [binding-id] | resume | stop-remote | unlink [binding-id] | folder PATH|default [binding-id]';
 
 export async function runCli(args: string[], runtime?: AdapterRuntime) {
     const [command = 'start', ...options] = args;
@@ -19,7 +21,7 @@ export async function runCli(args: string[], runtime?: AdapterRuntime) {
         console.log(usage);
         return;
     }
-    if (!['start', 'open', 'pause', 'resume', 'status', 'stop-remote', 'unlink'].includes(command)) {
+    if (!['start', 'open', 'pause', 'resume', 'status', 'stop-remote', 'unlink', 'folder'].includes(command)) {
         console.error(usage);
         process.exitCode = 1;
         return;
@@ -108,9 +110,26 @@ export async function runCli(args: string[], runtime?: AdapterRuntime) {
             if (command === 'pause' && argument) store.setBindingStatus(LOCAL_OWNER_ID, argument, 'paused');
             else if (command === 'pause' || command === 'resume') store.setPaused(command === 'pause');
             if (command === 'stop-remote') new HostAuthority(store).stopAllRemoteAccess();
-            if (command === 'unlink') {
-                const bindings = store.listBindings(LOCAL_OWNER_ID).filter((b) => b.status !== 'disconnected');
-                const id = argument ?? (bindings.length === 1 ? bindings[0]?.id : undefined);
+            if (command === 'unlink' || command === 'folder') {
+                const folder = command === 'folder';
+                const bindings = store.listBindings(LOCAL_OWNER_ID)
+                    .filter((b) => b.status !== 'disconnected' && (!folder || b.protocol === 'acp'));
+                const id = (folder ? value : argument) ?? (bindings.length === 1 ? bindings[0]?.id : undefined);
+                if (folder) {
+                    if (!argument || extra.length) {
+                        console.error(usage);
+                        process.exitCode = 1;
+                        return;
+                    }
+                    if (id) {
+                        // A person typed this on the host, so a relative path means the shell's folder.
+                        const picked = argument === 'default' ? undefined : confirmPickedDirectory(resolve(argument));
+                        store.setLastFolder(LOCAL_OWNER_ID, id, picked?.isDefaultSafeDir ? undefined : picked);
+                        console.log('New chats with this agent will work in ' +
+                            (picked?.path ?? store.getBinding(LOCAL_OWNER_ID, id).workingDirectory.path) + '.');
+                        return;
+                    }
+                }
                 if (!id) {
                     console.error('Specify a binding ID from status.');
                     process.exitCode = 1;
@@ -143,7 +162,9 @@ if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.me
             return;
         }
         console.error(
-            error instanceof Error && error.message === 'already_running'
+            error instanceof AgentAdapterError
+                ? error.message
+                : error instanceof Error && error.message === 'already_running'
                 ? 'A connector is already running.'
                 : 'Unable to complete this local command. Check the connector data directory and command options.',
         );

@@ -4,7 +4,7 @@ import { useThemeOverrides } from '~/composables/useThemeResolver';
 import { useIcon } from '~/composables/useIcon';
 import { disclosureMotionDuration } from '~/utils/motion';
 
-const props = defineProps<{ distance: number; gap: number }>();
+const props = defineProps<{ distance: number; gap: number; /** What is waiting down there. */ label?: string }>();
 const emit = defineEmits<{ jump: [options: { smooth: boolean }] }>();
 // Traversing the trailing padding still leaves the latest message visible.
 const visible = computed(() => props.distance > props.gap);
@@ -43,7 +43,8 @@ const scrollToBottomButtonProps = computed(() => ({
             >
                 <UButton
                     v-bind="scrollToBottomButtonProps"
-                    aria-label="Scroll to bottom"
+                    :label="label"
+                    :aria-label="label ?? 'Scroll to bottom'"
                     @click="emit('jump', { smooth: disclosureMotionDuration() > 0 })"
                     class="chat-scroll-to-bottom"
                     :class="{ 'pointer-events-auto': visible }"

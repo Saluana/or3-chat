@@ -18,7 +18,7 @@ export interface JsonRpcStdioOptions {
     maxLineBytes?: number;
     onNotification?: (method: string, params: unknown) => void;
     /** Resolve with the result, or throw `JsonRpcError` to reply with an error. */
-    onRequest?: (method: string, params: unknown) => Promise<unknown>;
+    onRequest?: (method: string, params: unknown, id: number | string) => Promise<unknown>;
     /** Fires once, when the process or its pipes are gone. */
     onClose?: (info: { code: number | null; signal: NodeJS.Signals | null; expected: boolean }) => void;
 }
@@ -184,8 +184,14 @@ export class JsonRpcStdioTransport {
         });
     }
 
-    request(method: string, params: unknown, options: { timeoutMs?: number } = {}): Promise<unknown> {
+    request(
+        method: string,
+        params: unknown,
+        options: { timeoutMs?: number; signal?: AbortSignal } = {},
+    ): Promise<unknown> {
         if (this.closed) return Promise.reject(new TransportClosedError());
+        const { signal } = options;
+        if (signal?.aborted) return Promise.reject(signal.reason);
         const id = this.nextId++;
         const timeoutMs = options.timeoutMs ?? this.options.requestTimeoutMs ?? 30_000;
         return new Promise((resolve, reject) => {
@@ -198,6 +204,12 @@ export class JsonRpcStdioTransport {
                 }, timeoutMs);
             }
             this.pending.set(id, entry);
+            signal?.addEventListener('abort', () => {
+                if (!this.pending.delete(id)) return;
+                clearTimeout(entry.timer);
+                this.notify('$/cancel_request', { requestId: id });
+                reject(signal.reason);
+            }, { once: true });
             this.write({ jsonrpc: '2.0', id, method, params });
         });
     }
@@ -339,7 +351,7 @@ export class JsonRpcStdioTransport {
     private async answer(id: number | string, method: string, params: unknown): Promise<void> {
         try {
             if (!this.options.onRequest) throw new JsonRpcError(-32601, 'Method not supported.');
-            const result = await this.options.onRequest(method, params);
+            const result = await this.options.onRequest(method, params, id);
             if (!this.closed) this.write({ jsonrpc: '2.0', id, result });
         } catch (error) {
             const code = error instanceof JsonRpcError ? error.code : -32603;

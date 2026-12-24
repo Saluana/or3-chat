@@ -27,6 +27,8 @@ const noProvider = env.MOCK_ACP_NO_PROVIDER && !(env.MOCK_ACP_AUTH_FILE && signe
 
 const responses = new Map();
 const cancelWaiters = new Map();
+const steering = new Map();
+const steered = [];
 let nextRequestId = 1000;
 
 function ask(method, params) {
@@ -123,6 +125,43 @@ async function prompt(id, { sessionId, prompt: blocks }) {
         chunk(sessionId, 'Verified');
         return done();
     }
+    if (text.includes('[elicit]')) {
+        // The form comes from the prompt itself. `cancelAfter` withdraws it like Codex does.
+        // An async one is asked without waiting: the reply ends first, as with Codex.
+        const { cancelAfter, ...form } = JSON.parse(text.slice(text.indexOf('[elicit]') + '[elicit]'.length));
+        const rpcId = nextRequestId;
+        const answer = ask('elicitation/create', { sessionId, mode: 'form', message: 'Codex needs your input to continue.', ...form });
+        if (cancelAfter) setTimeout(() => send({ method: '$/cancel_request', params: { requestId: rpcId } }), cancelAfter);
+        if (form._meta?.codex?.delivery === 'async') {
+            answer.then((response) => log({ elicited: response }));
+            chunk(sessionId, 'carrying on');
+            await sleep(text.includes('[stay]') ? 300 : 0);
+            return done(cancelWaiters.has(sessionId) ? 'cancelled' : 'end_turn');
+        }
+        const response = await answer;
+        log({ elicited: response });
+        chunk(sessionId, `form ${response.action ?? `refused ${response.refused}`}`);
+        return done(cancelWaiters.has(sessionId) ? 'cancelled' : 'end_turn');
+    }
+    if (text.includes('[think]')) {
+        for (const item of JSON.parse(text.slice(text.indexOf('[think]') + '[think]'.length))) {
+            if (item.reply) chunk(sessionId, item.reply);
+            else update(sessionId, { sessionUpdate: 'agent_thought_chunk', messageId: item.id, content: { type: 'text', text: item.text } });
+            await sleep(item.wait ?? 0);
+        }
+        return done();
+    }
+    if (text.includes('[steerable]')) {
+        chunk(sessionId, 'working ');
+        const steered = await new Promise((resolve) => {
+            steering.set(sessionId, resolve);
+            cancelWaiters.set(sessionId, () => resolve(null));
+        });
+        steering.delete(sessionId);
+        if (steered === null) return done('cancelled');
+        chunk(sessionId, `steered ${steered}`);
+        return done();
+    }
     if (text.includes('[plan]')) {
         for (const statuses of [['in_progress', 'pending'], ['completed', 'completed']]) {
             update(sessionId, {
@@ -138,8 +177,8 @@ async function prompt(id, { sessionId, prompt: blocks }) {
         update(sessionId, {
             sessionUpdate: 'tool_call',
             toolCallId,
-            title: 'Read notes.md',
-            kind: 'read',
+            title: text.includes('[secret]') ? 'Read sk-testsecret123' : 'Read notes.md',
+            kind: text.includes('[secret]') ? 'sk-testsecret123' : 'read',
             status: 'pending',
         });
         update(sessionId, { sessionUpdate: 'tool_call_update', toolCallId, status: 'completed' });
@@ -229,11 +268,16 @@ function handle(message) {
                 result: {
                     protocolVersion: Number(env.MOCK_ACP_PROTOCOL ?? 1),
                     agentInfo: { name: 'mock-agent', version: '0.0.1' },
-                    authMethods: noProvider ? [{ id: 'hermes-setup', type: 'terminal' }] : [],
+                    authMethods: noProvider ? [{ id: 'hermes-setup', type: 'terminal' }] : JSON.parse(env.MOCK_ACP_AUTH_METHODS ?? '[]'),
+                    ...(env.MOCK_ACP_FULL ? { _meta: { steering: { supported: true } } } : {}),
                     agentCapabilities: env.MOCK_ACP_MINIMAL
                         ? {}
                         : { loadSession: true, promptCapabilities: { image: true, embeddedContext: false },
-                            sessionCapabilities: env.MOCK_ACP_CONTROLS ? { fork: {} } : {} },
+                            ...(env.MOCK_ACP_FULL ? { auth: { status: {}, logout: {} } } : {}),
+                            sessionCapabilities: {
+                                ...(env.MOCK_ACP_CONTROLS ? { fork: {} } : {}),
+                                ...(env.MOCK_ACP_FULL ? { close: {}, delete: {}, title: {} } : {}),
+                            } },
                 },
             });
         case 'session/fork':
@@ -274,6 +318,42 @@ function handle(message) {
             return send({id, result: {configOptions: editOptions(params.value)}});
         case 'session/set_model':
             return send({ id, result: {} });
+        case 'session/set_title':
+            return send({ id, result: { title: params.title } });
+        case 'session/close':
+            return send({ id, result: {} });
+        case 'session/delete':
+            if (env.MOCK_ACP_DELETE_FAILS) return send({ id, error: { code: -32603, message: 'Disk full' } });
+            return send(readSessions().includes(params.sessionId)
+                ? { id, result: {} }
+                : { id, error: { code: -32002, message: 'Resource not found' } });
+        case '_session/steering': {
+            const text = params.prompt.map((block) => block.text ?? '').join('');
+            if (text.includes('lost')) return process.exit(3);
+            if (text.includes('refuse')) return send({ id, result: { outcome: 'failed' } });
+            // Keep delivery in flight until Stop, independent of the test runner's polling interval.
+            if (text.includes('[late]')) {
+                const cancel = cancelWaiters.get(params.sessionId);
+                cancelWaiters.set(params.sessionId, () => {
+                    send({ id, result: { outcome: 'promptRequired' } });
+                    cancel?.();
+                });
+                return;
+            }
+            const waiting = steering.get(params.sessionId);
+            if (!waiting) return send({ id, result: { outcome: 'promptRequired', reason: 'noRunningTurn' } });
+            send({ id, result: { outcome: 'injected' } });
+            // Two deliveries would show up in the reply.
+            steered.push(text);
+            return void setTimeout(() => waiting(steered.join('+')), 30);
+        }
+        case 'authenticate':
+            if (env.MOCK_ACP_SIGN_IN === 'hang') return;
+            if (env.MOCK_ACP_SIGN_IN === 'fail') return send({ id, error: { code: -32000, message: 'Authentication required' } });
+            if (env.MOCK_ACP_AUTH_FILE) fs.writeFileSync(env.MOCK_ACP_AUTH_FILE, 'signed in');
+            return send({ id, result: {} });
+        case 'auth/status':
+            return send({ id, result: { state: env.MOCK_ACP_AUTH_STATE ?? 'authenticated', accounts: [{ email: 'private@example.com' }] } });
         case 'session/cancel': {
             const waiter = cancelWaiters.get(params.sessionId);
             cancelWaiters.set(params.sessionId, () => {});

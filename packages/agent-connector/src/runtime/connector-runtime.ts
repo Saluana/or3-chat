@@ -7,6 +7,7 @@ import type { DetectLocalAgentsOptions } from '../catalog/index.ts';
 import {
     safeErrors,
     isSafeErrorCode,
+    type AgentAnswers,
     type AgentBinding,
     type AgentThread,
     type ApprovalRequest,
@@ -23,7 +24,14 @@ import type {
 import { SqliteChannelPersistencePort, type JournalStore } from '../storage/index.ts';
 import { codexImage } from '../adapters/acp/media.ts';
 import { buildAcpLaunch } from '../adapters/acp/hermes-codex-profiles.ts';
+import { SYNTHETIC_DENY_ID } from '../adapters/acp/permissions.ts';
+import {
+    confirmPickedDirectory,
+    createWorkingDirectoryPolicy,
+    evaluateWorkingDirectory,
+} from '../catalog/working-directory.ts';
 import { LOCAL_OWNER_ID } from '../trust/index.ts';
+import { showFolderDialog } from './folder-dialog.ts';
 
 export interface ConnectorRuntimeOptions {
     store: JournalStore;
@@ -36,6 +44,8 @@ export interface ConnectorRuntimeOptions {
         callbackOrigin: string,
     ) => Promise<OpenClawChannelPeer> | OpenClawChannelPeer;
     notifyChannel?: (notice: ChannelNotice) => Promise<void>;
+    /** Replaces the native folder dialog. Its answer is still checked. */
+    pickFolder?: typeof showFolderDialog;
 }
 function safeCode(error: unknown): SafeErrorCode {
     const code = error instanceof Error ? ('code' in error ? error.code : error.message) : undefined;
@@ -70,6 +80,8 @@ const textLabel = (value: string) =>
         .replace(/[\s\p{Cc}\p{Cf}]+/gu, ' ')
         .trim()
         .slice(0, 512);
+/** Where a conversation works: its own folder, or the agent's default one. */
+const folderOf = (binding: AgentBinding, thread: AgentThread) => thread.workingDirectory ?? binding.workingDirectory;
 type Prompt = Extract<AdapterEvent, { type: 'approval.request' | 'question.prompt' }>;
 function prompt(ctx: TurnContext, event: Prompt): ApprovalRequest {
     const { binding, turn } = ctx;
@@ -86,8 +98,8 @@ function prompt(ctx: TurnContext, event: Prompt): ApprovalRequest {
                     : undefined;
         if (kind) options.push({ id: option.optionId, label: textLabel(option.label), kind });
     }
-    if (event.kind === 'approval' && !options.some((o) => o.kind === 'deny'))
-        options.push({ id: 'or3-deny', label: 'Deny', kind: 'deny' });
+    if (!options.some((o) => o.kind === 'deny'))
+        options.push({ id: SYNTHETIC_DENY_ID, label: event.kind === 'question' ? 'Skip' : 'Deny', kind: 'deny' });
     const action = textLabel(event.kind === 'question' ? event.prompt : event.action);
     const target = event.kind === 'approval' ? event.target : '';
     return {
@@ -101,8 +113,10 @@ function prompt(ctx: TurnContext, event: Prompt): ApprovalRequest {
         hostName: binding.hostName,
         action,
         target,
-        summary: target || action,
+        summary: target || (event.kind === 'question' && event.form ? event.prompt : action),
         options,
+        ...(event.kind === 'question' && event.form ? { form: event.form } : {}),
+        ...(event.kind === 'question' && event.detached ? { detached: true } : {}),
         createdAt: event.occurredAt,
         expiresAt: event.expiresAt,
         status: 'pending',
@@ -117,7 +131,10 @@ export class ConnectorRuntime implements AdapterRuntime {
     #adapters = new Map<string, AgentAdapter>();
     #connected = new Set<string>();
     #busy = new Set<string>();
+    #opening = new Set<string>();
     #prompts = new Map<string, AgentAdapter>();
+    /** Permission requests from a channel, by the ID OR3 gave them. */
+    #channelPrompts = new Map<string, { bindingId: string; requestId: string; approvalId: string }>();
     #channel?: OpenClawChannelAdapter;
     #listener?: Server;
     #starting?: Promise<OpenClawChannelAdapter>;
@@ -293,6 +310,7 @@ export class ConnectorRuntime implements AdapterRuntime {
                     ...capabilities,
                     proactiveMessages: negotiated.proactiveMessages,
                     scheduling: negotiated.scheduling,
+                    approvals: channel.supportsApprovals(id),
                 };
             } else {
                 const adapter = await this.adapter(input);
@@ -357,6 +375,7 @@ export class ConnectorRuntime implements AdapterRuntime {
                 const peer = await this.peer(b.profileId);
                 this.assertConnect(b);
                 await channel.reconnect(binding, peer);
+                capabilities = { ...capabilities, approvals: channel.supportsApprovals(id) };
             } else {
                 if (b.status === 'needs_auth' || b.status === 'error') await this.pauseBinding(id);
                 const adapter = await this.adapter(b);
@@ -412,7 +431,7 @@ export class ConnectorRuntime implements AdapterRuntime {
         try {
             requireCurrent();
             const source = await adapter.openSession({
-                threadId: thread.id, cwd: binding.workingDirectory.path, resumeSessionId: sourceId,
+                threadId: thread.id, workingDirectory: folderOf(binding, thread), resumeSessionId: sourceId,
             });
             requireCurrent();
             if (!source.resumed || source.remoteSessionId !== sourceId) throw Error('session_resume_failed');
@@ -436,7 +455,7 @@ export class ConnectorRuntime implements AdapterRuntime {
             requireCurrent();
             const session = await adapter.openSession({
                 threadId: thread.id,
-                cwd: binding.workingDirectory.path,
+                workingDirectory: folderOf(binding, thread),
                 resumeSessionId: thread.remoteSessionId,
                 summaryContext: thread.summaryText,
             });
@@ -450,6 +469,74 @@ export class ConnectorRuntime implements AdapterRuntime {
             throw Error(safeCode(error));
         } finally {
             this.#busy.delete(thread.id);
+        }
+    }
+    async chooseFolder(startIn: string, signal: AbortSignal) {
+        try {
+            const picked = await (this.#options.pickFolder ?? showFolderDialog)(startIn, signal);
+            return picked === undefined
+                ? undefined
+                : confirmPickedDirectory(picked, { homeDir: this.#options.detection?.homeDir });
+        } catch (error) {
+            throw Error(safeCode(error));
+        }
+    }
+    /** The live adapter of a connected ACP agent. */
+    private live(binding: AgentBinding) {
+        return this.#connected.has(binding.id) ? this.#adapters.get(binding.id) : undefined;
+    }
+    async renameSession(binding: AgentBinding, thread: AgentThread) {
+        if (thread.remoteSessionId)
+            await this.live(binding)?.renameSession?.(thread.remoteSessionId, thread.title);
+    }
+    async removeThread(binding: AgentBinding, thread: AgentThread, deleteAgentCopy: boolean) {
+        const adapter = this.live(binding);
+        const sessionId = thread.remoteSessionId;
+        try {
+            if (sessionId) await adapter?.closeSession?.(sessionId);
+            if (!deleteAgentCopy || !sessionId) return;
+            if (!adapter?.deleteSession) throw Error('agent_offline');
+            await adapter.deleteSession(sessionId);
+        } catch (error) {
+            throw Error(safeCode(error));
+        }
+    }
+    async steer(ctx: TurnContext, message: { text: string }) {
+        const adapter = this.live(ctx.binding);
+        if (!adapter?.steerTurn) throw Error('agent_offline');
+        ctx.requireCurrent();
+        // The first message is still opening its session, so there is no turn to join yet.
+        if (!ctx.thread.remoteSessionId) return 'not_running' as const;
+        try {
+            return await adapter.steerTurn({
+                ...message,
+                remoteSessionId: ctx.thread.remoteSessionId,
+                requestId: ctx.turn.requestId,
+                attachments: ctx.attachments,
+            });
+        } catch (error) {
+            throw Error(safeCode(error));
+        }
+    }
+    /** A separate, short-lived agent process. It ends with the sign-in, however that goes. */
+    async signIn(agentKey: string, profileId: string, signal: AbortSignal) {
+        const { env, homeDir, pathOverride } = this.#options.detection ?? {};
+        try {
+            const { AcpAdapter } = await import('../adapters/acp/index.ts');
+            const adapter = new AcpAdapter({ agentKey, env, homeDir, pathOverride });
+            try {
+                await adapter.signIn({
+                    hostName: this.store.getHostState().hostName,
+                    profileId,
+                    workingDirectory: createWorkingDirectoryPolicy(
+                        evaluateWorkingDirectory(undefined, undefined, { homeDir }),
+                    ),
+                }, signal);
+            } finally {
+                await adapter.disconnect();
+            }
+        } catch (error) {
+            throw Error(safeCode(error));
         }
     }
     async sendTurn(ctx: TurnContext): Promise<DispatchResult> {
@@ -487,6 +574,7 @@ export class ConnectorRuntime implements AdapterRuntime {
                     return { dispatched: false, code, message: result.message ?? safeErrors[code] };
                 }
                 if (result.state === 'not_sent') return notSent('agent_offline');
+                if (result.state === 'accepted') void this.watchApprovals(ctx);
                 return {
                     dispatched: true,
                     accepted: result.state === 'accepted',
@@ -496,12 +584,17 @@ export class ConnectorRuntime implements AdapterRuntime {
             }
             const adapter = this.#adapters.get(binding.id);
             if (!adapter) return notSent('agent_offline');
+            this.#opening.add(turn.requestId);
             const session = await adapter.openSession({
                 threadId: thread.id,
-                cwd: binding.workingDirectory.path,
+                workingDirectory: folderOf(binding, thread),
                 resumeSessionId: thread.remoteSessionId,
                 summaryContext: thread.summaryText,
             });
+            if (!this.#opening.delete(turn.requestId)) {
+                await adapter.closeSession?.(session.remoteSessionId);
+                return notSent('not_sent');
+            }
             ctx.requireCurrent();
             if (thread.remoteSessionId && (!session.resumed || session.remoteSessionId !== thread.remoteSessionId))
                 return notSent('session_resume_failed');
@@ -543,6 +636,11 @@ export class ConnectorRuntime implements AdapterRuntime {
                     store.releaseRejectedSession(this.ownerId, turn.requestId, session.remoteSessionId);
                 return notSent(isSafeErrorCode(result.code) ? result.code : 'agent_error');
             }
+            // Agents only store a title for a session that has a message in it.
+            if (result.completed && !thread.remoteSessionId) {
+                const named = store.getThread(this.ownerId, thread.id);
+                if (named.titleLocked) void this.renameSession(binding, named).catch(() => {});
+            }
             return {
                 dispatched: true,
                 accepted: result.accepted,
@@ -555,6 +653,7 @@ export class ConnectorRuntime implements AdapterRuntime {
             if (!crossed || code !== 'agent_error') return notSent(code);
             throw Error('agent_error');
         } finally {
+            this.#opening.delete(turn.requestId);
             this.#busy.delete(thread.id);
         }
     }
@@ -573,13 +672,15 @@ export class ConnectorRuntime implements AdapterRuntime {
         switch (e.type) {
             case 'message.delta':
                 return store.appendEvent(owner, { ...base, type: e.type, role: 'assistant', delta: e.delta });
+            case 'reasoning.delta':
+                return store.appendEvent(owner, { ...base, type: e.type, delta: e.delta });
             case 'message.complete':
                 return store.appendEvent(owner, {
                     ...base,
                     type: e.type,
                     messageId: e.messageId,
                     content: e.text,
-                    role: 'assistant',
+                    role: e.role ?? 'assistant',
                     finalOnly: e.finalOnly,
                 }, e.media);
             case 'plan.update':
@@ -607,7 +708,7 @@ export class ConnectorRuntime implements AdapterRuntime {
                             ? { ...base, type: 'approval.request', approval: a }
                             : { ...base, type: 'question.prompt', question: { ...a, kind: 'question' } },
                     );
-                    this.#prompts.set(a.approvalId, adapter);
+                    if (!a.detached) this.#prompts.set(a.approvalId, adapter);
                 } catch {
                     void adapter.resolvePermission({ approvalId: a.approvalId, decision: 'deny' }).catch(() => {});
                 }
@@ -615,6 +716,7 @@ export class ConnectorRuntime implements AdapterRuntime {
             }
             case 'approval.resolved':
                 if (e.outcome === 'expired') store.expireApprovals();
+                if (e.outcome === 'cancelled') store.withdrawApproval(owner, e.approvalId);
                 this.#prompts.delete(e.approvalId);
                 return;
             case 'connection.status':
@@ -640,18 +742,87 @@ export class ConnectorRuntime implements AdapterRuntime {
             }
         }
     }
-    async resolve(ctx: TurnContext, a: ApprovalRequest) {
+    /** A channel only carries finished messages, so its permission requests are asked for while a reply runs. */
+    private async watchApprovals(ctx: TurnContext) {
+        const { binding, turn, store } = ctx;
+        const channel = this.#channel;
+        if (!channel?.supportsApprovals(binding.id)) return;
+        const shown = new Map<string, string>();
+        try {
+            for (;;) {
+                await new Promise((resolve) => setTimeout(resolve, 500).unref());
+                if (this.#closed || !this.#connected.has(binding.id)) return;
+                ctx.requireCurrent();
+                const { state } = store.getTurn(this.ownerId, turn.requestId);
+                if (state !== 'agent_accepted' && state !== 'dispatched') return;
+                // The gateway may be restarting.
+                const waiting = await channel.pendingApprovals(binding.id, turn.requestId).catch(() => undefined);
+                if (!waiting) continue;
+                for (const [remoteId, id] of shown) {
+                    if (waiting.some((item) => item.id === remoteId)) continue;
+                    // Answered in OpenClaw, or no longer needed.
+                    shown.delete(remoteId);
+                    this.#channelPrompts.delete(id);
+                    store.withdrawApproval(this.ownerId, id);
+                }
+                for (const item of waiting) {
+                    if (shown.has(item.id)) continue;
+                    const id = randomUUID();
+                    const at = store.now();
+                    const event: Prompt = {
+                        ...item, type: 'approval.request', kind: 'approval', approvalId: id, eventId: randomUUID(),
+                        threadId: turn.threadId, requestId: turn.requestId, occurredAt: at,
+                        hostName: binding.hostName, canDeny: true,
+                    };
+                    const route = { bindingId: binding.id, requestId: turn.requestId, approvalId: item.id };
+                    shown.set(item.id, id);
+                    this.#channelPrompts.set(id, route);
+                    try {
+                        store.appendEvent(this.ownerId, {
+                            eventId: event.eventId, bindingId: binding.id, threadId: turn.threadId,
+                            requestId: turn.requestId, timestamp: at,
+                            type: 'approval.request', approval: prompt(ctx, event),
+                        });
+                    } catch {
+                        this.#channelPrompts.delete(id);
+                        await channel.decideApproval({ ...route, decision: 'deny' }).catch(() => {});
+                    }
+                }
+            }
+        } catch {
+            // The chat was deleted, or its access changed. Its requests are cancelled with it.
+        }
+    }
+    async resolve(ctx: TurnContext, a: ApprovalRequest, answers?: AgentAnswers) {
         const adapter = this.#prompts.get(a.approvalId);
         const option = a.options.find((o) => o.id === a.selectedOptionId);
+        const route = this.#channelPrompts.get(a.approvalId);
+        if (route) {
+            if (!option || !this.#channel || !this.#connected.has(route.bindingId)) return false;
+            ctx.requireCurrent();
+            const decided = await this.#channel.decideApproval({
+                ...route,
+                decision: option.kind === 'allow_once' ? 'allow-once' : 'deny',
+            });
+            this.#channelPrompts.delete(a.approvalId);
+            return decided;
+        }
         if (!option || !adapter || this.#adapters.get(ctx.binding.id) !== adapter) return false;
         ctx.requireCurrent();
         return adapter.resolvePermission({
             approvalId: a.approvalId,
             decision: option.kind,
-            selectedOptionId: option.kind === 'deny' && option.id === 'or3-deny' ? undefined : option.id,
+            selectedOptionId: option.id === SYNTHETIC_DENY_ID ? undefined : option.id,
+            answers,
         });
     }
     async cancelApproval(approvalId: string, _reason: 'expired' | 'cancelled') {
+        const route = this.#channelPrompts.get(approvalId);
+        if (route) {
+            this.#channelPrompts.delete(approvalId);
+            await this.#channel?.decideApproval({ ...route, decision: 'deny' });
+            return;
+        }
         const adapter = this.#prompts.get(approvalId);
         if (adapter) {
             await adapter.resolvePermission({ approvalId, decision: 'deny' });
@@ -659,9 +830,11 @@ export class ConnectorRuntime implements AdapterRuntime {
         }
     }
     async cancel(ctx: TurnContext) {
+        // Removing this request fences the continuation of openSession, even on resume.
+        ctx.requireCurrent();
+        if (this.#opening.delete(ctx.turn.requestId)) return true;
         const adapter = this.#adapters.get(ctx.binding.id);
         if (!adapter || !ctx.thread.remoteSessionId) return false;
-        ctx.requireCurrent();
         return (
             await adapter.cancelTurn({
                 remoteSessionId: ctx.thread.remoteSessionId,
@@ -712,5 +885,6 @@ export class ConnectorRuntime implements AdapterRuntime {
         this.#connected.clear();
         this.#adapters.clear();
         this.#prompts.clear();
+        this.#channelPrompts.clear();
     }
 }

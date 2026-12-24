@@ -1,10 +1,9 @@
 import { Or3RunsBridge, createOr3RunsHttpHandler } from "./src/bridge.js";
 import { createOr3ChannelPlugin } from "./src/channel-plugin.js";
 import { resolveApprovalOverGateway } from "openclaw/plugin-sdk/approval-gateway-runtime";
-import {
-  callGatewayFromCli,
-  GatewayClient,
-} from "openclaw/plugin-sdk/gateway-runtime";
+import * as gatewayRuntime from "openclaw/plugin-sdk/gateway-runtime";
+
+const { callGatewayFromCli, GatewayClient } = gatewayRuntime;
 
 export default {
   id: "or3-runs",
@@ -61,6 +60,20 @@ export default {
         agentId,
         pluginId: "or3-runs",
         request: gatewayRequest,
+        // Absent from older gateways, which then keep refusing such actions.
+        connectApprovals: gatewayRuntime.createOperatorApprovalsGatewayClient && (async ({ onReady, onEvent }) => {
+          const client = await gatewayRuntime.createOperatorApprovalsGatewayClient({
+            config: api.runtime.config.current(),
+            clientDisplayName: "OR3 Chat",
+            onHelloOk: onReady,
+            onEvent,
+          });
+          client.start();
+          return {
+            request: (method, params) => client.request(method, params),
+            stop: () => client.stopAndWait().catch(() => client.stop()),
+          };
+        }),
         resolveStateDir: () => api.runtime.state.resolveStateDir(process.env),
         log: api.logger,
       }),

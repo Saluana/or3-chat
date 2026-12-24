@@ -67,6 +67,9 @@ vi.mock('~/state/global', () => ({
 
 vi.mock('../ChatMessage.vue', () => ({
     default: { name: 'ChatMessage', template: '<div />' },
+}));
+
+vi.mock('../message-markdown', () => ({
     prefetchChatMessageMarkdown: vi.fn().mockResolvedValue(undefined),
 }));
 
@@ -1214,7 +1217,7 @@ describe('ChatContainer', () => {
         });
 
         it('warms the current history during idle slices and waits for scrolling, dialogs, and loading', async () => {
-            const { prefetchChatMessageMarkdown } = await import('../ChatMessage.vue');
+            const { prefetchChatMessageMarkdown } = await import('../message-markdown');
             const prefetch = vi.mocked(prefetchChatMessageMarkdown);
             prefetch.mockClear();
             vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout', 'requestAnimationFrame', 'cancelAnimationFrame'] });

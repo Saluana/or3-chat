@@ -60,3 +60,40 @@ it.each([undefined, 'ERR_RATE_LIMIT', 'ERR_STREAM_FAILURE'] as const)(
         } finally { wrapper.unmount(); }
     },
 );
+
+it.each([false, true])('keeps Copy feedback inside the button (agent=%s)', async agent => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    const clipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
+    const updated = vi.fn();
+    const paneClick = vi.fn();
+    vi.useFakeTimers();
+    const wrapper = mount(defineComponent({
+        render: () => h('div', { onClick: paneClick }, [
+            h(ChatMessage, { agent, message: { id: 'a', text: 'Reply', role: 'assistant' }, onVnodeUpdated: updated }),
+            h(ChatMessage, { agent, message: { id: 'b', text: 'Next', role: 'user' }, onVnodeUpdated: updated }),
+        ]),
+    }), {
+        global: { stubs: { ThreadChildLinks: true, ProjectMessageContext: true } },
+    });
+    try {
+        await flushPromises();
+        updated.mockClear();
+        const copy = wrapper.get('.cm-assistant [aria-label="Copy message"]');
+        const next = wrapper.get('.cm-user').element;
+        await copy.trigger('click');
+        await flushPromises();
+        expect(writeText).toHaveBeenCalledWith('Reply');
+        expect(copy.text()).toContain('Copied');
+        expect(paneClick).not.toHaveBeenCalled();
+        await vi.advanceTimersByTimeAsync(1500);
+        expect(copy.text()).not.toContain('Copied');
+        expect(wrapper.get('.cm-user').element).toBe(next);
+        expect(updated).not.toHaveBeenCalled();
+    } finally {
+        wrapper.unmount();
+        vi.useRealTimers();
+        if (clipboard) Object.defineProperty(navigator, 'clipboard', clipboard);
+        else Reflect.deleteProperty(navigator, 'clipboard');
+    }
+});

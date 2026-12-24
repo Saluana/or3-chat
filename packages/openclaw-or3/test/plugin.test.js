@@ -14,6 +14,7 @@ import {
   or3ChannelSessionKey,
 } from "../src/channel-contract.js";
 import { startOr3PeerServer } from "../src/peer-server.js";
+import { createOr3Approvals, describeApproval } from "../src/approvals.js";
 
 // The OpenClaw SDK is only present inside a gateway.
 const STUBS = {
@@ -131,7 +132,7 @@ test("resolves sessions through the gateway and removes only its own probes", as
 test("finds injected briefings by ID and the answer that follows the question", async () => {
   const history = [];
   const { request } = gateway(history);
-  const openclaw = createGatewayOpenClaw({ request });
+  const openclaw = createGatewayOpenClaw({ request, lateChecks: 0 });
   const ref = await openclaw.transcript.append("k", { text: "Invoice" });
   assert.equal(await openclaw.transcript.has("k", "e1", { ref }), true);
   assert.equal(await openclaw.transcript.has("k", "e1", {}), false);
@@ -202,6 +203,7 @@ test("only confirms an empty or finished answer it can actually see", async () =
       clock += 60_000;
       return { status };
     },
+    lateChecks: 0,
   });
   const ask = { sessionKey: "k", runId: "r", requestId: "req-1", message: "Which one?", deadlineAt: 120_000 };
   // Still running at the deadline: partial text is not the answer.
@@ -288,4 +290,121 @@ test("describe and credential send nothing; flush after connecting sends at once
   connected = true;
   assert.deepEqual((await post("flush", { callbackOrigin })).body, { delivered: 1, pending: 0 });
   assert.deepEqual(sent, ["queued", "queued"]);
+});
+
+test("never answers with the reply to an earlier message that used the same words", async () => {
+  const history = [
+    { role: "user", content: "again", idempotencyKey: "req-1:user" },
+    { role: "assistant", content: "First answer" },
+  ];
+  const { request } = gateway(history);
+  const ok = async (method, params) => (method === "agent.wait" ? { status: "ok" } : request(method, params));
+  const ask = { sessionKey: "k", runId: "r", requestId: "req-2", message: "again" };
+  const openclaw = createGatewayOpenClaw({ request: ok, lateChecks: 0 });
+  assert.deepEqual(await openclaw.awaitReply(ask), { turnOutcome: "outcome_unknown" });
+  // Filed just after the run reported back.
+  const pending = createGatewayOpenClaw({ request: ok }).awaitReply(ask);
+  setTimeout(() => history.push(
+    { role: "user", content: "again", idempotencyKey: "req-2:user" },
+    { role: "assistant", content: "Second answer" },
+  ), 20);
+  assert.equal(await pending, "Second answer");
+});
+
+function approvalsWorld(listed = []) {
+  const calls = [];
+  const clients = [];
+  let failure;
+  const approvals = createOr3Approvals({
+    readyMs: 50,
+    connect: async (handlers) => {
+      const client = {
+        ...handlers,
+        stopped: false,
+        stop: () => { client.stopped = true; },
+        request: async (method, params) => {
+          calls.push([method, params]);
+          if (method === "exec.approval.list") return listed;
+          if (method === "plugin.approval.list") return [];
+          if (failure) throw failure;
+          return { ok: true };
+        },
+      };
+      clients.push(client);
+      setImmediate(handlers.onReady);
+      return client;
+    },
+  });
+  return { approvals, calls, clients, fail: (error) => { failure = error; } };
+}
+const execRequest = (id, sessionKey, extra = {}) => ({
+  id, createdAtMs: Date.now(), expiresAtMs: Date.now() + 60_000,
+  request: { command: "rm notes.txt", cwd: "/work", sessionKey, ...extra },
+});
+const settled = () => new Promise((resolve) => setTimeout(resolve, 5));
+
+test("listens for permission requests only while a chat waits, and only for that chat", async () => {
+  const { approvals, calls, clients } = approvalsWorld([execRequest("early", "mine"), execRequest("other", "theirs")]);
+  await approvals.open("req-1", "mine");
+  await settled();
+  const [client] = clients;
+  assert.deepEqual(approvals.list("mine").map(({ id }) => id), ["early"]);
+  assert.equal(approvals.list("mine")[0].detail, "rm notes.txt\nin /work");
+  client.onEvent({ event: "exec.approval.requested", payload: execRequest("late", "mine") });
+  client.onEvent({ event: "exec.approval.requested", payload: execRequest("other-2", "theirs") });
+  client.onEvent({ event: "exec.approval.resolved", payload: { id: "early" } });
+  assert.deepEqual(approvals.list("mine").map(({ id }) => id), ["late"]);
+  assert.deepEqual(approvals.list("theirs"), []);
+
+  // Neither another chat's request nor a standing grant can be decided here.
+  assert.equal(await approvals.decide("mine", "other", "allow-once"), false);
+  assert.equal(await approvals.decide("theirs", "late", "allow-once"), false);
+  assert.equal(await approvals.decide("mine", "late", "allow-always"), false);
+  assert.equal(calls.some(([method]) => method.endsWith(".resolve")), false);
+  assert.equal(await approvals.decide("mine", "late", "allow-once"), true);
+  assert.deepEqual(calls.at(-1), ["exec.approval.resolve", { id: "late", decision: "allow-once" }]);
+
+  await approvals.open("req-2", "second");
+  assert.equal(clients.length, 1);
+  approvals.close("req-1");
+  assert.equal(client.stopped, false);
+  approvals.close("req-2");
+  assert.equal(client.stopped, true);
+});
+
+test("tells an ended request apart from an unknown outcome, and never holds a message up", async () => {
+  const { approvals, clients, fail } = approvalsWorld();
+  await approvals.open("req-1", "mine");
+  await settled();
+  const ask = (id) => clients[0].onEvent({ event: "exec.approval.requested", payload: execRequest(id, "mine") });
+  ask("gone");
+  fail(new Error("approval already resolved"));
+  assert.equal(await approvals.decide("mine", "gone", "deny"), false);
+  assert.deepEqual(approvals.list("mine"), []);
+  ask("lost");
+  fail(new Error("socket closed"));
+  await assert.rejects(approvals.decide("mine", "lost", "allow-once"), /socket closed/);
+
+  const dead = createOr3Approvals({ connect: async () => { throw new Error("refused"); } });
+  await dead.open("req-1", "mine");
+  const silent = createOr3Approvals({ readyMs: 10, connect: async () => ({ request: async () => [], stop() {} }) });
+  await silent.open("req-1", "mine");
+  assert.deepEqual([dead.list("mine"), silent.list("mine")], [[], []]);
+  dead.close("req-1");
+  silent.close("req-1");
+});
+
+test("allows only what it can show in full", () => {
+  const describe = (kind, request) => describeApproval(kind, { id: "a", request, createdAtMs: 1, expiresAtMs: 2 });
+  assert.equal(describe("exec", { command: "ls" }).allowOnce, true);
+  assert.equal(describe("exec", { command: "ls", allowedDecisions: ["deny"] }).allowOnce, false);
+  assert.equal(describe("exec", { command: "" }).allowOnce, false);
+  assert.match(describe("exec", { command: "ls", warningText: "Writes files" }).detail, /Writes files/);
+  assert.equal(describe("plugin", { title: "Send email", description: "To Dana" }).allowOnce, true);
+  assert.equal(describe("plugin", { title: "Send email", description: "" }).allowOnce, false);
+  for (const extra of [{ hasReviewEvidence: true }, { externalResolution: { label: "Phone" } }]) {
+    const shown = describe("plugin", { title: "Send email", description: "To Dana", ...extra });
+    assert.equal(shown.allowOnce, false);
+    assert.match(shown.detail, /Open OpenClaw/);
+  }
 });

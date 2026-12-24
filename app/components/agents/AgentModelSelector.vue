@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue';
+import ChatModelMenu from '~/components/chat/ChatModelMenu.vue';
 import { useAgentThreadIsolation } from '~/composables/agents/useAgentThreadIsolation';
 import { useThemeOverrides } from '~/composables/useThemeResolver';
 
@@ -17,6 +18,9 @@ const open = ref(false);
 const query = ref('');
 const list = ref<HTMLElement>();
 const models = computed(() => catalog.value?.models ?? []);
+const menuItems = computed(() => models.value.map(({ id, label, group }) => ({
+    value: id, label, description: group,
+})));
 const current = computed(() => catalog.value?.currentModelId);
 const title = computed(() => models.value.find(m => m.id === current.value)?.label || current.value || 'Agent default');
 const effort = computed(() => catalog.value?.effort);
@@ -80,7 +84,10 @@ function navigate(event: KeyboardEvent) {
 <template>
     <UButton v-if="failed && available" size="sm" color="neutral" variant="ghost" type="button"
         icon="i-lucide-refresh-cw" aria-label="Retry loading models" @click="load">Models</UButton>
-    <UPopover v-else-if="models.length || levels.length" v-bind="theme" v-model:open="open"
+    <ChatModelMenu v-else-if="models.length && !levels.length" data-agent-model
+        :items="menuItems" :model-value="current" :disabled="!available || !!busy"
+        :placeholder="title" class="max-w-48" @update:model-value="select('model', $event)" />
+    <UPopover v-else-if="levels.length" v-bind="theme" v-model:open="open"
         :content="{ side: 'top', align: 'end', sideOffset: 10, collisionPadding: 12, onOpenAutoFocus: focusPicker }"
         :ui="{ content: 'rounded-2xl overflow-hidden shadow-lg' }">
         <button type="button" data-agent-model :aria-label="binding?.displayName + ' model, ' + label"

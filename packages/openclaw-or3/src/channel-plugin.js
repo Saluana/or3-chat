@@ -16,11 +16,14 @@ import {
   OR3_SESSION_MODE,
   or3ChannelSessionKey,
 } from "./channel-contract.js";
+import { createOr3Approvals } from "./approvals.js";
 import { startOr3PeerServer } from "./peer-server.js";
 
 const ADMIN = ["operator.admin"];
 const READ = ["operator.read"];
 const PUMP_MS = 5_000;
+/** One second apart. */
+const LATE_CHECKS = 30;
 const PROBE_CONVERSATION = /^probe-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u;
 export const OR3_FAILED_ANSWER = "OpenClaw could not finish this request.";
 
@@ -37,7 +40,7 @@ function messageText(message) {
 }
 
 /** The channel contract's OpenClaw access, over the gateway's own RPC methods. */
-export function createGatewayOpenClaw({ request, now = Date.now, stopped = () => false }) {
+export function createGatewayOpenClaw({ request, approvals, now = Date.now, stopped = () => false, lateChecks = LATE_CHECKS }) {
   const sessions = new Map();
   const history = async (sessionKey) => {
     const result = await request("chat.history", { sessionKey, limit: 200 }, READ);
@@ -75,36 +78,65 @@ export function createGatewayOpenClaw({ request, now = Date.now, stopped = () =>
       },
     },
 
-    dispatch: (params) => request("chat.send", params, ADMIN),
+    ...(approvals ? { approvals } : {}),
+
+    async dispatch(params) {
+      // First, or OpenClaw refuses whatever needs permission before OR3 hears of it.
+      await approvals?.open(params.idempotencyKey, params.sessionKey);
+      let started = false;
+      try {
+        const result = await request("chat.send", params, ADMIN);
+        started = result?.accepted !== false && (result?.accepted === true || typeof result?.runId === "string");
+        return result;
+      } finally {
+        // Otherwise `awaitReply` closes it.
+        if (!started) approvals?.close(params.idempotencyKey);
+      }
+    },
 
     async awaitReply({ sessionKey, runId, requestId, message, deadlineAt }) {
       const deadline = deadlineAt ?? now() + OR3_ANSWER_DEADLINE_MS;
-      let result;
-      do {
-        if (stopped()) throw new Error("OR3 channel is stopping");
-        result = await request("agent.wait", { runId, timeoutMs: 60_000 }, ["operator.write"], { timeout: "70000" });
-      } while (result?.status === "timeout" && now() < deadline);
-      // Still running: whatever it has written so far is not the answer.
-      if (result?.status === "timeout") return { turnOutcome: "outcome_unknown" };
-      const messages = await history(sessionKey);
-      const asked = messages.findLastIndex(
-        (entry) =>
-          entry?.role === "user" &&
-          (String(entry.idempotencyKey ?? "").startsWith(requestId) || messageText(entry).includes(message)),
-      );
-      let answer;
-      if (asked >= 0) {
-        for (const entry of messages.slice(asked + 1)) {
-          if (entry?.role === "user") break;
-          if (entry?.role === "assistant" && messageText(entry).trim()) answer = messageText(entry);
+      try {
+        await approvals?.open(requestId, sessionKey);
+        let result;
+        do {
+          if (stopped()) throw new Error("OR3 channel is stopping");
+          result = await request("agent.wait", { runId, timeoutMs: 60_000 }, ["operator.write"], { timeout: "70000" });
+        } while (result?.status === "timeout" && now() < deadline);
+        // Still running: whatever it has written so far is not the answer.
+        if (result?.status === "timeout") return { turnOutcome: "outcome_unknown" };
+        let found = findAnswer(await history(sessionKey), requestId, message);
+        // A message that follows a reply closely can be filed after its run reports back.
+        const late = !found.asked && result?.status !== "error";
+        for (let left = late ? lateChecks : 0; left > 0 && found.answer === undefined && !stopped(); left -= 1) {
+          await new Promise((resolve) => setTimeout(resolve, 1_000));
+          found = findAnswer(await history(sessionKey), requestId, message);
         }
+        if (found.answer !== undefined) return found.answer;
+        if (result?.status === "error") return OR3_FAILED_ANSWER;
+        // Without the question in the transcript, finding no answer proves nothing.
+        return late || !found.asked ? { turnOutcome: "outcome_unknown" } : undefined;
+      } finally {
+        approvals?.close(requestId);
       }
-      if (answer !== undefined) return answer;
-      if (result?.status === "error") return OR3_FAILED_ANSWER;
-      // Without the question in the transcript, finding no answer proves nothing.
-      return asked < 0 ? { turnOutcome: "outcome_unknown" } : undefined;
     },
   };
+}
+
+/** The last thing the agent said to this request, before the next one. */
+function findAnswer(messages, requestId, message) {
+  const mine = (test) => messages.findLastIndex((entry) => entry?.role === "user" && test(entry));
+  let asked = mine((entry) => String(entry.idempotencyKey ?? "").startsWith(requestId));
+  // The same words may have been sent before, so they only identify a message that carries no ID.
+  if (asked < 0) asked = mine((entry) => !entry.idempotencyKey && messageText(entry).includes(message));
+  let answer;
+  if (asked >= 0) {
+    for (const entry of messages.slice(asked + 1)) {
+      if (entry?.role === "user") break;
+      if (entry?.role === "assistant" && messageText(entry).trim()) answer = messageText(entry);
+    }
+  }
+  return { asked: asked >= 0, answer };
 }
 
 function instanceId(directory) {
@@ -117,7 +149,7 @@ function instanceId(directory) {
   return readFileSync(file, "utf8").trim();
 }
 
-export function createOr3ChannelPlugin({ agentId, pluginId, request, resolveStateDir, log }) {
+export function createOr3ChannelPlugin({ agentId, pluginId, request, connectApprovals, resolveStateDir, log }) {
   let active;
 
   async function startAccount(ctx) {
@@ -129,7 +161,11 @@ export function createOr3ChannelPlugin({ agentId, pluginId, request, resolveStat
       config: { agentId, sessionMode: ctx.account.sessionMode },
       identity: { pluginId, instanceId: instanceId(directory) },
       store,
-      openclaw: createGatewayOpenClaw({ request, stopped: () => stopped }),
+      openclaw: createGatewayOpenClaw({
+        request,
+        approvals: connectApprovals && createOr3Approvals({ connect: connectApprovals, log }),
+        stopped: () => stopped,
+      }),
       // The connector picks a new port each time it starts.
       transport: {
         deliver: async (envelope, token) => {

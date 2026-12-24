@@ -24,6 +24,9 @@
         margin: 0 !important;
         gap: 0 !important;
     }
+    & .agent-notices {
+        padding: 0.75rem 0.75rem 0;
+    }
     & .chat-input-composer-actions,
     & .chat-input-model-select,
     & .chat-input-bottom-controls-left > span {

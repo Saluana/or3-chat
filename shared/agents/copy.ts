@@ -36,7 +36,7 @@ export function agentStatusLabel(
     }
 }
 
-type BannerActionId = 'retry' | 'reconnect' | 'check' | 'acknowledge' | 'sign_in' | 'remove_attachment' | 'resume';
+type BannerActionId = 'retry' | 'reconnect' | 'check' | 'acknowledge' | 'sign_in' | 'cancel_sign_in' | 'remove_attachment' | 'resume';
 
 export interface BannerCopy {
     tone: 'info' | 'warning' | 'error';
@@ -55,7 +55,7 @@ export function bannerCopy(
     switch (state.kind) {
         case 'reconnecting':
             return { tone: 'info', title: 'Reconnecting to the local connector…',
-                detail: 'Your draft is here. Nothing will be sent automatically.',
+                detail: 'Your draft is here.',
                 action: { id: 'retry', label: 'Retry now' } };
         case 'relink':
             return { tone: 'warning', title: 'Link this browser again',
@@ -89,11 +89,21 @@ export function bannerCopy(
                 action: { id: 'resume', label: 'Resume' },
             };
         case 'sign_in':
+            if (state.signingIn) return {
+                tone: 'info',
+                title: `Finish signing in to ${agentName}`,
+                detail: `Use the browser page it opened on ${hostName}. Your draft stays here.`,
+                action: { id: 'cancel_sign_in', label: 'Cancel' },
+            };
             return {
                 tone: 'warning',
                 title: `${agentName} needs you to sign in again`,
-                detail: `Sign in on ${hostName}. This conversation and your draft stay here.`,
-                action: { id: 'sign_in', label: 'Sign in again' },
+                detail: state.command
+                    ? `Run this on ${hostName}. Your draft stays here.`
+                    : 'Your draft stays here.',
+                action: state.command
+                    ? { id: 'reconnect', label: 'Check again' }
+                    : { id: 'sign_in', label: 'Sign in' },
             };
         case 'uncertain':
             return {
@@ -121,7 +131,7 @@ export function bannerCopy(
     }
 }
 
-export const APPROVAL_CHAT_NOTE = 'Chat replies cannot approve actions.';
+export const APPROVAL_CHAT_NOTE = 'Or reply yes or no.';
 
 /**
  * Permission buttons keep fixed verbs so an agent can't relabel them into

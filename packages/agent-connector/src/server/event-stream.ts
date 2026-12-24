@@ -2,12 +2,15 @@ import type { ServerResponse } from 'node:http';
 import type { AgentEvent } from '../contracts/index.ts';
 import type { JournalStore } from '../storage/index.ts';
 
+const deletedFrame = (threadId: string) => 'event: thread-deleted\ndata: ' + JSON.stringify({ threadId }) + '\n\n';
 /** Journal sequence is also the SSE cursor. Replay survives process restarts. */
 export class EventStreams {
     #clients = new Map<
         ServerResponse,
         { expiresAt: number; cursor: number; queue: string[]; bytes: number; blocked: boolean }
     >();
+    /** Deleted conversations leave no journal event, so a client that was away hears about them here. */
+    #deleted: { seq: number; threadId: string }[] = [];
     #store: JournalStore;
     #owner: string;
     #workspace: string;
@@ -36,6 +39,7 @@ export class EventStreams {
             client.cursor = this.#store.latestSeq();
             this.write(res, 'id: ' + client.cursor + '\nevent: reset\ndata: {}\n\n');
         } else for (const event of replay) this.send(res, event);
+        for (const { seq, threadId } of this.#deleted) if (seq >= cursor) this.write(res, deletedFrame(threadId));
     }
     private write(res: ServerResponse, frame: string) {
         const client = this.#clients.get(res);
@@ -60,6 +64,10 @@ export class EventStreams {
     }
     publish(event: AgentEvent) {
         for (const res of this.#clients.keys()) this.send(res, event);
+    }
+    threadDeleted(threadId: string) {
+        this.#deleted = [...this.#deleted.slice(-63), { seq: this.#store.latestSeq(), threadId }];
+        for (const res of this.#clients.keys()) this.write(res, deletedFrame(threadId));
     }
     // Host pause and resume can happen outside this process without a thread event.
     refreshHost() {

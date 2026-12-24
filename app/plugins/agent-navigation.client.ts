@@ -36,12 +36,13 @@ export default defineNuxtPlugin(() => {
             if (allowed && (status === 'idle' || status === 'disabled')) void session.connect();
         }));
         const wake = () => {
+            if (!visible.value) return;
             if (session.state.status === 'reconnecting' || session.state.status === 'unavailable') void session.connect();
         };
         links?.addEventListener('message', wake);
         window.addEventListener('online', wake);
         window.addEventListener('focus', wake);
-        void session.connect(launch || undefined).then(ok => {
+        if (visible.value || launch) void session.connect(launch || undefined).then(ok => {
             if (launch && ok) links?.postMessage('linked');
         });
         // Opening a fresh launch link in this same browser tab can be

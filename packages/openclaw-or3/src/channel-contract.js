@@ -13,6 +13,8 @@
  *     Resolves with nothing when the run finished without text, or with
  *     `{ turnOutcome: "outcome_unknown" }` when it cannot confirm the result by
  *     `deadlineAt`. Either way the request is told, so its chat is not left waiting.
+ *   openclaw.approvals?.list(sessionKey) / decide(sessionKey, id, decision)
+ *     Permission requests of the chats that are waiting for an answer.
  */
 import { createHash } from "node:crypto";
 import {
@@ -545,12 +547,22 @@ export function createOr3Channel({ config, identity, store, openclaw, transport,
     }
   }
 
+  /** A request of the current connection that the agent is still working on. */
+  const waiting = (bindingId, requestId) => {
+    const { credential, replies } = read();
+    const key = JSON.stringify([bindingId, requestId]);
+    if (credential?.bindingId !== bindingId || !Object.hasOwn(replies, key)) return undefined;
+    return replies[key].answer === "awaiting" ? replies[key] : undefined;
+  };
+
   return {
     async describe() {
       const { credential } = read();
       return {
         identity: { ...pluginIdentity },
         capabilities: { proactiveMessages: true, scheduling: true, sessionIsolationMode: sessionMode },
+        // Beside the capabilities, whose fields older connectors check exactly.
+        approvals: Boolean(openclaw.approvals),
         ...(credential
           ? { credential: { bindingId: credential.bindingId, authorizationGeneration: credential.authorizationGeneration } }
           : {}),
@@ -728,6 +740,24 @@ export function createOr3Channel({ config, identity, store, openclaw, transport,
       } finally {
         executing.delete(ledgerKey);
       }
+    },
+
+    /** What OpenClaw is asking permission for in the chat this request belongs to. */
+    pendingApprovals({ bindingId, requestId }) {
+      const item = waiting(bindingId, requestId);
+      return { approvals: (item && openclaw.approvals?.list(item.sessionKey)) ?? [] };
+    },
+
+    /** The owner's decision from OR3's permission card. Only ever for this one action. */
+    async decideApproval({ bindingId, requestId, approvalId, decision, authorizationGeneration }) {
+      if (decision !== "allow-once" && decision !== "deny") {
+        throw new Or3ChannelError("invalid_request", "A decision must be allow-once or deny.");
+      }
+      const item = waiting(bindingId, requestId);
+      const current = read().credential?.authorizationGeneration === authorizationGeneration;
+      if (!item || !openclaw.approvals || (decision !== "deny" && !current)) return { status: "rejected" };
+      const decided = await openclaw.approvals.decide(item.sessionKey, required(approvalId, "approvalId"), decision);
+      return { status: decided ? "accepted" : "rejected" };
     },
 
     async lookupReply(bindingId, requestId) {

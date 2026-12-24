@@ -48,7 +48,8 @@ async function stack(t: TestContext) {
   t.mock.method(Date, 'now', () => realNow() + skew)
 
   const transcripts = new Map<string, Array<Record<string, any>>>()
-  let ending: 'silent' | 'deadline' = 'silent'
+  let ending: 'silent' | 'deadline' | 'permission' = 'silent'
+  const gate: { emit?: (event: string, payload: unknown) => void; decisions: unknown[]; release?: () => void } = { decisions: [] }
   const request = async (method: string, params: any) => {
     if (method === 'sessions.create') return { key: params.key }
     if (method === 'sessions.delete') return {}
@@ -66,7 +67,8 @@ async function stack(t: TestContext) {
     }
     if (method === 'agent.wait') {
       skew = 0
-      return { status: ending === 'silent' ? 'ok' : 'timeout' }
+      if (ending === 'permission') await new Promise<void>((resolve) => { gate.release = resolve })
+      return { status: ending === 'deadline' ? 'timeout' : 'ok' }
     }
     if (method === 'chat.history') return { messages: transcript }
     throw new Error(`unexpected gateway method ${method}`)
@@ -74,6 +76,19 @@ async function stack(t: TestContext) {
 
   const channel = plugin.createOr3ChannelPlugin({
     agentId: 'main', pluginId: 'or3-runs', request, resolveStateDir: () => stateDir,
+    connectApprovals: async ({ onReady, onEvent }: any) => {
+      gate.emit = (event, payload) => onEvent({ event, payload })
+      setImmediate(onReady)
+      return {
+        stop() {},
+        request: async (method: string, params: unknown) => {
+          if (method.endsWith('.list')) return []
+          gate.decisions.push(params)
+          gate.release?.()
+          return { ok: true }
+        },
+      }
+    },
   })
   const stop = new AbortController()
   const account = channel.gateway.startAccount({
@@ -117,7 +132,8 @@ async function stack(t: TestContext) {
 
   const queueFile = join(stateDir, 'or3-channel', 'queue.json')
   return {
-    channel, store, runtime, binding, post, queueFile,
+    channel, store, runtime, binding, post, queueFile, gate,
+    sessions: () => [...transcripts.keys()],
     end: (next: typeof ending) => { ending = next },
     queued: () => JSON.parse(readFileSync(queueFile, 'utf8')).outbound as Array<Record<string, any>>,
   }
@@ -158,6 +174,54 @@ test('a briefing queued through a long outage goes out as soon as the agent is c
   assert.ok((await post(`bindings/${binding.id}/resume`)).ok)
   await until(() => store.listThreads(owner).length === 1, 'the queued briefing')
   assert.ok(performance.now() - started < 2_000)
+})
+
+test('a permission request of a running reply becomes a card, and only the owner decides it', async (t) => {
+  const { store, post, binding, gate, sessions, end } = await stack(t)
+  assert.equal(binding.capabilities.approvals, true)
+  end('permission')
+  const authority = { hostGeneration: 1, bindingGeneration: 1 }
+  const { thread } = (await (await post('threads', { bindingId: binding.id, ...authority })).json()) as { thread: { id: string } }
+  const pending = () => store.listApprovals(owner, thread.id).filter((item) => item.status === 'pending')
+  const ask = (id: string, command: string, sessionKey = sessions().at(-1)!) => gate.emit!('exec.approval.requested', {
+    id, createdAtMs: Date.now(), expiresAtMs: Date.now() + 60_000, request: { command, cwd: '/work', sessionKey },
+  })
+  const send = async (index: number) => {
+    gate.release = undefined
+    assert.ok((await post(`threads/${thread.id}/messages`, { text: 'Tidy up', idempotencyKey: randomUUID(), ...authority })).ok)
+    await until(() => gate.release && store.listTurns(owner, thread.id)[index]?.state === 'agent_accepted', 'the agent to start')
+  }
+  await send(0)
+  ask('foreign', 'curl evil', 'agent:main:telegram:direct:1')
+  ask('a1', 'rm notes.txt')
+  await until(() => pending().length === 1, 'the card')
+  const [card] = pending()
+  assert.deepEqual([card!.action, card!.target, card!.options.map((option) => option.kind)],
+    ['Run a command', 'rm notes.txt\nin /work', ['allow_once', 'deny']])
+  const decide = (optionId: string) => post(`approvals/${card!.approvalId}/resolve`, {
+    optionId, action: card!.action, target: card!.target, ...authority,
+  })
+  assert.equal((await decide('allow-always')).ok, false)
+  assert.deepEqual(gate.decisions, [])
+  assert.ok((await decide('allow-once')).ok)
+  assert.deepEqual(gate.decisions, [{ id: 'a1', decision: 'allow-once' }])
+  assert.equal(store.getApproval(owner, card!.approvalId).status, 'allowed_once')
+  await until(() => store.listTurns(owner, thread.id)[0]?.state === 'completed', 'the reply to finish')
+
+  // Answered in OpenClaw instead, so the card goes away without a second decision.
+  await send(1)
+  ask('a2', 'rm more.txt')
+  await until(() => pending().length === 1, 'the second card')
+  gate.emit!('exec.approval.resolved', { id: 'a2' })
+  await until(() => pending().length === 0, 'the card to close')
+  // Something too long to show in full can only be denied.
+  ask('a3', 'x'.repeat(9_000))
+  await until(() => pending().length === 1, 'the long card')
+  assert.deepEqual(pending()[0]!.options.map((option) => option.kind), ['deny'])
+  // Pausing takes the authority away, and refuses what was waiting.
+  assert.ok((await post(`bindings/${binding.id}/pause`)).ok)
+  await until(() => gate.decisions.length === 2, 'the refusal')
+  assert.deepEqual(gate.decisions[1], { id: 'a3', decision: 'deny' })
 })
 
 test('the host passes a turn outcome on only with the request it belongs to', async (t) => {

@@ -1,5 +1,5 @@
 /** An in-memory stand-in for the loopback connector's routes. */
-import type { AgentEventHandlers, AgentTransport } from '../agentTransport';
+import { AgentRequestError, type AgentEventHandlers, type AgentTransport } from '../agentTransport';
 import type { ConnectorState, ConnectorThreadDetail } from '../useAgentSession';
 import type { AgentBinding, AgentThread, ApprovalRequest } from '~~/shared/agents/types';
 
@@ -87,7 +87,8 @@ export function approvalRequest(patch: Partial<ApprovalRequest> = {}): ApprovalR
     };
 }
 
-type Reply = (body: unknown) => unknown;
+interface QueuePost { idempotencyKey: string; text: string; attachments?: { name: string }[] }
+type Reply = (body: unknown, signal?: AbortSignal) => unknown;
 
 export function fakeConnector(options: { binding?: AgentBinding; threads?: AgentThread[] } = {}) {
     const calls: { method: string; path: string; body?: Record<string, unknown> }[] = [];
@@ -108,6 +109,28 @@ export function fakeConnector(options: { binding?: AgentBinding; threads?: Agent
     };
     const detail: ConnectorThreadDetail = { messages: [], turns: [], approvals: [] };
     const replies = new Map<string, Reply>();
+    /** Keeps what it is given, like the connector does while the agent is busy. */
+    const files = new Map<string, unknown[]>();
+    function queue(method: string, id: string | undefined, body: QueuePost) {
+        const items = detail.queue ?? [];
+        const item = items.find(entry => entry.id === id);
+        if (id && !item) throw new AgentRequestError(404);
+        let reply = {};
+        if (method === 'DELETE') {
+            detail.queue = items.filter(entry => entry !== item);
+            reply = { message: { text: item!.text, attachments: files.get(id!) } };
+        } else if (item) item.state = 'waiting';
+        else {
+            files.set(body.idempotencyKey, body.attachments ?? []);
+            detail.queue = [...items, {
+                id: body.idempotencyKey, text: body.text, state: 'waiting',
+                fileNames: (body.attachments ?? []).map(file => file.name),
+            }];
+            reply = { outcome: 'queued' };
+        }
+        detail.queueRevision = (detail.queueRevision ?? 0) + 1;
+        return structuredClone({ ...reply, queue: detail.queue, queueRevision: detail.queueRevision });
+    }
     let handlers: AgentEventHandlers | undefined;
 
     const transport: AgentTransport = {
@@ -116,15 +139,17 @@ export function fakeConnector(options: { binding?: AgentBinding; threads?: Agent
             handlers = next;
             return () => (handlers = undefined);
         },
-        async request<T>(method: string, path: string, body?: unknown) {
+        async request<T>(method: string, path: string, body?: unknown, signal?: AbortSignal) {
             calls.push({ method, path, body: body as Record<string, unknown> | undefined });
             const reply = replies.get(`${method} ${path}`);
-            if (reply) return (await reply(body)) as T;
+            if (reply) return (await reply(body, signal)) as T;
             if (path === '/api/state') return structuredClone(snapshot) as T;
             if (method === 'GET' && path.endsWith('/messages')) return structuredClone(detail) as T;
             if (method === 'POST' && path.endsWith('/messages')) {
                 return { turn: { requestId: 'server-1', state: 'agent_accepted' } } as T;
             }
+            const queued = /^\/api\/threads\/[^/]+\/queue(?:\/([^/]+))?(\/send)?$/.exec(path);
+            if (queued) return queue(method, queued[1], body as QueuePost) as T;
             if (method === 'POST' && path === '/api/threads') return { thread: agentThread({ id: 'thread-new' }) } as T;
             return {} as T;
         },
@@ -137,6 +162,7 @@ export function fakeConnector(options: { binding?: AgentBinding; threads?: Agent
         detail,
         on: (route: string, reply: Reply) => replies.set(route, reply),
         emit: (event: unknown) => handlers?.event(event),
+        deleted: (threadId: string) => handlers?.deleted(threadId),
         sends: () => calls.filter((c) => c.method === 'POST' && c.path.endsWith('/messages')),
     };
 }

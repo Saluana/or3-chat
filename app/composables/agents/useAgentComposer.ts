@@ -2,10 +2,14 @@
  * The composer's agent-thread behaviour: memory-only drafts and attachments,
  * and sends that go to the connector and nowhere else.
  */
-import { computed, reactive, ref, watch } from 'vue';
+import { computed, onScopeDispose, reactive, ref, watch } from 'vue';
 import type { LargeTextBlock, UploadedImage } from '~/components/chat/chat-input/types';
 import type { SendResult } from '~/utils/chat/types';
 import type { AgentTurnBannerState } from '~~/shared/agents/types';
+import { clipboardDraft, textBlock, makePreviewUrl, releaseAttachment } from '~/components/chat/chat-input/attachment-preview';
+import { agentCommandWarning } from '~~/shared/agents/commands';
+import { permissionReply } from '~~/shared/agents/replies';
+import { joinDrafts } from './useAgentSession';
 import { useAgentThreadIsolation } from './useAgentThreadIsolation';
 
 export interface AgentComposerDraft {
@@ -21,6 +25,8 @@ export interface AgentComposerOptions {
     maxFiles: number;
     largePasteWords: number;
     notify: (title: string, description?: string) => void;
+    /** After a message comes back, the next thing the owner does is type. */
+    focus?: () => void;
 }
 
 const EMPTY = (): AgentComposerDraft => ({ text: '', attachments: [], largeTexts: [] });
@@ -33,27 +39,42 @@ function attachmentKind(mime: string): UploadedImage['kind'] | null {
     return mime === 'application/pdf' ? 'pdf' : null;
 }
 
-function release(attachments: UploadedImage[]) {
-    for (const file of attachments) if (file.url.startsWith('blob:')) URL.revokeObjectURL(file.url);
-}
-
-function textBlock(text: string): LargeTextBlock {
-    const words = text.trim().split(/\s+/).filter(Boolean);
-    return {
-        id: Math.random().toString(36).slice(2, 9),
-        text,
-        wordCount: words.length,
-        preview: words.slice(0, 12).join(' ') + (words.length > 12 ? '…' : ''),
-        previewFull: text.slice(0, 800).trim(),
-    };
-}
-
 export function useAgentComposer(options: AgentComposerOptions) {
     const isolation = useAgentThreadIsolation(options.threadId);
     const { session } = isolation;
+    let disposed = false;
+    onScopeDispose(() => { disposed = true; }, true);
     const sending = ref(false);
     const checking = ref(false);
     const sendError = ref('');
+    const pendingCommand = ref<{ name: string; description: string; shortcut?: boolean } | null>(null);
+    watch([() => isolation.isAgent.value ? options.read().text : '', options.threadId,
+        () => isolation.binding.value?.bindingGeneration], () => {
+        pendingCommand.value = null;
+    }, { flush: 'sync' });
+
+    const permissions = computed(() => isolation.approvals.value.filter(a => a.kind === 'approval'));
+    /** The one request a typed "yes" can only mean. A question the agent stopped for could be meant instead. */
+    const replyable = computed(() => {
+        const waiting = isolation.approvals.value.filter(a => !a.detached);
+        const [only] = permissions.value;
+        return waiting.length === 1 && only?.options.filter(o => o.kind === 'allow_once').length === 1 ? only : undefined;
+    });
+    /** Requests already on screen when the owner began to type. */
+    let noticed: string[] = [];
+    const notice = () => { noticed = permissions.value.map(a => a.approvalId); };
+    watch([options.threadId, () => isolation.isAgent.value && !!options.read().text.trim()], notice,
+        { flush: 'sync', immediate: true });
+
+    const fileTypes = computed(() => {
+        const rules = isolation.binding.value?.capabilities.attachments;
+        const images = rules?.supported ? rules.allowedMimeTypes?.filter(type => type.startsWith('image/')) : [];
+        return [...(images ?? []), '.txt', '.md', '.csv', '.json', '.log'].join(',');
+    });
+    const commands = computed(() => isolation.isAgent.value && !pendingCommand.value && !blocked.value
+        ? session.state.modelCatalogs[options.threadId() ?? '']?.commands : undefined);
+    const showStop = computed(() => isolation.working.value && isolation.binding.value?.capabilities.cancellation === true);
+    const queue = computed(() => session.state.queue[options.threadId() ?? ''] ?? []);
 
     const unsupported = computed(() => {
         if (!isolation.isAgent.value) return null;
@@ -62,7 +83,9 @@ export function useAgentComposer(options: AgentComposerOptions) {
         return check.ok ? null : check;
     });
     const modelBusy = computed(() => !!session.state.modelBusy[options.threadId() ?? '']);
-    const blocked = computed(() => !isolation.readiness.value.ready || !!unsupported.value || sending.value || modelBusy.value);
+    /** A busy agent can still take a message: into the running reply, or after it. */
+    const reachable = computed(() => isolation.readiness.value.ready || isolation.readiness.value.reason === 'busy');
+    const blocked = computed(() => !reachable.value || !!unsupported.value || sending.value || modelBusy.value);
     const banner = computed<AgentTurnBannerState | null>(() => {
         if (!isolation.isAgent.value) return null;
         const state = isolation.banner.value;
@@ -78,7 +101,7 @@ export function useAgentComposer(options: AgentComposerOptions) {
     // Disconnect, logout or a workspace switch empties the composer too.
     watch(isolation.thread, (thread, previous) => {
         if (thread || !previous || previous.id !== options.threadId()) return;
-        release(options.read().attachments);
+        options.read().attachments.forEach(releaseAttachment);
         options.write(EMPTY());
         sendError.value = '';
     });
@@ -94,6 +117,30 @@ export function useAgentComposer(options: AgentComposerOptions) {
 
     function load(threadId: string) {
         options.write((session.draft(threadId) as AgentComposerDraft | undefined) ?? EMPTY());
+    }
+
+    // The owner may have come back to this chat before its message did.
+    watch(session.returnedDraft, returned => {
+        if (returned && returned.threadId === options.threadId())
+            join(returned.draft as AgentComposerDraft, returned.first);
+    }, { flush: 'sync' });
+
+    /** Never replaces what is already written. */
+    function join(draft: AgentComposerDraft, first: boolean) {
+        options.write(first ? joinDrafts(draft, options.read()) : joinDrafts(options.read(), draft));
+    }
+    function giveBack(threadId: string, draft: AgentComposerDraft, first: boolean) {
+        const here = !disposed && options.threadId() === threadId;
+        if (here) join(draft, first);
+        else session.returnDraft(threadId, draft, first);
+        return here;
+    }
+
+    function attach(file: File) {
+        const kind = attachmentKind(file.type);
+        return kind && reactive<UploadedImage>({
+            file, url: makePreviewUrl(file), name: file.name, status: 'ready', mime: file.type, kind,
+        });
     }
 
     /** Held in memory only; never stored in workspace files. */
@@ -140,35 +187,23 @@ export function useAgentComposer(options: AgentComposerOptions) {
                 options.notify('This file is empty', file.name);
                 continue;
             }
-            const attachment = reactive<UploadedImage>({
-                file,
-                url: URL.createObjectURL(file),
-                name: file.name,
-                status: 'ready',
-                mime: file.type,
-                kind: kind!,
-            });
-            options.write({ ...draft, attachments: [...draft.attachments, attachment] });
+            options.write({ ...draft, attachments: [...draft.attachments, attach(file)!] });
         }
     }
 
     function handlePaste(event: ClipboardEvent) {
-        const data = event.clipboardData;
-        if (!data) return;
-        const text = data.getData('text/plain');
-        const files = Array.from(data.items)
-            .filter((item) => item.kind === 'file')
-            .flatMap((item) => item.getAsFile() ?? []);
-        if (files.length && (!text || text.trim() === files[0]?.name)) {
+        const { items, block } = clipboardDraft(event, options.largePasteWords);
+        const files = items.flatMap(item => item.file ?? []);
+        if (files.length) {
             event.preventDefault();
             void addFiles(files);
             return;
         }
-        if (text && text.trim().split(/\s+/).length >= options.largePasteWords) {
+        if (block) {
             event.preventDefault();
             event.stopPropagation();
             const draft = options.read();
-            options.write({ ...draft, largeTexts: [...draft.largeTexts, textBlock(text)] });
+            options.write({ ...draft, largeTexts: [...draft.largeTexts, block] });
         }
     }
 
@@ -177,19 +212,80 @@ export function useAgentComposer(options: AgentComposerOptions) {
         if (!check) return;
         const draft = options.read();
         const removed = draft.attachments.filter((a) => check.blockedNames.includes(a.file.name));
-        release(removed);
+        removed.forEach(releaseAttachment);
         options.write({ ...draft, attachments: draft.attachments.filter((a) => !removed.includes(a)) });
     }
 
-    async function send(): Promise<SendResult> {
+    function reviewRetry() {
+        if (isolation.binding.value?.protocol !== 'acp' || !commands.value?.some(c => c.name === 'retry')) return;
+        const draft = options.read();
+        if (draft.text || draft.attachments.length || draft.largeTexts.length) return;
+        const description = agentCommandWarning('retry', false);
+        if (!description) return;
+        options.write({ ...EMPTY(), text: '/retry' });
+        pendingCommand.value = { name: 'retry', description, shortcut: true };
+    }
+
+    function cancelCommand() {
+        const draft = options.read();
+        if (pendingCommand.value?.shortcut && draft.text === '/retry') {
+            options.write({ ...draft, text: '' });
+        }
+        pendingCommand.value = null;
+    }
+
+    /** Answers the open permission request here, like its buttons do. The agent never receives the words. */
+    async function answerPermission(threadId: string, answer: 'allow_once' | 'deny') {
+        const request = replyable.value;
+        const option = request?.options.find(o => o.kind === answer);
+        if (!request || !option) {
+            options.notify('Use the buttons for this one', 'A typed reply could mean more than one thing.');
+            return;
+        }
+        if (!noticed.includes(request.approvalId)) {
+            notice();
+            options.notify('This request just arrived', 'Check it, then send your reply again.');
+            return;
+        }
+        if (session.state.deciding[request.approvalId]) return;
+        const draft = options.read();
+        options.write(EMPTY());
+        session.setDraft(threadId, null);
+        const result = await session.decide(request.approvalId, option.id);
+        if (result.ok) return;
+        giveBack(threadId, draft, true);
+        // The card shows its own error while it is open.
+        if (result.error && !session.state.decisionErrors[request.approvalId]) options.notify(result.error);
+    }
+
+    async function send(confirmCommand = false, steer = false): Promise<SendResult> {
+        const answering = options.threadId();
+        if (answering && permissions.value.length && !sending.value) {
+            const { text, attachments, largeTexts } = options.read();
+            const answer = !attachments.length && !largeTexts.length && permissionReply(text);
+            if (answer) {
+                await answerPermission(answering, answer);
+                // Nothing was sent as a message.
+                return { status: 'rejected', reason: 'filtered' };
+            }
+        }
+        if (isolation.binding.value?.protocol === 'acp') {
+            const [word, args] = options.read().text.trim().split(/\s+/, 2);
+            const name = word?.startsWith('/') ? word.slice(1).toLowerCase() : '';
+            const description = agentCommandWarning(name, !!args);
+            if (description && (!confirmCommand || pendingCommand.value?.name !== name)) {
+                pendingCommand.value = { name, description };
+                return { status: 'rejected', reason: 'filtered' };
+            }
+            pendingCommand.value = null;
+        }
         const threadId = options.threadId();
         if (!threadId || sending.value || modelBusy.value) return { status: 'rejected', reason: 'busy' };
         const draft = options.read();
         if (!draft.text.trim() && !draft.attachments.length && !draft.largeTexts.length) {
             return { status: 'rejected', reason: 'filtered' };
         }
-        const readiness = isolation.readiness.value;
-        if (!readiness.ready) return { status: 'rejected', reason: 'unavailable', error: readiness.message };
+        if (!reachable.value) return { status: 'rejected', reason: 'unavailable', error: isolation.readiness.value.message };
         if (unsupported.value) {
             return { status: 'rejected', reason: 'unsupported_input', error: unsupported.value.message };
         }
@@ -198,25 +294,64 @@ export function useAgentComposer(options: AgentComposerOptions) {
         sendError.value = '';
         options.write(EMPTY());
         session.setDraft(threadId, null);
-        const result = await session.sendMessage(threadId, {
+        const message = {
             text: [submitted.text, ...submitted.largeTexts.map((b) => b.text)].filter((t) => t.trim()).join('\n\n'),
             files: submitted.attachments.map((a) => a.file),
-        });
+        };
+        const result = await (isolation.working.value
+            ? session.sendWhileWorking(threadId, { ...message, draft: submitted, steer })
+            : session.sendMessage(threadId, { ...message, draft: submitted }));
         sending.value = false;
         const requestId = result.requestId ?? 'agent-send';
         if (result.outcome === 'rejected') {
-            const stillHere = options.threadId() === threadId;
-            const now = stillHere ? options.read() : undefined;
-            // Put the draft back unless something new was written meanwhile.
-            if (now && !now.text && !now.attachments.length && !now.largeTexts.length) options.write(submitted);
-            else if (!stillHere) session.setDraft(threadId, submitted);
-            if (stillHere) sendError.value = result.error ?? 'Your message wasn’t sent.';
+            if (giveBack(threadId, submitted, true)) sendError.value = result.error ?? 'Your message wasn’t sent.';
             return { status: 'rejected', reason: 'unavailable', error: result.error };
         }
-        release(submitted.attachments);
+        // The session keeps the previews, so the message can still be edited.
+        if (result.outcome === 'queued') return { status: 'accepted', requestId };
+        submitted.attachments.forEach(releaseAttachment);
         // Unknown outcome: the transcript offers Check result. Nothing is resent.
         if (result.outcome !== 'accepted') return { status: 'detached', requestId, reason: 'detached' };
         return { status: 'accepted', requestId };
+    }
+
+    async function takeQueued(id: string) {
+        const threadId = options.threadId();
+        const result = threadId && (await session.takeQueued(threadId, id));
+        if (!result) return;
+        if (!result.ok) {
+            if (result.error) options.notify(result.error);
+            return;
+        }
+        const draft = (result.draft as AgentComposerDraft | undefined) ?? {
+            ...EMPTY(), text: result.text, attachments: result.files.flatMap(file => attach(file) ?? []),
+        };
+        return { threadId, draft, restore: result.restore };
+    }
+
+    /** Puts a queued message back in the composer, after anything already written there. */
+    async function editQueued(id: string) {
+        const taken = await takeQueued(id);
+        if (taken && giveBack(taken.threadId, taken.draft, false)) options.focus?.();
+    }
+
+    /** Returns a way to get the message back. */
+    async function removeQueued(id: string) {
+        const taken = await takeQueued(id);
+        if (!taken) return;
+        const { threadId, draft } = taken;
+        draft.attachments.forEach(releaseAttachment);
+        return async () => {
+            if (taken.restore && await taken.restore()) return;
+            const attachments = draft.attachments.flatMap(({ file }) => attach(file) ?? []);
+            if (giveBack(threadId, { ...draft, attachments }, false)) options.focus?.();
+        };
+    }
+
+    async function sendQueued(id: string) {
+        const threadId = options.threadId();
+        const result = threadId && (await session.sendQueued(threadId, id));
+        if (result && !result.ok && result.error) options.notify(result.error);
     }
 
     async function settle(run: (threadId: string) => ReturnType<typeof session.checkResult>, title: string) {
@@ -229,8 +364,17 @@ export function useAgentComposer(options: AgentComposerOptions) {
         if (!result.ok && result.error) options.notify(title, result.error);
     }
 
+    async function reconnect() {
+        const id = isolation.binding.value?.id;
+        if (!id) return;
+        const result = await session.reconnect(id);
+        if (!result.ok && result.error) options.notify('Still offline', result.error);
+    }
+
     return {
         ...isolation,
+        commands, pendingCommand, reviewRetry, cancelCommand, fileTypes, showStop, queue, reachable, editQueued,
+        sendQueued, removeQueued, replyable,
         banner,
         blocked,
         sending,
@@ -244,12 +388,13 @@ export function useAgentComposer(options: AgentComposerOptions) {
         removeUnsupported,
         checkResult: () => settle(session.checkResult, 'Still not confirmed'),
         acknowledge: () => settle(session.acknowledgeTurn, 'Couldn’t continue yet'),
-        reconnect: async () => {
-            const id = isolation.binding.value?.id;
-            if (!id) return;
-            const result = await session.reconnect(id);
-            if (!result.ok && result.error) options.notify('Still offline', result.error);
+        signIn: async () => {
+            const card = isolation.binding.value && session.cardFor(isolation.binding.value);
+            if (!card) return reconnect();
+            const result = await session.signIn(card);
+            if (!result.ok && result.error) options.notify('Not signed in', result.error);
         },
+        reconnect,
         cancel: () => {
             const id = options.threadId();
             return id ? session.cancelTurn(id) : Promise.resolve({ ok: false as const, error: '' });

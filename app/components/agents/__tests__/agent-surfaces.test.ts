@@ -16,9 +16,10 @@ vi.mock('~/composables/useIcon', async () => {
     const { ref } = await import('vue');
     return { useIcon: (name: string) => ref(name) };
 });
+let visible = true;
 vi.mock('~/composables/agents/useAgentAccess', async () => {
     const { ref } = await import('vue');
-    return { useAgentAccess: () => ({ visible: ref(true), userEnabled: ref(true), setUserEnabled: vi.fn() }) };
+    return { useAgentAccess: () => ({ visible: ref(visible), userEnabled: ref(true), setUserEnabled: vi.fn() }) };
 });
 vi.mock('~/components/ui/AppModal.vue', () => ({
     default: { props: ['open', 'title'], template: '<div v-if="open"><h2>{{ title }}</h2><slot /></div>' },
@@ -48,6 +49,19 @@ describe('agent connect card', () => {
         dataDestinationSummary: 'Your model provider',
         effectiveAccessSummary: 'Reads and writes files',
     };
+    it('does not connect when opened after opting out', async () => {
+        const connector = fakeConnector();
+        setAgentSession(createAgentSession({ transport: connector.transport }));
+        visible = false;
+        try {
+            const wrapper = mount(AgentConnectDialog, { props: { open: true }, global: { stubs } });
+            await flushPromises();
+            expect(connector.calls).toEqual([]);
+            expect(wrapper.text()).toContain('Enable Agents');
+        } finally {
+            visible = true;
+        }
+    });
     it('reports a connector opt-in failure once and clears the error on retry', async () => {
         const connector = fakeConnector();
         connector.snapshot.host.userEnabled = false;

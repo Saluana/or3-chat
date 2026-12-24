@@ -7,12 +7,14 @@ import { computed, nextTick, ref, useId, watch } from 'vue';
 import { useIcon } from '~/composables/useIcon';
 import { useAgentSession, type AgentActionResult } from '~/composables/agents/useAgentSession';
 import { isTrustedAgentClient } from '~/composables/agents/agentTransport';
-import { agentStatusLabel } from '~~/shared/agents/copy';
+import { agentPresence } from './agent-presence';
+import { agentThreadDialog } from '~/composables/agents/useAgentThreadDialog';
 import { supportsNewSession } from '~~/shared/agents/readiness';
 import { safeLocalDashboardUrl } from '~~/shared/agents/safety';
 import type { AgentBinding, AgentThread } from '~~/shared/agents/types';
 import AgentPermissionSelector from './AgentPermissionSelector.vue';
 import AgentAvatar from './AgentAvatar.vue';
+import AgentCommand from './AgentCommand.vue';
 import AgentTrustedDevicesPanel from './AgentTrustedDevicesPanel.vue';
 
 const props = withDefaults(defineProps<{
@@ -37,13 +39,15 @@ const iconAbout = useIcon('ui.hint');
 const iconMute = useIcon('notification.bell');
 const iconSettings = useIcon('ui.settings');
 const iconConnection = useIcon('connectors.connector');
+const iconFolder = useIcon('sidebar.folder');
+const iconDelete = useIcon('ui.trash');
 
 const thread = computed(() => props.thread ?? session.state.threads.find(t => t.id === props.threadId));
 const binding = computed(() => props.binding
     ?? (thread.value ? session.state.bindings.find(b => b.id === thread.value!.bindingId) : undefined));
 const catalog = computed(() => thread.value && session.state.modelCatalogs[thread.value.id]);
-const statusLabel = computed(() => binding.value ? agentStatusLabel(binding.value) : 'Not connected');
-const online = computed(() => binding.value?.status === 'connected' && session.state.status === 'ready');
+const presence = computed(() => agentPresence(session.state, binding.value));
+const online = computed(() => presence.value.online);
 const local = computed(() => props.isResponsibleDevice ?? isTrustedAgentClient());
 const dashboardUrl = computed(() => local.value
     ? safeLocalDashboardUrl(binding.value?.capabilities.localDashboardUrl) : null);
@@ -88,6 +92,7 @@ watch(() => props.threadId, () => {
     editingName.value = false;
     error.value = '';
     busy.value = false;
+    folderCommand.value = '';
     confirmingDisconnect.value = false;
 });
 
@@ -126,6 +131,37 @@ async function startSession() {
     }
 }
 
+const folder = computed(() => thread.value?.workingDirectory ?? binding.value?.workingDirectory);
+const folderName = computed(() => !folder.value ? '' : folder.value.isDefaultSafeDir ? 'OR3 folder'
+    : folder.value.path.split(/[\\/]/).filter(Boolean).at(-1) ?? folder.value.path);
+/** An agent's session keeps the folder it started in. */
+const canChooseFolder = computed(() => !!thread.value && online.value && !thread.value.remoteSessionId &&
+    !session.state.messages[thread.value.id]?.length);
+const choosing = ref(false);
+const folderCommand = ref('');
+const folderAboutOpen = ref(false);
+const folderAbout = computed(() => `${folder.value?.path ?? ''} — ${canChooseFolder.value
+    ? `Change opens a picker on ${binding.value?.hostName}. New chats with this agent start in the same folder. Permissions stay as they are.`
+    : 'A chat keeps the folder it started in. Start a new session to use another.'}`);
+async function setFolder(choice: 'choose' | 'default') {
+    if (!thread.value || choosing.value) return;
+    const threadId = thread.value.id;
+    choosing.value = true;
+    folderCommand.value = '';
+    error.value = '';
+    const result = await session.chooseFolder(threadId, choice);
+    choosing.value = false;
+    if (thread.value?.id !== threadId || result.ok) return;
+    error.value = result.error;
+    if (result.code === 'folder_dialog_unavailable') folderCommand.value = 'or3-agent-connector folder PATH';
+}
+
+function openDialog(kind: 'rename' | 'delete') {
+    if (!thread.value) return;
+    agentThreadDialog.value = { kind, threadId: thread.value.id };
+    emit('close');
+}
+
 async function fork() {
     if (!thread.value || busy.value) return;
     const source = thread.value.id;
@@ -148,7 +184,7 @@ async function disconnect() {
     <div class="agent-settings" :data-view="view">
         <header class="agent-settings__header">
             <template v-if="view === 'main' && binding">
-                <AgentAvatar :agent-key="binding.agentKey" />
+                <AgentAvatar :agent-key="binding.agentKey" :sleeping="!online" />
                 <form v-if="editingName" class="agent-settings__rename" @submit.prevent="saveName"
                     @keydown.esc.stop.prevent="editingName = false">
                     <input ref="nameInput" v-model="nextName" aria-label="Agent name" maxlength="60"
@@ -168,7 +204,7 @@ async function disconnect() {
                     <div class="agent-settings__line">
                         <p class="agent-settings__status" :data-online="online">
                             <span class="agent-settings__dot" aria-hidden="true" />
-                            <span class="truncate"><span role="status">{{ statusLabel }}</span> · {{ binding.hostName.replace(/\.local$/, '') }}</span>
+                            <span class="truncate"><span role="status">{{ presence.label }}</span> · {{ binding.hostName.replace(/\.local$/, '') }}</span>
                         </p>
                         <UTooltip v-model:open="aboutOpen" :text="about" :delay-duration="150" disable-closing-trigger
                             :content="{ side: 'top', collisionPadding: 12 }"
@@ -211,6 +247,27 @@ async function disconnect() {
                     <UIcon name="i-lucide-git-fork" class="agent-settings__icon" aria-hidden="true" />
                     <span class="agent-settings__row-title">Fork conversation</span>
                 </button>
+                <div v-if="thread && folder && binding.protocol === 'acp'" class="agent-settings__row" data-folder>
+                    <UIcon :name="iconFolder" class="agent-settings__icon" aria-hidden="true" />
+                    <span class="agent-settings__row-title">Folder</span>
+                    <span class="agent-settings__value" :title="folder.path">{{ folderName }}</span>
+                    <template v-if="canChooseFolder">
+                        <UButton v-if="!folder.isDefaultSafeDir && !choosing" type="button" color="neutral" variant="ghost" size="xs"
+                            data-folder-default @click="setFolder('default')">Reset</UButton>
+                        <UButton type="button" color="neutral" variant="soft" size="xs" data-folder-choose
+                            aria-label="Choose folder" :loading="choosing" :disabled="choosing" @click="setFolder('choose')">Change</UButton>
+                    </template>
+                    <UTooltip v-model:open="folderAboutOpen" :text="folderAbout" :delay-duration="150" disable-closing-trigger
+                        :content="{ side: 'top', collisionPadding: 12 }"
+                        :ui="{ content: 'h-auto max-w-64 px-3 py-2', text: 'whitespace-normal wrap-anywhere text-pretty leading-relaxed' }">
+                        <UButton type="button" color="neutral" variant="ghost" size="xs" square aria-label="About this folder"
+                            @click="folderAboutOpen = true">
+                            <UIcon :name="iconAbout" class="size-3.5" />
+                        </UButton>
+                    </UTooltip>
+                </div>
+                <p v-if="choosing" role="status" class="sr-only">Choose a folder in the window on {{ binding.hostName }}.</p>
+                <AgentCommand v-if="folderCommand" :command="folderCommand" class="mx-2" />
                 <div v-if="thread && catalog?.permission" class="agent-settings__row">
                     <span class="agent-settings__row-title">{{ binding.agentKey === 'hermes' ? 'Edit permissions' : 'Permissions' }}</span>
                     <AgentPermissionSelector :thread-id="thread.id" settings :disabled="busy" />
@@ -227,10 +284,19 @@ async function disconnect() {
                     <span class="agent-settings__row-title">Open agent settings</span>
                     <UIcon :name="iconOpen" class="agent-settings__icon" aria-hidden="true" />
                 </a>
+                <button v-if="thread" type="button" class="agent-settings__row" data-rename-chat @click="openDialog('rename')">
+                    <UIcon :name="iconRename" class="agent-settings__icon" aria-hidden="true" />
+                    <span class="agent-settings__row-title">Rename chat</span>
+                </button>
                 <button type="button" class="agent-settings__row" data-connection @click="go('connection')">
                     <UIcon :name="iconConnection" class="agent-settings__icon" aria-hidden="true" />
                     <span class="agent-settings__row-title">Connection</span>
                     <UIcon :name="iconNext" class="agent-settings__icon" aria-hidden="true" />
+                </button>
+                <button v-if="thread" type="button" class="agent-settings__row agent-settings__row--danger" data-delete-chat
+                    @click="openDialog('delete')">
+                    <UIcon :name="iconDelete" class="agent-settings__icon" aria-hidden="true" />
+                    <span class="agent-settings__row-title">Delete chat…</span>
                 </button>
             </div>
 
@@ -308,6 +374,8 @@ button.agent-settings__row:disabled { opacity: 0.55; }
 .agent-settings__row:focus-visible, .agent-settings__back:focus-visible, .agent-settings__input:focus-visible { outline: var(--app-focus-ring-width, 2px) solid var(--md-focus-ring, var(--md-primary)); }
 .agent-settings__icon { flex: none; width: 1rem; height: 1rem; color: var(--md-on-surface-variant); }
 .agent-settings__row-title { flex: 1; min-width: 0; font-size: 0.875rem; font-weight: 500; }
+.agent-settings__row--danger .agent-settings__icon { color: inherit; }
+.agent-settings__value { min-width: 0; max-width: 9rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 0.8125rem; color: var(--md-on-surface-variant); }
 .agent-settings__muted { margin: 0; font-size: 0.75rem; color: var(--md-on-surface-variant); overflow-wrap: anywhere; }
 .agent-settings__confirm { display: flex; flex-direction: column; gap: 0.5rem; padding: 0.5rem; }
 .agent-settings__actions { display: flex; flex-wrap: wrap; gap: 0.5rem; }

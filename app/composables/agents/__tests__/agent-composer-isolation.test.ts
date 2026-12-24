@@ -13,7 +13,7 @@ import { createAgentSession, isAgentThreadId, setAgentSession, type AgentSession
 import { useAgentComposer } from '../useAgentComposer';
 import { isTrustedAgentClient } from '../agentTransport';
 import { getDb } from '~/db/client';
-import { THREAD, fakeConnector } from './fake-connector';
+import { THREAD, approvalRequest, fakeConnector } from './fake-connector';
 
 enableAutoUnmount(afterEach);
 
@@ -90,6 +90,42 @@ const sendButton = (wrapper: ReturnType<typeof mountComposer>['wrapper']) =>
     wrapper.get<HTMLButtonElement>('[aria-label="Send message"]');
 
 describe('agent thread composer', () => {
+    it('sends a native retry only after the user confirms', async () => {
+        const { wrapper } = mountComposer();
+        await flushPromises();
+        const api = wrapper.vm.$.exposed as { reviewAgentRetry: () => void };
+        api.reviewAgentRetry();
+        await flushPromises();
+        expect(wrapper.text()).not.toContain('Run /retry');
+        session.state.modelCatalogs[THREAD] = { models: [], commands: [{ name: 'retry', description: 'Retry' }] };
+        api.reviewAgentRetry();
+        await flushPromises();
+        expect(connector.sends()).toHaveLength(0);
+        await wrapper.get('[role="alert"] button:last-child').trigger('click');
+        await vi.waitFor(() => expect(connector.sends()).toHaveLength(1));
+        expect(connector.sends()[0]?.body?.text).toBe('/retry');
+        wrapper.unmount();
+    });
+
+    it('cancels a retry and keeps existing drafts intact', async () => {
+        const { wrapper } = mountComposer();
+        await flushPromises();
+        session.state.modelCatalogs[THREAD] = { models: [], commands: [{ name: 'retry', description: 'Retry' }] };
+        const api = wrapper.vm.$.exposed as { reviewAgentRetry: () => void };
+        api.reviewAgentRetry();
+        await flushPromises();
+        expect(connector.sends()).toHaveLength(0);
+        expect(wrapper.text()).toContain('Run /retry');
+        await wrapper.get('[role="alert"] button').trigger('click');
+        await type(wrapper, 'Keep this draft');
+        api.reviewAgentRetry();
+        await flushPromises();
+        expect(wrapper.text()).not.toContain('Run /retry');
+        expect(wrapper.get('.ProseMirror').text()).toBe('Keep this draft');
+        expect(connector.sends()).toHaveLength(0);
+        wrapper.unmount();
+    });
+
     it('sends without any OR3 model, past every plugin, and stores nothing', async () => {
         const { wrapper, onSend } = mountComposer();
         await flushPromises();
@@ -115,6 +151,24 @@ describe('agent thread composer', () => {
         expect(wrapper.find('.model-selector').exists()).toBe(false);
         expect(JSON.stringify(useWorkspaceTabDrafts().read('tab-1') ?? null)).not.toContain('private plan');
         expect(JSON.stringify({ ...localStorage })).not.toContain('private plan');
+    });
+
+    it('keeps Stop beside Send while the agent works, queues the message, and puts it back on Edit', async () => {
+        const { wrapper } = mountComposer();
+        await session.sendMessage(THREAD, { text: 'First' });
+        await flushPromises();
+        expect(wrapper.find('[aria-label="Stop generation"]').exists()).toBe(true);
+        await type(wrapper, 'second thought');
+        expect(wrapper.findAll('[aria-label="Stop generation"]').length).toBeGreaterThan(0);
+        await sendButton(wrapper).trigger('click');
+        await flushPromises();
+        expect(connector.sends()).toHaveLength(1);
+        expect(wrapper.get('.agent-queue__text').text()).toBe('second thought');
+        await wrapper.get('[aria-label="Edit queued message"]').trigger('click');
+        await flushPromises();
+        expect(wrapper.find('.agent-queue').exists()).toBe(false);
+        expect(wrapper.text()).toContain('second thought');
+        expect(plugin.hooks).toEqual([]);
     });
 
     it('explains an unsupported attachment, keeps the text, and removes only the file', async () => {
@@ -159,6 +213,75 @@ async function stored() {
     const rows = await Promise.all(db.tables.map((table) => table.toArray()));
     return JSON.stringify([rows, { ...localStorage }, { ...sessionStorage }]);
 }
+
+describe('typed permission replies', () => {
+    const decisions = () => connector.calls.filter(call => call.path.endsWith('/resolve'));
+    async function open(...requests: ReturnType<typeof approvalRequest>[]) {
+        const mounted = mountComposer();
+        await flushPromises();
+        session.state.approvals = requests;
+        await flushPromises();
+        return mounted.wrapper;
+    }
+    async function submit(wrapper: ReturnType<typeof mountComposer>['wrapper']) {
+        await sendButton(wrapper).trigger('click');
+        await flushPromises();
+    }
+
+    it.each([['Yes!', 'yes', 'allowed_once'], ['no thanks', 'no', 'denied']])('takes "%s" as the answer and sends the agent nothing', async (text, optionId, status) => {
+        const wrapper = await open(approvalRequest());
+        await vi.waitFor(() => expect(wrapper.text()).toContain('Or reply yes or no.'));
+        await type(wrapper, text);
+        await submit(wrapper);
+        expect(decisions()).toHaveLength(1);
+        expect(decisions()[0]!.body).toMatchObject({ optionId, target: '/tmp/scratch' });
+        expect(session.state.approvals[0]!.status).toBe(status);
+        expect(connector.sends()).toHaveLength(0);
+        expect(connector.calls.some(call => call.path.endsWith('/queue'))).toBe(false);
+        expect(wrapper.get('.ProseMirror').text()).toBe('');
+    });
+
+    it('never lets words typed before the request appeared approve it unseen', async () => {
+        const wrapper = await open();
+        await type(wrapper, 'ok');
+        session.state.approvals = [approvalRequest()];
+        await flushPromises();
+        await submit(wrapper);
+        expect(decisions()).toHaveLength(0);
+        expect(connector.sends()).toHaveLength(0);
+        expect(wrapper.get('.ProseMirror').text()).toBe('ok');
+        await submit(wrapper);
+        expect(decisions()).toHaveLength(1);
+    });
+
+    it.each([
+        ['two requests', [approvalRequest(), approvalRequest({ approvalId: 'approval-2' })]],
+        ['a question it could answer instead', [approvalRequest(), approvalRequest({
+            approvalId: 'question', kind: 'question', options: [{ id: 'a', label: 'Yes', kind: 'answer' }],
+        })]],
+    ])('leaves %s to the buttons', async (_name, requests) => {
+        const wrapper = await open(...requests);
+        await type(wrapper, 'yes');
+        await submit(wrapper);
+        expect(decisions()).toHaveLength(0);
+        expect(connector.sends()).toHaveLength(0);
+        expect(wrapper.get('.ProseMirror').text()).toBe('yes');
+        expect(wrapper.text()).not.toContain('Or reply yes or no.');
+    });
+
+    it('sends anything longer to the agent, and gives the words back when the answer fails', async () => {
+        const wrapper = await open(approvalRequest());
+        await type(wrapper, 'yes but use the other folder');
+        await submit(wrapper);
+        expect(decisions()).toHaveLength(0);
+        expect(connector.sends()).toHaveLength(1);
+        connector.on('POST /api/approvals/approval-1/resolve', () => { throw new Error('offline'); });
+        await type(wrapper, 'yes');
+        await submit(wrapper);
+        expect(wrapper.get('.ProseMirror').text()).toBe('yes');
+        expect(connector.sends()).toHaveLength(1);
+    });
+});
 
 describe('hosted isolation after a reload', () => {
     it('fails closed on the id prefix alone: no model, storage or plugin sees anything', async () => {
@@ -215,6 +338,83 @@ describe('agent draft cleanup', () => {
             return () => null;
         },
     };
+
+    it.each(['', 'New draft'])('saves a rejected send after unmount in front of "%s"', async newer => {
+        let reject!: (result: { outcome: 'rejected' }) => void;
+        vi.spyOn(session, 'sendMessage').mockImplementation(() => new Promise(resolve => { reject = resolve; }));
+        let send!: ReturnType<typeof useAgentComposer>['send'];
+        const wrapper = mount({
+            setup() {
+                let text = 'Recover me';
+                send = useAgentComposer({
+                    threadId: () => THREAD, read: () => ({ text, attachments: [], largeTexts: [] }),
+                    write: draft => { text = draft.text; }, maxFiles: 5, largePasteWords: 600, notify: vi.fn(),
+                }).send;
+                return () => null;
+            },
+        });
+        const pending = send();
+        wrapper.unmount();
+        if (newer) session.setDraft(THREAD, { text: newer, attachments: [], largeTexts: [] });
+        reject({ outcome: 'rejected' });
+        await pending;
+        expect(session.draft(THREAD)?.text).toBe(newer ? `Recover me\n\n${newer}` : 'Recover me');
+    });
+
+    it.each(['', 'New text'])('returns a rejected send to a reopened composer containing "%s"', async typed => {
+        let reject!: (result: { outcome: 'rejected' }) => void;
+        vi.spyOn(session, 'sendMessage').mockImplementation(() => new Promise(resolve => { reject = resolve; }));
+        const open = (text: string) => {
+            let composer!: ReturnType<typeof useAgentComposer>;
+            const wrapper = mount({
+                setup() {
+                    composer = useAgentComposer({
+                        threadId: () => THREAD, read: () => ({ text, attachments: [], largeTexts: [] }),
+                        write: draft => { text = draft.text; }, maxFiles: 5, largePasteWords: 600, notify: vi.fn(),
+                    });
+                    return () => null;
+                },
+            });
+            return { wrapper, composer, text: () => text };
+        };
+        const first = open('Recover me');
+        const pending = first.composer.send();
+        first.wrapper.unmount();
+        const second = open(typed);
+        reject({ outcome: 'rejected' });
+        await pending;
+        await flushPromises();
+        expect(second.text()).toBe(typed ? `Recover me\n\n${typed}` : 'Recover me');
+        second.wrapper.unmount();
+    });
+
+    it('keeps both a rejected message and what was typed after it, and can undo a removal', async () => {
+        let reject!: (result: { outcome: 'rejected' }) => void;
+        vi.spyOn(session, 'sendMessage').mockImplementation(() => new Promise(resolve => { reject = resolve; }));
+        const focus = vi.fn();
+        let text = 'First thought';
+        let composer!: ReturnType<typeof useAgentComposer>;
+        const wrapper = mount({ setup() {
+            composer = useAgentComposer({ threadId: () => THREAD, read: () => ({ text, attachments: [], largeTexts: [] }),
+                write: draft => { text = draft.text; }, maxFiles: 5, largePasteWords: 600, notify: vi.fn(), focus });
+            return () => null;
+        } });
+        const pending = composer.send();
+        text = 'Second thought';
+        reject({ outcome: 'rejected' });
+        await pending;
+        expect(text).toBe('First thought\n\nSecond thought');
+        expect(focus).not.toHaveBeenCalled();
+        text = '';
+        vi.spyOn(session, 'takeQueued').mockResolvedValue({ ok: true, text: 'Queued', files: [] });
+        const undo = await composer.removeQueued('q');
+        expect(text).toBe('');
+        undo!();
+        expect([text, focus.mock.calls.length]).toEqual(['Queued', 1]);
+        await composer.editQueued('q');
+        expect([text, focus.mock.calls.length]).toEqual(['Queued\n\nQueued', 2]);
+        wrapper.unmount();
+    });
 
     it('leaves no listener behind when composers unmount, and still frees previews', () => {
         const revoke = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});

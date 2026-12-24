@@ -15,6 +15,7 @@
   "homepage": "https://github.com/Saluana/or3-chat/tree/main/packages/openclaw-or3",
   "files": [
     "index.js",
+    "src/approvals.js",
     "src/bridge.js",
     "src/channel-contract.js",
     "src/channel-plugin.js",

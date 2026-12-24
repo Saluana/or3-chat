@@ -8,8 +8,9 @@ it**.
 The package declares compatibility with OpenClaw `2026.7.1-2` through
 `2026.12.x`. It was tested against `2026.7.1-2`, and plugin load is verified on
 `2026.12.18`. The channel is experimental and unreleased: its contract is covered
-by tests with a fake gateway. Live gateway turn qualification is pending provider
-authentication.
+by tests with a fake gateway. Replies and permission requests were also run
+through a live `2026.12.18` gateway with a scripted local model. Qualification
+with a real model provider is pending.
 
 ## The OR3 channel
 
@@ -56,10 +57,20 @@ message text.
   with refused deliveries.
 - Messages are text only.
 
-Chat text cannot approve anything or run a command, including for
+When OpenClaw needs permission during a reply, OR3 shows it as a card with
+**Allow once** and **Deny**, or you type a short answer such as "yes" or "no".
+OR3 resolves the request itself, so the words never reach the agent, and it
+never grants standing access. A request that cannot be shown in full can only be
+denied there. The plugin holds an approvals connection to the Gateway only while
+an OR3 reply is running. During that time OpenClaw treats an approver as
+connected, so a request from another chat or a subagent waits in OpenClaw until
+it is answered there or expires, instead of being refused at once. This needs a
+Gateway that provides `createOperatorApprovalsGatewayClient`. With an older one,
+such requests are refused as before.
+
+Text sent to the agent cannot approve anything or run a command, including for
 administrators. Messages starting with `/` or `!`, typed approvals such as
 `approve <id> once`, and inline directives such as `/elevated` are refused.
-Approvals belong on the trusted approval card.
 
 ## The Sessions/Runs API (opt-in)
 

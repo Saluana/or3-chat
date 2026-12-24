@@ -29,6 +29,8 @@ export interface DetectedAgentCard {
     status: 'ready' | 'missing_prerequisite';
     prerequisiteHint?: string;
     recoveryAction?: RecoveryAction;
+    /** How to sign in again later, whatever the card's status is now. */
+    signIn?: RecoveryAction;
     workingDirectory: WorkingDirectoryPolicy;
     effectiveAccessSummary: string;
     billingAccountSummary: string;
@@ -483,6 +485,7 @@ export function detectLocalAgents(options: DetectLocalAgentsOptions = {}): Detec
                 protocol: entry.protocol,
                 status: problem ? 'missing_prerequisite' : 'ready',
                 ...(problem ? { prerequisiteHint: problem.hint, recoveryAction: { ...problem.action } } : {}),
+                ...(entry.signIn ? { signIn: { ...entry.signIn } } : {}),
                 workingDirectory: createWorkingDirectoryPolicy(evaluation),
                 effectiveAccessSummary: entry.accessWarning,
                 billingAccountSummary: entry.billingAccountSummary,

@@ -68,6 +68,32 @@ function defaultDirCanonical(homeDir: string): string {
     return path.join(canonicalPath(homeDir), '.or3', 'agent-workspace');
 }
 
+/**
+ * Folders no confirmation can open: the whole disk, anything holding the home folder,
+ * and OR3's own data. The same folder can have several names (macOS firmlinks), so
+ * ancestors are compared by identity as well as by path.
+ */
+function isRefusedDirectory(target: string, homeDir: string): boolean {
+    const home = canonicalPath(homeDir);
+    if (isWithinDirectory(home, target) || isWithinDirectory(target, path.join(home, '.or3'))) return true;
+    const id = fs.statSync(target);
+    for (let current = home; ; current = path.dirname(current)) {
+        const parent = fs.statSync(current, { throwIfNoEntry: false });
+        if (parent && parent.ino === id.ino && parent.dev === id.dev) return true;
+        if (path.dirname(current) === current) break;
+    }
+    return path.parse(home).root === '/' && fs.existsSync(path.join(target, home));
+}
+
+/** A folder the person picked in a host dialog or typed into the connector's own command. */
+export function confirmPickedDirectory(requested: string, options: WorkingDirectoryOptions = {}): WorkingDirectoryPolicy {
+    const policy = createWorkingDirectoryPolicy(evaluateWorkingDirectory(requested, undefined, options), {
+        hostConfirmed: true,
+    });
+    prepareWorkingDirectory(policy, options);
+    return policy;
+}
+
 export function evaluateWorkingDirectory(
     requestedPath?: string,
     existingConfirmedPath?: string,
@@ -156,6 +182,9 @@ export function prepareWorkingDirectory(
     const expected = isDefault ? defaultDirCanonical(homeDir) : path.resolve(policy.path);
     if (real !== expected) {
         return reject('The working folder now points somewhere else. Confirm it again.');
+    }
+    if (!isDefault && isRefusedDirectory(real, homeDir)) {
+        throw new AgentAdapterError('folder_refused', 'Choose a project folder, not a home folder or a whole disk.');
     }
     return real;
 }

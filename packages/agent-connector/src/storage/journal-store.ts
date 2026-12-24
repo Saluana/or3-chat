@@ -8,6 +8,7 @@ import {
     isIdentifier,
     isTurnRecord,
     type AgentBinding,
+    type AgentReasoning,
     type AgentSessionInfo,
     type AgentThread,
     type ChannelInboundEvent,
@@ -17,6 +18,7 @@ import {
     type NeedsYouItem,
     type TurnState,
     type SafeErrorCode,
+    type WorkingDirectoryPolicy,
     safeErrors,
     isSafeErrorCode,
 } from '../contracts/index.ts';
@@ -37,9 +39,23 @@ export interface NewTurn {
     media?: MediaFile[];
     idempotencyKey: string;
     requestId?: string;
+    /** Names the owner's message, for one that was already shown in the queue. */
+    messageId?: string;
     hostGeneration: number;
     bindingGeneration: number;
 }
+/**
+ * A message written while the agent was busy. `waiting` is sent when the reply ends,
+ * `held` waits for the owner, and `unsure` may already have reached the agent.
+ */
+export interface QueuedMessage {
+    /** Chosen by the sender. The same key marks the message once it is sent, so it can't be sent twice. */
+    id: string;
+    text: string;
+    files: MediaFile[];
+    state: 'waiting' | 'held' | 'unsure';
+}
+const QUEUE_LIMIT = 50;
 export interface Resolution {
     approvalId: string;
     optionId: string;
@@ -67,7 +83,10 @@ function scoped<T extends { hostGeneration: number; bindingGeneration: number }>
     delete value.authorizationGeneration;
     return value;
 }
-type Delta = Extract<EventInput, { type: 'message.delta' }>;
+type Delta = Extract<EventInput, { type: 'message.delta' | 'reasoning.delta' }>;
+/** Titles come from people, so they are refused rather than silently changed. */
+const readableName = (value: string, max: number) =>
+    value.length > 0 && value.length <= max && !/[\p{Cc}\p{Bidi_Control}]/u.test(value);
 export class JournalStore extends ChannelRecords {
     #deltas = new Map<string, { owner: string; event: Delta; timer: NodeJS.Timeout }>();
     #viewers = new Set<(threadId: string) => boolean>();
@@ -154,9 +173,19 @@ export class JournalStore extends ChannelRecords {
         return this.transaction(() => {
             const binding = this.getBinding(ownerId, id);
             const displayName = name.trim();
-            check(binding.status !== 'disconnected' && displayName.length > 0 && displayName.length <= 60 &&
-                !/[\p{Cc}\p{Bidi_Control}]/u.test(displayName), 'invalid_request');
+            check(binding.status !== 'disconnected' && readableName(displayName, 60), 'invalid_request');
             binding.displayName = displayName;
+            this.saveBinding(binding);
+            return binding;
+        });
+    }
+    /** The folder new conversations start in. Undefined goes back to the agent's own default. */
+    setLastFolder(ownerId: string, id: string, folder?: WorkingDirectoryPolicy) {
+        return this.transaction(() => {
+            const binding = this.getBinding(ownerId, id);
+            check(binding.protocol === 'acp' && binding.status !== 'disconnected', 'agent_offline');
+            binding.lastFolder = folder;
+            check(isAgentBinding(binding), 'invalid_binding');
             this.saveBinding(binding);
             return binding;
         });
@@ -253,7 +282,13 @@ export class JournalStore extends ChannelRecords {
             Partial<
                 Pick<
                     AgentThread,
-                    'id' | 'remoteSessionId' | 'channelConversationId' | 'summaryText' | 'previousThreadId'
+                    | 'id'
+                    | 'remoteSessionId'
+                    | 'channelConversationId'
+                    | 'summaryText'
+                    | 'previousThreadId'
+                    | 'titleLocked'
+                    | 'workingDirectory'
                 >
             >,
     ) {
@@ -276,6 +311,9 @@ export class JournalStore extends ChannelRecords {
                 archived: false,
                 remoteSessionId: input.remoteSessionId,
                 channelConversationId: input.channelConversationId,
+                titleLocked: input.titleLocked,
+                // Forks and fresh sessions name their folder, even when it is the default one.
+                workingDirectory: 'workingDirectory' in input ? input.workingDirectory : b.lastFolder,
             };
             check(
                 isAgentThread(t) && (b.protocol === 'acp' ? !t.channelConversationId : !t.remoteSessionId),
@@ -309,6 +347,10 @@ export class JournalStore extends ChannelRecords {
             if (!this.get('SELECT 1 FROM agent_threads WHERE owner_id=? AND binding_id=? AND id=?', ownerId, bindingId, id)) return;
             const thread = this.getThread(ownerId, id);
             if (thread.archived || thread.bindingId !== bindingId) return;
+            if (thread.titleLocked && info.title) {
+                const { title: _agentTitle, ...rest } = info;
+                info = rest;
+            }
             // Empty conversations have an in-memory composer session, but no durable destination yet.
             if (thread.remoteSessionId !== remoteId &&
                 (thread.remoteSessionId || info.title || info.usage || !(info.commands || info.permissionId))) return;
@@ -316,6 +358,61 @@ export class JournalStore extends ChannelRecords {
             if (!info.commands && !info.permissionId && (!info.title || thread.title === info.title) && (!info.usage ||
                 (thread.usage?.used === info.usage.used && thread.usage.size === info.usage.size))) return;
             this.record(ownerId, { ...this.base(thread), type: 'session.info', ...info });
+        });
+    }
+    /** An owner's title is final: nothing the agent sends later replaces it. */
+    renameThread(ownerId: string, id: string, name: string) {
+        return this.transaction(() => {
+            const thread = this.getThread(ownerId, id);
+            const title = name.trim();
+            check(readableName(title, 120), 'invalid_request');
+            thread.titleLocked = true;
+            this.saveThread(thread);
+            this.record(ownerId, { ...this.base(thread), type: 'session.info', title });
+            return this.getThread(ownerId, id);
+        });
+    }
+    canChooseFolder(ownerId: string, id: string) {
+        const thread = this.getThread(ownerId, id);
+        return !thread.archived && !thread.remoteSessionId && !this.hasOpenTurn(id) &&
+            this.requireActiveBinding(ownerId, thread.bindingId).protocol === 'acp';
+    }
+    /** Only before the agent's session starts. Remembered for the agent's next conversation. */
+    setFolder(ownerId: string, id: string, folder?: WorkingDirectoryPolicy) {
+        return this.transaction(() => {
+            check(this.canChooseFolder(ownerId, id), 'not_sent');
+            const thread = this.getThread(ownerId, id);
+            const binding = this.setLastFolder(ownerId, thread.bindingId, folder);
+            thread.workingDirectory = folder;
+            check(isAgentThread(thread), 'invalid_thread');
+            this.saveThread(thread);
+            this.record(ownerId, {
+                ...this.base(thread), type: 'session.info', workingDirectory: folder ?? binding.workingDirectory,
+            });
+            return { thread, binding };
+        });
+    }
+    /** Removes every trace of a conversation here. The agent's own copy is separate. */
+    deleteThread(ownerId: string, id: string) {
+        this.transaction(() => {
+            const thread = this.getThread(ownerId, id);
+            check(!this.hasRunningTurn(id), 'agent_still_running');
+            for (const [requestId, { event, timer }] of this.#deltas) {
+                if (event.threadId !== id) continue;
+                clearTimeout(timer);
+                this.#deltas.delete(requestId);
+            }
+            this.run('DELETE FROM approval_claims WHERE id IN (SELECT id FROM approvals WHERE thread_id=?)', id);
+            for (const table of ['queued_messages', 'approvals', 'agent_messages', 'agent_media', 'journal_events', 'delivery_journal'])
+                this.run(`DELETE FROM ${table} WHERE owner_id=? AND thread_id=?`, ownerId, id);
+            this.run('DELETE FROM agent_threads WHERE owner_id=? AND id=?', ownerId, id);
+            if (thread.channelConversationId)
+                this.deleteChannelConversation(thread.bindingId, thread.channelConversationId);
+            for (const other of this.listThreads(ownerId)) {
+                if (other.previousThreadId !== id) continue;
+                delete other.previousThreadId;
+                this.saveThread(other);
+            }
         });
     }
     setDestination(ownerId: string, id: string, destination: string) {
@@ -352,6 +449,13 @@ export class JournalStore extends ChannelRecords {
             threadId,
         );
     }
+    /** Unlike an open turn, an uncertain one has nothing left to stop. */
+    hasRunningTurn(threadId: string) {
+        return !!this.get(
+            "SELECT 1 FROM delivery_journal WHERE thread_id=? AND state IN ('stored','dispatched','agent_accepted')",
+            threadId,
+        );
+    }
     /** Snapshot the transcript only. A branch never inherits the parent's delivery or approval authority. */
     forkThread(ownerId: string, sourceId: string, id: string, remoteSessionId: string) {
         return this.transaction(() => {
@@ -361,6 +465,7 @@ export class JournalStore extends ChannelRecords {
             const child = this.createThread(ownerId, {
                 bindingId: source.bindingId, id, remoteSessionId, previousThreadId: source.id,
                 title: ('Fork of ' + source.title).slice(0, 120),
+                workingDirectory: source.workingDirectory,
             });
             for (const message of this.listMessages(ownerId, sourceId)) {
                 // Media authentication binds each file to its thread, so issue new IDs and re-encrypt.
@@ -384,14 +489,20 @@ export class JournalStore extends ChannelRecords {
             check(!old.archived && this.requireActiveBinding(ownerId, old.bindingId).protocol === 'acp');
             check(!this.hasOpenTurn(id));
             check(summaryText === undefined || (typeof summaryText === 'string' && summaryText.length <= 64000));
-            old.archived = true;
-            this.saveThread(old);
-            return this.createThread(ownerId, {
+            // The old transcript stays listed, so starting over never hides it.
+            const thread = this.createThread(ownerId, {
                 bindingId: old.bindingId,
                 title: old.title,
+                titleLocked: old.titleLocked,
+                workingDirectory: old.workingDirectory,
                 previousThreadId: old.id,
                 summaryText: summaryText?.trim() || undefined,
             });
+            // Messages that never went out belong where the conversation continues.
+            this.run('UPDATE queued_messages SET thread_id=? WHERE owner_id=? AND thread_id=?', thread.id, ownerId, id);
+            // Nothing can be sent in a conversation that can't resume, so its questions can't be answered either.
+            if (old.errorCode) for (const { requestId } of this.listTurns(ownerId, id)) this.cancelPending(requestId, false);
+            return thread;
         });
     }
     updateThread(ownerId: string, id: string, patch: { muted?: boolean; read?: boolean; markRead?: boolean }) {
@@ -456,10 +567,12 @@ export class JournalStore extends ChannelRecords {
             afterSeq,
         ).map((r) => this.envelope.decrypt<AgentEvent>(r.payload, 'event', ownerId, String(r.seq)));
     }
-    listToolActivity(ownerId: string, threadId: string) {
+    listActivity(ownerId: string, threadId: string) {
         // Collapse partial updates in first-call order. Never send the raw event
         // stream (which also contains text deltas and permission requests).
         const calls = new Map<string, Extract<AgentEvent, { type: 'tool.activity' }>>();
+        const reasoning = new Map<string, AgentReasoning>();
+        const partials = new Map<string, AgentReasoning & { timestamp: number }>();
         const rows = this.db.prepare(
             'SELECT seq,payload FROM journal_events WHERE owner_id=? AND thread_id=? AND request_id IS NOT NULL ORDER BY seq',
         );
@@ -467,9 +580,19 @@ export class JournalStore extends ChannelRecords {
             const event = this.envelope.decrypt<AgentEvent>(row.payload, 'event', ownerId, String(row.seq));
             if (event.type === 'tool.activity' && event.requestId) {
                 calls.set(JSON.stringify([event.requestId, event.toolCallId]), event);
+            } else if (event.type === 'message.delta' && event.requestId) {
+                const entry = partials.get(event.requestId);
+                if (entry) entry.text += event.delta;
+                else partials.set(event.requestId, { requestId: event.requestId, text: event.delta, timestamp: event.timestamp });
+            } else if (event.type === 'message.complete' && event.role === 'assistant' && event.requestId) {
+                partials.delete(event.requestId);
+            } else if (event.type === 'reasoning.delta' && event.requestId) {
+                const entry = reasoning.get(event.requestId);
+                if (entry) entry.text += event.delta;
+                else reasoning.set(event.requestId, { requestId: event.requestId, text: event.delta });
             }
         }
-        return [...calls.values()];
+        return { activity: [...calls.values()], reasoning: [...reasoning.values()], partials: [...partials.values()] };
     }
     listTurns(ownerId: string, threadId: string) {
         return this.all(
@@ -545,7 +668,7 @@ export class JournalStore extends ChannelRecords {
                 'stored',
                 this.envelope.encrypt(turn, 'turn', ownerId, turn.requestId),
             );
-            if (b.protocol === 'acp' && thread.title === 'New chat') {
+            if (b.protocol === 'acp' && !thread.titleLocked && thread.title === 'New chat') {
                 const title = (turn.userText.trim().split('\n')[0] || input.attachmentNames?.[0] || '')
                     .replace(/[\p{Cc}\p{Bidi_Control}]/gu, ' ').replace(/\s+/g, ' ').trim();
                 if (title) this.record(ownerId, { ...this.base(thread), type: 'session.info',
@@ -555,7 +678,7 @@ export class JournalStore extends ChannelRecords {
                 ...this.base(thread, turn.requestId),
                 type: 'message.complete',
                 role: 'user',
-                messageId: randomUUID(),
+                messageId: input.messageId ?? randomUUID(),
                 content: turn.userText,
                 attachmentNames: input.attachmentNames,
                 media: input.media?.length ? this.saveMedia(ownerId, thread.id, input.media) : undefined,
@@ -568,6 +691,98 @@ export class JournalStore extends ChannelRecords {
             });
             return { turn: this.getTurn(ownerId, turn.requestId), created: true };
         });
+    }
+    getMessage(ownerId: string, threadId: string, messageId: string) {
+        const row = this.get('SELECT seq,payload FROM agent_messages WHERE owner_id=? AND thread_id=? AND message_id=?',
+            ownerId, threadId, this.envelope.index('message', threadId, messageId));
+        return row && this.envelope.decrypt<Message>(row.payload, 'message', ownerId, String(row.seq));
+    }
+    /**
+     * A message the agent took into its running turn. It carries no request of its own:
+     * the turn it joined already has one. The key makes a repeated request a no-op.
+     */
+    recordSteer(ownerId: string, threadId: string, idempotencyKey: string, content: string, media: MediaFile[]) {
+        return this.transaction(() => {
+            const thread = this.getThread(ownerId, threadId);
+            const known = this.getMessage(ownerId, threadId, idempotencyKey);
+            if (known) return known;
+            return this.record(ownerId, {
+                ...this.base(thread), type: 'message.complete', role: 'user', messageId: idempotencyKey, content,
+                ...(media.length ? {
+                    attachmentNames: media.map(file => file.name), media: this.saveMedia(ownerId, threadId, media),
+                } : {}),
+            }) as Message;
+        });
+    }
+    runningTurn(ownerId: string, threadId: string) {
+        const row = this.get(`SELECT id FROM delivery_journal WHERE owner_id=? AND thread_id=?
+            AND state IN ('stored','dispatched','agent_accepted') ORDER BY rowid DESC LIMIT 1`, ownerId, threadId);
+        return row && this.getTurn(ownerId, String(row.id));
+    }
+    hasTurn(ownerId: string, idempotencyKey: string) {
+        return !!this.get('SELECT 1 FROM delivery_journal WHERE owner_id=? AND idempotency_key=?',
+            ownerId, this.envelope.index('idempotency', ownerId, idempotencyKey));
+    }
+    /** Names of the files only. Reading the files themselves is left to `getQueued`. */
+    listQueued(ownerId: string, threadId: string) {
+        return this.all('SELECT id,state,payload FROM queued_messages WHERE owner_id=? AND thread_id=? ORDER BY rowid',
+            ownerId, threadId).map((row) => ({
+            ...this.envelope.decrypt<{ id: string; text: string; fileNames: string[] }>(row.payload, 'queued', ownerId, String(row.id)),
+            state: row.state as QueuedMessage['state'],
+        }));
+    }
+    getQueued(ownerId: string, threadId: string, id: string): QueuedMessage | undefined {
+        const row = this.get('SELECT state,payload,files FROM queued_messages WHERE owner_id=? AND thread_id=? AND id=?', ownerId, threadId, id);
+        return row && {
+            id,
+            text: this.envelope.decrypt<{ text: string }>(row.payload, 'queued', ownerId, id).text,
+            files: row.files ? this.envelope.decrypt<MediaFile[]>(row.files, 'queued-files', ownerId, id) : [],
+            state: row.state as QueuedMessage['state'],
+        };
+    }
+    nextQueued(ownerId: string, threadId: string) {
+        const row = this.get("SELECT id FROM queued_messages WHERE owner_id=? AND thread_id=? AND state='waiting' ORDER BY rowid LIMIT 1",
+            ownerId, threadId);
+        return row && this.getQueued(ownerId, threadId, String(row.id));
+    }
+    /** `returned` puts a message that was not sent after all back in front. */
+    enqueue(ownerId: string, threadId: string, message: QueuedMessage, returned = false) {
+        this.transaction(() => {
+            this.getThread(ownerId, threadId);
+            check(isIdentifier(message.id), 'invalid_message');
+            const count = this.get('SELECT COUNT(*) AS n FROM queued_messages WHERE owner_id=? AND thread_id=?', ownerId, threadId);
+            check(returned || Number(count?.n) < QUEUE_LIMIT, 'queue_full');
+            const { state, id, text, files } = message;
+            this.run(`INSERT INTO queued_messages(rowid,id,owner_id,thread_id,state,payload,files)
+                VALUES(${returned ? '(SELECT coalesce(min(rowid),1)-1 FROM queued_messages)' : 'NULL'},?,?,?,?,?,?)`,
+                id, ownerId, threadId, state,
+                this.envelope.encrypt({ id, text, fileNames: files.map(file => file.name) }, 'queued', ownerId, id),
+                files.length ? this.envelope.encrypt(files, 'queued-files', ownerId, id) : null);
+        });
+    }
+    /** Undo never dispatches a message. Move the suffix past the restored row without re-encrypting files. */
+    restoreQueued(ownerId: string, threadId: string, message: QueuedMessage, before?: string) {
+        this.transaction(() => {
+            const rows = this.listQueued(ownerId, threadId);
+            const index = rows.findIndex(row => row.id === before);
+            this.enqueue(ownerId, threadId, message);
+            if (index < 0) return;
+            for (const row of rows.slice(index)) {
+                this.run('UPDATE queued_messages SET rowid=(SELECT max(rowid)+1 FROM queued_messages) WHERE owner_id=? AND thread_id=? AND id=?',
+                    ownerId, threadId, row.id);
+            }
+        });
+    }
+    setQueued(ownerId: string, id: string, state: QueuedMessage['state']) {
+        this.run('UPDATE queued_messages SET state=? WHERE owner_id=? AND id=?', state, ownerId, id);
+    }
+    /** After a stop, a failure or an unknown result the owner decides what still goes out. */
+    holdQueued(ownerId: string, threadId: string) {
+        return this.run("UPDATE queued_messages SET state='held' WHERE owner_id=? AND thread_id=? AND state='waiting'",
+            ownerId, threadId).changes > 0;
+    }
+    removeQueued(ownerId: string, id: string) {
+        this.run('DELETE FROM queued_messages WHERE owner_id=? AND id=?', ownerId, id);
     }
     private transition(ownerId: string, id: string, state: TurnState, reason?: SafeErrorCode, message?: string) {
         return this.transaction(() => {
@@ -600,8 +815,9 @@ export class JournalStore extends ChannelRecords {
             t.updatedAt = this.now();
             this.saveTurn(t);
             if (!['dispatched', 'agent_accepted'].includes(state)) {
-                this.cancelPending(id);
+                this.cancelPending(id, state !== 'cancelled');
                 if (['failed', 'cancelled', 'uncertain'].includes(state)) this.preservePartial(ownerId, t);
+                if (state === 'failed' || state === 'uncertain') this.holdQueued(ownerId, t.threadId);
             }
             this.record(ownerId, {
                 ...this.base(this.getThread(ownerId, t.threadId), id),
@@ -655,6 +871,7 @@ export class JournalStore extends ChannelRecords {
             const interrupted: AgentBinding[] = [];
             this.expireApprovals();
             this.interruptTurns(undefined, true);
+            this.run("UPDATE queued_messages SET state='held' WHERE state='waiting'");
             for (const row of this.all('SELECT owner_id,id FROM agent_bindings')) {
                 const owner = String(row.owner_id),
                     id = String(row.id);
@@ -695,11 +912,23 @@ export class JournalStore extends ChannelRecords {
     }
     protected fenceWork() {
         this.interruptTurns(undefined, false, true);
-        this.run("UPDATE approvals SET status='cancelled' WHERE status='pending'");
+        // A detached question grants nothing, and its answer is checked against the access of that moment.
+        for (const row of this.all("SELECT owner_id,id FROM approvals WHERE status='pending'")) {
+            const owner = String(row.owner_id), id = String(row.id);
+            try {
+                const approval = this.getApproval(owner, id);
+                if (!approval.detached) this.finish(owner, approval, 'cancelled', this.now());
+            } catch {
+                this.run("UPDATE approvals SET status='cancelled' WHERE id=?", id);
+            }
+        }
+        // Nothing starts by itself after access was withdrawn and given back.
+        this.run("UPDATE queued_messages SET state='held' WHERE state='waiting'");
         this.run('DELETE FROM approval_claims');
     }
     latestSeq() {
-        return Number(this.get('SELECT COALESCE(MAX(seq),0) AS seq FROM journal_events')!.seq);
+        // Not MAX(seq): deleting the newest conversation must not move every open cursor backwards.
+        return Number(this.get("SELECT seq FROM sqlite_sequence WHERE name='journal_events'")?.seq ?? 0);
     }
     eventsSince(ownerId: string, after: number, limit = 512) {
         return this.all(
@@ -747,6 +976,8 @@ export class JournalStore extends ChannelRecords {
     }
     private bufferDelta(owner: string, event: Delta) {
         const id = event.requestId!;
+        // Thinking and answer text keep their order.
+        if (this.#deltas.has(id) && this.#deltas.get(id)!.event.type !== event.type) this.flushDeltas(id);
         const pending = this.#deltas.get(id);
         if (pending) {
             check(
@@ -836,7 +1067,7 @@ export class JournalStore extends ChannelRecords {
         return event;
     }
     appendEvent(ownerId: string, event: EventInput, files?: MediaFile[]) {
-        if (event.type === 'message.delta') {
+        if (event.type === 'message.delta' || event.type === 'reasoning.delta') {
             check(event.requestId && isAgentEvent({ ...event, seq: 0 }), 'invalid_event');
             return this.bufferDelta(ownerId, event);
         }
@@ -1012,9 +1243,11 @@ export class JournalStore extends ChannelRecords {
         );
     }
     getApproval(ownerId: string, id: string) {
-        const row = this.get('SELECT payload FROM approvals WHERE owner_id=? AND id=?', ownerId, id);
+        const row = this.get('SELECT status,payload FROM approvals WHERE owner_id=? AND id=?', ownerId, id);
         check(row, 'approval_unavailable');
-        return scoped(this.envelope.decrypt<ApprovalRequest>(row.payload, 'approval', ownerId, id));
+        const approval = scoped(this.envelope.decrypt<ApprovalRequest>(row.payload, 'approval', ownerId, id));
+        // The column is what every other check goes by.
+        return { ...approval, status: row.status as ApprovalRequest['status'] };
     }
     listApprovals(ownerId: string, threadId?: string) {
         this.expireApprovals();
@@ -1047,6 +1280,15 @@ export class JournalStore extends ChannelRecords {
         });
         return a;
     }
+    /** The agent took its own request back. A decision already on its way settles itself. */
+    withdrawApproval(ownerId: string, id: string) {
+        this.transaction(() => {
+            if (this.get(
+                "SELECT 1 FROM approvals WHERE owner_id=? AND id=? AND status='pending' AND id NOT IN (SELECT id FROM approval_claims)",
+                ownerId, id,
+            )) this.finish(ownerId, this.getApproval(ownerId, id), 'cancelled', this.now());
+        });
+    }
     expireApprovals() {
         const now = this.now();
         return this.transaction(() => {
@@ -1064,15 +1306,27 @@ export class JournalStore extends ChannelRecords {
             return rows.length;
         });
     }
-    private cancelPending(requestId?: string) {
+    /** A question the agent isn't waiting on outlives the reply it came with. Stopping that reply withdraws it. */
+    private cancelPending(requestId: string, keepDetached: boolean) {
         for (const r of this.all(
-            "SELECT owner_id,id FROM approvals WHERE status='pending' AND (? IS NULL OR request_id=?)",
-            requestId ?? null,
-            requestId ?? null,
+            "SELECT owner_id,id FROM approvals WHERE status='pending' AND request_id=?",
+            requestId,
         )) {
             const owner = String(r.owner_id);
-            this.finish(owner, this.getApproval(owner, String(r.id)), 'cancelled', this.now());
+            const approval = this.getApproval(owner, String(r.id));
+            if (!(keepDetached && approval.detached)) this.finish(owner, approval, 'cancelled', this.now());
         }
+    }
+    /** The answer to a detached question travels as a message, so this grants nothing and needs no running turn. */
+    closeDetachedQuestion(ownerId: string, id: string, optionId: string) {
+        return this.transaction(() => {
+            const a = this.getApproval(ownerId, id);
+            const option = a.options.find((o) => o.id === optionId);
+            check(a.detached && option && a.status === 'pending', 'approval_closed');
+            a.selectedOptionId = option.id;
+            a.resolvedByDeviceId = this.getHostState().hostId;
+            return this.finish(ownerId, a, option.kind === 'deny' ? 'denied' : 'answered', this.now());
+        });
     }
     /** Device identity comes from a verified request, never from the decision body. */
     resolveApprovalOnce(ownerId: string, input: Resolution, authenticatedDeviceId: string) {

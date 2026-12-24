@@ -22,7 +22,7 @@ async function open(binding = agentBinding(), isResponsibleDevice = false) {
         props: { threadId: THREAD, isResponsibleDevice },
         global: { stubs: { USwitch: true } },
     });
-    return { wrapper, connector };
+    return { wrapper, connector, session };
 }
 
 const withDashboard = () => {
@@ -44,6 +44,30 @@ describe('AgentChatSettingsView', () => {
         const tip = wrapper.get('[data-about]').element.parentElement!;
         expect(tip.getAttribute('text')).toContain('aren’t synced to OR3');
         expect(tip.getAttribute('text')).toContain('permissions on that computer');
+    });
+
+    it('keeps the bird awake while busy and shows sleep until both the connector and agent are back', async () => {
+        const { wrapper, session } = await open();
+        const asleep = () => wrapper.find('.agent-avatar.sleeping .dream').exists();
+        const binding = session.state.bindings[0]!;
+        session.state.turns[THREAD] = { requestId: 'working', threadId: THREAD, state: 'agent_accepted' };
+        await flushPromises();
+        expect(asleep()).toBe(false);
+        session.state.status = 'reconnecting';
+        await flushPromises();
+        expect(asleep()).toBe(true);
+        expect(wrapper.get('.agent-settings__status').text()).toContain('Reconnecting');
+        binding.status = 'offline';
+        session.state.status = 'ready';
+        await flushPromises();
+        expect(asleep()).toBe(true);
+        expect(wrapper.get('.agent-settings__status').text()).toContain('Offline');
+        binding.status = 'connected';
+        await flushPromises();
+        expect(asleep()).toBe(false);
+        session.state.host!.paused = true;
+        await flushPromises();
+        expect(asleep()).toBe(true);
     });
 
     const openclaw = { agentKey: 'openclaw', displayName: 'OpenClaw', protocol: 'channel' } as const;

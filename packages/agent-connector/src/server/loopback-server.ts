@@ -1,4 +1,4 @@
-import { createPublicKey, randomBytes, randomUUID, verify } from 'node:crypto';
+import { createHash, createPublicKey, randomBytes, randomUUID, verify } from 'node:crypto';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { EventStreams } from './event-stream.ts';
 import {
@@ -9,15 +9,18 @@ import {
     isIdentifier,
     type AgentEvent,
     type AgentBinding,
+    type AgentThread,
+    type ApprovalRequest,
 } from '../contracts/index.ts';
-import type { JournalStore } from '../storage/index.ts';
+import type { JournalStore, NewTurn, QueuedMessage } from '../storage/index.ts';
 import {
     HostAuthority,
     LOCAL_OWNER_ID,
     LOCAL_WORKSPACE_ID,
     sanitizeUntrustedTextBoundary,
 } from '../trust/index.ts';
-import type { MediaFile } from '../adapters/types.ts';
+import { answerMessage, checkAnswers } from '../adapters/acp/elicitation.ts';
+import type { MediaFile, SteerOutcome } from '../adapters/types.ts';
 import type { AdapterRuntime, TurnContext } from './runtime.ts';
 
 const csp =
@@ -27,6 +30,7 @@ export const LOCAL_CHAT_ORIGIN = 'http://127.0.0.1:3000';
 const token = () => randomBytes(32).toString('base64url');
 const maxAge = 8 * 60 * 60;
 const browserAge = 30 * 24 * 60 * 60;
+const folderDialogMs = 5 * 60_000;
 
 function browserKey(spki: unknown) {
     requireHttp(typeof spki === 'string' && spki.length === 124);
@@ -57,6 +61,11 @@ function secure(res: ServerResponse) {
     res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
     res.setHeader('Cross-Origin-Opener-Policy', 'same-origin');
 }
+type Outgoing = Pick<QueuedMessage, 'id' | 'text' | 'files'>;
+/** `held` is set when the owner presses Stop while the message is on its way. */
+interface Delivery { threadId: string; text: string; held: boolean; done?: Promise<FollowUp> }
+type FollowUp = { outcome: 'sent' | 'queued'; message?: ReturnType<JournalStore['getMessage']> };
+
 // Only authenticated message posts can carry files. Keep bytes out of journal events.
 function readAttachments(input: unknown, binding: AgentBinding): MediaFile[] {
     if (input === undefined) return [];
@@ -100,6 +109,7 @@ interface Session {
     csrfToken: string;
     sessionSecret: string;
     cookie: string;
+    cookieName: string;
     viewed?: string;
     viewUntil?: number;
     expiresAt: number;
@@ -152,6 +162,14 @@ export class LoopbackConnectorServer {
     #controls = new Map<string, Promise<void>>();
     #connecting = new Set<string>();
     #modelRequests = new Set<string>();
+    /** Conversations whose adapter hasn't let go of its last turn yet. */
+    #dispatching = new Set<string>();
+    /** Messages on their way to the agent, so a repeated request waits instead of sending twice. */
+    #followUps = new Map<string, Delivery>();
+    /** Lets a browser ignore a slow read that is older than what it already shows. */
+    #queueRevision = Date.now();
+    #folderDialog?: AbortController;
+    #signingIn = false;
     #reconnecting = new Set<string>();
     #heartbeat?: NodeJS.Timeout;
     #timer?: NodeJS.Timeout;
@@ -240,6 +258,7 @@ export class LoopbackConnectorServer {
                 this.#cursor = event.seq;
                 if (this.store.getThread(this.ownerId, event.threadId).workspaceId !== this.workspaceId) continue;
                 this.#streams.publish(event);
+                if (event.type === 'turn.state') queueMicrotask(() => this.advanceQueue(event.threadId));
                 if (
                     event.type === 'approval.resolved' &&
                     (event.status === 'expired' || event.status === 'cancelled')
@@ -325,13 +344,13 @@ export class LoopbackConnectorServer {
         await Promise.allSettled(this.#controls.values());
         await this.runtime?.close?.();
     }
-    private issueSession(res: ServerResponse, cookie: string, linkedUntil = Infinity) {
+    private issueSession(res: ServerResponse, cookieName: string, cookie: string, linkedUntil: number) {
         const credentials = {
             sessionSecret: token(),
             csrfToken: token(),
             expiresAt: Math.min(this.store.now() + maxAge * 1000, linkedUntil),
         };
-        this.#sessions.set(credentials.sessionSecret, { ...credentials, cookie });
+        this.#sessions.set(credentials.sessionSecret, { ...credentials, cookieName, cookie });
         return json(res, credentials);
     }
     private async handle(req: IncomingMessage, res: ServerResponse) {
@@ -373,11 +392,14 @@ export class LoopbackConnectorServer {
         requireHttp(!this.#closing, 503, 'shutting_down');
         // Browsers share loopback cookies across ports. Keep independent
         // connector instances from invalidating each other's sessions.
-        const cookiePrefix = 'or3_local_' + url.port + '=';
-        const cookie = req.headers.cookie
-            ?.split(/;\s*/)
-            .find((c) => c.startsWith(cookiePrefix))
-            ?.slice(cookiePrefix.length);
+        const prefix = 'or3_local_' + url.port;
+        const cookies = new Map<string, string>();
+        for (const item of req.headers.cookie?.split(/;\s*/) ?? []) {
+            const split = item.indexOf('=');
+            const name = item.slice(0, split);
+            if (name === prefix || name.startsWith(prefix + '_')) cookies.set(name, item.slice(split + 1));
+        }
+        const nameFor = (key: string) => prefix + '_' + createHash('sha256').update(key).digest('hex').slice(0, 32);
         const scope = [this.ownerId, this.workspaceId, this.origin, LOCAL_CHAT_ORIGIN];
         if (method === 'POST' && path === '/api/local/session/exchange') {
             const { nonce, publicKey } = await readBody(req);
@@ -388,11 +410,15 @@ export class LoopbackConnectorServer {
             );
             this.#launches.delete(nonce);
             this.#onExchange?.(nonce);
+            let name = prefix;
+            let cookie = cookies.get(name);
             let key = cookie && [...this.#sessions.values()].some(s => s.cookie === cookie) ? cookie : token();
             let seconds = maxAge;
             if (publicKey !== undefined) {
                 requireHttp(origin === LOCAL_CHAT_ORIGIN && typeof publicKey === 'string', 403);
                 browserKey(publicKey);
+                name = nameFor(publicKey);
+                cookie = cookies.get(name);
                 const prior = cookie ? this.store.browserLink(cookie, ...scope) : undefined;
                 if (cookie && prior?.publicKey === publicKey) {
                     key = cookie;
@@ -402,15 +428,21 @@ export class LoopbackConnectorServer {
                     key = this.store.sealBrowserLink(publicKey, this.store.now() + seconds * 1000, ...scope);
                 }
             }
-            res.setHeader('Set-Cookie', cookiePrefix + key + '; Path=/api; HttpOnly; SameSite=Strict; Max-Age=' + seconds);
-            return this.issueSession(res, key, this.store.now() + seconds * 1000);
+            res.setHeader('Set-Cookie', name + '=' + key + '; Path=/api; HttpOnly; SameSite=Strict; Max-Age=' + seconds);
+            return this.issueSession(res, name, key, this.store.now() + seconds * 1000);
         }
-        requireHttp(cookie, 401, 'session_required');
+        requireHttp(cookies.size, 401, 'session_required');
         if (method === 'POST' && (path === '/api/local/session/challenge' || path === '/api/local/session/resume')) {
             requireHttp(origin === LOCAL_CHAT_ORIGIN, 403);
             const body = await readBody(req, 1024);
+            // Older browsers have a single unsuffixed enrollment.
+            const selected = typeof body.publicKey === 'string' ? nameFor(body.publicKey) :
+                cookies.size === 1 ? [...cookies.keys()][0]! : prefix;
+            const name = cookies.has(selected) ? selected : prefix;
+            const cookie = cookies.get(name);
+            requireHttp(cookie, 401, 'session_required');
             const link = this.store.browserLink(cookie, ...scope);
-            requireHttp(link && !this.#closing, 401, 'session_required');
+            requireHttp(link && !this.#closing && (body.publicKey === undefined || link.publicKey === body.publicKey), 401, 'session_required');
             if (path.endsWith('/challenge')) {
                 requireHttp(this.#challenges.size < 128, 429);
                 const challenge = token();
@@ -425,7 +457,7 @@ export class LoopbackConnectorServer {
             requireHttp(verify('sha256', Buffer.from(challenge), {
                 key: browserKey(link.publicKey), dsaEncoding: 'ieee-p1363',
             }, Buffer.from(signature, 'base64')), 401, 'session_required');
-            return this.issueSession(res, cookie, link.expiresAt);
+            return this.issueSession(res, name, cookie, link.expiresAt);
         }
         const stream = method === 'GET' && path === '/api/events';
         const ticketId = stream ? url.searchParams.get('ticket') : null;
@@ -436,7 +468,7 @@ export class LoopbackConnectorServer {
         }
         const secret = req.headers['x-or3-session'];
         const session = ticket?.session ?? (typeof secret === 'string' ? this.#sessions.get(secret) : undefined);
-        requireHttp(session && session.cookie === cookie, 403, 'session_required');
+        requireHttp(session && cookies.get(session.cookieName) === session.cookie, 403, 'session_required');
         requireHttp(session.expiresAt > this.store.now(), 401, 'session_required');
         requireHttp(ticket || req.headers['x-or3-csrf'] === session.csrfToken, 403, 'invalid_csrf');
         if (stream) {
@@ -446,7 +478,7 @@ export class LoopbackConnectorServer {
         }
         if (method === 'GET' && path === '/api/local/session') return json(res, { expiresAt: session.expiresAt });
         if (method === 'GET') return json(res, await this.read(url));
-        const messagePost = method === 'POST' && /^\/api\/threads\/[^/]+\/messages$/.test(path);
+        const messagePost = method === 'POST' && /^\/api\/threads\/[^/]+\/(?:messages|queue|queue\/[^/]+\/restore)$/.test(path);
         const body = await readBody(req, messagePost ? 7 * 1024 * 1024 : undefined);
         requireHttp(!this.#closing && session.expiresAt > this.store.now(), 401, 'session_required');
         if (method === 'POST' && path === '/api/events/ticket') {
@@ -465,7 +497,13 @@ export class LoopbackConnectorServer {
             (path === '/api/devices/invitations' || path.startsWith('/api/devices/invitations/'))
         )
             throw new HttpError(503, 'remote_access_disabled');
-        json(res, await this.mutate(method ?? '', path, body, session));
+        // Dialogs and sign-ins stop when the browser gives up on them, or the connector closes.
+        const gone = new AbortController();
+        res.once('close', () => gone.abort());
+        const result = await this.mutate(method ?? '', path, body, session, gone.signal);
+        if (path.startsWith('/api/bindings') || (isRecord(result) && 'thread' in result))
+            this.#streams.refreshHost();
+        json(res, result);
     }
     private binding(id: string) {
         const b = this.store.getBinding(this.ownerId, id);
@@ -525,7 +563,7 @@ export class LoopbackConnectorServer {
                 return { preview: store.latestMessagePreview(ownerId, thread.id) };
             }
             const messages = store.listMessages(ownerId, thread.id);
-            const activity = store.listToolActivity(ownerId, thread.id);
+            const { activity, reasoning, partials } = store.listActivity(ownerId, thread.id);
             // Pre-media Codex messages have no inline bytes. Recover only a
             // completed generation recorded for this exact reply and session.
             const generations = activity.filter(call => call.requestId && call.status === 'completed' &&
@@ -553,10 +591,228 @@ export class LoopbackConnectorServer {
                 lastEventId: store.latestSeq(),
                 turns: store.listTurns(ownerId, thread.id),
                 activity,
+                reasoning,
+                partials,
                 approvals: store.listApprovals(ownerId, thread.id),
+                ...this.queueState(thread.id),
             };
         }
         throw new HttpError(404, 'not_found');
+    }
+    /** The browser acted on this binding as it is now, not as it was before a pause or relink. */
+    private requireGeneration(b: AgentBinding, body: Record<string, unknown>) {
+        requireHttp(
+            body.hostGeneration === b.hostGeneration && body.bindingGeneration === b.bindingGeneration,
+            409,
+            'stale_authority',
+        );
+    }
+    private async chooseFolder(thread: AgentThread, body: Record<string, unknown>, signal: AbortSignal) {
+        const { store, ownerId, runtime } = this;
+        requireHttp(body.choice === 'choose' || body.choice === 'default');
+        const requireOpen = () => {
+            this.requireGeneration(this.binding(thread.bindingId), body);
+            requireHttp(!this.#closing && !this.#modelRequests.has(thread.id) &&
+                store.canChooseFolder(ownerId, thread.id), 409, 'not_sent');
+        };
+        requireOpen();
+        if (body.choice === 'default') return store.setFolder(ownerId, thread.id);
+        requireHttp(runtime?.chooseFolder, 409, 'folder_dialog_unavailable');
+        // Asking again replaces a dialog that may be lost behind other windows.
+        this.#folderDialog?.abort();
+        const dialog = (this.#folderDialog = new AbortController());
+        const folder = thread.workingDirectory ?? this.binding(thread.bindingId).workingDirectory;
+        try {
+            const picked = await runtime.chooseFolder(
+                folder.path,
+                AbortSignal.any([signal, dialog.signal, AbortSignal.timeout(folderDialogMs)]),
+            );
+            if (!picked || signal.aborted || dialog.signal.aborted) return { thread: this.thread(thread.id) };
+            requireOpen();
+            return store.setFolder(ownerId, thread.id, picked.isDefaultSafeDir ? undefined : picked);
+        } finally {
+            if (this.#folderDialog === dialog) this.#folderDialog = undefined;
+        }
+    }
+    private async deleteThread(thread: AgentThread, body: Record<string, unknown>) {
+        const { store, ownerId, runtime } = this;
+        const { id } = thread;
+        const binding = this.binding(thread.bindingId);
+        this.requireGeneration(binding, body);
+        requireHttp(body.deleteAgentCopy === undefined || typeof body.deleteAgentCopy === 'boolean');
+        requireHttp(!body.deleteAgentCopy || binding.capabilities.sessionDelete, 409, 'unsupported');
+        requireHttp(!this.#modelRequests.has(id), 409, 'agent_still_running');
+        // Nothing new may start in a conversation that is going away.
+        this.#modelRequests.add(id);
+        this.holdQueue(id);
+        try {
+            for (const { requestId, state } of store.listTurns(ownerId, id)) {
+                if (state === 'stored') store.markCancelled(ownerId, requestId);
+                if (state !== 'dispatched' && state !== 'agent_accepted') continue;
+                const stopped = binding.capabilities.cancellation && (await runtime?.cancel?.(this.context(id, requestId)));
+                const current = store.getTurn(ownerId, requestId).state;
+                if (stopped && (current === 'dispatched' || current === 'agent_accepted')) store.markCancelled(ownerId, requestId);
+            }
+            requireHttp(!store.hasRunningTurn(id), 409, 'agent_still_running');
+            await runtime?.removeThread?.(binding, this.thread(id), body.deleteAgentCopy === true);
+            store.deleteThread(ownerId, id);
+        } finally {
+            this.#modelRequests.delete(id);
+        }
+        this.#streams.threadDeleted(id);
+        return { ok: true };
+    }
+    private readMessage(thread: AgentThread, body: Record<string, unknown>): Outgoing {
+        const id = body.idempotencyKey;
+        requireHttp(isIdentifier(id), 409, 'stale_authority');
+        const files = readAttachments(body.attachments, this.binding(thread.bindingId));
+        const raw = body.text ?? body.userText;
+        return { id, files, text: files.length && raw === '' ? '' : sanitizeUntrustedTextBoundary(raw).text };
+    }
+    /** `queued` moves a message out of the queue in the same transaction that sends it. */
+    private startTurn(threadId: string, message: Outgoing, generation: Pick<NewTurn, 'hostGeneration' | 'bindingGeneration'>, queued = false) {
+        const { store, ownerId } = this;
+        const { id, text, files } = message;
+        store.requireEnabled();
+        requireHttp(this.runtime, 503, 'agent_offline');
+        const result = store.transaction(() => {
+            const saved = store.storeTurn(ownerId, {
+                threadId,
+                userText: text,
+                media: files,
+                attachmentNames: files.length ? files.map(file => file.name) : undefined,
+                idempotencyKey: id,
+                messageId: queued ? id : undefined,
+                hostGeneration: generation.hostGeneration,
+                bindingGeneration: generation.bindingGeneration,
+            });
+            if (saved.created) requireHttp(!store.hasUncertainTurn(threadId), 409, 'result_unconfirmed');
+            if (queued) store.removeQueued(ownerId, id);
+            return saved;
+        });
+        if (result.created) {
+            store.markDispatched(ownerId, result.turn.requestId);
+            const ctx = this.context(threadId, result.turn.requestId);
+            ctx.attachments = files;
+            void this.dispatch(ctx, queued ? message : undefined).catch(() => {
+                /* Startup reconciliation preserves uncertainty. */
+            });
+        }
+        return result;
+    }
+    /** Something has to finish before this conversation can take another turn. */
+    private isBusy(threadId: string) {
+        return this.#dispatching.has(threadId) || this.#modelRequests.has(threadId) || this.store.hasRunningTurn(threadId);
+    }
+    private queueState(threadId: string) {
+        const queue = this.store.listQueued(this.ownerId, threadId)
+            .map(item => item.state === 'unsure' && this.#followUps.has(item.id) ? { ...item, state: 'sending' } : item);
+        return { queue, queueRevision: this.#queueRevision };
+    }
+    private queueChanged() {
+        this.#queueRevision = Math.max(this.#queueRevision + 1, Date.now());
+        this.#streams.refreshHost();
+    }
+    /** The owner said stop: nothing written before this goes out by itself, not even a message being handed over. */
+    private holdQueue(threadId: string) {
+        for (const delivery of this.#followUps.values()) if (delivery.threadId === threadId) delivery.held = true;
+        if (this.store.holdQueued(this.ownerId, threadId)) this.queueChanged();
+    }
+    /** Sends the next waiting message. It runs here, so no browser tab has to stay open for it. */
+    private advanceQueue(threadId: string) {
+        if (this.#closing) return;
+        const { store, ownerId } = this;
+        try {
+            if (this.isBusy(threadId)) return;
+            const next = store.nextQueued(ownerId, threadId);
+            if (!next) return;
+            try {
+                this.startTurn(threadId, next, this.binding(this.thread(threadId).bindingId), true);
+            } catch {
+                store.holdQueued(ownerId, threadId);
+            }
+            this.queueChanged();
+        } catch {
+            // The message is still stored. The next event, or the owner, tries again.
+        }
+    }
+    /** Queue by default. Steering must be explicitly requested. */
+    private followUp(thread: AgentThread, message: Outgoing, steer = false): Promise<FollowUp> {
+        const known = this.#followUps.get(message.id);
+        if (known) {
+            requireHttp(known.threadId === thread.id && known.text === message.text, 409, 'stale_authority');
+            return known.done!;
+        }
+        const delivery: Delivery = { threadId: thread.id, text: message.text, held: false };
+        this.#followUps.set(message.id, delivery);
+        delivery.done = this.deliver(thread, message, delivery, steer).finally(() => this.#followUps.delete(message.id));
+        return delivery.done;
+    }
+    private async deliver(thread: AgentThread, message: Outgoing, delivery: Delivery, steer: boolean): Promise<FollowUp> {
+        const { store, ownerId, runtime } = this;
+        const { id, text, files } = message;
+        const outcome = (): FollowUp => {
+            const sent = store.getMessage(ownerId, thread.id, id);
+            return sent ? { outcome: 'sent', message: sent } : { outcome: 'queued' };
+        };
+        // Asked again after the first answer was lost.
+        if (store.getQueued(ownerId, thread.id, id) || store.getMessage(ownerId, thread.id, id)) return outcome();
+        const binding = store.requireActiveBinding(ownerId, thread.bindingId);
+        requireHttp(!thread.archived, 409, 'agent_offline');
+        const turn = store.runningTurn(ownerId, thread.id);
+        const joins = steer && !!turn && turn.state !== 'stored' && !!runtime?.steer && binding.capabilities.steering === true &&
+            !/^\s*\//.test(text) && !store.nextQueued(ownerId, thread.id);
+        // Saved before it leaves. If the connector stops now, the owner still finds it.
+        store.enqueue(ownerId, thread.id, { id, text, files, state: joins ? 'unsure' : 'waiting' });
+        if (joins) {
+            // A refusal means the agent did not take it, so it can still go out after the reply.
+            let result: SteerOutcome = 'not_running';
+            try {
+                const ctx = this.context(thread.id, turn.requestId);
+                ctx.attachments = files;
+                result = await runtime!.steer!(ctx, { text });
+            } catch { /* Not taken. */ }
+            if (result === 'sent') {
+                store.transaction(() => {
+                    store.recordSteer(ownerId, thread.id, id, text, files);
+                    store.removeQueued(ownerId, id);
+                });
+                return outcome();
+            }
+            if (result === 'not_running') {
+                const failed = ['failed', 'uncertain'].includes(store.getTurn(ownerId, turn.requestId).state);
+                store.setQueued(ownerId, id, delivery.held || failed ? 'held' : 'waiting');
+            }
+        } else if (!this.isBusy(thread.id)) {
+            try {
+                this.startTurn(thread.id, message, binding, true);
+            } catch (error) {
+                store.removeQueued(ownerId, id);
+                throw error;
+            }
+        }
+        this.advanceQueue(thread.id);
+        this.queueChanged();
+        return outcome();
+    }
+    /** The agent carried on without this answer, so it goes out as a message like any other. */
+    private async answerDetached(a: ApprovalRequest, body: Record<string, unknown>) {
+        const { store, ownerId } = this;
+        const option = a.options.find(({ id }) => id === body.optionId);
+        requireHttp(option);
+        if (option.kind === 'answer' && a.status === 'pending') {
+            const thread = this.thread(a.threadId);
+            this.requireGeneration(this.binding(thread.bindingId), body);
+            const answers = checkAnswers(a.form!, body.answers);
+            const text = answers && answerMessage(a.form!, answers);
+            requireHttp(text && text.length <= 64_000, 422, 'invalid_answer');
+            await this.followUp(thread, { id: a.approvalId, text, files: [] });
+        }
+        const latest = store.getApproval(ownerId, a.approvalId);
+        return {
+            approval: latest.status === 'pending' ? store.closeDetachedQuestion(ownerId, a.approvalId, option.id) : latest,
+            ...this.queueState(a.threadId),
+        };
     }
     private context(threadId: string, id: string): TurnContext {
         const { store, ownerId } = this;
@@ -583,7 +839,9 @@ export class LoopbackConnectorServer {
         };
         return { store, thread, binding, turn, requireCurrent };
     }
-    private async dispatch(ctx: TurnContext) {
+    private async dispatch(ctx: TurnContext, queued?: Outgoing) {
+        const threadId = ctx.thread.id;
+        this.#dispatching.add(threadId);
         try {
             ctx.requireCurrent();
             const result = await this.runtime!.sendTurn(ctx);
@@ -593,7 +851,14 @@ export class LoopbackConnectorServer {
             if (!['dispatched', 'agent_accepted'].includes(turn.state)) return;
             const id = turn.requestId;
             if (!result.dispatched) {
-                store.markFailed(ownerId, id, result.code, true);
+                store.transaction(() => {
+                    store.markFailed(ownerId, id, result.code, true);
+                    // Nobody may have been watching, so it stays ready to send. Its old key belongs to the failed turn.
+                    if (queued) store.enqueue(ownerId, threadId, {
+                        id: randomUUID(), text: queued.text, files: queued.files, state: 'held',
+                    }, true);
+                });
+                if (queued) this.queueChanged();
                 return;
             }
             if (result.accepted && turn.state === 'dispatched') store.markAgentAccepted(ownerId, id);
@@ -608,6 +873,9 @@ export class LoopbackConnectorServer {
             const turn = this.store.getTurn(this.ownerId, ctx.turn.requestId);
             if (['dispatched', 'agent_accepted'].includes(turn.state))
                 this.store.markUncertain(this.ownerId, turn.requestId);
+        } finally {
+            this.#dispatching.delete(threadId);
+            this.advanceQueue(threadId);
         }
     }
     private async restoreBindings(interrupted: AgentBinding[]) {
@@ -656,7 +924,7 @@ export class LoopbackConnectorServer {
             this.#reconnecting.delete(id);
         }
     }
-    private async mutate(method: string, path: string, body: Record<string, unknown>, session: Session) {
+    private async mutate(method: string, path: string, body: Record<string, unknown>, session: Session, signal: AbortSignal) {
         const { ownerId, workspaceId, store, authority, runtime } = this;
         const [, api, resource, id, action, requestId, verb, ...extra] = path.split('/');
         requireHttp(
@@ -667,6 +935,20 @@ export class LoopbackConnectorServer {
         const post = method === 'POST';
         this.syncBindings();
         if (post && path === '/api/catalog/detect') return { catalog: (await runtime?.detectCatalog()) ?? [] };
+        if (post && path === '/api/sign-in') {
+            store.requireEnabled();
+            const profileId = body.profileId ?? 'default';
+            requireHttp(isIdentifier(body.agentKey) && isIdentifier(profileId));
+            requireHttp(runtime?.signIn, 409, 'sign_in_unavailable');
+            requireHttp(!this.#signingIn, 409, 'sign_in_failed');
+            this.#signingIn = true;
+            try {
+                await runtime.signIn(body.agentKey, profileId, signal);
+            } finally {
+                this.#signingIn = false;
+            }
+            return { ok: true };
+        }
         if (post && path === '/api/bindings') {
             const host = store.requireEnabled();
             requireHttp(runtime, 503, 'agent_offline');
@@ -743,6 +1025,15 @@ export class LoopbackConnectorServer {
         }
         if (resource === 'threads' && id) {
             const thread = this.thread(id);
+            if (method === 'DELETE' && !action) return this.deleteThread(thread, body);
+            if (post && action === 'folder' && !requestId) return this.chooseFolder(thread, body, signal);
+            if (method === 'PATCH' && !action && body.title !== undefined) {
+                requireHttp(typeof body.title === 'string' && Object.keys(body).length === 1);
+                const renamed = store.renameThread(ownerId, id, body.title);
+                // The agent's own list is a convenience. OR3 keeps the name either way.
+                void runtime?.renameSession?.(this.binding(thread.bindingId), renamed).catch(() => {});
+                return { thread: renamed };
+            }
             if (method === 'PATCH' && !action) {
                 requireHttp(
                     !thread.archived && this.binding(thread.bindingId).status !== 'disconnected',
@@ -792,45 +1083,56 @@ export class LoopbackConnectorServer {
                     return await runtime.sessionModels(binding, thread, requireCurrent, body.modelId, body.effortId, body.permissionId);
                 } finally {
                     this.#modelRequests.delete(id);
+                    this.advanceQueue(id);
                 }
             }
             if (post && action === 'messages' && !requestId) {
-                requireHttp(!this.#modelRequests.has(id), 409, 'not_sent');
-                store.requireEnabled();
-                requireHttp(runtime, 503, 'agent_offline');
-                const attachments = readAttachments(body.attachments, this.binding(thread.bindingId));
+                const { hostGeneration, bindingGeneration } = body;
                 requireHttp(
-                    isIdentifier(body.idempotencyKey) &&
-                        typeof body.hostGeneration === 'number' &&
-                        typeof body.bindingGeneration === 'number',
-                    409,
-                    'stale_authority',
+                    typeof hostGeneration === 'number' && typeof bindingGeneration === 'number', 409, 'stale_authority',
                 );
-                const raw = body.text ?? body.userText;
-                const text = attachments.length && raw === '' ? '' : sanitizeUntrustedTextBoundary(raw).text;
-                const { hostGeneration, bindingGeneration, idempotencyKey } = body;
-                const result = store.transaction(() => {
-                    const saved = store.storeTurn(ownerId, {
-                        threadId: id,
-                        userText: text,
-                        media: attachments,
-                        attachmentNames: attachments.length ? attachments.map(file => file.name) : undefined,
-                        idempotencyKey,
-                        hostGeneration,
-                        bindingGeneration,
-                    });
-                    if (saved.created) requireHttp(!store.hasUncertainTurn(id), 409, 'agent_error');
-                    return saved;
-                });
-                if (result.created) {
-                    store.markDispatched(ownerId, result.turn.requestId);
-                    const ctx = this.context(thread.id, result.turn.requestId);
-                    ctx.attachments = attachments;
-                    void this.dispatch(ctx).catch(() => {
-                        /* Startup reconciliation preserves uncertainty. */
-                    });
+                const message = this.readMessage(thread, body);
+                // The sender may not know yet that a reply is running, or that this message already arrived.
+                if (!store.hasTurn(ownerId, message.id) &&
+                    (this.isBusy(id) || store.getQueued(ownerId, id, message.id) || store.getMessage(ownerId, id, message.id))) {
+                    this.requireGeneration(this.binding(thread.bindingId), body);
+                    return { ...(await this.followUp(thread, message)), ...this.queueState(id) };
                 }
+                const result = this.startTurn(id, message, { hostGeneration, bindingGeneration });
                 return { turn: store.getTurn(ownerId, result.turn.requestId), duplicate: !result.created };
+            }
+            if (post && action === 'queue' && !requestId) {
+                const message = this.readMessage(thread, body);
+                this.requireGeneration(this.binding(thread.bindingId), body);
+                return { ...(await this.followUp(thread, message, body.steer === true)), ...this.queueState(id) };
+            }
+            if (post && action === 'queue' && requestId && verb === 'restore') {
+                this.requireGeneration(this.binding(thread.bindingId), body);
+                const message = this.readMessage(thread, body);
+                requireHttp(!thread.archived && message.id === requestId && !this.#followUps.has(requestId), 409, 'stale_authority');
+                if (!store.getQueued(ownerId, id, requestId) && !store.getMessage(ownerId, id, requestId)) {
+                    store.restoreQueued(ownerId, id, {
+                        ...message, state: body.unsure === true ? 'unsure' : 'held',
+                    }, typeof body.before === 'string' ? body.before : undefined);
+                    this.queueChanged();
+                }
+                return this.queueState(id);
+            }
+            if (action === 'queue' && requestId && (post ? verb === 'send' : method === 'DELETE' && !verb)) {
+                const item = store.getQueued(ownerId, id, requestId);
+                requireHttp(item && !this.#followUps.has(item.id), 404, 'not_found');
+                if (!post) {
+                    store.removeQueued(ownerId, item.id);
+                    this.queueChanged();
+                    const { text, files } = item;
+                    return { message: { text, attachments: files }, ...this.queueState(id) };
+                }
+                const binding = this.binding(thread.bindingId);
+                this.requireGeneration(binding, body);
+                if (this.isBusy(id)) store.setQueued(ownerId, item.id, 'waiting');
+                else this.startTurn(id, item, binding, true);
+                this.queueChanged();
+                return this.queueState(id);
             }
             if (post && action === 'turns' && requestId) {
                 const ctx = this.context(id, requestId);
@@ -848,13 +1150,18 @@ export class LoopbackConnectorServer {
                     requireHttp(!thread.archived && ctx.binding.status !== 'disconnected', 409, 'agent_offline');
                     store.acknowledge(ownerId, requestId);
                 } else if (verb === 'cancel') {
-                    if (ctx.turn.state === 'stored') store.markCancelled(ownerId, requestId);
-                    else {
+                    this.holdQueue(id);
+                    // The reply may have ended a moment ago, with the next message already in its place.
+                    const next = ctx.turn.state === 'completed' && store.runningTurn(ownerId, id);
+                    const target = next ? this.context(id, next.requestId) : ctx;
+                    const stopping = target.turn.requestId;
+                    if (target.turn.state === 'stored') store.markCancelled(ownerId, stopping);
+                    else if (target.turn.state !== 'completed') {
                         requireHttp(ctx.binding.capabilities.cancellation && runtime?.cancel, 409, 'unsupported');
-                        ctx.requireCurrent();
-                        const confirmed = await runtime.cancel(ctx);
-                        if (confirmed && store.getTurn(ownerId, requestId).state !== 'cancelled')
-                            store.markCancelled(ownerId, requestId);
+                        target.requireCurrent();
+                        const confirmed = await runtime.cancel(target);
+                        requireHttp(confirmed, 409, 'agent_still_running');
+                        if (store.getTurn(ownerId, stopping).state !== 'cancelled') store.markCancelled(ownerId, stopping);
                     }
                 } else throw new HttpError(404, 'not_found');
                 return { turn: store.getTurn(ownerId, requestId) };
@@ -865,6 +1172,7 @@ export class LoopbackConnectorServer {
             store.expireApprovals();
             const a = store.getApproval(ownerId, id);
             requireHttp(a.status !== 'expired', 409, 'approval_expired');
+            if (a.detached) return this.answerDetached(a, body);
             const ctx = this.context(a.threadId, a.requestId);
             ctx.requireCurrent();
             requireHttp(
@@ -879,6 +1187,10 @@ export class LoopbackConnectorServer {
                 409,
                 'stale_authority',
             );
+            const answering = !!a.form && a.options.find((o) => o.id === body.optionId)?.kind === 'answer';
+            // Checked before the claim, so a mistake leaves the card open.
+            const answers = answering ? checkAnswers(a.form!, body.answers) : undefined;
+            requireHttp(answering ? answers : body.answers === undefined, 422, 'invalid_answer');
             const decision = store.claimLocalDecision(ownerId, {
                 approvalId: id,
                 optionId: body.optionId,
@@ -890,7 +1202,7 @@ export class LoopbackConnectorServer {
             let accepted = false;
             try {
                 ctx.requireCurrent();
-                accepted = await runtime.resolve(ctx, decision);
+                accepted = await runtime.resolve(ctx, decision, answers);
             } catch {
                 const turn = store.getTurn(ownerId, a.requestId);
                 if (['agent_accepted', 'dispatched'].includes(turn.state))

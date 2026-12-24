@@ -2,6 +2,7 @@ export const schema = `
 PRAGMA journal_mode=WAL;
 PRAGMA synchronous=FULL;
 PRAGMA foreign_keys=ON;
+PRAGMA secure_delete=ON;
 PRAGMA busy_timeout=5000;
 CREATE TABLE IF NOT EXISTS foreground (id INTEGER PRIMARY KEY CHECK(id=1), pid INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS host_meta (
@@ -70,6 +71,11 @@ CREATE TABLE IF NOT EXISTS channel_records (
 );
 CREATE INDEX IF NOT EXISTS channel_pending ON channel_records(pending) WHERE pending=1;
 CREATE TABLE IF NOT EXISTS approval_claims (id TEXT PRIMARY KEY REFERENCES approvals(id));
+CREATE TABLE IF NOT EXISTS queued_messages (
+  id TEXT PRIMARY KEY, owner_id TEXT NOT NULL, thread_id TEXT NOT NULL, state TEXT NOT NULL, payload TEXT NOT NULL, files TEXT,
+  FOREIGN KEY(owner_id,thread_id) REFERENCES agent_threads(owner_id,id)
+);
+CREATE INDEX IF NOT EXISTS queued_by_thread ON queued_messages(owner_id,thread_id);
 CREATE INDEX IF NOT EXISTS turn_by_state ON delivery_journal(binding_id,state);
 CREATE INDEX IF NOT EXISTS turn_events ON journal_events(request_id,seq);
 `;

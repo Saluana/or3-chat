@@ -23,19 +23,35 @@ test('a linked browser gets fresh tab sessions on a restart with the same port a
     const enroll = await post('exchange', { nonce: launch.launchNonce, publicKey });
     assert.equal(enroll.status, 200);
     cookie = enroll.headers.get('set-cookie')!.split(';')[0]!;
-    const original = await enroll.json();
+    const original = await enroll.json() as { sessionSecret: string; csrfToken: string };
     const state = (session: typeof original) => fetch(server.origin + '/api/state', {
         headers: { origin, cookie, connection: 'close', 'x-or3-session': session.sessionSecret, 'x-or3-csrf': session.csrfToken },
     });
-    async function proof() {
-        const { challenge } = await (await post('challenge')).json();
+    async function proof(keyPair = pair, publicKey = keyPair.publicKey.export({ type: 'spki', format: 'der' }).toString('base64')) {
+        const { challenge } = await (await post('challenge', { publicKey })).json() as { challenge: string };
         const signature = sign('sha256', Buffer.from(challenge), {
-            key: pair.privateKey, dsaEncoding: 'ieee-p1363',
+            key: keyPair.privateKey, dsaEncoding: 'ieee-p1363',
         }).toString('base64');
-        return { challenge, signature };
+        return { challenge, signature, publicKey };
     }
+    const secondPair = generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
+    const secondKey = secondPair.publicKey.export({ type: 'spki', format: 'der' }).toString('base64');
+    const second = await post('exchange', { nonce: server.issueLaunch().launchNonce, publicKey: secondKey });
+    const secondCookie = second.headers.get('set-cookie')!.split(';')[0]!;
+    assert.notEqual(cookie.split('=')[0], secondCookie.split('=')[0]);
+    const firstCookie = cookie;
+    cookie = firstCookie.replace(/_[a-f0-9]{32}=/, '=');
+    assert.equal((await state(original)).status, 403);
+    assert.equal((await post('resume', await proof())).status, 200);
+    cookie = secondCookie;
+    assert.equal((await state(original)).status, 403);
+    cookie += '; ' + firstCookie;
+    assert.equal((await state(await second.json())).status, 200);
+    const renewed = await post('resume', await proof(secondPair));
+    assert.equal((await state(await renewed.json())).status, 200);
     const signed = await proof();
-    const another = await (await post('resume', signed)).json();
+    assert.equal((await post('resume', { ...await proof(), publicKey: secondKey })).status, 401);
+    const another = await (await post('resume', signed)).json() as typeof original;
     assert.notEqual(another.sessionSecret, original.sessionSecret);
     assert.equal((await state(original)).status, 200);
     assert.equal((await state(another)).status, 200);
@@ -49,10 +65,10 @@ test('a linked browser gets fresh tab sessions on a restart with the same port a
     server = new LoopbackConnectorServer({ store: f.reopen(), port: launch.port });
     await server.start();
     assert.equal((await state(another)).status, 403);
-    const recovered = await (await post('resume', await proof())).json();
+    const recovered = await (await post('resume', await proof())).json() as typeof original;
     assert.equal((await state(recovered)).status, 200);
     f.advance(31 * 24 * 3600_000);
-    assert.equal((await post('challenge')).status, 401);
+    assert.equal((await post('challenge', { publicKey })).status, 401);
 });
 
 test('restart restores only previously connected agents without repeating interrupted work', async t => {

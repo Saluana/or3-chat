@@ -3,6 +3,7 @@ import { computed } from 'vue';
 import { useIcon } from '~/composables/useIcon';
 import { bannerCopy } from '~~/shared/agents/copy';
 import type { AgentTurnBannerState } from '~~/shared/agents/types';
+import AgentCommand from './AgentCommand.vue';
 
 const props = defineProps<{
     state: AgentTurnBannerState;
@@ -16,6 +17,7 @@ const emit = defineEmits<{
     'check-result': [];
     acknowledge: [];
     'sign-in': [];
+    'cancel-sign-in': [];
     resume: [];
     'remove-attachment': [];
 }>();
@@ -31,6 +33,7 @@ function act(action = copy.value.action) {
         case 'check': return emit('check-result');
         case 'acknowledge': return emit('acknowledge');
         case 'sign_in': return emit('sign-in');
+        case 'cancel_sign_in': return emit('cancel-sign-in');
         case 'resume': return emit('resume');
         case 'remove_attachment': return emit('remove-attachment');
     }
@@ -44,6 +47,7 @@ function act(action = copy.value.action) {
         <div class="agent-banner__copy">
             <p class="agent-banner__title">{{ copy.title }}</p>
             <p class="agent-banner__detail">{{ copy.detail }}</p>
+            <AgentCommand v-if="state.kind === 'sign_in' && state.command" :command="state.command" class="mt-1.5" />
         </div>
         <div v-if="copy.action" class="agent-banner__actions">
             <UButton size="sm" variant="soft" color="neutral" :disabled="busy" :loading="busy"

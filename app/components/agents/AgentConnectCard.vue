@@ -2,19 +2,27 @@
 /** One card, one Connect action. Nothing to configure, nothing hidden. */
 import { computed, ref, useId, watch } from 'vue';
 import AgentAvatar from './AgentAvatar.vue';
+import AgentCommand from './AgentCommand.vue';
 import type { DetectedAgentCard } from '~~/shared/agents/types';
 
 const props = defineProps<{
     card: DetectedAgentCard;
+    presence?: { online: boolean; label: string };
     /** The personal opt-in. Offered inline so setup stays on this card. */
     userEnabled: boolean;
     busy?: boolean;
+    /** Its own sign-in page is open. */
+    signingIn?: boolean;
+    /** OR3 can't start its sign-in here, so only the command helps. */
+    manualSignIn?: boolean;
     error?: string;
 }>();
 const emit = defineEmits<{
     connect: [];
     'enable-agents': [];
     'check-again': [];
+    'sign-in': [];
+    'cancel-sign-in': [];
     'open-chat': [bindingId: string];
 }>();
 
@@ -23,6 +31,8 @@ const confirmed = ref(false);
 
 const name = computed(() => props.card.displayName);
 const needsSetup = computed(() => props.card.status === 'missing_prerequisite');
+const canSignIn = computed(() => props.card.recoveryAction?.kind === 'sign_in' && !!props.card.recoveryAction.methodId &&
+    !props.manualSignIn);
 const profile = computed(() => (props.card.profileId === 'default' ? '' : props.card.profileLabel));
 const folder = computed(() => props.card.workingDirectory.path);
 const existingProject = computed(() => !props.card.workingDirectory.isDefaultSafeDir);
@@ -39,7 +49,7 @@ function connect() {
 <template>
     <article class="connect-card" :aria-labelledby="`${ids}-title`">
         <header class="connect-card__header">
-            <AgentAvatar :agent-key="card.agentKey" />
+            <AgentAvatar :agent-key="card.agentKey" :sleeping="presence ? !presence.online : needsSetup" />
             <div class="min-w-0">
                 <h3 :id="`${ids}-title`" class="connect-card__title">{{ name }}</h3>
                 <p class="connect-card__host">On {{ card.hostName }}</p>
@@ -69,20 +79,30 @@ function connect() {
         <p v-if="card.versionWarning" class="connect-card__warning" role="note">{{ card.versionWarning }}</p>
 
         <div v-if="card.connectedBindingId" class="connect-card__footer">
-            <p class="connect-card__note" role="status">Already connected.</p>
+            <p class="connect-card__note" role="status">{{ presence && !presence.online ? presence.label : 'Already connected.' }}</p>
             <UButton color="neutral" variant="soft" class="connect-card__cta"
                 @click="emit('open-chat', card.connectedBindingId)">Open chat</UButton>
         </div>
 
         <div v-else-if="needsSetup" class="connect-card__setup" role="status">
             <p class="connect-card__setup-title">{{ card.prerequisiteHint || 'One step is left.' }}</p>
-            <p v-if="card.recoveryAction" class="connect-card__note">
-                <strong>{{ card.recoveryAction.label }}.</strong> {{ card.recoveryAction.instructions }}
-            </p>
-            <code v-if="card.recoveryAction?.displayCommand" class="connect-card__command">{{ card.recoveryAction.displayCommand }}</code>
-            <p class="connect-card__note">Your existing {{ name }} setup is left as it is.</p>
-            <UButton color="primary" class="connect-card__cta" :loading="busy" :disabled="busy"
-                @click="emit('check-again')">Check again</UButton>
+            <template v-if="canSignIn">
+                <p v-if="signingIn" class="connect-card__note">Finish on the browser page it opened on {{ card.hostName }}.</p>
+                <p v-if="error" role="alert" class="connect-card__error">{{ error }}</p>
+                <UButton v-if="signingIn" color="neutral" variant="soft" class="connect-card__cta" data-cancel-sign-in
+                    @click="emit('cancel-sign-in')">Cancel sign-in</UButton>
+                <UButton v-else color="primary" class="connect-card__cta" data-sign-in :disabled="busy"
+                    @click="emit('sign-in')">{{ card.recoveryAction!.label }}</UButton>
+            </template>
+            <template v-else>
+                <p v-if="card.recoveryAction" class="connect-card__note">
+                    <strong>{{ card.recoveryAction.label }}.</strong> {{ card.recoveryAction.instructions }}
+                </p>
+                <AgentCommand v-if="card.recoveryAction?.displayCommand" :command="card.recoveryAction.displayCommand" />
+                <p class="connect-card__note">Your existing {{ name }} setup is left as it is.</p>
+                <UButton color="primary" class="connect-card__cta" :loading="busy" :disabled="busy"
+                    @click="emit('check-again')">Check again</UButton>
+            </template>
         </div>
 
         <template v-else>
@@ -157,7 +177,6 @@ function connect() {
 }
 .connect-card__setup-title { margin: 0; font-size: 0.875rem; font-weight: 600; }
 .connect-card__note { margin: 0; font-size: 0.75rem; color: var(--md-on-surface-variant); }
-.connect-card__command { display: block; overflow-x: auto; padding: 0.375rem 0.5rem; border-radius: var(--md-border-radius-small, 0.375rem); background: var(--md-surface-container-high, var(--md-surface)); font-size: 0.75rem; user-select: all; }
 .connect-card__consent { display: flex; align-items: flex-start; gap: 0.5rem; font-size: 0.8125rem; overflow-wrap: anywhere; }
 .connect-card__consent input { width: 1.125rem; height: 1.125rem; flex: none; margin-top: 0.0625rem; accent-color: var(--md-primary); }
 .connect-card__optin { display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; padding: 0.75rem; border-radius: var(--md-border-radius, 0.625rem); background: var(--md-surface-container-low, var(--md-surface)); }

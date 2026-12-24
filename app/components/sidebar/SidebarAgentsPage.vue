@@ -1,20 +1,25 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
+import { useRoute } from '#imports';
 import { useIcon } from '~/composables/useIcon';
 import { useActiveSidebarPage } from '~/composables/sidebar/useActiveSidebarPage';
 import { useAgentNavigation } from '~/composables/agents/useAgentNavigation';
+import { useAgentAccess } from '~/composables/agents/useAgentAccess';
 import { useAgentSession } from '~/composables/agents/useAgentSession';
 import { useViewOnlyAccess } from '~/composables/auth/useViewOnlyAccess';
-import { agentStatusLabel } from '~~/shared/agents/copy';
+import { agentPresence } from '~/components/agents/agent-presence';
 import type { AgentThread } from '~~/shared/agents/types';
 import AgentConnectDialog from '~/components/agents/AgentConnectDialog.vue';
 import AgentAvatar from '~/components/agents/AgentAvatar.vue';
+import AgentThreadMenu from '~/components/agents/AgentThreadMenu.vue';
 
 defineOptions({ name: 'sidebar-agents', inheritAttrs: false });
 const props = defineProps<{ sidebarQuery?: string }>();
 const { setActivePage } = useActiveSidebarPage();
-const { connected, creating, error, newAgentThread, openAgentThread } = useAgentNavigation();
+const route = useRoute();
+const { creating, error, newAgentThread, openAgentThread } = useAgentNavigation();
 const session = useAgentSession();
+const access = useAgentAccess();
 const state = session.state;
 const addOpen = ref(false);
 const expanded = ref(new Set<string>());
@@ -66,21 +71,22 @@ const rows = computed(() => groups.value.flatMap(({ agent, threads, recent }) =>
         (t.title + ' ' + summary(t)).toLowerCase().includes(query.value));
     if (!matches && !history.length) return [];
     const target = matches ? recent : history[0];
-    const online = connected.value.some(b => b.id === agent.id);
+    const { online, label: status } = agentPresence(state, agent);
     const text = target && summary(target);
-    const status = state.status === 'unavailable' ? 'Link browser'
-        : !ready.value ? 'Reconnecting…'
-        : !state.host?.userEnabled ? 'Agents disabled'
-        : state.host.paused ? 'Paused'
-        : agentStatusLabel(agent);
     return [{
         agent, name, history, target, online, status,
         canManage: ready.value && !viewOnly.value && state.host?.userEnabled && !state.host.paused,
-        preview: online ? text || 'Start a conversation' : status.split(' · ')[0],
+        preview: online ? asks(threads) || text || 'Start a conversation' : status.split(' · ')[0],
         active: threads.some(t => t.id === state.activeThreadId),
-        unread: threads.some(t => t.unreadCount > 0),
+        unread: threads.some(t => t.unreadCount > 0) || !!asks(threads),
     }];
 }));
+
+/** The agent is stopped, or wants something, until the owner looks. */
+function asks(threads: AgentThread[]) {
+    const open = state.approvals.filter(a => a.status === 'pending' && threads.some(t => t.id === a.threadId));
+    return open.some(a => a.kind === 'approval') ? 'Needs permission' : open.length ? 'Has a question' : undefined;
+}
 
 function toggleHistory(id: string) {
     if (expanded.value.has(id)) expanded.value.delete(id);
@@ -107,13 +113,13 @@ function toggleHistory(id: string) {
                 <div class="agent-row" :class="{ selected: row.active }">
                     <button type="button" class="agent-open" :disabled="!row.target && (!row.online || viewOnly || creating)"
                         @click="row.target ? openAgentThread(row.target.id) : newAgentThread(row.agent.id)">
-                        <AgentAvatar :agent-key="row.agent.agentKey" />
+                        <AgentAvatar :agent-key="row.agent.agentKey" :sleeping="!row.online" />
                         <span class="flex min-w-0 flex-col gap-0.5">
                             <span class="agent-title truncate">{{ row.name }}</span>
                             <span class="agent-preview truncate" :title="row.online ? undefined : row.status">{{ row.preview }}</span>
                         </span>
                     </button>
-                    <span v-if="row.unread" class="size-2 shrink-0 rounded-full bg-primary" aria-label="Unread messages" />
+                    <span v-if="row.unread" class="size-2 shrink-0 rounded-full bg-primary" role="img" aria-label="New activity" />
                     <div class="agent-actions">
                         <button v-if="row.online && !viewOnly" type="button" class="row-icon new-thread"
                             :aria-label="'New agent thread with ' + row.name" title="New agent thread"
@@ -130,20 +136,30 @@ function toggleHistory(id: string) {
                     </div>
                 </div>
                 <div v-if="expanded.has(row.agent.id) && row.history.length > 1" class="agent-history">
-                    <button v-for="thread in row.history" :key="thread.id" type="button"
-                        class="flex items-center gap-2 rounded-lg hover:bg-current/5"
-                        :aria-current="thread.id === state.activeThreadId ? 'true' : undefined"
-                        @click="openAgentThread(thread.id)">
-                        <span class="min-w-0 flex-1 truncate" :title="thread.title">
-                            {{ thread.title === 'New chat' ? summary(thread) || thread.title : thread.title }}
-                        </span>
-                        <span class="shrink-0 text-xs opacity-60">{{ updatedAt(thread.updatedAt) }}</span>
-                    </button>
+                    <div v-for="thread in row.history" :key="thread.id" class="history-row"
+                        :class="{ selected: thread.id === state.activeThreadId }">
+                        <button type="button" class="history-open"
+                            :aria-current="thread.id === state.activeThreadId ? 'true' : undefined"
+                            @click="openAgentThread(thread.id)">
+                            <span class="min-w-0 flex-1 truncate" :title="thread.title">
+                                {{ thread.title === 'New chat' && !thread.titleLocked ? summary(thread) || thread.title : thread.title }}
+                            </span>
+                            <span class="shrink-0 text-xs opacity-60">{{ updatedAt(thread.updatedAt) }}</span>
+                        </button>
+                        <AgentThreadMenu v-if="!viewOnly" :thread-id="thread.id" :title="thread.title" />
+                    </div>
                 </div>
             </section>
             <div v-if="!rows.length" class="flex flex-col items-center text-center gap-3 mt-12 text-sm text-[color:var(--md-on-surface-variant)]">
-                <AgentAvatar agent-key="hermes" />
+                <AgentAvatar agent-key="hermes" :sleeping="!ready || !state.host?.userEnabled || state.host.paused" />
                 <p v-if="state.status === 'connecting'">Connecting…</p>
+                <template v-else-if="!ready && access.trustedClient && !access.userEnabled.value">
+                    <p>Agents are turned off in this workspace.</p>
+                    <NuxtLink replace class="underline" :to="{
+                        query: { ...route.query, dashboard: 'core:settings', page: 'experimental-settings' },
+                        hash: route.hash,
+                    }">Open Experimental settings</NuxtLink>
+                </template>
                 <template v-else-if="state.status === 'reconnecting'">
                     <p>Waiting for the local connector. We’ll reconnect automatically.</p>
                     <UButton variant="ghost" @click="session.connect()">Retry now</UButton>
@@ -165,7 +181,7 @@ function toggleHistory(id: string) {
 </template>
 
 <style scoped>
-.agent-row, .agent-history button {
+.agent-row, .history-row {
     display: flex;
     align-items: center;
     gap: 6px;
@@ -173,8 +189,8 @@ function toggleHistory(id: string) {
     border-radius: var(--md-border-radius, 12px);
     color: var(--md-on-surface);
 }
-.agent-row.selected, .agent-history button[aria-current] { background: var(--md-surface-active); }
-.agent-row:hover, .agent-history button:hover, .row-icon:hover { background: var(--md-surface-hover); }
+.agent-row.selected, .history-row.selected { background: var(--md-surface-active); }
+.agent-row:hover, .history-row:hover, .row-icon:hover { background: var(--md-surface-hover); }
 .agent-open {
     display: flex;
     flex: 1;
@@ -191,7 +207,8 @@ function toggleHistory(id: string) {
 button:enabled { cursor: pointer; }
 button:focus-visible { outline: 2px solid var(--md-focus-ring, var(--md-primary)); border-radius: 8px; }
 .agent-history { margin: 3px 0 6px 27px; padding-left: 9px; border-left: 1px solid var(--md-outline-variant); }
-.agent-history button { width: 100%; padding: 7px 8px; font-size: 13px; text-align: start; }
+.history-row { gap: 0; padding-inline: 0 2px; }
+.history-open { display: flex; min-width: 0; flex: 1; align-items: center; gap: 8px; padding: 7px 4px 7px 8px; font-size: 13px; text-align: start; }
 @media (hover: hover) and (pointer: fine) {
     .agent-row:not(:hover, :focus-within) .new-thread {
         width: 0;

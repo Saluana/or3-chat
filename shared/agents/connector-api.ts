@@ -32,9 +32,16 @@ export const connectorApi = {
     reconnect: (bindingId: string) => `/api/bindings/${id(bindingId)}/reconnect`,
     /** POST {bindingId, title?} → {thread} */
     threads: () => '/api/threads',
-    /** PATCH {markRead?, viewed?, muted?} → {thread} */
+    /** POST {agentKey, profileId} → {ok}. Answers when the agent's own browser sign-in ends; aborting cancels it. */
+    signIn: () => '/api/sign-in',
+    /**
+     * PATCH {markRead?, viewed?, muted?} or {title} → {thread};
+     * DELETE {hostGeneration, bindingGeneration, deleteAgentCopy?} → {ok}
+     */
     thread: (threadId: string) => `/api/threads/${id(threadId)}`,
-    /** GET → {thread, messages, turns, approvals}; POST {text, attachments?, idempotencyKey, hostGeneration, bindingGeneration} → {turn} */
+    /** POST {choice: 'choose' | 'default', hostGeneration, bindingGeneration} → {thread, binding?}. 'choose' opens a folder picker on the host. */
+    folder: (threadId: string) => `/api/threads/${id(threadId)}/folder`,
+    /** GET → {thread, messages, activity, reasoning, turns, approvals, queue, queueRevision}; POST {text, attachments?, idempotencyKey, hostGeneration, bindingGeneration} → {turn} */
     messages: (threadId: string) => `/api/threads/${id(threadId)}/messages`,
     /** GET authenticated, thread-scoped file bytes. */
     media: (threadId: string, mediaId: string) => `/api/threads/${id(threadId)}/media/${id(mediaId)}`,
@@ -50,7 +57,17 @@ export const connectorApi = {
         `/api/threads/${id(threadId)}/turns/${id(requestId)}/acknowledge`,
     cancelTurn: (threadId: string, requestId: string) =>
         `/api/threads/${id(threadId)}/turns/${id(requestId)}/cancel`,
-    /** POST {optionId, action, target, hostGeneration, bindingGeneration} → {approval} */
+    /**
+     * POST {text, attachments?, idempotencyKey, hostGeneration, bindingGeneration} → {outcome: 'sent' | 'queued', message?, queue, queueRevision}.
+     * Queues by default. Only steer: true may join a running reply.
+     */
+    queue: (threadId: string) => `/api/threads/${id(threadId)}/queue`,
+    /** DELETE → {message: {text, attachments}, queue, queueRevision}, for editing. */
+    queued: (threadId: string, messageId: string) => `/api/threads/${id(threadId)}/queue/${id(messageId)}`,
+    /** Restore the removed message as held, optionally before a sibling. */
+    restoreQueued: (threadId: string, messageId: string) => `/api/threads/${id(threadId)}/queue/${id(messageId)}/restore`,
+    sendQueued: (threadId: string, messageId: string) => `/api/threads/${id(threadId)}/queue/${id(messageId)}/send`,
+    /** POST {optionId, action, target, answers?, hostGeneration, bindingGeneration} → {approval, queue?, queueRevision?} */
     resolveApproval: (approvalId: string) => `/api/approvals/${id(approvalId)}/resolve`,
     /** The pairing routes answer 503 until independent transport review finishes. */
     invitations: () => '/api/devices/invitations',

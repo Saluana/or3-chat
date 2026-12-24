@@ -2,12 +2,13 @@ import type {
     AgentBinding,
     AgentModelCatalog,
     AgentThread,
+    AgentAnswers,
     ApprovalRequest,
     DispatchResult,
     TurnRecord,
 } from '../contracts/index.ts';
 import type { DetectedAgentCard } from '../catalog/index.ts';
-import type { AdapterAttachment, MediaFile } from '../adapters/types.ts';
+import type { AdapterAttachment, MediaFile, SteerOutcome, WorkingDirectoryPolicy } from '../adapters/types.ts';
 import type { JournalStore } from '../storage/index.ts';
 
 export type ConnectionRequest = Pick<
@@ -41,6 +42,15 @@ export interface AdapterRuntime {
     generatedImage?(binding: AgentBinding, thread: AgentThread, callId: string): MediaFile | undefined;
     forkThread?(binding: AgentBinding, thread: AgentThread, requireCurrent: () => void): Promise<AgentThread>;
     sessionModels?(binding: AgentBinding, thread: AgentThread, requireCurrent: () => void, modelId?: string, effortId?: string, permissionId?: string): Promise<AgentModelCatalog>;
+    /** Shows a folder dialog on this computer. Undefined means the owner cancelled it. */
+    chooseFolder?(startIn: string, signal: AbortSignal): Promise<WorkingDirectoryPolicy | undefined>;
+    /** Puts a message into the running turn. Throws when the agent refused it. */
+    steer?(context: TurnContext, message: { text: string }): Promise<SteerOutcome>;
+    /** Best effort: the agent may not store titles. */
+    renameSession?(binding: AgentBinding, thread: AgentThread): Promise<void>;
+    /** Stops the conversation's work before it is deleted, and optionally deletes the agent's copy. */
+    removeThread?(binding: AgentBinding, thread: AgentThread, deleteAgentCopy: boolean): Promise<void>;
+    signIn?(agentKey: string, profileId: string, signal: AbortSignal): Promise<void>;
     detectCatalog(): MaybePromise<DetectedAgentCard[]>;
     pauseBinding(bindingId: string): MaybePromise<void>;
     resumeBinding(bindingId: string): MaybePromise<AgentBinding['capabilities'] | void>;
@@ -49,7 +59,7 @@ export interface AdapterRuntime {
     cancelApproval(approvalId: string, reason: 'expired' | 'cancelled'): MaybePromise<void>;
     check?(context: TurnContext): MaybePromise<void>;
     cancel?(context: TurnContext): MaybePromise<boolean>;
-    resolve?(context: TurnContext, decision: ApprovalRequest): MaybePromise<boolean>;
+    resolve?(context: TurnContext, decision: ApprovalRequest, answers?: AgentAnswers): MaybePromise<boolean>;
     start?(): MaybePromise<void>;
     close?(): MaybePromise<void>;
 }

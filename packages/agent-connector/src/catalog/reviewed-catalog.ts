@@ -17,6 +17,8 @@ export interface RecoveryAction {
     label: string;
     instructions: string;
     displayCommand?: string;
+    /** ACP sign-in method OR3 may start, when the agent also advertises it. Never a method that takes a key. */
+    methodId?: string;
     /** Installs, sign-ins and access increases are confirmed separately. */
     requiresConfirmation: boolean;
 }
@@ -126,6 +128,7 @@ const CATALOG: Readonly<Record<ReviewedAgentKey, ReviewedAgentEntry>> = deepFree
             },
             cancellation: true,
             approvals: true,
+            questions: true,
             sessionResume: true,
             modelSelection: true,
         }),
@@ -177,6 +180,9 @@ const CATALOG: Readonly<Record<ReviewedAgentKey, ReviewedAgentEntry>> = deepFree
             },
             cancellation: true,
             approvals: true,
+            questions: true,
+            steering: true,
+            sessionDelete: true,
             sessionResume: true,
             modelSelection: true,
         }),
@@ -193,6 +199,7 @@ const CATALOG: Readonly<Record<ReviewedAgentKey, ReviewedAgentEntry>> = deepFree
             label: 'Sign in with Codex',
             instructions: 'Sign in with Codex on this computer, then return to this card.',
             displayCommand: 'codex login',
+            methodId: 'chat-gpt',
             requiresConfirmation: true,
         },
         install: {
@@ -208,7 +215,7 @@ const CATALOG: Readonly<Record<ReviewedAgentKey, ReviewedAgentEntry>> = deepFree
         displayName: 'OpenClaw',
         protocol: 'channel',
         launch: null,
-        capabilities: capabilities({ scheduling: true, proactiveMessages: true }),
+        capabilities: capabilities({ approvals: true, scheduling: true, proactiveMessages: true }),
         capabilityNotes: [
             'OpenClaw connects through the OR3 Channel plugin, not ACP.',
             'Each OR3 chat is its own isolated conversation. It is not merged into a shared direct message.',

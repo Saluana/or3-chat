@@ -1,7 +1,12 @@
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, useId } from 'vue';
 
-const props = withDefaults(defineProps<{ agentKey: string; size?: 'sm' | 'md' | 'tab' }>(), { size: 'md' });
+const props = withDefaults(defineProps<{
+    agentKey: string;
+    size?: 'sm' | 'md' | 'tab';
+    sleeping?: boolean;
+}>(), { size: 'md' });
+
 const bird = computed(() => {
     switch (props.agentKey) {
         case 'codex': return 'gpt';
@@ -10,29 +15,105 @@ const bird = computed(() => {
         default: return 'barry';
     }
 });
+
+// Each occurrence needs its own clock, even across several rows for one agent.
+// Vue IDs stay stable through hydration and re-renders. Spread adjacent IDs
+// around the cycle so neighboring birds start in different poses.
+let seed = 0;
+for (const char of useId()) seed = (Math.imul(seed, 31) + char.charCodeAt(0)) >>> 0;
+const phase = (Math.imul(seed, 0x9e3779b1) >>> 0) / 2 ** 32;
+const timing = {
+    '--offset': `-${(phase * 22).toFixed(3)}s`,
+    '--idle': `${(19 + (seed % 43) * 0.13).toFixed(2)}s`,
+    '--breath': `${(3.2 + (seed % 17) * 0.09).toFixed(2)}s`,
+};
 </script>
 
 <template>
-    <picture class="agent-avatar" :class="`agent-avatar--${size}`">
-        <source media="(prefers-reduced-motion: no-preference)" type="image/webp"
-            :srcset="`/agent-birds/${bird}.webp`" />
-        <img :src="`/agent-birds/${bird}.png`" alt="" draggable="false" />
-    </picture>
+    <span class="agent-avatar" :class="[`agent-avatar--${size}`, { sleeping, curious: seed % 2 }]"
+        :style="timing" aria-hidden="true">
+        <span class="bird" :style="{ backgroundImage: `url(/agent-birds/${bird}-poses.webp)` }" />
+        <svg v-if="sleeping" class="dream" viewBox="0 0 40 40" fill="none" stroke="currentColor"
+            stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round">
+            <path class="small-z" d="M25 10h4l-4 4h4" />
+            <path class="big-z" d="M31 2h6l-6 6h6" />
+        </svg>
+    </span>
 </template>
 
 <style scoped>
 .agent-avatar {
+    position: relative;
+    display: block;
     flex: none;
     width: 40px;
     height: 40px;
-    display: block;
 }
-.agent-avatar img {
+.agent-avatar--sm { width: 21px; height: 21px; }
+.agent-avatar--tab { width: 100%; height: 100%; }
+
+/* 41 square poses per strip. Each step is 100% / 40 of the available travel.
+   Frames 0–4 blink, 5–13 tilt left, 14–22 look up, 23–30 nod,
+   31–34 inhale, 35–40 sleep. Each awake sequence starts at rest. */
+.bird {
     display: block;
     width: 100%;
     height: 100%;
     border-radius: 50%;
+    background-size: 4100% 100%;
+    background-repeat: no-repeat;
+    --first: 12.5%;
+    --second: 35%;
 }
-.agent-avatar--sm { width: 21px; height: 21px; }
-.agent-avatar--tab { width: 100%; height: 100%; }
+.curious .bird { --first: 35%; --second: 12.5%; }
+.sleeping .bird { background-position-x: 87.5%; }
+.dream {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    overflow: visible;
+    color: var(--md-on-surface-variant, currentColor);
+    pointer-events: none;
+}
+.agent-avatar--tab .small-z, .agent-avatar--sm .small-z { display: none; }
+.agent-avatar--tab .big-z, .agent-avatar--sm .big-z {
+    transform-origin: 37px 2px;
+    transform: scale(1.55);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+    .bird { animation: idle var(--idle) step-end var(--offset) infinite; }
+    .sleeping .bird { animation: sleep var(--breath) step-end var(--offset) infinite; }
+    .dream { animation: drift var(--breath) ease-in-out var(--offset) infinite; }
+}
+@keyframes idle {
+    /* Two glances with different holds. Step directly between neutral frames. */
+    0%, 56% { background-position-x: 77.5%; animation-timing-function: steps(3); }
+    6%, 62% { background-position-x: 85%; animation-timing-function: steps(3); }
+    12%, 68% { background-position-x: 77.5%; }
+    14% { background-position-x: var(--first); animation-timing-function: steps(8); }
+    16% { background-position-x: calc(var(--first) + 20%); }
+    19% { background-position-x: calc(var(--first) + 20%); animation-timing-function: steps(8); }
+    21.5% { background-position-x: var(--first); }
+    40% { background-position-x: 57.5%; animation-timing-function: steps(7); }
+    41.4% { background-position-x: 75%; animation-timing-function: steps(7); }
+    43% { background-position-x: 57.5%; }
+    76% { background-position-x: var(--second); animation-timing-function: steps(8); }
+    78% { background-position-x: calc(var(--second) + 20%); }
+    80% { background-position-x: calc(var(--second) + 20%); animation-timing-function: steps(8); }
+    82% { background-position-x: var(--second); }
+    /* Occasional double blink. */
+    23%, 52%, 53.5%, 91% { background-position-x: 0%; animation-timing-function: steps(4); }
+    23.4%, 52.4%, 53.9%, 91.4% { background-position-x: 10%; animation-timing-function: steps(4); }
+    24.1%, 53.1%, 54.6%, 92.1%, 100% { background-position-x: 0%; }
+}
+@keyframes sleep {
+    0%, 100% { background-position-x: 87.5%; animation-timing-function: steps(5); }
+    44% { background-position-x: 100%; animation-timing-function: steps(5); }
+}
+@keyframes drift {
+    0%, 100% { transform: translateY(4%); opacity: 0.65; }
+    50% { transform: translateY(-4%); opacity: 1; }
+}
 </style>

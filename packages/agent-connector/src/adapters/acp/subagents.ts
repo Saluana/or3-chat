@@ -74,7 +74,7 @@ export class SubagentActivity {
             id: toolCallId, call: { kind: call.kind, title: call.title, status: call.status },
         });
         return {
-            type: 'tool.activity', toolKind: oneLine(String(call.kind || 'tool'), 64), toolCallId,
+            type: 'tool.activity', toolKind: oneLine(redact(String(call.kind || 'tool')), 64), toolCallId,
             title: oneLine(redact(String(call.title || 'Tool'))),
             parentToolCallId: 'subagent:' + child.agent.id, subagent: child.agent,
             status: call.status === 'completed' || call.status === 'failed' ? call.status : 'running',

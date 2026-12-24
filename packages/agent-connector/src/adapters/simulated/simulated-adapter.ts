@@ -435,7 +435,6 @@ export class SimulatedAdapter implements AgentAdapter {
                         type: 'approval.resolved',
                         approvalId,
                         outcome,
-                        ...(optionId ? { selectedOptionId: optionId } : {}),
                     });
                     resolve({ outcome, optionId });
                 },

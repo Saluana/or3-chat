@@ -9,7 +9,8 @@
                 : 'hover:border-(--md-primary) focus-within:border-(--md-primary)',
             loading ? 'opacity-90 pointer-events-auto' : '',
             {
-                'chat-input-main--multiline': editorMultiline,
+                'chat-input-main--multiline': agentMode || editorMultiline,
+                'chat-input-main--agent': agentMode,
                 'chat-input-main--has-attachments': uploadedImages.length > 0 || largeTextBlocks.length > 0 || attachmentTrayCollapsing,
                 'chat-input-main--has-compat': modelCannotReadAttachments && !streaming,
                 'chat-input-main--has-quote': showTouchQuote,
@@ -20,7 +21,7 @@
         :data-theme-matches="mainContainerProps?.['data-theme-matches']"
         @click="handleContainerClick"
     >
-        <AgentCommandMenu v-if="agentCommands?.length && !pendingCommand && !agentBlocked"
+        <AgentCommandMenu v-if="agentCommands?.length"
             ref="commandMenu" :key="props.threadId" :commands="agentCommands" :agent="agentName"
             :focused="commandFocused" :text="promptText" @choose="insertAgentCommand" />
         <PassageQuoteQueue :model-value="quotes" :added-id="addedQuoteId" @update:model-value="updateQuotes" />
@@ -43,265 +44,250 @@
                 </button>
             </template>
         </Teleport>
-        <div class="chat-input-inner-container flex flex-col gap-3.5 m-3.5">
-            <template v-if="agentMode">
-                <div v-if="pendingCommand" role="alert" class="rounded-xl bg-current/5 p-3 text-sm" @click.stop>
-                    <p class="font-medium">Run /{{ pendingCommand.name }} with {{ agentName }}?</p>
-                    <p class="mt-1 text-xs text-(--md-on-surface-variant)">{{ pendingCommand.description }}</p>
-                    <div class="mt-3 flex justify-end gap-2">
-                        <UButton size="sm" color="neutral" variant="ghost" @click="pendingCommand = null">Cancel</UButton>
-                        <UButton size="sm" color="primary" :disabled="agentBlocked" @click="confirmAgentCommand">Run command</UButton>
-                    </div>
+        <ChatComposerLayout>
+            <template #notices v-if="agentMode">
+                <div v-if="agentComposer.working.value && hasSendableDraft && !agentBlocked &&
+                    agentComposer.binding.value?.capabilities.steering && !agentComposer.queue.value.length &&
+                    !promptText.trimStart().startsWith('/') && !agentComposer.approvals.value.length"
+                    class="flex items-center justify-between gap-2 px-3 pt-2 text-xs text-(--md-on-surface-variant)" @click.stop>
+                    <span>Send after this reply</span>
+                    <UButton type="button" size="xs" color="neutral" variant="soft"
+                        @click="sendToAgent(undefined, false, true)">Steer now</UButton>
                 </div>
-                <AgentConnectionBanner v-if="agentBanner" :state="agentBanner" :agent-name="agentName"
-                    :host-name="agentHost" :busy="agentBanner.kind === 'uncertain' && agentBanner.checking"
-                    @retry="agentComposer.retry()" @reconnect="agentComposer.reconnect()"
-                    @check-result="agentComposer.checkResult()" @acknowledge="agentComposer.acknowledge()"
-                    @sign-in="signInAgent" @resume="resumeAgent"
-                    @remove-attachment="agentComposer.removeUnsupported()" />
-                <AgentApprovalCard v-for="approval in agentApprovals" :key="approval.approvalId"
-                    :approval="approval" :agent-name="agentName"
-                    :busy="Boolean(agentSession.state.deciding[approval.approvalId])"
-                    :error="agentSession.state.decisionErrors[approval.approvalId]"
-                    @decide="agentSession.decide(approval.approvalId, $event)" />
+                <AgentComposerNotices :controller="agentComposer" @confirm="sendToAgent(undefined, true)" />
                 <input ref="agentFileInput" type="file" multiple class="hidden" tabindex="-1" aria-hidden="true"
-                    :accept="agentFileTypes" data-agent-file-input @change="onAgentFiles" />
+                    :accept="agentComposer.fileTypes.value" data-agent-file-input @change="onAgentFiles" />
             </template>
-            <p v-if="!online && !agentMode" role="status" class="text-xs text-(--md-on-surface-variant)">
-                Offline. Keep drafting here and reconnect for AI replies.
-            </p>
-            <p v-if="unavailableModelMessage" role="status" class="text-xs text-muted">{{ unavailableModelMessage }}
-                <UButton size="xs" color="neutral" variant="link" @click="showModelCatalog = true">Choose model</UButton>
-            </p>
-            <p v-if="failedAttachmentNames.length" role="alert" class="text-sm text-(--md-error)">
-                Attachments could not be saved: {{ failedAttachmentNames.join(', ') }}.
-                Remove and attach those files again.
-            </p>
-            <p v-if="toolPolicyError" role="alert" class="text-xs text-(--md-error)">{{ toolPolicyError }}</p>
-            <div v-if="sendBlock && !(sendBlock.reason === 'unsupported_input' && modelCannotReadAttachments)" role="status" aria-live="polite" class="space-y-2 text-xs">
-                <p>{{ sendBlock.error || 'Edit the request or choose a larger model.' }}</p>
-                <div class="flex flex-wrap gap-2">
-                    <UButton v-if="sendBlock.reason !== 'unsupported_input'" size="xs" variant="soft" color="neutral" @click.stop="chatSettingsOpen = true">Chat memory</UButton>
-                    <UButton size="xs" variant="ghost" color="neutral" @click.stop="showModelCatalog = true">Choose model</UButton>
-                    <UButton v-if="sendBlock.reason === 'context_full' && !('userMessageId' in sendBlock && sendBlock.userMessageId)" size="xs" variant="ghost" color="neutral" :disabled="loading || toolPolicyBlocksSend" @click.stop="handleSend({ inspectLossyRequest: true })">Review messages to leave out</UButton>
-                </div>
-                <details v-if="lossyPreview" open>
-                    <summary class="cursor-pointer py-2">Leave out {{ lossyPreview.omitted_message_count }} earlier messages for this reply</summary>
-                    <p>Estimated memory use after leaving out messages: {{ lossyPreview.input_tokens.toLocaleString() }} / {{ lossyPreview.effective_context_tokens.toLocaleString() }} · tokens available for the reply: {{ lossyPreview.reply_tokens.toLocaleString() }}</p>
-                    <p>The original history stays saved. This request excludes only the entries below.</p>
-                    <ul class="max-h-40 overflow-y-auto space-y-1 py-2" aria-label="Messages omitted from this request">
-                        <li v-for="row in lossyPreview.omitted_messages" :key="row.position">{{ row.position + 1 }} · {{ row.role === 'user' ? 'You' : row.role === 'assistant' ? 'Assistant' : 'Instructions' }} · {{ row.excerpt }}</li>
-                    </ul>
-                    <div class="flex gap-2">
-                        <UButton size="xs" variant="soft" color="warning" :disabled="loading || toolPolicyBlocksSend" @click.stop="handleSend({ lossyConfirmation: lossyPreview })">Send with these omissions</UButton>
-                        <UButton size="xs" variant="ghost" color="neutral" @click.stop="lossyPreview = undefined">Cancel</UButton>
+            <template #notices v-else>
+                <p v-if="!online" role="status" class="text-xs text-(--md-on-surface-variant)">
+                    Offline. Keep drafting here and reconnect for AI replies.
+                </p>
+                <p v-if="unavailableModelMessage" role="status" class="text-xs text-muted">{{ unavailableModelMessage }}
+                    <UButton size="xs" color="neutral" variant="link" @click="showModelCatalog = true">Choose model</UButton>
+                </p>
+                <p v-if="failedAttachmentNames.length" role="alert" class="text-sm text-(--md-error)">
+                    Attachments could not be saved: {{ failedAttachmentNames.join(', ') }}.
+                    Remove and attach those files again.
+                </p>
+                <p v-if="toolPolicyError" role="alert" class="text-xs text-(--md-error)">{{ toolPolicyError }}</p>
+                <div v-if="sendBlock && !(sendBlock.reason === 'unsupported_input' && modelCannotReadAttachments)" role="status" aria-live="polite" class="space-y-2 text-xs">
+                    <p>{{ sendBlock.error || 'Edit the request or choose a larger model.' }}</p>
+                    <div class="flex flex-wrap gap-2">
+                        <UButton v-if="sendBlock.reason !== 'unsupported_input'" size="xs" variant="soft" color="neutral" @click.stop="chatSettingsOpen = true">Chat memory</UButton>
+                        <UButton size="xs" variant="ghost" color="neutral" @click.stop="showModelCatalog = true">Choose model</UButton>
+                        <UButton v-if="sendBlock.reason === 'context_full' && !('userMessageId' in sendBlock && sendBlock.userMessageId)" size="xs" variant="ghost" color="neutral" :disabled="loading || toolPolicyBlocksSend" @click.stop="handleSend({ inspectLossyRequest: true })">Review messages to leave out</UButton>
                     </div>
-                </details>
-            </div>
-            <!-- A notice sits in its own panel above the draft, so it never reads as part of the message. -->
-            <div v-if="modelCannotReadAttachments && !streaming" role="status" class="chat-composer-notice text-sm">
-                {{ attachmentWarningMessage }}
-            </div>
-            <div v-if="!modelCannotReadAttachments && toolCompatibilityMessage" ref="compatibilityNotice" role="status" aria-live="polite" class="chat-composer-notice">
-                <div class="flex items-start gap-2.5">
-                    <UIcon :name="iconNotice" class="mt-px size-4 shrink-0 text-(--md-on-surface-variant)" aria-hidden="true" />
-                    <div class="min-w-0 flex-1 space-y-0.5">
-                        <p class="text-(--md-on-surface)">{{ toolCompatibilityMessage }}</p>
-                        <p v-if="toolModelPriceChange" class="text-(--md-on-surface-variant)">{{ toolModelPriceChange }}</p>
-                        <p v-if="toolModelBillingChange" class="text-(--md-on-surface-variant)">{{ toolModelBillingChange }}</p>
+                    <details v-if="lossyPreview" open>
+                        <summary class="cursor-pointer py-2">Leave out {{ lossyPreview.omitted_message_count }} earlier messages for this reply</summary>
+                        <p>Estimated memory use after leaving out messages: {{ lossyPreview.input_tokens.toLocaleString() }} / {{ lossyPreview.effective_context_tokens.toLocaleString() }} · tokens available for the reply: {{ lossyPreview.reply_tokens.toLocaleString() }}</p>
+                        <p>The original history stays saved. This request excludes only the entries below.</p>
+                        <ul class="max-h-40 overflow-y-auto space-y-1 py-2" aria-label="Messages omitted from this request">
+                            <li v-for="row in lossyPreview.omitted_messages" :key="row.position">{{ row.position + 1 }} · {{ row.role === 'user' ? 'You' : row.role === 'assistant' ? 'Assistant' : 'Instructions' }} · {{ row.excerpt }}</li>
+                        </ul>
+                        <div class="flex gap-2">
+                            <UButton size="xs" variant="soft" color="warning" :disabled="loading || toolPolicyBlocksSend" @click.stop="handleSend({ lossyConfirmation: lossyPreview })">Send with these omissions</UButton>
+                            <UButton size="xs" variant="ghost" color="neutral" @click.stop="lossyPreview = undefined">Cancel</UButton>
+                        </div>
+                    </details>
+                </div>
+                <!-- A notice sits in its own panel above the draft, so it never reads as part of the message. -->
+                <div v-if="modelCannotReadAttachments && !streaming" role="status" class="chat-composer-notice text-sm">
+                    {{ attachmentWarningMessage }}
+                </div>
+                <div v-if="!modelCannotReadAttachments && toolCompatibilityMessage" ref="compatibilityNotice" role="status" aria-live="polite" class="chat-composer-notice">
+                    <div class="flex items-start gap-2.5">
+                        <UIcon :name="iconNotice" class="mt-px size-4 shrink-0 text-(--md-on-surface-variant)" aria-hidden="true" />
+                        <div class="min-w-0 flex-1 space-y-0.5">
+                            <p class="text-(--md-on-surface)">{{ toolCompatibilityMessage }}</p>
+                            <p v-if="toolModelPriceChange" class="text-(--md-on-surface-variant)">{{ toolModelPriceChange }}</p>
+                            <p v-if="toolModelBillingChange" class="text-(--md-on-surface-variant)">{{ toolModelBillingChange }}</p>
+                        </div>
+                    </div>
+                    <div class="flex flex-wrap gap-2 ps-6.5">
+                        <UButton v-if="toolModelOffer" size="xs" color="primary" @click.stop="resolveToolBlock(toolModelOffer.id)">Use {{ toolModelOfferName }} in this chat</UButton>
+                        <UButton size="xs" variant="outline" color="neutral" @click.stop="resolveToolBlock()">Continue without {{ blockedToolsLabel }}</UButton>
+                        <UButton v-if="toolModelOffer" size="xs" variant="ghost" color="neutral" @click.stop="showModelCatalog = true">Choose model</UButton>
                     </div>
                 </div>
-                <div class="flex flex-wrap gap-2 ps-6.5">
-                    <UButton v-if="toolModelOffer" size="xs" color="primary" @click.stop="resolveToolBlock(toolModelOffer.id)">Use {{ toolModelOfferName }} in this chat</UButton>
-                    <UButton size="xs" variant="outline" color="neutral" @click.stop="resolveToolBlock()">Continue without {{ blockedToolsLabel }}</UButton>
-                    <UButton v-if="toolModelOffer" size="xs" variant="ghost" color="neutral" @click.stop="showModelCatalog = true">Choose model</UButton>
-                </div>
-            </div>
-            <ChatConnectorKeyNotice v-if="!agentMode" :chat="compatibilityConnectors" @open="openConnectorSettings" />
-            <ConnectorReadRecovery v-if="!agentMode && props.threadId && runtimeConfig.public.ssrAuthEnabled === true"
-                :thread-id="props.threadId" :loading="loading" :flush-draft="flushConnectorRecoveryDraft"
-                @recovered="emit('connector-read-recovered', $event)" />
-            <ChatProjectChoice v-if="!agentMode" :thread-id="props.threadId" />
-            <!-- Main Input Area -->
-            <div class="relative">
-                <div
-                    ref="editorContainer"
-                    @focusin="commandFocused = true" @focusout="commandFocused = false"
-                    @keydown.capture="commandMenu?.keydown($event)"
-                    class="chat-input-editor-container w-full overflow-y-auto wrap-anywhere min-h-4 md:min-h-12"
-                    :class="editorProps?.class || ''"
-                    :data-overflow-top="editorOverflowTop || undefined"
-                    @scroll.passive="updateEditorOverflow"
-                    :data-theme-target="editorProps?.['data-theme-target']"
-                    :data-theme-matches="editorProps?.['data-theme-matches']"
-                >
-                    <!-- TipTap Editor (lazy loaded on interaction or idle) -->
-                    <component
-                        :is="EditorContentComponent"
-                        v-if="editor && EditorContentComponent"
-                        class="chat-input-editor prosemirror-host"
-                        :editor="(editor as any)"
+                <ChatConnectorKeyNotice :chat="compatibilityConnectors" @open="openConnectorSettings" />
+                <ConnectorReadRecovery v-if="props.threadId && runtimeConfig.public.ssrAuthEnabled === true"
+                    :thread-id="props.threadId" :loading="loading" :flush-draft="flushConnectorRecoveryDraft"
+                    @recovered="emit('connector-read-recovered', $event)" />
+                <ChatProjectChoice :thread-id="props.threadId" />
+            </template>
+            <template #editor>
+                <div class="relative">
+                    <div
+                        ref="editorContainer"
+                        @focusin="commandFocused = true" @focusout="commandFocused = false"
+                        @keydown.capture="commandMenu?.keydown($event)"
+                        class="chat-input-editor-container w-full overflow-y-auto wrap-anywhere min-h-4 md:min-h-12"
+                        :class="editorProps?.class || ''"
+                        :data-overflow-top="editorOverflowTop || undefined"
+                        @scroll.passive="updateEditorOverflow"
                         :data-theme-target="editorProps?.['data-theme-target']"
-                        :data-theme-matches="
-                            editorProps?.['data-theme-matches']
-                        "
-                    />
-                    <!-- Keep the exact same themed line box and interactive textbox while TipTap loads lazily. -->
-                    <div v-else class="chat-input-editor prosemirror-host">
-                        <div
-                            ref="fallbackEditorRef"
-                            class="tiptap ProseMirror"
-                            :role="composerMounted ? 'textbox' : undefined"
-                            :aria-label="composerMounted ? 'Message input' : undefined"
-                            :aria-multiline="composerMounted ? 'true' : undefined"
-                            :contenteditable="composerMounted && !readOnly ? 'true' : undefined"
-                            @focus="onFallbackFocus"
-                            @blur="pendingFocusAfterInit = false"
-                            @pointerdown="onFallbackInteract"
-                            @compositionstart="onFallbackComposition"
-                            @compositionend="onFallbackComposition"
-                            @input="onFallbackInput"
-                            @keydown="onFallbackKeydown"
-                            @paste="onFallbackPaste"
-                        >
-                            <p :class="{ 'is-editor-empty': !promptText }" :data-placeholder="composerPlaceholder"><br /></p>
+                        :data-theme-matches="editorProps?.['data-theme-matches']"
+                    >
+                        <!-- TipTap Editor (lazy loaded on interaction or idle) -->
+                        <component
+                            :is="EditorContentComponent"
+                            v-if="editor && EditorContentComponent"
+                            class="chat-input-editor prosemirror-host"
+                            :editor="(editor as any)"
+                            :data-theme-target="editorProps?.['data-theme-target']"
+                            :data-theme-matches="
+                                editorProps?.['data-theme-matches']
+                            "
+                        />
+                        <!-- Keep the exact same themed line box and interactive textbox while TipTap loads lazily. -->
+                        <div v-else class="chat-input-editor prosemirror-host">
+                            <div
+                                ref="fallbackEditorRef"
+                                class="tiptap ProseMirror"
+                                :role="composerMounted ? 'textbox' : undefined"
+                                :aria-label="composerMounted ? 'Message input' : undefined"
+                                :aria-multiline="composerMounted ? 'true' : undefined"
+                                :contenteditable="composerMounted && !readOnly ? 'true' : undefined"
+                                @focus="onFallbackFocus"
+                                @blur="pendingFocusAfterInit = false"
+                                @pointerdown="onFallbackInteract"
+                                @compositionstart="onFallbackComposition"
+                                @compositionend="onFallbackComposition"
+                                @input="onFallbackInput"
+                                @keydown="onFallbackKeydown"
+                                @paste="onFallbackPaste"
+                            >
+                                <p :class="{ 'is-editor-empty': !promptText }" :data-placeholder="composerPlaceholder"><br /></p>
+                            </div>
                         </div>
                     </div>
                 </div>
-            </div>
-
-            <!-- Bottom Controls -->
-            <div
-                class="chat-input-bottom-controls flex flex-wrap gap-2.5 w-full items-center"
-            >
-                <div
-                    class="chat-input-bottom-controls-left relative flex-1 flex items-center gap-2 shrink min-w-0"
-                >
-                    <!-- Attachment Button -->
-                    <div class="chat-input-attachment-btn relative shrink-0">
-                        <UButton
-                            v-bind="attachButtonProps"
-                            @click="triggerFileInput"
-                            type="button"
-                            aria-label="Add attachments"
-                            :disabled="loading"
+            </template>
+            <template #tools>
+                <!-- Attachment Button -->
+                <div class="chat-input-attachment-btn relative shrink-0">
+                    <UButton
+                        v-bind="attachButtonProps"
+                        @click="triggerFileInput"
+                        type="button"
+                        aria-label="Add attachments"
+                        :disabled="loading"
+                    >
+                        <UIcon :name="iconAttach" class="w-4 h-4" />
+                    </UButton>
+                </div>
+                <!-- Settings Button -->
+                <div class="chat-input-settings-btn relative shrink-0">
+                    <ClientOnly>
+                        <ResponsiveSettingsSurface
+                            v-if="settingsSurfaceActivated || chatSettingsOpen"
+                            v-model:open="chatSettingsOpen"
+                            :mobile="isMobile"
+                            :fit-content="agentMode"
+                            :title="agentMode ? 'Agent settings' : 'Chat settings'"
+                            :description="agentMode ? 'Connection and notifications for this agent.' : 'Manage the model, memory, and preferences for this chat.'"
+                            popover-class="chat-input-settings-popover"
                         >
-                            <UIcon :name="iconAttach" class="w-4 h-4" />
-                        </UButton>
-                    </div>
-                    <!-- Settings Button -->
-                    <div class="chat-input-settings-btn relative shrink-0">
-                        <ClientOnly>
-                            <ResponsiveSettingsSurface
-                                v-if="settingsSurfaceActivated || chatSettingsOpen"
-                                v-model:open="chatSettingsOpen"
-                                :mobile="isMobile"
-                                :fit-content="agentMode"
-                                :title="agentMode ? 'Agent settings' : 'Chat settings'"
-                                :description="agentMode ? 'Connection and notifications for this agent.' : 'Manage the model, memory, and preferences for this chat.'"
-                                popover-class="chat-input-settings-popover"
-                            >
-                                <UButton
-                                    v-bind="settingsButtonProps"
-                                    label="Open"
-                                    type="button"
-                                    aria-label="Settings"
-                                    @pointerenter="warmChatSettings"
-                                    @pointerdown="warmChatSettings"
-                                    @focus="warmChatSettings"
-                                >
-                                    <UIcon
-                                        :name="iconModelSettings"
-                                        class="w-4 h-4"
-                                    />
-                                </UButton>
-                                <template #content>
-                                    <ChatSettingsPopover
-                                        :key="props.paneId"
-                                        :restore-version="restoreSavedVersion"
-                                        :sheet="isMobile"
-                                        :container-width="containerWidth"
-                                        :loading="loading"
-                                        :streaming="streaming"
-                                        :thinking-supported="modelSupportsThinking"
-                                        :reasoning-efforts="
-                                            modelReasoningEfforts
-                                        "
-                                        :reasoning-default-effort="
-                                            modelDefaultReasoningEffort
-                                        "
-                                        :thread-id="props.threadId"
-                                        :focus-connector="settingsConnectorId"
-                                        @connector-starter="requestConnectorStarter"
-                                        :context-state="contextPreview.state.value"
-                                        :compaction-state="props.compactionState"
-                                        :compaction-blocked-reason="props.compactionBlockedReason"
-                                        @compact="compactFromSettings"
-                                        @cancel-compaction="emit('cancel-compaction')"
-                                        :pane-id="promptOwnerId"
-                                        :tool-preferences="composerTools"
-                                        :prompt-selection-revision="promptSelectionRevision"
-                                        v-model:model="selectedModel"
-                                        :model-variant="modelVariant"
-                                        @update:model-variant="modelVariant = sanitizeModelVariant($event)"
-                                        :model-inherited="modelInherited"
-                                        :project-model-default="Boolean(attachmentProject)"
-                                        @use-default-model="resetModel"
-                                        v-model:thinking-enabled="
-                                            thinkingEnabled
-                                        "
-                                        v-model:reasoning-effort="
-                                            reasoningEffort
-                                        "
-                                        @close="chatSettingsOpen = false"
-                                        @open-system-prompts="
-                                            openSystemPromptsFromSettings
-                                        "
-                                        @open-model-catalog="
-                                            openModelCatalogFromSettings
-                                        "
-                                        @pending-prompt-selected="
-                                            (id: string) => emit('pending-prompt-selected', id)
-                                        "
-                                        @prompt-selected="promptSelectionRevision++"
-                                        @new-agent-thread="(threadId: string) => emit('agent-thread-created', { threadId })"
-                                    />
-                                </template>
-                            </ResponsiveSettingsSurface>
                             <UButton
-                                v-else
                                 v-bind="settingsButtonProps"
                                 label="Open"
                                 type="button"
                                 aria-label="Settings"
-                                aria-haspopup="dialog"
-                                aria-expanded="false"
                                 @pointerenter="warmChatSettings"
                                 @pointerdown="warmChatSettings"
                                 @focus="warmChatSettings"
-                                @click="openChatSettings"
+                            >
+                                <UIcon
+                                    :name="iconModelSettings"
+                                    class="w-4 h-4"
+                                />
+                            </UButton>
+                            <template #content>
+                                <ChatSettingsPopover
+                                    :key="props.paneId"
+                                    :restore-version="restoreSavedVersion"
+                                    :sheet="isMobile"
+                                    :container-width="containerWidth"
+                                    :loading="loading"
+                                    :streaming="streaming"
+                                    :thinking-supported="modelSupportsThinking"
+                                    :reasoning-efforts="
+                                        modelReasoningEfforts
+                                    "
+                                    :reasoning-default-effort="
+                                        modelDefaultReasoningEffort
+                                    "
+                                    :thread-id="props.threadId"
+                                    :focus-connector="settingsConnectorId"
+                                    @connector-starter="requestConnectorStarter"
+                                    :context-state="contextPreview.state.value"
+                                    :compaction-state="props.compactionState"
+                                    :compaction-blocked-reason="props.compactionBlockedReason"
+                                    @compact="compactFromSettings"
+                                    @cancel-compaction="emit('cancel-compaction')"
+                                    :pane-id="promptOwnerId"
+                                    :tool-preferences="composerTools"
+                                    :prompt-selection-revision="promptSelectionRevision"
+                                    v-model:model="selectedModel"
+                                    :model-variant="modelVariant"
+                                    @update:model-variant="modelVariant = sanitizeModelVariant($event)"
+                                    :model-inherited="modelInherited"
+                                    :project-model-default="Boolean(attachmentProject)"
+                                    @use-default-model="resetModel"
+                                    v-model:thinking-enabled="
+                                        thinkingEnabled
+                                    "
+                                    v-model:reasoning-effort="
+                                        reasoningEffort
+                                    "
+                                    @close="chatSettingsOpen = false"
+                                    @open-system-prompts="
+                                        openSystemPromptsFromSettings
+                                    "
+                                    @open-model-catalog="
+                                        openModelCatalogFromSettings
+                                    "
+                                    @pending-prompt-selected="
+                                        (id: string) => emit('pending-prompt-selected', id)
+                                    "
+                                    @prompt-selected="promptSelectionRevision++"
+                                    @new-agent-thread="(threadId: string) => emit('agent-thread-created', { threadId })"
+                                />
+                            </template>
+                        </ResponsiveSettingsSurface>
+                        <UButton
+                            v-else
+                            v-bind="settingsButtonProps"
+                            label="Open"
+                            type="button"
+                            aria-label="Settings"
+                            aria-haspopup="dialog"
+                            aria-expanded="false"
+                            @pointerenter="warmChatSettings"
+                            @pointerdown="warmChatSettings"
+                            @focus="warmChatSettings"
+                            @click="openChatSettings"
+                        >
+                            <UIcon :name="iconModelSettings" class="w-4 h-4" />
+                        </UButton>
+                        <template #fallback>
+                            <UButton
+                                v-bind="settingsButtonProps"
+                                label="Open"
+                                type="button"
+                                aria-label="Settings"
+                                disabled
                             >
                                 <UIcon :name="iconModelSettings" class="w-4 h-4" />
                             </UButton>
-                            <template #fallback>
-                                <UButton
-                                    v-bind="settingsButtonProps"
-                                    label="Open"
-                                    type="button"
-                                    aria-label="Settings"
-                                    disabled
-                                >
-                                    <UIcon :name="iconModelSettings" class="w-4 h-4" />
-                                </UButton>
-                            </template>
-                        </ClientOnly>
-                    </div>
-                    <AgentPermissionSelector v-if="agentMode && props.threadId && agentSession.state.modelCatalogs[props.threadId]?.permission"
-                        :key="'permission-' + props.threadId" :thread-id="props.threadId" :disabled="agentComposer.sending.value" />
-                    <AgentModelSelector v-if="agentMode && props.threadId && agentComposer.binding.value?.protocol === 'acp' && agentComposer.binding.value.agentKey !== 'simulated'"
-                        :key="props.threadId" :thread-id="props.threadId" :sending="agentComposer.sending.value" />
+                        </template>
+                    </ClientOnly>
                 </div>
-
+            </template>
+            <template #controls v-if="agentMode && props.threadId">
+                <AgentComposerControls :key="props.threadId" :controller="agentComposer" :thread-id="props.threadId" />
+            </template>
+            <template #models v-if="!agentMode">
                 <div
                     class="chat-input-composer-actions order-first flex w-full min-w-0 flex-wrap items-center gap-1"
                     v-if="toolbarComposerActions.length"
@@ -331,7 +317,7 @@
 
                 <!-- Model Selector extracted -->
                 <div
-                    v-if="!agentMode && !isMobile && containerWidth && containerWidth > 400 && selectedModel && previewModels.favoriteModels.value.length"
+                    v-if="!isMobile && containerWidth && containerWidth > 400 && selectedModel && previewModels.favoriteModels.value.length"
                     class="chat-input-model-select hidden sm:block sm:flex-1 min-w-0 sm:min-w-[200px] sm:max-w-full"
                 >
                     <component
@@ -342,63 +328,66 @@
                     />
                 </div>
 
-                <!-- Send / Stop Button -->
-                <div class="chat-input-bottom-controls-right flex items-center gap-1">
-                    <AgentContextUsage v-if="agentMode && agentComposer.thread.value?.usage"
-                        :usage="agentComposer.thread.value.usage" />
-                    <AttachmentCompatibilityPopover v-if="modelCannotReadAttachments && !streaming"
-                        ref="attachmentWarningButton" :title="attachmentWarningTitle" @choose-model="showModelCatalog = true" />
-                    <UButton v-if="showTouchQuote" key="quote" data-quote-control
-                            type="button" color="primary" class="passage-quote-button"
-                            :icon="iconQuote"
-                            @touchstart.prevent="quoteTouch.onTouchstart" @touchmove.passive="quoteTouch.onTouchmove"
-                            @touchend="quoteTouch.onTouchend($event, undefined)" @touchcancel="quoteTouch.onTouchcancel"
-                            :aria-label="alreadyQuoted ? 'Quoted' : 'Quote'"
-                            :aria-disabled="alreadyQuoted" @pointerdown.prevent @click.stop="queuePassage" />
-                    <div class="or3-view-stack">
-                        <Transition name="or3-fade" @before-leave="makeLeavingInert">
-                        <UButton
-                            class="chat-input-send-btn"
-                            v-if="!showStop"
-                            key="send"
-                            v-bind="sendButtonProps"
-                            @touchstart.passive="sendTouch.onTouchstart"
-                            @touchmove.passive="sendTouch.onTouchmove"
-                            @touchcancel="sendTouch.onTouchcancel"
-                            @touchend="sendTouch.onTouchend($event, undefined)"
-                            @click="handleSendClick"
-                            :disabled="
-                                agentMode
-                                    ? agentBlocked || !hasSendableDraft
-                                    : !!unavailableModelMessage || modelCannotReadAttachments ||
-                                        sendBusy ||
-                                        !!toolPolicyError ||
-                                        viewOnly ||
-                                        !hasSendableDraft
-                            "
-                            type="button"
-                            aria-label="Send message"
-                            :title="sendTitle"
-                            :aria-busy="sendBusy"
-                        >
-                            <UIcon :name="sendBusy ? iconLoading : iconSend" class="w-4 h-4" :class="{ 'animate-spin': sendBusy }" aria-hidden="true" />
-                        </UButton>
-                        <UButton
-                            class="chat-input-stop-btn"
-                            v-else
-                            key="stop"
-                            v-bind="stopButtonProps"
-                            @click="handleStopClick"
-                            type="button"
-                            aria-label="Stop generation"
-                        >
-                            <UIcon :name="iconStop" class="w-4 h-4" />
-                        </UButton>
-                        </Transition>
-                    </div>
+            </template>
+            <template #send>
+                <AgentContextUsage v-if="agentMode && agentComposer.thread.value?.usage"
+                    :usage="agentComposer.thread.value.usage" />
+                <AttachmentCompatibilityPopover v-if="modelCannotReadAttachments && !streaming"
+                    ref="attachmentWarningButton" :title="attachmentWarningTitle" @choose-model="showModelCatalog = true" />
+                <UButton v-if="showTouchQuote" key="quote" data-quote-control
+                        type="button" color="primary" class="passage-quote-button"
+                        :icon="iconQuote"
+                        @touchstart.prevent="quoteTouch.onTouchstart" @touchmove.passive="quoteTouch.onTouchmove"
+                        @touchend="quoteTouch.onTouchend($event, undefined)" @touchcancel="quoteTouch.onTouchcancel"
+                        :aria-label="alreadyQuoted ? 'Quoted' : 'Quote'"
+                        :aria-disabled="alreadyQuoted" @pointerdown.prevent @click.stop="queuePassage" />
+                <UButton v-if="agentMode && showStop && hasSendableDraft" v-bind="stopButtonProps" class="chat-input-stop-btn me-2 sm:me-0"
+                    type="button" aria-label="Stop generation" @click="handleStopClick">
+                    <UIcon :name="iconStop" class="w-4 h-4" />
+                </UButton>
+                <div class="or3-view-stack">
+                    <Transition name="or3-fade" @before-leave="makeLeavingInert">
+                    <UButton
+                        class="chat-input-send-btn"
+                        v-if="!showStop || (agentMode && hasSendableDraft)"
+                        key="send"
+                        v-bind="sendButtonProps"
+                        @touchstart.passive="sendTouch.onTouchstart"
+                        @touchmove.passive="sendTouch.onTouchmove"
+                        @touchcancel="sendTouch.onTouchcancel"
+                        @touchend="sendTouch.onTouchend($event, undefined)"
+                        @click="handleSendClick"
+                        :disabled="
+                            agentMode
+                                ? agentBlocked || !hasSendableDraft
+                                : !!unavailableModelMessage || modelCannotReadAttachments ||
+                                    sendBusy ||
+                                    !!toolPolicyError ||
+                                    viewOnly ||
+                                    !hasSendableDraft
+                        "
+                        type="button"
+                        aria-label="Send message"
+                        :title="sendTitle"
+                        :aria-busy="sendBusy"
+                    >
+                        <UIcon :name="sendBusy ? iconLoading : iconSend" class="w-4 h-4" :class="{ 'animate-spin': sendBusy }" aria-hidden="true" />
+                    </UButton>
+                    <UButton
+                        class="chat-input-stop-btn"
+                        v-else
+                        key="stop"
+                        v-bind="stopButtonProps"
+                        @click="handleStopClick"
+                        type="button"
+                        aria-label="Stop generation"
+                    >
+                        <UIcon :name="iconStop" class="w-4 h-4" />
+                    </UButton>
+                    </Transition>
                 </div>
-            </div>
-        </div>
+            </template>
+        </ChatComposerLayout>
 
         <!-- Attachment Thumbnails (Images + Large Text Blocks) -->
         <TransitionGroup
@@ -625,7 +614,9 @@ import { releaseAttachment, useChatInputAttachments } from '~/components/chat/ch
 import { importChatTextAttachment, type StoredAttachmentSource } from '~/components/chat/file-upload-utils';
 import { FileOriginalUnavailableError } from '~/db/files-util';
 import AttachmentCompatibilityPopover from './AttachmentCompatibilityPopover.vue';
-import { agentCommandWarning } from '~~/shared/agents/commands';
+import ChatComposerLayout from './ChatComposerLayout.vue';
+import AgentComposerNotices from '~/components/agents/AgentComposerNotices.vue';
+import AgentComposerControls from '~/components/agents/AgentComposerControls.vue';
 import AgentCommandMenu from '~/components/agents/AgentCommandMenu.vue';
 import ChatComposerShell from '~/components/chat/ChatComposerShell.vue';
 import ChatProjectChoice from '~/components/projects/ChatProjectChoice.vue';
@@ -654,18 +645,7 @@ import { sanitizeModelVariant } from '~~/shared/openrouter/model-variants';
 
 const online = useOnline();
 
-const AgentPermissionSelector = defineAsyncComponent(() => import('~/components/agents/AgentPermissionSelector.vue'));
 const AgentContextUsage = defineAsyncComponent(() => import('~/components/agents/AgentContextUsage.vue'));
-const AgentModelSelector = defineAsyncComponent(
-    () => import('~/components/agents/AgentModelSelector.vue')
-);
-const AgentConnectionBanner = defineAsyncComponent(
-    () => import('~/components/agents/AgentConnectionBanner.vue')
-);
-const AgentApprovalCard = defineAsyncComponent(
-    () => import('~/components/agents/AgentApprovalCard.vue')
-);
-
 const OpenRouterKeyModal = defineAsyncComponent(
     () => import('~/components/chat/OpenRouterKeyModal.vue')
 );
@@ -1499,6 +1479,7 @@ const {
     processStoredAttachment,
 } = useChatInputAttachments({
     maxFiles: MAX_IMAGES,
+    privateIntake: () => agentMode.value ? agentComposer.addFiles : undefined,
     ownerKey: () => props.tabId ?? props.threadId,
     onImageAdd: (attachment) => {
         emit('image-add', attachment);
@@ -1524,35 +1505,18 @@ const agentComposer = useAgentComposer({
     maxFiles: MAX_IMAGES,
     largePasteWords: policyNumber('workspaceDefaults.composer.largePasteThresholdWords', 600),
     notify: (title, description) => toast.add({ title, description, color: 'warning' }),
+    focus: () => focus(),
 });
-const { banner: agentBanner, approvals: agentApprovals, blocked: agentBlocked } = agentComposer;
+const { blocked: agentBlocked, commands: agentCommands } = agentComposer;
 const agentName = computed(() => agentComposer.binding.value?.displayName ?? 'Your agent');
 const commandMenu = ref<InstanceType<typeof AgentCommandMenu>>();
 const commandFocused = ref(false);
-const agentCommands = computed(() => agentMode.value && props.threadId
-    ? agentSession.state.modelCatalogs[props.threadId]?.commands : undefined);
-const pendingCommand = ref<{ name: string; description: string } | null>(null);
-watch([promptText, () => props.threadId, () => agentComposer.binding.value?.bindingGeneration], () => {
-    pendingCommand.value = null;
-}, { flush: 'sync' });
-
 function insertAgentCommand(text: string) {
     if (!agentMode.value) return;
     writeAgentDraft({ text, attachments: attachments.value, largeTexts: largeTextBlocks.value });
     focus();
 }
 
-function confirmAgentCommand() {
-    if (!pendingCommand.value || !agentMode.value) return;
-    pendingCommand.value = null;
-    void sendToAgent(undefined, true);
-}
-const agentHost = computed(() => agentComposer.binding.value?.hostName ?? agentSession.state.host?.hostName ?? 'your computer');
-const agentFileTypes = computed(() => {
-    const rules = agentComposer.binding.value?.capabilities.attachments;
-    const images = rules?.supported ? rules.allowedMimeTypes?.filter(type => type.startsWith('image/')) : [];
-    return [...(images ?? []), '.txt', '.md', '.csv', '.json', '.log'].join(',');
-});
 function writeAgentDraft(draft: AgentComposerDraft): void {
     pendingRestoredEditorJson = undefined;
     promptText.value = draft.text;
@@ -1571,41 +1535,7 @@ function onAgentFiles(event: Event): void {
     input.value = '';
     if (agentMode.value) void agentComposer.addFiles(files);
 }
-const agentDragging = ref(false);
-const dragging = computed(() => (agentMode.value ? agentDragging.value : isDragging.value));
-const carriesFiles = (event: DragEvent) => agentMode.value && !!event.dataTransfer?.types.includes('Files');
-const composerElement = () => composerShell.value?.rootElement;
-useEventListener(composerElement, 'dragover', (event: DragEvent) => {
-    if (!carriesFiles(event)) return;
-    event.preventDefault();
-    agentDragging.value = true;
-});
-useEventListener(composerElement, 'dragleave', (event: DragEvent) => {
-    if (!composerElement()?.contains(event.relatedTarget as globalThis.Node | null)) agentDragging.value = false;
-});
-useEventListener(composerElement, 'drop', (event: DragEvent) => {
-    agentDragging.value = false;
-    if (!carriesFiles(event)) return;
-    event.preventDefault();
-    void agentComposer.addFiles(Array.from(event.dataTransfer?.files ?? []));
-});
-watch(agentMode, (agent) => {
-    agentDragging.value = false;
-    dropZoneRef.value = agent ? null : (composerElement() ?? null);
-});
-async function signInAgent() {
-    const id = agentComposer.binding.value?.id;
-    if (!id) return;
-    const result = await agentSession.signIn(id);
-    if (!result.ok && result.error) toast.add({ title: 'Sign in on your computer', description: result.error });
-}
-async function resumeAgent() {
-    const id = agentComposer.binding.value?.id;
-    if (!id) return;
-    const result = await agentSession.setPaused(id, false);
-    if (!result.ok && result.error) toast.add({ title: result.error, color: 'warning' });
-}
-
+const dragging = isDragging;
 const failedAttachmentNames = computed(() => attachments.value
     .filter(attachment => attachment.status === 'error')
     .map(attachment => attachment.name));
@@ -2567,27 +2497,19 @@ function clearSubmittedDraft() {
 }
 
 /** Agent sends go to the connector only; no ordinary hook or payload sees them. */
-async function sendToAgent(explicitText?: string, confirmed = false): Promise<SendResult> {
+async function sendToAgent(explicitText?: string, confirmed = false, steer = false): Promise<SendResult> {
     // Programmatic and plugin sends never reach a private agent.
     if (explicitText !== undefined) return { status: 'rejected', reason: 'filtered' };
     const threadId = props.threadId!;
-    if (!confirmed && agentComposer.binding.value?.protocol === 'acp') {
-        const [word, args] = promptText.value.trim().split(/\s+/, 2);
-        const name = word?.startsWith('/') ? word.slice(1).toLowerCase() : '';
-        const warning = agentCommandWarning(name, !!args);
-        if (warning) {
-            pendingCommand.value = { name, description: warning };
-            return { status: 'rejected', reason: 'filtered' };
-        }
-    }
-    const sent = agentComposer.send();
+    if (!agentMode.value) return { status: 'rejected', reason: 'filtered' };
+    const sent = agentComposer.send(confirmed, steer);
     if (isMobile.value && editor.value?.isFocused) editor.value.view.dom.blur();
     const result = await sent;
     if (result.status === 'accepted' || result.status === 'detached') emit('agent-send', { threadId, requestId: result.requestId });
     return result;
 }
 const showStop = computed(() => agentMode.value
-    ? agentComposer.working.value && agentComposer.binding.value?.capabilities.cancellation === true
+    ? agentComposer.showStop.value
     : streaming.value);
 async function handleStopClick() {
     if (!agentMode.value) return emit('stop-stream');
@@ -2595,6 +2517,7 @@ async function handleStopClick() {
     if (!result.ok && result.error) toast.add({ title: result.error, color: 'warning' });
 }
 const sendTitle = computed(() => {
+    if (agentMode.value && agentComposer.working.value) return 'Send after this reply';
     if (agentMode.value) return agentComposer.readiness.value.message;
     return props.historyLoading ? 'Loading conversation history' : undefined;
 });
@@ -2984,7 +2907,17 @@ function reuseAgentText(text: string) {
     focus();
 }
 
-defineExpose({ reuseAgentText, setText, focus, triggerSend, sendText, insertReference, attachFile, attachStoredFile, captureDraft,
+// Reviewing a native retry must never overwrite a draft or silently repeat work.
+function reviewAgentRetry() {
+    if (!agentMode.value || agentBlocked.value || !agentCommands.value?.some(command => command.name === 'retry')) return;
+    if (hasSendableDraft.value) {
+        toast.add({ title: 'Finish or clear your draft before retrying.', color: 'warning' });
+        return;
+    }
+    agentComposer.reviewRetry();
+}
+
+defineExpose({ reviewAgentRetry, reuseAgentText, setText, focus, triggerSend, sendText, insertReference, attachFile, attachStoredFile, captureDraft,
     getSendOptions: () => ({
         model: selectedModel.value,
         modelVariant: modelVariant.value,
@@ -3030,7 +2963,7 @@ const handlePromptSelected = (id: string) => {
 };
 
 // Emit live height via useResizeObserver (VueUse handles cleanup automatically)
-import { useEventListener, useOnline, useResizeObserver } from '@vueuse/core';
+import { useOnline, useResizeObserver } from '@vueuse/core';
 import { useTouchActivation } from '~/composables/ui/useTouchActivation';
 
 const componentRootRef = ref<HTMLElement | null>(null);
@@ -3057,7 +2990,7 @@ const readEntryHeight = (entry: ResizeObserverEntry): number | null => {
 };
 
 onMounted(() => {
-    dropZoneRef.value = agentMode.value ? null : (composerShell.value?.rootElement ?? null);
+    dropZoneRef.value = composerShell.value?.rootElement ?? null;
     const inst = getCurrentInstance();
     const rootEl = inst?.proxy?.$el;
     // Hydration-mismatch recovery can leave $el pointing at a bare text

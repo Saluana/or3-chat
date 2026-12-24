@@ -8,10 +8,10 @@ const labels = (wrapper: ReturnType<typeof mount>) => wrapper.findAll('button').
 
 describe('AgentApprovalCard', () => {
     it('shows fixed Allow once and Deny labels and resolves only the first tap', async () => {
-        const wrapper = mount(AgentApprovalCard, { props: { approval: approvalRequest() } });
+        const wrapper = mount(AgentApprovalCard, { props: { approval: approvalRequest(), replyable: true } });
         // Agent-supplied option labels never rename an authorization button.
         expect(labels(wrapper)).toEqual(['Allow once', 'Deny']);
-        expect(wrapper.text()).toContain('Chat replies cannot approve actions.');
+        expect(wrapper.text()).toContain('Or reply yes or no.');
         expect(wrapper.text()).toContain('/tmp/scratch');
         await wrapper.get('[data-decision="allow"]').trigger('click');
         await wrapper.get('[data-decision="allow"]').trigger('click');
@@ -73,7 +73,8 @@ describe('AgentApprovalCard', () => {
         });
         expect(labels(wrapper)).toEqual(['Monday', 'Tuesday']);
         expect(wrapper.find('[data-decision="allow"]').exists()).toBe(false);
-        expect(wrapper.text()).toContain('not a permission request');
+        expect(wrapper.text()).toContain('has a question');
+        expect(wrapper.text()).not.toMatch(/permission|allow/i);
     });
 
     it('offers nothing once expired or resolved', () => {

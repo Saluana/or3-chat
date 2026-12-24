@@ -26,6 +26,8 @@ export interface AcpLaunchPlan {
  * (`LD_*`, `DYLD_*`, `NODE_OPTIONS`), approval overrides and `OR3_*` values.
  */
 const ALLOWED_ENV = new Set(['PATH', 'HOME', 'USER', 'LOGNAME', 'SHELL', 'LANG', 'TERM', 'TMPDIR']);
+/** The agent's own sign-in opens a browser, which needs the desktop session on Linux. */
+const SIGN_IN_ENV = new Set(['DISPLAY', 'WAYLAND_DISPLAY', 'XAUTHORITY', 'DBUS_SESSION_BUS_ADDRESS']);
 const ALLOWED_ENV_PREFIXES = ['LC_', 'XDG_'];
 /** Where each agent keeps its own configuration and sign-in. */
 const AGENT_ENV: Record<AcpAgentKey, string> = { hermes: 'HERMES_HOME', codex: 'CODEX_HOME' };
@@ -48,6 +50,7 @@ export function buildAcpLaunch(
         env: Record<string, string | undefined>;
         pathValue: string;
         homeDir?: string;
+        signIn?: boolean;
     },
 ): AcpLaunchPlan {
     const launch = reviewedLaunch(agentKey);
@@ -55,6 +58,7 @@ export function buildAcpLaunch(
     for (const [name, value] of Object.entries(options.env)) {
         const allowed =
             ALLOWED_ENV.has(name) ||
+            (options.signIn && SIGN_IN_ENV.has(name)) ||
             name === AGENT_ENV[agentKey] ||
             ALLOWED_ENV_PREFIXES.some((prefix) => name.startsWith(prefix));
         if (value !== undefined && allowed) env[name] = value;
@@ -90,8 +94,6 @@ export function enforceAcpCapabilityTruth(capabilities: AgentCapabilities): Agen
         scheduling: false,
         proactiveMessages: false,
         editableSettings: false,
-        // Hermes ACP has no clarify UI, and elicitation is not advertised to Codex.
-        questions: false,
     };
 }
 

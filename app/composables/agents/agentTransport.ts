@@ -17,6 +17,8 @@ export interface AgentEventHandlers {
     event(value: unknown): void;
     /** An unreadable or skipped event: reload state. */
     refresh(): void;
+    /** A conversation was deleted, here or in another tab. */
+    deleted(threadId: string): void;
     lost(error?: unknown): void;
     restored(): void;
 }
@@ -26,7 +28,7 @@ export type AgentRequestMethod = 'GET' | 'POST' | 'PATCH' | 'DELETE';
 export interface AgentTransport {
     clear?(forgetLink: boolean): void;
     exchange(launchNonce: string): Promise<void>;
-    request<T>(method: AgentRequestMethod, path: string, body?: unknown): Promise<T>;
+    request<T>(method: AgentRequestMethod, path: string, body?: unknown, signal?: AbortSignal): Promise<T>;
     subscribe(handlers: AgentEventHandlers, lastEventId?: number): () => void;
 }
 
@@ -57,7 +59,7 @@ export function createLoopbackTransport(identity: () => string): AgentTransport 
             throw new AgentRequestError(401, 'session_required');
     }
 
-    async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
+    async function call<T>(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
         const epoch = generation;
         checkScope(epoch);
         const auth = credentials;
@@ -69,7 +71,7 @@ export function createLoopbackTransport(identity: () => string): AgentTransport 
                 redirect: 'error',
                 cache: 'no-store',
                 signal: path.startsWith('/api/local/session/') || path === connectorApi.state() ||
-                    path === connectorApi.eventTicket() ? AbortSignal.timeout(15_000) : undefined,
+                    path === connectorApi.eventTicket() ? AbortSignal.timeout(15_000) : signal,
                 headers: {
                     Accept: 'application/json',
                     ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
@@ -96,13 +98,14 @@ export function createLoopbackTransport(identity: () => string): AgentTransport 
         if (!link || !/^\d{1,5}$/.test(link.port) || link.keys.privateKey.extractable)
             throw new AgentRequestError(401, 'session_required');
         origin = 'http://127.0.0.1:' + link.port;
-        const { challenge } = await call<{ challenge: string }>('POST', connectorApi.challenge(), {});
+        const publicKey = encodeBrowserProof(await crypto.subtle.exportKey('spki', link.keys.publicKey));
+        const { challenge } = await call<{ challenge: string }>('POST', connectorApi.challenge(), { publicKey });
         if (!/^[\w-]{43}$/.test(challenge)) throw new AgentRequestError(401, 'session_required');
         const proof = await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' },
             link.keys.privateKey, new TextEncoder().encode(challenge));
         checkScope(epoch);
         const result = await call<Credentials>('POST', connectorApi.resumeSession(), {
-            challenge, signature: encodeBrowserProof(proof),
+            publicKey, challenge, signature: encodeBrowserProof(proof),
         });
         checkScope(epoch);
         credentials = result;
@@ -115,12 +118,12 @@ export function createLoopbackTransport(identity: () => string): AgentTransport 
         await resuming;
     }
 
-    async function request<T>(method: AgentRequestMethod, path: string, body?: unknown): Promise<T> {
+    async function request<T>(method: AgentRequestMethod, path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
         const epoch = generation;
         await ensureSession(epoch);
         checkScope(epoch);
         try {
-            return await call<T>(method, path, body);
+            return await call<T>(method, path, body, signal);
         } catch (error) {
             // A restarted connector has no in-memory tab session. Retry only
             // safe reads and event subscriptions, never a send or approval.
@@ -128,7 +131,7 @@ export function createLoopbackTransport(identity: () => string): AgentTransport 
                 (method !== 'GET' && path !== connectorApi.eventTicket())) throw error;
             await ensureSession(epoch);
             checkScope(epoch);
-            return call<T>(method, path, body);
+            return call<T>(method, path, body, signal);
         }
     }
 
@@ -168,6 +171,11 @@ export function createLoopbackTransport(identity: () => string): AgentTransport 
                     catch { handlers.refresh(); }
                 };
                 source.addEventListener('reset', () => { if (!closed) handlers.refresh(); });
+                source.addEventListener('thread-deleted', (message) => {
+                    if (closed) return;
+                    try { handlers.deleted(String(JSON.parse(message.data).threadId)); }
+                    catch { handlers.refresh(); }
+                });
                 source.onerror = () => {
                     source?.close();
                     if (!closed) handlers.lost();

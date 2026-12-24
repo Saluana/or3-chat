@@ -1,13 +1,12 @@
 /** ACP v1 client over stdio for the reviewed Hermes and Codex commands. */
 
 import { randomUUID } from 'node:crypto';
-import fs from 'node:fs';
 import os from 'node:os';
 
-import { isIdentifier, isAgentUsage, type AgentCommand, type AgentModelCatalog, type AgentSessionInfo, type AgentPlanStep } from '../../contracts/index.ts';
+import { isIdentifier, isAgentUsage, type AgentAnswers, type AgentCommand, type AgentModelCatalog, type AgentSessionInfo, type AgentPlanStep } from '../../contracts/index.ts';
 import { findExecutable } from '../../catalog/executables.ts';
 import { getReviewedAgent } from '../../catalog/reviewed-catalog.ts';
-import { isWithinDirectory, prepareWorkingDirectory } from '../../catalog/working-directory.ts';
+import { prepareWorkingDirectory } from '../../catalog/working-directory.ts';
 import { AgentAdapterError, notDispatched } from '../types.ts';
 import type {
     AdapterAttachment,
@@ -23,6 +22,8 @@ import type {
     OpenSessionResult,
     SendTurnParams,
     SendTurnResult,
+    SteerOutcome,
+    SteerParams,
 } from '../types.ts';
 import {
     buildAcpLaunch,
@@ -41,13 +42,20 @@ import {
     refusalOutcome,
     visibleText,
 } from './permissions.ts';
-import type { AcpPermissionOutcome, AcpToolCall, PermissionDescription } from './permissions.ts';
+import type { AcpToolCall } from './permissions.ts';
+import { checkAnswers, describeForm, isDetachedForm, type QuestionForm } from './elicitation.ts';
+import { ReasoningStream } from './reasoning.ts';
 import { SubagentActivity } from './subagents.ts';
 import { createRedactor } from './redact.ts';
 import { collectMedia, codexImage } from './media.ts';
 
 export const ACP_PROTOCOL_VERSION = 1;
+/** The one choice on a form card. Its fields carry the answer. */
+export const FORM_SUBMIT_ID = 'submit';
 const AUTH_REQUIRED = -32000;
+const NOT_FOUND = -32002;
+const SIGN_IN_TIMEOUT_MS = 10 * 60_000;
+const DETACHED_QUESTION_MS = 7 * 24 * 60 * 60_000;
 // Permission changes have a separate, confirmed and generation-checked endpoint.
 const blockedCommand = /^(?:permissions?|mode|sandbox|approvals?|approve|deny|yolo|allow|edit[-_]?(?:policy|approval[-_]?policy)|auto[-_]?approve|config|settings)$/i;
 /** Some agents report a missing sign-in only in words, then fail with a generic error. */
@@ -76,6 +84,9 @@ export interface AcpAdapterOptions {
     /** Zero (the default) waits as long as the agent keeps working. */
     turnTimeoutMs?: number;
     permissionTimeoutMs?: number;
+    /** How long a form stays open. Longer than a permission: it has to be filled in. */
+    questionTimeoutMs?: number;
+    signInTimeoutMs?: number;
     cancelConfirmTimeoutMs?: number;
     killGraceMs?: number;
     /** Connection changes, including those while no turn is running. */
@@ -85,6 +96,7 @@ export interface AcpAdapterOptions {
 
 interface Session {
     threadId: string;
+    cwd: string;
     models: AgentModelCatalog['models'];
     currentModel?: string;
     /** Set when models come from a config option rather than `models`. */
@@ -116,16 +128,32 @@ interface Turn {
     showedProgress: boolean;
     lastMessageId?: string;
     text: string;
+    reasoning: ReasoningStream;
+    /** Messages added to this turn, by idempotency key. */
+    /** A question the agent asked without waiting, which the owner could not be shown. */
+    missedQuestion?: boolean;
     result: Promise<SendTurnResult>;
     done: Promise<void>;
     /** False when the consumer threw while taking the event. */
     emit: (body: EventBody) => boolean;
 }
 
-interface PendingPermission {
+type CardOutcome = ApprovalDecision | 'expired' | 'cancelled';
+
+/** A permission request or a form, answered with the reply its own protocol method expects. */
+interface Card {
+    /** The reply for a decision, or undefined when the decision is not valid for this card. */
+    decide: (decision: ApprovalDecision, optionId?: string, answers?: AgentAnswers) => unknown;
+    expired: unknown;
+    cancelled: unknown;
+    /** False when nobody took the card. */
+    show: (base: { approvalId: string; hostName: string; expiresAt: number }) => boolean;
+    onSettled?: (outcome: CardOutcome, reply: unknown) => void;
+}
+interface PendingCard extends Card {
     turn: Turn;
-    description: PermissionDescription;
-    settle: (outcome: ApprovalDecision | 'expired' | 'cancelled', agent: AcpPermissionOutcome) => void;
+    rpcId: number | string;
+    settle: (outcome: CardOutcome, reply: unknown) => void;
 }
 
 interface InitializeResponse {
@@ -133,8 +161,10 @@ interface InitializeResponse {
     agentCapabilities?: {
         loadSession?: boolean;
         promptCapabilities?: { image?: boolean; embeddedContext?: boolean };
-        sessionCapabilities?: { resume?: unknown; fork?: unknown };
+        sessionCapabilities?: Partial<Record<'resume' | 'fork' | 'title' | 'close' | 'delete', unknown>>;
+        auth?: { status?: unknown };
     };
+    _meta?: { steering?: { supported?: unknown } };
     agentInfo?: { name?: string; version?: string };
     authMethods?: unknown;
 }
@@ -189,10 +219,13 @@ export class AcpAdapter implements AgentAdapter {
     private transport: JsonRpcStdioTransport | undefined;
     private connecting: Promise<AgentCapabilities> | undefined;
     private config: AdapterConnectConfig | undefined;
-    private cwd = '';
     private capabilities: AgentCapabilities | undefined;
     private loadSupported = false;
     private forkSupported = false;
+    private titleSupported = false;
+    private closeSupported = false;
+    private authStatusSupported = false;
+    private authMethods: unknown;
     private readonly subagents = new SubagentActivity();
     // Both implementations can publish commands before session/new returns its id.
     private readonly earlyCommands = new Map<string, AgentCommand[]>();
@@ -205,7 +238,7 @@ export class AcpAdapter implements AgentAdapter {
     private readonly loading = new Map<string, number>();
     /** Kept across reconnects so a dispatched request is never sent twice. */
     private readonly turns = new Map<string, Turn>();
-    private readonly permissions = new Map<string, PendingPermission>();
+    private readonly permissions = new Map<string, PendingCard>();
     /** Sessions that could not be resumed. Nothing is ever sent to them. */
     private readonly failedResumes = new Set<string>();
     /** Reviewed summaries no turn has been accepted with yet. Kept across reconnects. */
@@ -258,25 +291,25 @@ export class AcpAdapter implements AgentAdapter {
     }
 
     async forkSession(sourceId: string, threadId: string): Promise<string> {
-        if (!this.forkSupported || !this.sessions.has(sourceId) || this.runningTurn(sourceId)) {
+        const source = this.sessions.get(sourceId);
+        if (!this.forkSupported || !source || this.runningTurn(sourceId)) {
             throw new AgentAdapterError('unsupported_capability', 'Cannot fork this session.');
         }
         const result = await this.assertConnected().request('session/fork', {
-            sessionId: sourceId, cwd: this.cwd, mcpServers: [],
+            sessionId: sourceId, cwd: source.cwd, mcpServers: [],
         }) as SessionResponse | null;
         const id = result?.sessionId;
         if (!result || !isIdentifier(id) || this.sessions.has(id)) {
             throw new AgentAdapterError('protocol_error', 'The agent did not return an independent session.');
         }
-        const child = this.addSession(id, threadId, result);
-        const source = this.sessions.get(sourceId);
+        const child = this.addSession(id, threadId, source.cwd, result);
         // Codex ACP v1 suppresses command updates on fork. A child's own
         // advertisement, including an empty list, always takes precedence.
-        child.commands ??= source?.commands;
+        child.commands ??= source.commands;
         try {
             // A native fork can inherit its parent's access. Never extend a grant to another thread.
             const baseline = this.agentKey === 'codex' ? 'read-only' : 'ask';
-            if (child.permission || (source?.permission && source.permission.current !== baseline)) {
+            if (child.permission || (source.permission && source.permission.current !== baseline)) {
                 await this.selectPermission(id, child, baseline);
             }
             return id;
@@ -347,7 +380,7 @@ export class AcpAdapter implements AgentAdapter {
         return this.connecting;
     }
 
-    private async start(config: AdapterConnectConfig): Promise<AgentCapabilities> {
+    private async start(config: AdapterConnectConfig, signIn = false): Promise<AgentCapabilities> {
         const allowed = ['hostName', 'workingDirectory', 'profileId'];
         if (Object.keys(config).some((key) => !allowed.includes(key))) {
             throw new AgentAdapterError('unreviewed_agent', 'Connection settings cannot choose what program runs.');
@@ -360,6 +393,7 @@ export class AcpAdapter implements AgentAdapter {
             env: baseEnv,
             pathValue: this.options.pathOverride ?? baseEnv.PATH ?? '',
             homeDir: homeDir ?? baseEnv.HOME ?? os.homedir(),
+            signIn,
         });
         this.codexHome = plan.env.CODEX_HOME;
         const executable = findExecutable(plan.command, plan.env.PATH ?? '');
@@ -377,9 +411,11 @@ export class AcpAdapter implements AgentAdapter {
             requestTimeoutMs: this.options.requestTimeoutMs,
             killGraceMs: this.options.killGraceMs,
             onNotification: (method, params) => {
-                if (this.transport === transport && method === 'session/update') this.handleUpdate(params);
+                if (this.transport !== transport) return;
+                if (method === 'session/update') this.handleUpdate(params);
+                else if (method === '$/cancel_request') this.withdraw((params as { requestId?: unknown } | null)?.requestId);
             },
-            onRequest: (method, params) => this.handleRequest(method, params),
+            onRequest: (method, params, id) => this.handleRequest(method, params, id),
             onClose: ({ expected }) => this.handleClose(transport, expected),
         });
         this.transport = transport;
@@ -389,9 +425,10 @@ export class AcpAdapter implements AgentAdapter {
             await transport.start();
             const response = (await transport.request('initialize', {
                 protocolVersion: ACP_PROTOCOL_VERSION,
-                // No filesystem or terminal forwarding.
+                // No filesystem or terminal forwarding, and no links to open in a browser.
                 clientCapabilities: {
                     fs: { readTextFile: false, writeTextFile: false }, terminal: false,
+                    elicitation: { form: {} },
                     ...(this.agentKey === 'codex' ? { subagents: {} } : {}),
                 },
                 clientInfo: { name: 'or3-agent-connector', version: '0.0.0' },
@@ -400,7 +437,7 @@ export class AcpAdapter implements AgentAdapter {
                 throw new AgentAdapterError('protocol_error', 'This agent version does not speak ACP v1.');
             }
             this.config = config;
-            this.cwd = cwd;
+            this.authMethods = response.authMethods;
             this.agentInfo = response.agentInfo;
             this.providerMissing = isProviderSetupMissing(this.agentKey, response.authMethods);
             this.capabilities = this.negotiate(response);
@@ -417,9 +454,12 @@ export class AcpAdapter implements AgentAdapter {
         const declared = response.agentCapabilities ?? {};
         const prompt = declared.promptCapabilities ?? {};
         this.loadSupported = declared.loadSession === true;
-        const fork = declared.sessionCapabilities?.fork;
-        this.forkSupported = !!fork && typeof fork === 'object';
-        const resume = declared.sessionCapabilities?.resume;
+        const session = declared.sessionCapabilities ?? {};
+        const offers = (value: unknown) => !!value && typeof value === 'object';
+        this.forkSupported = offers(session.fork);
+        this.titleSupported = offers(session.title);
+        this.closeSupported = offers(session.close);
+        this.authStatusSupported = offers(declared.auth?.status);
         const mimeTypes = (reviewed.attachments.allowedMimeTypes ?? []).filter((type) =>
             type.startsWith('image/') ? prompt.image === true : prompt.embeddedContext === true,
         );
@@ -429,7 +469,9 @@ export class AcpAdapter implements AgentAdapter {
             attachments: mimeTypes.length
                 ? { supported: true, maxBytes: reviewed.attachments.maxBytes, allowedMimeTypes: mimeTypes }
                 : { supported: false },
-            sessionResume: reviewed.sessionResume && (this.loadSupported || (typeof resume === 'object' && !!resume)),
+            sessionResume: reviewed.sessionResume && (this.loadSupported || offers(session.resume)),
+            steering: reviewed.steering === true && response._meta?.steering?.supported === true,
+            sessionDelete: reviewed.sessionDelete === true && offers(session.delete),
             // Switched on once a session actually lists models.
             modelSelection: false,
         });
@@ -454,25 +496,83 @@ export class AcpAdapter implements AgentAdapter {
         await Promise.all(running.map((turn) => turn.done));
     }
 
+    /** Only the reviewed method, only when the agent advertises it, and never one that takes a key. */
+    async signIn(config: AdapterConnectConfig, signal: AbortSignal): Promise<void> {
+        await this.stop();
+        await this.start(config, true);
+        const transport = this.assertConnected();
+        const methodId = getReviewedAgent(this.agentKey).signIn?.methodId;
+        const offered = Array.isArray(this.authMethods) && this.authMethods.some((method) => {
+            const { id, type } = (method ?? {}) as { id?: unknown; type?: unknown };
+            return id === methodId && (type === undefined || type === 'agent');
+        });
+        if (!methodId || !offered) {
+            throw new AgentAdapterError('sign_in_unavailable', 'This agent cannot sign in from OR3.');
+        }
+        try {
+            await transport.request('authenticate', { methodId }, {
+                timeoutMs: this.options.signInTimeoutMs ?? SIGN_IN_TIMEOUT_MS, signal,
+            });
+            if (this.authStatusSupported) {
+                // The answer also names accounts. Only the state is read.
+                const status = await transport.request('auth/status', {}, { signal }) as { state?: unknown } | null;
+                if (status?.state === 'unauthenticated') throw new Error('unauthenticated');
+            }
+        } catch {
+            throw new AgentAdapterError('sign_in_failed', 'Sign-in did not finish.');
+        }
+    }
+
+    async renameSession(remoteSessionId: string, title: string): Promise<void> {
+        if (this.titleSupported) {
+            await this.assertConnected().request('session/set_title', { sessionId: remoteSessionId, title });
+        }
+    }
+
+    async closeSession(remoteSessionId: string): Promise<void> {
+        const running = this.runningTurn(remoteSessionId);
+        if (running) this.requestCancel(running);
+        if (this.closeSupported && this.sessions.has(remoteSessionId)) {
+            await this.assertConnected().request('session/close', { sessionId: remoteSessionId }).catch(() => {});
+        }
+        if (running) await this.settled(running);
+        if (this.runningTurn(remoteSessionId)) throw new AgentAdapterError('agent_still_running', 'The agent has not stopped yet.');
+        this.sessions.delete(remoteSessionId);
+        this.earlyCommands.delete(remoteSessionId);
+        this.pendingSummaries.delete(remoteSessionId);
+        this.failedResumes.delete(remoteSessionId);
+    }
+
+    async deleteSession(remoteSessionId: string): Promise<void> {
+        const transport = this.assertConnected();
+        if (!this.capabilities?.sessionDelete) {
+            throw new AgentAdapterError('unsupported_capability', 'This agent keeps its own copy.');
+        }
+        try {
+            await transport.request('session/delete', { sessionId: remoteSessionId });
+        } catch (error) {
+            // Already gone is what was asked for.
+            if (!(error instanceof JsonRpcError && error.code === NOT_FOUND)) throw this.describeFailure(error);
+        }
+    }
+
     async openSession(params: OpenSessionParams): Promise<OpenSessionResult> {
         const transport = this.assertConnected();
-        let cwd: string;
-        try {
-            cwd = fs.realpathSync.native(params.cwd);
-        } catch {
-            throw new AgentAdapterError('unconfirmed_working_directory', 'The working folder does not exist.');
-        }
-        if (!isWithinDirectory(cwd, this.cwd)) {
-            throw new AgentAdapterError('unconfirmed_working_directory', 'That folder was not confirmed for this agent.');
-        }
+        const cwd = prepareWorkingDirectory(params.workingDirectory, { homeDir: this.options.homeDir });
 
         const resumeSupported = this.capabilities!.sessionResume;
         const { resumeSessionId, threadId } = params;
         // The composer may have opened this session to show its models before
         // the first prompt. Empty sessions need not survive a connector restart.
+        let replaced: Session | undefined;
         if (!resumeSessionId) {
             for (const [remoteSessionId, session] of this.sessions) {
-                if (session.threadId === threadId) return { remoteSessionId, resumed: false, resumeSupported };
+                if (session.threadId !== threadId) continue;
+                if (session.cwd === cwd) return { remoteSessionId, resumed: false, resumeSupported };
+                // A session cannot change folder. This one has had no message, so start it again there.
+                await this.closeSession(remoteSessionId);
+                replaced = session;
+                break;
             }
         }
         if (resumeSessionId) {
@@ -497,7 +597,7 @@ export class AcpAdapter implements AgentAdapter {
                         wasSessionLoaded(this.agentKey, loaded, this.loading.get(resumeSessionId) ?? 0)
                     ) {
                         this.failedResumes.delete(resumeSessionId);
-                        this.addSession(resumeSessionId, threadId, loaded ?? {});
+                        this.addSession(resumeSessionId, threadId, cwd, loaded ?? {});
                         // After a cold restart the caller still holds a summary no turn has delivered.
                         const pending = params.summaryContext?.trim();
                         if (pending) this.pendingSummaries.set(resumeSessionId, pending);
@@ -533,10 +633,30 @@ export class AcpAdapter implements AgentAdapter {
         if (this.sessions.has(created.sessionId)) {
             throw new AgentAdapterError('protocol_error', 'The agent reused a session that is already open.');
         }
-        const session = this.addSession(created.sessionId, threadId, created);
+        const session = this.addSession(created.sessionId, threadId, cwd, created);
+        if (replaced) await this.carryOver(created.sessionId, session, replaced);
         const summary = params.summaryContext?.trim();
         if (summary) this.pendingSummaries.set(created.sessionId, summary);
         return { remoteSessionId: created.sessionId, resumed: false, resumeSupported };
+    }
+
+    /** A new folder keeps the choices the owner already made for this conversation. */
+    private async carryOver(sessionId: string, session: Session, from: Session): Promise<void> {
+        const transport = this.assertConnected();
+        const offered = (options: { id: string }[] | undefined, id: string | undefined) => !!options?.some(o => o.id === id);
+        try {
+            if (offered(session.models, from.currentModel)) await this.selectModel(transport, session, sessionId, from.currentModel!);
+            const effort = from.effort?.current;
+            if (session.effortConfigId && effort !== session.effort?.current && offered(session.effort?.options, effort)) {
+                this.applyConfig(sessionId, session, (await transport.request('session/set_config_option', {
+                    sessionId, configId: session.effortConfigId, value: effort,
+                }) as SessionResponse | null) ?? {});
+            }
+            if (from.permission) await this.selectPermission(sessionId, session, from.permission.current);
+        } catch (error) {
+            this.sessions.delete(sessionId);
+            throw this.describeFailure(error);
+        }
     }
 
     async sendTurn(params: SendTurnParams): Promise<SendTurnResult> {
@@ -565,8 +685,7 @@ export class AcpAdapter implements AgentAdapter {
         if (this.runningTurn(params.remoteSessionId)) {
             return notDispatched('not_sent', 'The agent is still working on the previous message.');
         }
-        const command = /^\s*\/([\w-]+)(?=\s|$)/.exec(params.text)?.[1];
-        if (command && blockedCommand.test(command)) {
+        if (this.changesAccess(params.text)) {
             return notDispatched('not_sent', 'Use the permission selector to change access.');
         }
         let attachments: unknown[];
@@ -594,6 +713,7 @@ export class AcpAdapter implements AgentAdapter {
             thinking: false,
             showedProgress: false,
             text: '',
+            reasoning: new ReasoningStream(this.redact, (delta) => turn.emit({ type: 'reasoning.delta', delta })),
             result: Promise.resolve({ accepted: false, completed: false }),
             done: new Promise<void>((resolve) => (markDone = resolve)),
             emit: (body) => {
@@ -621,6 +741,45 @@ export class AcpAdapter implements AgentAdapter {
             markDone();
         });
         return turn.result;
+    }
+
+    private changesAccess(text: string): boolean {
+        const command = /^\s*\/([\w-]+)(?=\s|$)/.exec(text)?.[1];
+        return !!command && blockedCommand.test(command);
+    }
+
+    async steerTurn(params: SteerParams): Promise<SteerOutcome> {
+        const turn = this.turns.get(params.requestId);
+        const transport = this.assertConnected();
+        if (!this.capabilities?.steering) throw new AgentAdapterError('unsupported_capability', 'This agent cannot be steered.');
+        if (this.changesAccess(params.text)) {
+            throw new AgentAdapterError('unsupported_capability', 'Use the permission selector to change access.');
+        }
+        if (!turn || turn.remoteSessionId !== params.remoteSessionId || turn.status !== 'running' ||
+            !turn.dispatched || turn.cancelRequested) return 'not_running';
+        const prompt = [
+            ...(params.text ? [{ type: 'text', text: params.text }] : []),
+            ...this.attachmentBlocks(params.attachments ?? []),
+        ];
+        return this.steer(transport, params.remoteSessionId, prompt);
+    }
+
+    private async steer(transport: JsonRpcStdioTransport, sessionId: string, prompt: unknown[]): Promise<SteerOutcome> {
+        let outcome: unknown;
+        try {
+            // Without `promptRequired`, a turn that just ended would start again behind OR3's back.
+            const result = await transport.request('_session/steering', {
+                sessionId, prompt, _meta: { steering: { idleBehavior: 'promptRequired' } },
+            }) as { outcome?: unknown } | null;
+            outcome = result?.outcome;
+        } catch (error) {
+            if (error instanceof TransportClosedError || error instanceof RequestTimeoutError) return 'unconfirmed';
+            throw this.describeFailure(error);
+        }
+        if (outcome === 'injected') return 'sent';
+        if (outcome === 'promptRequired') return 'not_running';
+        if (outcome === 'failed') throw new AgentAdapterError('protocol_error', 'The agent did not take the message.');
+        return 'unconfirmed';
     }
 
     private async runTurn(
@@ -679,6 +838,7 @@ export class AcpAdapter implements AgentAdapter {
 
     private finishTurn(session: Session, turn: Turn, stopReason: string | undefined): SendTurnResult {
         this.accept(turn);
+        turn.reasoning.flush();
         this.settlePermissions(turn);
         session.toolCalls.clear();
         this.endProgress(turn);
@@ -710,6 +870,15 @@ export class AcpAdapter implements AgentAdapter {
                 stopReason,
             });
         }
+        if (turn.missedQuestion) {
+            turn.emit({
+                type: 'message.complete',
+                messageId: `${turn.remoteSessionId}:${turn.requestId}:question`,
+                role: 'system',
+                text: 'The agent asked a question that OR3 can’t show. Ask it to write the question in the chat.',
+                finalOnly: true,
+            });
+        }
         turn.status = 'completed';
         turn.emit({ type: 'turn.state', state: 'completed' });
         return { accepted: true, completed: true };
@@ -720,6 +889,7 @@ export class AcpAdapter implements AgentAdapter {
         const streamed = !!turn.text;
         const needsAuth = isAuthFailure(error, turn);
         if (streamed && !needsAuth) this.accept(turn);
+        turn.reasoning.flush();
         this.settlePermissions(turn);
         session.toolCalls.clear();
         this.endProgress(turn);
@@ -783,6 +953,12 @@ export class AcpAdapter implements AgentAdapter {
             return { requested: false, confirmed: turn?.status === 'cancelled' };
         }
         this.requestCancel(turn);
+        await this.settled(turn);
+        return { requested: true, confirmed: (turn.status as Turn['status']) === 'cancelled' };
+    }
+
+    /** Wait a bounded time for a turn that was asked to stop. */
+    private async settled(turn: Turn): Promise<void> {
         let timer: NodeJS.Timeout | undefined;
         await Promise.race([
             turn.done,
@@ -791,7 +967,6 @@ export class AcpAdapter implements AgentAdapter {
             }),
         ]);
         clearTimeout(timer);
-        return { requested: true, confirmed: (turn.status as Turn['status']) === 'cancelled' };
     }
 
     private requestCancel(turn: Turn): void {
@@ -807,12 +982,12 @@ export class AcpAdapter implements AgentAdapter {
         approvalId: string;
         decision: ApprovalDecision;
         selectedOptionId?: string;
+        answers?: AgentAnswers;
     }): Promise<boolean> {
         const pending = this.permissions.get(params.approvalId);
-        if (!pending) return false;
-        const outcome = decisionOutcome(pending.description, params.decision, params.selectedOptionId);
-        if (!outcome) return false;
-        pending.settle(params.decision, outcome);
+        const reply = pending?.decide(params.decision, params.selectedOptionId, params.answers);
+        if (!pending || !reply) return false;
+        pending.settle(params.decision, reply);
         return true;
     }
 
@@ -827,91 +1002,153 @@ export class AcpAdapter implements AgentAdapter {
         return turn.status === 'running' ? 'running' : 'uncertain';
     }
 
-    private async handleRequest(method: string, params: unknown): Promise<unknown> {
-        if (method !== 'session/request_permission') {
+    private async handleRequest(method: string, params: unknown, rpcId: number | string): Promise<unknown> {
+        const form = method === 'elicitation/create';
+        if (!form && method !== 'session/request_permission') {
             throw new JsonRpcError(-32601, 'This client does not support that method.');
         }
-        const cancelled = { outcome: { outcome: 'cancelled' } };
-        const request = (params ?? {}) as { sessionId?: string; toolCall?: AcpToolCall; options?: unknown };
+        const request = (params ?? {}) as { sessionId?: string; mode?: unknown; toolCall?: AcpToolCall; options?: unknown };
+        if (form && ((request.mode ?? 'form') !== 'form' || !request.sessionId)) {
+            throw new JsonRpcError(-32602, 'This client only shows forms that belong to a session.');
+        }
+        const cancelled = form ? { action: 'cancel' } : { outcome: { outcome: 'cancelled' } };
         const turn = request.sessionId ? this.runningTurn(request.sessionId) : undefined;
         const session = request.sessionId ? this.sessions.get(request.sessionId) : undefined;
-        if (!turn || !session || turn.cancelRequested) return cancelled;
+        const open = turn && session && !turn.cancelRequested;
+        if (form && isDetachedForm(params)) {
+            if (open) this.showForm(turn, params);
+            // An error only closes the request. An answer would start a turn OR3 never asked for.
+            throw new JsonRpcError(-32800, 'The answer follows as a message.');
+        }
+        if (!open) return cancelled;
+        if (form) return this.askForm(turn, rpcId, params, cancelled);
 
         const known = request.toolCall?.toolCallId ? session.toolCalls.get(request.toolCall.toolCallId) : undefined;
         const description = describePermission(mergeToolCall(known, request.toolCall), request.options, this.redact);
         if (!description) return cancelled;
-        turn.toolActivity = true;
-        this.accept(turn);
 
-        // Nobody can answer a question this agent was not negotiated to ask: decline it now.
-        if (description.kind === 'question' && !this.capabilities?.questions) {
-            turn.showedProgress = true;
-            turn.emit({
-                type: 'progress.update',
-                label: oneLine(`Declined a question OR3 cannot show: ${description.action}`),
-                active: true,
-            });
-            return cancelled;
-        }
-
-        const approvalId = `perm-${randomUUID()}`;
-        const ttl = this.options.permissionTimeoutMs ?? 55_000;
-        const expiresAt = Date.now() + ttl;
-        const hostName = this.config!.hostName;
-
-        return new Promise((resolve) => {
-            const timer = setTimeout(
-                () => this.permissions.get(approvalId)?.settle('expired', refusalOutcome(description)),
-                ttl,
-            );
-            this.permissions.set(approvalId, {
-                turn,
-                description,
-                settle: (outcome, agent) => {
-                    if (!this.permissions.delete(approvalId)) return;
-                    clearTimeout(timer);
-                    turn.emit({
-                        type: 'approval.resolved',
-                        approvalId,
-                        outcome,
-                        ...(agent.outcome === 'selected' ? { selectedOptionId: agent.optionId } : {}),
-                    });
-                    // With no reject option, the only way to refuse is to stop the turn.
-                    const refused = outcome === 'deny' || outcome === 'expired';
-                    if (refused && description.kind === 'approval' && agent.outcome === 'cancelled') {
-                        this.requestCancel(turn);
-                    }
-                    resolve({ outcome: agent });
-                },
-            });
-            let delivered: boolean;
-            if (description.kind === 'approval') {
-                delivered = turn.emit({
+        const refusal = { outcome: refusalOutcome(description) };
+        return this.ask(turn, rpcId, this.options.permissionTimeoutMs ?? 55_000, {
+            decide: (decision, optionId) => {
+                const outcome = decisionOutcome(description, decision, optionId);
+                return outcome && { outcome };
+            },
+            expired: refusal,
+            cancelled,
+            // With no reject option, the only way to refuse is to stop the turn.
+            onSettled: (outcome, reply) => {
+                const refused = outcome === 'deny' || outcome === 'expired';
+                const stops = (reply as typeof refusal).outcome.outcome === 'cancelled';
+                if (refused && description.kind === 'approval' && stops) this.requestCancel(turn);
+            },
+            show: (base) => description.kind === 'approval'
+                ? turn.emit({
                     type: 'approval.request',
                     kind: 'approval',
-                    approvalId,
+                    ...base,
                     action: description.action,
                     target: description.target,
-                    hostName,
-                    expiresAt,
                     options: description.options,
                     canAllowOnce: description.canAllowOnce,
                     canDeny: description.canDeny,
-                });
-            } else {
-                delivered = turn.emit({
+                })
+                : turn.emit({
                     type: 'question.prompt',
                     kind: 'question',
-                    approvalId,
+                    ...base,
                     prompt: description.action,
-                    hostName,
-                    expiresAt,
                     options: description.options,
-                });
-            }
-            // A card nobody received could only time out.
-            if (!delivered) this.permissions.get(approvalId)?.settle('cancelled', refusalOutcome(description));
+                }),
         });
+    }
+
+    /** The form, or undefined after telling the owner why it was declined. */
+    private readForm(turn: Turn, params: unknown) {
+        turn.toolActivity = true;
+        this.accept(turn);
+        const form = describeForm(params, this.redact);
+        if (form && form !== 'secret') return form;
+        turn.showedProgress = true;
+        turn.emit({
+            type: 'progress.update',
+            label: form ? 'Declined a question that asked for a password or key' : 'Declined a question OR3 cannot show',
+            active: true,
+        });
+        return undefined;
+    }
+
+    private formEvent(form: QuestionForm) {
+        return {
+            type: 'question.prompt' as const,
+            kind: 'question' as const,
+            hostName: this.config!.hostName,
+            prompt: form.message,
+            options: [{ optionId: FORM_SUBMIT_ID, label: 'Send', kind: 'allow_once' as const, selectable: true }],
+            form: form.fields,
+        };
+    }
+
+    /** A question the agent isn't waiting on. It outlives this turn, so nothing here keeps track of it. */
+    private showForm(turn: Turn, params: unknown): void {
+        const form = this.readForm(turn, params);
+        if (!form) turn.missedQuestion = true;
+        else turn.emit({
+            ...this.formEvent(form), approvalId: `ask-${randomUUID()}`, expiresAt: Date.now() + DETACHED_QUESTION_MS, detached: true,
+        });
+    }
+
+    /** Answers are information for the agent. They never grant a permission. */
+    private askForm(turn: Turn, rpcId: number | string, params: unknown, cancelled: unknown): unknown {
+        const form = this.readForm(turn, params);
+        if (!form) return cancelled;
+        const limit = this.options.questionTimeoutMs ?? 24 * 60 * 60_000;
+        return this.ask(turn, rpcId, Math.min(limit, form.timeoutMs ?? limit), {
+            decide: (decision, optionId, answers) => {
+                if (decision === 'deny') return { action: 'decline' };
+                const content = decision === 'answer' && optionId === FORM_SUBMIT_ID && checkAnswers(form.fields, answers);
+                if (!content) return undefined;
+                for (const { id, noteFor } of form.fields) {
+                    const other = noteFor && id in content && !(noteFor in content) && form.others.get(noteFor);
+                    if (other) content[noteFor] = other;
+                }
+                return { action: 'accept', content };
+            },
+            expired: cancelled,
+            cancelled,
+            show: (base) => turn.emit({ ...this.formEvent(form), ...base }),
+        });
+    }
+
+    private ask(turn: Turn, rpcId: number | string, ttl: number, card: Card): Promise<unknown> {
+        turn.toolActivity = true;
+        this.accept(turn);
+        const approvalId = `perm-${randomUUID()}`;
+        return new Promise((resolve) => {
+            const timer = setTimeout(() => this.permissions.get(approvalId)?.settle('expired', card.expired), ttl);
+            this.permissions.set(approvalId, {
+                ...card,
+                turn,
+                rpcId,
+                settle: (outcome, reply) => {
+                    if (!this.permissions.delete(approvalId)) return;
+                    clearTimeout(timer);
+                    turn.emit({ type: 'approval.resolved', approvalId, outcome });
+                    card.onSettled?.(outcome, reply);
+                    resolve(reply);
+                },
+            });
+            // A card nobody received could only time out.
+            if (!card.show({ approvalId, hostName: this.config!.hostName, expiresAt: Date.now() + ttl })) {
+                this.permissions.get(approvalId)?.settle('cancelled', card.expired);
+            }
+        });
+    }
+
+    /** The agent stopped waiting for an answer. */
+    private withdraw(rpcId: unknown): void {
+        for (const pending of this.permissions.values()) {
+            if (pending.rpcId === rpcId) return pending.settle('cancelled', pending.cancelled);
+        }
     }
 
     private handleUpdate(params: unknown): void {
@@ -991,6 +1228,7 @@ export class AcpAdapter implements AgentAdapter {
                 }
                 if (typeof content.text !== 'string' || !content.text) return;
                 turn.thinking = false;
+                turn.reasoning.flush();
                 // Codex can stream a preamble and a separate answer in one turn.
                 // Preserve the paragraph break without splitting chunks of the same message.
                 const nextMessage = update.messageId && turn.lastMessageId && update.messageId !== turn.lastMessageId;
@@ -1009,11 +1247,18 @@ export class AcpAdapter implements AgentAdapter {
                 return;
             }
             case 'agent_thought_chunk':
-                // Progress alone can precede an authentication rejection.
-                if (turn.thinking) return;
-                turn.thinking = true;
-                turn.showedProgress = true;
-                turn.emit({ type: 'progress.update', label: 'Thinking', active: true });
+                // Thinking can precede an authentication rejection, so it does not accept the turn.
+                if (!turn.thinking) {
+                    turn.thinking = true;
+                    turn.showedProgress = true;
+                    turn.emit({ type: 'progress.update', label: 'Thinking', active: true });
+                }
+                {
+                    const content = update.content as { type?: unknown; text?: unknown } | undefined;
+                    if (content?.type === 'text' && typeof content.text === 'string') {
+                        turn.reasoning.push(content.text, typeof update.messageId === 'string' ? update.messageId : undefined);
+                    }
+                }
                 return;
             case 'plan': {
                 if (!Array.isArray(update.entries)) return;
@@ -1033,6 +1278,7 @@ export class AcpAdapter implements AgentAdapter {
                 turn.toolActivity = true;
                 this.accept(turn);
                 turn.thinking = false;
+                turn.reasoning.flush();
                 const { sessionUpdate: _type, ...changes } = update as SessionUpdate & AcpToolCall;
                 const call = mergeToolCall(session.toolCalls.get(update.toolCallId), changes);
                 session.toolCalls.set(update.toolCallId, call);
@@ -1061,8 +1307,8 @@ export class AcpAdapter implements AgentAdapter {
                 turn.emit({
                     type: 'tool.activity',
                     toolCallId: update.toolCallId,
-                    title: oneLine(String(call.title ?? 'Tool')),
-                    ...(call.kind ? { toolKind: oneLine(String(call.kind), 64) } : {}),
+                    title: oneLine(this.redact(String(call.title ?? 'Tool'))),
+                    ...(call.kind ? { toolKind: oneLine(this.redact(String(call.kind)), 64) } : {}),
                     status: TOOL_STATUS[call.status as keyof typeof TOOL_STATUS] ?? 'pending',
                 });
                 return;
@@ -1086,7 +1332,7 @@ export class AcpAdapter implements AgentAdapter {
     /** Cancel open decisions, for one turn or for all of them. */
     private settlePermissions(turn?: Turn): void {
         for (const pending of [...this.permissions.values()]) {
-            if (!turn || pending.turn === turn) pending.settle('cancelled', { outcome: 'cancelled' });
+            if (!turn || pending.turn === turn) pending.settle('cancelled', pending.cancelled);
         }
     }
 
@@ -1129,8 +1375,8 @@ export class AcpAdapter implements AgentAdapter {
         return undefined;
     }
 
-    private addSession(sessionId: string, threadId: string, response: SessionResponse): Session {
-        const session: Session = { threadId, models: [], toolCalls: new Map(), commands: this.earlyCommands.get(sessionId) };
+    private addSession(sessionId: string, threadId: string, cwd: string, response: SessionResponse): Session {
+        const session: Session = { threadId, cwd, models: [], toolCalls: new Map(), commands: this.earlyCommands.get(sessionId) };
         this.earlyCommands.delete(sessionId);
         if (Array.isArray(response.modes?.availableModes)) {
             session.modeDescriptions = new Map();

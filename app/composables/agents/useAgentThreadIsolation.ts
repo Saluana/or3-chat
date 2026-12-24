@@ -6,7 +6,7 @@
  */
 import { computed, toValue, type MaybeRefOrGetter } from 'vue';
 import { checkAgentAttachments, evaluateAgentSendReadiness } from '~~/shared/agents/readiness';
-import type { AgentTurnBannerState } from '~~/shared/agents/types';
+import { detectedCardId, type AgentTurnBannerState } from '~~/shared/agents/types';
 import { useAgentSession, type AgentSession } from './useAgentSession';
 
 export { checkAgentAttachments, evaluateAgentSendReadiness };
@@ -58,8 +58,13 @@ export function useAgentThreadIsolation(
                 };
             case 'paused':
                 return { kind: 'paused', hostPaused: session.state.host?.paused };
-            case 'sign_in':
-                return { kind: 'sign_in' };
+            case 'sign_in': {
+                const card = binding.value && session.cardFor(binding.value);
+                const id = card && detectedCardId(card);
+                if (id && session.state.signingIn === id) return { kind: 'sign_in', signingIn: true };
+                const own = !card?.signIn?.methodId || session.state.manualSignIn[id!];
+                return { kind: 'sign_in', command: own ? card?.signIn?.displayCommand : undefined };
+            }
             case 'not_connected':
                 return { kind: 'disconnected' };
             default:

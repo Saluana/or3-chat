@@ -1,6 +1,7 @@
 /**
  * The loopback endpoint the OR3 connector on this computer calls: who the agent
- * is, which session a chat would use, its credential and the owner's replies.
+ * is, which session a chat would use, its credential, the owner's replies and
+ * their decisions on permission requests.
  * Its address and a per-start secret are published in an owner-only file, so no
  * gateway token is ever shared.
  */
@@ -76,6 +77,8 @@ export async function startOr3PeerServer({ channel, directory, log }) {
     },
     reply: (body) => channel.deliverReply(body),
     "reply-status": ({ bindingId, requestId }) => channel.lookupReply(bindingId, requestId),
+    approvals: ({ bindingId, requestId }) => channel.pendingApprovals({ bindingId, requestId }),
+    decide: (body) => channel.decideApproval(body),
     diagnostics: () => channel.diagnostics(),
   };
 

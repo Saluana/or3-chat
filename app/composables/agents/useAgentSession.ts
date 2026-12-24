@@ -6,7 +6,7 @@
  * Every async result checks `scopeEpoch`, so work captured before a logout,
  * disconnect or workspace switch is dropped instead of applied or replayed.
  */
-import { computed, nextTick, reactive, type ComputedRef } from 'vue';
+import { computed, nextTick, reactive, shallowRef, type ComputedRef } from 'vue';
 import {
     isAgentEvent,
     isSafeErrorCode,
@@ -15,26 +15,33 @@ import {
     type AgentModelCatalog,
     type AgentMedia,
     type AgentPlanStep,
+    type AgentReasoning,
+    type SafeErrorCode,
     type TurnRecord,
 } from '../../../packages/agent-connector/src/contracts';
 import { connectorApi } from '~~/shared/agents/connector-api';
 import { buildNeedsYouItems } from '~~/shared/agents/needs-you';
 import { checkAgentAttachments, evaluateAgentSendReadiness } from '~~/shared/agents/readiness';
 import { createRuntimeUuid } from '~~/shared/runtime-id';
-import type {
-    AgentActivity,
-    AgentBinding,
-    AgentHostState,
-    AgentMessage,
-    AgentThread,
-    AgentTurn,
-    ApprovalRequest,
-    DetectedAgentCard,
-    DeviceScope,
-    NeedsYouItem,
-    PairingInvitation,
-    TrustedDevice,
-    TurnState,
+import {
+    detectedCardId,
+    type AgentActivity,
+    type AgentAnswer,
+    type AgentAnswers,
+    type AgentBinding,
+    type AgentDraft,
+    type AgentHostState,
+    type AgentMessage,
+    type AgentQueuedMessage,
+    type AgentThread,
+    type AgentTurn,
+    type ApprovalRequest,
+    type DetectedAgentCard,
+    type DeviceScope,
+    type NeedsYouItem,
+    type PairingInvitation,
+    type TrustedDevice,
+    type TurnState,
 } from '~~/shared/agents/types';
 import { getActiveWorkspaceId, subscribeActiveWorkspaceDb } from '~/db/client';
 import { getLocalWorkspaceSession } from '~/composables/auth/useLocalWorkspaceSession';
@@ -56,20 +63,35 @@ export type AgentSessionStatus =
     | 'unavailable'
     | 'disabled';
 
-export interface AgentDraft {
-    text: string;
-    attachments: unknown[];
-    largeTexts: unknown[];
-}
-
 export type AgentActionResult<T = object> =
     | ({ ok: true } & T)
-    | { ok: false; error: string };
+    | { ok: false; error: string; code?: SafeErrorCode; /** Null when no answer arrived. */ status?: number | null };
 
 export interface AgentSendResult {
-    outcome: 'accepted' | 'uncertain' | 'rejected' | 'stale';
+    /** `queued` is safe in the connector, waiting or held. */
+    outcome: 'accepted' | 'queued' | 'uncertain' | 'rejected' | 'stale';
     requestId?: string;
     error?: string;
+}
+
+/** One line that says what was answered. */
+function answerSummary(form: NonNullable<ApprovalRequest['form']>, answers: AgentAnswers) {
+    return form.flatMap(({ id, options }) => {
+        const value = answers[id];
+        if (value === undefined || value === '') return [];
+        if (typeof value === 'boolean') return value ? 'Yes' : 'No';
+        return [value].flat().map(item => options?.find(option => option.value === item)?.label ?? String(item));
+    }).join(', ');
+}
+
+/** Two messages in one box, in the order they were written. */
+export function joinDrafts<Draft extends AgentDraft>(a: Draft, b: Draft): Draft {
+    return {
+        ...a,
+        text: [a.text, b.text].filter(text => text.trim()).join('\n\n'),
+        attachments: [...a.attachments, ...b.attachments],
+        largeTexts: [...a.largeTexts, ...b.largeTexts],
+    };
 }
 
 export interface AgentSessionState {
@@ -86,6 +108,10 @@ export interface AgentSessionState {
     /** Calls are scoped to a turn, even when an agent reuses a tool id. */
     plans: Record<string, { seq: number; entries: AgentPlanStep[] }>;
     activityByRequest: Record<string, AgentActivity[]>;
+    /** The agent's thinking, by request. */
+    reasoning: Record<string, string>;
+    /** Messages written while the agent was busy, by thread. */
+    queue: Record<string, AgentQueuedMessage[]>;
     progress: Record<string, string | undefined>;
     modelCatalogs: Record<string, AgentModelCatalog>;
     modelBusy: Record<string, boolean>;
@@ -95,8 +121,14 @@ export interface AgentSessionState {
     devices: TrustedDevice[];
     pairing: PairingInvitation | null;
     deciding: Record<string, boolean>;
+    /** What the owner answered, in this tab. The connector keeps only that they did. */
+    answers: Record<string, string>;
     decisionErrors: Record<string, string>;
     activeThreadId: string | null;
+    /** The detected agent whose own sign-in page is open. */
+    signingIn: string | null;
+    /** Agents that turned out to need their own sign-in command. */
+    manualSignIn: Record<string, boolean>;
 }
 
 /** Opaque ids seen this page load, so a cleared session still isolates them. */
@@ -119,6 +151,8 @@ function emptyState(status: AgentSessionStatus): AgentSessionState {
         messages: {},
         activityByRequest: Object.create(null) as AgentSessionState['activityByRequest'],
         plans: Object.create(null) as AgentSessionState['plans'],
+        reasoning: Object.create(null) as AgentSessionState['reasoning'],
+        queue: {},
         progress: {},
         modelCatalogs: {},
         modelBusy: {},
@@ -128,10 +162,15 @@ function emptyState(status: AgentSessionStatus): AgentSessionState {
         devices: [],
         pairing: null,
         deciding: {},
+        answers: {},
         decisionErrors: {},
         activeThreadId: null,
+        signingIn: null,
+        manualSignIn: {},
     };
 }
+
+type MessageEvent = Extract<AgentEvent, { type: 'message.complete' }>;
 
 /** What `GET /api/state` answers. Approvals and turns come with each thread. */
 export interface ConnectorState {
@@ -150,10 +189,22 @@ export interface ConnectorState {
 export interface ConnectorThreadDetail {
     lastEventId?: number;
     thread?: AgentThread;
-    messages: Extract<AgentEvent, { type: 'message.complete' }>[];
+    messages: MessageEvent[];
+    reasoning?: AgentReasoning[];
+    partials?: (AgentReasoning & { timestamp: number })[];
     activity?: Extract<AgentEvent, { type: 'tool.activity' }>[];
     turns: TurnRecord[];
     approvals: ApprovalRequest[];
+    queue?: AgentQueuedMessage[];
+    queueRevision?: number;
+}
+type QueueReply = Pick<ConnectorThreadDetail, 'queue' | 'queueRevision'>;
+
+function decodeBase64(data: string) {
+    const raw = atob(data);
+    const bytes = new Uint8Array(raw.length);
+    for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
+    return bytes;
 }
 
 function encodeAttachment(file: File): Promise<{ name: string; mimeType: string; dataBase64: string }> {
@@ -191,13 +242,59 @@ export function createAgentSession(options: AgentSessionOptions) {
     const state = reactive(emptyState(transport ? 'idle' : 'launcher')) as AgentSessionState;
     /** Not rendered, so kept out of reactivity. */
     const drafts = new Map<string, AgentDraft>();
+    /** The last message given back to a chat after its composer closed. */
+    const returnedDraft = shallowRef<{ threadId: string; draft: AgentDraft; first: boolean }>();
+    /** What this tab wrote, so Edit brings back previews too. Other tabs rebuild it from the connector. */
+    const queuedDrafts = new Map<string, { threadId: string; draft: AgentDraft }>();
+    const queueSeen = new Map<string, number>();
+    /** Shown while the agent decides whether to take it. */
+    const outgoing = new Map<string, AgentQueuedMessage>();
+    /** Queue rows with a request under way, so a second tap does nothing. */
+    const changing = new Set<string>();
+    /** Half-written answers, by question. They outlast scrolling away and switching chats. */
+    const answerDrafts = new Map<string, Record<string, AgentAnswer | undefined>>();
     const seenEvents = new Set<string>();
     const sending = new Set<string>();
+    /** Deleted conversations. Late events and reads must not bring them back. */
+    const removed = new Set<string>();
+    const removalListeners = new Set<(threadId: string) => void>();
+    let signInAttempt: AbortController | undefined;
     // History and SSE share the connector's journal sequence. A history read
     // must never rewind a newer reply, turn or permission decision.
     const historyThrough = new Map<string, number>();
     const turnSeq = new Map<string, number>();
     const approvalSeq = new Map<string, number>();
+    /** Live text that a slower history read may not contain yet. */
+    const replyTail = new Map<string, { seq: number; delta: string }[]>();
+    const reasoningTail = new Map<string, { seq: number; delta: string }[]>();
+    const panes = new Map<symbol, string>();
+    const defaultPane = Symbol();
+    const visible = (id: string) => (typeof document === 'undefined' || !document.hidden) &&
+        [...panes.values()].includes(id);
+    let refreshTimer: ReturnType<typeof setTimeout> | undefined;
+    let refreshing = false;
+    let refreshAgain = false;
+
+    function scheduleRefresh() {
+        if (refreshTimer) return;
+        if (refreshing) {
+            refreshAgain = true;
+            return;
+        }
+        const epoch = scopeEpoch;
+        refreshTimer = setTimeout(async () => {
+            refreshTimer = undefined;
+            refreshing = true;
+            await refresh();
+            if (!current(epoch)) return;
+            refreshing = false;
+            if (refreshAgain) {
+                refreshAgain = false;
+                scheduleRefresh();
+            }
+        }, 50);
+    }
+
     let lastSeq = 0;
     let snapshotSeq: number | undefined;
     let unsubscribe: (() => void) | null = null;
@@ -216,12 +313,14 @@ export function createAgentSession(options: AgentSessionOptions) {
         state.bindings.find((b) => b.id === bindingId)?.hostName ?? state.host?.hostName ?? 'your computer';
 
     function setThreads(threads: AgentThread[]) {
+        threads = threads.filter(t => !removed.has(t.id));
         const existing = new Map(state.threads.map(t => [t.id, t]));
         for (const thread of threads) {
             knownAgentThreadIds.add(thread.id);
             const live = existing.get(thread.id);
             if (live && (live.infoSeq ?? 0) > (thread.infoSeq ?? 0)) {
-                Object.assign(thread, { infoSeq: live.infoSeq, usage: live.usage, title: live.title });
+                const { infoSeq, usage, title, titleLocked, workingDirectory } = live;
+                Object.assign(thread, { infoSeq, usage, title, titleLocked, workingDirectory });
             }
         }
         state.threads = threads;
@@ -241,7 +340,7 @@ export function createAgentSession(options: AgentSessionOptions) {
         const linked = new Set(state.bindings.map((b) => b.id));
         setThreads(snapshot.threads.filter((t) => linked.has(t.bindingId)));
         state.pastBindings = snapshot.pastBindings ?? [];
-        state.pastThreads = snapshot.pastThreads ?? [];
+        state.pastThreads = (snapshot.pastThreads ?? []).filter(t => !removed.has(t.id));
         for (const thread of state.pastThreads) knownAgentThreadIds.add(thread.id);
         state.detected = detectedCards(snapshot.catalog);
         state.detection = Array.isArray(snapshot.catalog) ? 'ready' : 'unavailable';
@@ -260,11 +359,12 @@ export function createAgentSession(options: AgentSessionOptions) {
         else if (calls[index]!.seq < seq) calls[index] = call;
     }
 
-    function applyInfo(threadId: string, seq: number, info: Pick<Partial<AgentThread>, 'title' | 'usage'>) {
+    function applyInfo(threadId: string, seq: number, info: Pick<Partial<AgentThread>, 'title' | 'usage' | 'workingDirectory'>) {
         const thread = state.threads.find(t => t.id === threadId);
         if (!thread || (thread.infoSeq ?? 0) >= seq) return;
         if (info.title) thread.title = info.title;
         if (info.usage) thread.usage = info.usage;
+        if (info.workingDirectory) thread.workingDirectory = info.workingDirectory;
         thread.infoSeq = seq;
     }
 
@@ -272,13 +372,33 @@ export function createAgentSession(options: AgentSessionOptions) {
         if ((state.plans[requestId]?.seq ?? -1) < seq) state.plans[requestId] = { seq, entries };
     }
 
+    const toMessage = (event: MessageEvent, threadId: string): AgentMessage => ({
+        id: event.messageId,
+        threadId,
+        requestId: event.requestId,
+        role: event.role,
+        content: event.content,
+        attachmentNames: event.attachmentNames,
+        media: event.media,
+        createdAt: event.timestamp,
+        incomplete: event.incomplete === true,
+    });
+
     function applyDetail(threadId: string, detail: ConnectorThreadDetail) {
+        if (removed.has(threadId)) return;
         if (detail.thread?.id === threadId) applyInfo(threadId, detail.thread.infoSeq ?? 0, detail.thread);
         for (const event of detail.activity ?? []) {
             if (event.threadId === threadId) applyToolActivity(event);
         }
         const through = detail.lastEventId ?? 0;
         if (through < (historyThrough.get(threadId) ?? 0)) return;
+        if (detail.thread?.id === threadId) {
+            const thread = state.threads.find(t => t.id === threadId);
+            if (thread && detail.thread.errorCode) thread.errorCode = detail.thread.errorCode;
+            // History may reach the pane before the corresponding SSE completion.
+            if (thread && through > (snapshotSeq ?? 0) && through >= lastSeq)
+                thread.unreadCount = detail.thread.unreadCount;
+        }
         historyThrough.set(threadId, through);
         // A lost POST response leaves only the idempotency key in this tab.
         // Match that key exactly, even for two consecutive identical prompts.
@@ -286,22 +406,18 @@ export function createAgentSession(options: AgentSessionOptions) {
             if (turn.idempotencyKey !== turn.requestId && state.turns[turn.idempotencyKey]?.threadId === threadId)
                 adoptRequestId(threadId, turn.idempotencyKey, turn.requestId);
         }
-        const messages = detail.messages.map((m) => ({
-            id: m.messageId,
-            threadId,
-            requestId: m.requestId,
-            role: m.role,
-            content: m.content,
-            attachmentNames: m.attachmentNames,
-            media: m.media,
-            createdAt: m.timestamp,
-            incomplete: m.incomplete === true,
-        }));
+        for (const { requestId, text } of detail.reasoning ?? []) {
+            const newer = (reasoningTail.get(requestId) ?? []).filter(part => part.seq > through);
+            reasoningTail.set(requestId, newer);
+            state.reasoning[requestId] = text + newer.map(part => part.delta).join('');
+        }
+        const messages = detail.messages.map(m => toMessage(m, threadId));
         const ids = new Set(messages.map(m => m.id));
         const echoed = new Set(messages.filter(m => m.role === 'user').map(m => m.requestId));
         const finished = new Set(messages.filter(m => m.role === 'assistant').map(m => m.requestId));
         // Journal messages are append-only. Keep newer live rows, including
         // unresolved local sends, until their durable counterparts appear.
+        for (const id of finished) if (id) replyTail.delete(id);
         const pending = (state.messages[threadId] ?? []).filter(m => {
             if (ids.has(m.id)) return false;
             if (m.id.startsWith('local:')) return !echoed.has(m.requestId);
@@ -309,6 +425,15 @@ export function createAgentSession(options: AgentSessionOptions) {
             return true;
         });
         state.messages[threadId] = [...messages, ...pending];
+        for (const { requestId, text, timestamp } of detail.partials ?? []) {
+            if (state.messages[threadId].some(m => m.requestId === requestId && m.role === 'assistant' && !m.streaming)) continue;
+            const newer = (replyTail.get(requestId) ?? []).filter(part => part.seq > through);
+            replyTail.set(requestId, newer);
+            upsertMessage({
+                id: `stream:${requestId}`, requestId, threadId, role: 'assistant', streaming: true,
+                content: text + newer.map(part => part.delta).join(''), createdAt: timestamp,
+            });
+        }
         for (const turn of detail.turns) {
             const seq = turn.lastConfirmedSeq ?? through;
             if (seq < (turnSeq.get(turn.requestId) ?? 0)) continue;
@@ -323,6 +448,7 @@ export function createAgentSession(options: AgentSessionOptions) {
         if (through >= (approvalSeq.get(threadId) ?? 0)) {
             state.approvals = [...state.approvals.filter(a => a.threadId !== threadId), ...detail.approvals];
         }
+        applyQueue(threadId, detail);
     }
 
     function upsertMessage(message: AgentMessage, replaces?: (existing: AgentMessage) => boolean) {
@@ -337,7 +463,11 @@ export function createAgentSession(options: AgentSessionOptions) {
             }
         }
         if (index >= 0) list[index] = { ...list[index]!, ...message };
-        else list.push(message);
+        else {
+            // A message sent into a running reply comes before that reply, here as in the saved history.
+            const reply = message.role === 'user' && !message.requestId ? list.findIndex(m => m.streaming) : -1;
+            list.splice(reply < 0 ? list.length : reply, 0, message);
+        }
         state.messages[message.threadId] = list;
     }
 
@@ -371,53 +501,69 @@ export function createAgentSession(options: AgentSessionOptions) {
         lastSeq = Math.max(lastSeq, event.seq);
         const { threadId, requestId } = event;
         knownAgentThreadIds.add(threadId);
+        if (removed.has(threadId)) return;
+        if ((!state.threads.some(t => t.id === threadId) && !state.pastThreads.some(t => t.id === threadId)) ||
+            (event.type === 'connection.status' && !state.bindings.some(b => b.id === event.bindingId)))
+            scheduleRefresh();
         // A snapshot may contain a completion before its queued SSE deltas.
         if (event.seq > 0 && event.seq <= (historyThrough.get(threadId) ?? 0) &&
-            ['message.complete', 'turn.state', 'approval.request', 'question.prompt', 'approval.resolved'].includes(event.type)) return;
+            ['message.delta', 'message.complete', 'reasoning.delta', 'turn.state', 'approval.request', 'question.prompt', 'approval.resolved'].includes(event.type)) return;
         if (['approval.request', 'question.prompt', 'approval.resolved'].includes(event.type))
             approvalSeq.set(threadId, event.seq);
         switch (event.type) {
             case 'message.delta': {
                 const id = `stream:${requestId ?? threadId}`;
-                if (requestId && state.messages[threadId]?.some(m => m.requestId === requestId &&
-                    m.role === 'assistant' && m.id !== id)) break;
-                const existing = state.messages[threadId]?.find((m) => m.id === id);
+                // Keep the array and row identity stable across deltas. A completed
+                // reply replaces this row, so late deltas still hit the replay guard.
+                const rows = state.messages[threadId];
+                const tail = rows?.at(-1);
+                const existing = tail?.id === id ? tail : rows?.find(m => m.id === id);
+                if (requestId) {
+                    const parts = replyTail.get(requestId) ?? [];
+                    parts.push({ seq: event.seq, delta: event.delta });
+                    replyTail.set(requestId, parts);
+                }
+                if (existing) {
+                    existing.content += event.delta;
+                    break;
+                }
+                if (requestId && rows?.some(m => m.requestId === requestId &&
+                    m.role === 'assistant')) break;
                 upsertMessage({
                     id,
                     threadId,
                     requestId,
                     role: 'assistant',
-                    content: (existing?.content ?? '') + event.delta,
-                    createdAt: existing?.createdAt ?? event.timestamp,
+                    content: event.delta,
+                    createdAt: event.timestamp,
                     streaming: true,
                 });
                 break;
             }
+            case 'reasoning.delta': {
+                if (!requestId) break;
+                state.reasoning[requestId] = (state.reasoning[requestId] ?? '') + event.delta;
+                const tail = reasoningTail.get(requestId);
+                if (tail) tail.push({ seq: event.seq, delta: event.delta });
+                else reasoningTail.set(requestId, [{ seq: event.seq, delta: event.delta }]);
+                break;
+            }
             case 'message.complete': {
+                if (requestId && event.role === 'assistant') replyTail.delete(requestId);
                 upsertMessage(
-                    {
-                        id: event.messageId,
-                        threadId,
-                        requestId,
-                        role: event.role,
-                        content: event.content,
-                        attachmentNames: event.attachmentNames,
-                        media: event.media,
-                        createdAt: event.timestamp,
-                        streaming: false,
-                        incomplete: event.incomplete === true,
-                    },
+                    { ...toMessage(event, threadId), streaming: false },
                     (m) =>
                         m.role === event.role &&
                         !!requestId &&
                         m.requestId === requestId &&
                         (m.id === `stream:${requestId}` || m.id === `local:${requestId}`)
                 );
+                if (state.queue[threadId]) showQueue(threadId, state.queue[threadId]!);
                 const thread = state.threads.find((t) => t.id === threadId);
                 if (thread) thread.updatedAt = Math.max(thread.updatedAt, event.timestamp);
-                if (thread && event.role === 'assistant') {
-                    if (state.activeThreadId === threadId) void markRead(threadId);
-                    else thread.unreadCount += 1;
+                if (thread && event.role === 'assistant' && !event.incomplete && !thread.muted) {
+                    if (visible(threadId)) void markRead(threadId);
+                    else if (event.seq > (snapshotSeq ?? 0)) thread.unreadCount += 1;
                 }
                 break;
             }
@@ -458,6 +604,10 @@ export function createAgentSession(options: AgentSessionOptions) {
                 break;
             }
             case 'turn.state':
+                if (event.reason === 'session_resume_failed') {
+                    const thread = state.threads.find(t => t.id === threadId);
+                    if (thread) thread.errorCode = event.reason;
+                }
                 setTurn(threadId, event.requestId, event.state, event.errorMessage ?? event.reason, event.seq);
                 break;
             case 'connection.status': {
@@ -502,13 +652,15 @@ export function createAgentSession(options: AgentSessionOptions) {
             if (!current(epoch)) return false;
             // Only threads that are open or waiting for the owner are loaded.
             const wanted = new Set(snapshot.needsYou.flatMap((item) => item.threadId ?? []));
-            if (state.activeThreadId) wanted.add(state.activeThreadId);
+            for (const id of panes.values()) wanted.add(id);
             for (const turn of Object.values(state.turns)) {
                 if (['stored', 'dispatched', 'agent_accepted', 'uncertain'].includes(turn.state)) wanted.add(turn.threadId);
             }
-            await Promise.all(state.threads.filter((t) => wanted.has(t.id)).map((t) => loadMessages(t.id, true)));
+            const loaded = await Promise.all(state.threads.filter(t => wanted.has(t.id)).map(async t =>
+                await loadMessages(t.id, true) ? t.id : undefined));
             if (!current(epoch)) return false;
             state.status = 'ready';
+            for (const id of loaded) if (id && state.threads.find(t => t.id === id)?.unreadCount) void markRead(id);
             return true;
         } catch (error) {
             if (current(epoch)) retryConnection(error);
@@ -517,18 +669,51 @@ export function createAgentSession(options: AgentSessionOptions) {
     }
 
     /** Frees attachment previews here, so no composer has to stay subscribed. */
-    function releaseDrafts() {
-        for (const draft of drafts.values()) {
-            for (const file of draft.attachments as { url?: string }[]) {
-                if (file.url?.startsWith('blob:')) URL.revokeObjectURL(file.url);
-            }
+    function releaseDraft(draft?: AgentDraft) {
+        for (const file of (draft?.attachments ?? []) as { url?: string }[]) {
+            if (file.url?.startsWith('blob:')) URL.revokeObjectURL(file.url);
         }
-        drafts.clear();
+    }
+
+    function forgetThread(threadId: string) {
+        if (removed.has(threadId)) return;
+        removed.add(threadId);
+        state.threads = state.threads.filter(t => t.id !== threadId);
+        state.pastThreads = state.pastThreads.filter(t => t.id !== threadId);
+        const requests = new Set((state.messages[threadId] ?? []).flatMap(m => m.requestId ?? []));
+        for (const turn of Object.values(state.turns)) if (turn.threadId === threadId) requests.add(turn.requestId);
+        for (const requestId of requests) {
+            for (const map of [state.turns, state.plans, state.activityByRequest, state.reasoning]) delete map[requestId];
+            turnSeq.delete(requestId);
+            reasoningTail.delete(requestId);
+            replyTail.delete(requestId);
+        }
+        releaseDraft(drafts.get(threadId));
+        drafts.delete(threadId);
+        releaseQueued(threadId);
+        queueSeen.delete(threadId);
+        for (const map of [state.messages, state.queue, state.progress, state.modelCatalogs, state.modelBusy]) delete map[threadId];
+        historyThrough.delete(threadId);
+        approvalSeq.delete(threadId);
+        for (const { approvalId } of state.approvals.filter(a => a.threadId === threadId)) {
+            delete state.deciding[approvalId];
+            delete state.decisionErrors[approvalId];
+            delete state.answers[approvalId];
+            answerDrafts.delete(approvalId);
+        }
+        state.approvals = state.approvals.filter(a => a.threadId !== threadId);
+        for (const [pane, id] of panes) if (id === threadId) panes.delete(pane);
+        state.activeThreadId = [...panes.values()].at(-1) ?? null;
+        for (const listener of removalListeners) listener(threadId);
     }
 
     /** Drop every private byte now. Pending work can no longer apply. */
     function disconnect(reason: 'disabled' | 'logout' | 'scope' | 'user' = 'user') {
         scopeEpoch++;
+        panes.clear();
+        clearTimeout(refreshTimer);
+        refreshTimer = undefined;
+        refreshing = refreshAgain = false;
         clearTimeout(reconnectTimer);
         retryDelay = 1000;
         connecting = false;
@@ -536,7 +721,18 @@ export function createAgentSession(options: AgentSessionOptions) {
         if (reason === 'disabled') authorizationGeneration++;
         unsubscribe?.();
         unsubscribe = null;
-        releaseDrafts();
+        signInAttempt?.abort();
+        signInAttempt = undefined;
+        for (const draft of drafts.values()) releaseDraft(draft);
+        drafts.clear();
+        releaseQueued();
+        queueSeen.clear();
+        outgoing.clear();
+        changing.clear();
+        answerDrafts.clear();
+        reasoningTail.clear();
+        replyTail.clear();
+        removed.clear();
         seenEvents.clear();
         sending.clear();
         historyThrough.clear();
@@ -563,7 +759,8 @@ export function createAgentSession(options: AgentSessionOptions) {
             unsubscribe?.();
             unsubscribe = transport.subscribe({
                 event: (value) => current(epoch) && applyEvent(value),
-                refresh: () => current(epoch) && void refresh(),
+                refresh: () => current(epoch) && scheduleRefresh(),
+                deleted: (threadId) => current(epoch) && forgetThread(threadId),
                 lost: (error) => current(epoch) && retryConnection(error),
                 restored: () => { if (current(epoch)) retryDelay = 1000; },
             }, snapshotSeq);
@@ -579,23 +776,29 @@ export function createAgentSession(options: AgentSessionOptions) {
         }
     }
 
-    /** One mutation with scope checks and plain failure text. */
+    /** One mutation with scope checks and plain failure text. `explain` names codes whose own text says more. */
     async function mutate<T>(
         method: Exclude<AgentRequestMethod, 'GET'>,
         path: string,
         body: unknown,
-        failure: string
+        failure: string,
+        { explain = [], signal }: { explain?: SafeErrorCode[]; signal?: AbortSignal } = {}
     ): Promise<AgentActionResult<{ value: T }>> {
         if (!transport || (state.status !== 'ready' && state.status !== 'reconnecting')) {
             return { ok: false, error: 'The connector on this computer isn’t reachable.' };
         }
         const epoch = scopeEpoch;
         try {
-            const value = await transport.request<T>(method, path, body);
+            const value = await transport.request<T>(method, path, body, signal);
             if (!current(epoch)) return { ok: false, error: '' };
             return { ok: true, value };
-        } catch {
-            return { ok: false, error: current(epoch) ? failure : '' };
+        } catch (error) {
+            if (!current(epoch) || signal?.aborted) return { ok: false, error: '' };
+            const code = error instanceof AgentRequestError && isSafeErrorCode(error.code) ? error.code : undefined;
+            return {
+                ok: false, error: code && explain.includes(code) ? safeErrors[code] : failure, code,
+                status: error instanceof AgentRequestError ? error.status : null,
+            };
         }
     }
 
@@ -652,9 +855,187 @@ export function createAgentSession(options: AgentSessionOptions) {
         }
     }
 
+    function messageProblem(binding: AgentBinding, text: string, files: File[]): string | undefined {
+        const check = checkAgentAttachments(binding.capabilities, files, binding.displayName);
+        if (!check.ok) return check.message;
+        if (!text && !files.length) return 'Write a message first.';
+        return text.length > 64_000 ? 'Keep the message and attached text under 64,000 characters.' : undefined;
+    }
+
+    function releaseQueued(threadId?: string, keep: AgentQueuedMessage[] = []) {
+        for (const [id, kept] of queuedDrafts) {
+            if ((threadId && kept.threadId !== threadId) || keep.some(item => item.id === id)) continue;
+            releaseDraft(kept.draft);
+            queuedDrafts.delete(id);
+        }
+    }
+
+    function showQueue(threadId: string, items: AgentQueuedMessage[]) {
+        // Its message may arrive before the queue is read again.
+        const kept = items.filter(item => !state.messages[threadId]?.some(m => m.id === item.id));
+        const leaving = outgoing.get(threadId);
+        if (leaving && !kept.some(item => item.id === leaving.id)) kept.push(leaving);
+        if (kept.length) state.queue[threadId] = kept;
+        else delete state.queue[threadId];
+        releaseQueued(threadId, kept);
+    }
+
+    /** The connector owns the queue. A read that started before a newer one is ignored. */
+    function applyQueue(threadId: string, { queue, queueRevision = 0 }: QueueReply) {
+        if (!queue || removed.has(threadId) || queueRevision < (queueSeen.get(threadId) ?? 0)) return;
+        queueSeen.set(threadId, queueRevision);
+        showQueue(threadId, queue);
+    }
+
+    /** Errors worth more than "try again". */
+    const sendProblems: SafeErrorCode[] = ['agent_offline', 'agent_paused', 'host_paused', 'needs_auth', 'queue_full',
+        'result_unconfirmed', 'session_resume_failed', 'stale_authority'];
+
+    /** Sending on is the owner's decision to continue after an unknown result. It repeats nothing. */
+    async function continueAfterUncertain(threadId: string): Promise<string | undefined> {
+        if (activeTurn(threadId)?.state !== 'uncertain') return undefined;
+        const result = await settleTurn(threadId, 'acknowledge');
+        return !result.ok && activeTurn(threadId)?.state === 'uncertain' ? result.error || safeErrors.result_unconfirmed : undefined;
+    }
+
+    async function changeQueued(method: 'POST' | 'DELETE', threadId: string, id: string, failure: string) {
+        const binding = bindingFor(threadId);
+        if (!binding || changing.has(id)) return { ok: false as const, error: '' };
+        changing.add(id);
+        try {
+            return await changeQueuedOnce(binding, method, threadId, id, failure);
+        } finally {
+            changing.delete(id);
+        }
+    }
+
+    async function changeQueuedOnce(binding: AgentBinding, method: 'POST' | 'DELETE', threadId: string, id: string, failure: string) {
+        const blocked = method === 'POST' && await continueAfterUncertain(threadId);
+        if (blocked) return { ok: false as const, error: blocked };
+        const result = await mutate<QueueReply & { message?: { text: string; attachments: { name: string; mimeType: string; dataBase64: string }[] } }>(
+            method, method === 'POST' ? connectorApi.sendQueued(threadId, id) : connectorApi.queued(threadId, id), authority(binding), failure,
+            { explain: sendProblems });
+        if (result.ok) {
+            applyQueue(threadId, result.value);
+            return result;
+        }
+        await loadMessages(threadId);
+        // Another tab, or the end of the reply, got there first. The chat already shows how it went.
+        return result.status === 404 ? { ...result, error: '' } : result;
+    }
+
+    /** The owner's choice for a held message. While the agent is working, it goes next. */
+    const sendQueued = (threadId: string, id: string): Promise<AgentActionResult> =>
+        changeQueued('POST', threadId, id, 'Couldn’t send that message. Try again.');
+
+    /** Takes a message back out, to edit it or to remove it. */
+    async function takeQueued(threadId: string, id: string): Promise<AgentActionResult<{ draft?: AgentDraft; text: string; files: File[]; restore?: () => Promise<boolean> }>> {
+        const epoch = scopeEpoch;
+        // Taken first: a refresh must not free previews that are about to be shown again.
+        const kept = queuedDrafts.get(id);
+        const rows = state.queue[threadId] ?? [];
+        const index = rows.findIndex(entry => entry.id === id);
+        const item = rows[index];
+        const before = rows[index + 1]?.id;
+        queuedDrafts.delete(id);
+        const result = await changeQueued('DELETE', threadId, id, 'Couldn’t open that message. Try again.');
+        if (!result.ok || !result.value.message) {
+            if (!current(epoch)) {
+                releaseDraft(kept?.draft);
+                return { ok: false, error: '' };
+            }
+            // Without an answer it may be out already, and this is then the only copy.
+            const lost = !result.ok && result.error && (result.status === null || (result.status ?? 0) >= 500);
+            const sent = state.messages[threadId]?.some(m => m.id === id);
+            if (lost && item && !sent && (state.status !== 'ready' || !state.queue[threadId]?.some(entry => entry.id === id)))
+                return { ok: true, draft: kept?.draft, text: item.text, files: [] };
+            if (kept) queuedDrafts.set(id, kept);
+            return result.ok ? { ok: false, error: '' } : result;
+        }
+        const { text, attachments } = result.value.message;
+        return {
+            ok: true, draft: kept?.draft, text,
+            async restore() {
+                const binding = bindingFor(threadId);
+                if (!current(epoch) || !binding || removed.has(threadId)) return true;
+                const restored = await mutate<QueueReply>('POST', connectorApi.restoreQueued(threadId, id), {
+                    ...authority(binding), idempotencyKey: id, text, attachments, before, unsure: item?.state === 'unsure',
+                }, 'Couldn’t restore the queue.');
+                if (!current(epoch)) return true;
+                if (restored.ok) applyQueue(threadId, restored.value);
+                else await loadMessages(threadId);
+                return !current(epoch) || state.queue[threadId]?.some(row => row.id === id) === true ||
+                    state.messages[threadId]?.some(row => row.id === id) === true;
+            },
+            files: kept ? [] : attachments.map(file => new File([decodeBase64(file.dataBase64)], file.name, { type: file.mimeType })),
+        };
+    }
+
+    /** Queue by default. Only an explicit steer may join the running turn. */
+    async function sendWhileWorking(
+        threadId: string,
+        input: { text: string; files?: File[]; draft: AgentDraft; steer?: boolean }
+    ): Promise<AgentSendResult> {
+        const binding = bindingFor(threadId);
+        const turn = activeTurn(threadId);
+        if (!transport || !binding || !turn || turn.state === 'uncertain') return sendMessage(threadId, input);
+        const text = input.text.trim();
+        const files = input.files ?? [];
+        const error = messageProblem(binding, text, files);
+        if (error) return { outcome: 'rejected', error };
+        if (sending.has(threadId)) return { outcome: 'rejected', error: 'Still sending your last message.' };
+        const id = createId();
+        const epoch = scopeEpoch;
+        const gone = () => !current(epoch) || removed.has(threadId);
+        /** Where the message is now, whatever became of the answer. */
+        const found = (): AgentSendResult | undefined => {
+            if (state.messages[threadId]?.some(m => m.id === id)) return { outcome: 'accepted', requestId: id };
+            if (!state.queue[threadId]?.some(item => item.id === id)) return undefined;
+            queuedDrafts.set(id, { threadId, draft: input.draft });
+            return { outcome: 'queued', requestId: id };
+        };
+        /** From here on the connector, or the caller, knows where it is. */
+        const landed = () => {
+            outgoing.delete(threadId);
+            showQueue(threadId, (state.queue[threadId] ?? []).filter(item => item.id !== id || item.state !== 'sending'));
+        };
+        sending.add(threadId);
+        outgoing.set(threadId, { id, text, fileNames: files.map(file => file.name), state: 'sending' });
+        showQueue(threadId, state.queue[threadId] ?? []);
+        try {
+            const attachments = files.length ? await Promise.all(files.map(encodeAttachment)) : undefined;
+            if (gone()) return { outcome: 'stale' };
+            const result = await transport.request<QueueReply & { outcome: 'sent' | 'queued'; message?: MessageEvent }>(
+                'POST', connectorApi.queue(threadId), { text, attachments, steer: input.steer, idempotencyKey: id, ...authority(binding) });
+            if (gone()) return { outcome: 'stale' };
+            landed();
+            if (result.message) upsertMessage(toMessage(result.message, threadId));
+            applyQueue(threadId, result);
+            return found() ?? { outcome: 'accepted', requestId: id };
+        } catch (failure) {
+            if (gone()) return { outcome: 'stale' };
+            landed();
+            if (!(failure instanceof AgentRequestError))
+                return { outcome: 'rejected', error: 'Couldn’t read an attachment. Remove it and try again.' };
+            const refused = `${binding.displayName} didn’t accept that message. Your draft is kept.`;
+            if (failure.status !== null && failure.status < 500) return { outcome: 'rejected', error: explained(failure) ?? refused };
+            // It may have arrived even though the answer did not.
+            const checked = await loadMessages(threadId);
+            if (gone()) return { outcome: 'stale' };
+            return found() ?? { outcome: 'rejected', error: checked ? refused
+                : `Lost contact with ${binding.hostName}. Your draft is kept; check the chat before sending it again.` };
+        } finally {
+            if (current(epoch)) sending.delete(threadId);
+        }
+    }
+
+    const explained = ({ code }: AgentRequestError) =>
+        isSafeErrorCode(code) && sendProblems.includes(code) ? safeErrors[code] + ' Your draft is kept.' : undefined;
+
     async function sendMessage(
         threadId: string,
-        input: { text: string; files?: File[] }
+        input: { text: string; files?: File[]; draft?: AgentDraft },
+        localId = createId()
     ): Promise<AgentSendResult> {
         const binding = bindingFor(threadId);
         const readiness = evaluateAgentSendReadiness({
@@ -667,11 +1048,9 @@ export function createAgentSession(options: AgentSessionOptions) {
             return { outcome: 'rejected', error: readiness.message ?? 'This agent isn’t connected here.' };
         }
         const files = input.files ?? [];
-        const check = checkAgentAttachments(binding.capabilities, files, binding.displayName);
-        if (!check.ok) return { outcome: 'rejected', error: check.message };
         const text = input.text.trim();
-        if (!text && !files.length) return { outcome: 'rejected', error: 'Write a message first.' };
-        if (text.length > 64_000) return { outcome: 'rejected', error: 'Keep the message and attached text under 64,000 characters.' };
+        const problem = messageProblem(binding, text, files);
+        if (problem) return { outcome: 'rejected', error: problem };
         if (state.modelBusy[threadId]) return { outcome: 'rejected', error: 'Wait for the agent to finish updating this session.' };
         if (sending.has(threadId)) return { outcome: 'rejected', error: 'Still sending your last message.' };
         sending.add(threadId);
@@ -687,7 +1066,14 @@ export function createAgentSession(options: AgentSessionOptions) {
             }
             if (!current(epoch)) return { outcome: 'stale' };
         }
-        const localId = createId();
+        if (activeTurn(threadId)?.state === 'uncertain') {
+            const blocked = await continueAfterUncertain(threadId);
+            if (!current(epoch)) return { outcome: 'stale' };
+            if (blocked) {
+                sending.delete(threadId);
+                return { outcome: 'rejected', error: blocked };
+            }
+        }
         upsertMessage({
             id: `local:${localId}`,
             threadId,
@@ -698,8 +1084,12 @@ export function createAgentSession(options: AgentSessionOptions) {
             createdAt: now(),
         });
         setTurn(threadId, localId, 'stored');
+        const forgetLocal = () => {
+            delete state.turns[localId];
+            state.messages[threadId] = (state.messages[threadId] ?? []).filter((m) => m.id !== `local:${localId}`);
+        };
         try {
-            const response = await transport.request<{ turn?: TurnRecord } | null>('POST', connectorApi.messages(threadId), {
+            const response = await transport.request<({ turn?: TurnRecord; outcome?: string; message?: MessageEvent } & QueueReply) | null>('POST', connectorApi.messages(threadId), {
                 text,
                 attachments,
                 idempotencyKey: localId,
@@ -707,6 +1097,15 @@ export function createAgentSession(options: AgentSessionOptions) {
                 bindingGeneration: binding.bindingGeneration,
             });
             if (!current(epoch)) return { outcome: 'stale', requestId: localId };
+            if (response?.outcome) {
+                // A reply this tab hadn't heard of is running, so the message joined it or its queue.
+                forgetLocal();
+                if (response.message) upsertMessage(toMessage(response.message, threadId));
+                applyQueue(threadId, response);
+                if (!state.queue[threadId]?.some(item => item.id === localId)) return { outcome: 'accepted', requestId: localId };
+                if (input.draft) queuedDrafts.set(localId, { threadId, draft: input.draft });
+                return { outcome: 'queued', requestId: localId };
+            }
             const requestId = response?.turn?.requestId ?? localId;
             if (requestId !== localId) adoptRequestId(threadId, localId, requestId);
             // Events may already be ahead of this response.
@@ -718,9 +1117,9 @@ export function createAgentSession(options: AgentSessionOptions) {
             if (!current(epoch)) return { outcome: 'stale', requestId: localId };
             const status = error instanceof AgentRequestError ? error.status : null;
             if (status !== null && status >= 400 && status < 500) {
-                delete state.turns[localId];
-                state.messages[threadId] = (state.messages[threadId] ?? []).filter((m) => m.id !== `local:${localId}`);
-                return { outcome: 'rejected', error: `${binding.displayName} didn’t accept that message. Your draft is kept.` };
+                forgetLocal();
+                return { outcome: 'rejected', error: explained(error as AgentRequestError)
+                    ?? `${binding.displayName} didn’t accept that message. Your draft is kept.` };
             }
             // It may have arrived. Never send it again on our own.
             // A concurrent history read may already have matched this send.
@@ -792,7 +1191,7 @@ export function createAgentSession(options: AgentSessionOptions) {
     }
 
     /** Resolves at most once per request; concurrent taps are ignored. */
-    async function decide(approvalId: string, optionId: string): Promise<AgentActionResult> {
+    async function decide(approvalId: string, optionId: string, answers?: AgentAnswers): Promise<AgentActionResult> {
         const approval = state.approvals.find((a) => a.approvalId === approvalId);
         if (!approval || approval.status !== 'pending') {
             return { ok: false, error: 'This request is no longer waiting.' };
@@ -802,9 +1201,11 @@ export function createAgentSession(options: AgentSessionOptions) {
             return { ok: false, error: 'This request expired. Nothing was allowed.' };
         }
         const binding = state.bindings.find((b) => b.id === approval.bindingId);
+        // An answer the agent isn't waiting for is an ordinary message, sent with today's access.
+        const authorized = approval.detached && binding ? binding : approval;
         if (
-            (state.host && approval.hostGeneration !== state.host.hostGeneration) ||
-            (binding && approval.bindingGeneration !== binding.bindingGeneration)
+            !approval.detached && ((state.host && approval.hostGeneration !== state.host.hostGeneration) ||
+            (binding && approval.bindingGeneration !== binding.bindingGeneration))
         ) {
             approval.status = 'cancelled';
             return { ok: false, error: 'Access changed, so this request was cancelled.' };
@@ -814,26 +1215,37 @@ export function createAgentSession(options: AgentSessionOptions) {
         state.deciding[approvalId] = true;
         delete state.decisionErrors[approvalId];
         try {
-            const result = await mutate<{ approval?: ApprovalRequest } | null>(
+            const blocked = approval.detached && option.kind === 'answer' && await continueAfterUncertain(approval.threadId);
+            if (blocked) {
+                state.decisionErrors[approvalId] = blocked;
+                return { ok: false, error: blocked };
+            }
+            const result = await mutate<{ approval?: ApprovalRequest } & QueueReply | null>(
                 'POST',
                 connectorApi.resolveApproval(approvalId),
                 {
                     optionId,
                     action: approval.action,
                     target: approval.target,
-                    hostGeneration: approval.hostGeneration,
-                    bindingGeneration: approval.bindingGeneration,
+                    ...(answers ? { answers } : {}),
+                    hostGeneration: authorized.hostGeneration,
+                    bindingGeneration: authorized.bindingGeneration,
                 },
-                `Couldn’t confirm with ${approval.hostName}. Check the result before trying again.`
+                approval.detached ? 'Your answer wasn’t sent. Try again.'
+                    : `Couldn’t confirm with ${approval.hostName}. Check the result before trying again.`,
+                { explain: approval.detached ? ['invalid_answer', ...sendProblems] : ['invalid_answer'] }
             );
             if (!result.ok) {
                 if (result.error) state.decisionErrors[approvalId] = result.error;
                 return result;
             }
+            if (result.value) applyQueue(approval.threadId, result.value);
             approval.status =
                 result.value?.approval?.status ??
                 (option.kind === 'deny' ? 'denied' : option.kind === 'answer' ? 'answered' : 'allowed_once');
             approval.selectedOptionId = optionId;
+            if (answers && approval.form && option.kind === 'answer') state.answers[approvalId] = answerSummary(approval.form, answers);
+            answerDrafts.delete(approvalId);
             return { ok: true };
         } finally {
             delete state.deciding[approvalId];
@@ -860,11 +1272,8 @@ export function createAgentSession(options: AgentSessionOptions) {
         const epoch = scopeEpoch;
         const result = await transport.request<{ dataBase64: string }>('GET', connectorApi.media(threadId, file.id));
         if (!current(epoch)) return;
-        const raw = atob(result.dataBase64);
-        if (raw.length !== file.sizeBytes) return;
-        const bytes = new Uint8Array(raw.length);
-        for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
-        return new Blob([bytes], { type: file.mimeType });
+        const bytes = decodeBase64(result.dataBase64);
+        return bytes.length === file.sizeBytes ? new Blob([bytes], { type: file.mimeType }) : undefined;
     }
 
     async function loadMessages(threadId: string, connecting = false) {
@@ -872,24 +1281,30 @@ export function createAgentSession(options: AgentSessionOptions) {
         const epoch = scopeEpoch;
         try {
             const detail = await transport.request<ConnectorThreadDetail>('GET', connectorApi.messages(threadId));
-            if (current(epoch)) applyDetail(threadId, detail);
+            if (current(epoch)) {
+                applyDetail(threadId, detail);
+                return true;
+            }
         } catch {
             // Keep what is shown; the connection banner explains the outage.
         }
     }
 
-    /** The connector owns unread counts; this tells it the conversation is open. */
+    // A read is a point-in-time acknowledgement. A view lease would outlive a hidden tab.
     async function markRead(threadId: string) {
         const thread = state.threads.find((t) => t.id === threadId);
-        if (thread) thread.unreadCount = 0;
-        await mutate('PATCH', connectorApi.thread(threadId), { markRead: true, viewed: true }, '');
+        if (!thread || !visible(threadId)) return;
+        thread.unreadCount = 0;
+        await mutate('PATCH', connectorApi.thread(threadId), { markRead: true }, '');
     }
 
-    async function openThread(threadId: string | null) {
-        state.activeThreadId = threadId;
+    async function openThread(threadId: string | null, pane = defaultPane) {
+        panes.delete(pane);
+        if (threadId) panes.set(pane, threadId);
+        state.activeThreadId = [...panes.values()].at(-1) ?? null;
         if (!threadId || !state.threads.some((t) => t.id === threadId)) return;
-        await loadMessages(threadId);
-        if (state.activeThreadId === threadId) await markRead(threadId);
+        if (await loadMessages(threadId) && panes.get(pane) === threadId &&
+            state.threads.find(t => t.id === threadId)?.unreadCount) await markRead(threadId);
     }
 
     async function createThread(bindingId: string, failure: string): Promise<AgentActionResult<{ threadId: string }>> {
@@ -941,6 +1356,81 @@ export function createAgentSession(options: AgentSessionOptions) {
         await refresh();
         return { ok: true, threadId: next };
     }
+
+    const authority = (binding: AgentBinding) => ({
+        hostGeneration: binding.hostGeneration, bindingGeneration: binding.bindingGeneration,
+    });
+
+    /** The connector asks on its own screen; the page never names a path. */
+    async function chooseFolder(threadId: string, choice: 'choose' | 'default'): Promise<AgentActionResult> {
+        const binding = bindingFor(threadId);
+        if (!binding) return { ok: false, error: '' };
+        const folder = () => (state.threads.find(t => t.id === threadId)?.workingDirectory ?? binding.workingDirectory).path;
+        const before = folder();
+        const result = await mutate<{ thread: AgentThread }>('POST', connectorApi.folder(threadId),
+            { choice, ...authority(binding) }, 'Couldn’t change the folder. Try again.',
+            { explain: ['folder_dialog_unavailable', 'folder_refused', 'working_dir_unconfirmed'] });
+        if (!result.ok) return result;
+        const thread = state.threads.find(t => t.id === threadId);
+        const { infoSeq, workingDirectory } = result.value.thread;
+        if (thread && (infoSeq ?? 0) >= (thread.infoSeq ?? 0)) Object.assign(thread, { infoSeq, workingDirectory });
+        // The agent starts again in the new folder, so its choices may differ.
+        if (folder() !== before) void sessionModels(threadId);
+        return { ok: true };
+    }
+
+    async function renameThread(threadId: string, title: string): Promise<AgentActionResult> {
+        const result = await mutate<{ thread: AgentThread }>('PATCH', connectorApi.thread(threadId),
+            { title: title.trim() }, 'Couldn’t rename this chat. Try again.');
+        if (!result.ok) return result;
+        const thread = state.threads.find(t => t.id === threadId);
+        const { infoSeq, title: saved, titleLocked } = result.value.thread;
+        if (thread && (infoSeq ?? 0) >= (thread.infoSeq ?? 0)) Object.assign(thread, { infoSeq, title: saved, titleLocked });
+        return { ok: true };
+    }
+
+    async function deleteThread(threadId: string, deleteAgentCopy = false): Promise<AgentActionResult> {
+        const binding = bindingFor(threadId);
+        if (!binding) return { ok: false, error: 'This chat is no longer here.' };
+        const result = await mutate('DELETE', connectorApi.thread(threadId),
+            { ...authority(binding), ...(deleteAgentCopy ? { deleteAgentCopy } : {}) },
+            deleteAgentCopy
+                ? `Couldn’t delete ${binding.displayName}’s copy, so this chat was kept.`
+                : 'Couldn’t delete this chat. Try again.',
+            { explain: ['agent_still_running'] });
+        if (!result.ok) return result;
+        forgetThread(threadId);
+        return { ok: true };
+    }
+
+    const cardFor = (binding: Pick<AgentBinding, 'agentKey' | 'profileId'>) =>
+        state.detected.find(card => card.agentKey === binding.agentKey && card.profileId === (binding.profileId ?? 'default'));
+
+    /** Opens the agent's own sign-in page. No key or token passes through OR3. */
+    async function signIn(card: DetectedAgentCard): Promise<AgentActionResult> {
+        const id = detectedCardId(card);
+        signInAttempt?.abort();
+        const attempt = (signInAttempt = new AbortController());
+        state.signingIn = id;
+        try {
+            const result = await mutate('POST', connectorApi.signIn(), { agentKey: card.agentKey, profileId: card.profileId },
+                safeErrors.sign_in_failed, { explain: ['sign_in_unavailable'], signal: attempt.signal });
+            if (!result.ok) {
+                if (result.code === 'sign_in_unavailable') state.manualSignIn[id] = true;
+                return result;
+            }
+            const binding = state.bindings.find(b => cardFor(b) === card);
+            return binding ? await reconnect(binding.id) : await rescan();
+        } finally {
+            if (signInAttempt === attempt) {
+                signInAttempt = undefined;
+                state.signingIn = null;
+            }
+        }
+    }
+
+    const reconnect = (bindingId: string) =>
+        change(connectorApi.reconnect(bindingId), {}, 'Couldn’t reconnect. Check that the agent can run on that computer.');
 
     async function rescan(): Promise<AgentActionResult> {
         const result = await mutate<{ catalog?: unknown }>('POST', connectorApi.detect(), {}, 'Agent detection unavailable.');
@@ -1014,6 +1504,14 @@ export function createAgentSession(options: AgentSessionOptions) {
         isAgentThread: (threadId: string | null | undefined) =>
             isAgentThreadId(threadId) || state.threads.some((t) => t.id === threadId),
         sendMessage,
+        sendWhileWorking,
+        sendQueued,
+        takeQueued,
+        answerDraft(approvalId: string) {
+            const draft = answerDrafts.get(approvalId) ?? reactive<Record<string, AgentAnswer | undefined>>({});
+            answerDrafts.set(approvalId, draft);
+            return draft;
+        },
         checkResult: (threadId: string) => settleTurn(threadId, 'check'),
         acknowledgeTurn: (threadId: string) => settleTurn(threadId, 'acknowledge'),
         cancelTurn,
@@ -1026,8 +1524,15 @@ export function createAgentSession(options: AgentSessionOptions) {
         newSession: (bindingId: string) => createThread(bindingId, 'Couldn’t start a new session.'),
         freshSession,
         forkThread,
-        reconnect: (bindingId: string) =>
-            change(connectorApi.reconnect(bindingId), {}, 'Couldn’t reconnect. Check that the agent can run on that computer.'),
+        chooseFolder,
+        renameThread,
+        deleteThread,
+        /** Hears about a deletion from any tab. Returns its own cleanup. */
+        onThreadDeleted(listener: (threadId: string) => void) {
+            removalListeners.add(listener);
+            return () => removalListeners.delete(listener);
+        },
+        reconnect,
         rescan,
         setUserEnabled: (userEnabled: boolean) =>
             change(connectorApi.toggles(), { userEnabled }, 'Couldn’t save that setting.', 'PATCH'),
@@ -1038,13 +1543,9 @@ export function createAgentSession(options: AgentSessionOptions) {
         sessionModels,
         setMuted: (threadId: string, muted: boolean) =>
             change(connectorApi.thread(threadId), { muted }, 'Couldn’t change notifications.', 'PATCH'),
-        signIn: async (bindingId: string): Promise<AgentActionResult> => {
-            const binding = state.bindings.find((b) => b.id === bindingId);
-            return {
-                ok: false,
-                error: `Sign in with ${binding?.displayName ?? 'the agent'} on ${hostName(bindingId)}, then send your message.`,
-            };
-        },
+        cardFor,
+        signIn,
+        cancelSignIn: () => signInAttempt?.abort(),
         renameAgent: (bindingId: string, displayName: string) =>
             change(connectorApi.binding(bindingId), { displayName }, 'Couldn’t rename the agent. Try again.', 'PATCH'),
         disconnectAgent: (bindingId: string) =>
@@ -1090,8 +1591,16 @@ export function createAgentSession(options: AgentSessionOptions) {
             change(connectorApi.stopAllRemote(), {}, 'Couldn’t reach the connector. Close it to stop all access.'),
         draft: (threadId: string) => drafts.get(threadId),
         setDraft(threadId: string, draft: AgentDraft | null) {
+            if (removed.has(threadId)) return releaseDraft(draft ?? undefined);
             if (draft && (draft.text || draft.attachments.length || draft.largeTexts.length)) drafts.set(threadId, draft);
             else drafts.delete(threadId);
+        },
+        returnedDraft,
+        /** Gives a message back to a chat whose composer has closed. An open one adds it to what is there. */
+        returnDraft(threadId: string, draft: AgentDraft, first: boolean) {
+            const saved = drafts.get(threadId);
+            this.setDraft(threadId, !saved ? draft : first ? joinDrafts(draft, saved) : joinDrafts(saved, draft));
+            returnedDraft.value = { threadId, draft, first };
         },
     };
 }
@@ -1109,16 +1618,16 @@ function watchScope(session: AgentSession) {
     if (typeof window === 'undefined') return;
     let owner = identity();
     let account = getLocalWorkspaceSession()?.user?.id;
-    const check = (authChange = false) => {
+    const check = () => {
         const next = identity();
         if (next === owner) return;
         owner = next;
         const nextAccount = getLocalWorkspaceSession()?.user?.id;
-        session.disconnect(authChange && account && !nextAccount ? 'logout' : 'scope');
+        session.disconnect(account && !nextAccount ? 'logout' : 'scope');
         account = nextAccount;
     };
     subscribeActiveWorkspaceDb(() => check());
-    window.addEventListener('or3:auth-session-changed', () => check(true));
+    window.addEventListener('or3:auth-session-changed', check);
 }
 
 export function useAgentSession(): AgentSession {

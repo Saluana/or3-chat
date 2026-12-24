@@ -19,6 +19,15 @@ export const safeErrors = {
     user_opt_in_required: 'Enable Agent Chat on this computer first.',
     host_paused: 'Resume the connector on this computer.',
     agent_error: 'The agent could not complete this request.',
+    queue_full: 'Too many messages are waiting. Send or remove some first.',
+    result_unconfirmed: 'Your last message may not have arrived. Check that first.',
+    agent_still_running: 'The agent has not stopped yet. Try again in a moment.',
+    invalid_answer: 'Check your answers and try again.',
+    folder_dialog_unavailable:
+        'This computer cannot show a folder picker. Use or3-agent-connector folder instead.',
+    folder_refused: 'Choose a project folder, not your home folder, the whole disk or OR3’s own data.',
+    sign_in_unavailable: 'This agent cannot sign in from OR3. Sign in with its own command.',
+    sign_in_failed: 'Sign-in did not finish. Try again.',
 } as const;
 export type SafeErrorCode = keyof typeof safeErrors;
 export const isSafeErrorCode = (value: unknown): value is SafeErrorCode =>
@@ -81,6 +90,10 @@ export interface AgentCapabilities {
     scheduling: boolean;
     proactiveMessages: boolean;
     localDashboardUrl?: string;
+    /** The agent can take a message into the reply it is already writing. */
+    steering?: boolean;
+    /** The agent can delete its own copy of a conversation. */
+    sessionDelete?: boolean;
 }
 export interface WorkingDirectoryPolicy {
     path: string;
@@ -111,6 +124,8 @@ export interface AgentBinding {
     createdAt: number;
     lastContactAt?: number;
     pausedAt?: number;
+    /** The folder the owner last picked for this agent. New conversations start with it. */
+    lastFolder?: WorkingDirectoryPolicy;
 }
 export interface AgentUsage {
     used: number;
@@ -135,6 +150,7 @@ export interface AgentSessionInfo {
     usage?: AgentUsage;
     commands?: AgentCommand[];
     permissionId?: string;
+    workingDirectory?: WorkingDirectoryPolicy;
 }
 export interface AgentModelCatalog {
     commands?: AgentCommand[];
@@ -165,7 +181,34 @@ export interface AgentThread {
     /** User-reviewed context awaiting first acceptance by the agent. */
     summaryText?: string;
     errorCode?: 'session_resume_failed';
+    /** The owner named this conversation, so the agent's own titles are ignored. */
+    titleLocked?: boolean;
+    /** Confirmed on the host. Fixed once the agent's session starts. Absent means the binding's folder. */
+    workingDirectory?: WorkingDirectoryPolicy;
 }
+/** The agent's thinking for one request. */
+export interface AgentReasoning {
+    requestId: string;
+    text: string;
+}
+export interface AgentQuestionField {
+    id: string;
+    label: string;
+    description?: string;
+    type: 'text' | 'number' | 'integer' | 'boolean' | 'select' | 'multiselect';
+    required: boolean;
+    format?: 'email' | 'uri' | 'date' | 'date-time';
+    pattern?: string;
+    /** Characters, a number, or choices, depending on `type`. */
+    min?: number;
+    max?: number;
+    options?: { value: string; label: string; description?: string }[];
+    default?: AgentAnswer;
+    /** The question this field adds words to. Filling it in also answers that question. */
+    noteFor?: string;
+}
+export type AgentAnswer = string | number | boolean | string[];
+export type AgentAnswers = Record<string, AgentAnswer>;
 export interface TurnRecord {
     plan?: AgentPlanStep[];
     requestId: string;
@@ -197,7 +240,12 @@ export interface ApprovalRequest {
     target: string;
     hostName: string;
     summary: string;
+    /** On a question, `deny` means decline to answer. */
     options: Array<{ id: string; label: string; kind: 'allow_once' | 'deny' | 'answer' }>;
+    /** Fields to fill in before choosing the `answer` option. */
+    form?: AgentQuestionField[];
+    /** The agent carries on without waiting. The answer is sent as a message, now or after the reply ends. */
+    detached?: true;
     expiresAt: number;
     status: (typeof decisions)[number];
     selectedOptionId?: string;
@@ -223,6 +271,7 @@ export interface EventBase {
 export type AgentEvent = EventBase &
     (
         | { type: 'message.delta'; role: 'assistant'; delta: string }
+        | { type: 'reasoning.delta'; delta: string }
         | {
               type: 'message.complete';
               messageId: string;
@@ -377,6 +426,8 @@ export const isAgentCapabilities = shape<AgentCapabilities>({
             !url.password
         );
     }),
+    steering: optional(bool),
+    sessionDelete: optional(bool),
 });
 export const isAgentBinding = shape<AgentBinding>({
     id,
@@ -400,6 +451,7 @@ export const isAgentBinding = shape<AgentBinding>({
     createdAt: number,
     lastContactAt: optional(number),
     pausedAt: optional(number),
+    lastFolder: optional(isWorkingDirectoryPolicy),
 });
 export const isAgentUsage = (v: unknown): v is AgentUsage =>
     isRecord(v) && number(v.used) && number(v.size) && Number(v.size) > 0;
@@ -425,6 +477,8 @@ const threadShape = shape<AgentThread>({
     previousThreadId: optional(id),
     summaryText: optional(string),
     errorCode: optional(oneOf('session_resume_failed')),
+    titleLocked: optional(bool),
+    workingDirectory: optional(isWorkingDirectoryPolicy),
 });
 export const isAgentThread = (v: unknown): v is AgentThread =>
     threadShape(v) && !(v.remoteSessionId && v.channelConversationId);
@@ -495,6 +549,92 @@ export const isNeedsYouItem = shape<NeedsYouItem>({
     approvalId: optional(id),
     requestId: optional(id),
 });
+const finite: Check = (v) => typeof v === 'number' && Number.isFinite(v);
+const questionFieldShape = shape<AgentQuestionField>({
+    id,
+    label: id,
+    description: optional(string),
+    type: oneOf('text', 'number', 'integer', 'boolean', 'select', 'multiselect'),
+    required: bool,
+    format: optional(oneOf('email', 'uri', 'date', 'date-time')),
+    pattern: optional(string),
+    min: optional(finite),
+    max: optional(finite),
+    options: optional(array(shape({ value: string, label: id, description: optional(string) }))),
+    default: optional((v) => string(v) || finite(v) || bool(v) || array(string)(v)),
+    noteFor: optional(id),
+});
+export const isAgentQuestionField = (v: unknown): v is AgentQuestionField =>
+    questionFieldShape(v) && (v.type === 'select' || v.type === 'multiselect') === !!v.options?.length;
+
+const formats: Record<NonNullable<AgentQuestionField['format']>, (value: string) => boolean> = {
+    email: (v) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v),
+    uri: (v) => /^[a-z][a-z\d+.-]*:/i.test(v) && URL.canParse(v),
+    date: (v) => /^\d{4}-\d{2}-\d{2}$/.test(v) && !Number.isNaN(Date.parse(v)) &&
+        new Date(v + 'T00:00:00Z').toISOString().startsWith(v),
+    'date-time': (v) => /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})$/i.test(v) &&
+        !Number.isNaN(Date.parse(v)),
+};
+
+const isEmptyAnswer = (value: unknown) =>
+    value === undefined || (typeof value === 'string' && !value.trim()) || (Array.isArray(value) && !value.length);
+
+/** Plain words for what is wrong with one answer, or undefined. Both ends of the wire use this. */
+export function answerProblem(field: AgentQuestionField, value: unknown): string | undefined {
+    if (isEmptyAnswer(value)) return field.required ? 'Answer this question.' : undefined;
+    const { min, max, options } = field;
+    switch (field.type) {
+        case 'boolean':
+            return typeof value === 'boolean' ? undefined : 'Choose yes or no.';
+        case 'number':
+        case 'integer':
+            if (!finite(value)) return 'Enter a number.';
+            if (field.type === 'integer' && !Number.isSafeInteger(value)) return 'Enter a whole number.';
+            if (min !== undefined && Number(value) < min) return `Enter ${min} or more.`;
+            if (max !== undefined && Number(value) > max) return `Enter ${max} or less.`;
+            return undefined;
+        case 'select':
+            return options?.some((o) => o.value === value) ? undefined : 'Choose one of the options.';
+        case 'multiselect':
+            if (!Array.isArray(value) || new Set(value).size !== value.length ||
+                !value.every((v) => options?.some((o) => o.value === v))) return 'Choose from the options.';
+            if (min !== undefined && value.length < min) return `Choose at least ${min}.`;
+            if (max !== undefined && value.length > max) return `Choose at most ${max}.`;
+            return undefined;
+        case 'text': {
+            if (typeof value !== 'string') return 'Enter some text.';
+            const length = Array.from(value).length;
+            if (min !== undefined && length < min) return `Use at least ${min} characters.`;
+            if (length > Math.min(max ?? 8_000, 8_000)) return `Use at most ${Math.min(max ?? 8_000, 8_000)} characters.`;
+            if (!field.format || formats[field.format](value)) return undefined;
+            return { email: 'Enter an email address.', uri: 'Enter a full link.', date: 'Enter a date like 2026-01-31.',
+                'date-time': 'Enter a date and time like 2026-01-31T09:00:00Z.' }[field.format];
+        }
+    }
+}
+
+const own = (input: Record<string, unknown>, key: string) => (Object.hasOwn(input, key) ? input[key] : undefined);
+
+/** What is wrong with one answer in its form. Words of the owner's own can stand in for a choice. */
+export function formProblem(form: AgentQuestionField[], input: Record<string, unknown>, field: AgentQuestionField) {
+    const value = own(input, field.id);
+    if (isEmptyAnswer(value) && form.some((f) => f.noteFor === field.id && !isEmptyAnswer(own(input, f.id))))
+        return undefined;
+    return answerProblem(field, value);
+}
+
+/** The answers to send, without empty optional ones. Undefined when anything is wrong or unknown. */
+export function readAnswers(form: AgentQuestionField[], input: unknown): AgentAnswers | undefined {
+    if (!isRecord(input) || Object.keys(input).some((key) => !form.some((field) => field.id === key))) return undefined;
+    const answers: [string, AgentAnswer][] = [];
+    for (const field of form) {
+        const value = own(input, field.id);
+        if (formProblem(form, input, field)) return undefined;
+        if (!isEmptyAnswer(value))
+            answers.push([field.id, value as AgentAnswer]);
+    }
+    return Object.fromEntries(answers);
+}
 const approvalShape = shape<ApprovalRequest>({
     approvalId: id,
     requestId: id,
@@ -508,6 +648,8 @@ const approvalShape = shape<ApprovalRequest>({
     hostName: id,
     summary: string,
     options: array(shape({ id, label: id, kind: oneOf('allow_once', 'deny', 'answer') })),
+    form: optional(array(isAgentQuestionField)),
+    detached: optional((v) => v === true),
     expiresAt: number,
     status: oneOf(...decisions),
     selectedOptionId: optional(id),
@@ -520,7 +662,9 @@ export function isApprovalRequest(v: unknown): v is ApprovalRequest {
         approvalShape(v) &&
         v.options.length > 0 &&
         new Set(v.options.map((o) => o.id)).size === v.options.length &&
-        v.options.every((o) => (o.kind === 'answer') === (v.kind === 'question')) &&
+        v.options.every((o) => o.kind === 'deny' || (o.kind === 'answer') === (v.kind === 'question')) &&
+        (!v.form || (v.kind === 'question' && v.form.length > 0 && new Set(v.form.map((f) => f.id)).size === v.form.length)) &&
+        (!v.detached || !!v.form) &&
         v.expiresAt > v.createdAt
     );
 }
@@ -537,6 +681,8 @@ export function isAgentEvent(v: unknown): v is AgentEvent {
     switch (v.type) {
         case 'message.delta':
             return v.role === 'assistant' && string(v.delta);
+        case 'reasoning.delta':
+            return id(v.requestId) && string(v.delta);
         case 'message.complete':
             return (
                 id(v.messageId) &&
@@ -551,7 +697,8 @@ export function isAgentEvent(v: unknown): v is AgentEvent {
         case 'session.info':
             return optional(string)(v.title) && optional(isAgentUsage)(v.usage) &&
                 optional(array(isCommand))(v.commands) && optional(id)(v.permissionId) &&
-                !!(v.title || v.usage || v.commands || v.permissionId);
+                optional(isWorkingDirectoryPolicy)(v.workingDirectory) &&
+                !!(v.title || v.usage || v.commands || v.permissionId || v.workingDirectory);
         case 'plan.update':
             return id(v.requestId) && isPlan(v.entries);
         case 'progress.update':
