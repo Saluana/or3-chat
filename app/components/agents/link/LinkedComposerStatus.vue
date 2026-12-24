@@ -3,7 +3,7 @@
  * What a linked device shows above the message box: the computer can't be reached, a message is
  * waiting for it, or something only the computer can put right. One sentence and one button.
  */
-import { computed, ref } from 'vue';
+import { computed } from 'vue';
 import type { useAgentComposer } from '~/composables/agents/useAgentComposer';
 import { useLinkedDevice } from '~/composables/agents/linked/useLinkedDevice';
 import LinkedNotice from './LinkedNotice.vue';
@@ -35,20 +35,16 @@ const agentTrouble = computed(() => {
     }
 });
 
-const trying = ref(false);
-async function tryAgain() {
-    trying.value = true;
-    await session.connect();
-    trying.value = false;
-}
+/** A message can wait for the computer, but not through a reload. */
+const mayWait = computed(() => props.controller.hasDraft.value && !session.state.held && !device.mustReload);
 </script>
 
 <template>
     <LinkedNotice v-if="held" :text="waiting" :action="held.sending ? undefined : 'Cancel'" data-held
         @act="session.cancelHeld()" />
     <LinkedNotice v-else-if="device.problem" tone="warning" :text="device.problem" data-problem
-        :action="controller.hasDraft.value && !session.state.held ? 'Send when it’s back' : 'Try again'"
-        :busy="trying" @act="controller.hasDraft.value && !session.state.held ? controller.sendWhenBack() : tryAgain()" />
+        :action="mayWait ? 'Send when it’s back' : device.retryLabel"
+        :busy="device.trying" @act="mayWait ? controller.sendWhenBack() : device.tryAgain()" />
     <LinkedNotice v-else-if="agentTrouble" :text="agentTrouble" />
     <LinkedNotice v-if="heldError && !held" tone="warning" :text="heldError.message" action="OK" data-held-error
         @act="session.state.heldError = null" />

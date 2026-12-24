@@ -56,13 +56,16 @@ export function createLinkOfferStore(maxAccounts = MAX_ACCOUNTS) {
                     ? { status: 'ok', expiresAt: same.offer.expiresAt }
                     : { status: 'conflict' };
             }
-            if (kept.length >= MAX_OPEN_OFFERS) return { status: 'too-many' };
+            // A computer has one offer at a time, so its new one replaces what it gave up on.
+            const { provider, data } = offer.route;
+            const others = kept.filter(entry => entry.offer.route.provider !== provider || entry.offer.route.data !== data);
+            if (others.length >= MAX_OPEN_OFFERS) return { status: 'too-many' };
             if (!accounts.has(account) && accounts.size >= maxAccounts) {
                 for (const key of accounts.keys()) open(key, generation, now);
                 if (accounts.size >= maxAccounts) return { status: 'busy' };
             }
             const expiresAt = Math.min(offer.expiresAt, now + LINK_OFFER_MS);
-            accounts.set(account, [...kept, { offer: { ...offer, expiresAt }, generation }]);
+            accounts.set(account, [...others, { offer: { ...offer, expiresAt }, generation }]);
             return { status: 'ok', expiresAt };
         },
         list(account: string, generation: number, now: number): LinkOffer[] {

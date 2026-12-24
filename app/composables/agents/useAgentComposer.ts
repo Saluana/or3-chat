@@ -304,6 +304,15 @@ export function useAgentComposer(options: AgentComposerOptions) {
         if (result.error && !session.state.decisionErrors[request.approvalId]) options.notify(result.error);
     }
 
+    /** A command to look at before it goes: it may repeat work, undo something or clear the agent's memory. */
+    function riskyCommand() {
+        if (!supportsAgentSettings(isolation.binding.value)) return undefined;
+        const [word, args] = options.read().text.trim().split(/\s+/, 2);
+        const name = word?.startsWith('/') ? word.slice(1).toLowerCase() : '';
+        const description = agentCommandWarning(name, !!args, isolation.binding.value?.protocol === 'channel');
+        return description ? { name, description } : undefined;
+    }
+
     async function send(confirmCommand = false, steer = false): Promise<SendResult> {
         const answering = options.threadId();
         if (answering && permissions.value.length && !sending.value) {
@@ -315,16 +324,12 @@ export function useAgentComposer(options: AgentComposerOptions) {
                 return { status: 'rejected', reason: 'filtered' };
             }
         }
-        if (supportsAgentSettings(isolation.binding.value)) {
-            const [word, args] = options.read().text.trim().split(/\s+/, 2);
-            const name = word?.startsWith('/') ? word.slice(1).toLowerCase() : '';
-            const description = agentCommandWarning(name, !!args, isolation.binding.value?.protocol === 'channel');
-            if (description && (!confirmCommand || pendingCommand.value?.name !== name)) {
-                pendingCommand.value = { name, description };
-                return { status: 'rejected', reason: 'filtered' };
-            }
-            pendingCommand.value = null;
+        const command = riskyCommand();
+        if (command && (!confirmCommand || pendingCommand.value?.name !== command.name)) {
+            pendingCommand.value = command;
+            return { status: 'rejected', reason: 'filtered' };
         }
+        pendingCommand.value = null;
         const threadId = options.threadId();
         if (!threadId || sending.value || modelBusy.value) return { status: 'rejected', reason: 'busy' };
         const draft = options.read();
@@ -369,6 +374,12 @@ export function useAgentComposer(options: AgentComposerOptions) {
         const threadId = options.threadId();
         const draft = options.read();
         if (!threadId || unsupported.value || (!draft.text.trim() && !draft.attachments.length && !draft.largeTexts.length)) return;
+        // It would go by itself, with nobody there to say yes.
+        const command = riskyCommand();
+        if (command) {
+            options.notify(`/${command.name} can’t wait here`, 'It needs a yes from you. Send it once your agent is back.');
+            return;
+        }
         const submitted = { ...draft, attachments: draft.attachments.slice(), largeTexts: draft.largeTexts.slice() };
         const held = session.holdMessage(threadId, {
             text: [submitted.text, ...submitted.largeTexts.map((b) => b.text)].filter((t) => t.trim()).join('\n\n'),

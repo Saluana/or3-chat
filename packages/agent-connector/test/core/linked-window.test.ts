@@ -230,6 +230,20 @@ test('an approval shows every character that matters, or isn’t asked here at a
     assert.deepEqual(f.decided, ['no']);
 });
 
+test('an unlock that macOS finishes too late opens nothing', async (t) => {
+    const f = await windowSetup(t);
+    const { access, link } = f.page();
+    await link();
+    const tab = await connect(access);
+    f.app.allow = () => {
+        f.clock.ticks += 61_000;
+        return true;
+    };
+    assert.equal((await f.unlock(tab)).reason, 'challenge_expired');
+    assert.equal((await tab.send('POST', f.messages, f.message('Too late'))).code, 'locked');
+    assert.deepEqual(f.sent, []);
+});
+
 test('without a relay no device can be linked, and one that arrives, moves or goes keeps every link', async (t) => {
     const f = await windowSetup(t, { provider: undefined });
     assert.equal((await f.owner('GET', '/api/link')).available, false);

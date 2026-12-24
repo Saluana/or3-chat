@@ -119,6 +119,30 @@ describe('setting up a relay', () => {
         expect((await act({ action: 'checked', id: id('e') })).body.relay.url).toBe('https://relay.example.com/');
     });
 
+    it('stays off when the answer comes after it was turned off', async () => {
+        const secret = await setUp();
+        await act({ action: 'check', id: id('b') });
+        await admit(id('b'), secret);
+        await act({ action: 'cancel' });
+        expect((await act({ action: 'checked', id: id('b') })).body).toMatchObject({ heard: 'ended', relay: { source: 'none' } });
+        const again = await working();
+        await act({ action: 'check', id: id('b'), active: true });
+        await admit(id('b'), again);
+        await act({ action: 'off' });
+        const { heard, relay } = (await act({ action: 'checked', id: id('b') })).body;
+        expect([heard, relay.url]).toEqual(['ended', undefined]);
+    });
+
+    it('checks the relay in use while another is being set up, and changes nothing', async () => {
+        const secret = await working();
+        await setUp('other.example.com');
+        expect((await act({ action: 'check', id: id('b'), active: true })).body.url).toBe('https://relay.example.com/');
+        await admit(id('b'), secret);
+        expect((await act({ action: 'checked', id: id('b') })).body).toMatchObject({
+            heard: 'old_relay', relay: { url: 'https://relay.example.com/', draft: { url: 'https://other.example.com/' } },
+        });
+    });
+
     it('says so when the name points nowhere', async () => {
         await setUp();
         fixture.resolves = false;
@@ -128,6 +152,7 @@ describe('setting up a relay', () => {
     it('is for super admins, and refuses anything unexpected', async () => {
         expect((await act({ action: 'prepare', address: 'nope', contact: 'owner@example.com' })).status).toBe(400);
         expect((await act({ action: 'prepare', address: 'relay.example.com', contact: 'x\n}' })).status).toBe(400);
+        expect((await act({ action: 'prepare', address: 'relay.example.com:8443', contact: 'owner@example.com' })).status).toBe(400);
         expect((await act({ action: 'check', id: 'short' })).status).toBe(400);
         expect((await act({ action: 'check', id: id('a') })).status).toBe(409);
         fixture.admin = false;
@@ -152,6 +177,17 @@ describe('letting devices in', () => {
         expect(await admit(id('1'), secret)).toEqual({ status: 200, body: true });
         fixture.enabled = false;
         expect((await admit(id('1'), secret)).status).toBe(403);
+    });
+
+    it('lets nobody in through a relay being set up or turned off', async () => {
+        const first = await working();
+        await createRelayIdStore(fixture.directory).register('person', { id: id('1'), kind: 'device' }, 0, Date.now());
+        const second = await setUp('other.example.com');
+        expect((await admit(id('1'), second)).status).toBe(403);
+        expect((await admit(id('1'), first)).status).toBe(200);
+        await act({ action: 'cancel' });
+        await act({ action: 'off' });
+        expect((await admit(id('1'), first)).status).toBe(403);
     });
 
     it('uses the server’s own secret only for the server’s own relay', async () => {

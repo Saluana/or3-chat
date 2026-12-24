@@ -128,6 +128,8 @@ export class Challenges {
         // Linked, allowed and answered in time are asked again: checking took a moment.
         const now = this.#store.linkedDevice(this.#deviceId);
         if (!now) return 'blocked';
+        // What setting up saved stays saved. The person then unlocks with it.
+        if (open.endsAt <= this.#ticks()) return 'challenge_expired';
         if (open.purpose.purpose !== 'approve') {
             this.#lock.extend(this.#deviceId);
             return {};

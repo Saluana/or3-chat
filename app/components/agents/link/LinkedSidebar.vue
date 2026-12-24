@@ -17,19 +17,13 @@ watch(() => device.covered, covered => { if (!covered) unlocking.value = false; 
 const asking = computed(() => session.state.readingLocked || device.lock?.state === 'setup' ||
     device.lock?.state === 'blocked' || unlocking.value);
 const unlinked = computed(() => device.saved === null && device.linking.step !== 'code');
-const trying = ref(false);
-async function tryAgain() {
-    trying.value = true;
-    await session.connect();
-    trying.value = false;
-}
 </script>
 
 <template>
     <LinkedLinking v-if="unlinked || device.linking.step !== 'ready'" />
     <template v-else>
-        <LinkedNotice v-if="device.problem" class="mb-2" tone="warning" :text="device.problem" action="Try again"
-            :busy="trying" @act="tryAgain" />
+        <LinkedNotice v-if="device.problem" class="mb-2" tone="warning" :text="device.problem" :action="device.retryLabel"
+            :busy="device.trying" @act="device.tryAgain()" />
         <div v-else-if="device.covered || session.state.readingLocked" class="linked-sidebar__lock">
             <LinkedUnlock v-if="asking" :now="unlocking" :title="session.state.readingLocked ? 'Unlock to read and send' : 'Unlock to send'" />
             <template v-else>

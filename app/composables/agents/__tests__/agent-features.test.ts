@@ -354,6 +354,32 @@ describe('sending while the agent works', () => {
         expect(revoke).toHaveBeenCalledWith('blob:preview');
     });
 
+    it('keeps the files after a reload even when the answer to Edit is lost, and takes nothing it could not read', async () => {
+        const { connector, send } = await working(fakeConnector({
+            binding: capable({ attachments: { supported: true, allowedMimeTypes: ['image/png'] } }),
+        }));
+        const file = new File(['hi'], 'a.png', { type: 'image/png' });
+        await send('Look', [{ file, url: 'blob:preview' }], [file]);
+        const { session } = await connected(connector);
+        await session.openThread(THREAD);
+        const { id } = session.state.queue[THREAD]![0]!;
+        const path = `/api/threads/${THREAD}/queue/${id}`;
+        let reads = 0;
+        connector.on(`GET ${path}`, () => {
+            if (!reads++) throw new AgentRequestError(null);
+            return { message: { text: 'Look', attachments: [{ name: 'a.png', mimeType: 'image/png', dataBase64: 'aGk=' }] } };
+        });
+        connector.on(`DELETE ${path}`, () => {
+            Object.assign(connector.detail, { queue: [], queueRevision: 9 });
+            throw new AgentRequestError(null);
+        });
+        expect(await session.takeQueued(THREAD, id)).toMatchObject({ ok: false });
+        expect(connector.calls.some(call => call.method === 'DELETE')).toBe(false);
+        const taken = await session.takeQueued(THREAD, id);
+        if (!taken.ok) throw new Error(taken.error);
+        expect([taken.text, taken.files[0]!.name, await taken.files[0]!.text()]).toEqual(['Look', 'a.png', 'hi']);
+    });
+
     it('drops the queue with everything else on logout', async () => {
         const { session, send } = await working();
         await send('Two');

@@ -32,6 +32,8 @@
 @property LAContext *touch;
 @property NSDictionary *snapshot;
 @property id activity;
+/// Goes up when a sign-in starts, is given up or is no longer wanted. An older one then changes nothing.
+@property NSUInteger signIns;
 /// macOS waits for our answer when someone logs out, restarts or shuts down.
 @property BOOL quitting, didStop, loggingOut;
 @end
@@ -550,7 +552,7 @@ const char *or3_save(const char *name) {
     [preferences() setObject:relay forKey:@"relay"];
     [preferences() setObject:info[@"origin"] forKey:@"relayFrom"];
     [preferences() setObject:[info[@"appSignIn"] boolValue] ? info[@"origin"] : nil forKey:@"signsIn"];
-    [_connector relay:relay];
+    [_connector relay:relay of:info[@"origin"]];
 }
 - (void)use:(NSDictionary *)info {
     if (![info[@"origin"] isEqual:_origin] || !self.inUse) {
@@ -594,14 +596,19 @@ const char *or3_save(const char *name) {
     void (^no)(NSString *) = ^(NSString *problem) {
         reply([self about:@{@"origin" : origin, @"problem" : problem}], nil);
     };
+    NSUInteger mine = ++_signIns;
     checkServer(origin, ^(NSDictionary *info) {
+        if (mine != self.signIns) {
+            no(@"cancelled");
+            return;
+        }
         if (info[@"problem"]) {
             reply([self about:info], nil);
             return;
         }
         [self leaving:origin
                  then:^(BOOL yes) {
-                     if (!yes) {
+                     if (!yes || mine != self.signIns) {
                          no(@"cancelled");
                          return;
                      }
@@ -612,6 +619,10 @@ const char *or3_save(const char *name) {
                          return;
                      }
                      signInWithBrowser(origin, self.view.window, ^(NSDictionary *handed, NSString *problem) {
+                         if (mine != self.signIns) {
+                             no(@"cancelled");
+                             return;
+                         }
                          or3_open();
                          if (!handed) {
                              no(problem);
@@ -639,6 +650,8 @@ const char *or3_save(const char *name) {
                  reply([self about:self.info], nil);
                  return;
              }
+             self.signIns++;
+             cancelSignIn();
              if (!self.workspace)
                  [self showWorkspace];
              Workspace *workspace = self.workspace;
@@ -650,7 +663,7 @@ const char *or3_save(const char *name) {
              self.problem = nil;
              self.macItem.hidden = YES;
              [self showAgents];
-             [self.connector relay:nil];
+             [self.connector relay:nil of:usual];
              [self learn];
              [workspace forget:^{
                  reply([self about:nil], nil);
@@ -675,6 +688,7 @@ const char *or3_save(const char *name) {
                 reply([self about:info], nil);
             });
     } else if ([action isEqual:@"cancel"]) {
+        _signIns++;
         cancelSignIn();
         reply([self about:_info], nil);
     } else if ([action isEqual:@"open"] && self.inUse) {
@@ -896,7 +910,7 @@ void or3_start(void *raw, const char *script, const char *workspace) {
                                                      injectionTime:WKUserScriptInjectionTimeAtDocumentStart
                                                   forMainFrameOnly:YES]];
     if ([[preferences() stringForKey:@"relayFrom"] isEqual:shell.origin])
-        [shell.connector relay:[preferences() stringForKey:@"relay"]];
+        [shell.connector relay:[preferences() stringForKey:@"relay"] of:shell.origin];
     [shell.connector start];
     [shell learn];
     // Someone may change the relay in Admin while this Mac stays on for weeks.

@@ -9,7 +9,11 @@ export interface StoredLink {
     /** The host's channel key, from linking. */
     hostKey: Uint8Array;
     keys: DeviceKeys;
+    /** Who was signed in to OR3 when it was made. */
+    account?: string;
 }
+/** What the computer allowed was for one account. While nobody can say who is signed in, it stays usable. */
+export const belongsTo = (stored: StoredLink, account: string | undefined) => account === undefined || stored.account === account;
 export interface DeviceKeys {
     seal: CryptoKey;
     /** The reading key's private half, sealed with `seal`. */

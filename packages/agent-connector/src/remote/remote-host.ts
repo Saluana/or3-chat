@@ -54,8 +54,8 @@ export interface RemoteHost {
     link: NonNullable<AgentApiOptions['link']>;
     /** Where the Mac app's shell connects its workspace window. */
     readonly window: ThisMacHost;
-    /** The OR3 server this Mac uses names its relay. An address given at the start wins. */
-    relay(url: string | undefined): void;
+    /** The OR3 server this Mac uses, which names its relay. A relay given at the start wins. */
+    relay(url: string | undefined, server?: string): void;
     start(): Promise<void>;
     /** The computer is about to sleep, or woke up. */
     power(state: 'sleeping' | 'awake'): void;
@@ -69,13 +69,12 @@ export function createRemoteHost(options: RemoteHostOptions = {}): RemoteHost {
     return {
         window,
         link: (context) => (remote = new Remote(options, context, window, relayUrl)),
-        relay(url) {
-            if (fixed) return;
-            relayUrl = readRelaySetting(url);
-            remote?.relay(relayUrl);
+        relay(url, server) {
+            if (!fixed) relayUrl = readRelaySetting(url);
+            remote?.relay(relayUrl, server);
         },
         start: async () => remote?.open(),
-        power: (state) => void (state === 'sleeping' && remote?.sleeping()),
+        power: (state) => void (state === 'sleeping' ? remote?.sleeping() : remote?.awake()),
         stop: async () => remote?.stop(),
     };
 }
@@ -108,6 +107,7 @@ class Remote implements LinkControl {
     #retryAt = 0;
     #idleSince?: number;
     #relayUrl?: string;
+    #server?: string;
     #window: ThisMacHost;
     #windowRunning?: Promise<RunningHost>;
     #mac: MacQuestions;
@@ -123,7 +123,7 @@ class Remote implements LinkControl {
         this.#api = api;
         this.#lock = new DeviceLock(store, (deviceId) => this.tellLock(deviceId), options.ticks, (origin, signal) => this.#mac.unlock(origin, signal));
         this.#linking = new Linking({
-            store, prompts, ownerId: api.ownerId, waiting: options.onTerminalQuestion, changed: () => this.changed('link'),
+            store, prompts, ownerId: api.ownerId, server: () => this.#server, waiting: options.onTerminalQuestion, changed: () => this.changed('link'),
         });
     }
 
@@ -141,16 +141,30 @@ class Remote implements LinkControl {
         this.refresh();
     }
     /** Devices find the new one through their OR3 server, so their links stay. */
-    relay(url: string | undefined) {
-        if (url === this.#relayUrl) return;
+    relay(url: string | undefined, server?: string) {
+        const moved = url !== this.#relayUrl;
+        if (!moved && server === this.#server) return;
         this.#relayUrl = url;
+        this.#server = server;
         this.#linking.end('cancelled');
+        for (const { session, deviceId } of this.#live) {
+            const device = this.#store.linkedDevice(deviceId);
+            if (device && !this.belongs(device)) session.bye('other_server');
+        }
+        if (!moved) {
+            this.changed('link');
+            return this.refresh();
+        }
         this.#failures = this.#retryAt = 0;
         const running = this.#running;
         this.#running = undefined;
         if (running) this.#closing = running.stop().catch(() => {});
         this.changed('link');
         this.refresh();
+    }
+    /** Linked through the OR3 server in use. The Mac app promises that switching ends the others until it switches back. */
+    private belongs({ server }: LinkedDeviceRecord) {
+        return !server || !this.#server || server === this.#server;
     }
     /** Other devices can be linked at all. */
     get available() {
@@ -175,7 +189,7 @@ class Remote implements LinkControl {
     }
     private get wanted() {
         return this.#ready && this.available && (this.#linking.active || (!remoteClosed(this.#store) &&
-            this.#store.linkedDevices().some(({ method }) => method?.kind !== 'mac')));
+            this.#store.linkedDevices().some((device) => device.method?.kind !== 'mac' && this.belongs(device))));
     }
     refresh() {
         for (const live of this.#live) this.tell(live);
@@ -281,6 +295,7 @@ class Remote implements LinkControl {
             if (closed) return away(closed);
             // The right reading key without the browser it belongs to is a stolen one.
             if (!device || !isSignedBy(device.sendingKey, connectBytes(hash), signature)) return away('removed');
+            if (!this.belongs(device)) return away('other_server');
         } catch {
             return away('stopping');
         }
@@ -300,7 +315,7 @@ class Remote implements LinkControl {
         const client = this.#api.connect(caller);
         const challenges = this.#lock.challenges(deviceId);
         const lock = this.#lock.state(device);
-        const session: HostSession = new HostSession(pipe, { hostName, deviceId, deviceGeneration: generation, lock, approvals: device.approvals, paused }, {
+        const session: HostSession = new HostSession(pipe, { hostName, deviceId, deviceGeneration: generation, lock, approvals: device.approvals, paused, ...(device.lockReading && { lockReading: true as const }) }, {
             request: async ({ method, path, body, proof, approval, signal }) => {
                 if (body !== undefined && Buffer.byteLength(JSON.stringify(body)) > bodyLimit(method, path.split('?')[0]!))
                     return { status: 413, body: { code: 'too_large', message: linkErrorText('too_large') } };
@@ -393,6 +408,9 @@ class Remote implements LinkControl {
     }
     sleeping() {
         for (const { session } of this.#live) void session.sleeping();
+    }
+    awake() {
+        for (const { session } of this.#live) session.awake();
     }
 
     // What the host's own screens ask for

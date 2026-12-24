@@ -28,8 +28,8 @@ typedef void (^PipeEvent)(NSString *data, NSString *ended);
 - (void)refresh;
 - (void)resetWindow;
 - (void)window:(NSDictionary *)message reply:(Answer)reply event:(Event)event;
-/// The relay of the server in use. Sent again whenever the connector starts.
-- (void)relay:(NSString *)url;
+/// The server in use, and its relay. Sent again whenever the connector starts.
+- (void)relay:(NSString *)url of:(NSString *)server;
 /// nil when the connector can't answer.
 - (void)devices:(void (^)(NSArray *))then;
 /// nil when the connector isn't there. `origin` is what the shell saw, never what a page said.

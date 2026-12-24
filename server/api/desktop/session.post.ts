@@ -15,7 +15,7 @@ import { getClientIp, normalizeProxyTrustConfig } from '../../utils/net/request-
 import { enforceRateLimit } from '../../utils/rate-limit/enforce';
 import { getRateLimitProvider } from '../../utils/rate-limit/store';
 import { readLimitedJsonBody } from '../../utils/security/limited-json-body';
-import { requireSameOriginMutation } from '../../utils/security/mutation-guard';
+import { mutationOrigin, requireSameOriginMutation } from '../../utils/security/mutation-guard';
 
 const secret = z.string().refine(isAppSecret);
 const Body = z.object({ code: secret, verifier: secret }).strict();
@@ -32,11 +32,12 @@ export default defineEventHandler(async (event) => {
         'Too many tries. Wait a minute and try again.');
     const parsed = Body.safeParse(await readLimitedJsonBody(event, 256));
     const person = parsed.success ? appSignInCodes.redeem(parsed.data.code, parsed.data.verifier, Date.now()) : null;
-    if (!person) throw refused();
+    if (!person || person.origin !== mutationOrigin(event)) throw refused();
     assertAccountOpen(person.provider, person.providerUserId, person.userId);
-    const start = getAuthProvider(person.provider)?.startAppSession;
-    if (!start) throw refused();
-    const started = await start(event, person.providerUserId);
+    const provider = getAuthProvider(person.provider);
+    // A password changed since the person agreed ends this along with every other session.
+    if (!provider?.startAppSession || await provider.appSessionVersion?.(person.providerUserId) !== person.version) throw refused();
+    const started = await provider.startAppSession(event, person.providerUserId);
     if (!started) throw refused();
     return started.ticket ? { ticket: started.ticket } : {};
 });

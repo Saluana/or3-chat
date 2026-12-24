@@ -48,6 +48,8 @@ export function refreshAgentPolicy(): Promise<void> {
     })());
 }
 
+/** The same without asking again. */
+export const lastRelayUrl = () => policy.value?.relayUrl;
 /** Where linked devices meet, as the server last said it. It may have moved, so the next try knows. */
 export async function agentRelayUrl(): Promise<string | undefined> {
     const answer = refreshAgentPolicy();

@@ -156,8 +156,8 @@ export type SocketFromShell =
     | { type: 'unsubscribe'; id: number }
     /** The computer is about to sleep, or woke up. */
     | { type: 'power'; state: 'sleeping' | 'awake' }
-    /** The relay of the OR3 server this Mac uses. Without one, no other device can be linked. */
-    | { type: 'relay'; url?: string }
+    /** The OR3 server this Mac uses, and its relay. Without a relay, no other device can be linked. */
+    | { type: 'relay'; url?: string; server?: string }
     /** The workspace window wants to talk. `origin` is the page's address, which the shell looked up itself. */
     | { type: 'pipe.open'; id: number; origin: string }
     /** One frame, as base64. See `providers/this-mac/pipe.ts`. */
@@ -183,7 +183,7 @@ export const isSocketFromShell = (value: unknown): value is SocketFromShell =>
     hasShape(value, { type: isOneOf('abandon', 'unsubscribe'), id: isCount }) ||
     hasShape(value, { type: isOneOf('subscribe'), id: isCount, from: isFrom }, { after: isCount }) ||
     hasShape(value, { type: isOneOf('power'), state: isOneOf('sleeping', 'awake') }) ||
-    hasShape(value, { type: isOneOf('relay') }, { url: isText(300) }) ||
+    hasShape(value, { type: isOneOf('relay') }, { url: isText(300), server: isOrigin }) ||
     hasShape(value, { type: isOneOf('pipe.open'), id: isCount, origin: isOrigin }) ||
     hasShape(value, { type: isOneOf('pipe.data'), id: isCount, data: isText(MAX_PIPE_TEXT) }) ||
     hasShape(value, { type: isOneOf('pipe.close'), id: isCount, reason: isOneOf('closed', 'lost', 'refused') });

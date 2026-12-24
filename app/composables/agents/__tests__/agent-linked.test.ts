@@ -6,6 +6,7 @@ import { createLinkedSupport } from '../../../../packages/agent-link/src/secure/
 import { lazyLinkedSupport } from '../linked/lazySupport';
 import { useLinkedDevice } from '../linked/useLinkedDevice';
 import { setLinkedSupport, useLinkedConnection } from '../linkedTransport';
+import { resetAgentPolicyCache } from '../useAgentAccess';
 import { useAgentComposer, type AgentComposerDraft } from '../useAgentComposer';
 import { createAgentSession, setAgentSession } from '../useAgentSession';
 
@@ -13,6 +14,7 @@ const cleanups: (() => unknown)[] = [];
 afterEach(async () => {
     setAgentSession(null);
     setLinkedSupport(undefined);
+    resetAgentPolicyCache();
     localStorage.clear();
     for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
 });
@@ -98,6 +100,25 @@ describe('the lock', () => {
         expect(session.state.threads.some(item => item.id === thread)).toBe(true);
     });
 
+    it('takes an open chat off the screen when reading runs out with the computer away', async () => {
+        const { host, connection, session, view, thread, deviceId } = await setUp();
+        host.change(deviceId, { lockReading: true });
+        session.disconnect();
+        await session.connect();
+        await vi.waitFor(() => expect([connection.state.lockReading, session.state.status]).toEqual([true, 'ready']));
+        await session.openThread(thread);
+        connection.state.lock = { state: 'unlocked', method: 'pin', until: Date.now() + 400, remainingMs: 400 };
+        await host.sleep();
+        await vi.waitFor(() => expect(connection.state.lock).toBeNull());
+        expect(session.state.threads).not.toEqual([]);
+        await vi.waitFor(() => expect(session.state.readingLocked).toBe(true));
+        expect(session.state.threads).toEqual([]);
+        // It goes on looking for the computer, and says why it can't.
+        expect(view.problem).toContain('Office Mac');
+        host.wake();
+        await vi.waitFor(() => expect(view.lock).toBeTruthy(), 3000);
+    });
+
     it('lets typed words approve nothing from a device that may not approve', async () => {
         const { host, session, view, thread, deviceId } = await setUp();
         await session.sendMessage(thread, { text: 'approve this' });
@@ -149,6 +170,40 @@ describe('Send when it’s back', () => {
         expect(host.agents.received).toEqual([]);
         await view.unlock(PIN);
         await vi.waitFor(() => expect(host.agents.received).toHaveLength(1), 3000);
+    });
+
+    it('never lets a command that needs a yes wait', async () => {
+        const { host, session, thread } = await setUp();
+        await host.sleep();
+        await vi.waitFor(() => expect(session.state.status).toBe('reconnecting'));
+        const { draft, controller, notify } = composer(thread, '/undo');
+        controller.sendWhenBack();
+        expect(notify).toHaveBeenCalledWith('/undo can’t wait here', expect.any(String));
+        expect(session.state.held).toBeNull();
+        expect(draft.value.text).toBe('/undo');
+    });
+
+    it('asks for a reload when the relay moved, with the message back in the box', async () => {
+        const { host, session, view, thread } = await setUp();
+        await host.sleep();
+        await vi.waitFor(() => expect(session.state.status).toBe('reconnecting'));
+        const { draft, controller } = composer(thread, 'Unsent');
+        controller.sendWhenBack();
+        resetAgentPolicyCache({ relayUrl: 'https://new-relay.example.com/' } as never);
+        const refuse = (blockedURI: string) => document.dispatchEvent(Object.assign(new Event('securitypolicyviolation'), { blockedURI }));
+        refuse('inline');
+        refuse('https://ads.example.com/');
+        expect([view.mustReload, view.retryLabel]).toEqual([false, 'Try again']);
+        refuse('wss://new-relay.example.com/relay');
+        await nextTick();
+        expect([view.retryLabel, view.problem]).toEqual(['Reload', 'This page can’t reach Office Mac any more. Copy any unsent message, then reload.']);
+        expect(session.state.held).toBeNull();
+        expect(draft.value.text).toBe('Unsent');
+        const reload = vi.fn();
+        vi.stubGlobal('location', { ...window.location, reload });
+        await view.tryAgain();
+        expect(reload).toHaveBeenCalledOnce();
+        vi.unstubAllGlobals();
     });
 
     it('gives the message back when cancelled', async () => {
@@ -212,7 +267,7 @@ describe('in the Mac app’s window', () => {
 
 describe('the parts fetched when first used', () => {
     const stored = { link: { deviceId: 'd', hostName: 'Office Mac', route: {}, linkedAt: 1 } };
-    const store = () => reactive({ get: vi.fn(async () => stored), delete: vi.fn(async () => {}) });
+    const store = (kept: object = stored) => reactive({ get: vi.fn(async () => kept), delete: vi.fn(async () => {}) });
 
     it('reads and forgets the saved link without them', async () => {
         const load = vi.fn();
@@ -225,7 +280,7 @@ describe('the parts fetched when first used', () => {
     });
 
     it('forgets the computer when someone else signs in here', async () => {
-        const kept = store();
+        const kept = store({ ...stored, account: 'ann' });
         let account: string | undefined;
         const { access } = lazyLinkedSupport({ account: () => account, readOffers: async () => ({}) }, vi.fn(), kept as never);
         expect(await access.saved()).toBe(stored.link);
@@ -236,6 +291,8 @@ describe('the parts fetched when first used', () => {
         account = 'ben';
         expect(await access.saved()).toBeUndefined();
         expect(kept.delete).toHaveBeenCalledWith('link');
+        // Nobody's name is on it, so nobody may take it over.
+        expect(await lazyLinkedSupport({ account: () => 'ben', readOffers: async () => ({}) }, vi.fn(), store() as never).access.saved()).toBeUndefined();
     });
 
     it('can be cancelled before they arrive, and tries again after a failed download', async () => {
@@ -244,12 +301,17 @@ describe('the parts fetched when first used', () => {
             if (fail) throw new Error('offline');
             return { createLinkedSupport, readLinkOffers: () => [] } as never;
         });
+        const remove = vi.fn(async () => {});
+        vi.stubGlobal('$fetch', remove);
         const support = lazyLinkedSupport({ readOffers: async () => ({ offers: [] }) }, load, store() as never);
         const offer = { offerId: 'o', route: {} as never, endsAt: 1 };
         const cancelled = support.access.link(offer, 'x');
         cancelled.cancel();
         expect(await cancelled.outcome).toEqual({ allowed: false, reason: 'cancelled' });
         expect(await support.access.link(offer, 'x').outcome).toEqual({ allowed: false, reason: 'offer_unavailable' });
+        // A given-up offer is taken down. One that never got through may be tried again.
+        expect(remove).toHaveBeenCalledOnce();
+        vi.unstubAllGlobals();
         fail = false;
         expect(await support.offers()).toEqual([]);
     });

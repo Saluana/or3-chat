@@ -65,10 +65,11 @@ static int connectPeer(NSString *name, pid_t pid) {
     NSMutableArray<NSNumber *> *_order;
     NSMutableDictionary<NSNumber *, void (^)(BOOL)> *_waiting;
     NSMutableDictionary<NSNumber *, PipeEvent> *_pipes;
-    NSString *_relay, *_question;
+    NSDictionary *_relay;
+    NSString *_question;
     NSDictionary *_terminal;
     NSUInteger _sequence, _crashes, _generation;
-    BOOL _stopping, _prompting, _refreshing, _changed, _relayKnown;
+    BOOL _stopping, _prompting, _refreshing, _changed;
     Answer _takeover;
 }
 @synthesize ready = _ready;
@@ -264,8 +265,8 @@ static int connectPeer(NSString *name, pid_t pid) {
                 [item[@"what"] isEqual:@"link"])
                 [self refresh];
         };
-        if (_relayKnown)
-            [self tellRelay];
+        if (_relay)
+            [self write:_relay];
         [self write:@{@"type" : @"subscribe", @"from" : @"shell", @"id" : @0}];
         if (_takeover) {
             _takeover(@{@"status" : @200, @"body" : @{}}, nil);
@@ -351,16 +352,15 @@ static int connectPeer(NSString *name, pid_t pid) {
                    [self.ui status:body];
            }];
 }
-- (void)relay:(NSString *)url {
-    if (_relayKnown && (url == _relay || [url isEqual:_relay]))
+- (void)relay:(NSString *)url of:(NSString *)server {
+    NSMutableDictionary *frame = [@{@"type" : @"relay"} mutableCopy];
+    frame[@"url"] = url;
+    frame[@"server"] = server;
+    if ([frame isEqual:_relay])
         return;
-    _relay = url;
-    _relayKnown = YES;
+    _relay = frame;
     if (_ready)
-        [self tellRelay];
-}
-- (void)tellRelay {
-    [self write:_relay ? @{@"type" : @"relay", @"url" : _relay} : @{@"type" : @"relay"}];
+        [self write:_relay];
 }
 - (void)devices:(void (^)(NSArray *))then {
     if (!_ready) {

@@ -31,6 +31,7 @@ const errors = {
     removed: 'This device was removed. Link it again to continue.',
     remote_off: 'Linked devices are turned off on {host}.',
     host_paused: 'OR3 is paused on {host}.',
+    other_server: '{host} uses another OR3 server now.',
     host_asleep: '{host} is asleep.',
     host_unreachable: 'Can’t reach {host}.',
     too_many_connections: 'OR3 is open in too many tabs on this device. Close one.',

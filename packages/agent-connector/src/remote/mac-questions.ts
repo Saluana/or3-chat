@@ -28,11 +28,11 @@ export class MacQuestions {
         this.#ticks = ticks;
     }
     /** False for no, too late, one already open, or too many refusals. */
-    async ask(question: Omit<HostPrompt, 'id' | 'expiresAt'> & { origin: string }, signal?: AbortSignal): Promise<boolean> {
+    async ask(question: Omit<HostPrompt, 'id' | 'expiresAt'> & { origin: string }, signal?: AbortSignal, lastsMs = CHALLENGE_MS * 2): Promise<boolean> {
         if (this.#busy || !this.#prompts.available || this.#ticks() < this.#waitUntil) return false;
         this.#busy = true;
         try {
-            const allowed = await this.#prompts.ask({ ...question, expiresAt: this.#now() + CHALLENGE_MS * 2 }, signal);
+            const allowed = await this.#prompts.ask({ ...question, expiresAt: this.#now() + lastsMs }, signal);
             this.#refused = allowed ? 0 : this.#refused + 1;
             if (this.#refused >= MAX_REFUSED) {
                 this.#refused = 0;
@@ -47,7 +47,7 @@ export class MacQuestions {
         return this.ask({
             kind: 'unlock', title: 'Unlock your agents', message: `unlock your agents for ${new URL(origin).host}`,
             confirm: 'Unlock', cancel: 'Cancel', origin,
-        }, signal);
+        }, signal, CHALLENGE_MS);
     }
     /** Undefined when the action is too long to show whole. */
     approve(origin: string, { agent, action, target, summary, choice }: ApprovalQuestion, signal?: AbortSignal): Promise<boolean> | undefined {

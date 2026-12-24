@@ -4,7 +4,7 @@ import { computed, nextTick, onMounted, ref, useId } from 'vue';
 import { useRequestURL } from '#imports';
 import AgentCommand from '~/components/agents/AgentCommand.vue';
 import { useIcon } from '~/composables/useIcon';
-import { checkRelay, relayAnswers, type RelayCheck } from '~/utils/admin/relay-check';
+import { checkRelay, type RelayCheck } from '~/utils/admin/relay-check';
 import { downloadRelayFolder, RELAY_COMMAND } from '~/utils/admin/relay-folder';
 import type { AgentRelayView } from '~~/shared/agents/types';
 
@@ -58,8 +58,9 @@ async function look() {
     const url = relay.value?.url;
     if (!url?.includes('://')) return;
     reach.value = 'looking';
-    const answer = await relayAnswers(url);
-    if (relay.value?.url === url) reach.value = answer === 'yes' ? 'yes' : 'no';
+    // Something answering there isn't enough: the relay has to let devices in, and for that it asks OR3.
+    const { ok } = await checkRelay({ active: true }).catch(() => ({ ok: false }));
+    if (relay.value?.url === url) reach.value = ok ? 'yes' : 'no';
 }
 async function load() {
     busy.value = 'load';
@@ -171,7 +172,7 @@ async function change(action: 'off' | 'cancel') {
                     <p v-if="relay.url.includes('://')" role="status" class="relay-state mt-1 text-sm" :data-reach="reach">
                         <template v-if="reach === 'looking'">Checking…</template>
                         <template v-else-if="reach === 'yes'"><UIcon :name="iconOk" class="size-4" aria-hidden="true" /> Working</template>
-                        <template v-else><UIcon :name="iconBad" class="size-4" aria-hidden="true" /> Can’t reach the relay. Linked devices can’t connect. Nobody has to link again.</template>
+                        <template v-else><UIcon :name="iconBad" class="size-4" aria-hidden="true" /> The relay isn’t working. Linked devices can’t connect. Nobody has to link again.</template>
                     </p>
                     <p v-if="relay.source === 'settings'" class="mt-1 text-sm opacity-70">Set by your server’s settings.</p>
                 </template>

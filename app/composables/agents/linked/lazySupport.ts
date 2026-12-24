@@ -6,7 +6,7 @@ import {
     LINK_OFFER_MS, toBase64Url, type LinkAttempt, type LinkOutcome, type LinkedAccess,
 } from '../../../../packages/agent-link/src/contract';
 import { createThisMacProvider, THIS_MAC_ROUTE, type ThisMac } from '../../../../packages/agent-link/src/providers/this-mac/device';
-import { browserStore, type DeviceStore } from '../../../../packages/agent-link/src/secure/device-store';
+import { belongsTo, browserStore, type DeviceStore } from '../../../../packages/agent-link/src/secure/device-store';
 import type { LinkedSupportOptions } from '../../../../packages/agent-link/src/secure/support';
 import type { LinkedSupport } from '../linkedTransport';
 
@@ -17,16 +17,6 @@ export interface LazySupportOptions extends Pick<LinkedSupportOptions, 'relayUrl
     account?(): string | undefined;
 }
 
-const ACCOUNT_KEY = 'or3:agents:linked-account';
-function linkedAccount(next?: string) {
-    try {
-        if (next !== undefined) localStorage.setItem(ACCOUNT_KEY, next);
-        return localStorage.getItem(ACCOUNT_KEY) ?? undefined;
-    } catch {
-        return undefined;
-    }
-}
-
 export function lazyLinkedSupport(
     { thisMac, account = () => undefined, ...options }: LazySupportOptions,
     load = () => import('../../../../packages/agent-link/src/secure/support'),
@@ -34,7 +24,7 @@ export function lazyLinkedSupport(
 ): LinkedSupport {
     let real: Promise<LinkedSupport> | undefined;
     const support = () => real ??= load().then(module => module.createLinkedSupport({
-        ...options, ...(thisMac && { provider: createThisMacProvider(thisMac) }),
+        ...options, account, ...(thisMac && { provider: createThisMacProvider(thisMac) }),
     })).catch((error: unknown) => {
         // A download that failed can be tried again.
         real = undefined;
@@ -42,18 +32,18 @@ export function lazyLinkedSupport(
     });
     const access: LinkedAccess = {
         async saved() {
-            const link = (await store.get('link'))?.link;
-            const now = account();
-            if (!link || !now) return link;
+            const stored = await store.get('link');
+            if (!stored || belongsTo(stored, account())) return stored?.link;
             // Someone else signed in here. What the computer allowed was not for them.
-            if ((linkedAccount() ?? linkedAccount(now) ?? now) === now) return link;
             await store.delete('link');
             return undefined;
         },
         link(offer, name): LinkAttempt {
             let cancelled = false;
             let attempt: LinkAttempt | undefined;
+            const asker = account();
             const started = support().then(({ access: inner }) => {
+                cancelled ||= account() !== asker;
                 if (cancelled) throw new Error('Cancelled.');
                 return attempt = inner.link(offer, name);
             });
@@ -61,10 +51,8 @@ export function lazyLinkedSupport(
             code.catch(() => {});
             const outcome = started.then(item => item.outcome, (): LinkOutcome =>
                 ({ allowed: false, reason: cancelled ? 'cancelled' : 'offer_unavailable' })).then(result => {
-                const now = account();
-                if (result.allowed && now) linkedAccount(now);
-                // Stop advertising a used offer to other browsers. If the site is down it expires on its own.
-                if (result.allowed && !thisMac) void $fetch('/api/agents/link-offers/' + encodeURIComponent(offer.offerId), {
+                // Good for one try, so stop advertising it. If the site is down it expires on its own.
+                if (!thisMac && (result.allowed || result.reason !== 'offer_unavailable')) void $fetch('/api/agents/link-offers/' + encodeURIComponent(offer.offerId), {
                     method: 'DELETE', headers: { 'x-or3-agents-intent': 'link' }, retry: 0,
                 }).catch(() => {});
                 return result;

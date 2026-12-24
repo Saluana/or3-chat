@@ -7,7 +7,7 @@ import {
 import { dialHost, dialLink } from './channel.ts';
 import { commitTo, random, sixDigits } from './code.ts';
 import { makeKeys, openReadingKey, publicSendingKey, signWith } from './device-keys.ts';
-import { browserStore, type DeviceStore } from './device-store.ts';
+import { belongsTo, browserStore, type DeviceStore } from './device-store.ts';
 import { connectBytes, proofBytes, statedGenerations } from './proof.ts';
 
 export interface LinkedAccessOptions {
@@ -15,16 +15,25 @@ export interface LinkedAccessOptions {
     store?: DeviceStore;
     /** This page's own address. Passkeys made while linked only ever work here. */
     origin?: string;
+    /** Who is signed in to OR3 here. Undefined while nobody knows, or where there are no accounts. */
+    account?(): string | undefined;
     /** Milliseconds since 1970, for tests. */
     now?: () => number;
 }
 
-export function createLinkedAccess({ provider, store = browserStore(), origin = (globalThis as { location?: Location }).location?.origin as string, now = Date.now }: LinkedAccessOptions): LinkedAccess {
+export function createLinkedAccess({ provider, store = browserStore(), origin = (globalThis as { location?: Location }).location?.origin as string, account = () => undefined, now = Date.now }: LinkedAccessOptions): LinkedAccess {
     /** How far this device's clock is behind the host's. The host says its time in every handshake. */
     let behind = 0;
 
+    async function own(link: SavedLink) {
+        const stored = await store.get('link');
+        if (!stored || stored.link.deviceId !== link.deviceId || !belongsTo(stored, account())) throw new LinkError('removed');
+        return stored;
+    }
+
     async function attempt(offer: LinkOffer, name: string, signal: AbortSignal, showCode: (code: string) => void): Promise<LinkOutcome> {
         let pipe: MessagePipe | undefined;
+        const asker = account();
         try {
             const keys = await makeKeys(store);
             const key = await openReadingKey(keys);
@@ -69,7 +78,10 @@ export function createLinkedAccess({ provider, store = browserStore(), origin = 
             if (result.type !== 'link.result') return { allowed: false, reason: 'code_mismatch' };
             if (!result.allowed) return { allowed: false, reason: result.reason };
             const link: SavedLink = { deviceId: result.deviceId, hostName: reveal.hostName, route: offer.route, linkedAt: now() };
-            await store.put('link', { link, hostKey: line.hostKey, keys });
+            // Someone else signed in meanwhile. The yes was not for them.
+            const owner = asker ?? account();
+            if (account() !== owner) return { allowed: false, reason: 'cancelled' };
+            await store.put('link', { link, hostKey: line.hostKey, keys, ...(owner !== undefined && { account: owner }) });
             return { allowed: true, link };
         } catch {
             return { allowed: false, reason: signal.aborted ? 'cancelled' : 'offer_unavailable' };
@@ -104,8 +116,7 @@ export function createLinkedAccess({ provider, store = browserStore(), origin = 
             return { code, outcome, cancel: () => stop.abort() };
         },
         async open(link, signal) {
-            const stored = await store.get('link');
-            if (!stored || stored.link.deviceId !== link.deviceId) throw new LinkError('removed');
+            const stored = await own(link);
             const key = await openReadingKey(stored.keys);
             try {
                 const pipe = await provider.connect(link.route, signal);
@@ -119,8 +130,7 @@ export function createLinkedAccess({ provider, store = browserStore(), origin = 
             }
         },
         async prove({ link, method, path, body, deviceGeneration }: ProofRequest): Promise<SendProof> {
-            const stored = await store.get('link');
-            if (!stored || stored.link.deviceId !== link.deviceId) throw new LinkError('removed');
+            const stored = await own(link);
             const proof = {
                 nonce: random(16), timestamp: Math.max(0, now() + behind), deviceGeneration, ...statedGenerations(body),
             };

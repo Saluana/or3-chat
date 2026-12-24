@@ -14,6 +14,7 @@ import DesktopScreen from '../DesktopScreen.vue';
 import DesktopSettings from '../DesktopSettings.vue';
 import { offerStartAtLogin } from '../loginOffer';
 import { registerDesktopApp } from '../register';
+import { listDashboardPluginPages } from '~/composables/dashboard/useDashboardPlugins';
 import { SCREEN_PATH, screenFromHash, TERMINAL_RUNNING, threadFromHash } from '../shell';
 import { chooseChats } from '../start';
 
@@ -455,6 +456,29 @@ describe('where the Mac app opens', () => {
         const later = await app();
         await later.push('/');
         expect(later.currentRoute.value.path).toBe('/');
+    });
+
+    it('offers linking in the dashboard only when there is a relay, or a device to take back', async () => {
+        const link = { relay: false, devices: [] as unknown[] };
+        const { host } = await mac({}, bridge => {
+            const request = bridge.request.bind(bridge);
+            bridge.request = async (message, signal) => {
+                if (message.path === '/api/link') return { status: 200, body: { link: { phase: 'off' }, available: link.relay } };
+                if (message.path === '/api/devices') return { status: 200, body: { devices: link.devices } };
+                return request(message, signal);
+            };
+        });
+        const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/', component: { render: () => null } }] });
+        cleanups.push(registerDesktopApp(router, { add: vi.fn() }));
+        const pages = () => listDashboardPluginPages('core:this-mac').filter(page => page.isAvailable?.() !== false).map(page => page.id);
+        await see(() => expect(pages()).toEqual(['settings']));
+        link.devices = [{ deviceId: 'd' }];
+        host.agents.changed('devices');
+        await see(() => expect(pages()).toEqual(['devices', 'settings']));
+        link.devices = [];
+        link.relay = true;
+        host.agents.changed('link');
+        await see(() => expect(pages()).toEqual(['devices', 'settings']));
     });
 
     it('opens the chat of a clicked notification, again and again', async () => {

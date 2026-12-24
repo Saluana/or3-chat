@@ -8,7 +8,7 @@ import { assertUserOpen } from '../../utils/account-deletion/registry';
 import { enforceRateLimit } from '../../utils/rate-limit/enforce';
 import { getRateLimitProvider } from '../../utils/rate-limit/store';
 import { readLimitedJsonBody } from '../../utils/security/limited-json-body';
-import { requireSameOriginMutation } from '../../utils/security/mutation-guard';
+import { mutationOrigin, requireSameOriginMutation } from '../../utils/security/mutation-guard';
 
 const Body = z.object({ challenge: z.string().refine(isAppSecret) }).strict();
 
@@ -22,12 +22,15 @@ export default defineEventHandler(async (event) => {
     enforceRateLimit(event, await getRateLimitProvider().checkAndRecord(`desktop:grant:${userId}`, { windowMs: 60_000, maxRequests: 10 }),
         'Too many tries. Wait a minute and try again.');
     assertUserOpen(userId);
-    if (!getAuthProvider(session.provider)?.startAppSession)
+    const provider = getAuthProvider(session.provider);
+    if (!provider?.startAppSession)
         throw createError({ statusCode: 409, statusMessage: 'This server can’t sign in the Mac app this way.' });
     const parsed = Body.safeParse(await readLimitedJsonBody(event, 256));
     if (!parsed.success) throw createError({ statusCode: 400, statusMessage: 'Start again from the Mac app.' });
+    const version = await provider.appSessionVersion?.(session.providerUserId);
     const code = appSignInCodes.issue(
-        { provider: session.provider, providerUserId: session.providerUserId, userId }, parsed.data.challenge, Date.now());
+        { provider: session.provider, providerUserId: session.providerUserId, userId, origin: mutationOrigin(event), version },
+        parsed.data.challenge, Date.now());
     if (!code) throw createError({ statusCode: 503, statusMessage: 'Signing in is busy. Try again shortly.' });
     return { code };
 });

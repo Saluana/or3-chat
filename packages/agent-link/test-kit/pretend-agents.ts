@@ -275,6 +275,11 @@ export class PretendAgents {
             case 'sendMessage':
             case 'queueMessage':
                 return this.#send(threadId, body);
+            case 'queuedContent': {
+                const item = this.#queue.get(threadId)?.find((entry) => entry.id === messageId);
+                if (!item) throw new Refused(404, 'not_found');
+                return { message: { text: item.text, attachments: item.files } };
+            }
             case 'takeQueued':
             case 'sendQueued': {
                 const queue = this.#queue.get(threadId) ?? [];

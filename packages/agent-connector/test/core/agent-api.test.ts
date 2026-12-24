@@ -144,6 +144,10 @@ test('the outcome of a lost send is known without sending again', async (t) => {
     assert.equal((await f.ask('GET', connectorApi.sendOutcome(other.id, 'one'))).outcome, 'none');
     f.store.enqueue(owner, f.thread.id, { id: 'two', text: 'Later', files: [], state: 'held' });
     assert.equal((await f.ask('GET', path('two'))).outcome, 'queued');
+    // What waits can be looked at, and stays.
+    for (let twice = 0; twice < 2; twice++)
+        assert.deepEqual((await f.ask('GET', connectorApi.queued(f.thread.id, 'two'))).message, { text: 'Later', attachments: [] });
+    assert.equal((await f.ask('GET', connectorApi.queued(other.id, 'two'))).status, 404);
 });
 
 test('a slow listener is told to reload instead of missing events', async (t) => {

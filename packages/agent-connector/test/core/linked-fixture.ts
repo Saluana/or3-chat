@@ -80,11 +80,11 @@ export class TestPasskey {
 
 /** One browser tab. */
 export async function connect(access: LinkedAccess, link?: SavedLink) {
-    const seen = { locks: [] as LockState[], events: [] as ApiEvent[], routes: [] as unknown[], slept: 0, end: undefined as SessionEnd | undefined };
+    const seen = { locks: [] as LockState[], events: [] as ApiEvent[], routes: [] as unknown[], slept: 0, woke: 0, end: undefined as SessionEnd | undefined };
     link ??= (await access.saved())!;
     const pipe = await access.open(link, AbortSignal.timeout(3000));
     const session = new DeviceSession(pipe, {
-        lock: (lock) => void seen.locks.push(lock), event: (item) => void seen.events.push(item), sleeping: () => void seen.slept++,
+        lock: (lock) => void seen.locks.push(lock), event: (item) => void seen.events.push(item), sleeping: () => void seen.slept++, awake: () => void seen.woke++,
         route: (route) => void seen.routes.push(route), ended: (end) => (seen.end = end),
     });
     const welcome = await session.welcome;

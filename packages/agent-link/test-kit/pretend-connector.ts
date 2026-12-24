@@ -376,7 +376,7 @@ export class PretendConnector {
         };
         const session: HostSession = new HostSession(rest, {
             hostName: this.hostName, deviceId, deviceGeneration: device.generation, approvals: device.approvals, paused: false,
-            lock: this.#lock(device),
+            lock: this.#lock(device), ...(device.lockReading && { lockReading: true as const }),
         }, {
             request: async ({ method, path, body, proof, approval }) => {
                 const current = this.#devices.get(deviceId);

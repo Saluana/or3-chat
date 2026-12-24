@@ -5,7 +5,7 @@ import { z } from 'zod';
 import { requireAdminApiContext } from '../../admin/api';
 import { withAdminJournal } from '../../admin/activity/journal';
 import { enforceGenericAdminRateLimit } from '../../admin/auth/rate-limit';
-import { readAgentRelay, relayCheck, relaySettings, startRelayCheck } from '../../agents/relay';
+import { endRelayChecks, readAgentRelay, relayCheck, relaySettings, startRelayCheck } from '../../agents/relay';
 import { describeRelay } from '../../agents/relay-admin';
 import { readLimitedJsonBody } from '../../utils/security/limited-json-body';
 import { readRelayAddress } from '../../../shared/agents/server/relay-setting-store';
@@ -16,7 +16,7 @@ const Body = z.discriminatedUnion('action', [
     z.object({ action: z.literal('prepare'), address: z.string().max(200), contact: z.string().trim().email().max(254) }).strict(),
     z.object({ action: z.literal('cancel') }).strict(),
     /** Before the browser connects under this made-up ID. */
-    z.object({ action: z.literal('check'), id }).strict(),
+    z.object({ action: z.literal('check'), id, /** The one in use, even while another is being set up. */ active: z.literal(true).optional() }).strict(),
     /** What the relay has said about that ID so far. Turns the new relay on when it passed. */
     z.object({ action: z.literal('checked'), id }).strict(),
     z.object({ action: z.literal('off') }).strict(),
@@ -42,7 +42,7 @@ export default defineEventHandler(async event => {
 
     if (body.action === 'check') {
         startRelayCheck(body.id);
-        const target = draft?.url ?? url;
+        const target = body.active ? url : draft?.url ?? url;
         if (!target || !target.includes('://')) throw createError({ statusCode: 409, statusMessage: 'Enter the relay’s address first.' });
         // Only whether the name exists. This server never connects to an address typed here.
         const found = await lookup(new URL(target).hostname.replace(/^\[|\]$/g, '')).then(() => true, () => false);
@@ -52,17 +52,21 @@ export default defineEventHandler(async event => {
         const heard = relayCheck(body.id);
         if (typeof heard !== 'object') return { heard, relay: await describeRelay(event) };
         // Only the setup that really asked is turned on, not another one saved in the meantime.
-        if (draft?.fingerprint === heard.fingerprint) await journal('on', draft.url, () => store.turnOn(heard.fingerprint));
-        else if (draft) return { heard: 'old_relay', relay: await describeRelay(event) };
+        const passed = draft?.fingerprint === heard.fingerprint
+            ? await journal('on', draft.url, () => store.turnOn(heard.fingerprint, () => relayCheck(body.id) === heard)) : !draft;
+        if (!passed) return { heard: 'old_relay', relay: await describeRelay(event) };
         return { heard: 'asked', relay: await describeRelay(event) };
     }
     if (source === 'settings') throw createError({ statusCode: 409, statusMessage: 'The relay is set by your server’s settings.' });
     if (body.action === 'prepare') {
         const address = readRelayAddress(body.address);
         if (!address) throw createError({ statusCode: 400, statusMessage: 'That doesn’t look like an address. Try something like relay.example.com.' });
+        if (/^https:.*:\d+\/$/.test(address)) throw createError({ statusCode: 400, statusMessage: 'Leave out the port. The relay always uses the usual one.' });
+        endRelayChecks();
         const { secret } = await journal('prepare', address, () => store.prepare(address, body.contact));
         return { secret, relay: await describeRelay(event) };
     }
+    endRelayChecks();
     if (body.action === 'cancel') {
         if (draft) await journal('cancel', draft.url, () => store.dropDraft());
     } else if (active) await journal('off', active.url, () => store.turnOff());

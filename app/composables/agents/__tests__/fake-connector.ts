@@ -116,6 +116,7 @@ export function fakeConnector(options: { binding?: AgentBinding; threads?: Agent
         const item = items.find(entry => entry.id === id);
         if (id && !item) throw new AgentRequestError(404);
         let reply = {};
+        if (method === 'GET') return structuredClone({ message: { text: item!.text, attachments: files.get(id!) } });
         if (method === 'DELETE') {
             detail.queue = items.filter(entry => entry !== item);
             reply = { message: { text: item!.text, attachments: files.get(id!) } };

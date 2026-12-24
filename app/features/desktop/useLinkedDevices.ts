@@ -2,7 +2,7 @@
  * Linking and linked devices, as the computer running the agents sees them. The connector decides
  * everything, so each change waits for its answer and then shows what it says.
  */
-import { onBeforeUnmount, ref, watch } from 'vue';
+import { onScopeDispose, ref, watch } from 'vue';
 import { useAgentSession, type AgentActionResult } from '~/composables/agents/useAgentSession';
 import type { AgentRequestMethod } from '~/composables/agents/agentTransport';
 import { connectorApi } from '~~/shared/agents/connector-api';
@@ -46,7 +46,7 @@ export function useLinkedDevices() {
         if (what === 'link' || what === 'devices') void read();
     });
     watch(() => session.state.status, () => void read(), { immediate: true });
-    onBeforeUnmount(stop);
+    onScopeDispose(stop);
 
     return {
         link,

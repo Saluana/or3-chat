@@ -68,7 +68,7 @@ export const connectorApi = {
      * Queues by default. Only steer: true may join a running reply.
      */
     queue: (threadId: string) => `/api/threads/${id(threadId)}/queue`,
-    /** DELETE → {message: {text, attachments}, queue, queueRevision}, for editing. */
+    /** GET → {message: {text, attachments}}; DELETE → {message, queue, queueRevision}, for editing. */
     queued: (threadId: string, messageId: string) => `/api/threads/${id(threadId)}/queue/${id(messageId)}`,
     /** Restore the removed message as held, optionally before a sibling. */
     restoreQueued: (threadId: string, messageId: string) => `/api/threads/${id(threadId)}/queue/${id(messageId)}/restore`,

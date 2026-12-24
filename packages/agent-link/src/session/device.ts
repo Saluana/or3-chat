@@ -24,6 +24,7 @@ export interface DeviceHandlers {
     event?(item: ApiEvent): void;
     lock?(lock: LockState): void;
     sleeping?(): void;
+    awake?(): void;
     route?(route: Route): void;
     ended?(end: SessionEnd): void;
 }
@@ -107,6 +108,8 @@ export class DeviceSession {
                 return this.#handlers.lock?.(frame.lock);
             case 'sleeping':
                 return this.#handlers.sleeping?.();
+            case 'awake':
+                return this.#handlers.awake?.();
             case 'route':
                 return this.#handlers.route?.(frame.route);
             case 'ping':

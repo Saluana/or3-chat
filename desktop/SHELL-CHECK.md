@@ -53,7 +53,7 @@ On quit, SQLite quick_check returned ok. There were 55 completed turns with 55 d
 
 | Check | Result |
 | --- | --- |
-| Pretend servers | `workspace.mjs`, 10 of 10. Wrong addresses, a bad certificate, a redirect, a stolen and a repeated code, a page and frames reaching for the app, trips to other sites, a server that stops, switching, removing, and a second start. |
+| Pretend servers | `workspace.mjs`, 13 of 13. Wrong addresses, a bad certificate, a redirect, a stolen and a repeated code, a page and frames reaching for the app, trips to other sites, a server that stops, switching, removing, a sign-in that was given up, a second start, dialogs that wait their turn, and logging out. |
 | Real OR3 site | `e2e/agents-link/server.mjs`. Signed in through Chromium with a session of its own, allowed the practice agent, unlocked, sent and got an answer in the site's own page, then linked a second browser through a local iroh-relay without opening one on the Mac. |
 | Saved keys | WebKit asked for a login keychain to seal the page's keys. The pretend home has none, so macOS showed a dialog and the page waited for it. Check builds now use a fixed key. The normal app uses the Mac's keychain, which is still a manual check. |
 | macOS prompts | Answered by the check build. The sign-in window, Touch ID, an Apple Watch, the password and the dialogs themselves remain manual checks. |

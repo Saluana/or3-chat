@@ -83,9 +83,9 @@ export function createRelaySettingStore(directory: string) {
             const draft: SavedRelay = { kind: 'own', url, contact, fingerprint: relayFingerprint(secret) };
             return { record: { ...record, draft }, result: { draft, secret } };
         }),
-        /** The check passed for exactly this one. */
-        turnOn: (fingerprint: string) => change((record) => {
-            const found = record.draft?.fingerprint === fingerprint ? record.draft : undefined;
+        /** The check passed for exactly this one, and `still` counts. False when it was replaced or turned off meanwhile. */
+        turnOn: (fingerprint: string, still = () => true) => change((record) => {
+            const found = record.draft?.fingerprint === fingerprint && still() ? record.draft : undefined;
             return { record: found ? { active: found } : record, result: found !== undefined };
         }),
         /** It stays set up, so turning it on again needs only the check. */

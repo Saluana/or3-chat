@@ -38,7 +38,7 @@ describe('checking a relay', () => {
         const post = vi.fn(async ({ action }: Record<string, unknown>) =>
             action === 'check' ? { url: folder.url, found } : { heard: heard.length > 1 ? heard.shift() : heard[0], relay });
         const parts = { dial: async () => ({ id: 'me', connect }), post, wait: async () => {} } as unknown as RelayCheckParts;
-        return { result: await checkRelay(async () => answer, parts), connect };
+        return { result: await checkRelay({}, async () => answer, parts), connect };
     };
 
     it('passes only when the relay itself asked OR3', async () => {

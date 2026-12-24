@@ -80,6 +80,11 @@ export interface AuthProvider {
      * server's own sign-in page.
      */
     startAppSession?(event: H3Event, userId: string): Promise<{ ticket?: string } | null>;
+    /**
+     * Changes whenever everything that person was signed in to stops counting, as after a new password. It is
+     * read when they agree in the browser and again just before `startAppSession`, and the two must match.
+     */
+    appSessionVersion?(userId: string): Promise<string | null>;
 }
 
 /**

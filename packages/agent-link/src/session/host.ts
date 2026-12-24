@@ -169,6 +169,9 @@ export class HostSession {
     sleeping() {
         return this.#send({ type: 'sleeping' });
     }
+    awake() {
+        void this.#send({ type: 'awake' });
+    }
     route(route: Route) {
         void this.#send({ type: 'route', route });
     }

@@ -51,9 +51,10 @@ export async function relayAnswers(url: string): Promise<'yes' | 'no' | 'blocked
     }
 }
 
-export async function checkRelay(answers = relayAnswers, { dial, post, wait } = parts): Promise<RelayCheck> {
+/** `active` looks at the relay in use and changes nothing. Otherwise the one being set up is turned on when it passes. */
+export async function checkRelay({ active }: { active?: true } = {}, answers = relayAnswers, { dial, post, wait } = parts): Promise<RelayCheck> {
     const { id, connect } = await dial();
-    const { url, found } = await post<{ url: string; found: boolean }>({ action: 'check', id });
+    const { url, found } = await post<{ url: string; found: boolean }>({ action: 'check', id, ...(active && { active }) });
     const answer = await answers(url);
     if (answer === 'blocked') return { ok: false, reason: 'blocked' };
     if (answer === 'no') return { ok: false, reason: found ? 'silent' : 'name' };
@@ -63,7 +64,8 @@ export async function checkRelay(answers = relayAnswers, { dial, post, wait } = 
     for (let tries = 0; tries < 15; tries++) {
         await wait(1_000);
         const said = await post<{ heard: Heard; relay: AgentRelayView }>({ action: 'checked', id });
-        if (said.heard === 'asked') return { ok: true, relay: said.relay };
+        // While another one is being set up, the relay in use is the old one.
+        if (said.heard === 'asked' || (active && said.heard === 'old_relay')) return { ok: true, relay: said.relay };
         heard = said.heard;
         if (heard !== 'nothing') break;
     }

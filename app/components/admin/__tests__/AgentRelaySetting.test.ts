@@ -4,7 +4,7 @@ import { nextTick } from 'vue';
 import type { AgentRelayView } from '~~/shared/agents/types';
 import AgentRelaySetting from '../AgentRelaySetting.vue';
 
-const check = vi.hoisted(() => ({ checkRelay: vi.fn(), relayAnswers: vi.fn(async () => 'yes') }));
+const check = vi.hoisted(() => ({ checkRelay: vi.fn() }));
 const folder = vi.hoisted(() => ({ downloadRelayFolder: vi.fn(async () => {}) }));
 vi.mock('#imports', () => ({ useRequestURL: () => new URL('https://or3.example.com/admin/features') }));
 vi.mock('~/utils/admin/relay-check', () => check);
@@ -27,9 +27,10 @@ async function open(view: AgentRelayView) {
 }
 beforeEach(() => {
     sessionStorage.clear();
+    check.checkRelay.mockResolvedValue({ ok: true });
     vi.stubGlobal('$fetch', (_path: string, options?: { body: { action: string } }) => options ? post(options.body) : Promise.resolve(answer));
 });
-afterEach(() => { vi.unstubAllGlobals(); vi.clearAllMocks(); });
+afterEach(() => { vi.unstubAllGlobals(); vi.resetAllMocks(); });
 
 describe('the relay setting', () => {
     it('is one quiet line until someone sets it up, then three steps', async () => {
@@ -86,11 +87,14 @@ describe('the relay setting', () => {
     });
 
     it('only shows a relay from the server’s own settings', async () => {
+        check.checkRelay.mockResolvedValueOnce({ ok: true });
         const page = await open({ source: 'settings', url: saved.url });
         expect(page.text()).toContain('Set by your server’s settings.');
         expect(page.findAll('button')).toHaveLength(0);
-        check.relayAnswers.mockResolvedValueOnce('no');
+        expect(page.get('[role=status]').text()).toContain('Working');
+        check.checkRelay.mockResolvedValueOnce({ ok: false, reason: 'no_way_back' });
         const down = await open({ source: 'settings', url: saved.url });
-        expect(down.get('[role=status]').text()).toContain('Can’t reach the relay.');
+        expect(down.get('[role=status]').text()).toContain('The relay isn’t working.');
+        expect(check.checkRelay).toHaveBeenLastCalledWith({ active: true });
     });
 });

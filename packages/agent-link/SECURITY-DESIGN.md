@@ -40,13 +40,17 @@ Handshakes must finish in 15 seconds. The computer keeps at most 16 unfinished, 
 6. Both show the first 64 bits of `SHA-256(["or3-agent-link/1/code", h, hostNonce, deviceNonce, offerId, name, algorithm, sendingKey])`, modulo 1,000,000, as "482 913". (Lists are JSON, so parts can't run together.)
 7. The computer asks in a dialog drawn by the Mac app, which no web page can answer. Without the Mac app, someone types the code in a terminal on that computer.
 
+The device keeps who was signed in to OR3 with the link. Another account there can't use it, and it is deleted once that account opens agents. If the account changes while linking, nothing is saved. This keeps people who share a browser apart. It is no defence against the server's own code.
+
 Someone in the middle has two different `h`, and must commit before seeing the other number. That leaves one guess in a million for each offer, and every guess needs a person to start one.
 
 ## Unlocking (`remote/device-lock.ts`)
 
 Reading needs a linked device, or an unlocked one if the person chose that. Sending needs an unlocked one. It lasts 15 minutes from the last send, measured at the computer by both the wall clock and a clock that never goes back. It is kept in memory per device, so it survives a reload and ends when the connector restarts.
 
-- **Passkey.** Site and origin were fixed at linking. User verification is required. Challenges are random, single use, last 60 seconds and belong to one connection. A counter of 0 is accepted for synced passkeys. Any other must rise.
+The page counts the time down as well. With **Also lock reading** on, an open chat leaves the screen when the time is up, even with the computer out of reach. That depends on the page's own code. The computer refuses to send anything in either case.
+
+- **Passkey.** Site and origin were fixed at linking. User verification is required. Challenges are random, single use, last 60 seconds and belong to one connection. The time is checked before and after verifying, so a slow answer doesn't count. A counter of 0 is accepted for synced passkeys. Any other must rise.
 - **PIN.** Six digits, obvious ones refused. The try is written to disk before it is checked. Five wrong in a row blocks the device, across connections and restarts, until **Allow again** at the computer, which also asks for a new PIN.
 
 ## Sending and approving (`remote/signed-send.ts`, `contract/access.ts`)
@@ -68,11 +72,15 @@ When it is on, the page is a linked device like any other. It uses the same hand
 - **Unlocking and approving** ask macOS for Touch ID or the Mac's password. On a Mac without a password it is a plain dialog. An approval first shows the whole action. One longer than 3,000 characters has to be answered on the app's own screens.
 - The connector writes every word that is asked. A question appears only while that page is in front, one at a time, and three refusals in a row mean a minute of silence. A page can start a question but not answer it.
 
-Signing in uses `ASWebAuthenticationSession` with PKCE (S256) and a random state. The one-minute code is bound to the server's address and works once, and the page's own session is separate from the browser's.
+Signing in uses `ASWebAuthenticationSession` with PKCE (S256) and a random state. The one-minute code works once, only at the address where the person agreed, and not after a new password if the sign-in provider reports one (`appSessionVersion`), and the page's own session is separate from the browser's.
 
 ## Taking it back
 
 Removing a device, changing it, pausing, switching access off and **Stop all** end live connections at once. Each is committed to disk first. A device's revision is also in a separate sealed file (`authority.fence`), so a database restored from before a change can't bring that device back.
+
+In the Mac app each link also belongs to the OR3 server it was made through. Switching to another one ends the others' connections, and they come back when the Mac switches back.
+
+A relay may admit devices only while it is the one in use. One being set up or turned off can only answer the admin's own check.
 
 Limits: 32 devices, 8 connections for each, 64 KiB messages.
 

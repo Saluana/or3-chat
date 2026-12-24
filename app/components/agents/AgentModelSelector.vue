@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue';
+import { useToast } from '#imports';
 import ChatModelMenu from '~/components/chat/ChatModelMenu.vue';
 import { useAgentThreadIsolation } from '~/composables/agents/useAgentThreadIsolation';
 import { useLinkedDevice } from '~/composables/agents/linked/useLinkedDevice';

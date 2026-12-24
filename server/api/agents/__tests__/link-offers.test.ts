@@ -12,6 +12,7 @@ const fixture = vi.hoisted(() => ({ ssr: true, relayToken: 'relay-secret-relay-s
 vi.mock('#imports', () => ({
     useRuntimeConfig: () => ({
         agentRelayToken: fixture.relayToken,
+        public: { agentRelayUrl: 'https://relay.example.com' },
         security: { proxy: { trustProxy: false }, allowedOrigins: [] },
     }),
 }));
@@ -132,14 +133,22 @@ describe('link offers', () => {
 
     it('holds at most three open offers and treats a repeat as the same one', async () => {
         const alice = person();
-        const first = offer();
-        for (const each of [first, offer(), offer()]) expect((await post(alice, each)).status).toBe(200);
-        expect((await post(alice)).status).toBe(429);
+        const from = (data: string) => offer({ route: { provider: 'iroh', version: 1, data } });
+        const first = from('one');
+        for (const each of [first, from('two'), from('three')]) expect((await post(alice, each)).status).toBe(200);
+        expect((await post(alice, from('four'))).status).toBe(429);
         expect((await post(alice, first)).status).toBe(200);
         expect((await post(alice, { ...first, route: { ...first.route, data: 'changed' } })).status).toBe(409);
         expect(await list(alice)).toHaveLength(3);
         await call('DELETE', `/api/agents/link-offers/${first.offerId}`, { user: alice });
-        expect((await post(alice)).status).toBe(200);
+        expect((await post(alice, from('four'))).status).toBe(200);
+    });
+
+    it('replaces what a computer offered before, however often it tries', async () => {
+        const alice = person();
+        let last = offer();
+        for (let tries = 0; tries < 5; tries++) expect((await post(alice, last = offer())).status).toBe(200);
+        expect((await list(alice)).map(item => item.offerId)).toEqual([last.offerId]);
     });
 
     it('accepts exactly the three fields and keeps nothing else', async () => {

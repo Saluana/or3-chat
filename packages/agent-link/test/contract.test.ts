@@ -63,6 +63,8 @@ test('offers, routes, linking messages, events and settings accept their own sha
     assert.ok(isDesktopSettingsChange({ keepAwake: false }));
     for (const wrong of [{ siteOrigin: 'https://or3.example' }, { appVersion: '9' }, { shell: 'x' }])
         assert.equal(isDesktopSettingsChange(wrong), false);
+    assert.ok(isSocketFromShell({ type: 'relay' }) && isSocketFromShell({ type: 'relay', url: 'https://relay.example.com', server: 'https://or3.example' }));
+    assert.equal(isSocketFromShell({ type: 'relay', server: 'https://or3.example/path' }), false);
     assert.equal(isSocketFromShell({ type: 'request', id: 1, from: 'device', method: 'GET', path: '/api/state' }), false);
     assert.equal(findDesktopBridge({ __OR3_DESKTOP__: { version: 1, request() {} } }), undefined);
 });

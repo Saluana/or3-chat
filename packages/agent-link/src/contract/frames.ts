@@ -64,7 +64,7 @@ export type FrameFromDevice =
 
 export type FrameFromHost =
     /** Always first, so a device never shows a stale lock or name. */
-    | { type: 'welcome'; hostName: string; deviceId: string; deviceGeneration: number; lock: LockState; approvals: boolean; paused: boolean }
+    | { type: 'welcome'; hostName: string; deviceId: string; deviceGeneration: number; lock: LockState; approvals: boolean; paused: boolean; lockReading?: true }
     | { type: 'response'; id: number; status: number; body?: unknown; split?: SplitBody }
     | { type: 'event'; seq: number; event: unknown }
     /** Something changed that has no event of its own, or too much was missed: reload the state. */
@@ -77,6 +77,8 @@ export type FrameFromHost =
     | { type: 'challenge.result'; id: number; ok: true; approval?: string }
     | { type: 'challenge.result'; id: number; ok: false; reason: ChallengeRefusal }
     | { type: 'sleeping' }
+    /** Woke up before this connection noticed. */
+    | { type: 'awake' }
     /** The computer can now be found here. Replace the saved route. */
     | { type: 'route'; route: Route }
     /** The last frame before the host closes the connection. */
@@ -86,7 +88,7 @@ export type FrameFromHost =
 export type ChallengeRefusal =
     /** `pin_too_easy` only answers `setup`, and nothing was saved. Ask for a new challenge with the next PIN. */
     'wrong_pin' | 'pin_too_easy' | 'passkey_failed' | 'not_confirmed' | 'challenge_expired' | 'blocked' | 'setup_required' | 'approvals_off' | 'passkey_required';
-export type ByeReason = 'removed' | 'remote_off' | 'host_paused' | 'too_many_connections' | 'protocol_error' | 'stopping';
+export type ByeReason = 'removed' | 'remote_off' | 'host_paused' | 'other_server' | 'too_many_connections' | 'protocol_error' | 'stopping';
 
 export interface ChunkFrame { type: 'chunk'; id: number; index: number; bytes: Uint8Array }
 
@@ -139,7 +141,7 @@ const fromHost: Record<FrameFromHost['type'], Rule> = {
     welcome: (v) => hasShape(v, {
         type: named('welcome'), hostName: isShownName, deviceId: isId, deviceGeneration: isCount,
         lock: isLockState, approvals: isBoolean, paused: isBoolean,
-    }),
+    }, { lockReading: (value): value is true => value === true }),
     response: (v) => hasShape(v, { type: named('response'), id: isRequestId, status: isCountUpTo(599) },
         { body: isAnything, split: isSplit(MAX_RESPONSE_BYTES) }) && oneBody(v) && (v.status as number) >= 200,
     event: (v) => hasShape(v, { type: named('event'), seq: isCount, event: isObject }),
@@ -155,10 +157,11 @@ const fromHost: Record<FrameFromHost['type'], Rule> = {
             reason: isOneOf('wrong_pin', 'pin_too_easy', 'passkey_failed', 'not_confirmed', 'challenge_expired', 'blocked', 'setup_required', 'approvals_off', 'passkey_required'),
         }),
     sleeping: (v) => hasShape(v, { type: named('sleeping') }),
+    awake: (v) => hasShape(v, { type: named('awake') }),
     route: (v) => hasShape(v, { type: named('route'), route: isRoute }),
     bye: (v) => hasShape(v, {
         type: named('bye'),
-        reason: isOneOf('removed', 'remote_off', 'host_paused', 'too_many_connections', 'protocol_error', 'stopping'),
+        reason: isOneOf('removed', 'remote_off', 'host_paused', 'other_server', 'too_many_connections', 'protocol_error', 'stopping'),
     }),
     ping: (v) => hasShape(v, { type: named('ping') }),
     pong: (v) => hasShape(v, { type: named('pong') }),

@@ -31,6 +31,7 @@ vi.mock('../../../utils/rate-limit/store', async () => {
 const { registerAuthProvider } = await import('../../../auth/registry');
 const { APP_CODE_MS, appSignInCodes, createAppSignInCodes } = await import('../../../../shared/auth/server/app-sign-in');
 const started = vi.fn();
+let password = '1';
 registerAuthProvider({ id: 'test', create: () => ({
     name: 'test', getSession: async () => null,
     startAppSession: async (event, userId) => {
@@ -39,6 +40,7 @@ registerAuthProvider({ id: 'test', create: () => ({
         setCookie(event, 'session', 'for-' + userId, { httpOnly: true });
         return userId === 'p-ticket' ? { ticket: 'one-time' } : {};
     },
+    appSessionVersion: async () => password,
 }) });
 registerAuthProvider({ id: 'old', create: () => ({ name: 'old', getSession: async () => null }) });
 
@@ -48,7 +50,7 @@ const router = createRouter()
     .get('/api/server-info', (await import('../../server-info.get')).default);
 const handle = toWebHandler(createApp().use(router));
 async function call(method: string, path: string, body?: unknown, headers: Record<string, string> = {}) {
-    const response = await handle(new Request(`http://or3.test${path}`, {
+    const response = await handle(new Request(`http://${headers.host ?? 'or3.test'}${path}`, {
         method, ...(body !== undefined && { body: JSON.stringify(body) }),
         headers: {
             host: 'or3.test', origin: 'http://or3.test', 'x-or3-desktop-intent': 'sign-in',
@@ -100,9 +102,20 @@ describe('signing in to the Mac app', () => {
         expect(started).not.toHaveBeenCalled();
     });
 
+    it('refuses a code from another address of the same server, or from before a new password', async () => {
+        const { verifier, challenge } = secret();
+        const { body } = await grant('dan', challenge);
+        expect((await redeem(body.code, verifier, { host: 'other.test', origin: 'http://other.test' })).status).toBe(401);
+        const next = secret();
+        const { body: { code } } = await grant('dan', next.challenge);
+        password = '2';
+        expect((await redeem(code, next.verifier)).status).toBe(401);
+        expect(started).not.toHaveBeenCalled();
+    });
+
     it('refuses a late, swapped or made-up code with one answer', async () => {
         const codes = createAppSignInCodes();
-        const person = { provider: 'test', providerUserId: 'p', userId: 'u' };
+        const person = { provider: 'test', providerUserId: 'p', userId: 'u', origin: 'http://or3.test' };
         const { verifier, challenge } = secret();
         const late = codes.issue(person, challenge, 1_000)!;
         expect(codes.redeem(late, verifier, 1_000 + APP_CODE_MS)).toBeNull();
@@ -117,7 +130,7 @@ describe('signing in to the Mac app', () => {
 
     it('keeps only the newest three codes of one person and never the code itself', () => {
         const codes = createAppSignInCodes();
-        const person = { provider: 'test', providerUserId: 'p', userId: 'u' };
+        const person = { provider: 'test', providerUserId: 'p', userId: 'u', origin: 'http://or3.test' };
         const all = Array.from({ length: 4 }, () => ({ ...secret() })).map(pair => ({ ...pair, code: codes.issue(person, pair.challenge, 1)! }));
         expect(codes.redeem(all[0]!.code, all[0]!.verifier, 2)).toBeNull();
         expect(codes.redeem(all[3]!.code, all[3]!.verifier, 2)).toEqual(person);

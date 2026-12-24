@@ -76,7 +76,7 @@ export async function listenDesktop(
             }
             if (frame.type === 'hello') return socket.destroy();
             if (frame.type === 'power') return remote?.power(frame.state);
-            if (frame.type === 'relay') return remote?.relay(frame.url);
+            if (frame.type === 'relay') return remote?.relay(frame.url, frame.server);
             if (frame.type === 'pipe.open') {
                 const { id, origin } = frame;
                 const taken = remote?.window.open(id, origin, {

@@ -2,9 +2,10 @@ import assert from 'node:assert/strict';
 import { PassThrough } from 'node:stream';
 import test from 'node:test';
 import { connectorApi } from '../../../../shared/agents/connector-api.ts';
+import { createLinkedAccess } from '../../../agent-link/src/secure/linked-access.ts';
 import { allowInTerminal } from '../../src/index.ts';
 import { owner } from './fixture.ts';
-import { connect, linkedSetup, TestPasskey, until } from './linked-fixture.ts';
+import { connect, linkedSetup, memoryStore, origin, TestPasskey, until } from './linked-fixture.ts';
 
 test('link, choose a PIN, send, lock, unlock', async (t) => {
     const f = await linkedSetup(t);
@@ -139,7 +140,8 @@ test('sleep, a new address, a narrowed device and a removed one reach it at once
     await tab.pin('802417', 'setup');
     f.remote.power('sleeping');
     f.moved({ provider: 'memory', version: 1, data: 'new-office' });
-    await until(() => tab.seen.slept === 1 && tab.seen.routes.length === 1);
+    f.remote.power('awake');
+    await until(() => tab.seen.slept === 1 && tab.seen.woke === 1 && tab.seen.routes.length === 1);
     f.store.createBinding({ ...f.store.getBinding(owner, 'binding'), id: 'other', profileId: 'other' });
     const changed = await f.owner('PATCH', connectorApi.device(link.deviceId), { agentIds: ['other'] });
     assert.deepEqual(changed.device.agentIds, ['other']);
@@ -153,6 +155,48 @@ test('sleep, a new address, a narrowed device and a removed one reach it at once
     await until(() => tab.seen.end === 'removed');
     await assert.rejects(connect(access), { end: 'removed' });
     assert.deepEqual(f.sent, []);
+});
+
+test('a device linked through one OR3 server waits while the Mac uses another, and comes back with it', async (t) => {
+    const f = await linkedSetup(t);
+    const relay = 'https://relay.example.com';
+    f.remote.relay(relay, 'https://one.example');
+    const { access } = await f.linkNew();
+    const tab = await connect(access);
+    // Saying the same again ends nothing.
+    f.remote.relay(relay, 'https://one.example');
+    assert.equal((await tab.ask('GET', f.messages)).status, 200);
+    f.remote.relay(relay, 'https://two.example');
+    await until(() => tab.seen.end === 'other_server');
+    const second = await f.linkNew('Safari on iPhone');
+    await assert.rejects(connect(access), { end: 'other_server' });
+    const other = await connect(second.access);
+    f.remote.relay(relay, 'https://one.example');
+    await until(() => other.seen.end === 'other_server');
+    assert.equal((await (await connect(access)).ask('GET', f.messages)).status, 200);
+});
+
+test('what was linked or allowed for one account is nothing to the next', async (t) => {
+    const f = await linkedSetup(t);
+    let account: string | undefined = 'ann';
+    const store = memoryStore();
+    const access = createLinkedAccess({ provider: f.network.device, store, origin, account: () => account });
+    // Someone else signs in while the computer still asks.
+    f.app.allow = () => {
+        account = 'ben';
+        return true;
+    };
+    assert.deepEqual(await access.link(await f.offer(), 'Safari').outcome, { allowed: false, reason: 'cancelled' });
+    assert.equal(await store.get('link'), undefined);
+    f.app.allow = true;
+    assert.equal((await access.link(await f.offer(), 'Safari').outcome).allowed, true);
+    const link = (await access.saved())!;
+    const tab = await connect(access, link);
+    account = undefined;
+    await tab.prove('GET', f.messages);
+    account = 'ann';
+    await assert.rejects(connect(access, link), { code: 'removed' });
+    await assert.rejects(tab.prove('GET', f.messages), { code: 'removed' });
 });
 
 test('turning access off closes the door and turning it on opens it again, for linked devices only', async (t) => {

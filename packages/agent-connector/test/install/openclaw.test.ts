@@ -29,6 +29,8 @@ if (flag('fail-' + args.slice(0, 2).join('-'))) {
     process.exit(1);
 }
 const [group, action, name, value] = args;
+// Someone saves a change of their own while OR3 only looks.
+if (action === 'inspect' && flag('edited-meanwhile')) save({ ...read(), mine: 1 });
 if (group === '--version') console.log('OpenClaw 2026.12.1');
 else if (group === 'gateway') process.exit(0);
 else if (group === 'plugins') {
@@ -365,6 +367,23 @@ describe('removing OR3’s plugin', () => {
         const changed = JSON.parse(fs.readFileSync(config(), 'utf8'));
         write(config(), JSON.stringify({ ...changed, mine: 1 }));
         await openclaw.remove();
+        const after = JSON.parse(fs.readFileSync(config(), 'utf8'));
+        assert.equal(after.mine, 1);
+        assert.equal(after.channels?.or3, undefined);
+        assert.deepEqual(after.plugins.allow, ['theirs']);
+    });
+
+    for (const broken of [true, false]) it(`keeps a change made while OpenClaw was being ${broken ? 'checked, when that fails' : 'checked, through removal'}`, async () => {
+        setUp();
+        write(path.join(box.home, 'edited-meanwhile'), '');
+        if (broken) write(path.join(box.home, 'broken'), '');
+        const openclaw = installer();
+        if (broken) await failure(run(openclaw));
+        else {
+            await run(openclaw);
+            assert.equal(JSON.parse(fs.readFileSync(config(), 'utf8')).mine, 1);
+            await openclaw.remove();
+        }
         const after = JSON.parse(fs.readFileSync(config(), 'utf8'));
         assert.equal(after.mine, 1);
         assert.equal(after.channels?.or3, undefined);

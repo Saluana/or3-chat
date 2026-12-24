@@ -465,6 +465,12 @@ export class AgentApi {
             };
         const send = /^\/api\/threads\/([^/]+)\/sends\/([^/]+)$/.exec(url.pathname);
         if (send) return this.sendOutcome(this.thread(send[1]).id, send[2]);
+        const queued = /^\/api\/threads\/([^/]+)\/queue\/([^/]+)$/.exec(url.pathname);
+        if (queued) {
+            const item = store.getQueued(ownerId, this.thread(queued[1]).id, queued[2]!);
+            requireApi(item, 404, 'not_found');
+            return { message: { text: item.text, attachments: item.files } };
+        }
         const media = /^\/api\/threads\/([^/]+)\/media\/([a-f0-9-]+)$/.exec(url.pathname);
         if (media) {
             const thread = this.thread(media[1]);

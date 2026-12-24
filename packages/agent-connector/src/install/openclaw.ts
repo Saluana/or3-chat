@@ -49,7 +49,7 @@ export interface OpenClawInstaller extends AgentInstaller {
 
 interface OpenClawState {
     /** Set while an install is under way. */
-    pending?: { backup: string; configPath: string; hadPlugin: boolean; lastHash: string; pluginBackup?: string };
+    pending?: { backup: string; configPath: string; hadPlugin: boolean; lastHash: string; pluginBackup?: string; /** Someone else changed the settings meanwhile, so the backup must not go back over them. */ edited?: true };
     /** OR3 put the plugin there, so removing OR3 takes it out again. */
     added?: boolean;
     backup?: string;
@@ -203,7 +203,7 @@ export function createOpenClawInstaller(options: InstallerOptions = {}, openclaw
 
     /** Take out what an unfinished install added. Settings someone else changed since are left alone. */
     async function undo(pending: NonNullable<OpenClawState['pending']>) {
-        const untouched = fileHash(pending.configPath) === pending.lastHash;
+        const untouched = !pending.edited && fileHash(pending.configPath) === pending.lastHash;
         if (!pending.hadPlugin && findOwnProgram(context, 'openclaw')) {
             await cli(['plugins', 'uninstall', PLUGIN_ID, '--force']).catch(() => undefined);
         }
@@ -254,16 +254,22 @@ export function createOpenClawInstaller(options: InstallerOptions = {}, openclaw
         writeFileAtomic(backup, fs.readFileSync(configPath));
         const pluginBackup = hadPlugin ? backup.replace(/\.json$/, '-plugin') : undefined;
         if (pluginBackup) fs.cpSync(pluginDir, pluginBackup, { recursive: true, verbatimSymlinks: true });
-        const lastHash = fileHash(configPath);
-        const pending = { backup, configPath, hadPlugin, lastHash, pluginBackup };
+        const lastHash = fileHash(backup);
+        const pending: NonNullable<OpenClawState['pending']> = { backup, configPath, hadPlugin, lastHash, pluginBackup };
         save({ ...before, pending });
 
-        const step = async (args: string[]) => {
+        const look = () => {
+            if (fileHash(configPath) !== pending.lastHash) pending.edited = true;
+        };
+        /** Only a command that changes the settings may say how OR3 left them. */
+        const step = async (args: string[], reads = false) => {
             signal.throwIfAborted();
+            look();
             try {
                 return await required(args, signal);
             } finally {
-                pending.lastHash = fileHash(configPath);
+                if (reads) look();
+                else pending.lastHash = fileHash(configPath);
                 save({ ...before, pending });
             }
         };
@@ -290,7 +296,7 @@ export function createOpenClawInstaller(options: InstallerOptions = {}, openclaw
             await step(['config', 'set', 'channels.or3.enabled', 'true']);
 
             report({ phase: 'installing', sentence: 'Checking that OpenClaw loads it.', progress: 0.8 });
-            const inspected = await step(['plugins', 'inspect', PLUGIN_ID, '--json']);
+            const inspected = await step(['plugins', 'inspect', PLUGIN_ID, '--json'], true);
             const { plugin } = JSON.parse(inspected.stdout.slice(inspected.stdout.indexOf('{'))) as { plugin?: { status?: string } };
             if (plugin?.status !== 'loaded') throw new InstallError('OpenClaw couldn’t load the OR3 plugin. Try again.');
             signal.throwIfAborted();
@@ -304,7 +310,8 @@ export function createOpenClawInstaller(options: InstallerOptions = {}, openclaw
         const added = before.added || !hadPlugin;
         // The first backup is the one from before OR3, and the one removal should restore. It is out of
         // date once the settings have changed since OR3 last left them: removal then only takes the plugin out.
-        const original = !before.added ? backup : before.installedHash === lastHash ? before.backup : undefined;
+        look();
+        const original = pending.edited ? undefined : !before.added ? backup : before.installedHash === lastHash ? before.backup : undefined;
         save({ added, backup: original, configPath, installedHash: fileHash(configPath) });
 
         const restart =

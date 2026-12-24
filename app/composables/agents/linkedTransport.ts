@@ -44,6 +44,8 @@ export interface LinkedState {
     lock: LockState | null;
     /** Whether this device may approve at all. */
     approvals: boolean;
+    /** Reading needs unlocking too. Kept while there is no connection, so an open chat still closes in time. */
+    lockReading: boolean;
     /** The computer said so before the connection ended. */
     asleep: boolean;
     /** Why the last connection ended. */
@@ -65,7 +67,7 @@ const refused = (status: number, code: LinkErrorCode, hostName?: string) =>
 
 export function createLinkedTransport({ access, offers, passkey, thisMac }: LinkedSupport) {
     const state = shallowReactive<LinkedState>({
-        saved: undefined, connection: 'closed', hostName: '', lock: null, approvals: false, asleep: false, end: null,
+        saved: undefined, connection: 'closed', hostName: '', lock: null, approvals: false, lockReading: false, asleep: false, end: null,
     });
     let session: { link: SavedLink; live: DeviceSession; welcome: Welcome } | undefined;
     let opening: Promise<NonNullable<typeof session>> | undefined;
@@ -91,6 +93,7 @@ export function createLinkedTransport({ access, offers, passkey, thisMac }: Link
                 event: item => { if (session?.live === live && listener) deliverApiEvent(item, listener); },
                 lock: lock => { state.lock = lock; },
                 sleeping: () => { state.asleep = true; },
+                awake: () => { state.asleep = false; },
                 route: route => void access.saveRoute(route).catch(() => { /* The old one may still work. */ }),
                 ended: end => onEnd(end),
             });
@@ -99,7 +102,8 @@ export function createLinkedTransport({ access, offers, passkey, thisMac }: Link
             signal.throwIfAborted();
             session = { link, live, welcome };
             Object.assign(state, {
-                connection: 'open', hostName: welcome.hostName, lock: welcome.lock, approvals: welcome.approvals, asleep: false, end: null,
+                connection: 'open', hostName: welcome.hostName, lock: welcome.lock, approvals: welcome.approvals,
+                lockReading: welcome.lockReading === true, asleep: false, end: null,
             } satisfies Partial<LinkedState>);
             onEnd = (end) => {
                 if (session?.live !== live) return;

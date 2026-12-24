@@ -32,6 +32,7 @@ export const actions = {
     search: { method: 'GET', path: '/api/search', class: 'read' },
     messages: { method: 'GET', path: '/api/threads/:thread/messages', class: 'read' },
     media: { method: 'GET', path: '/api/threads/:thread/media/:media', class: 'read' },
+    queuedContent: { method: 'GET', path: '/api/threads/:thread/queue/:message', class: 'read' },
     /** What happened to a send whose answer was lost. */
     sendOutcome: { method: 'GET', path: '/api/threads/:thread/sends/:send', class: 'read' },
     renameThread: { method: 'PATCH', path: '/api/threads/:thread', class: 'send', when: (body) => 'title' in body },

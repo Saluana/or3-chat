@@ -59,6 +59,8 @@ export interface LinkedDeviceRecord {
     sendingKey: SendingKey;
     /** The one address its passkeys work on. */
     origin: string;
+    /** The OR3 server the Mac app used when it was linked. It counts only while the app uses that one. */
+    server?: string;
     agentIds: string[];
     /** Every agent connected here, also ones added later. `agentIds` counts again once somebody chooses. */
     allAgents?: true;

@@ -11,7 +11,15 @@ export const APP_CODE_MS = 60_000;
 const MAX_PER_ACCOUNT = 3;
 const MAX_CODES = 5_000;
 
-export interface AppSignInPerson { provider: string; providerUserId: string; userId: string }
+export interface AppSignInPerson {
+    provider: string;
+    providerUserId: string;
+    userId: string;
+    /** The server's address the person agreed at. Another name for the same server needs its own yes. */
+    origin: string;
+    /** The provider's own mark for "still allowed as before". A changed password changes it. */
+    version?: string | null;
+}
 interface Entry { person: AppSignInPerson; challenge: string; expiresAt: number }
 
 const sha256 = (value: string) => createHash('sha256').update(value).digest('base64url');

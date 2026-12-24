@@ -116,6 +116,8 @@ export interface LinkingOptions {
     store: JournalStore;
     prompts: HostPrompts;
     ownerId: string;
+    /** The OR3 server the Mac app uses now. */
+    server(): string | undefined;
     changed(): void;
     /** Nobody can show a dialog, so the question waits in the terminal. */
     waiting?(): void;
@@ -204,7 +206,9 @@ export class Linking {
             // Without a linked device this alone opens nothing.
             store.setToggles({ hostRemoteEnabled: true, instanceEnabled: true });
             const deviceId = randomUUID();
+            const server = this.#options.server();
             store.addLinkedDevice({
+                ...(server && { server }),
                 deviceId, name: hello.deviceName, readingKey: toBase64Url(peerKey), sendingKey: hello.sendingKey, origin,
                 agentIds: connectedAgents(store, ownerId),
                 approvals: false, lockReading: false, linkedAt: store.now(), generation: 1, wrongPins: 0,

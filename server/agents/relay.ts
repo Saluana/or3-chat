@@ -35,15 +35,26 @@ export function relayOrigins(url: string | undefined): string[] {
     return protocol === 'https:' ? [`https://${host}`, `wss://${host}`] : [`http://${host}`, `ws://${host}`];
 }
 
-/** Is this our relay asking, and which setup of it? `unknown` when no relay is set up here at all. */
-export async function isRelay(event: H3Event, authorization: string | undefined): Promise<{ fingerprint: string } | 'no' | 'unknown'> {
+export interface KnownRelay {
+    fingerprint: string;
+    /** In use. One being set up, or turned off, may only answer a check. */
+    active: boolean;
+}
+async function knownRelays(event: H3Event): Promise<KnownRelay[]> {
     const { url, secret } = fromSettings(event);
-    const record = url ? {} : await relaySettings().read();
-    const known = url ? (secret ? [relayFingerprint(secret)] : []) : [record.active, record.draft].flatMap(relay => relay ? [relay.fingerprint] : []);
+    if (url) return secret ? [{ fingerprint: relayFingerprint(secret), active: true }] : [];
+    const { active, draft } = await relaySettings().read();
+    return [
+        ...(active ? [{ fingerprint: active.fingerprint, active: true }] : []),
+        ...(draft ? [{ fingerprint: draft.fingerprint, active: false }] : []),
+    ];
+}
+/** Is this our relay asking, and which setup of it? `unknown` when no relay is set up here at all. */
+export async function isRelay(event: H3Event, authorization: string | undefined): Promise<KnownRelay | 'no' | 'unknown'> {
+    const known = await knownRelays(event);
     if (!known.length) return 'unknown';
     const asked = Buffer.from(relayFingerprint(/^Bearer (.+)$/.exec(authorization ?? '')?.[1] ?? ''), 'hex');
-    const fingerprint = known.find(item => timingSafeEqual(asked, Buffer.from(item, 'hex')));
-    return fingerprint ? { fingerprint } : 'no';
+    return known.find(({ fingerprint }) => timingSafeEqual(asked, Buffer.from(fingerprint, 'hex'))) ?? 'no';
 }
 
 /**
@@ -58,6 +69,8 @@ export function startRelayCheck(id: string, now = Date.now()) {
     if (checks.size >= MAX_CHECKS) checks.delete(checks.keys().next().value!);
     checks.set(id, { until: now + CHECK_MS });
 }
+/** Another setup, or none: what a relay said before no longer counts. */
+export const endRelayChecks = () => checks.clear();
 /** True when this ID belongs to a check that is running. */
 export function hearRelay(id: string | undefined, heard: { fingerprint: string } | 'wrong_secret', now = Date.now()): boolean {
     const check = id === undefined ? undefined : checks.get(id);

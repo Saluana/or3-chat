@@ -25,6 +25,7 @@ export default defineEventHandler(async (event) => {
     }
     setResponseHeader(event, 'Content-Type', 'text/plain; charset=utf-8');
     if (hearRelay(id.data, caller)) return 'true';
+    if (!caller.active) throw refused();
     const { enabled, generation } = await readAgentsSwitch();
     if (!id.success || !enabled ||
         !await createRelayIdStore(resolveAdminDataDir()).admits(id.data, generation, Date.now())) throw refused();

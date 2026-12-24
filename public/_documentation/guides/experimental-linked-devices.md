@@ -41,7 +41,7 @@ Sending needs an unlock. So do new chats, answering questions, changing the mode
 
 It stays unlocked until 15 minutes pass without sending. Reloading the page does not lock it. Restarting OR3 on the computer does.
 
-Turn on **Also lock reading** for a device to ask for the unlock before any chat is shown.
+Turn on **Also lock reading** for a device to ask for the unlock before any chat is shown. Chats then also leave the screen when the 15 minutes are up, even while the computer is away.
 
 ## Blocked
 
@@ -65,9 +65,12 @@ Connecting, renaming, pausing or disconnecting agents, installing them, signing 
 - **Office Mac is asleep** (with your computer's name) means the Mac app said so before it slept.
 - **Can't reach Office Mac** means OR3 doesn't know why. It shows the last contact time when it has one.
 
-Chats you already opened in that tab stay readable. The rest waits until the computer is back.
+- **Office Mac uses another OR3 server now** means someone switched servers in the Mac app. The device connects again when the Mac switches back.
+- **This page can't reach Office Mac any more** means the site moved to another relay while the page was open. Copy anything you haven't sent, then choose **Reload**.
 
-Write a message and choose **Send when it's back** to hold one message. It is held in that tab only. Keep the tab open, or choose **Cancel**. Nothing is held unless you choose it.
+Chats you already opened in that tab stay readable, unless reading locks too. The rest waits until the computer is back.
+
+Write a message and choose **Send when it's back** to hold one message. It is held in that tab only. Keep the tab open, or choose **Cancel**. Nothing is held unless you choose it. Commands that need a yes from you, such as `/undo`, can't wait.
 
 OR3 never sends a message twice on its own. If a connection drops while sending, check the result before you send again.
 
@@ -77,6 +80,8 @@ On the Mac, **Link your device** lists your devices, when each was last used and
 
 - **Remove** ends that device's access right away. What it already saw can't be taken back.
 - **Stop all access** ends every device at once. It works even when the OR3 server is down.
+
+A link belongs to the account that made it. If someone else signs in to OR3 in that browser, they can't use it and it is removed there. Link again after you sign back in.
 
 A lost device, cleared browser data or a lost passkey means linking again. There is no recovery code.
 
@@ -106,11 +111,11 @@ This part is for whoever runs the OR3 site.
 A linked device and the computer meet through a relay, which only passes sealed traffic along. It needs a small Linux server of its own with Docker, a name such as `relay.example.com`, and ports 80 and 443.
 
 1. In the admin area, open **Features**. Under **Agents from other devices**, choose **Set up**.
-2. Enter the relay's name and your email. OR3 downloads a folder with everything filled in. It holds a secret, so keep it private.
+2. Enter the relay's name, without a port, and your email. OR3 downloads a folder with everything filled in. It holds a secret, so keep it private.
 3. Copy the folder to the relay's server and run `docker compose up -d` in it.
 4. Choose **Check**. When the relay works, linking is on. Nothing has to be restarted.
 
-If the check fails, it says what to fix. **Change** moves to another relay without breaking any link, and the old one keeps working until the new one has passed. **Turn off** hides linking again. Devices stay linked and connect again once it is back on.
+If the check fails, it says what to fix. Later, the same page shows **Working** only when the relay really lets devices in. **Change** moves to another relay without breaking any link, and the old one keeps working until the new one has passed. Pages that were open have to be reloaded. **Turn off** hides linking again. Devices stay linked and connect again once it is back on.
 
 Without a relay, OR3 shows nothing about linking, and the agents on a Mac work as before.
 

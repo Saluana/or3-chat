@@ -7,6 +7,7 @@ import { linkErrorText, type LinkAttempt, type LinkOffer, type LockState } from 
 import { nameThisDevice } from '../../../../packages/agent-link/src/secure/passkey';
 import { agentClientKind } from '../agentTransport';
 import { useLinkedConnection, type LinkedConnection, type UnlockResult } from '../linkedTransport';
+import { lastRelayUrl } from '../useAgentAccess';
 import { useAgentSession, type AgentSession } from '../useAgentSession';
 
 export type Linking =
@@ -41,12 +42,25 @@ export function createLinkedDevice(connection: LinkedConnection, session: AgentS
     const expired = ref(false);
     let until = 0;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    function runOut() {
+        expired.value = true;
+        // Without a connection nobody else can say so, and a chat may still be open on the screen.
+        const { status, readingLocked } = session.state;
+        if (!state.lock && state.saved && state.lockReading && !readingLocked && status !== 'idle' && status !== 'disabled')
+            session.hideUntilUnlocked(status);
+    }
     watch(() => state.lock, next => {
+        // The connection went. What was unlocked still runs out in time.
+        if (!next) {
+            if (Date.now() >= until) runOut();
+            return;
+        }
         clearTimeout(timer);
         expired.value = false;
-        if (next?.state !== 'unlocked') return;
+        until = 0;
+        if (next.state !== 'unlocked') return;
         until = Date.now() + next.remainingMs;
-        timer = setTimeout(() => { expired.value = true; }, next.remainingMs);
+        timer = setTimeout(runOut, next.remainingMs);
     }, { immediate: true, flush: 'sync' });
     onScopeDispose(() => clearTimeout(timer));
     /** Null while there is no connection, so nobody knows. */
@@ -137,14 +151,36 @@ export function createLinkedDevice(connection: LinkedConnection, session: AgentS
         else if (next === 'closed' && previous === 'connecting') failures.value++;
     }, { flush: 'sync' });
 
+    /** The relay moved while this page was open. A page may only reach the one it was loaded with. */
+    const mustReload = ref(false);
+    function blocked({ blockedURI }: SecurityPolicyViolationEvent) {
+        const relay = lastRelayUrl();
+        try {
+            if (!relay || new URL(blockedURI).host !== new URL(relay).host) return;
+        } catch {
+            return; // `inline` and the like.
+        }
+        mustReload.value = true;
+        // It would wait for nothing. Unsent messages are never written down, so back in the box it can be copied.
+        if (session.state.held && !session.state.held.sending) session.cancelHeld();
+    }
+    const trying = ref(false);
+    async function tryAgain() {
+        if (mustReload.value) return location.reload();
+        trying.value = true;
+        await session.connect();
+        trying.value = false;
+    }
+
     /** The one thing wrong with reaching the computer, as a sentence, or null. */
     const problem = computed<string | null>(() => {
         const { status } = session.state;
         const lost = status === 'reconnecting' || (status === 'connecting' && failures.value > 0);
         if (!state.saved || !(lost || state.asleep)) return null;
         const name = hostName.value;
+        if (mustReload.value) return `This page can’t reach ${name} any more. Copy any unsent message, then reload.`;
         const { end } = state;
-        const said = end === 'remote_off' || end === 'host_paused' || end === 'too_many_connections' || end === 'protocol_error'
+        const said = end === 'remote_off' || end === 'other_server' || end === 'host_paused' || end === 'too_many_connections' || end === 'protocol_error'
             ? end : state.asleep ? 'host_asleep' : failures.value > 1 ? 'host_unreachable' : undefined;
         if (!said) return `Reconnecting to ${name}…`;
         const contacted = said === 'host_unreachable' && lastContact.value ? ` Last contact ${when(lastContact.value)}.` : '';
@@ -173,15 +209,17 @@ export function createLinkedDevice(connection: LinkedConnection, session: AgentS
     // Look again the moment the page is back in front or the network returns.
     function wake() {
         if (document.visibilityState !== 'visible') return;
-        if (state.lock?.state === 'unlocked' && Date.now() >= until) expired.value = true;
+        if (state.lock?.state !== 'locked' && Date.now() >= until) runOut();
         const { status } = session.state;
         if (state.saved && !removed.value && (status === 'reconnecting' || status === 'unavailable')) void session.connect();
     }
     if (typeof window !== 'undefined') {
         document.addEventListener('visibilitychange', wake);
+        document.addEventListener('securitypolicyviolation', blocked);
         window.addEventListener('online', wake);
         onScopeDispose(() => {
             document.removeEventListener('visibilitychange', wake);
+            document.removeEventListener('securitypolicyviolation', blocked);
             window.removeEventListener('online', wake);
         });
     }
@@ -190,7 +228,9 @@ export function createLinkedDevice(connection: LinkedConnection, session: AgentS
         saved, hostName, lock, locked, busy,
         /** The message box stays the unlock button until the unlock has finished. */
         covered: computed(() => locked.value || busy.value),
-        problem, removed, linking, offer,
+        problem, mustReload, trying, tryAgain, removed, linking, offer,
+        /** What the button beside the problem says. */
+        retryLabel: computed(() => mustReload.value ? 'Reload' : 'Try again'),
         /** Opens the app's own agent screens. Only inside the Mac app. */
         showAgents: thisMac && (() => thisMac.showAgents()),
         lookForOffer, startLinking, cancelLinking, answerElsewhere,

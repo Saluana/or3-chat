@@ -215,6 +215,9 @@ export interface ConnectorThreadDetail {
 }
 type QueueReply = Pick<ConnectorThreadDetail, 'queue' | 'queueRevision'>;
 
+interface QueuedContent { text: string; attachments: { name: string; mimeType: string; dataBase64: string }[] }
+const toFile = ({ name, mimeType, dataBase64 }: QueuedContent['attachments'][number]) =>
+    new File([decodeBase64(dataBase64)], name, { type: mimeType });
 function decodeBase64(data: string) {
     const raw = atob(data);
     const bytes = new Uint8Array(raw.length);
@@ -696,7 +699,7 @@ export function createAgentSession(options: AgentSessionOptions) {
     }
 
     /** Everything read from the computer leaves the screen. Drafts and the held message stay. */
-    function hideUntilUnlocked() {
+    function hideUntilUnlocked(status: AgentSessionState['status'] = 'unavailable') {
         const { held, heldError } = state;
         historyThrough.clear();
         turnSeq.clear();
@@ -707,7 +710,7 @@ export function createAgentSession(options: AgentSessionOptions) {
         queueSeen.clear();
         lastSeq = 0;
         snapshotSeq = undefined;
-        Object.assign(state, emptyState('unavailable'), { readingLocked: true, held, heldError });
+        Object.assign(state, emptyState(status), { readingLocked: true, held, heldError });
     }
 
     /** Refused because nothing has unlocked this device, or nothing to unlock it with is chosen yet. */
@@ -1024,7 +1027,7 @@ export function createAgentSession(options: AgentSessionOptions) {
     async function changeQueuedOnce(binding: AgentBinding, method: 'POST' | 'DELETE', threadId: string, id: string, failure: string) {
         const blocked = method === 'POST' && await continueAfterUncertain(threadId);
         if (blocked) return { ok: false as const, error: blocked };
-        const result = await mutate<QueueReply & { message?: { text: string; attachments: { name: string; mimeType: string; dataBase64: string }[] } }>(
+        const result = await mutate<QueueReply & { message?: QueuedContent }>(
             method, method === 'POST' ? connectorApi.sendQueued(threadId, id) : connectorApi.queued(threadId, id), authority(binding), failure,
             { explain: sendProblems });
         if (result.ok) {
@@ -1050,6 +1053,19 @@ export function createAgentSession(options: AgentSessionOptions) {
         const item = rows[index];
         const before = rows[index + 1]?.id;
         queuedDrafts.delete(id);
+        // Taking it out removes the only copy of its files, and that answer could get lost. So they are read first.
+        let files: File[] = [];
+        if (!kept && item?.fileNames.length) {
+            try {
+                const { message } = await transport!.request<{ message: QueuedContent }>('GET', connectorApi.queued(threadId, id));
+                files = message.attachments.map(toFile);
+            } catch (error) {
+                noteLocked(error);
+                if (!current(epoch)) return { ok: false, error: '' };
+                await loadMessages(threadId);
+                return { ok: false, error: error instanceof AgentRequestError && error.status === 404 ? '' : 'Couldn’t open that message. Try again.' };
+            }
+        }
         const result = await changeQueued('DELETE', threadId, id, 'Couldn’t open that message. Try again.');
         if (!result.ok || !result.value.message) {
             if (!current(epoch)) {
@@ -1060,7 +1076,7 @@ export function createAgentSession(options: AgentSessionOptions) {
             const lost = !result.ok && result.error && (result.status === null || (result.status ?? 0) >= 500);
             const sent = state.messages[threadId]?.some(m => m.id === id);
             if (lost && item && !sent && (state.status !== 'ready' || !state.queue[threadId]?.some(entry => entry.id === id)))
-                return { ok: true, draft: kept?.draft, text: item.text, files: [] };
+                return { ok: true, draft: kept?.draft, text: item.text, files };
             if (kept) queuedDrafts.set(id, kept);
             return result.ok ? { ok: false, error: '' } : result;
         }
@@ -1079,7 +1095,7 @@ export function createAgentSession(options: AgentSessionOptions) {
                 return !current(epoch) || state.queue[threadId]?.some(row => row.id === id) === true ||
                     state.messages[threadId]?.some(row => row.id === id) === true;
             },
-            files: kept ? [] : attachments.map(file => new File([decodeBase64(file.dataBase64)], file.name, { type: file.mimeType })),
+            files: kept ? [] : attachments.map(toFile),
         };
     }
 
@@ -1737,6 +1753,7 @@ export function createAgentSession(options: AgentSessionOptions) {
         holdMessage,
         cancelHeld,
         sendHeld,
+        hideUntilUnlocked,
         /** Hears that the computer refused something because this device is locked. */
         onLockedOut(listener: () => void) {
             lockedListeners.add(listener);
