@@ -43,6 +43,7 @@ export const cloudAgent = z.strictObject({
     /** Shown on both sides while `confirm`, so the owner can compare them. */
     challenge: z.string().optional(),
     inviteExpiresAt: z.number().optional(),
+    accessExpiresAt: z.number().optional(),
     createdAt: z.number(),
     lastContactAt: z.number().optional(),
 });
@@ -61,7 +62,7 @@ export type CloudAgentsState = z.infer<typeof cloudAgentsState>;
 /** `POST /api/agents/cloud` starts an invitation. The code works once, and only to pair. */
 export const createCloudAgent = z.strictObject({ provider: cloudProvider, name: z.string().trim().min(1).max(80) });
 export const cloudInvitation = z.strictObject({
-    agent: cloudAgent, code: z.string(), endpoint: z.url(), expiresAt: z.number(),
+    agent: cloudAgent, clientId: z.string().optional(), code: z.string(), endpoint: z.url(), expiresAt: z.number(),
 });
 export type CloudInvitation = z.infer<typeof cloudInvitation>;
 

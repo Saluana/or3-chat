@@ -504,6 +504,10 @@ export default defineNuxtConfig({
         provider: 'local',
     },
     nitro: {
+        handlers: isStaticGenerateBuild ? [] : [
+            { route: '/.well-known/oauth-protected-resource/api/mcp', handler: '~~/server/mcp/discovery' },
+            { route: '/.well-known/oauth-authorization-server/api/mcp-issuer', handler: '~~/server/mcp/discovery' },
+        ],
         replace: { __OR3_BUILD_POLICY__: JSON.stringify({ ...operator.publicPolicy, ...operator.privatePolicy }) },
         hooks: {
             'build:before'(nitro) {
@@ -934,6 +938,10 @@ export default defineNuxtConfig({
         '**/__tests__/**',
         'tests/**',
         ...(isStaticGenerateBuild ? [
+            'server/api/mcp.ts',
+            'server/api/mcp-issuer/**',
+            'server/api/agents/cloud/**',
+            'server/plugins/mcp.ts',
             'server/routes/or3/tool-card-frame/**',
             'server/routes/or3/home-widget-frame.get.ts',
             'server/routes/or3/tool-card-probe.get.ts',

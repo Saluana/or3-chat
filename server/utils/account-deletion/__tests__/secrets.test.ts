@@ -68,6 +68,28 @@ describe('credential erasure and catalog', () => {
         await eraseAccountSecrets(subject, closure);
         expect(store.delete).toHaveBeenCalledTimes(1);
     });
+    it('erases a routine enrolled by a cloud agent even after leaving its workspace', async () => {
+        seed();
+        const routine = { ...scope, workspaceId: 'former-inbox', consumerId: '@or3.mcp.fixture' };
+        closed = false;
+        vi.mocked(store.put).mockResolvedValueOnce(initial('routine'));
+        await getActiveSecretStore()!.put({ scope: routine, name: 'routine', value: 'fixture', expectedRevision: 0 });
+        closed = true;
+        let removed = false;
+        vi.mocked(store.list).mockImplementation(async ({ scope: target }) => ({
+            items: target.consumerId === routine.consumerId && !removed
+                ? [{ ...initial('routine'), name: 'routine' }] : [],
+        }));
+        vi.mocked(store.delete).mockImplementation(async () => {
+            removed = true;
+            return { ...initial('routine'), name: 'routine', state: 'deleted', ref: { id: 'routine', revision: 3 } };
+        });
+        await eraseAccountSecrets(subject, closure);
+        expect(store.delete).toHaveBeenCalledExactlyOnceWith(
+            { scope: routine, name: 'routine', expectedRevision: 2 }, { actorId: 'alice' });
+        expect(accountScopes(binding(), 'alice')).toEqual([]);
+        expect(accountScopes(binding(), 'bob')).toHaveLength(1);
+    });
     it('requires the exact trusted audit receipt, private catalog and namespace', () => {
         expect(requireVaultClosureReady).toThrow();
         expect(() => seedVaultInventory({ ...binding(), vaultId: 'c'.repeat(32) }, database, receipt, false)).toThrow();

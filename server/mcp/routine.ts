@@ -1,0 +1,89 @@
+import { useRuntimeConfig } from '#imports';
+import { request } from 'undici';
+import { getActiveSecretStore } from '../secrets/registry';
+import { validateWebhookUrl } from '../utils/webhooks/url-validator';
+import { createSsrfSafeAgent } from '../utils/webhooks/ssrf-safe-agent';
+import { setCloudRoutine } from '../../shared/mcp/cloud-agents';
+import { audit, authorize, fixtureOrigin, runtime } from './runtime';
+import type { Grant, InboxStore } from './store';
+
+export async function destination(raw: string) {
+    const url = new URL(raw);
+    if (url.hash || url.username || url.password) throw Error('invalid');
+    if (fixtureOrigin() && raw === process.env.OR3_MCP_FIXTURE_ROUTINE &&
+        url.protocol === 'http:' && url.hostname === '127.0.0.1') return url;
+    if (!process.env.OR3_MCP_ROUTINE_HOST || url.host !== process.env.OR3_MCP_ROUTINE_HOST)
+        throw Error('invalid');
+    return validateWebhookUrl(raw, { requireHttps: true });
+}
+
+function vault(g: Grant) {
+    const secrets = getActiveSecretStore();
+    const namespace = useRuntimeConfig().secrets.namespace;
+    if (!secrets || !namespace) throw Error('unavailable');
+    const scope = { namespace, ownerUserId: g.owner, workspaceId: g.workspace, consumerId: '@or3.mcp.' + g.id };
+    return { secrets, scope, name: 'routine', context: { actorId: g.owner } };
+}
+
+export async function removeRoutine(store: InboxStore, g: Grant) {
+    const { secrets, scope, name, context } = vault(g);
+    const entry = await secrets.inspect({ scope, name }, context);
+    if (entry?.state === 'available') await secrets.delete({ scope, name, expectedRevision: entry.ref.revision }, context);
+    store.cleaned(g.id);
+}
+
+export async function saveRoutine(g: Grant, input: { url: string; key: string }) {
+    await destination(input.url).catch(() => { throw Error('invalid'); });
+    if (!/^[\x21-\x7e]+$/.test(input.key)) throw Error('invalid');
+    const { secrets, scope, name, context } = vault(g);
+    const entry = await secrets.inspect({ scope, name }, context);
+    const { store } = await authorize(g.id);
+    store.reserveRoutine(g.id);
+    await secrets.put({ scope, name, expectedRevision: entry?.ref.revision ?? 0, value: JSON.stringify(input) }, context);
+    try { return store.routine(g.id); }
+    catch (error) { await removeRoutine(store, g); throw error; }
+}
+
+export async function deliver(url: URL, key: string, reference: string) {
+    const dispatcher = url.protocol === 'https:' ? createSsrfSafeAgent() : undefined;
+    try {
+        const response = await request(url, {
+            method: 'POST', dispatcher, signal: AbortSignal.timeout(5000),
+            headers: { authorization: 'Bearer ' + key, 'content-type': 'application/json' },
+            body: JSON.stringify({ reference }),
+        });
+        await response.body.dump({ limit: 4096 });
+        if (response.statusCode === 200) return 'accepted';
+        // Only explicit non-acceptance may be retried. Unclassified failures stay uncertain.
+        return response.statusCode === 429 ? 'failed' : 'uncertain';
+    } finally { await dispatcher?.destroy(); }
+}
+
+const dispatchEnabled = () => process.env.OR3_MCP_DISPATCH === 'true';
+
+export async function dispatch() {
+    const { store, generation } = await runtime();
+    const days = Number(process.env.OR3_MCP_RETENTION_DAYS);
+    const cutoff = Number.isSafeInteger(days) && days > 0 ? Date.now() - days * 86400000 : undefined;
+    for (const grant of store.maintain(generation, cutoff)) {
+        // One stuck vault entry must not hold up everyone else's alerts. The next pass tries again.
+        try { await removeRoutine(store, grant); }
+        catch { audit('cleanup', 'unavailable', grant.id); }
+    }
+    if (!dispatchEnabled()) return;
+    const alert = store.claim();
+    if (!alert) return;
+    try {
+        const { grant } = await authorize(alert.id);
+        const { secrets, scope, name, context } = vault(grant);
+        const entry = await secrets.resolve({ scope, selector: { name } }, context);
+        const routine = setCloudRoutine.parse(JSON.parse(entry.value));
+        const url = await destination(routine.url);
+        await authorize(grant.id);
+        if (!store.pending(alert) || !dispatchEnabled()) throw Error('denied');
+        const outcome = await deliver(url, routine.key, alert.request);
+        await authorize(grant.id);
+        store.finish(alert, outcome);
+        audit('alert', outcome, alert.id);
+    } catch { audit('alert', 'uncertain', alert.id); }
+}
