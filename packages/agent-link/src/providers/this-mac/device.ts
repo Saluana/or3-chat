@@ -17,6 +17,8 @@ export interface ThisMac {
     };
     /** Shows the app's own agent screens. */
     showAgents(): void;
+    /** Starts signing in through the normal browser. */
+    signIn?(): void;
     /** What signing in through the browser left for this page. Given once, then null. */
     takeSignIn?(): Promise<{ code: string; verifier: string } | null>;
 }

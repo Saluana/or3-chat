@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import { refreshAgentPolicy, resetAgentPolicyCache, useAgentAccess } from '../useAgentAccess';
+import { agentRelayUrl, refreshAgentPolicy, resetAgentPolicyCache, useAgentAccess } from '../useAgentAccess';
 import { createAgentSession, setAgentSession } from '../useAgentSession';
 import { setLinkedSupport, useLinkedConnection, type LinkedState, type LinkedSupport } from '../linkedTransport';
 import { fakeConnector, THREAD } from './fake-connector';
@@ -42,6 +42,25 @@ it('blocks hosted access while policy is unknown and only drops drafts on a conf
     await refreshAgentPolicy();
     expect(access.instanceOff.value).toBe(true);
     expect(session.draft(THREAD)).toBeUndefined();
+});
+
+it('shows nothing about other computers on a site without a relay', async () => {
+    const policy = { instanceEnabled: true, policyGeneration: 1, connectorInstallHint: '' };
+    vi.stubGlobal('$fetch', vi.fn().mockResolvedValueOnce(policy)
+        .mockResolvedValue({ ...policy, relayUrl: 'https://relay.example.com/' }));
+    const support = { access: {} as LinkedSupport['access'], offers: async () => [], passkey: async () => ({}) };
+    setLinkedSupport({ ...support, needsRelay: true });
+    setAgentSession(createAgentSession({ transport: null }));
+    const access = useAgentAccess();
+    await refreshAgentPolicy();
+    expect([access.visible.value, access.noRelay.value]).toEqual([false, true]);
+    await refreshAgentPolicy();
+    expect([access.visible.value, access.noRelay.value]).toEqual([true, false]);
+    expect(await agentRelayUrl()).toBe('https://relay.example.com/');
+    // The Mac app's own window needs none.
+    setLinkedSupport({ ...support, needsRelay: false });
+    resetAgentPolicyCache(policy);
+    expect(useAgentAccess().visible.value).toBe(true);
 });
 
 it('keeps agents in view on a linked device while the server can’t be reached', async () => {

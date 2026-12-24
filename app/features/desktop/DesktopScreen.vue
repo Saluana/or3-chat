@@ -13,6 +13,7 @@ import DesktopAgentList from './DesktopAgentList.vue';
 import DesktopSettings from './DesktopSettings.vue';
 import { SCREEN_HASH, screenFromHash, type Screen } from './shell';
 import { chooseChats } from './start';
+import { useLinkedDevices } from './useLinkedDevices';
 
 const route = useRoute();
 const router = useRouter();
@@ -42,6 +43,10 @@ async function openThread(threadId: string) {
     await openAgentThread(threadId);
 }
 
+/** Without a relay no other device could be linked. What was allowed before can still be taken back. */
+const { available, devices } = useLinkedDevices();
+const linking = computed(() => available.value ? 'Link your device' : devices.value.length ? 'Linked devices' : '');
+
 const ready = computed(() => session.state.status === 'ready');
 </script>
 
@@ -62,9 +67,9 @@ const ready = computed(() => session.state.status === 'ready');
             <template v-if="screen === 'agents'">
                 <DesktopAgentList @open-thread="openThread" />
                 <!-- Holds its place while agents load, so nothing below the rows jumps. -->
-                <p class="desktop-screen__more" :class="{ invisible: !ready }">
+                <p v-if="linking" class="desktop-screen__more" :class="{ invisible: !ready }">
                     <UButton color="primary" variant="link" class="px-0" data-link-screen @click="show('link')">
-                        Link your device
+                        {{ linking }}
                     </UButton>
                 </p>
             </template>

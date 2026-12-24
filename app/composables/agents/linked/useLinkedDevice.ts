@@ -32,7 +32,10 @@ const when = (at: number) => (new Date(at).toDateString() === new Date().toDateS
 export function createLinkedDevice(connection: LinkedConnection, session: AgentSession) {
     const state = connection.state;
     const saved = computed(() => state.saved);
-    const hostName = computed(() => (state.hostName || state.saved?.hostName || 'your computer').replace(/\.local$/, ''));
+    /** This page is inside the Mac app, on the computer running the agents. */
+    const { thisMac } = connection;
+    const hostName = computed(() => thisMac ? 'this Mac'
+        : (state.hostName || state.saved?.hostName || 'your computer').replace(/\.local$/, ''));
 
     // The computer doesn't say when the unlocked time runs out, so it is counted down here too.
     const expired = ref(false);
@@ -98,8 +101,11 @@ export function createLinkedDevice(connection: LinkedConnection, session: AgentS
                 removed.value = false;
                 linking.value = { step: 'ready' };
                 await session.connect();
-            } else linking.value = outcome.reason === 'cancelled'
-                ? { step: 'ready' } : { step: 'failed', message: linkErrorText(outcome.reason) };
+            } else linking.value = outcome.reason === 'cancelled' ? { step: 'ready' } : {
+                step: 'failed',
+                message: !thisMac || outcome.reason === 'remote_off' ? linkErrorText(outcome.reason, hostName.value)
+                    : outcome.reason === 'link_refused' ? 'Not allowed. Your agents stay in the OR3 app.' : 'That didn’t work. Try again.',
+            };
         });
     }
     function cancelLinking() {
@@ -185,6 +191,8 @@ export function createLinkedDevice(connection: LinkedConnection, session: AgentS
         /** The message box stays the unlock button until the unlock has finished. */
         covered: computed(() => locked.value || busy.value),
         problem, removed, linking, offer,
+        /** Opens the app's own agent screens. Only inside the Mac app. */
+        showAgents: thisMac && (() => thisMac.showAgents()),
         lookForOffer, startLinking, cancelLinking, answerElsewhere,
         unlock: (pin?: string, done?: () => void) => prove(() => connection.unlock(pin), done),
         setUp: (pin?: string, done?: () => void) => prove(() => connection.setUp(pin), done),

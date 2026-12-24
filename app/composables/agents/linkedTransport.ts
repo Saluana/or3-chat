@@ -19,6 +19,7 @@ import {
     type PasskeyJson,
     type SavedLink,
 } from '../../../packages/agent-link/src/contract';
+import type { ThisMac } from '../../../packages/agent-link/src/providers/this-mac/device';
 import { DeviceSession, NoAnswer, type SessionEnd, type Welcome } from '../../../packages/agent-link/src/session';
 import { AgentRequestError, deliverApiEvent, readAnswer, type AgentEventHandlers, type AgentTransport } from './agentTransport';
 
@@ -29,6 +30,10 @@ export interface LinkedSupport {
     offers(): Promise<LinkOffer[]>;
     /** Opens the browser's own passkey window with the options the computer sent. Rejects when it is closed. */
     passkey(purpose: ChallengePurpose['purpose'], options: PasskeyJson): Promise<PasskeyJson>;
+    /** Other computers are found through the site's relay, so without one there is nothing to show. */
+    needsRelay?: boolean;
+    /** The page is inside the Mac app, on the computer itself. macOS asks for everything there. */
+    thisMac?: Pick<ThisMac, 'showAgents'>;
 }
 
 export interface LinkedState {
@@ -53,11 +58,12 @@ export function setLinkedSupport(value: LinkedSupport | undefined) {
     connection = undefined;
 }
 export const hasLinkedSupport = () => support !== undefined;
+export const linkedNeedsRelay = () => support?.needsRelay === true;
 
 const refused = (status: number, code: LinkErrorCode, hostName?: string) =>
     new AgentRequestError(status, code, linkErrorText(code, hostName || undefined));
 
-export function createLinkedTransport({ access, offers, passkey }: LinkedSupport) {
+export function createLinkedTransport({ access, offers, passkey, thisMac }: LinkedSupport) {
     const state = shallowReactive<LinkedState>({
         saved: undefined, connection: 'closed', hostName: '', lock: null, approvals: false, asleep: false, end: null,
     });
@@ -142,13 +148,14 @@ export function createLinkedTransport({ access, offers, passkey }: LinkedSupport
         Object.assign(state, { connection: 'closed', lock: null, end: null, asleep: false } satisfies Partial<LinkedState>);
     }
 
-    /** Sets up, unlocks, or agrees to one request. A PIN is asked for by the screen; a passkey by the browser. */
+    /** Sets up, unlocks, or agrees to one request. A PIN is asked for by the screen, a passkey by the browser, and macOS asks by itself. */
     async function confirm(purpose: ChallengePurpose, pin?: string): Promise<{ ok: true; approval?: string } | Extract<UnlockResult, { ok: false }>> {
         try {
             const { live } = await ready();
             const challenge = await live.ask(purpose);
             let answer: ChallengeAnswer;
             if (pin !== undefined) answer = { kind: 'pin', pin };
+            else if (state.lock && 'method' in state.lock && state.lock.method === 'mac') answer = { kind: 'mac' };
             else if (!challenge.options) return { ok: false, reason: 'passkey_failed' };
             else {
                 try {
@@ -219,6 +226,7 @@ export function createLinkedTransport({ access, offers, passkey }: LinkedSupport
         state,
         saved,
         offers,
+        thisMac,
         /** Shows a code on both screens. When it is allowed, this browser is linked. */
         link(offer: LinkOffer, deviceName: string): LinkAttempt {
             const attempt = access.link(offer, deviceName);

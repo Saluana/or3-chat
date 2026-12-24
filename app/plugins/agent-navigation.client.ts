@@ -1,4 +1,5 @@
 import { watch } from 'vue';
+import { findThisMac } from '../../packages/agent-link/src/providers/this-mac/device';
 import { registerSidebarPage } from '~/composables/sidebar/registerSidebarPage';
 import { usePaneApps } from '~/composables/core/usePaneApps';
 import { useAgentAccess } from '~/composables/agents/useAgentAccess';
@@ -14,13 +15,25 @@ function takeLaunch() {
 }
 const launch = takeLaunch();
 
+const page = { id: 'sidebar-agents', label: 'Agents', icon: 'i-lucide-bot', order: 31 };
+
 export default defineNuxtPlugin(() => {
     const { visible, trustedClient, clientKind } = useAgentAccess();
+    // The Mac app always has its own agents, also where this server doesn't offer them.
+    const mac = findThisMac(window);
     const stop = watch(() => trustedClient || visible.value, (enabled, _, cleanup) => {
-        if (!enabled) return;
+        if (!enabled || (mac && clientKind === 'none')) {
+            if (mac) cleanup(registerSidebarPage({
+                ...page, component: { render: () => null },
+                canActivate() {
+                    mac.showAgents();
+                    return 'handled';
+                },
+            }));
+            return;
+        }
         cleanup(registerSidebarPage({
-            id: 'sidebar-agents', label: 'Agents', icon: 'i-lucide-bot', order: 31,
-            component: () => import('~/components/sidebar/SidebarAgentsPage.vue'),
+            ...page, component: () => import('~/components/sidebar/SidebarAgentsPage.vue'),
             usesDefaultHeader: true,
         }));
         if (!trustedClient && clientKind !== 'linked') return;

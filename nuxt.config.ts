@@ -259,6 +259,7 @@ const effectiveStorageEnabled = applicationPlan.features.storage.enabled;
 
 // Branding defaults (sourced from or3Config)
 const appName = or3Config.site.name;
+const or3Version = String((JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')) as { version?: string }).version ?? '');
 const appShortName = appName.length > 12 ? appName.slice(0, 12) : appName;
 const docsIndex = documentationIndex(resolve(__dirname, 'public'));
 const pwaNavigateFallback = isStaticGenerateBuild ? '/index.html' : null;
@@ -365,11 +366,13 @@ export default defineNuxtConfig({
         // The secret our own iroh relay sends (deploy/agent-relay). Set NUXT_AGENT_RELAY_TOKEN when the
         // server starts, so it is never baked into a build. Empty: the admission route does not exist.
         agentRelayToken: '',
+        // Shown to OR3's Mac app by /api/server-info.
+        or3Version,
         ...applicationPlan.runtimeConfig,
         public: {
             ...applicationPlan.runtimeConfig.public,
             // Our own relay for linked devices (deploy/agent-relay), set with NUXT_PUBLIC_AGENT_RELAY_URL.
-            // Empty: iroh's public relays, which are for development only.
+            // Empty: whatever was set up in Admin, Features. `development` uses iroh's free public relays.
             agentRelayUrl: '',
             clearWorkspaceOnLogout: false,
             gzipRequests: true,

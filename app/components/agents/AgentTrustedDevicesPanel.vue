@@ -26,7 +26,7 @@ const iconShield = useIcon('ui.shield');
 const host = computed(() => (props.computerName ?? session.state.host?.hostName ?? 'your computer').replace(/\.local$/, ''));
 /** The person is sitting at it when this is the Mac app. */
 const here = computed(() => bridge ? 'this Mac' : host.value);
-const { link, devices, loaded, start, cancel, change, allowAgain, remove, stopAll } = useLinkedDevices();
+const { link, devices, loaded, available, start, cancel, change, allowAgain, remove, stopAll } = useLinkedDevices();
 
 const root = ref<HTMLElement>();
 /** The button that was pressed is gone, so the keyboard goes to what took its place. */
@@ -153,7 +153,7 @@ const linked = computed(() => {
         <template v-else>
             <p v-if="error" role="alert" class="devices__error">{{ error }}</p>
 
-            <section class="devices__link" aria-live="polite" :aria-busy="busy === 'start'">
+            <section v-if="available" class="devices__link" aria-live="polite" :aria-busy="busy === 'start'">
                 <template v-if="link.phase === 'waiting'">
                     <p class="devices__waiting">
                         <span class="devices__pulse" aria-hidden="true" />
@@ -199,6 +199,8 @@ const linked = computed(() => {
                 </p>
             </section>
 
+            <p v-else-if="!devices.length" class="devices__muted">{{ linkErrorText('no_relay') }}</p>
+
             <ul v-if="devices.length" class="devices__list" aria-label="Linked devices">
                 <li v-for="device in devices" :key="device.deviceId" class="devices__item">
                     <div v-if="confirmingRemove === device.deviceId" class="devices__confirm">
@@ -238,7 +240,8 @@ const linked = computed(() => {
                                 <label :for="`${ids}-approve-switch`">
                                     <span :id="`${ids}-approve`" class="devices__label">Approvals from this device</span>
                                     <span class="devices__muted">
-                                        {{ asking === device.deviceId ? `Answer the box on ${here}.` : 'Asks for its passkey every time.' }}
+                                        {{ asking === device.deviceId ? `Answer the box on ${here}.`
+                                            : device.thisMac ? 'Asks for your Mac’s password or Touch ID every time.' : 'Asks for its passkey every time.' }}
                                     </span>
                                 </label>
                                 <USwitch :id="`${ids}-approve-switch`" :aria-labelledby="`${ids}-approve`" :model-value="device.approvals"

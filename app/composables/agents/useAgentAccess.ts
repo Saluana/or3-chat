@@ -10,7 +10,7 @@ import { createAgentAccessTracker, evaluateExperimentalAgentsAccess, type AgentA
 import type { ExperimentalAgentsPolicy } from '~~/shared/agents/types';
 import { useAiSettings } from '~/composables/chat/useAiSettings';
 import { agentClientKind, isHostClient } from './agentTransport';
-import { useLinkedConnection } from './linkedTransport';
+import { linkedNeedsRelay, useLinkedConnection } from './linkedTransport';
 import { useAgentSession } from './useAgentSession';
 
 const policy = ref<ExperimentalAgentsPolicy | null>(null);
@@ -48,6 +48,13 @@ export function refreshAgentPolicy(): Promise<void> {
     })());
 }
 
+/** Where linked devices meet, as the server last said it. It may have moved, so the next try knows. */
+export async function agentRelayUrl(): Promise<string | undefined> {
+    const answer = refreshAgentPolicy();
+    if (!policy.value) await answer;
+    return policy.value?.relayUrl;
+}
+
 export function useAgentAccess() {
     const ai = useAiSettings();
     const userEnabled = computed(() => ai.settings.value.experimentalAgents === true);
@@ -64,6 +71,9 @@ export function useAgentAccess() {
     }));
     /** A linked device talks to the computer itself, so it carries on while the OR3 server can't be reached. */
     const lastAnswerCounts = () => agentClientKind() === 'linked' && !!useLinkedConnection()?.state.saved;
+
+    /** Nothing about other computers is shown on a site that has no relay to meet them on. */
+    const reachable = computed(() => agentClientKind() !== 'linked' || !linkedNeedsRelay() || !!policy.value?.relayUrl);
 
     if (!watching && typeof window !== 'undefined') {
         watching = true;
@@ -88,12 +98,14 @@ export function useAgentAccess() {
         instanceEnabled: computed(() => policyAvailable.value && inputs.value.instanceEnabled),
         /** The instance answered and Agents is off there. */
         instanceOff: computed(() => !staticBuild && policyAvailable.value && policy.value !== null && !policy.value.instanceEnabled),
+        /** It is on, but this site can't reach anyone's computer. */
+        noRelay: computed(() => policyAvailable.value && policy.value?.instanceEnabled === true && !reachable.value),
         isStaticBuild: staticBuild,
         /** This page is on the computer running the agents. */
         trustedClient,
         clientKind: agentClientKind(),
         /** There, only the personal opt-in counts. Everywhere else both do. */
-        visible: computed(() => (trustedClient ? access.value.localPreviewAllowed : access.value.featureEnabled)),
+        visible: computed(() => (trustedClient ? access.value.localPreviewAllowed : access.value.featureEnabled && reachable.value)),
         async setUserEnabled(enabled: boolean) {
             await ai.set({ experimentalAgents: enabled });
         },

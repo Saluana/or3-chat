@@ -1,27 +1,15 @@
 <template>
-    <main
-        class="min-h-[100dvh] flex items-center justify-center bg-[var(--md-surface)] text-[var(--md-on-surface)] px-4! py-10!"
-    >
-        <section
-            class="w-full max-w-sm flex flex-col items-center gap-4! text-center p-6! sm:p-8! rounded-[var(--md-border-radius)] border-[length:var(--md-border-width)] border-[var(--md-outline-variant)] bg-[var(--md-surface-container-low)]"
-            :aria-busy="state === 'sending'"
-        >
-            <UIcon
-                :name="state === 'ready' ? checkIcon : state === 'sending' ? loadingIcon : warningIcon"
-                class="size-7 text-[var(--md-primary)]"
-                :class="{ 'animate-spin': state === 'sending' }"
-                aria-hidden="true"
-            />
-            <p role="status" aria-live="polite" class="text-base leading-6 text-balance">{{ sentence }}</p>
-            <p v-if="state === 'ready'" data-address class="text-lg font-medium leading-7 break-all select-all">{{ address }}</p>
-            <UButton v-if="action" block size="touch" color="neutral" variant="outline" @click="action.run">
-                {{ action.label }}
-            </UButton>
-        </section>
-    </main>
+    <PlainCard :icon="state === 'ready' ? checkIcon : state === 'sending' ? loadingIcon : warningIcon" :busy="state === 'sending'">
+        <p role="status" aria-live="polite" class="text-base leading-6 text-balance">{{ sentence }}</p>
+        <p v-if="state === 'ready'" data-address class="text-lg font-medium leading-7 break-all select-all">{{ address }}</p>
+        <UButton v-if="action" block size="touch" color="neutral" variant="outline" @click="action.run">
+            {{ action.label }}
+        </UButton>
+    </PlainCard>
 </template>
 
 <script setup lang="ts">
+import PlainCard from '~/components/desktop/PlainCard.vue';
 import { markLinkOfferSent, readLinkOffer } from '~/utils/agents-link-offer';
 
 definePageMeta({

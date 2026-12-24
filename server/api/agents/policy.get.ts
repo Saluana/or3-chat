@@ -9,6 +9,7 @@
  * anything user- or workspace-specific here; that needs its own authorized route.
  */
 import { defineEventHandler, setResponseHeader } from 'h3';
+import { readAgentRelay } from '../../agents/relay';
 import { resolveAdminDataDir } from '../../admin/auth/data-paths';
 import { isSsrAuthEnabled } from '../../utils/auth/is-ssr-auth-enabled';
 import { createInstanceAgentsPolicyStore } from '../../../shared/agents/server/instance-policy-store';
@@ -22,7 +23,11 @@ export default defineEventHandler(async (event): Promise<ExperimentalAgentsPolic
     if (!isSsrAuthEnabled(event)) return off;
     try {
         const record = await createInstanceAgentsPolicyStore(resolveAdminDataDir()).read();
-        return { ...off, instanceEnabled: record.experimentalAgentsEnabled, policyGeneration: record.policyGeneration };
+        const relay = record.experimentalAgentsEnabled ? (await readAgentRelay(event)).url : undefined;
+        return {
+            ...off, instanceEnabled: record.experimentalAgentsEnabled, policyGeneration: record.policyGeneration,
+            ...(relay && { relayUrl: relay }),
+        };
     } catch {
         return off;
     }

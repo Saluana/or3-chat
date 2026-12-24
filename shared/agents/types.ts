@@ -157,6 +157,19 @@ export interface ExperimentalAgentsPolicy {
     instanceEnabled: boolean;
     policyGeneration: number;
     connectorInstallHint: string;
+    /** The relay other devices reach a computer through. Without it, linking is hidden. */
+    relayUrl?: string;
+}
+
+/** The relay as the admin page shows it. `fingerprint` tells two setups apart and is no secret. */
+export interface SavedRelayView { url: string; contact: string; fingerprint: string }
+export interface AgentRelayView {
+    source: 'settings' | 'admin' | 'none';
+    /** In use. */
+    url?: string;
+    active?: SavedRelayView;
+    /** Being set up, or turned off. */
+    draft?: SavedRelayView;
 }
 
 /** Written while the agent was busy. The connector keeps and sends it, so it outlives this tab. */

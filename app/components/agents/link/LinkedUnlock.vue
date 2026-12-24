@@ -47,7 +47,7 @@ async function unlock(value?: string) {
             {{ linkErrorText('blocked', device.hostName) }}
         </p>
         <LinkedSetup v-else-if="setup" @done="emit('unlocked')" />
-        <template v-else-if="method === 'passkey'">
+        <template v-else-if="method === 'passkey' || method === 'mac'">
             <button type="button" class="linked-unlock__button" :disabled="device.busy"
                 :aria-describedby="error ? `${ids}-note` : undefined" @click="unlock()">
                 <UIcon :name="iconLock" class="size-4 shrink-0" aria-hidden="true" />

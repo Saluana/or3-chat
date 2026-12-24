@@ -213,7 +213,7 @@ export class PretendConnector {
     async #answer(action: MatchedAction, body: Record<string, unknown>): Promise<unknown> {
         const { agent = '', device = '', prompt = '' } = action.params;
         switch (action.name) {
-            case 'linkStatus': return { link: this.#link };
+            case 'linkStatus': return { link: this.#link, available: true };
             case 'startLink':
                 await this.startLink();
                 return { link: this.#link };

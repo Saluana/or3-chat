@@ -5,6 +5,7 @@ import { useLinkedDevice } from '~/composables/agents/linked/useLinkedDevice';
 import { linkErrorText } from '../../../../packages/agent-link/src/contract';
 
 const device = useLinkedDevice()!;
+const site = window.location.host;
 /** The computer's offer lasts two minutes. The server allows far more looks than this. */
 let timer: ReturnType<typeof setInterval> | undefined;
 const look = () => {
@@ -22,7 +23,24 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-    <section class="linked-linking" :data-step="device.linking.step">
+    <!-- Inside the Mac app there is no other device and no code. macOS asks. -->
+    <section v-if="device.showAgents" class="linked-linking" :data-step="device.linking.step">
+        <h3 class="linked-linking__title">Agents on this Mac</h3>
+        <p role="status" aria-live="polite" class="linked-linking__text">{{
+            device.linking.step === 'connecting' || device.linking.step === 'code' ? 'Answer the question from OR3 on your screen.'
+            : device.linking.step === 'failed' ? device.linking.message
+            : 'Chat with them here, next to your other chats.'
+        }}</p>
+        <UButton v-if="device.linking.step === 'code' || device.linking.step === 'connecting'" variant="ghost"
+            color="neutral" class="linked-linking__button" @click="device.cancelLinking()">Cancel</UButton>
+        <template v-else>
+            <UButton class="linked-linking__button" data-link :disabled="!device.offer" @click="device.startLinking()">
+                {{ device.linking.step === 'failed' ? 'Ask again' : 'Use them here' }}
+            </UButton>
+            <p class="linked-linking__trust">{{ site }} could then read your agent chats.</p>
+        </template>
+    </section>
+    <section v-else class="linked-linking" :data-step="device.linking.step">
         <h3 class="linked-linking__title">Link your device</h3>
         <div role="status" aria-live="polite" class="linked-linking__body">
             <template v-if="device.linking.step === 'code'">

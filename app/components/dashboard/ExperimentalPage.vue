@@ -8,7 +8,7 @@ import DashboardListRow from './DashboardListRow.vue';
 const { settings, set, ensureLoaded } = useAiSettings();
 const busy = ref(true);
 const toast = useToast();
-const { instanceOff } = useAgentAccess();
+const { instanceOff, noRelay } = useAgentAccess();
 onMounted(async () => {
     try { await ensureLoaded(); }
     catch { toast.add({ title: 'Couldn’t load your setting. Try again.', color: 'error' }); }
@@ -52,6 +52,10 @@ async function save(
                 <span v-if="settings.experimentalAgents && instanceOff" role="status"
                     class="dashboard-list-description mt-1 block">
                     Your server hasn’t turned on Agents, so they won’t appear here yet.
+                </span>
+                <span v-else-if="settings.experimentalAgents && noRelay" role="status"
+                    class="dashboard-list-description mt-1 block">
+                    Your server can’t reach agents on other computers yet. They work in the OR3 app for Mac.
                 </span>
                 <template #trailing>
                     <USwitch aria-label="Agents (Experimental)" :model-value="settings.experimentalAgents === true"

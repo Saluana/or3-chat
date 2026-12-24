@@ -64,7 +64,8 @@ export default defineNuxtPlugin(nuxtApp => {
             if (!access.instanceEnabled.value) await refreshAgentPolicy();
             if (!access.instanceEnabled.value) return false;
             const connection = useLinkedConnection();
-            return !!connection && !await connection.saved();
+            // Inside the Mac app the agents are right here, and without a relay nothing can be linked.
+            return !!connection && !connection.thisMac && !access.noRelay.value && !await connection.saved();
         },
         read: () => $fetch('/api/agents/link-offers', { cache: 'no-store' }),
         show() {

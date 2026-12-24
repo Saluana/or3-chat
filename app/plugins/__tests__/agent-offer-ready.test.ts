@@ -6,6 +6,8 @@ const fixture = vi.hoisted(() => ({
     kind: 'linked',
     linked: false,
     siteOn: true,
+    relay: true,
+    inMac: false,
     shell: true,
     offered: null as null | 'expired' | { sent: true; expiresAt: number },
     session: undefined as unknown as { value: unknown },
@@ -16,13 +18,14 @@ const fixture = vi.hoisted(() => ({
 }));
 vi.mock('~/composables/agents/agentTransport', () => ({ agentClientKind: () => fixture.kind }));
 vi.mock('~/composables/agents/linkedTransport', () => ({
-    useLinkedConnection: () => ({ saved: async () => (fixture.linked ? { deviceId: 'made-up' } : undefined) }),
+    useLinkedConnection: () => ({ saved: async () => (fixture.linked ? { deviceId: 'made-up' } : undefined), thisMac: fixture.inMac ? {} : undefined }),
 }));
 vi.mock('~/composables/agents/linked/useLinkedDevice', () => ({ useLinkedDevice: () => fixture.device }));
 vi.mock('~/composables/agents/useAgentAccess', () => ({
     refreshAgentPolicy: async () => {},
     useAgentAccess: () => ({
         instanceEnabled: computed(() => fixture.siteOn),
+        noRelay: computed(() => !fixture.relay),
         setUserEnabled: (on: boolean) => fixture.setUserEnabled(on),
     }),
 }));
@@ -84,7 +87,7 @@ beforeEach(() => {
     visibility = 'visible';
     vi.spyOn(document, 'visibilityState', 'get').mockImplementation(() => visibility);
     Object.assign(fixture, {
-        kind: 'linked', linked: false, siteOn: true, shell: true, offered: null,
+        kind: 'linked', linked: false, siteOn: true, relay: true, inMac: false, shell: true, offered: null,
         session: ref({ session: { authenticated: true, user: { id: 'made-up-person' } } }),
         setUserEnabled: vi.fn(async () => {}),
         setActivePage: vi.fn(async () => true),
@@ -229,6 +232,8 @@ describe('asks nothing', () => {
         ['where this browser cannot link', () => { fixture.kind = 'none'; }],
         ['signed out', () => { fixture.session.value = { session: { authenticated: false } }; }],
         ['with Agents off for the site', () => { fixture.siteOn = false; }],
+        ['on a site without a relay', () => { fixture.relay = false; }],
+        ['in the Mac app’s own OR3 window', () => { fixture.inMac = true; }],
         ['once linked', () => { fixture.linked = true; }],
         ['on the linking page', () => { path.value = '/agents/link'; }],
         ['in the tab that just offered the computer', () => { fixture.offered = { sent: true, expiresAt: Date.now() + 100_000 }; }],

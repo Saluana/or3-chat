@@ -127,6 +127,7 @@ function toggleHistory(id: string) {
         <div class="px-3 py-2 flex items-center justify-between shrink-0">
             <UButton variant="ghost" color="neutral" size="sm" :icon="back" class="theme-btn" @click="setActivePage('sidebar-home')">Home</UButton>
             <UButton v-if="ready && !viewOnly && !linked" variant="ghost" size="sm" :icon="plus" class="theme-btn bg-[color:var(--md-primary)]/5" @click="addOpen = true">Add agent</UButton>
+            <UButton v-else-if="linked?.showAgents" variant="ghost" size="sm" class="theme-btn" data-on-this-mac @click="linked.showAgents()">On this Mac</UButton>
         </div>
         <AgentConnectDialog v-if="addOpen" v-model:open="addOpen" @open-thread="openAgentThread" />
         <div class="overflow-y-auto min-h-0 px-2 py-1">
@@ -195,6 +196,7 @@ function toggleHistory(id: string) {
                 <template v-else-if="linked">
                     <p v-if="searching" role="status">Searching…</p>
                     <p v-else-if="ready">{{ state.bindings.length ? 'No matching agents or chats.'
+                        : linked.showAgents ? 'No agents yet. Choose On this Mac to add one.'
                         : `No agents are shared with this device. Choose them on ${linked.hostName}.` }}</p>
                 </template>
                 <template v-else-if="state.status === 'reconnecting'">

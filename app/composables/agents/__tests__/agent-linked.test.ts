@@ -176,6 +176,40 @@ it('drops everything read from a computer that removes it', async () => {
     expect(session.draft(thread)).toBeUndefined();
 });
 
+describe('in the Mac app’s window', () => {
+    it('asks macOS instead of a passkey or a PIN', async () => {
+        const { connection, view } = await setUp();
+        connection.state.lock = { state: 'locked', method: 'mac' };
+        // The pretend computer has no macOS to ask, and only says so to that kind of answer.
+        expect(await view.unlock()).toEqual({ ok: false, reason: 'not_confirmed' });
+        expect(view.answerElsewhere({ kind: 'approval' })).toMatch(/^Answer this on/);
+        connection.state.approvals = true;
+        expect(view.answerElsewhere({ kind: 'approval' })).toBeUndefined();
+    });
+
+    it('needs no offer from the site, and says plainly when it is not allowed', async () => {
+        const thisMac = { version: 1 as const, showAgents: vi.fn(), openPipe: vi.fn() };
+        const support = lazyLinkedSupport({ thisMac, readOffers: async () => { throw new Error('never asked'); } });
+        const [offer] = await support.offers();
+        expect(offer).toMatchObject({ route: { provider: 'this-mac' } });
+        expect(support.needsRelay).toBe(false);
+        setLinkedSupport({
+            ...support,
+            access: { ...support.access, saved: async () => undefined, link: () => ({
+                code: new Promise(() => {}), outcome: Promise.resolve({ allowed: false, reason: 'link_refused' }), cancel() {},
+            }) },
+        });
+        setAgentSession(createAgentSession({ transport: null }));
+        const view = useLinkedDevice()!;
+        expect(view.hostName).toBe('this Mac');
+        await view.lookForOffer();
+        view.startLinking();
+        await vi.waitFor(() => expect(view.linking).toMatchObject({ step: 'failed', message: expect.stringContaining('Not allowed') }));
+        view.showAgents!();
+        expect(thisMac.showAgents).toHaveBeenCalled();
+    });
+});
+
 describe('the parts fetched when first used', () => {
     const stored = { link: { deviceId: 'd', hostName: 'Office Mac', route: {}, linkedAt: 1 } };
     const store = () => reactive({ get: vi.fn(async () => stored), delete: vi.fn(async () => {}) });
@@ -188,6 +222,20 @@ describe('the parts fetched when first used', () => {
         await access.forget();
         expect(kept.delete).toHaveBeenCalledWith('link');
         expect(load).not.toHaveBeenCalled();
+    });
+
+    it('forgets the computer when someone else signs in here', async () => {
+        const kept = store();
+        let account: string | undefined;
+        const { access } = lazyLinkedSupport({ account: () => account, readOffers: async () => ({}) }, vi.fn(), kept as never);
+        expect(await access.saved()).toBe(stored.link);
+        account = 'ann';
+        expect(await access.saved()).toBe(stored.link);
+        account = undefined;
+        expect(await access.saved()).toBe(stored.link);
+        account = 'ben';
+        expect(await access.saved()).toBeUndefined();
+        expect(kept.delete).toHaveBeenCalledWith('link');
     });
 
     it('can be cancelled before they arrive, and tries again after a failed download', async () => {
