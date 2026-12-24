@@ -83,10 +83,6 @@ export const actions = {
     changeDevice: { method: 'PATCH', path: '/api/devices/:device', class: 'host' },
     allowDeviceAgain: { method: 'POST', path: '/api/devices/:device/allow-again', class: 'host' },
     removeDevice: { method: 'DELETE', path: '/api/devices/:device', class: 'host' },
-    /** The older pairing steps. Off outside tests, and replaced by the link routes. */
-    invite: { method: 'POST', path: '/api/devices/invitations', class: 'host' },
-    claimInvitation: { method: 'POST', path: '/api/devices/invitations/:invitation/claim', class: 'host' },
-    approveInvitation: { method: 'POST', path: '/api/devices/invitations/:invitation/approve', class: 'host' },
 
     prompts: { method: 'GET', path: '/api/prompts', class: 'host', shellOnly: true },
     answerPrompt: { method: 'POST', path: '/api/prompts/:prompt/answer', class: 'host', shellOnly: true },

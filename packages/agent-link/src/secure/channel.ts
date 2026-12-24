@@ -141,8 +141,13 @@ export function dialLink(pipe: MessagePipe, { provider, key, signal, timeoutMs =
     });
 }
 
-/** The device's side of IK. Fails unless the other end holds the private half of `hostKey`. */
-export function dialHost(pipe: MessagePipe, { provider, key, signal, timeoutMs = HANDSHAKE_MS, hostKey }: Dial & { hostKey: Uint8Array }) {
+/**
+ * The device's side of IK. Fails unless the other end holds the private half of `hostKey`. `sign` proves
+ * with the device's sending key that this is the browser that was linked, because a script in the page
+ * could copy the reading key's bytes and that one can't be copied.
+ */
+export function dialHost(pipe: MessagePipe, { provider, key, signal, timeoutMs = HANDSHAKE_MS, hostKey, sign }:
+    Dial & { hostKey: Uint8Array; sign(hash: Uint8Array): Promise<Uint8Array> }) {
     return within(pipe, timeoutMs, signal, async () => {
         const channel = await newChannel('connect', provider, true, key.privateKey, hostKey);
         return using(channel, async () => {
@@ -150,9 +155,10 @@ export function dialHost(pipe: MessagePipe, { provider, key, signal, timeoutMs =
             await pipe.send(opening('connect', channel.write(nothing)));
             const clock = unpack(channel.read(await take(reader)));
             if (!hasShape(clock, { now: isCount })) throw new ProtocolError();
+            const hash = channel.handshake_hash();
             channel.finish();
             // Someone replaying an old first message can't get this far, so the host waits for it.
-            await pipe.send(channel.write(nothing));
+            await pipe.send(channel.write(await sign(hash)));
             return { pipe: new SecurePipe(pipe, reader, channel), hostNow: clock.now as number };
         });
     });
@@ -168,8 +174,8 @@ function opening(purpose: Purpose, message: Uint8Array) {
 
 export type Visitor =
     | { purpose: 'link'; pipe: SecurePipe; peerKey: Uint8Array; hash: Uint8Array; origin: string }
-    /** The key is proven, not yet known to be allowed. */
-    | { purpose: 'connect'; pipe: SecurePipe; peerKey: Uint8Array };
+    /** The key is proven, not yet known to be allowed. `signature` is over `hash` and still has to be checked. */
+    | { purpose: 'connect'; pipe: SecurePipe; peerKey: Uint8Array; hash: Uint8Array; signature: Uint8Array };
 
 /** The host's side of both. */
 export function answer(pipe: MessagePipe, options: { provider: ProviderId; key: StaticKey; now: () => number; timeoutMs?: number }): Promise<Visitor> {
@@ -185,10 +191,11 @@ export function answer(pipe: MessagePipe, options: { provider: ProviderId; key: 
             if (purpose === 'connect') {
                 const peerKey = channel.peer_key()!;
                 const reply = channel.write(pack({ now: now() }));
+                const hash = channel.handshake_hash();
                 channel.finish();
                 await pipe.send(reply);
-                requireEmpty(channel.read(await take(reader)));
-                return { purpose, pipe: new SecurePipe(pipe, reader, channel), peerKey };
+                const signature = channel.read(await take(reader));
+                return { purpose, pipe: new SecurePipe(pipe, reader, channel), peerKey, hash, signature };
             }
             await pipe.send(channel.write(nothing));
             const claim = unpack(channel.read(await take(reader)));

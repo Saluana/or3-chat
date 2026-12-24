@@ -18,6 +18,21 @@ Use the same trusted HTTPS relay URL on both sides. HTTP is allowed only on loop
 
 Each pipe uses one QUIC bidirectional stream with ALPN `or3/agent-link/1`. A four-byte big-endian length includes one kind byte, followed by at most 65,536 bytes. Kind 1 carries data, 2 opens or keeps the stream alive, 3 requests closure and 4 acknowledges closure after earlier writes. Only data reaches the caller. Await each send for backpressure. Closing is bounded, and an unresponsive peer ends the pipe as lost. Reconnect and resume from the application journal at the session layer.
 
+## A relay that asks first
+
+OR3's own relay admits only the endpoint IDs that OR3 knows. A page makes its ID when it first connects, so `beforeConnect` tells OR3 about it before dialling:
+
+```ts
+const device = createIrohDeviceProvider({
+    relayUrl,
+    beforeConnect: (ids, signal) => register(ids.host, ids.device, signal),
+});
+```
+
+- A page keeps its ID in memory and uses it again on every reconnect, so OR3 is asked once, then after a failed attempt or 12 hours. Two connections at once have two IDs, because the relay serves only the newest connection of an ID. Never store an ID: a copied tab would copy it.
+- Connecting goes on after 5 seconds or an error from the hook. The relay decides, and it still admits a page it knows while OR3 is away. Without the hook nothing is called.
+- The computer's ID never changes. Before its first link OR3 doesn't know it, so with a `relayUrl` the host's `start()` returns its route although the relay said no, and asks the relay again every 2 seconds, or every 30 after ten minutes. The first device registers it through `ids.host`. A relay that can't be reached still fails with `host_unreachable`.
+
 ## Noise for both runtimes
 
 Both runtimes load the same `dist/noise_bg.wasm` through `dist/noise.js`. Neither needs the transport wasm to use Noise. In a browser, dynamically import the JS module and await its default initializer. In Node 24, pass the file bytes explicitly. This example runs from a module in this directory.
@@ -72,6 +87,8 @@ trap 'kill "$relay_pid" 2>/dev/null || true' EXIT
 IROH_RUNS=100 node test/browser.mjs
 ```
 
-Omit `IROH_RUNS` for one round. Set `IROH_RELAY_URL` for another local relay. The loop requires a loopback relay. A separate optional `IROH_PUBLIC=1 node test/browser.mjs` runs one synthetic 64 KiB smoke test per browser on public development relays. Keep the 32 MiB backpressure test local.
+With `test/gated-relay.toml` instead, `IROH_GATE=1 node test/browser.mjs` checks the relay that asks first. The runner plays OR3 on port 24693.
+
+Omit `IROH_RUNS` for one round. `IROH_ENGINE=webkit` runs one browser. Set `IROH_RELAY_URL` for another local relay. The loop requires a loopback relay. A separate optional `IROH_PUBLIC=1 node test/browser.mjs` runs one synthetic 64 KiB smoke test per browser on public development relays. Keep the 32 MiB backpressure test local.
 
 See [measurements and limitations](TEST-RESULTS.md).

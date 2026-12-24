@@ -5,13 +5,34 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { createServer } from 'node:http';
+import { connect, createServer as createTcpServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { extname, join, resolve } from 'node:path';
 import * as playwright from 'playwright';
 import { build } from 'vite';
 import { AgentApi, ConnectorRuntime, createRemoteHost, JournalStore } from '../../src/index.ts';
 
-const relayUrl = process.env.IROH_RELAY_URL ?? 'http://127.0.0.1:24687/';
+const relayPort = 24687;
+/** Both ends reach the relay through here, so its traffic can be spoiled. */
+const relayUrl = 'http://127.0.0.1:24691/';
+const spoilers = {
+    'changed bytes': (bytes) => { bytes[bytes.length >> 1] ^= 0xff; return [bytes]; },
+    'lost bytes': () => [],
+    'repeated bytes': (bytes) => [bytes, bytes],
+    'cut connections': () => null,
+};
+let spoil;
+const spoiler = createTcpServer((near) => {
+    const far = connect(relayPort, '127.0.0.1');
+    const end = () => (near.destroy(), far.destroy());
+    for (const [from, to] of [[near, far], [far, near]]) {
+        from.on('data', (bytes) => {
+            const parts = spoil ? spoil(bytes) : [bytes];
+            if (!parts) return end();
+            for (const part of parts) to.write(part);
+        }).on('error', end).on('close', end);
+    }
+});
 const engines = process.argv.length > 2 ? process.argv.slice(2) : ['chromium', 'webkit'];
 const temporary = mkdtempSync(join(tmpdir(), 'or3-linked-'));
 const site = join(temporary, 'site');
@@ -125,7 +146,7 @@ async function journey(engine, origin) {
         assert.deepEqual(copied, [false, false]);
         note(`linked, sending key ${algorithm}, neither key can be copied out`);
 
-        assert.equal((await say('Too early')).code, 'locked');
+        assert.equal((await say('Too early')).code, 'setup_required');
         assert.deepEqual(await inPage('setUp', pin), { ok: true });
         await inPage('listen');
         await chat('Hello from ' + engine);
@@ -142,6 +163,27 @@ async function journey(engine, origin) {
         await chat('Unlocked');
         assert.ok(!(await owner('GET', messages)).messages.some((message) => /Too (late|early)/.test(JSON.stringify(message))));
         note('locked after 15 minutes, unlocked, sent');
+
+        // The relay misbehaves while a message is on its way. It arrives once or not at all, and the device can find out which.
+        for (const [name, work] of Object.entries(spoilers)) for (const wait of [0, 15]) {
+            const body = { text: `${name}, ${wait} ms in`, idempotencyKey: randomUUID(), ...generations() };
+            const count = async () => (await owner('GET', messages)).messages.filter((message) => message.content === body.text).length;
+            const sending = inPage('ask', 'POST', messages, body);
+            await new Promise((done) => setTimeout(done, wait));
+            spoil = work;
+            await new Promise((done) => setTimeout(done, 300));
+            spoil = undefined;
+            const heard = await sending;
+            const { value } = await until(async () => {
+                const asked = await inPage('ask', 'GET', `/api/threads/${thread.id}/sends/${body.idempotencyKey}`);
+                return asked.value && asked;
+            }, 'the way back after ' + name, 60_000);
+            assert.equal(value.outcome === 'none', await count() === 0, name);
+            if (heard.value) assert.notEqual(value.outcome, 'none', name);
+            await until(async () => (await inPage('ask', 'POST', messages, body)).value, 'sending again after ' + name, 60_000);
+            assert.equal(await count(), 1, name);
+        }
+        note('a relay that spoils, loses, repeats and cuts: every message once');
 
         const { devices: [device] } = await owner('GET', '/api/devices');
         if (passkey) {
@@ -211,8 +253,10 @@ try {
         }
     });
     await new Promise((done) => server.listen(24690, '127.0.0.1', done));
+    await new Promise((done) => spoiler.listen(24691, '127.0.0.1', done));
     for (const engine of engines) await journey(engine, 'http://localhost:24690');
 } finally {
     server?.close();
+    spoiler.close();
     rmSync(temporary, { recursive: true, force: true });
 }

@@ -82,6 +82,8 @@ test('every class of action refuses a device by default', () => {
     for (const [caller, what, proven, expected] of [
         [device(), read, {}, undefined], [device({ unlocked: false }), read, {}, undefined],
         [device({ unlocked: false, lockReading: true }), read, {}, 'locked'], [device({ unlocked: false, lockReading: true }), stop, {}, undefined],
+        [device({ unlocked: false, needsSetup: true }), send, { signed: true }, 'setup_required'],
+        [device({ unlocked: false, needsSetup: true, lockReading: true }), read, {}, 'setup_required'],
         [device(), send, {}, 'signature_required'], [device({ unlocked: false }), send, { signed: true }, 'locked'], [device(), send, { signed: true }, undefined],
         [device(), approve, { signed: true }, 'passkey_required'], [device(), approve, { approved: true }, 'signature_required'],
         [device({ approvals: false }), approve, { signed: true, approved: true }, 'approvals_off'], [device(), approve, { signed: true, approved: true }, undefined],

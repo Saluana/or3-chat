@@ -299,7 +299,6 @@ export class AgentApi {
             const answer = (value: unknown): ApiResult =>
                 ({ status: 200, body: caller.kind === 'device' ? answerForDevice(value, this.viewer(caller)) : value });
             if (method === 'GET') return answer(this.readHost(url.pathname) ?? await this.read(url));
-            requireApi(!url.pathname.startsWith('/api/devices/invitations'), 503, 'remote_access_disabled');
             const result = await this.mutate(method, url.pathname, body, client, signal);
             if (url.pathname.startsWith('/api/bindings') || (isRecord(result) && 'thread' in result))
                 this.#streams.refreshHost();

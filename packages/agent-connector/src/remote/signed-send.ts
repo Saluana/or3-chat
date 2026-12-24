@@ -16,6 +16,17 @@ export function readSendingKey({ algorithm, spki }: SendingKey): KeyObject | und
     }
 }
 
+export function isSignedBy(sendingKey: SendingKey, bytes: Uint8Array, signature: Uint8Array): boolean {
+    const key = readSendingKey(sendingKey);
+    if (!key) return false;
+    try {
+        return sendingKey.algorithm === 'ed25519'
+            ? verify(null, bytes, key, signature) : verify('sha256', bytes, { key, dsaEncoding: 'ieee-p1363' }, signature);
+    } catch {
+        return false;
+    }
+}
+
 export async function isSigned(
     store: JournalStore, hostKey: string, device: LinkedDeviceRecord,
     request: { method: RequestMethod; path: string; body: unknown }, proof: SendProof | undefined,
@@ -25,13 +36,8 @@ export async function isSigned(
     const stated = statedGenerations(request.body);
     if (proof.hostGeneration !== stated.hostGeneration || proof.bindingGeneration !== stated.bindingGeneration) return false;
     if (Math.abs(store.now() - proof.timestamp) > PROOF_WINDOW_MS) return false;
-    const key = readSendingKey(device.sendingKey);
-    if (!key) return false;
     const bytes = await proofBytes({ hostKey, deviceId: device.deviceId, ...request }, proof);
-    const signature = Buffer.from(proof.signature, 'base64url');
-    const valid = device.sendingKey.algorithm === 'ed25519'
-        ? verify(null, bytes, key, signature) : verify('sha256', bytes, { key, dsaEncoding: 'ieee-p1363' }, signature);
-    if (!valid) return false;
+    if (!isSignedBy(device.sendingKey, bytes, Buffer.from(proof.signature, 'base64url'))) return false;
     try {
         store.useNonce(device.deviceId, proof.nonce, proof.timestamp + PROOF_WINDOW_MS);
         return true;

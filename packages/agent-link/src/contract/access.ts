@@ -6,6 +6,8 @@ import type { LinkErrorCode } from './errors.ts';
 export interface DeviceAccess {
     agentIds: readonly string[];
     unlocked: boolean;
+    /** Linked, but no passkey or PIN chosen yet, so there is nothing to unlock with. */
+    needsSetup?: boolean;
     approvals: boolean;
     lockReading: boolean;
 }
@@ -30,13 +32,14 @@ export function refusal(caller: Caller, action: MatchedAction, proven: Proven = 
         return action.shellOnly && !(caller.kind === 'owner' && caller.from === 'shell') ? 'mac_app_required' : undefined;
     const access = caller.kind === 'device' ? caller.access() : undefined;
     if (!access) return 'removed';
+    const locked = access.needsSetup ? 'setup_required' : 'locked';
     switch (action.class) {
         case 'stop':
             return;
         case 'read':
-            return access.lockReading && !access.unlocked ? 'locked' : undefined;
+            return access.lockReading && !access.unlocked ? locked : undefined;
         case 'send':
-            return !access.unlocked ? 'locked' : proven.signed === true ? undefined : 'signature_required';
+            return !access.unlocked ? locked : proven.signed === true ? undefined : 'signature_required';
         case 'approve':
             return !access.approvals ? 'approvals_off' : proven.approved !== true ? 'passkey_required' :
                 proven.signed === true ? undefined : 'signature_required';

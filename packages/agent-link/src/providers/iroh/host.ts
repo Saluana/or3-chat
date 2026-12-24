@@ -1,5 +1,6 @@
+import { setTimeout as sleep } from 'node:timers/promises';
 import { AsyncQueue } from '../../queue.ts';
-import type { Connection, Incoming } from '@number0/iroh';
+import type { Connection, Endpoint as IrohEndpoint, Incoming, WatchHandle } from '@number0/iroh';
 import { LinkError } from '../../contract/errors.ts';
 import type { HostProvider, MessagePipe, Route, RunningHost } from '../../contract/provider.ts';
 import { MAX_WIRE_BYTES, messagePipe } from './pipe.ts';
@@ -7,6 +8,11 @@ import { makeRoute, relayAddress } from './route.ts';
 
 const ALPN = new TextEncoder().encode('or3/agent-link/1');
 const MAX_CONNECTIONS = 64;
+const REACH_MS = 20_000;
+/** Our own relay lets this computer in once OR3 knows its ID. Somebody is waiting for the first ten minutes. */
+const KNOCK_MS = 2_000;
+const LATER_MS = 30_000;
+const SOON_MS = 10 * 60_000;
 
 export interface IrohHostOptions {
     /** Dedicated 32-byte iroh identity, loaded from the connector's protected store. */
@@ -28,6 +34,19 @@ async function bounded<T>(work: Promise<T>, ms: number) {
     } finally {
         clearTimeout(timer);
     }
+}
+
+/** True once the relay lets this computer in, false when it says no. */
+async function admitted(endpoint: IrohEndpoint, signal: AbortSignal) {
+    // Not `online()`: on an endpoint that is closed first, it stays pending and keeps the process open.
+    const until = performance.now() + REACH_MS;
+    while (!signal.aborted && performance.now() < until) {
+        const relays = endpoint.homeRelayStatus();
+        if (relays.some((relay) => relay.isConnected)) return true;
+        if (relays.some((relay) => relay.authDeniedReason !== undefined)) return false;
+        await sleep(50);
+    }
+    throw new LinkError('host_unreachable');
 }
 
 async function acceptPipe(connection: Connection) {
@@ -59,17 +78,23 @@ export function createIrohHostProvider(options: IrohHostOptions): HostProvider {
         async start(): Promise<RunningHost> {
             if (options.secretKey.byteLength !== 32) throw new LinkError('protocol_error');
             const { Endpoint, RelayMode } = await import('@number0/iroh');
-            const builder = Endpoint.builder();
-            // Minimal installs TLS only. The N0 preset also publishes addresses.
-            builder.applyMinimal();
-            builder.secretKey(options.secretKey);
-            builder.alpns([ALPN]);
-            builder.relayMode(
-                options.relayUrl === undefined
-                    ? RelayMode.defaultMode()
-                    : RelayMode.customFromUrls([relayAddress(options.relayUrl)]),
-            );
-            const endpoint = await builder.bind();
+            const ownRelay = options.relayUrl === undefined ? undefined : relayAddress(options.relayUrl);
+            // A real copy: `slice` on a Buffer would share the caller's memory, which it wipes.
+            const secretKey = new Uint8Array(options.secretKey);
+            function bind() {
+                const builder = Endpoint.builder();
+                // Minimal installs TLS only. The N0 preset also publishes addresses.
+                builder.applyMinimal();
+                builder.secretKey(secretKey);
+                builder.alpns([ALPN]);
+                builder.relayMode(
+                    ownRelay === undefined ? RelayMode.defaultMode() : RelayMode.customFromUrls([ownRelay]),
+                );
+                return builder.bind();
+            }
+            let endpoint = await bind();
+            let watch: WatchHandle | undefined;
+            const gone = new AbortController();
             const inbox = new AsyncQueue<MessagePipe>(MAX_CONNECTIONS);
             const active = new Set<MessagePipe>();
             let pending = 0;
@@ -122,24 +147,59 @@ export function createIrohHostProvider(options: IrohHostOptions): HostProvider {
                 }
             }
 
-            try {
-                await bounded(endpoint.online(), 20_000);
+            /**
+             * A computer must show its address before its first link, and OR3 only learns the ID from
+             * that. iroh waits longer after each no, so ask with a new endpoint: same key, same ID.
+             */
+            async function knock() {
+                const start = performance.now();
+                for (;;) {
+                    await endpoint.close().catch(() => {});
+                    const wait = performance.now() - start < SOON_MS ? KNOCK_MS : LATER_MS;
+                    await sleep(wait, undefined, { signal: gone.signal });
+                    try {
+                        endpoint = await bind();
+                        if (await admitted(endpoint, gone.signal)) return;
+                    } catch {
+                        // The relay may be away for a moment.
+                    }
+                }
+            }
+
+            async function serve() {
+                secretKey.fill(0);
                 updateRoute();
                 if (!route) throw new LinkError('host_unreachable');
-                const watch = endpoint.watchAddr(updateRoute);
-                function stop() {
-                    return (stopping ??= (async () => {
-                        inbox.end(true);
-                        for (const pipe of active) pipe.close();
-                        try {
-                            await watch.stop();
-                            await Promise.all(Array.from(active, (pipe) => pipe.closed));
-                        } finally {
-                            await endpoint.close();
-                        }
-                    })());
+                watch = endpoint.watchAddr(updateRoute);
+                await listen();
+            }
+
+            let waiting: Promise<void> | undefined;
+            function stop() {
+                return (stopping ??= (async () => {
+                    gone.abort();
+                    inbox.end(true);
+                    for (const pipe of active) pipe.close();
+                    try {
+                        await waiting?.catch(() => {});
+                        await watch?.stop();
+                        await Promise.all(Array.from(active, (pipe) => pipe.closed));
+                    } finally {
+                        secretKey.fill(0);
+                        await endpoint.close();
+                    }
+                })());
+            }
+
+            try {
+                if (await admitted(endpoint, gone.signal)) updateRoute();
+                else if (ownRelay !== undefined) {
+                    route = makeRoute(id, ownRelay);
+                    waiting = knock();
                 }
-                void listen()
+                if (!route) throw new LinkError('host_unreachable');
+                void Promise.resolve(waiting)
+                    .then(serve)
                     .then(stop, stop)
                     .catch(() => {});
                 return {
@@ -150,7 +210,7 @@ export function createIrohHostProvider(options: IrohHostOptions): HostProvider {
                     stop,
                 };
             } catch (error) {
-                await endpoint.close();
+                await stop();
                 throw error;
             }
         },

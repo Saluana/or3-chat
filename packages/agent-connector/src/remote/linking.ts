@@ -115,7 +115,7 @@ export class Linking {
             void reader.next().then(() => {}, () => {}).then(() => this.#current === current && this.end('cancelled'));
             const allowed = await askOnHost({ prompts, store, waiting }, {
                 kind: 'allow_device', title: `Let “${hello.deviceName}” chat with your agents?`,
-                message: `${code}\n\nOnly allow it if your device shows the same numbers.`, confirm: 'Allow', cancel: 'Cancel',
+                message: `${code}\n\nOnly allow it if your device shows the same numbers and you use OR3 at ${new URL(origin).host}.`, confirm: 'Allow', cancel: 'Cancel',
                 expiresAt: offer.endsAt, code,
             }, stop.signal);
             if (stop.signal.aborted || !allowed || offer.endsAt <= store.now()) {

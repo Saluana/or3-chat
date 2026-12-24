@@ -15,6 +15,7 @@ const errors = {
     signature_required: 'This couldn’t be confirmed as coming from this device. Try again.',
     // Unlocking
     wrong_pin: 'That PIN isn’t right.',
+    pin_too_easy: 'Choose a PIN that’s harder to guess.',
     passkey_failed: 'That didn’t work. Try again.',
     challenge_expired: 'That took too long. Try again.',
     setup_required: 'Set up a way to unlock this device first.',

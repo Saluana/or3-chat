@@ -8,7 +8,7 @@ import { dialHost, dialLink } from './channel.ts';
 import { commitTo, random, sixDigits } from './code.ts';
 import { makeKeys, openReadingKey, publicSendingKey, signWith } from './device-keys.ts';
 import { browserStore, type DeviceStore } from './device-store.ts';
-import { proofBytes, statedGenerations } from './proof.ts';
+import { connectBytes, proofBytes, statedGenerations } from './proof.ts';
 
 export interface LinkedAccessOptions {
     provider: DeviceProvider;
@@ -109,7 +109,9 @@ export function createLinkedAccess({ provider, store = browserStore(), origin = 
             const key = await openReadingKey(stored.keys);
             try {
                 const pipe = await provider.connect(link.route, signal);
-                const line = await dialHost(pipe, { provider: provider.id, key, signal, hostKey: stored.hostKey });
+                const line = await dialHost(pipe, {
+                    provider: provider.id, key, signal, hostKey: stored.hostKey, sign: (hash) => signWith(stored.keys, connectBytes(hash)),
+                });
                 behind = line.hostNow - now();
                 return line.pipe;
             } finally {

@@ -13,6 +13,7 @@ import {
     type LinkOutcome, type LinkStatus, type LockState, type MatchedAction, type MessagePipe, type ProofRequest, type RunningHost,
     type SavedLink, type SendingKey, type SendProof, type AgentInstaller,
 } from '../src/contract/index.ts';
+import { isEasyPin } from '../src/secure/pin.ts';
 import { HostSession } from '../src/session/index.ts';
 import { MemoryNetwork } from './memory.ts';
 import { PretendAgents, type PretendAgentsOptions, type PretendRequest } from './pretend-agents.ts';
@@ -150,7 +151,7 @@ export class PretendConnector {
         this.agents.changed('devices');
     }
     allowAgain(deviceId: string) {
-        Object.assign(this.#device(deviceId), { blocked: false, wrong: 0, method: undefined, pin: undefined, unlockedUntil: 0 });
+        Object.assign(this.#device(deviceId), { blocked: false, wrong: 0, method: undefined, pin: undefined, unlockedUntil: 0, approvals: false });
         this.#tellLock(deviceId);
     }
     remove(deviceId: string) {
@@ -369,7 +370,7 @@ export class PretendConnector {
                 const current = this.#devices.get(deviceId);
                 return current && {
                     agentIds: current.agentIds, approvals: current.approvals, lockReading: current.lockReading,
-                    unlocked: this.#lock(current).state === 'unlocked',
+                    unlocked: this.#lock(current).state === 'unlocked', needsSetup: !current.method,
                 };
             },
         };
@@ -439,6 +440,7 @@ export class PretendConnector {
         if (!device || device.blocked) return 'blocked';
         if (!open || open.deviceId !== deviceId || open.endsAt <= Date.now()) return 'challenge_expired';
         if (open.purpose.purpose === 'setup') {
+            if (answer.kind === 'pin' && isEasyPin(answer.pin)) return 'pin_too_easy';
             device.method = answer.kind;
             device.pin = answer.kind === 'pin' ? answer.pin : undefined;
             this.#unlock(device);

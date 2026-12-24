@@ -24,8 +24,8 @@ test('link, choose a PIN, send, lock, unlock', async (t) => {
 
     const tab = await connect(device.access);
     assert.deepEqual([tab.welcome.hostName, tab.welcome.lock], ['Test Computer', { state: 'setup' }]);
-    assert.equal((await tab.send('POST', f.messages, f.message('Too early'))).code, 'locked');
-    assert.deepEqual(await tab.pin('123456', 'setup').then((r: any) => r.reason), 'wrong_pin');
+    assert.equal((await tab.send('POST', f.messages, f.message('Too early'))).code, 'setup_required');
+    assert.deepEqual(await tab.pin('123456', 'setup').then((r: any) => r.reason), 'pin_too_easy');
     assert.equal((await tab.pin('802417', 'setup')).ok, true);
     await until(() => tab.seen.locks.at(-1)?.state === 'unlocked');
     assert.equal((await tab.ask('POST', f.messages, f.message('Unsigned'))).code, 'signature_required');

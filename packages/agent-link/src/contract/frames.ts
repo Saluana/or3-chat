@@ -82,7 +82,8 @@ export type FrameFromHost =
     | { type: 'ping' }
     | { type: 'pong' };
 export type ChallengeRefusal =
-    'wrong_pin' | 'passkey_failed' | 'challenge_expired' | 'blocked' | 'setup_required' | 'approvals_off' | 'passkey_required';
+    /** `pin_too_easy` only answers `setup`, and nothing was saved. Ask for a new challenge with the next PIN. */
+    'wrong_pin' | 'pin_too_easy' | 'passkey_failed' | 'challenge_expired' | 'blocked' | 'setup_required' | 'approvals_off' | 'passkey_required';
 export type ByeReason = 'removed' | 'remote_off' | 'host_paused' | 'too_many_connections' | 'protocol_error' | 'stopping';
 
 export interface ChunkFrame { type: 'chunk'; id: number; index: number; bytes: Uint8Array }
@@ -148,7 +149,7 @@ const fromHost: Record<FrameFromHost['type'], Rule> = {
         hasShape(v, { type: named('challenge.result'), id: isRequestId, ok: (ok): ok is true => ok === true }, { approval: isId }) ||
         hasShape(v, {
             type: named('challenge.result'), id: isRequestId, ok: (ok): ok is false => ok === false,
-            reason: isOneOf('wrong_pin', 'passkey_failed', 'challenge_expired', 'blocked', 'setup_required', 'approvals_off', 'passkey_required'),
+            reason: isOneOf('wrong_pin', 'pin_too_easy', 'passkey_failed', 'challenge_expired', 'blocked', 'setup_required', 'approvals_off', 'passkey_required'),
         }),
     sleeping: (v) => hasShape(v, { type: named('sleeping') }),
     route: (v) => hasShape(v, { type: named('route'), route: isRoute }),

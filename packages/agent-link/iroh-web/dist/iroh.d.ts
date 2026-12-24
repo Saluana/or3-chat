@@ -8,6 +8,16 @@
 
 export type ReadableStreamType = "bytes";
 
+/**
+ * The browser's name on the relay for this page. The secret never leaves wasm.
+ */
+export class Identity {
+    free(): void;
+    [Symbol.dispose](): void;
+    constructor();
+    readonly id: string;
+}
+
 export class IntoUnderlyingByteSource {
     private constructor();
     free(): void;
@@ -44,7 +54,7 @@ export class IrohPipe {
     /**
      * Only the supplied relay and endpoint ID. No address lookup or publication.
      */
-    static connect(id: string, relay: string): Promise<IrohPipe>;
+    static connect(identity: Identity, id: string, relay: string): Promise<IrohPipe>;
     receive(): Promise<Uint8Array>;
     send(message: Uint8Array): Promise<void>;
 }
@@ -53,10 +63,13 @@ export type InitInput = RequestInfo | URL | Response | BufferSource | WebAssembl
 
 export interface InitOutput {
     readonly memory: WebAssembly.Memory;
+    readonly __wbg_identity_free: (a: number, b: number) => void;
     readonly __wbg_intounderlyingbytesource_free: (a: number, b: number) => void;
     readonly __wbg_intounderlyingsink_free: (a: number, b: number) => void;
     readonly __wbg_intounderlyingsource_free: (a: number, b: number) => void;
     readonly __wbg_irohpipe_free: (a: number, b: number) => void;
+    readonly identity_id: (a: number) => [number, number];
+    readonly identity_new: () => number;
     readonly intounderlyingbytesource_autoAllocateChunkSize: (a: number) => number;
     readonly ring_core_0_17_14__bn_mul_mont: (a: number, b: number, c: number, d: number, e: number, f: number) => void;
     readonly intounderlyingbytesource_cancel: (a: number) => void;
@@ -69,7 +82,7 @@ export interface InitOutput {
     readonly intounderlyingsource_cancel: (a: number) => void;
     readonly intounderlyingsource_pull: (a: number, b: any) => any;
     readonly irohpipe_close: (a: number) => any;
-    readonly irohpipe_connect: (a: number, b: number, c: number, d: number) => any;
+    readonly irohpipe_connect: (a: number, b: number, c: number, d: number, e: number) => any;
     readonly irohpipe_receive: (a: number) => any;
     readonly irohpipe_send: (a: number, b: any) => any;
     readonly wasm_bindgen_10cd110492439970___convert__closures_____invoke___js_sys_8d5e9a4111037c91___Function_fn_wasm_bindgen_10cd110492439970___JsValue_____wasm_bindgen_10cd110492439970___sys__Undefined___js_sys_8d5e9a4111037c91___Function_fn_wasm_bindgen_10cd110492439970___JsValue_____wasm_bindgen_10cd110492439970___sys__Undefined_______true_: (a: number, b: number, c: any, d: any) => void;

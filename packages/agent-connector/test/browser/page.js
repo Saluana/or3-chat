@@ -21,6 +21,8 @@ window.linked = {
     outcome: () => attempt.outcome,
     setUp: (pin) => linked.setUp(pin), unlock: (pin) => linked.unlock(pin),
     ask: (method, path, body) => result(linked.transport.request(method, path, body)),
+    /** Connects again with the next question. */
+    disconnect: () => linked.transport.clear(false),
     listen: () => {
         linked.transport.subscribe({ event: (event) => events.push(event), reset() {}, restored() {}, lost() {}, session() {} });
     },

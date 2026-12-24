@@ -1,5 +1,5 @@
 /** What the sending key signs. Both ends build these bytes themselves from the request in front of them. */
-import { hashRequest, type RequestMethod, type SendProof } from '../contract/frames.ts';
+import { hashRequest, toBase64Url, type RequestMethod, type SendProof } from '../contract/frames.ts';
 
 /** How far a signature's time may be from the host's clock. The device signs in the host's own time. */
 export const PROOF_WINDOW_MS = 2 * 60_000;
@@ -20,6 +20,9 @@ export function statedGenerations(body: unknown) {
     const stated = (value: unknown) => Number.isSafeInteger(value) && (value as number) >= 0 ? value as number : NOT_STATED;
     return { hostGeneration: stated(hostGeneration), bindingGeneration: stated(bindingGeneration) };
 }
+/** Signed once for every connection. The hash covers both keys and is new each time. */
+export const connectBytes = (hash: Uint8Array) =>
+    new TextEncoder().encode(JSON.stringify(['or3-agent-link/1/connect', toBase64Url(hash)]));
 export async function proofBytes({ hostKey, deviceId, method, path, body }: SignedRequest, proof: Omit<SendProof, 'signature'>) {
     return new TextEncoder().encode(JSON.stringify([
         'or3-agent-link/1/send', hostKey, deviceId, proof.hostGeneration, proof.bindingGeneration, proof.deviceGeneration,

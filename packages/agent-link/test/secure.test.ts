@@ -51,9 +51,10 @@ test('a handshake with the wrong host, provider, address or no answer fails and 
         return both.map(({ status }) => status);
     };
     const timeoutMs = 100;
+    const sign = async () => new Uint8Array(64);
     const bad = ['rejected', 'rejected'];
-    assert.deepEqual(await run((pipe) => dialHost(pipe, { provider, key: device, hostKey: other.publicKey, timeoutMs })), bad);
-    assert.deepEqual(await run((pipe) => dialHost(pipe, { provider, key: device, hostKey: host.publicKey, timeoutMs }), 'iroh'), bad);
+    assert.deepEqual(await run((pipe) => dialHost(pipe, { provider, key: device, hostKey: other.publicKey, sign, timeoutMs })), bad);
+    assert.deepEqual(await run((pipe) => dialHost(pipe, { provider, key: device, hostKey: host.publicKey, sign, timeoutMs }), 'iroh'), bad);
     for (const strange of ['http://or3.example', 'https://or3.example/path', 'null'])
         assert.equal((await run((pipe) => dialLink(pipe, { provider, key: device, origin: strange, timeoutMs })))[1], 'rejected', strange);
     assert.deepEqual(await run(async (pipe) => { await new Promise((resolve) => setTimeout(resolve, 150)); await pipe.send(new Uint8Array([1])); }), bad);

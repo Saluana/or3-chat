@@ -71,7 +71,7 @@ Limits: 32 devices, 8 connections for each, 64 KiB messages.
 - **Overwriting keys in JavaScript is best effort.** The engine or WebAssembly may hold copies.
 - **"Only yes or no" is a list of English words.** Another language gets through as an ordinary message. It can't press the approval, but an agent that reads chat text as permission might accept it.
 - **The terminal's Allow** needs a terminal and the code, which stops pages and devices. A program running as the same user could fake a terminal.
-- **The relay sees** both addresses, when they talk and how much. OR3's server sees who opens offers.
+- **The relay sees** both addresses, when they talk and how much. OR3's server sees who opens offers. With OR3's own relay it is also told each computer's and each open page's iroh ID, so it can say who may use the relay. Those IDs give no access.
 - **A computer clock that jumps** more than two minutes makes sends fail until the device reconnects.
 - **The first IK message has no forward secrecy.** It holds only the device's public key. Someone who later steals the computer's channel key could learn from a recording which device connected, but not what was said.
 

@@ -1,10 +1,13 @@
 /* tslint:disable */
 /* eslint-disable */
 export const memory: WebAssembly.Memory;
+export const __wbg_identity_free: (a: number, b: number) => void;
 export const __wbg_intounderlyingbytesource_free: (a: number, b: number) => void;
 export const __wbg_intounderlyingsink_free: (a: number, b: number) => void;
 export const __wbg_intounderlyingsource_free: (a: number, b: number) => void;
 export const __wbg_irohpipe_free: (a: number, b: number) => void;
+export const identity_id: (a: number) => [number, number];
+export const identity_new: () => number;
 export const intounderlyingbytesource_autoAllocateChunkSize: (a: number) => number;
 export const ring_core_0_17_14__bn_mul_mont: (a: number, b: number, c: number, d: number, e: number, f: number) => void;
 export const intounderlyingbytesource_cancel: (a: number) => void;
@@ -17,7 +20,7 @@ export const intounderlyingsink_write: (a: number, b: any) => any;
 export const intounderlyingsource_cancel: (a: number) => void;
 export const intounderlyingsource_pull: (a: number, b: any) => any;
 export const irohpipe_close: (a: number) => any;
-export const irohpipe_connect: (a: number, b: number, c: number, d: number) => any;
+export const irohpipe_connect: (a: number, b: number, c: number, d: number, e: number) => any;
 export const irohpipe_receive: (a: number) => any;
 export const irohpipe_send: (a: number, b: any) => any;
 export const wasm_bindgen_10cd110492439970___convert__closures_____invoke___js_sys_8d5e9a4111037c91___Function_fn_wasm_bindgen_10cd110492439970___JsValue_____wasm_bindgen_10cd110492439970___sys__Undefined___js_sys_8d5e9a4111037c91___Function_fn_wasm_bindgen_10cd110492439970___JsValue_____wasm_bindgen_10cd110492439970___sys__Undefined_______true_: (a: number, b: number, c: any, d: any) => void;

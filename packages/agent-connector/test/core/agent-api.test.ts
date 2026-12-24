@@ -33,6 +33,8 @@ test('every connector route has a class, and an unknown one is refused', async (
     const httpOnly = ['exchange', 'challenge', 'resumeSession', 'session', 'eventTicket', 'events'];
     const covered = new Set<string>();
     for (const [name, build] of Object.entries(connectorApi)) {
+        // Gone from the connector. Only the app's unused pairing calls still name them.
+        if (name === 'invitations' || name === 'approveInvitation') continue;
         const path = (build as (...ids: string[]) => string)('one', 'two');
         const found = ['GET', 'POST', 'PATCH', 'DELETE'].flatMap((method) =>
             [{}, { title: '' }, { permissionId: '' }].flatMap((body) => matchAction(method, path, body) ?? []));
@@ -42,7 +44,7 @@ test('every connector route has a class, and an unknown one is refused', async (
     }
     for (const [name, action] of Object.entries(actions)) {
         assert.ok(['read', 'stop', 'send', 'approve', 'host'].includes(action.class), name);
-        if (!('shellOnly' in action) && name !== 'claimInvitation')
+        if (!('shellOnly' in action))
             assert.ok(covered.has(name), `${name} has no path in connector-api.ts`);
     }
     const f = await setup(t);

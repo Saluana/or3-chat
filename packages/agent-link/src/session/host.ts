@@ -33,6 +33,7 @@ export class HostSession {
     #split = new Map<number, Extract<FrameFromDevice, { type: 'request' }>>();
     #unsubscribe?: () => void;
     #ended = false;
+    #heard = new Set<() => void>();
     #pulse: ReturnType<typeof keepPulse>;
     constructor(pipe: MessagePipe, welcome: Omit<Extract<FrameFromHost, { type: 'welcome' }>, 'type'>, handlers: HostHandlers, silenceMs?: number) {
         this.#pipe = pipe;
@@ -54,6 +55,7 @@ export class HostSession {
             for await (const bytes of this.#pipe.messages) {
                 if (this.#ended) return;
                 this.#pulse.heard();
+                for (const heard of this.#heard) heard();
                 await this.#take(parseFrameFromDevice(bytes));
             }
         } catch {
@@ -142,11 +144,30 @@ export class HostSession {
     lock(lock: LockState) {
         void this.#send({ type: 'lock', lock });
     }
+    /** Asks the device to say something. False when nothing comes back in time, as from a page that was reloaded. */
+    async answers(ms: number) {
+        if (this.#ended) return false;
+        let heard!: () => void;
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const answered = new Promise<true>((resolve) => (heard = () => resolve(true)));
+        this.#heard.add(heard);
+        void this.#send({ type: 'ping' });
+        try {
+            return await Promise.race([answered, new Promise<false>((resolve) => (timer = setTimeout(() => resolve(false), ms)))]);
+        } finally {
+            clearTimeout(timer);
+            this.#heard.delete(heard);
+        }
+    }
     sleeping() {
         return this.#send({ type: 'sleeping' });
     }
     route(route: Route) {
         void this.#send({ type: 'route', route });
+    }
+    /** Without a word, because nobody is there to hear it. */
+    end() {
+        this.#finish();
     }
     /** Says why, then closes. Nothing else is read or answered from here on. */
     bye(reason: ByeReason) {

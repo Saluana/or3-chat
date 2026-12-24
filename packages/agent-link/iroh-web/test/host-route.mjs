@@ -13,7 +13,7 @@ test('a home relay change updates the address once and keeps the host identity',
     let stopped = false;
     const endpoint = {
         id: () => id,
-        online: async () => {},
+        homeRelayStatus: () => [{ url: home, isConnected: true }],
         addr: () => ({ relayUrl: () => home }),
         watchAddr(callback) {
             notify = callback;
@@ -33,7 +33,7 @@ test('a home relay change updates the address once and keeps the host identity',
             minimal = true;
         },
         secretKey(key) {
-            assert.ok(key === identity);
+            assert.deepEqual(key, identity);
         },
         alpns(protocols) {
             assert.equal(protocols.length, 1);

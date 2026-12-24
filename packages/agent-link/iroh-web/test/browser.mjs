@@ -10,8 +10,12 @@ import { createIrohHostProvider } from '../../src/providers/iroh/host.ts';
 import { runHostChecks, serveProviderChecks } from '../../test-kit/provider-checks.ts';
 import init, { Channel, new_key } from '../dist/noise.js';
 
+// A relay that asks before it lets anyone in, like OR3's own. See gated-relay.toml.
+const gated = process.env.IROH_GATE === '1';
 const relayUrl =
-    process.env.IROH_PUBLIC === '1' ? undefined : (process.env.IROH_RELAY_URL ?? 'http://127.0.0.1:24687/');
+    process.env.IROH_PUBLIC === '1'
+        ? undefined
+        : (process.env.IROH_RELAY_URL ?? 'http://127.0.0.1:' + (gated ? 24692 : 24687) + '/');
 const runs = Number(process.env.IROH_RUNS ?? 1);
 assert.ok(Number.isSafeInteger(runs) && runs >= 1);
 assert.ok(runs === 1 || new URL(relayUrl).hostname === '127.0.0.1');
@@ -110,6 +114,83 @@ async function smoke(page, provider) {
     }
 }
 
+const known = new Set();
+async function gate(page) {
+    await assert.rejects(
+        page.evaluate(
+            async ({ relayUrl, route }) => {
+                const { createIrohDeviceProvider } = await import('/src/providers/iroh/device.ts');
+                window.asked = [];
+                window.away = false;
+                window.device = createIrohDeviceProvider({
+                    relayUrl,
+                    async beforeConnect(ids) {
+                        window.asked.push(ids);
+                        if (window.away) throw Error('OR3 is away');
+                        await window.register(ids);
+                    },
+                });
+                await createIrohDeviceProvider({ relayUrl }).connect(route, AbortSignal.timeout(3_000));
+            },
+            { relayUrl, route: { provider: 'iroh', version: 1, data: JSON.stringify({ id: 'd2'.repeat(32), relay: relayUrl }) } },
+        ),
+    );
+    // Nobody has told OR3 about this computer, yet it can already show its address.
+    const began = performance.now();
+    const host = await createIrohHostProvider({ secretKey: randomBytes(32), relayUrl }).start();
+    const shown = performance.now() - began;
+    try {
+        const id = JSON.parse(host.route.data).id;
+        assert.ok(!known.has(id));
+        // Long enough that iroh itself would only look again after a long pause.
+        await new Promise((resolve) => setTimeout(resolve, 15_000));
+        const waiting = host.pipes[Symbol.asyncIterator]();
+        const open = () =>
+            page.evaluateHandle(async (route) => {
+                const start = performance.now();
+                const pipe = await window.device.connect(route, AbortSignal.timeout(30_000));
+                return { pipe, ms: performance.now() - start };
+            }, host.route);
+        const close = async (handle) => {
+            await handle.evaluate(({ pipe }) => (pipe.close(), pipe.closed));
+            await page.waitForTimeout(500);
+        };
+        const first = await open();
+        const ms = await first.evaluate(({ ms }) => ms);
+        assert.ok(known.has(id));
+        assert.ok((await waiting.next()).value);
+        await close(first);
+        // The same page comes back under the same name, without asking OR3.
+        const again = await open();
+        assert.equal(await page.evaluate(() => window.asked.length), 1);
+        // Two connections at once never share a name.
+        const second = await open();
+        const asked = await page.evaluate(() => window.asked);
+        assert.equal(asked.length, 2);
+        assert.notEqual(asked[0].device, asked[1].device);
+        assert.ok(asked.every((ids) => ids.host === id));
+        await close(second);
+        await close(again);
+        // After a failed attempt it asks again. OR3 being away doesn't stop a page the relay knows.
+        await page.evaluate(async () => {
+            window.away = true;
+            const nobody = { provider: 'iroh', version: 1, data: JSON.stringify({ id: 'd2'.repeat(32), relay: window.relayUrl }) };
+            await window.device.connect(nobody, AbortSignal.timeout(1_000)).catch(() => {});
+        });
+        const third = await open();
+        await close(third);
+        console.log(JSON.stringify({ shownMs: Math.round(shown), firstLinkMs: Math.round(ms) }));
+    } finally {
+        const stopping = performance.now();
+        await host.stop();
+        assert.ok(performance.now() - stopping < 5_000);
+    }
+    const never = await createIrohHostProvider({ secretKey: randomBytes(32), relayUrl }).start();
+    const stopping = performance.now();
+    await never.stop();
+    assert.ok(performance.now() - stopping < 3_000);
+}
+
 // The host checks live in Node. Only bridge calls to the actual in-page device.
 function browserDevice(page) {
     return {
@@ -154,7 +235,7 @@ async function contract(page, host) {
         // Terminate QUIC below the provider, without exchanging END and ACK.
         IrohPipe.connect = async (...args) => {
             const pipe = await connect(...args);
-            if (args[0] === id) raw = pipe;
+            if (args[1] === id) raw = pipe;
             return pipe;
         };
         try {
@@ -182,12 +263,19 @@ async function run(engine) {
         await page.goto(origin);
         await page.evaluate(async (relayUrl) => {
             const { createIrohDeviceProvider } = await import('/src/providers/iroh/device.ts');
+            window.relayUrl = relayUrl;
             window.device = createIrohDeviceProvider({ relayUrl });
         }, relayUrl);
         assert(!loaded.some((url) => url.includes('/dist/')));
         await noise(page, 'XX');
         await noise(page, 'IK');
         assert(!loaded.some((url) => url.includes('/dist/iroh')));
+        if (gated) {
+            await page.exposeFunction('register', (ids) => void (known.add(ids.host), known.add(ids.device)));
+            await gate(page);
+            console.log(engine.name(), browser.version(), 'gate passed');
+            return;
+        }
         const secretKey = randomBytes(32);
         const create = () => createIrohHostProvider({ secretKey, relayUrl });
         if (process.env.IROH_PUBLIC === '1') {
@@ -241,8 +329,16 @@ const server = createServer((request, response) => {
     response.writeHead(200, { 'Content-Type': file.contentType }).end(file.body);
 });
 await new Promise((resolve) => server.listen(port, '127.0.0.1', resolve));
+const doorman = createServer((request, response) => {
+    const allowed = known.has(request.headers['x-iroh-endpoint-id']);
+    response.writeHead(allowed ? 200 : 403).end(allowed ? 'true' : '');
+});
+if (gated) await new Promise((resolve) => doorman.listen(24693, '127.0.0.1', resolve));
 try {
-    await Promise.all([chromium, webkit, firefox].map(run));
+    const engines = [chromium, webkit, firefox];
+    const only = process.env.IROH_ENGINE;
+    await Promise.all(engines.filter((engine) => !only || engine.name() === only).map(run));
 } finally {
     server.close();
+    doorman.close();
 }

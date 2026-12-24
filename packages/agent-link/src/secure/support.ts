@@ -1,6 +1,6 @@
 /** Everything the web app hands to `setLinkedSupport`, ready made. */
 import { isLinkOffer, type DeviceProvider, type LinkedAccess, type LinkOffer } from '../contract/index.ts';
-import { createIrohDeviceProvider } from '../providers/iroh/device.ts';
+import { createIrohDeviceProvider, type IrohDeviceOptions } from '../providers/iroh/device.ts';
 import { createLinkedAccess, type LinkedAccessOptions } from './linked-access.ts';
 import { askPasskey } from './passkey.ts';
 
@@ -15,12 +15,14 @@ export function readLinkOffers(answer: unknown): LinkOffer[] {
 export interface LinkedSupportOptions extends Omit<LinkedAccessOptions, 'provider'> {
     /** OR3's own relay. Without it, iroh's public development relays: made-up messages only. */
     relayUrl?: string;
+    /** With our own relay: tell OR3 both IDs. See `IrohDeviceOptions`. */
+    beforeConnect?: IrohDeviceOptions['beforeConnect'];
     provider?: DeviceProvider;
     /** The answer of `GET /api/agents/link-offers`. */
     readOffers(): Promise<unknown>;
 }
 /** `setLinkedSupport(createLinkedSupport({ relayUrl, readOffers: () => $fetch('/api/agents/link-offers') }))` */
-export function createLinkedSupport({ relayUrl, provider = createIrohDeviceProvider({ relayUrl }), readOffers, ...rest }: LinkedSupportOptions) {
+export function createLinkedSupport({ relayUrl, beforeConnect, provider = createIrohDeviceProvider({ relayUrl, beforeConnect }), readOffers, ...rest }: LinkedSupportOptions) {
     const access: LinkedAccess = createLinkedAccess({ provider, ...rest });
     return { access, offers: async () => readLinkOffers(await readOffers()), passkey: askPasskey };
 }

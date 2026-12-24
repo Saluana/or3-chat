@@ -151,8 +151,7 @@ export class Challenges {
     private async setUp({ origin }: LinkedDeviceRecord, { challenge }: Open, answer: ChallengeAnswer): Promise<ChallengeRefusal | undefined> {
         let method: UnlockMethod;
         if (answer.kind === 'pin') {
-            // The screen explains this before it gets here.
-            if (isEasyPin(answer.pin)) return 'wrong_pin';
+            if (isEasyPin(answer.pin)) return 'pin_too_easy';
             const salt = random(16);
             method = { kind: 'pin', salt, hash: (await slowHash(answer.pin, salt)).toString('base64url') };
         } else {

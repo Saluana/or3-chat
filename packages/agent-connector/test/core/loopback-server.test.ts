@@ -259,7 +259,7 @@ test('the local host removes a linked device and ends its connection', async (t)
     assert.equal((await f.call('/api/devices/' + deviceId, 'DELETE', {}, headers)).status, 404);
 });
 
-test('cookie theft does not bootstrap either secret, pairing is disabled and tickets are single-use', async (t) => {
+test('cookie theft does not bootstrap either secret, the old pairing is gone and tickets are single-use', async (t) => {
     const f = await setup(t);
     const headers = await f.login();
     const { cookie } = headers;
@@ -280,12 +280,7 @@ test('cookie theft does not bootstrap either secret, pairing is disabled and tic
     );
     for (const suffix of ['', '/id/claim', '/id/approve']) {
         const res = await f.call('/api/devices/invitations' + suffix, 'POST', {}, headers);
-        assert.equal(res.status, 503);
-        assert.deepEqual(await res.json(), {
-            code: 'remote_access_disabled',
-            message:
-                'Remote device pairing is disabled in the Phase 1 local preview until independent remote transport review is complete.',
-        });
+        assert.equal(res.status, 404);
     }
     const ticket = async () =>
         ((await (await f.call('/api/events/ticket', 'POST', {}, headers)).json()) as { ticket: string }).ticket;

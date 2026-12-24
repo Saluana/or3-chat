@@ -1,6 +1,6 @@
 use crate::err;
 use iroh::{
-    Endpoint, EndpointAddr, RelayMode, RelayUrl,
+    Endpoint, EndpointAddr, RelayMode, RelayUrl, SecretKey,
     endpoint::{Connection, QuicTransportConfig, RecvStream, SendStream, VarInt, presets},
 };
 use js_sys::Uint8Array;
@@ -9,6 +9,24 @@ use wasm_bindgen::prelude::*;
 
 const ALPN: &[u8] = b"or3/agent-link/1";
 const MAX: usize = 64 * 1024 + 1; // one byte for the provider's frame kind
+
+/// The browser's name on the relay for this page. The secret never leaves wasm.
+#[wasm_bindgen]
+pub struct Identity(SecretKey);
+
+#[wasm_bindgen]
+impl Identity {
+    #[wasm_bindgen(constructor)]
+    #[allow(clippy::new_without_default)]
+    pub fn new() -> Identity {
+        Identity(SecretKey::generate())
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn id(&self) -> String {
+        self.0.public().to_string()
+    }
+}
 
 #[wasm_bindgen]
 pub struct IrohPipe {
@@ -21,7 +39,12 @@ pub struct IrohPipe {
 #[wasm_bindgen]
 impl IrohPipe {
     /// Only the supplied relay and endpoint ID. No address lookup or publication.
-    pub async fn connect(id: String, relay: String) -> Result<IrohPipe, JsError> {
+    pub async fn connect(
+        identity: &Identity,
+        id: String,
+        relay: String,
+    ) -> Result<IrohPipe, JsError> {
+        let secret = identity.0.clone();
         let relay: RelayUrl = relay.parse().map_err(err)?;
         let addr = EndpointAddr::new(id.parse().map_err(err)?).with_relay_url(relay.clone());
         let transport = QuicTransportConfig::builder()
@@ -30,6 +53,7 @@ impl IrohPipe {
             .max_concurrent_uni_streams(0u8.into())
             .build();
         let endpoint = Endpoint::builder(presets::Minimal)
+            .secret_key(secret)
             .transport_config(transport)
             .relay_mode(RelayMode::custom([relay]))
             .bind()

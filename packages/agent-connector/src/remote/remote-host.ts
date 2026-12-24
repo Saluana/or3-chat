@@ -3,13 +3,14 @@
  * link, or when access is on and at least one device is linked.
  */
 import {
-    encodeFrame, hashRequest, LinkError, linkErrorText, MAX_CONNECTIONS_PER_DEVICE, toBase64Url,
-    type ByeReason, type Caller, type HostProvider, type LinkedDevice, type LinkedDeviceChange, type LinkStatus, type LockState, type MessagePipe,
+    encodeFrame, hashRequest, LinkError, linkErrorText, matchAction, MAX_CONNECTIONS_PER_DEVICE, toBase64Url,
+    type ActionName, type ByeReason, type Caller, type HostProvider, type LinkedDevice, type LinkedDeviceChange, type LinkStatus, type LockState, type MessagePipe,
     type Route, type RunningHost,
 } from '../../../agent-link/src/contract/index.ts';
 import { createIrohHostProvider } from '../../../agent-link/src/providers/iroh/host.ts';
 import { answer, type Visitor } from '../../../agent-link/src/secure/channel.ts';
 import type { StaticKey } from '../../../agent-link/src/secure/noise.ts';
+import { connectBytes } from '../../../agent-link/src/secure/proof.ts';
 import { HostSession } from '../../../agent-link/src/session/index.ts';
 import { bodyLimit, type AgentApi, type AgentApiOptions, type LinkControl } from '../server/agent-api.ts';
 import type { HostPrompts } from '../server/host-prompts.ts';
@@ -19,11 +20,15 @@ import { DeviceLock } from './device-lock.ts';
 import { channelKey, networkKey } from './host-keys.ts';
 import { askOnHost } from './host-question.ts';
 import { inTime, Linking } from './linking.ts';
-import { isSigned } from './signed-send.ts';
+import { isSigned, isSignedBy } from './signed-send.ts';
 
 /** Strangers who know the address can knock. This many at once, and no more. */
 const MAX_HANDSHAKES = 16;
 const RETRY_MS = [2_000, 5_000, 15_000, 60_000];
+/** Only words that reach an agent start the 15 minutes again. A page can't stay unlocked by reading or renaming. */
+const SENDS: ReadonlySet<ActionName | undefined> = new Set<ActionName>(['sendMessage', 'queueMessage', 'sendQueued', 'freshSession', 'resolveApproval']);
+/** How long an open connection gets to show that its page is still there, when another one needs the room. */
+const STILL_THERE_MS = 2_000;
 /** Time for a last word to reach the devices before the door closes. */
 const GOODBYE_MS = 1_000;
 
@@ -59,7 +64,7 @@ export function createRemoteHost(options: RemoteHostOptions = {}): RemoteHost {
 /** The time left moves by itself. Only a new state, or a new end, is news. */
 const news = (lock: LockState) => JSON.stringify(
     lock.state === 'unlocked' ? { ...lock, remainingMs: 0, until: Math.round(lock.until / 10_000) } : lock);
-interface Live { session: HostSession; pipe: MessagePipe; deviceId: string; told: string }
+interface Live { session: HostSession; pipe: MessagePipe; deviceId: string; readingKey: string; told: string }
 
 class Remote implements LinkControl {
     #options: RemoteHostOptions;
@@ -180,24 +185,33 @@ class Remote implements LinkControl {
     }
 
     // One connection
-    private async serve({ pipe, peerKey }: Extract<Visitor, { purpose: 'connect' }>) {
+    private async serve({ pipe, peerKey, hash, signature }: Extract<Visitor, { purpose: 'connect' }>) {
         const store = this.#store;
         const away = async (reason: ByeReason) => {
             await inTime(pipe.send(encodeFrame({ type: 'bye', reason }))).catch(() => {});
             pipe.close();
         };
         const readingKey = toBase64Url(peerKey);
+        const others = () => [...this.#live].filter((item) => item.readingKey === readingKey);
+        // A reloaded page leaves its old connection behind for up to 20 seconds. Clear those out before the
+        // limit is reached, and wait for it only when there is no room at all.
+        const open = others().length;
+        if (open >= MAX_CONNECTIONS_PER_DEVICE / 2) {
+            const cleared = Promise.all(others().map(async ({ session }) => await session.answers(STILL_THERE_MS) || session.end()));
+            if (open >= MAX_CONNECTIONS_PER_DEVICE) await cleared;
+        }
         let device: LinkedDeviceRecord | undefined;
         try {
             const closed = remoteClosed(store);
             device = store.linkedDevices().find((item) => item.readingKey === readingKey);
-            if (closed || !device) return away(closed ?? 'removed');
+            if (closed) return away(closed);
+            // The right reading key without the browser it belongs to is a stolen one.
+            if (!device || !isSignedBy(device.sendingKey, connectBytes(hash), signature)) return away('removed');
         } catch {
             return away('stopping');
         }
         const { deviceId, generation } = device;
-        if ([...this.#live].filter((item) => item.deviceId === deviceId).length >= MAX_CONNECTIONS_PER_DEVICE)
-            return away('too_many_connections');
+        if (others().length >= MAX_CONNECTIONS_PER_DEVICE) return away('too_many_connections');
 
         const { hostName, hostGeneration, paused } = store.getHostState();
         const caller: Caller = {
@@ -206,7 +220,7 @@ class Remote implements LinkControl {
                 const now = store.linkedDevice(deviceId);
                 if (!now || now.generation !== generation || remoteClosed(store)) return;
                 const { agentIds, approvals, lockReading } = now;
-                return { agentIds, approvals, lockReading, unlocked: this.#lock.isUnlocked(now) };
+                return { agentIds, approvals, lockReading, unlocked: this.#lock.isUnlocked(now), needsSetup: !now.method };
             },
         };
         const client = this.#api.connect(caller);
@@ -222,7 +236,8 @@ class Remote implements LinkControl {
                     const approved = challenges.wasApproved(approval, await hashRequest(method, path, body));
                     const result = await client.request({ method, path, body, signal, proven: { signed, approved } });
                     const after = store.linkedDevice(deviceId);
-                    if (signed && result.status === 200 && after && this.#lock.isUnlocked(after)) this.#lock.extend(deviceId);
+                    if (signed && result.status === 200 && after && SENDS.has(matchAction(method, path, body)?.name) &&
+                        this.#lock.isUnlocked(after)) this.#lock.extend(deviceId);
                     if (after && store.now() - (after.lastUsedAt ?? 0) > 60_000) store.touchLinkedDevice(deviceId);
                     return result;
                 } catch {
@@ -246,7 +261,7 @@ class Remote implements LinkControl {
                 this.changed('devices');
             },
         });
-        const live: Live = { session, pipe, deviceId, told: news(lock) };
+        const live: Live = { session, pipe, deviceId, readingKey, told: news(lock) };
         const untrack = this.#authority.trackSession({ deviceId, generation, hostGeneration, close: (reason) => session.bye(reason) });
         this.#live.add(live);
         store.touchLinkedDevice(deviceId);
@@ -332,6 +347,8 @@ class Remote implements LinkControl {
             this.#store.changeLinkedDevice(deviceId, (device) => {
                 device.wrongPins = 0;
                 delete device.method;
+                // Whoever holds it chooses a new way to unlock, so approving has to be turned on again here.
+                device.approvals = false;
             });
             this.#lock.lock(deviceId);
             this.tellLock(deviceId);

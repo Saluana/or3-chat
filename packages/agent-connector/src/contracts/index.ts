@@ -11,7 +11,7 @@ export const safeErrors = {
     approval_expired: 'This request has expired.',
     stale_authority: 'Access changed. Refresh before continuing.',
     remote_access_disabled:
-        'Remote device pairing is disabled in the Phase 1 local preview until independent remote transport review is complete.',
+        'Linked devices aren’t available here. Update OR3 on this computer.',
     session_required: 'Link this browser to the local connector again.',
     session_resume_failed: 'The agent could not resume this conversation. Start a new chat.',
     working_dir_unconfirmed: 'Confirm the working folder on this computer.',

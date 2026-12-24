@@ -9,11 +9,13 @@ import {
 } from '../../../agent-link/src/contract/index.ts';
 import { answer, dialHost, dialLink } from '../../../agent-link/src/secure/channel.ts';
 import { commitTo, random, sixDigits } from '../../../agent-link/src/secure/code.ts';
+import { makeKeys, openReadingKey, signWith } from '../../../agent-link/src/secure/device-keys.ts';
 import { newStaticKey } from '../../../agent-link/src/secure/noise.ts';
+import { connectBytes } from '../../../agent-link/src/secure/proof.ts';
 import type { StoredLink } from '../../../agent-link/src/secure/device-store.ts';
 import { MemoryNetwork } from '../../../agent-link/test-kit/memory.ts';
 import { linkDevice, owner } from './fixture.ts';
-import { connect, linkedSetup, origin, TestPasskey, until } from './linked-fixture.ts';
+import { connect, linkedSetup, memoryStore, origin, TestPasskey, until } from './linked-fixture.ts';
 
 type Setup = Awaited<ReturnType<typeof linkedSetup>>;
 const soon = () => AbortSignal.timeout(3000);
@@ -56,7 +58,6 @@ test('someone in the middle of a link makes the two codes differ', async (t) => 
         await victim.pipe.send(encodeLinkMessage({ type: 'link.reveal', nonce, hostName: 'Test Computer' }));
     })();
     const { createLinkedAccess } = await import('../../../agent-link/src/secure/linked-access.ts');
-    const { memoryStore } = await import('./linked-fixture.ts');
     const attempt = createLinkedAccess({ provider: middle.device, store: memoryStore(), origin }).link(offer, 'Safari on iPad');
     const shown = await attempt.code;
     await until(() => f.prompts.length === 1);
@@ -86,8 +87,7 @@ test('passing a commitment on from another handshake, or changing the number aft
             await victim.pipe.send(encodeLinkMessage({ type: 'link.reveal', nonce: cheat === 'carried' ? nonce : random(32), hostName: 'Test Computer' }));
         })();
         const { createLinkedAccess } = await import('../../../agent-link/src/secure/linked-access.ts');
-        const { memoryStore } = await import('./linked-fixture.ts');
-        const attempt: LinkAttempt = createLinkedAccess({ provider: network.device, store: memoryStore(), origin }).link(offer, 'iPad');
+            const attempt: LinkAttempt = createLinkedAccess({ provider: network.device, store: memoryStore(), origin }).link(offer, 'iPad');
         assert.deepEqual(await attempt.outcome, { allowed: false, reason: 'code_mismatch' });
         await assert.rejects(attempt.code);
         await host.stop();
@@ -167,9 +167,21 @@ test('another computer in its place, another device in its place and a removed k
     await assert.rejects(misled.open(link, soon()));
     assert.equal((await impostor.owner('GET', '/api/devices')).devices[0].connected, false);
 
-    const { hostKey } = store.kept.get('link') as StoredLink;
-    const stranger = await dialHost(await f.network.device.connect(link.route, soon()), { provider: 'memory', key: await newStaticKey(), hostKey });
-    assert.match(new TextDecoder().decode(await reading(stranger.pipe)()), /"bye","reason":"removed"/);
+    const { hostKey, keys } = store.kept.get('link') as StoredLink;
+    const signWithReal = (hash: Uint8Array) => signWith(keys, connectBytes(hash));
+    // A script in the page can copy the reading key's bytes. Without the sending key, which can't leave, they open nothing.
+    const stolen = await openReadingKey(keys);
+    const thief = await makeKeys(memoryStore());
+    for (const [key, sign] of [
+        [await newStaticKey(), signWithReal],
+        [stolen, (hash: Uint8Array) => signWith(thief, connectBytes(hash))],
+        [stolen, async () => new Uint8Array()],
+        // A signature seen on another connection.
+        [stolen, () => signWithReal(new Uint8Array(32))],
+    ] as const) {
+        const stranger = await dialHost(await f.network.device.connect(link.route, soon()), { provider: 'memory', key, hostKey, sign });
+        assert.match(new TextDecoder().decode(await reading(stranger.pipe)()), /"bye","reason":"removed"/);
+    }
     await f.owner('DELETE', connectorApi.device(link.deviceId));
     await assert.rejects(connect(access), { end: 'removed' });
     assert.deepEqual(f.sent, []);
@@ -300,9 +312,12 @@ test('five wrong PINs block the device, however they are spread out', async (t) 
     await assert.rejects(blocked.pin('918273', 'setup'), { code: 'blocked' });
     assert.equal((await blocked.send('POST', f.messages, f.message('Hi'))).code, 'locked');
     assert.equal((await f.owner('GET', '/api/devices')).devices[0].blocked, true);
+    f.store.changeLinkedDevice(link.deviceId, (device) => { device.approvals = true; });
 
     const allowed = await f.owner('POST', connectorApi.allowDeviceAgain(link.deviceId), {});
     assert.equal(allowed.device.blocked, false);
+    // Whoever has the device now picks the unlock, so it may not approve until someone says so again here.
+    assert.equal(allowed.device.approvals, false);
     await until(() => blocked.seen.locks.at(-1)?.state === 'setup');
     assert.equal((await blocked.pin('918273', 'setup')).ok, true);
     assert.equal((await blocked.send('POST', f.messages, f.message('Back'))).status, 200);

@@ -53,7 +53,7 @@ test('a device links, unlocks, sends once and hears the reply', async (t) => {
     const send = post(`/api/threads/${threadId}/messages`, { text: 'Hello', idempotencyKey: 'one', hostGeneration: 1, bindingGeneration: 1 });
     const prove = () => access.prove({ link, ...send, deviceGeneration: welcome.deviceGeneration });
 
-    assert.equal(code(await session.request({ ...send, proof: await prove() })), 'locked');
+    assert.equal(code(await session.request({ ...send, proof: await prove() })), 'setup_required');
     await unlock(session);
     assert.equal(code(await session.request(send)), 'signature_required');
     const proof: SendProof = await prove();
