@@ -11,9 +11,13 @@ import { LoopbackConnectorServer, type AdapterRuntime } from './server/index.ts'
 import { AgentAdapterError } from './adapters/types.ts';
 import { confirmPickedDirectory } from './catalog/working-directory.ts';
 import { HostAuthority, LOCAL_OWNER_ID } from './trust/index.ts';
+import { allowInTerminal, createRemoteHost } from './remote/index.ts';
 
 const usage =
-    'Usage: or3-agent-connector start [--port NUMBER] [--print-url] | open [--print-url] | status | pause [binding-id] | resume | stop-remote | unlink [binding-id] | folder PATH|default [binding-id]';
+    'Usage: or3-agent-connector start [--port NUMBER] [--print-url] | open [--print-url] | status | pause [binding-id] | resume | allow | stop-remote | unlink [binding-id] | folder PATH|default [binding-id]';
+
+/** Set for your own relay. Without it, iroh's public ones carry the sealed traffic. */
+const relayUrl = process.env.OR3_AGENT_RELAY_URL || undefined;
 
 export async function runCli(args: string[], runtime?: AdapterRuntime) {
     const [command = 'start', ...options] = args;
@@ -21,7 +25,11 @@ export async function runCli(args: string[], runtime?: AdapterRuntime) {
         console.log(usage);
         return;
     }
-    if (!['start', 'open', 'pause', 'resume', 'status', 'stop-remote', 'unlink', 'folder'].includes(command)) {
+    if (command === 'desktop' && options.length === 0) {
+        const { runDesktop } = await import('./control/desktop.ts');
+        return runDesktop(resolve(process.env.OR3_AGENT_DATA_DIR || join(homedir(), '.or3', 'agent-connector')), createRemoteHost({ relayUrl }));
+    }
+    if (!['start', 'open', 'pause', 'resume', 'status', 'allow', 'stop-remote', 'unlink', 'folder'].includes(command)) {
         console.error(usage);
         process.exitCode = 1;
         return;
@@ -73,8 +81,13 @@ export async function runCli(args: string[], runtime?: AdapterRuntime) {
                 }
             }
             const control = new LaunchControl(dataDir);
+            const remote = createRemoteHost({
+                relayUrl,
+                onTerminalQuestion: () => console.log("OR3 needs your OK. Run 'or3-agent-connector allow' in another terminal window."),
+            });
             const server = new LoopbackConnectorServer({
                 store,
+                link: remote.link,
                 runtime: runtime ?? new ConnectorRuntime({ store }),
                 port: listenPort,
                 onExchange: (nonce) => control.remove(nonce),
@@ -87,6 +100,7 @@ export async function runCli(args: string[], runtime?: AdapterRuntime) {
                 writeFileSync(temporary, String(launch.port), { flag: 'wx', mode: 0o600 });
                 renameSync(temporary, 'listen-port');
                 await control.listen(() => server.issueLaunch());
+                await remote.start();
                 const url = control.open(launch, print);
                 if (url) console.log(url);
                 console.log(
@@ -103,9 +117,15 @@ export async function runCli(args: string[], runtime?: AdapterRuntime) {
                 try {
                     await control.close();
                 } finally {
-                    await server.close();
+                    try {
+                        await remote.stop();
+                    } finally {
+                        await server.close();
+                    }
                 }
             }
+        } else if (command === 'allow') {
+            if (!await allowInTerminal(store)) process.exitCode = 1;
         } else {
             if (command === 'pause' && argument) store.setBindingStatus(LOCAL_OWNER_ID, argument, 'paused');
             else if (command === 'pause' || command === 'resume') store.setPaused(command === 'pause');

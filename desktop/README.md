@@ -1,0 +1,53 @@
+# OR3 for Mac
+
+Apple Silicon, macOS 14 or newer. Double-click **OR3.app**. Use an agent's existing sign-in or choose **Install**. Closing the window leaves the connector in the menu bar. **Quit OR3** stops it. For ordinary chats choose **Use an existing API key**. OpenRouter's normal browser callback cannot return to the packaged WebKit origin. Ordinary chats stay in this app's local WebKit store.
+
+## Build and run
+
+Use a Mac with Xcode, Node 24, npm, Rust stable for aarch64-apple-darwin, and the repository's installed dependencies. Run from the repository root.
+
+```sh
+desktop/build.sh
+open desktop/dist/OR3.app
+```
+
+The script generates the static client in a temporary source copy. Tauri CLI 2.13 builds the executable with the locked Rust dependencies. The script packages the connector with its production npm lock, the OpenClaw plugin, npm, and the official arm64 Node 24.24.0 binary checked against the release checksum list and a pinned hash. It verifies the signed app and creates `desktop/dist/OR3.dmg` with an Applications shortcut. The first build needs network access. Set `CARGO_TARGET_DIR` and `OR3_BUILD_TMP` to move build output and temporary files.
+
+The default data folder is `~/.or3/agent-connector`. Set `OR3_AGENT_DATA_DIR` on the executable and any CLI using the same data. Use an absolute path to a private directory owned by the current user. The app asks before taking over a terminal connector. Only that directory's live, same-user `open.sock` peer, matching the foreground owner's PID, can receive the stop signal. A sibling `.before-upgrade-*` snapshot precedes the first desktop open of an existing journal and subsequent schema changes. It includes local keys. Protect it as carefully as the original.
+
+## Verify without an account
+
+Use a separate test build. The test harness creates its own home, uses a minimal PATH and sends only practice messages. It refuses to register a login item, open the browser or deliver a system notification. The normal app has no test script or test controls. Leave the Mac awake for the long check.
+
+```sh
+work=$(mktemp -d /private/tmp/or3-check.XXXXXXXX)
+HOME="$work" OR3_AGENT_DATA_DIR="$work/data" node --test desktop/test/control.test.mjs
+OR3_CHECK_DEST="$work/OR3.app" desktop/build.sh check
+node desktop/test/run.mjs "$work/OR3.app"
+node desktop/test/run.mjs "$work/OR3.app" --terminal
+node desktop/test/run.mjs "$work/OR3.app" --crashes
+node desktop/test/run.mjs "$work/OR3.app" --soak
+```
+
+The terminal check uses port 26371, declines once, then authorizes only its own terminal PID. The crash check verifies restart delays, the three-crash warning and cleanup after abrupt parent loss. The soak runs for at least 30 minutes. It closes and reopens the window, simulates sleep signals, kills four child connectors and rechecks completed transcripts before continuing. The practice agent keeps its own session in memory, so a crash needs a fresh practice chat. The harness never resends a message. Set `OR3_CHECK_SCREEN` to keep a snapshot of the first test window. See [the shell check](SHELL-CHECK.md) for results and manual checks.
+
+## What has access
+
+The app boots an empty local document. It removes generic WebKit and Tauri IPC scripts and handlers, installs a main-frame-only script, and loads the bundled client. Native code checks the WebKit view, frame and security origin on every message. The page can request connector actions, subscribe to events, open HTTPS links, request a notification and use settings. The shell derives content-free notices from connector state. The web view cannot submit prompt answers or choose programs or files for the shell to run. Downloads require a native save dialog.
+
+The connector runs without its development HTTP server. It listens on `desktop.sock` in the private data folder. A private, temporary directory alias keeps long paths within macOS's socket limit. The shell checks file type, owner, permissions, peer UID and child PID before authenticating with the one-time key supplied over stdin. Losing the parent pipe or socket stops the helper. No requests are replayed after a crash.
+
+The window and shell have separate owner clients. Only the shell sees prompts and menu controls. Installation plans and device confirmation text come from the connector. The initial button cancels. The optional second argument to `runDesktop` accepts the remote host's link, start, power and stop hooks. The CLI passes it, and it stays closed until a device is being linked or is linked. Set `OR3_AGENT_RELAY_URL` to use another relay. The menu opens the bundled link screen.
+
+## Signing, release and recovery
+
+Local builds use Apple Development when available. Set `OR3_SIGN_IDENTITY=-` for ad hoc or set it to the full identity name to select one. Test builds use ad hoc signing. macOS may refuse to load iroh under ad hoc library validation. The script checks loading under identity-based signatures. All executables use hardened runtime. Only Node has the JIT entitlement. Neither local signature is suitable for distribution.
+
+Before a release, follow the workspace release operations and [release guide](../docs/releasing.md), including explicit release approval, a clean qualification, unused version and matching tag. The app gets its version from `Cargo.toml`. Release credentials must stay outside this checkout.
+
+1. Supply `OR3_SIGN_IDENTITY` with the full Developer ID Application identity and `OR3_NOTARY_PROFILE` with the name of a configured notarytool Keychain profile. The script submits the signed app and disk image to Apple and staples and validates both tickets. Leave the profile unset for local work.
+2. Updates are compiled out unless **both** `OR3_UPDATE_URL` and `OR3_UPDATE_PUBLIC_KEY` are set. Use an independent HTTPS release origin and a dedicated Tauri updater key. The manifest must name the signed archive on that same origin for darwin-aarch64. Supply the external private key file through `TAURI_SIGNING_PRIVATE_KEY_PATH` and its passphrase through the release secret store as `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`. The build emits a version-bound signed `OR3.app.tar.gz`. Never commit a private key or reuse an OR3 server key.
+3. On a clean Mac verify Gatekeeper, the stapled image, fresh installation, an existing journal, first sign-in and reply, network loss and an actual lid sleep. Test a valid update, invalid signature, wrong version, insufficient disk space and recovery before publishing any artifacts. Verify artifact hashes against the build and retain the last known good signed download.
+4. With automatic updates enabled the app checks on launch. A verified download waits in memory. On an ordinary quit, after the connector exits, the updater saves the current app in its Application Support directory, then installs for the next launch. A failed swap uses Tauri's rollback. A new version that fails after launch still needs manual recovery. Quit both processes, keep a separate copy of the current data, restore the previous signed app, and check journal compatibility before opening it. If necessary, select a separate copy of the matching pre-upgrade snapshot with `OR3_AGENT_DATA_DIR`. Keep newer data for reconciliation. Never overwrite the only copy.
+
+Apple notarization, update delivery and recovery on a clean Mac require release qualification. Building this app does not publish anything.

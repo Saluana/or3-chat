@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- OR3 for Mac: the OR3 mark from public/logos, redrawn as shapes, on Apple's 824 px tile in a 1024 px canvas. -->
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="tile" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#172033"/>
+      <stop offset="1" stop-color="#0b0f1a"/>
+    </linearGradient>
+    <filter id="shadow" x="-10%" y="-10%" width="120%" height="125%">
+      <feDropShadow dx="0" dy="10" stdDeviation="14" flood-color="#000000" flood-opacity="0.28"/>
+    </filter>
+  </defs>
+  <rect x="100" y="100" width="824" height="824" rx="185" fill="url(#tile)" filter="url(#shadow)"/>
+  <rect x="101.5" y="101.5" width="821" height="821" rx="183.5" fill="none" stroke="#ffffff" stroke-opacity="0.08" stroke-width="3"/>
+  <g transform="translate(512 514) scale(0.82) translate(-511.5 -511)" shape-rendering="geometricPrecision">
+    <g stroke-width="1" stroke-linejoin="round">
+      <path fill="#2b8fd6" stroke="#2b8fd6" d="M145 321 308 155 308 395Z"/>
+      <path fill="#119ee6" stroke="#119ee6" d="M308 155 530 155 308 395Z"/>
+      <path fill="#0482d8" stroke="#0482d8" d="M530 155 627 270 308 395Z"/>
+      <path fill="#6ecdf6" stroke="#6ecdf6" d="M530 155 710 155 627 270Z"/>
+      <path fill="#b8ecfc" stroke="#b8ecfc" d="M710 155 724 290 627 270Z"/>
+      <path fill="#79d2f8" stroke="#79d2f8" d="M710 155 720 155 878 318 878 321 724 290Z"/>
+      <path fill="#61cbf8" stroke="#61cbf8" d="M627 270 724 290 660 573 497 495Z"/>
+      <path fill="#35b5f0" stroke="#35b5f0" d="M724 290 878 321 660 573Z"/>
+      <path fill="#0380d6" stroke="#0380d6" d="M878 321 878 573 660 573Z"/>
+      <path fill="#24abee" stroke="#24abee" d="M308 395 627 270 497 495Z"/>
+      <path fill="#055fa5" stroke="#055fa5" d="M145 321 308 395 145 555Z"/>
+      <path fill="#016bbb" stroke="#016bbb" d="M145 555 308 395 308 720Z"/>
+      <path fill="#056fbb" stroke="#056fbb" d="M308 395 497 495 408 658Z"/>
+      <path fill="#028ade" stroke="#028ade" d="M308 395 408 658 308 720Z"/>
+      <path fill="#1ea9ee" stroke="#1ea9ee" d="M497 495 660 573 408 658Z"/>
+      <path fill="#027bd2" stroke="#027bd2" d="M408 658 660 573 735 720 475 720Z"/>
+      <path fill="#004f97" stroke="#004f97" d="M660 573 878 573 735 720Z"/>
+      <path fill="#0484d8" stroke="#0484d8" d="M308 720 408 658 308 867Z"/>
+      <path fill="#02509a" stroke="#02509a" d="M408 658 475 720 308 867Z"/>
+    </g>
+    <!-- The sparkle, with its soft edge. -->
+    <path fill="#9bdcfb" fill-opacity="0.65" d="M310 291 333 372 438 396 333 418 310 501 288 418 181 396 288 372Z"/>
+    <path fill="#eef9ff" d="M310 331 331 381 389 396 331 411 310 461 289 411 231 396 289 381Z"/>
+  </g>
+</svg>

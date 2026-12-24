@@ -34,7 +34,9 @@ async function saveSite() {
     try {
         const text = site.value.trim();
         const url = new URL(text.includes('://') ? text : `https://${text}`);
-        if (url.protocol !== 'https:') throw new Error('not https');
+        // Plain http only for a copy of OR3 running on this Mac.
+        const local = url.protocol === 'http:' && ['localhost', '127.0.0.1'].includes(url.hostname);
+        if (url.protocol !== 'https:' && !local) throw new Error('not https');
         origin = url.origin;
     } catch {
         siteError.value = 'Use an address like https://chat.example.com.';

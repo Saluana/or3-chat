@@ -135,7 +135,9 @@ const isOrigin = (value: unknown): value is string => {
     if (typeof value !== 'string' || value.length > 200) return false;
     try {
         const url = new URL(value);
-        return url.origin === value && url.protocol === 'https:';
+        return url.origin === value && (url.protocol === 'https:' ||
+            // A copy of OR3 running on this Mac.
+            (url.protocol === 'http:' && ['localhost', '127.0.0.1'].includes(url.hostname)));
     } catch {
         return false;
     }

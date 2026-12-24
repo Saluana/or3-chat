@@ -293,6 +293,9 @@ describe('Mac app settings', () => {
         await site.setValue('chat.example.org/some/path');
         await site.trigger('blur');
         await see(async () => expect((await bridge.settings()).siteOrigin).toBe('https://chat.example.org'));
+        await site.setValue('http://localhost:3000/chat');
+        await site.trigger('blur');
+        await see(async () => expect((await bridge.settings()).siteOrigin).toBe('http://localhost:3000'));
     });
 });
 

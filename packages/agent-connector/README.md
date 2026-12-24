@@ -23,9 +23,10 @@ The installed command is `or3-agent-connector`. A private launch file opens OR3 
 | `resume` | Clear the host pause. Reconnect offline agents individually. |
 | `unlink [binding-id]` | Disconnect permanently and preserve readable history. |
 | `folder PATH\|default [binding-id]` | Set the working folder for an ACP agent's new conversations, for computers without a folder dialog. |
+| `allow` | Answer the question a new device is waiting on. Type the six numbers that device shows. Only needed without the Mac app. |
 | `stop-remote` | Switch access from linked devices off and remove them all, including when the browser is closed. |
 
-Data defaults to `~/.or3/agent-connector`. Set `OR3_AGENT_DATA_DIR` consistently for all commands to use a different private directory. It must belong to the current user with mode 0700. A separate SQLite lock protects foreground ownership across process crashes and PID reuse. The local control socket and temporary redirect files use mode 0600. Launch secrets stay out of opener arguments.
+Data defaults to `~/.or3/agent-connector`. Set `OR3_AGENT_RELAY_URL` to use your own relay for linked devices. Without it, iroh's free public relays carry the sealed traffic. Set `OR3_AGENT_DATA_DIR` consistently for all commands to use a different private directory. It must belong to the current user with mode 0700. A separate SQLite lock protects foreground ownership across process crashes and PID reuse. The local control socket and temporary redirect files use mode 0600. Launch secrets stay out of opener arguments.
 
 SQLite stores encrypted transcript and Channel payloads. Some routing IDs, states and timestamps are visible. Protect the whole directory, including the local owner key and authority fence. A process with access to your account can access this data. A working directory does not sandbox an agent. Check the agent's file, network, command and billing permissions before connecting.
 

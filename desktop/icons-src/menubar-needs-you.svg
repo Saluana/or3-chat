@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Menu bar, Needs you: a dot at the corner, cut clear of the bubble so it reads at one colour. A template image. -->
+<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 18 18">
+  <mask id="gap" maskUnits="userSpaceOnUse" x="0" y="0" width="18" height="18">
+    <rect width="18" height="18" fill="#ffffff"/>
+    <circle cx="14.25" cy="3.75" r="4.5" fill="#000000"/>
+  </mask>
+  <path fill="#000000" fill-rule="evenodd" mask="url(#gap)" d="M4.5 1H13.5L17 4.5V10.25L13.75 13.5H8.25L4.5 17V13.5L1 10V4.5Z M6.25 3.5 7.15 6.1 9.75 7 7.15 7.9 6.25 10.5 5.35 7.9 2.75 7 5.35 6.1Z"/>
+  <circle cx="14.25" cy="3.75" r="3" fill="#000000"/>
+</svg>

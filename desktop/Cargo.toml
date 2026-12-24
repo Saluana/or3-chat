@@ -1,0 +1,20 @@
+[package]
+name = "or3"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+serde_json = "1"
+tauri = { version = "2", features = ["custom-protocol"] }
+tauri-plugin-updater = { version = "2", optional = true }
+
+[features]
+shell-check = []
+
+[profile.dev]
+debug = 0
+
