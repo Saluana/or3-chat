@@ -5,10 +5,11 @@
 import { defineComponent, h, type Component } from 'vue';
 import type { Router } from 'vue-router';
 import { useAgentAccess } from '~/composables/agents/useAgentAccess';
+import { useAgentNavigation } from '~/composables/agents/useAgentNavigation';
 import { useAgentSession } from '~/composables/agents/useAgentSession';
 import { registerDashboardPlugin } from '~/composables/dashboard/useDashboardPlugins';
 import { offerStartAtLogin, type LoginOfferToast } from './loginOffer';
-import { desktopBridge, SCREEN_PATH, screenFromHash } from './shell';
+import { desktopBridge, SCREEN_PATH, screenFromHash, threadFromHash } from './shell';
 import { startsOnAgents } from './start';
 
 const AGENTS_ON_KEY = 'or3:desktop:agents-on';
@@ -29,10 +30,20 @@ export function registerDesktopApp(router: Router, toast: LoginOfferToast, after
         name: 'or3-this-mac',
         component: () => import('./DesktopScreen.vue'),
     });
+    const { openAgentThread } = useAgentNavigation();
     let opening = true;
     const removeGuard = router.beforeEach(to => {
         const first = opening;
         opening = false;
+        // A clicked notification opens its chat. The hash goes, so the next click on the same chat counts too.
+        const thread = threadFromHash(to.hash);
+        if (thread) {
+            const removeHook = router.afterEach(() => {
+                removeHook();
+                void openAgentThread(thread);
+            });
+            return { path: '/', replace: true };
+        }
         // The menu bar opens a screen by its hash, whatever page the window is on.
         const screen = screenFromHash(to.hash);
         if (screen && to.path !== SCREEN_PATH) {

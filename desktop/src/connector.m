@@ -108,6 +108,9 @@ static int connectPeer(NSString *name, pid_t pid) {
     task.standardError = NSFileHandle.fileHandleWithNullDevice;
 #endif
     task.terminationHandler = ^(NSTask *done) {
+#ifdef OR3_CHECK
+        NSLog(@"CHECK connector exit %d", done.terminationStatus);
+#endif
         dispatch_async(mainQueue(), ^{
             if (self->_task == done)
                 [self lost];
@@ -521,8 +524,12 @@ static int connectPeer(NSString *name, pid_t pid) {
         return;
     [_parent.fileHandleForWriting closeFile];
     later(5, ^{
-        if (task.running)
+        if (task.running) {
+#ifdef OR3_CHECK
+            NSLog(@"CHECK forced stop");
+#endif
             [task terminate];
+        }
     });
     later(10, ^{
         if (task.running)

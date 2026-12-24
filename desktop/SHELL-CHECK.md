@@ -25,6 +25,12 @@ After 13 seconds on the first run, ps reported RSS in KiB of 111,952 for the deb
 - Finder's minimal PATH found a temporary executable in ~/.local/bin. The login-shell check ignored noise and relative paths. A shell sleeping for 60 seconds was cut off in about three seconds.
 - A preliminary hard kill showed that the practice agent keeps its own session only in memory. An attempt to continue that session after a crash failed to resume. The endurance test checks saved transcripts and starts a fresh practice chat after each crash. It never resends the interrupted request.
 
+## Local linking
+
+The Apple Development check build completed a practice turn, opened **Link your device** from the menu and clicked the link button. Both the screen and the connector showed a waiting offer with an expiry within two minutes. Its route named the local iroh-relay 1.7.0 instance. The shell accepted the configured local site's linking page with the offer in the fragment. It refused a different host, port and path. The browser handoff was suppressed, so this did not post the offer or link another device.
+
+Quit with the offer open stopped the helper with exit status 0 before the fallback stop signal. The socket was gone. Relaunch with the relay stopped found no offer, read the saved practice turn and completed a second one. The shell also opened the practice thread's notification hash in WebKit. Actual notification delivery and the page opening that chat remain untested.
+
 The commands in [the README](README.md) reproduce the packaged checks. Real sleep, a day on battery, roaming between networks, real agent sign-ins, interactive macOS permissions, login registration, notarization and update delivery still need separate qualification.
 
 ## Final bundle

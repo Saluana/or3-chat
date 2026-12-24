@@ -70,6 +70,38 @@
             },
             () => {},
         );
+        assert((await api('GET', '/api/link')).link.phase === 'off', 'stale offer');
+        let openedThread = false;
+        addEventListener('hashchange', ({ newURL }) => {
+            const hash = new URLSearchParams(new URL(newURL).hash.slice(1));
+            if (hash.get('or3-mac') === 'thread' && hash.get('threadId') === window.checkThreadId)
+                openedThread = true;
+        });
+        window.checkLink = async (relay) => {
+            if (!openedThread) return 'missing notification target';
+            const siteOrigin = 'http://127.0.0.1:26472';
+            await bridge.settings({ siteOrigin: 'http://localhost:26472' });
+            assert((await bridge.settings({ siteOrigin })).siteOrigin === siteOrigin, 'local site');
+            for (const url of [siteOrigin + '/other', relay + 'agents/link', 'http://localhost:26472/agents/link']) {
+                const allowed = await bridge.openLink(url).then(() => true, () => false);
+                assert(!allowed, 'unrelated local page');
+            }
+            const button = document.querySelector('[data-link-device]');
+            assert(button && !button.disabled, 'link button');
+            button.click();
+            for (let i = 0; i < 100; i++) {
+                await wait(100);
+                if (document.querySelector('.devices__error')) return 'screen error';
+                if (!document.querySelector('[data-cancel-link]')) continue;
+                const { link } = await api('GET', '/api/link');
+                assert(link.phase === 'waiting' && link.offer?.offerId, 'waiting');
+                const { route, endsAt } = link.offer;
+                assert(endsAt > Date.now() && endsAt <= Date.now() + 120000, 'expiry');
+                assert(route.provider === 'iroh' && JSON.parse(route.data).relay === relay, 'local relay');
+                return 'waiting';
+            }
+            return 'timeout';
+        };
         subscribe();
         await api('PATCH', '/api/host/toggles', { instanceEnabled: true, userEnabled: true });
         // The check build refuses this native prompt before any install work.
@@ -112,6 +144,7 @@
                             );
                         }
                         const { thread } = await api('POST', '/api/threads', { bindingId: binding.id });
+                        window.checkThreadId = thread.id;
                         path = '/api/threads/' + thread.id + '/messages';
                         lastStream = ended;
                         receipts.push({ path, count: 0 });

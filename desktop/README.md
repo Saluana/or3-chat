@@ -29,6 +29,15 @@ node desktop/test/run.mjs "$work/OR3.app" --crashes
 node desktop/test/run.mjs "$work/OR3.app" --soak
 ```
 
+For the local link check, use a Mac with an Apple Development identity and a local `iroh-relay` executable. Build a fresh check bundle so macOS can validate Node and iroh together.
+
+```sh
+OR3_SIGN_IDENTITY='Apple Development' OR3_CHECK_DEST="$work/Link.app" desktop/build.sh check
+node desktop/test/run.mjs "$work/Link.app" --link /path/to/iroh-relay
+```
+
+The harness runs the relay on 127.0.0.1 port 26471. It checks the notification target with a practice chat, opens **Link your device** from the menu and presses the button. It checks the waiting screen, the offer and its local relay, then quits with the offer open. The connector must exit normally and remove its socket. Relaunch must find the saved chat and no open offer. The test accepts the local browser handoff without opening a browser or posting the offer.
+
 The terminal check uses port 26371, declines once, then authorizes only its own terminal PID. The crash check verifies restart delays, the three-crash warning and cleanup after abrupt parent loss. The soak runs for at least 30 minutes. It closes and reopens the window, simulates sleep signals, kills four child connectors and rechecks completed transcripts before continuing. The practice agent keeps its own session in memory, so a crash needs a fresh practice chat. The harness never resends a message. Set `OR3_CHECK_SCREEN` to keep a snapshot of the first test window. See [the shell check](SHELL-CHECK.md) for results and manual checks.
 
 ## What has access
@@ -39,9 +48,11 @@ The connector runs without its development HTTP server. It listens on `desktop.s
 
 The window and shell have separate owner clients. Only the shell sees prompts and menu controls. Installation plans and device confirmation text come from the connector. The initial button cancels. The optional second argument to `runDesktop` accepts the remote host's link, start, power and stop hooks. The CLI passes it, and it stays closed until a device is being linked or is linked. Set `OR3_AGENT_RELAY_URL` to use another relay. The menu opens the bundled link screen.
 
+For a local OR3 site, Settings also accepts HTTP on localhost or 127.0.0.1. Only `/agents/link` on that exact HTTP host and port can open through the bridge. Notification clicks send `#or3-mac=thread&threadId=<encoded ID>` to the bundled page. The shell gets the ID from the connector and keeps message text out of the notification.
+
 ## Signing, release and recovery
 
-Local builds use Apple Development when available. Set `OR3_SIGN_IDENTITY=-` for ad hoc or set it to the full identity name to select one. Test builds use ad hoc signing. macOS may refuse to load iroh under ad hoc library validation. The script checks loading under identity-based signatures. All executables use hardened runtime. Only Node has the JIT entitlement. Neither local signature is suitable for distribution.
+Local builds use Apple Development when available. Set `OR3_SIGN_IDENTITY=-` for ad hoc or set it to the full identity name to select one. Test builds use ad hoc signing unless explicitly given `OR3_SIGN_IDENTITY='Apple Development'`. macOS may refuse to load iroh under ad hoc library validation. The script checks loading under identity-based signatures. All executables use hardened runtime. Only Node has the JIT entitlement. Neither local signature is suitable for distribution.
 
 Before a release, follow the workspace release operations and [release guide](../docs/releasing.md), including explicit release approval, a clean qualification, unused version and matching tag. The app gets its version from `Cargo.toml`. Release credentials must stay outside this checkout.
 

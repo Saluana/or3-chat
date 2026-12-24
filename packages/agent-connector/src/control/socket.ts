@@ -117,12 +117,12 @@ export async function listenDesktop(
                 else if (frame.method !== 'GET') return send({ type: 'response', id, status: 400, body: {} });
                 const running = store.listThreads(ownerId).flatMap(({ id }) => {
                     const turn = store.runningTurn(ownerId, id);
-                    return turn ? [{ id: turn.requestId, since: turn.createdAt }] : [];
+                    return turn ? [{ id: turn.requestId, threadId: id, since: turn.createdAt }] : [];
                 });
                 const questions = store
                     .getNeedsYouItems(ownerId)
                     .filter(({ kind }) => kind === 'approval' || kind === 'question')
-                    .map(({ id }) => id);
+                    .map(({ id, threadId }) => ({ id, threadId }));
                 return send({
                     type: 'response',
                     id,

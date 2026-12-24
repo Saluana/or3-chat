@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, copyFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, copyFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 
@@ -58,7 +58,29 @@ async function run(seconds, extra = {}, check) {
     return task.output;
 }
 try {
-    if (process.argv.includes('--crashes')) {
+    if (process.argv.includes('--link')) {
+        const binary = process.argv[process.argv.indexOf('--link') + 1];
+        assert.ok(binary && existsSync(binary), 'Pass the path to iroh-relay after --link');
+        const config = join(root, 'relay.toml');
+        writeFileSync(config, [
+            'http_bind_addr = "127.0.0.1:26471"',
+            'enable_quic_addr_discovery = false',
+            'enable_metrics = false',
+        ].join('\n'));
+        const relay = launch(resolve(binary), ['--dev', '--config-path', config]);
+        await once(relay, 'spawn');
+        const result = await run(26, { OR3_AGENT_RELAY_URL: 'http://127.0.0.1:26471/' });
+        assert.ok(active.has(relay), 'Local relay exited early');
+        assert.match(result, /CHECK result ok/);
+        assert.match(result, /CHECK link #or3-mac=link/);
+        assert.match(result, /CHECK local offer/);
+        assert.match(result, /CHECK offer waiting/);
+        assert.doesNotMatch(result, /CHECK forced stop|CHECK result (failed|incomplete)/);
+        assert.deepEqual(result.match(/CHECK connector exit \d+/g), ['CHECK connector exit 0']);
+        const stopped = once(relay, 'exit');
+        relay.kill('SIGTERM');
+        await stopped;
+    } else if (process.argv.includes('--crashes')) {
         await run(18, {}, async (task) => {
             await waitFor(() => task.output.includes('CHECK result ok'));
             const peers = () => task.output.split('CHECK peer ').length - 1;

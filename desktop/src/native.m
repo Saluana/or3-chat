@@ -103,6 +103,8 @@ static BOOL openLink(NSURL *url) {
         return NO;
     }
 #ifdef OR3_CHECK
+    if (ownSite(url) && [url.fragment hasPrefix:@"offer="] && url.fragment.length > 6)
+        NSLog(@"CHECK local offer");
     return YES;
 #else
     return [NSWorkspace.sharedWorkspace openURL:url];
@@ -176,11 +178,22 @@ const char *or3_save(const char *name) {
     didReceiveNotificationResponse:(UNNotificationResponse *)response
              withCompletionHandler:(void (^)(void))completion {
     dispatch_async(dispatch_get_main_queue(), ^{
-        or3_open();
+        if ([response.actionIdentifier isEqual:UNNotificationDefaultActionIdentifier])
+            [self openThread:response.notification.request.content.userInfo[@"threadId"]];
         completion();
     });
 }
-- (void)notify:(NSString *)text {
+- (void)openThread:(NSString *)threadId {
+    or3_open();
+    if (![threadId isKindOfClass:NSString.class] || !threadId.length)
+        return;
+    [_view callAsyncJavaScript:@"location.hash='or3-mac=thread&threadId='+encodeURIComponent(threadId)"
+                     arguments:@{@"threadId" : threadId}
+                       inFrame:nil
+                inContentWorld:WKContentWorld.pageWorld
+             completionHandler:nil];
+}
+- (void)notify:(NSString *)text thread:(NSString *)threadId {
     if (_view.window.isKeyWindow && NSApp.isActive)
         return;
 #ifdef OR3_CHECK
@@ -194,6 +207,8 @@ const char *or3_save(const char *name) {
                               UNMutableNotificationContent *content = [UNMutableNotificationContent new];
                               content.title = @"OR3";
                               content.body = text;
+                              if (threadId.length)
+                                  content.userInfo = @{@"threadId" : threadId};
                               [center addNotificationRequest:[UNNotificationRequest
                                                                  requestWithIdentifier:NSUUID.UUID.UUIDString
                                                                                content:content
@@ -227,9 +242,9 @@ const char *or3_save(const char *name) {
     _tray.button.toolTip = title;
     _state.title = title;
     _pause.title = paused ? @"Resume" : @"Pause";
-    for (NSString *question in next[@"questions"]) {
+    for (NSDictionary *question in next[@"questions"]) {
         if (![_snapshot[@"questions"] containsObject:question]) {
-            [self notify:@"An agent needs your answer."];
+            [self notify:@"An agent needs your answer." thread:question[@"threadId"]];
             break;
         }
     }
@@ -237,7 +252,7 @@ const char *or3_save(const char *name) {
     for (NSDictionary *turn in _snapshot[@"running"]) {
         if (![current containsObject:turn[@"id"]] &&
             NSDate.date.timeIntervalSince1970 - [turn[@"since"] doubleValue] / 1000. > 120) {
-            [self notify:@"An agent finished working."];
+            [self notify:@"An agent finished working." thread:turn[@"threadId"]];
             break;
         }
     }
@@ -298,8 +313,13 @@ const char *or3_save(const char *name) {
 #endif
     }
     for (NSString *key in @[ @"keepAwake", @"automaticUpdates", @"siteOrigin" ])
-        if (changes[key])
+        if (changes[key]) {
+#ifdef OR3_CHECK
+            [defaults registerDefaults:@{key : changes[key]}];
+#else
             [defaults setObject:changes[key] forKey:key];
+#endif
+        }
     [self awake];
     NSMutableDictionary *result = [@{
         @"startAtLogin" : @(login.status == SMAppServiceStatusEnabled),

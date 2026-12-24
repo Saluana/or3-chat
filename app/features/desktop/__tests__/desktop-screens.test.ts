@@ -12,7 +12,7 @@ import DesktopAgentList from '../DesktopAgentList.vue';
 import DesktopSettings from '../DesktopSettings.vue';
 import { offerStartAtLogin } from '../loginOffer';
 import { registerDesktopApp } from '../register';
-import { SCREEN_PATH, screenFromHash, TERMINAL_RUNNING } from '../shell';
+import { SCREEN_PATH, screenFromHash, TERMINAL_RUNNING, threadFromHash } from '../shell';
 import { chooseChats } from '../start';
 
 vi.mock('~/composables/useIcon', async () => {
@@ -22,6 +22,12 @@ vi.mock('~/composables/useIcon', async () => {
 vi.mock('~/composables/agents/useAgentAccess', async () => {
     const { ref } = await import('vue');
     return { useAgentAccess: () => ({ userEnabled: ref(true), setUserEnabled: vi.fn() }) };
+});
+
+const openAgentThread = vi.hoisted(() => vi.fn());
+vi.mock('~/composables/agents/useAgentNavigation', async original => {
+    const actual = await original<typeof import('~/composables/agents/useAgentNavigation')>();
+    return { ...actual, useAgentNavigation: () => ({ ...actual.useAgentNavigation(), openAgentThread }) };
 });
 
 /** The development page on 127.0.0.1:3000 counts as the host, which a test build can't be. */
@@ -343,6 +349,18 @@ describe('where the Mac app opens', () => {
         const later = await app();
         await later.push('/');
         expect(later.currentRoute.value.path).toBe('/');
+    });
+
+    it('opens the chat of a clicked notification, again and again', async () => {
+        const router = await app();
+        await router.push('/');
+        for (const times of [1, 2]) {
+            await router.push('/chat#or3-mac=thread&threadId=a%2Fb');
+            expect(router.currentRoute.value.fullPath).toBe('/');
+            expect(openAgentThread).toHaveBeenCalledTimes(times);
+        }
+        expect(openAgentThread).toHaveBeenLastCalledWith('a/b');
+        expect(threadFromHash('#or3-mac=thread&threadId=')).toBeUndefined();
     });
 
     it('lets a ready-made page finish loading before moving to the agents', async () => {

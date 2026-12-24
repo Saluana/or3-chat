@@ -85,7 +85,8 @@ timestamp=--timestamp=none
 if [[ -z ${OR3_SIGN_IDENTITY:-} && $mode != check ]] && security find-identity -v -p codesigning | grep -q 'Apple Development:'; then
     identity="Apple Development"
 fi
-if [[ $mode == check ]]; then identity=-; fi
+# Local signing lets hardened Node load iroh. Never sign a check with a distribution identity.
+if [[ $mode == check && $identity != 'Apple Development' ]]; then identity=-; fi
 if [[ $identity == 'Developer ID Application:'* ]]; then timestamp=--timestamp; fi
 sign() { codesign --force --sign "$identity" "$timestamp" --options runtime "$@"; }
 sign --entitlements node.entitlements "$resources/bin/node"

@@ -43,3 +43,9 @@ export function screenFromHash(hash: string): Screen | undefined {
     const name = hash.startsWith(SCREEN_HASH) ? hash.slice(SCREEN_HASH.length) : '';
     return name === 'agents' || name === 'link' || name === 'settings' ? name : undefined;
 }
+/** A clicked notification: `#or3-mac=thread&threadId=…`. */
+export function threadFromHash(hash: string): string | undefined {
+    const prefix = SCREEN_HASH + 'thread&';
+    if (!hash.startsWith(prefix)) return;
+    return new URLSearchParams(hash.slice(prefix.length)).get('threadId') || undefined;
+}

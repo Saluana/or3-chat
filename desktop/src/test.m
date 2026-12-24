@@ -15,6 +15,7 @@ static void snapshot(void) {
 }
 
 static void checkTick(NSTimer *timer, int ticks) {
+    NSString *relay = NSProcessInfo.processInfo.environment[@"OR3_AGENT_RELAY_URL"];
     if (ticks == 6) {
         snapshot();
         [shell.view evaluateJavaScript:@"!!document.querySelector('.desktop-screen [data-chats]')"
@@ -26,6 +27,11 @@ static void checkTick(NSTimer *timer, int ticks) {
         [shell toggle:nil];
     if (ticks == 7)
         NSLog(@"CHECK paused %@", shell.state.title);
+    if (ticks == 10 && relay)
+        [shell.view evaluateJavaScript:@"window.checkThreadId"
+                     completionHandler:^(id value, NSError *error) {
+                         [shell openThread:value];
+                     }];
     if (ticks == 12)
         [shell link:nil];
     if (ticks == 14) {
@@ -33,6 +39,14 @@ static void checkTick(NSTimer *timer, int ticks) {
                      completionHandler:^(id value, NSError *error) {
                          NSLog(@"CHECK link %@", value);
                      }];
+        if (relay)
+            [shell.view callAsyncJavaScript:@"return await window.checkLink(relay)"
+                                  arguments:@{@"relay" : relay}
+                                    inFrame:nil
+                             inContentWorld:WKContentWorld.pageWorld
+                          completionHandler:^(id value, NSError *error) {
+                              NSLog(@"CHECK offer %@", error ? @"failed" : value);
+                          }];
     }
     if (ticks == 8 || ticks % 120 == 30)
         [shell.view.window performClose:nil];

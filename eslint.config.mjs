@@ -63,6 +63,7 @@ export default [
             'convex/**',
             'node_modules/**',
             'dist/**',
+            'desktop/{dist,web,gen,target,icons}/**',
             'public/**',
             '**/*.test.ts',
             '**/*.test-d.ts',

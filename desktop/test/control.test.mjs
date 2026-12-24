@@ -2,9 +2,11 @@ import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import {
     chmodSync,
+    existsSync,
     lstatSync,
     mkdirSync,
     mkdtempSync,
+    readFileSync,
     readdirSync,
     rmSync,
     symlinkSync,
@@ -15,18 +17,50 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import test from 'node:test';
+import { AcpAdapter } from '../../packages/agent-connector/src/adapters/acp/acp-client.ts';
 import { useAgentSearchPath } from '../../packages/agent-connector/src/catalog/agent-path.ts';
 import { findExecutable } from '../../packages/agent-connector/src/catalog/executables.ts';
+import {
+    createWorkingDirectoryPolicy,
+    evaluateWorkingDirectory,
+} from '../../packages/agent-connector/src/catalog/working-directory.ts';
 import { markFormat, prepareData } from '../../packages/agent-connector/src/control/data.ts';
 import { listenDesktop } from '../../packages/agent-connector/src/control/socket.ts';
 import { AgentApi } from '../../packages/agent-connector/src/server/agent-api.ts';
 import { JournalStore } from '../../packages/agent-connector/src/storage/index.ts';
+import { installMock } from '../../packages/agent-connector/test/acp/fixtures/install-mock.ts';
 
 function directory(t) {
     const root = mkdtempSync(join(tmpdir(), 'or3-shell-'));
     t.after(() => rmSync(root, { recursive: true, force: true }));
     return root;
 }
+
+test('a manually installed Codex adapter starts with a private default home only', async (t) => {
+    const homeDir = directory(t);
+    const bin = join(homeDir, 'bin');
+    mkdirSync(bin);
+    const log = join(homeDir, 'adapter.jsonl');
+    installMock(bin, { MOCK_ACP_LOG: log });
+    const adapter = new AcpAdapter({ agentKey: 'codex', homeDir, pathOverride: bin, env: {} });
+    const workingDirectory = createWorkingDirectoryPolicy(
+        evaluateWorkingDirectory(undefined, undefined, { homeDir }),
+    );
+    const connect = (profileId) => adapter.connect({ hostName: 'Test', workingDirectory, profileId });
+    try {
+        await assert.rejects(connect('missing'), { code: 'unreviewed_agent' });
+        assert.equal(existsSync(join(homeDir, '.codex-missing')), false);
+        assert.equal(existsSync(join(homeDir, '.codex')), false);
+        await connect('default');
+        const start = JSON.parse(readFileSync(log, 'utf8').split('\n')[0]);
+        assert.equal(start.env.CODEX_HOME, join(homeDir, '.codex'));
+        const home = lstatSync(start.env.CODEX_HOME);
+        assert.ok(home.isDirectory());
+        assert.equal(home.mode & 0o777, 0o700);
+    } finally {
+        await adapter.disconnect();
+    }
+});
 
 test('first upgrade takes a restorable private snapshot, subsequent launches skip it', (t) => {
     const root = directory(t);
@@ -136,6 +170,20 @@ test(
             }
             assert.equal((await request('window', 'GET', '/api/prompts')).status, 403);
             assert.equal((await request('window', 'GET', '/api/desktop/status')).status, 404);
+            const threads = t.mock.method(store, 'listThreads', () => [{ id: 'chat' }]);
+            const turn = t.mock.method(store, 'runningTurn', () => ({ requestId: 'turn', createdAt: 12 }));
+            const needs = t.mock.method(store, 'getNeedsYouItems', () => [
+                { kind: 'question', id: 'ask', threadId: 'other', title: 'Private text' },
+                { kind: 'approval', id: 'allow', threadId: 'chat', title: 'Private action' },
+                { kind: 'needs_auth', id: 'account' },
+            ]);
+            const { body } = await request('shell', 'GET', '/api/desktop/status');
+            assert.deepEqual(body.running, [{ id: 'turn', since: 12, threadId: 'chat' }]);
+            assert.deepEqual(body.questions, [
+                { id: 'ask', threadId: 'other' },
+                { id: 'allow', threadId: 'chat' },
+            ]);
+            for (const method of [threads, turn, needs]) method.mock.restore();
             assert.equal(
                 (await request('window', 'POST', '/api/installs', { agentKey: 'codex' })).status,
                 200,

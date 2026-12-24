@@ -1,6 +1,7 @@
 /** ACP v1 client over stdio for the reviewed Hermes and Codex commands. */
 
 import { randomUUID } from 'node:crypto';
+import { mkdirSync } from 'node:fs';
 import os from 'node:os';
 
 import { isIdentifier, isAgentUsage, type AgentAnswers, type AgentCommand, type AgentModelCatalog, type AgentSessionInfo, type AgentPlanStep } from '../../contracts/index.ts';
@@ -400,6 +401,11 @@ export class AcpAdapter implements AgentAdapter {
         const entry = getReviewedAgent(this.agentKey);
         if (!executable) {
             throw new AgentAdapterError('missing_executable', entry.install?.instructions ?? 'Agent not installed.');
+        }
+        // A manually installed adapter can run before Codex has created its first profile.
+        // Codex requires an explicit CODEX_HOME to exist, even for sign-in.
+        if (this.agentKey === 'codex' && config.profileId === 'default' && this.codexHome) {
+            mkdirSync(this.codexHome, { recursive: true, mode: 0o700 });
         }
 
         const transport: JsonRpcStdioTransport = new JsonRpcStdioTransport({
