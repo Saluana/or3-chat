@@ -362,9 +362,15 @@ export default defineNuxtConfig({
     compatibilityDate: '2025-07-15',
     runtimeConfig: {
         shutdownTimeoutMs: Number(env.OR3_SHUTDOWN_TIMEOUT_MS || 15_000),
+        // The secret our own iroh relay sends (deploy/agent-relay). Set NUXT_AGENT_RELAY_TOKEN when the
+        // server starts, so it is never baked into a build. Empty: the admission route does not exist.
+        agentRelayToken: '',
         ...applicationPlan.runtimeConfig,
         public: {
             ...applicationPlan.runtimeConfig.public,
+            // Our own relay for linked devices (deploy/agent-relay), set with NUXT_PUBLIC_AGENT_RELAY_URL.
+            // Empty: iroh's public relays, which are for development only.
+            agentRelayUrl: '',
             clearWorkspaceOnLogout: false,
             gzipRequests: true,
             syncFairLimits: false,

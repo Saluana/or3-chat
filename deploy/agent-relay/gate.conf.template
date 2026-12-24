@@ -1,0 +1,77 @@
+# nginx in front of iroh-relay. ${OR3_URL} is filled in at start.
+worker_processes 1;
+error_log stderr warn;
+pid /tmp/nginx.pid;
+
+events {
+    worker_connections 8192;
+}
+
+# Public traffic is passed through untouched: TLS ends at the relay, not here.
+stream {
+    resolver 127.0.0.11 valid=30s ipv6=off;
+
+    # Each browser tab and each computer holds one connection. Refusals are not logged,
+    # so addresses stay out of the logs.
+    limit_conn_zone $binary_remote_addr zone=address:10m;
+    limit_conn address 32;
+    limit_conn_log_level info;
+    proxy_connect_timeout 5s;
+    # The relay pings every few seconds, so a silent connection is a dead one.
+    proxy_timeout 5m;
+
+    server {
+        listen 8443;
+        listen [::]:8443;
+        set $relay_tls relay:443;
+        proxy_pass $relay_tls;
+    }
+    server {
+        listen 8080;
+        listen [::]:8080;
+        set $relay_http relay:80;
+        proxy_pass $relay_http;
+    }
+}
+
+# Private, never published: the relay asks here before letting an iroh ID in.
+http {
+    access_log off;
+    server_tokens off;
+    resolver 127.0.0.11 valid=30s ipv6=off;
+    client_body_temp_path /tmp/body;
+    proxy_temp_path /tmp/proxy;
+    fastcgi_temp_path /tmp/fastcgi;
+    uwsgi_temp_path /tmp/uwsgi;
+    scgi_temp_path /tmp/scgi;
+    proxy_cache_path /tmp/admit keys_zone=admit:1m max_size=16m inactive=7d;
+
+    server {
+        listen 8081;
+
+        location = /healthz {
+            return 204;
+        }
+
+        location = /admit {
+            client_max_body_size 1k;
+            set $or3 "${OR3_URL}";
+            proxy_pass $or3/api/agents/relay/admit;
+            proxy_ssl_server_name on;
+            proxy_ssl_verify on;
+            proxy_ssl_verify_depth 4;
+            proxy_ssl_trusted_certificate /etc/ssl/certs/ca-certificates.crt;
+            proxy_connect_timeout 3s;
+            proxy_read_timeout 5s;
+
+            # A yes is good for a minute. Then OR3 is asked again, and only if it can't be reached
+            # or is failing is the last yes used. A no is never kept.
+            proxy_cache admit;
+            proxy_cache_methods POST;
+            proxy_cache_key $http_x_iroh_endpoint_id;
+            proxy_cache_valid 200 60s;
+            proxy_cache_use_stale error timeout invalid_header http_500 http_502 http_503 http_504;
+            proxy_ignore_headers Cache-Control Expires Set-Cookie Vary;
+        }
+    }
+}
