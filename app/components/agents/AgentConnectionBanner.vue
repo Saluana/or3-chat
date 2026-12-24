@@ -46,7 +46,7 @@ function act(action = copy.value.action) {
         <UIcon :name="copy.tone === 'info' ? infoIcon : warningIcon" class="agent-banner__icon" aria-hidden="true" />
         <div class="agent-banner__copy">
             <p class="agent-banner__title">{{ copy.title }}</p>
-            <p class="agent-banner__detail">{{ copy.detail }}</p>
+            <p v-if="copy.detail" class="agent-banner__detail">{{ copy.detail }}</p>
             <AgentCommand v-if="state.kind === 'sign_in' && state.command" :command="state.command" class="mt-1.5" />
         </div>
         <div v-if="copy.action" class="agent-banner__actions">
@@ -66,6 +66,8 @@ function act(action = copy.value.action) {
     gap: 0.625rem;
     font-size: 0.8125rem;
 }
+.agent-banner:not(:has(.agent-banner__detail)) { align-items: center; }
+.agent-banner:not(:has(.agent-banner__detail)) .agent-banner__icon { margin-top: 0; }
 .agent-banner__icon { flex: none; width: 1rem; height: 1rem; margin-top: 0.125rem; color: var(--md-on-surface-variant); }
 .agent-banner[data-tone='warning'] .agent-banner__icon { color: var(--md-warning); }
 .agent-banner[data-tone='error'] .agent-banner__icon { color: var(--md-error); }

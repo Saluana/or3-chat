@@ -161,24 +161,27 @@ async function change(action: 'off' | 'cancel') {
 </script>
 
 <template>
-    <div class="flex flex-col gap-3 rounded-[var(--md-border-radius,0.75rem)] border-[length:var(--md-border-width)] border-[var(--md-outline-variant)] bg-[var(--md-surface-container-low)] px-5 py-4"
+    <div class="flex flex-col gap-3 rounded-[var(--md-border-radius)] border-[length:var(--md-border-width)] border-[var(--md-outline-variant)] bg-[var(--md-surface-container-low)] px-5 py-4"
         data-agent-relay-setting :data-step="step">
         <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between sm:gap-6">
             <div class="min-w-0 flex-1">
                 <p class="text-sm font-medium">Agents from other devices</p>
-                <p v-if="!relay" class="mt-1 text-sm opacity-70">{{ busy === 'load' ? 'Loading…' : '' }}</p>
+                <!-- Two lines, as the finished row has, so nothing below it moves. -->
+                <div v-if="!relay" class="or3-loading-delay min-h-11" :role="busy === 'load' ? 'status' : undefined">
+                    <span v-if="busy === 'load'" class="sr-only">Loading…</span>
+                </div>
                 <template v-else-if="relay.url">
-                    <p class="mt-1 text-sm break-words opacity-70">Through {{ host(relay.url) }}</p>
+                    <p class="mt-1 text-sm break-words text-(--md-on-surface-variant)">Through {{ host(relay.url) }}</p>
                     <p v-if="relay.url.includes('://')" role="status" class="relay-state mt-1 text-sm" :data-reach="reach">
                         <template v-if="reach === 'looking'">Checking…</template>
                         <template v-else-if="reach === 'yes'"><UIcon :name="iconOk" class="size-4" aria-hidden="true" /> Working</template>
                         <template v-else><UIcon :name="iconBad" class="size-4" aria-hidden="true" /> The relay isn’t working. Linked devices can’t connect. Nobody has to link again.</template>
                     </p>
-                    <p v-if="relay.source === 'settings'" class="mt-1 text-sm opacity-70">Set by your server’s settings.</p>
+                    <p v-if="relay.source === 'settings'" class="mt-1 text-sm text-(--md-on-surface-variant)">Set by your server’s settings.</p>
                 </template>
-                <p v-else class="mt-1 text-sm leading-relaxed opacity-70">
-                    Set up a relay to use agents from other devices. It needs a small server of its own and passes on
-                    only sealed messages. Agents in the OR3 app for Mac work without one.
+                <p v-else class="mt-1 text-sm leading-relaxed text-(--md-on-surface-variant)">
+                    Set up a relay to use agents from other devices. It needs a small server of its own.
+                    The OR3 app for Mac works without one.
                 </p>
             </div>
             <div v-if="relay && relay.source !== 'settings' && step === 'closed'" class="flex flex-wrap gap-2">
@@ -200,13 +203,13 @@ async function change(action: 'off' | 'cancel') {
         <form v-if="step === 'address'" class="relay-panel" @submit.prevent="prepare">
             <div class="relay-field">
                 <label :for="`${ids}-address`" class="text-sm font-medium">Relay address</label>
-                <p :id="`${ids}-address-help`" class="text-sm opacity-70">A name that points to a Linux server used for nothing else.</p>
+                <p :id="`${ids}-address-help`" class="text-sm text-(--md-on-surface-variant)">A name that points to a Linux server used for nothing else.</p>
                 <UInput :id="`${ids}-address`" v-model="address" placeholder="relay.example.com" autocomplete="off" autocapitalize="off"
                     spellcheck="false" required class="w-full max-w-sm" :aria-describedby="`${ids}-address-help`" />
             </div>
             <div class="relay-field">
                 <label :for="`${ids}-contact`" class="text-sm font-medium">Your email</label>
-                <p :id="`${ids}-contact-help`" class="text-sm opacity-70">For Let’s Encrypt, which gives the relay its certificate.</p>
+                <p :id="`${ids}-contact-help`" class="text-sm text-(--md-on-surface-variant)">For Let’s Encrypt, which gives the relay its certificate.</p>
                 <UInput :id="`${ids}-contact`" v-model="contact" type="email" autocomplete="email" required class="w-full max-w-sm"
                     :aria-describedby="`${ids}-contact-help`" />
             </div>
@@ -223,7 +226,7 @@ async function change(action: 'off' | 'cancel') {
                     In that folder, run
                     <AgentCommand :command="RELAY_COMMAND" class="mt-1.5 max-w-sm" />
                 </li>
-                <li>Come back here and check it. That turns it on.</li>
+                <li>Check it here. That turns it on.</li>
             </ol>
             <div v-if="problem" role="alert" class="relay-problem text-sm">
                 <p>{{ problem }}</p>
@@ -234,7 +237,6 @@ async function change(action: 'off' | 'cancel') {
                 <UButton color="neutral" variant="soft" data-new-folder :loading="busy === 'prepare'" :disabled="busy !== ''" @click="newFolder">Download a new folder</UButton>
                 <UButton color="neutral" variant="ghost" :disabled="busy !== ''" @click="relay?.active ? change('cancel') : step = 'closed'">{{ relay?.active ? 'Keep the current relay' : 'Later' }}</UButton>
             </div>
-            <p class="text-xs opacity-70">A new folder replaces the one before it.</p>
         </div>
 
         <p v-if="error" role="alert" class="text-sm text-(--md-error)">

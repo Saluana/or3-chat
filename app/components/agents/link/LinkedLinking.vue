@@ -6,14 +6,14 @@ import { linkErrorText } from '../../../../packages/agent-link/src/contract';
 
 const device = useLinkedDevice()!;
 const site = window.location.host;
-/** The computer's offer lasts two minutes. The server allows far more looks than this. The Mac app asks no server. */
+/** Often enough to feel immediate. The server allows 60 looks a minute for one person, across their open pages. */
 let timer: ReturnType<typeof setInterval> | undefined;
 const look = () => {
     if ((!document.hidden || device.showAgents) && (device.linking.step === 'ready' || device.linking.step === 'failed')) void device.lookForOffer();
 };
 onMounted(() => {
     look();
-    timer = setInterval(look, 4000);
+    timer = setInterval(look, 2500);
     document.addEventListener('visibilitychange', look);
 });
 onBeforeUnmount(() => {
@@ -62,7 +62,7 @@ onBeforeUnmount(() => {
         <UButton v-else-if="device.offer" class="linked-linking__button" data-link @click="device.startLinking()">
             {{ device.linking.step === 'failed' ? 'Try again' : 'Link your device' }}
         </UButton>
-        <p class="linked-linking__trust">Only link devices on an OR3 site you trust.</p>
+        <p v-if="device.offer && device.linking.step !== 'code' && device.linking.step !== 'connecting'" class="linked-linking__trust">Only link devices on an OR3 site you trust.</p>
     </section>
 </template>
 

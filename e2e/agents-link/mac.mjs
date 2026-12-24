@@ -273,6 +273,8 @@ try {
     await expect(b.locator('body')).not.toContainText('One waiting message');
     timed('removed', removing);
     await shot('17-removed');
+    await step('settings');
+    await shot('18-settings');
     await quit();
     report.ok = true;
 } catch (error) {

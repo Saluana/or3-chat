@@ -144,6 +144,7 @@
                             'or3-list-leave': leaving.has(item.key) || groupMotion.get(item.groupKey) === 'leaving',
                         }"
                         :inert="leaving.has(item.key) || groupMotion.get(item.groupKey) === 'leaving'"
+                        @pointerenter="agentSession.preload(item.item.id)"
                         @select="openAgentThread"
                     />
 

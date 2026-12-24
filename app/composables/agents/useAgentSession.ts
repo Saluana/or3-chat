@@ -282,6 +282,7 @@ export function createAgentSession(options: AgentSessionOptions) {
     const sending = new Set<string>();
     /** Chats whose settings are being read without holding up the composer. */
     const readingSettings = new Set<string>();
+    const preloading = new Set<string>();
     /** Deleted conversations. Late events and reads must not bring them back. */
     const removed = new Set<string>();
     const removalListeners = new Set<(threadId: string) => void>();
@@ -831,6 +832,7 @@ export function createAgentSession(options: AgentSessionOptions) {
         releaseQueued();
         sentDrafts.clear();
         readingSettings.clear();
+        preloading.clear();
         queueSeen.clear();
         outgoing.clear();
         changing.clear();
@@ -1490,6 +1492,13 @@ export function createAgentSession(options: AgentSessionOptions) {
         }
     }
 
+    /** Reads a chat the pointer has reached, so it is there when it opens. It is not marked as read. */
+    function preload(threadId: string) {
+        if (state.messages[threadId] || preloading.has(threadId)) return;
+        preloading.add(threadId);
+        void loadMessages(threadId).finally(() => preloading.delete(threadId));
+    }
+
     // A read is a point-in-time acknowledgement. A view lease would outlive a hidden tab.
     async function markRead(threadId: string) {
         const thread = state.threads.find((t) => t.id === threadId);
@@ -1805,6 +1814,7 @@ export function createAgentSession(options: AgentSessionOptions) {
                 ? change(connectorApi.pause(bindingId), {}, 'Couldn’t pause.')
                 : change(connectorApi.resume(bindingId), {}, 'Couldn’t resume.'),
         sessionModels,
+        preload,
         setMuted: (threadId: string, muted: boolean) =>
             change(connectorApi.thread(threadId), { muted }, 'Couldn’t change notifications.', 'PATCH'),
         cardFor,

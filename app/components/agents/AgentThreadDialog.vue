@@ -75,7 +75,7 @@ async function remove() {
         :icon="iconEdit" :value="name" @update:open="!$event && close()" @update:value="name = $event" @submit="rename" />
     <AppModal v-bind="deleteProps" :open="open('delete')" title="Delete chat" @update:open="!$event && close()">
         <div v-if="copy" class="space-y-3 text-sm">
-            <p class="opacity-70">“{{ copy.title }}” and its messages will be permanently deleted from OR3.{{
+            <p class="text-(--md-on-surface-variant)">“{{ copy.title }}” and its messages will be permanently deleted from OR3.{{
                 copy.hasCopy && !copy.canDeleteCopy ? ` ${copy.agent} keeps its own copy.` : '' }}</p>
             <label v-if="copy.hasCopy && copy.canDeleteCopy" class="flex min-h-9 items-center gap-2">
                 <input v-model="alsoAgent" type="checkbox" class="size-4.5 shrink-0 accent-(--md-primary)" :disabled="busy" />

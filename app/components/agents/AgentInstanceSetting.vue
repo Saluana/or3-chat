@@ -1,14 +1,12 @@
 <script setup lang="ts">
 /** The instance switch, for the admin Features page. Off by default. */
-import { onMounted, ref, useId, watch } from 'vue';
+import { onMounted, ref, useId } from 'vue';
 
 const emit = defineEmits<{ change: [enabled: boolean] }>();
 const enabled = ref(false);
 const busy = ref(true);
 const loaded = ref(false);
 const forbidden = ref(false);
-const saved = ref(false);
-watch(enabled, on => emit('change', on));
 const error = ref('');
 const ids = useId();
 
@@ -23,6 +21,7 @@ async function load() {
     try {
         enabled.value = (await $fetch<{ experimentalAgentsEnabled: boolean }>('/api/admin/agents-policy')).experimentalAgentsEnabled;
         loaded.value = true;
+        emit('change', enabled.value);
     } catch (failure) {
         if (refused(failure)) forbidden.value = true;
         else error.value = 'Couldn’t load the Agents setting.';
@@ -35,7 +34,8 @@ onMounted(load);
 async function save(next: boolean) {
     busy.value = true;
     error.value = '';
-    saved.value = false;
+    // The switch moves with the press, and back if the server says no.
+    enabled.value = next;
     try {
         const result = await $fetch<{ experimentalAgentsEnabled: boolean }>('/api/admin/agents-policy', {
             method: 'POST',
@@ -43,8 +43,9 @@ async function save(next: boolean) {
             body: { experimentalAgentsEnabled: next },
         });
         enabled.value = result.experimentalAgentsEnabled;
-        saved.value = true;
+        emit('change', enabled.value);
     } catch (failure) {
+        enabled.value = !next;
         error.value = refused(failure)
             ? 'Only a super admin can change this. Nothing changed.'
             : 'Couldn’t save the Agents setting. Nothing changed.';
@@ -55,19 +56,15 @@ async function save(next: boolean) {
 </script>
 
 <template>
-    <div class="flex flex-col gap-3 rounded-[var(--md-border-radius,0.75rem)] border-[length:var(--md-border-width)] border-[var(--md-outline-variant)] bg-[var(--md-surface-container-low)] px-5 py-4 sm:flex-row sm:items-center sm:justify-between sm:gap-6"
+    <div class="flex flex-col gap-3 rounded-[var(--md-border-radius)] border-[length:var(--md-border-width)] border-[var(--md-outline-variant)] bg-[var(--md-surface-container-low)] px-5 py-4 sm:flex-row sm:items-center sm:justify-between sm:gap-6"
         data-agent-instance-setting>
         <div class="min-w-0 flex-1">
             <p :id="`${ids}-label`" class="text-sm font-medium">Agents (Experimental)</p>
-            <p :id="`${ids}-help`" class="mt-1 text-sm leading-relaxed opacity-70">
-                Lets people here opt in to chatting with agents running on their own computers. Turning this off
-                <strong>hides Agents for everyone on this OR3</strong>. It doesn’t stop a connector already running on
-                someone’s computer, and this server never sees agent chats.
+            <p :id="`${ids}-help`" class="mt-1 text-sm text-(--md-on-surface-variant)">
+                Lets people chat with agents on their own computers. Turning this off hides Agents for everyone on this
+                OR3. It doesn’t stop a connector already running on someone’s computer.
             </p>
-            <p v-if="forbidden" role="status" class="mt-1 text-sm opacity-70">Only a super admin can see or change this.</p>
-            <p v-if="saved" role="status" class="mt-1 text-sm">
-                Saved. Agents are {{ enabled ? 'available to people who opt in' : 'hidden for everyone on this OR3' }}.
-            </p>
+            <p v-if="forbidden" role="status" class="mt-1 text-sm text-(--md-on-surface-variant)">Only a super admin can see or change this.</p>
             <p v-if="error" role="alert" class="mt-1 text-sm text-(--md-error)">{{ error }}</p>
         </div>
         <UButton v-if="error && !loaded" color="neutral" variant="soft" :disabled="busy" @click="load">Try again</UButton>

@@ -74,6 +74,6 @@ function pick(id: string) {
     border-radius: var(--md-border-radius);
 }
 .agent-pick:active { background: var(--md-surface-active); }
-.agent-pick:focus-visible { outline: 2px solid var(--md-focus-ring, var(--md-primary)); outline-offset: -2px; }
+.agent-pick:focus-visible { outline: var(--app-focus-ring-width) solid var(--md-focus-ring); outline-offset: -2px; }
 @media (hover: hover) { .agent-pick:hover { background: var(--md-surface-hover); } }
 </style>

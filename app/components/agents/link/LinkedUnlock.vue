@@ -84,14 +84,14 @@ onMounted(() => { if (now && (method.value === 'passkey' || method.value === 'ma
     justify-content: center;
     gap: 0.5rem;
     min-height: 3.5rem;
-    border-radius: var(--md-border-radius, 12px);
+    border-radius: var(--md-border-radius);
     font-size: 0.9375rem;
     font-weight: 600;
     color: var(--md-on-surface);
     cursor: pointer;
 }
 .linked-unlock__button:hover:enabled { background: var(--md-surface-hover); }
-.linked-unlock__button:focus-visible { outline: 2px solid var(--md-focus-ring, var(--md-primary)); }
+.linked-unlock__button:focus-visible { outline: var(--app-focus-ring-width) solid var(--md-focus-ring); }
 .linked-unlock__note, .linked-unlock__blocked { margin: 0; font-size: 0.8125rem; color: var(--md-on-surface-variant); text-wrap: balance; }
 .linked-unlock__note:empty { display: none; }
 .linked-unlock__note--error { color: var(--md-error); }

@@ -40,13 +40,13 @@ const issue = computed(() => status.value === 'denied' || status.value === 'fail
                 <span v-if="agent" class="flex flex-wrap items-center gap-x-2">
                     <span class="font-medium text-(--md-on-surface)">{{ delegated ? summary : agent.name }}</span>
                     <span class="text-xs" :class="{ 'text-error': issue }">{{ delegated && status === 'completed' ? 'Delegated' : labels[status] }}</span>
-                    <UIcon v-if="children?.length" name="i-lucide-chevron-right" class="toggle size-3.5 transition-transform" />
+                    <UIcon v-if="children?.length" name="i-lucide-chevron-right" class="toggle size-3.5 transition-transform motion-reduce:transition-none" />
                 </span>
                 <span v-if="!agent || (!delegated && call.summary && summary !== agent.name)" :class="{ 'text-xs': agent }">{{ summary }}</span>
                 <span v-if="!agent" :class="running || status === 'completed' ? 'sr-only' : 'ml-1 text-xs'">{{ labels[status] }}</span>
             </span>
         </component>
-        <div v-if="children?.length" class="mt-2 ml-2 space-y-2 border-l border-current/15 pl-3">
+        <div v-if="children?.length" class="mt-2 space-y-2 pl-6">
             <AgentActivityItem v-for="child in children" :key="child.toolCallId" :call="child"
                 :children-by-id="childrenById" :active="active && call.status === 'running'" :awaiting-decision="awaitingDecision" />
         </div>

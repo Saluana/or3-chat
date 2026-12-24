@@ -5,6 +5,7 @@ import { createAgentSession, setAgentSession } from '../../../composables/agents
 import { THREAD, agentThread, fakeConnector } from '../../../composables/agents/__tests__/fake-connector';
 import { agentCommandWarning } from '../../../../shared/agents/commands';
 import AgentPermissionSelector from '../AgentPermissionSelector.vue';
+import AgentModelSelector from '../AgentModelSelector.vue';
 import AgentCommandMenu from '../AgentCommandMenu.vue';
 import AgentToolActivity from '../AgentToolActivity.vue';
 
@@ -61,6 +62,32 @@ describe('Native agent controls', () => {
         connector.on('POST ' + route + '/fork', () => ({ thread: agentThread({ id: 'or3-agent-branch' }) }));
         expect(await session.forkThread(THREAD)).toMatchObject({ ok: true, threadId: 'or3-agent-branch' });
         expect(session.state.threads.map(thread => thread.id)).toEqual(['or3-agent-branch', THREAD]);
+    });
+    it('shows a new effort level at once, and puts the old one back when the agent refuses', async () => {
+        const connector = fakeConnector();
+        const session = createAgentSession({ transport: connector.transport });
+        setAgentSession(session);
+        await session.connect();
+        const catalog = { models: [{ id: 'a', label: 'Model A' }], currentModelId: 'a', effort: { current: 'low', options: [
+            { id: 'low', label: 'low' }, { id: 'high', label: 'high' },
+        ] } };
+        const route = 'POST /api/threads/' + THREAD + '/models';
+        connector.on(route, () => catalog);
+        const wrapper = mount(AgentModelSelector, {
+            props: { threadId: THREAD, sending: false },
+            global: { stubs: { UPopover: { template: '<div><slot/><slot name="content"/></div>' }, UIcon: true, UButton: true } },
+        });
+        await flushPromises();
+        const shown = () => wrapper.get('[data-agent-model]').attributes('title');
+        expect(shown()).toBe('Model A · Low');
+        let refuse!: () => void;
+        connector.on(route, () => new Promise((_, reject) => { refuse = () => reject(new Error('no')); }));
+        await wrapper.findAll('.levels button')[1]!.trigger('click');
+        expect(shown()).toBe('Model A · High');
+        connector.on(route, () => catalog);
+        refuse();
+        await flushPromises();
+        expect(shown()).toBe('Model A · Low');
     });
     it('distinguishes a successful handoff from a completed child', () => {
         const wrapper = mount(AgentToolActivity, {

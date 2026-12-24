@@ -334,6 +334,7 @@ import {
 } from '~/core/auth/useUserApiKey';
 import { resolveOpenRouterKeyAvailability } from '~/core/auth/openRouterKeyAvailability';
 import ChatWelcomeCard from '~/components/chat/ChatWelcomeCard.vue';
+import { agentChatOpening } from '~/composables/agents/agentOpening';
 import {
     chatBottomPadding,
     DEFAULT_INPUT_HEIGHT, inputWrapperClass, innerInputContainerClass,
@@ -485,6 +486,7 @@ const showWelcomeCard = computed(
         welcomeContextReady.value &&
         welcomeReadyGeneration === delegatedWorkspaceGeneration.value &&
         !dashboardModalOpen.value &&
+        !agentChatOpening.value &&
         (welcomePreviewRequested.value
             ? !welcomePreviewDismissed.value
             : !welcomeDismissed.value &&

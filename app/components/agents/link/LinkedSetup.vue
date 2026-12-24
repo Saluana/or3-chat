@@ -67,13 +67,13 @@ const title = computed(() => step.value === 'passkey' ? 'Choose how to unlock'
         </p>
         <template v-if="step === 'passkey'">
             <UButton class="linked-setup__main" :loading="device.busy" :disabled="device.busy" @click="save()">Use a passkey</UButton>
-            <button type="button" class="linked-setup__other" :disabled="device.busy" @click="usePin">Use a PIN instead</button>
+            <UButton type="button" color="neutral" variant="ghost" class="linked-setup__other" :disabled="device.busy" @click="usePin">Use a PIN instead</UButton>
         </template>
         <template v-else>
             <LinkedPinInput ref="pin" :label="title" :disabled="device.busy" :invalid="!!error"
                 :describedby="`${ids}-note`" @complete="typed" />
-            <button v-if="passkeys" type="button" class="linked-setup__other" :disabled="device.busy"
-                @click="error = ''; step = 'passkey'">Use a passkey instead</button>
+            <UButton v-if="passkeys" type="button" color="neutral" variant="ghost" class="linked-setup__other" :disabled="device.busy"
+                @click="error = ''; step = 'passkey'">Use a passkey instead</UButton>
         </template>
     </div>
 </template>
@@ -86,15 +86,7 @@ const title = computed(() => step.value === 'passkey' ? 'Choose how to unlock'
 .linked-setup__main { min-height: calc(44px / var(--app-ui-zoom, 1)); padding-inline: 1.5rem; justify-content: center; }
 /* In the base layer so it beats the app's smaller height for every button on a phone. */
 @media (pointer: coarse) {
-    @layer base { .linked-setup__main { min-height: calc(44px / var(--app-ui-zoom, 1)) !important; } }
+    @layer base { .linked-setup__main, .linked-setup__other { min-height: calc(44px / var(--app-ui-zoom, 1)) !important; } }
 }
-.linked-setup__other {
-    min-height: calc(44px / var(--app-ui-zoom, 1));
-    padding-inline: 0.75rem;
-    font-size: 0.8125rem;
-    text-decoration: underline;
-    color: var(--md-on-surface-variant);
-    cursor: pointer;
-}
-.linked-setup__other:focus-visible { outline: 2px solid var(--md-focus-ring, var(--md-primary)); border-radius: 8px; }
+.linked-setup__other { justify-content: center; }
 </style>

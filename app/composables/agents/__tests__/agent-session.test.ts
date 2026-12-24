@@ -195,6 +195,18 @@ describe('agent session', () => {
         expect(connector.calls.filter(c => c.method === 'GET' && c.path === `/api/threads/${THREAD}/messages`)).toHaveLength(1);
     });
 
+    it('reads a chat ahead once, without marking it as read', async () => {
+        const { session, connector } = await connected();
+        const calls = () => connector.calls.filter(c => c.path === `/api/threads/${THREAD}/messages`).length;
+        const before = connector.calls.length;
+        session.preload(THREAD);
+        session.preload(THREAD);
+        await vi.waitFor(() => expect(session.state.messages[THREAD]).toBeDefined());
+        session.preload(THREAD);
+        expect(calls()).toBe(1);
+        expect(connector.calls.slice(before).every(c => c.method === 'GET')).toBe(true);
+    });
+
     it('waits for a stopped connector on a fresh page, preserving drafts and cancelling retries on logout', async () => {
         vi.useFakeTimers();
         try {

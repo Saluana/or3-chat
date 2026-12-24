@@ -11,6 +11,7 @@ import { agentName, agentPresence } from '~/components/agents/agent-presence';
 import AgentMatch from './AgentMatch.vue';
 import { previewText } from '~/utils/sidebar/agent-history';
 import { useAgentPreviews } from '~/composables/agents/useAgentPreviews';
+import AgentListSkeleton from '~/components/agents/AgentListSkeleton.vue';
 import AgentConnectDialog from '~/components/agents/AgentConnectDialog.vue';
 import AgentAvatar from '~/components/agents/AgentAvatar.vue';
 import AgentIdentity from '~/components/agents/AgentIdentity.vue';
@@ -143,8 +144,9 @@ function toggleHistory(id: string) {
             </p>
             <p v-if="error" role="alert" class="text-sm text-error">{{ error }}</p>
             <section v-for="row in rows" :key="row.agent.id" class="mb-1">
-                <div class="agent-row" :class="{ selected: row.active }">
+                <div class="agent-row" :class="{ selected: row.active && !(row.history.length && (query || expanded.has(row.agent.id))) }">
                     <button type="button" class="agent-open" :disabled="!row.target && (!row.online || viewOnly || creating || linked?.locked)"
+                        @pointerenter="row.target && session.preload(row.target.id)"
                         @click="row.target ? openAgentThread(row.target.id) : newAgentThread(row.agent.id)">
                         <AgentIdentity :agent-key="row.agent.agentKey" :sleeping="!row.online" :preview="row.preview"
                             :preview-title="row.online ? undefined : row.status">
@@ -163,7 +165,7 @@ function toggleHistory(id: string) {
                         <button v-if="!query && row.history.length" type="button" class="row-icon"
                             :aria-label="'Conversations with ' + row.name" :aria-expanded="expanded.has(row.agent.id)"
                             title="Conversations" @click="toggleHistory(row.agent.id)">
-                            <UIcon name="i-lucide-chevron-down" class="size-4" :class="{ 'rotate-180': expanded.has(row.agent.id) }" />
+                            <UIcon name="i-lucide-chevron-down" class="size-4 transition-transform motion-reduce:transition-none" :class="{ 'rotate-180': expanded.has(row.agent.id) }" />
                         </button>
                     </div>
                 </div>
@@ -172,21 +174,21 @@ function toggleHistory(id: string) {
                         :class="{ selected: thread.id === state.activeThreadId }">
                         <button type="button" class="history-open"
                             :aria-current="thread.id === state.activeThreadId ? 'true' : undefined"
-                            @click="openAgentThread(thread.id)">
+                            @pointerenter="session.preload(thread.id)" @click="openAgentThread(thread.id)">
                             <span class="min-w-0 flex-1" :title="thread.title">
                                 <span class="block truncate"><AgentMatch :text="title" :query="query" /></span>
                                 <span v-if="snippet" class="agent-preview block truncate"><AgentMatch :text="snippet" :query="query" /></span>
                             </span>
-                            <span class="shrink-0 text-xs opacity-60">{{ updatedAt(thread.updatedAt) }}</span>
+                            <span class="shrink-0 text-xs tabular-nums text-(--md-on-surface-variant)">{{ updatedAt(thread.updatedAt) }}</span>
                         </button>
                         <AgentThreadMenu v-if="!viewOnly" :thread-id="thread.id" :title="thread.title" />
                     </div>
                 </div>
             </section>
-            <div v-if="!rows.length && !nothingToList" class="flex flex-col items-center text-center gap-3 mt-12 text-sm text-[color:var(--md-on-surface-variant)]">
+            <AgentListSkeleton v-if="!rows.length && !nothingToList && state.status === 'connecting'" compact label="Connecting…" />
+            <div v-else-if="!rows.length && !nothingToList" class="flex flex-col items-center text-center gap-3 mt-12 text-sm text-[color:var(--md-on-surface-variant)]">
                 <AgentAvatar agent-key="hermes" :sleeping="!ready || !state.host?.userEnabled || state.host.paused" />
-                <p v-if="state.status === 'connecting'">Connecting…</p>
-                <template v-else-if="!ready && access.trustedClient && !access.userEnabled.value">
+                <template v-if="!ready && access.trustedClient && !access.userEnabled.value">
                     <p>Agents are turned off in this workspace.</p>
                     <NuxtLink replace class="underline" :to="{
                         query: { ...route.query, dashboard: 'core:settings', page: 'experimental-settings' },
@@ -200,7 +202,7 @@ function toggleHistory(id: string) {
                         : `No agents are shared with this device. Choose them on ${linked.hostName}.` }}</p>
                 </template>
                 <template v-else-if="state.status === 'reconnecting'">
-                    <p>Waiting for the local connector. We’ll reconnect automatically.</p>
+                    <p>Waiting for the connector on this computer.</p>
                     <UButton variant="ghost" @click="session.connect()">Retry now</UButton>
                 </template>
                 <template v-else-if="state.status === 'unavailable'">
@@ -226,11 +228,12 @@ function toggleHistory(id: string) {
     align-items: center;
     gap: 6px;
     padding-inline: 8px 4px;
-    border-radius: var(--md-border-radius, 12px);
+    border-radius: var(--md-border-radius);
     color: var(--md-on-surface);
 }
 .agent-row.selected, .history-row.selected { background: var(--md-surface-active); }
-.agent-row:hover, .history-row:hover, .row-icon:hover { background: var(--md-surface-hover); }
+.agent-row:hover, .history-row:hover { background: var(--md-surface-hover); }
+.row-icon:hover:enabled { background: var(--md-surface-active); color: var(--md-on-surface); }
 .agent-open {
     display: flex;
     flex: 1;
@@ -241,11 +244,12 @@ function toggleHistory(id: string) {
 }
 .agent-preview { font-size: 13px; line-height: 18px; color: var(--md-on-surface-variant); }
 .agent-actions, .row-icon { display: flex; align-items: center; flex: none; }
-.row-icon { justify-content: center; width: 27px; height: 32px; border-radius: 9px; color: var(--md-on-surface-variant); }
+.row-icon { justify-content: center; width: 27px; height: 32px; border-radius: var(--md-border-radius-small); color: var(--md-on-surface-variant); }
 @media (pointer: coarse) { .row-icon { width: 40px; height: 40px; } }
 button:enabled { cursor: pointer; }
-button:focus-visible { outline: 2px solid var(--md-focus-ring, var(--md-primary)); border-radius: 8px; }
-.agent-history { margin: 3px 0 6px 27px; padding-left: 9px; border-left: 1px solid var(--md-outline-variant); }
+button:focus-visible { outline: var(--app-focus-ring-width) solid var(--md-focus-ring); border-radius: var(--md-border-radius-small); }
+/* Under the agent's name, which is enough to say whose chats these are. */
+.agent-history { margin: 0 0 6px 50px; }
 .history-row { gap: 0; padding-inline: 0 2px; }
 .history-open { display: flex; min-width: 0; flex: 1; align-items: center; gap: 8px; padding: 7px 4px 7px 8px; font-size: 13px; text-align: start; }
 </style>

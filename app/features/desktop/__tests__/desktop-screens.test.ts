@@ -1,5 +1,5 @@
 /** The Mac app's screens against the pretend computer, over the pretend bridge. */
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { enableAutoUnmount, flushPromises, mount, type VueWrapper } from '@vue/test-utils';
 import type { Component } from 'vue';
 import { createMemoryHistory, createRouter } from 'vue-router';
@@ -12,7 +12,7 @@ import AgentConnectCard from '~/components/agents/AgentConnectCard.vue';
 import DesktopAgentList from '../DesktopAgentList.vue';
 import DesktopScreen from '../DesktopScreen.vue';
 import DesktopSettings from '../DesktopSettings.vue';
-import { offerStartAtLogin } from '../loginOffer';
+import { LOGIN_OFFER_TOAST, offerStartAtLogin } from '../loginOffer';
 import { registerDesktopApp } from '../register';
 import { listDashboardPluginPages } from '~/composables/dashboard/useDashboardPlugins';
 import { SCREEN_PATH, screenFromHash, TERMINAL_RUNNING, threadFromHash } from '../shell';
@@ -224,7 +224,8 @@ describe('linking and devices', () => {
         allow(true);
         await see(() => expect(wrapper.find('[aria-label="Linked devices"]').text()).toContain('Safari on iPad'));
         expect(wrapper.text()).toContain('Safari on iPad is linked.');
-        expect(wrapper.text()).toContain('Approvals off');
+        // Off is how every device starts, so only a device that can approve says so.
+        expect(wrapper.text()).not.toContain('Can approve');
         expect(wrapper.text()).not.toContain('Only link devices on an OR3 site you trust.');
     });
 
@@ -243,7 +244,8 @@ describe('linking and devices', () => {
         await wrapper.get('[data-allow-again]').trigger('click');
         await see(() => expect(wrapper.find('[data-allow-again]').exists()).toBe(false));
 
-        await wrapper.findAll('[data-remove]')[0]!.trigger('click');
+        await wrapper.findAll('[data-access]')[0]!.trigger('click');
+        await wrapper.get('[data-remove]').trigger('click');
         expect(host.devices()).toHaveLength(2);
         // The keyboard lands on the harmless choice, not back at the top of the page.
         await see(() => expect(document.activeElement?.textContent?.trim()).toBe('Keep'));
@@ -287,20 +289,50 @@ describe('linking and devices', () => {
         await see(() => expect(boxes()).toHaveLength(2));
         await boxes()[1]!.setValue(false);
         await see(() => expect(host.devices()[0]!.agentIds).toHaveLength(1));
-        // Everything is disabled while a change is saved. After that, only the last agent left is.
+        // The last agent left can't be unticked.
         await see(() => expect(boxes().map(box => box.element.disabled)).toEqual([true, false]));
+        // Two quick presses both count, and both show before the connector has answered.
+        await boxes()[1]!.setValue(true);
         await wrapper.findAll('[role=switch]')[1]!.trigger('click');
+        expect(boxes().map(box => box.element.checked)).toEqual([true, true]);
+        expect(wrapper.findAll('[role=switch]')[1]!.attributes('aria-checked')).toBe('true');
+        await see(() => expect(host.devices()[0]!.agentIds).toHaveLength(2));
         await see(() => expect(host.devices()[0]!.lockReading).toBe(true));
     });
 });
 
+describe('a change waiting for macOS', () => {
+    it('doesn’t hold up a change to another device', async () => {
+        let answer!: (value: boolean) => void;
+        let asks = 0;
+        const { host } = await mac({ dialog: () => ++asks < 3 ? Promise.resolve(true) : new Promise<boolean>(resolve => { answer = resolve; }) });
+        for (const name of ['Work laptop', 'Kitchen tablet']) await host.device().link(await host.startLink(), name).outcome;
+        const wrapper = mount(AgentTrustedDevicesPanel, { attachTo: document.body, global: { stubs } });
+        await see(() => expect(wrapper.findAll('[data-access]')).toHaveLength(2));
+        await wrapper.findAll('[data-access]')[0]!.trigger('click');
+        await wrapper.findAll('[role=switch]')[0]!.trigger('click');
+        await see(() => expect(wrapper.text()).toContain('Answer the box on this Mac.'));
+        // Not shown as on before a person has said yes.
+        expect(wrapper.findAll('[role=switch]')[0]!.attributes('aria-checked')).toBe('false');
+        await wrapper.findAll('[data-access]')[1]!.trigger('click');
+        await wrapper.findAll('[role=switch]')[1]!.trigger('click');
+        await see(() => expect(host.devices().filter(device => device.lockReading)).toHaveLength(1));
+        answer(true);
+        await see(() => expect(host.devices().filter(device => device.approvals)).toHaveLength(1));
+    });
+});
+
 describe('Mac app settings', () => {
-    it('saves a switch', async () => {
+    const remove = vi.fn();
+    beforeEach(() => { vi.stubGlobal('useToast', () => ({ remove })); });
+
+    it('saves a switch, and takes away the message that offers the same one', async () => {
         const { bridge } = await mac();
         const wrapper = mountIn(DesktopSettings);
         await see(() => expect(wrapper.find('[data-setting=startAtLogin]').exists()).toBe(true));
         await wrapper.get('[data-setting=startAtLogin]').trigger('click');
         await see(async () => expect((await bridge.settings()).startAtLogin).toBe(true));
+        expect(remove).toHaveBeenCalledWith(LOGIN_OFFER_TOAST);
     });
 
     it('signs in, names the server, and removes it again', async () => {

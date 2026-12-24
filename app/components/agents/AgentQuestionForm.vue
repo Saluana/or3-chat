@@ -175,10 +175,10 @@ async function submit() {
     content: '';
     width: 1rem;
     height: 1rem;
-    border: 1px solid var(--md-outline);
+    border: max(1px, var(--md-border-width)) solid var(--md-outline);
     border-radius: 50%;
 }
-.question__choices--list .question__pill[data-many]::before { border-radius: 0.25rem; }
+.question__choices--list .question__pill[data-many]::before { border-radius: min(0.25rem, var(--md-border-radius-small)); }
 .question__choices--list .question__pill[aria-pressed='true']::before { border: 0.3125rem solid var(--md-primary); }
 .question__choices--list .question__hint { grid-column: 2; }
 /* 16px keeps iOS from zooming into the field. */

@@ -10,7 +10,7 @@ const summary = computed(() => props.usage.used.toLocaleString() + ' of ' + prop
 
 <template>
     <UPopover :content="{ side: 'top', align: 'end', sideOffset: 10 }">
-        <button type="button" class="grid size-8 place-items-center rounded-full hover:bg-current/5 focus-visible:outline-primary"
+        <button type="button" class="context-usage grid size-8 place-items-center"
             :aria-label="'Context used, ' + label" :title="label + ' context used · ' + summary">
             <svg viewBox="0 0 20 20" class="size-[18px] -rotate-90" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true">
                 <circle cx="10" cy="10" r="8" opacity=".16" />
@@ -22,8 +22,14 @@ const summary = computed(() => props.usage.used.toLocaleString() + ' of ' + prop
             <div class="w-64 max-w-[85vw] p-4 text-sm">
                 <div class="flex justify-between gap-3 font-medium">Context used <span>{{ label }}</span></div>
                 <ChatContextMeter class="my-2.5" label="Context used" :percent="percent" :description="summary" />
-                <div class="text-xs tabular-nums opacity-70">{{ summary }}</div>
+                <div class="text-xs tabular-nums text-(--md-on-surface-variant)">{{ summary }}</div>
             </div>
         </template>
     </UPopover>
 </template>
+
+<style scoped>
+.context-usage { border-radius: var(--app-radius-pill, 9999px); }
+.context-usage:hover { background: var(--md-surface-hover); }
+.context-usage:focus-visible { outline: var(--app-focus-ring-width) solid var(--md-focus-ring); }
+</style>

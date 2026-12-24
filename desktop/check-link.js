@@ -1,4 +1,7 @@
 // Fixed actions for the two-browser check. Only the fixture binding and journal checks use the API.
+// The checked window is never on screen, where WebKit draws no frames. Closing cards would stay in the pictures.
+window.requestAnimationFrame = (run) => setTimeout(() => run(performance.now()), 16);
+window.cancelAnimationFrame = clearTimeout;
 window.checkMac = async (step) => {
     const bridge = window.__OR3_DESKTOP__;
     const visible = (selector) => [...document.querySelectorAll(selector)].find((el) => el.getClientRects().length);
@@ -35,6 +38,13 @@ window.checkMac = async (step) => {
             return visible('.devices__code')?.innerText.replace(/\D/g, '');
         case 'linked':
             if (visible('[data-remove]')) return 'ok';
+            // What can be changed waits behind the device's row.
+            click(visible('[data-access]'));
+            break;
+        case 'settings':
+            click(visible('[data-settings]'));
+            if (visible('[data-welcome-backdrop]')) return;
+            if (visible('[data-setting]')) return 'ok';
             break;
         case 'chats':
             return click(visible('[data-chats]'));
@@ -79,7 +89,7 @@ window.checkMac = async (step) => {
         case 'confirm':
             return click(visible('[data-confirm-remove]'));
         case 'removed':
-            if (visible('.devices')?.innerText.includes('was removed') && !visible('[data-remove]')) return 'ok';
+            if (visible('.devices')?.innerText.includes('was removed') && !visible('[data-access]')) return 'ok';
             break;
         case 'screen':
             return document.querySelector('.desktop-screen__title')?.innerText;

@@ -7,6 +7,7 @@ import { useAgentSession } from '~/composables/agents/useAgentSession';
 import { detectedCardId, type DetectedAgentCard } from '~~/shared/agents/types';
 import { agentPresence } from './agent-presence';
 import AgentConnectCard from './AgentConnectCard.vue';
+import AgentListSkeleton from './AgentListSkeleton.vue';
 import DesktopAgentList from '~/features/desktop/DesktopAgentList.vue';
 import { desktopBridge } from '~/features/desktop/shell';
 import { useAgentCardActions } from '~/features/desktop/useAgentCardActions';
@@ -74,13 +75,10 @@ async function enable() {
             <p v-if="errors.optin" role="alert" class="text-error">{{ errors.optin }}</p>
             <template v-if="!access.visible.value">
                 <p class="agent-connect__lead">Chat with the AI agents on this computer</p>
-                <p class="agent-connect__muted">Agents are experimental. Turning them on doesn’t connect anything yet.</p>
+                <p class="agent-connect__muted">Experimental. Nothing is connected yet.</p>
                 <UButton color="primary" class="self-start" :loading="enabling" @click="enable">Turn on Agents</UButton>
             </template>
-            <p v-else-if="session.state.status === 'connecting'" role="status" class="agent-connect__muted">
-                Looking for agents on this computer…
-            </p>
-
+            <AgentListSkeleton v-else-if="session.state.status === 'connecting'" label="Looking for agents on this computer…" />
             <template v-else-if="session.state.status === 'unavailable'">
                 <p class="agent-connect__lead">Link this browser to the connector.</p>
                 <p class="agent-connect__muted">On this computer, run <code>or3-agent-connector open</code>.</p>
@@ -93,15 +91,15 @@ async function enable() {
 
             <template v-else>
                 <p v-if="session.state.detection === 'unavailable'" role="alert" class="agent-connect__muted">
-                    <strong>Agent detection unavailable.</strong> The connector couldn’t check which agents are installed.
+                    The connector couldn’t check which agents are installed.
                 </p>
                 <p v-else-if="!cards.length" class="agent-connect__muted">
-                    No agents found on this computer yet. Install one, such as Hermes or Codex, then check again.
+                    No agents here yet. Install one, such as Hermes or Codex.
                 </p>
                 <label v-if="cards.length && !userEnabled" class="agent-connect__optin">
                     <span class="min-w-0 flex-1">
                         <span class="block font-medium">Turn on Agents</span>
-                        <span class="agent-connect__muted">Experimental. This doesn’t connect anything yet.</span>
+                        <span class="agent-connect__muted">Experimental. Nothing is connected yet.</span>
                     </span>
                     <USwitch aria-label="Turn on Agents (Experimental)" :model-value="false" :disabled="enabling"
                         @update:model-value="enable" />

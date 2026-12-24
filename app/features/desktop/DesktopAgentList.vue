@@ -7,6 +7,7 @@ import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { useAgentSession } from '~/composables/agents/useAgentSession';
 import { useAgentAccess } from '~/composables/agents/useAgentAccess';
 import AgentConnectCard from '~/components/agents/AgentConnectCard.vue';
+import AgentListSkeleton from '~/components/agents/AgentListSkeleton.vue';
 import { agentPresence } from '~/components/agents/agent-presence';
 import { detectedCardId, type DetectedAgentCard } from '~~/shared/agents/types';
 import { useAgentCardActions } from './useAgentCardActions';
@@ -123,12 +124,7 @@ function retry() {
             </p>
             <p v-if="errors.optin" class="desktop-agents__error" role="alert">{{ errors.optin }}</p>
 
-            <div v-if="!ready || (session.state.detection !== 'ready' && !cards.length)" class="desktop-agents__looking">
-                <p class="sr-only" role="status">Looking for agents on this Mac…</p>
-                <div v-for="row in 3" :key="row" class="desktop-agents__placeholder" aria-hidden="true">
-                    <span /><i /><i /><b />
-                </div>
-            </div>
+            <AgentListSkeleton v-if="!ready || (session.state.detection !== 'ready' && !cards.length)" label="Looking for agents on this Mac…" />
             <p v-else-if="!cards.length" class="desktop-agents__line">
                 No agents here yet. <UButton color="neutral" variant="link" class="px-1" @click="session.rescan()">Check again</UButton>
             </p>
@@ -153,26 +149,4 @@ function retry() {
 .desktop-agents__notice p, .desktop-agents__line, .desktop-agents__error { margin: 0; }
 .desktop-agents__line { font-size: 0.875rem; color: var(--md-on-surface-variant); }
 .desktop-agents__error { font-size: 0.875rem; color: var(--md-error); }
-/* Mirror the card header, including the summary below the action on narrow screens. */
-.desktop-agents__looking { container-type: inline-size; }
-.desktop-agents__placeholder {
-    display: grid;
-    grid-template-columns: 40px minmax(0, 1fr) 6.25rem;
-    grid-template-rows: 1.5rem 1.5rem;
-    align-items: center;
-    column-gap: 0.75rem;
-    padding: 0.875rem 0;
-}
-.desktop-agents__placeholder:first-of-type { padding-top: 0; }
-.desktop-agents__placeholder + .desktop-agents__placeholder { border-top: var(--md-border-width) solid color-mix(in srgb, var(--md-border-color) 55%, transparent); }
-.desktop-agents__placeholder > * { background: color-mix(in srgb, var(--md-on-surface) 7%, transparent); }
-.desktop-agents__placeholder span { grid-row: 1 / 3; height: 40px; border-radius: 50%; }
-.desktop-agents__placeholder i { grid-column: 2; width: min(6rem, 100%); height: 0.625rem; border-radius: 999px; }
-.desktop-agents__placeholder i + i { width: min(11rem, 100%); }
-.desktop-agents__placeholder b { grid-area: 1 / 3 / 3; height: 2.25rem; border-radius: var(--md-border-radius); }
-@container (max-width: 24rem) {
-    .desktop-agents__placeholder { grid-template-rows: 40px 1lh; row-gap: 0.125rem; font-size: 0.8125rem; line-height: 1.4; }
-    .desktop-agents__placeholder span, .desktop-agents__placeholder b { grid-row: 1; height: 40px; }
-    .desktop-agents__placeholder i + i { grid-column: 2 / -1; }
-}
 </style>

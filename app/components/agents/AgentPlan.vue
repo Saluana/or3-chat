@@ -25,9 +25,9 @@ const header = computed(() => {
                     class="mt-0.5 size-4 shrink-0 text-success" />
                 <UIcon v-else-if="step.status === 'in_progress' && active" name="i-lucide-loader-circle"
                     class="mt-0.5 size-4 shrink-0 text-primary motion-safe:animate-spin" />
-                <UIcon v-else name="i-lucide-circle" class="mt-0.5 size-4 shrink-0 opacity-50" />
+                <UIcon v-else name="i-lucide-circle" class="mt-0.5 size-4 shrink-0" />
                 <span class="min-w-0 wrap-anywhere" :class="step.status === 'in_progress' && active
-                    ? 'font-medium text-(--md-on-surface)' : step.status === 'completed' ? 'opacity-70' : ''">
+                    ? 'font-medium text-(--md-on-surface)' : ''">
                     <span class="sr-only">{{ step.status === 'completed' ? 'Completed' :
                         step.status === 'in_progress' && active ? 'In progress' : 'Pending' }} </span>{{ step.content }}
                 </span>

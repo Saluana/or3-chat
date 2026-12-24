@@ -13,6 +13,7 @@ import * as activity from '~/composables/core/useCachedViewActivity';
 import * as iconResolver from '~/composables/useIcon';
 import * as homeTheme from '~/composables/chat/useWorkspaceChatHomeTheme';
 import ChatContainer from '../ChatContainer.vue';
+import { agentChatOpening } from '~/composables/agents/agentOpening';
 import { CORE_APP_COMPONENT_DEFAULTS } from '~/theme/_shared/theme-components-registry';
 import type { ChatRequestState, SendResult } from '~/utils/chat/types';
 import * as sessionContext from '~/composables/auth/useSessionContext';
@@ -722,6 +723,12 @@ describe('ChatContainer', () => {
         try {
             await flushPromises();
             await vi.waitFor(() => expect(wrapper.find('[data-test="welcome-preview"]').exists()).toBe(true));
+            // Someone opening an agent's chat isn't asked about OpenRouter on the way.
+            agentChatOpening.value = true;
+            await nextTick();
+            expect(wrapper.find('[data-test="welcome-preview"]').exists()).toBe(false);
+            agentChatOpening.value = false;
+            await nextTick();
             await wrapper.get('[data-test="welcome-preview"]').trigger('click');
             expect(wrapper.find('[data-test="welcome-preview"]').exists()).toBe(false);
             expect(save).not.toHaveBeenCalledWith('or3_welcome_card_dismissed', 'true');

@@ -4,6 +4,7 @@ import type { useAgentSession } from '~/composables/agents/useAgentSession';
 import type { DesktopBridge } from '../../../packages/agent-link/src/contract';
 
 const OFFERED_KEY = 'or3:desktop:login-offer';
+export const LOGIN_OFFER_TOAST = 'or3-start-at-login';
 
 export interface LoginOfferToast {
     add(toast: {
@@ -38,7 +39,7 @@ export function offerStartAtLogin(session: ReturnType<typeof useAgentSession>, b
             localStorage.setItem(OFFERED_KEY, 'yes');
         } catch { /* Asked again another day. */ }
         toast.add({
-            id: 'or3-start-at-login',
+            id: LOGIN_OFFER_TOAST,
             title: 'Start OR3 when you log in?',
             description: 'Your agents stay ready in the menu bar.',
             duration: 0,

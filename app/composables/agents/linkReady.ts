@@ -5,8 +5,8 @@
 import { isLinkOffer, type LinkOffer } from '../../../packages/agent-link/src/contract';
 
 /** The least time between two requests from all of this browser's tabs. OR3 allows 60 a minute. */
-const GAP_MS = 5_000;
-const EVERY_MS = 8_000;
+const GAP_MS = 3_000;
+const EVERY_MS = 4_000;
 /** How long it keeps looking after the page is opened or comes back. An offer lasts as long. */
 const WINDOW_MS = 2 * 60_000;
 const CHECKED_KEY = 'or3:agents:link-offer-checked';

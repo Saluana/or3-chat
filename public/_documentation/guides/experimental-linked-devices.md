@@ -51,7 +51,7 @@ Five wrong PINs in a row block that device. It says to choose **Allow again** on
 
 A linked device can't approve what an agent asks to do, unless you turn it on.
 
-1. On the Mac, open **Link your device** and select the arrow beside the device.
+1. On the Mac, open **Link your device** and choose the device.
 2. Turn on **Approvals from this device** and confirm in the dialog.
 
 Each approval then shows the exact action and asks for your passkey again. A PIN is never enough. Without a passkey, or with approvals off, answer on the computer.
@@ -76,9 +76,9 @@ OR3 never sends a message twice on its own. If a connection drops while sending,
 
 ## Remove a device
 
-On the Mac, **Link your device** lists your devices, when each was last used and whether it can approve.
+On the Mac, **Link your device** lists your devices and when each was last used. Choose one to see what it can do.
 
-- **Remove** ends that device's access right away. What it already saw can't be taken back.
+- **Remove**, under the device, ends its access right away. What it already saw can't be taken back.
 - **Stop all access** ends every device at once. It works even when the OR3 server is down.
 
 A link belongs to the account that made it. If someone else signs in to OR3 in that browser, they can't use it and it is removed there. Link again after you sign back in.

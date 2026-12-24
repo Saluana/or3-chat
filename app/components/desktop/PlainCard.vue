@@ -7,7 +7,7 @@
             class="w-full max-w-sm flex flex-col items-center gap-4! text-center p-6! sm:p-8! rounded-[var(--md-border-radius)] border-[length:var(--md-border-width)] border-[var(--md-outline-variant)] bg-[var(--md-surface-container-low)]"
             :aria-busy="busy"
         >
-            <UIcon :name="icon" class="size-7 text-[var(--md-primary)]" :class="{ 'animate-spin': busy }" aria-hidden="true" />
+            <UIcon :name="icon" class="size-7 text-[var(--md-primary)]" :class="{ 'animate-spin motion-reduce:animate-none': busy }" aria-hidden="true" />
             <slot />
         </section>
     </main>

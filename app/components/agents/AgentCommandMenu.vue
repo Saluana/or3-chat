@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue';
 import type { AgentCommand } from '~~/packages/agent-connector/src/contracts';
+import './agent-rows.css';
 
 const props = defineProps<{ text: string; commands: AgentCommand[]; focused: boolean; agent: string }>();
 const emit = defineEmits<{ choose: [text: string] }>();
@@ -50,28 +51,29 @@ defineExpose({ keydown });
 </script>
 
 <template>
-    <div v-if="matches.length" class="agent-commands absolute inset-x-0 bottom-full z-30 mb-2 cursor-default rounded-2xl border border-current/10 bg-(--md-surface) p-1.5 text-sm text-(--md-on-surface) shadow-lg"
+    <div v-if="matches.length" class="agent-commands agent-menu absolute inset-x-0 bottom-full z-30 mb-2 cursor-default"
         @mousedown.prevent @click.stop>
-        <div class="flex items-center justify-between gap-2 px-2.5 py-1.5 text-xs text-(--md-on-surface-variant)">
-            <span class="truncate">{{ agent }} commands</span>
-            <span class="hidden shrink-0 sm:block">↑ ↓ Navigate &nbsp; Tab Insert &nbsp; Esc Close</span>
-        </div>
-        <div ref="list" role="listbox" aria-label="Agent commands" class="max-h-[min(18rem,35dvh)] overflow-y-auto overscroll-contain">
+        <div ref="list" role="listbox" :aria-label="`${agent} commands`" class="max-h-[min(18rem,35dvh)] overflow-y-auto overscroll-contain">
             <button v-for="(item, i) in matches" :key="item.name" type="button" role="option" tabindex="-1"
-                :aria-selected="i === index" class="flex w-full items-center gap-3 rounded-xl px-2.5 py-2 text-left hover:bg-current/5 aria-selected:bg-primary/10"
-                @click="choose(item)">
-                <UIcon name="i-lucide-square-slash"
-                    class="size-4 shrink-0" :class="i === index ? 'text-primary' : 'opacity-50'" />
+                :aria-selected="i === index" class="agent-menu__row" @click="choose(item)">
                 <span class="min-w-0 grow">
                     <span class="flex items-baseline gap-2">
                         <span class="wrap-anywhere font-medium">/{{ item.name }}</span>
-                        <span v-if="item.hint" class="truncate text-xs opacity-60">{{ item.hint }}</span>
+                        <span v-if="item.hint" class="agent-menu__note truncate">{{ item.hint }}</span>
                     </span>
-                    <span class="block text-xs text-(--md-on-surface-variant)" :class="i === index ? 'line-clamp-2' : 'truncate'">{{ item.description }}</span>
+                    <span class="agent-menu__note block" :class="i === index ? 'line-clamp-2' : 'truncate'">{{ item.description }}</span>
                 </span>
-                <UIcon v-if="i === index" name="i-lucide-corner-down-left" class="size-4 shrink-0 opacity-50" />
             </button>
         </div>
         <span role="status" class="sr-only">{{ matches[index]?.name }} · {{ index + 1 }} of {{ matches.length }}</span>
     </div>
 </template>
+
+<style scoped>
+.agent-commands {
+    border: var(--md-border-width) solid var(--md-border-color);
+    border-radius: var(--md-border-radius-large);
+    background: var(--md-surface);
+    box-shadow: var(--app-elevation-medium, none);
+}
+</style>

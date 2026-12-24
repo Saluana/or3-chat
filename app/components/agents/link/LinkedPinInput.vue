@@ -69,8 +69,8 @@ defineExpose({
     justify-content: center;
     height: var(--linked-pin-size);
     /* No fill of its own, so it sits on whatever the theme draws behind it. */
-    border: var(--md-border-width, 1px) solid color-mix(in srgb, var(--md-on-surface) 28%, transparent);
-    border-radius: var(--md-border-radius-small, 8px);
+    border: max(1px, var(--md-border-width)) solid color-mix(in srgb, var(--md-on-surface) 28%, transparent);
+    border-radius: var(--md-border-radius-small);
 }
 .linked-pin__box[data-filled]::after {
     content: '';
@@ -81,7 +81,7 @@ defineExpose({
 }
 .linked-pin__input:focus ~ .linked-pin__box[data-next] {
     border-color: var(--md-primary);
-    outline: 2px solid color-mix(in srgb, var(--md-primary) 45%, transparent);
+    outline: var(--app-focus-ring-width) solid color-mix(in srgb, var(--md-focus-ring) 45%, transparent);
 }
 .linked-pin[data-invalid] .linked-pin__box { border-color: var(--md-error); }
 .linked-pin__input:disabled ~ .linked-pin__box { opacity: 0.55; }

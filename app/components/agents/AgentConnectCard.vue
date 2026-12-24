@@ -4,6 +4,7 @@ import { computed, nextTick, ref, useId, watch } from 'vue';
 import { useIcon } from '~/composables/useIcon';
 import AgentAvatar from './AgentAvatar.vue';
 import AgentCommand from './AgentCommand.vue';
+import './agent-rows.css';
 import { isInstalling } from '~/features/desktop/useInstalls';
 import type { DetectedAgentCard } from '~~/shared/agents/types';
 import type { InstallState } from '../../../packages/agent-link/src/contract';
@@ -89,7 +90,6 @@ const progress = computed(() => props.install?.progress === undefined ? undefine
 const facts = computed(() => {
     const account = props.card.billingAccountSummary?.replace(/^Managed by your agent · /, '');
     return [
-        ['Computer', props.card.hostName],
         ['Account', account?.replace(/^./, letter => letter.toUpperCase())],
         ['Privacy', props.card.dataDestinationSummary],
         ['Access', props.card.effectiveAccessSummary],
@@ -114,7 +114,7 @@ function connect() {
 
 <template>
     <article ref="row" class="connect-row" :class="{ 'connect-row--installing': installing }" :aria-labelledby="`${ids}-title`">
-        <header class="connect-row__header">
+        <header class="connect-row__header agent-wide-row">
             <AgentAvatar class="connect-row__avatar" :agent-key="card.agentKey"
                 :sleeping="presence ? !presence.online : needsSetup && !installing" />
             <h3 :id="`${ids}-title`" class="connect-row__title" :title="fullName">{{ fullName }}</h3>
@@ -209,7 +209,6 @@ function connect() {
 .connect-row__title { grid-area: title; align-self: end; margin: 0; font-size: 1rem; font-weight: 600; line-height: 1.3; overflow-wrap: break-word; }
 .connect-row__summary { grid-area: summary; align-self: start; margin: 0; font-size: 0.8125rem; line-height: 1.4; color: var(--md-on-surface-variant); overflow-wrap: anywhere; }
 .connect-row__warning { width: 0.875rem; height: 0.875rem; margin-inline-end: 0.25rem; vertical-align: -0.125rem; color: var(--md-error); }
-.connect-row__header:hover { box-shadow: -0.5rem 0 var(--md-surface-hover), 0.5rem 0 var(--md-surface-hover); background: var(--md-surface-hover); }
 /* Stretch the disclosure over the header, keeping the separate action above it. */
 .connect-row__details { position: static; scale: none !important; grid-area: details; align-self: center; }
 .connect-row__details::after { content: ''; position: absolute; inset: 0; cursor: pointer; }
@@ -229,10 +228,10 @@ function connect() {
     bottom: 0.25rem;
     height: 2px;
     overflow: hidden;
-    border-radius: 999px;
+    border-radius: var(--app-radius-pill, 9999px);
     background: color-mix(in srgb, var(--md-primary) 16%, transparent);
 }
-.connect-row__progress span { display: block; height: 100%; border-radius: inherit; background: var(--md-primary); transition: inline-size 400ms ease; }
+.connect-row__progress span { display: block; height: 100%; border-radius: inherit; background: var(--md-primary); transition: inline-size var(--app-motion-duration-slow, 400ms) var(--app-motion-easing-standard, ease); }
 .connect-row__progress-unknown { width: 35%; }
 @media (prefers-reduced-motion: no-preference) {
     .connect-row__progress-unknown { animation: connect-row-working 1.6s ease-in-out infinite; }

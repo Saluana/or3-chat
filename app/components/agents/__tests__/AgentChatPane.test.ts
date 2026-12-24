@@ -210,6 +210,23 @@ describe('agent transcript', () => {
         expect(wrapper.get('[data-msg-id="u2"]').text()).toContain('Unfinished');
     });
 
+    it('looks like a conversation, not a new chat, while one with a past is read', async () => {
+        const connector = fakeConnector();
+        connector.snapshot.threads[0]!.updatedAt = connector.snapshot.threads[0]!.createdAt + 1;
+        let answer!: (value: unknown) => void;
+        const session = createAgentSession({ transport: connector.transport });
+        setAgentSession(session);
+        await session.connect();
+        connector.on(`GET /api/threads/${THREAD}/messages`, () => new Promise(done => { answer = done; }));
+        const wrapper = mount(AgentChatPane, { props: { recordId: THREAD, paneId: 'pane' }, global: { stubs: { AgentAvatar: true } } });
+        await flushPromises();
+        expect(wrapper.text()).toContain('Loading conversation…');
+        expect(wrapper.text()).not.toContain('Message Hermes');
+        answer({ messages: [], turns: [], approvals: [], queue: [], partials: [] });
+        await flushPromises();
+        expect(wrapper.text()).toContain('Message Hermes');
+    });
+
     it('keeps one reply as the pending row streams, then reconciles the saved message IDs', async () => {
         const { wrapper, session, connector } = await openPane(0);
         expect(wrapper.text()).toContain('Message Hermes');

@@ -41,7 +41,8 @@ type BannerActionId = 'retry' | 'reconnect' | 'check' | 'acknowledge' | 'sign_in
 export interface BannerCopy {
     tone: 'info' | 'warning' | 'error';
     title: string;
-    detail: string;
+    /** Only what the title and button don't already say. */
+    detail?: string;
     action?: { id: BannerActionId; label: string };
     secondary?: { id: BannerActionId; label: string };
 }
@@ -55,7 +56,6 @@ export function bannerCopy(
     switch (state.kind) {
         case 'reconnecting':
             return { tone: 'info', title: 'Reconnecting to the local connector…',
-                detail: 'Your draft is here.',
                 action: { id: 'retry', label: 'Retry now' } };
         case 'relink':
             return { tone: 'warning', title: 'Link this browser again',
@@ -64,7 +64,6 @@ export function bannerCopy(
             return {
                 tone: 'warning',
                 title: `${agentName} is offline`,
-                detail: 'Your draft is kept here. Reconnect to continue.',
                 action: state.reconnectable
                     ? { id: 'reconnect', label: 'Reconnect' }
                     : { id: 'retry', label: 'Try again' },
@@ -85,22 +84,19 @@ export function bannerCopy(
             return {
                 tone: 'info',
                 title: `${agentName} is paused`,
-                detail: 'Nothing new is sent while paused. Your draft is kept here.',
                 action: { id: 'resume', label: 'Resume' },
             };
         case 'sign_in':
             if (state.signingIn) return {
                 tone: 'info',
                 title: `Finish signing in to ${agentName}`,
-                detail: `Use the browser page it opened on ${hostName}. Your draft stays here.`,
+                detail: `Use the browser page it opened on ${hostName}.`,
                 action: { id: 'cancel_sign_in', label: 'Cancel' },
             };
             return {
                 tone: 'warning',
                 title: `${agentName} needs you to sign in again`,
-                detail: state.command
-                    ? `Run this on ${hostName}. Your draft stays here.`
-                    : 'Your draft stays here.',
+                detail: state.command && `Run this on ${hostName}.`,
                 action: state.command
                     ? { id: 'reconnect', label: 'Check again' }
                     : { id: 'sign_in', label: 'Sign in' },
@@ -126,7 +122,7 @@ export function bannerCopy(
             return {
                 tone: 'info',
                 title: `${agentName} is disconnected`,
-                detail: `Nothing new is sent. Connect it again from Add agent on ${hostName}.`,
+                detail: `Connect it again from Add agent on ${hostName}.`,
             };
     }
 }

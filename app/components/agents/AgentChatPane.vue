@@ -13,6 +13,7 @@ import { isMobile } from '~/state/global';
 import ChatInputDropper from '~/components/chat/ChatInputDropper.vue';
 import AgentApprovalCard from './AgentApprovalCard.vue';
 import AgentAvatar from './AgentAvatar.vue';
+import AgentChatSkeleton from './AgentChatSkeleton.vue';
 import AgentFolderControl from './AgentFolderControl.vue';
 import { agentPresence } from './agent-presence';
 import AgentPlan from './AgentPlan.vue';
@@ -279,9 +280,17 @@ watch([started, composer, viewActive], async () => {
 }, { immediate: true, flush: 'post' });
 
 const pane = Symbol(props.paneId);
-watch(() => viewActive.value ? thread.value?.id : undefined, id => {
+/** A chat with a past looks like one while it is read, not like a new one. */
+const opening = ref<string>();
+const loading = computed(() => {
+    const chat = thread.value;
+    return !!chat && opening.value === chat.id && !session.state.messages[chat.id] && chat.updatedAt > chat.createdAt;
+});
+watch(() => viewActive.value ? thread.value?.id : undefined, async id => {
     resetArrival();
-    void session.openThread(id ?? null, pane);
+    opening.value = id;
+    await session.openThread(id ?? null, pane);
+    if (opening.value === id) opening.value = undefined;
 }, { immediate: true });
 function onVisibility() {
     if (!document.hidden && viewActive.value && thread.value) void session.openThread(thread.value.id, pane);
@@ -375,6 +384,9 @@ watch(() => last.value?.id, (id, previous) => {
                     </template>
                 </template>
             </ChatTranscript>
+            <div v-else-if="loading" class="flex min-h-0 flex-1 flex-col justify-end overflow-hidden" :style="{ paddingBottom: inputHeight + 'px' }">
+                <AgentChatSkeleton />
+            </div>
             <div v-else class="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 px-4" :style="{ paddingBottom: inputHeight + 'px' }">
                 <template v-if="!working">
                     <p class="max-w-full truncate text-xl font-medium">Message {{ binding.displayName }}</p>
@@ -410,7 +422,7 @@ watch(() => last.value?.id, (id, previous) => {
             </div>
         </template>
         <LinkedPaneState v-else-if="linked" />
-        <p v-else class="m-auto text-sm" role="status">
+        <p v-else class="or3-loading-delay m-auto px-4 text-center text-sm text-(--md-on-surface-variant)" role="status">
             {{ session.state.status === 'connecting' ? 'Loading conversation…' : 'Open Agents in the sidebar to reconnect.' }}
         </p>
     </main>

@@ -1,5 +1,6 @@
 import { computed, ref } from 'vue';
 import { setActiveSidebarPage } from '~/composables/sidebar/useActiveSidebarPage';
+import { agentChatOpening } from './agentOpening';
 import { useAgentSession } from './useAgentSession';
 
 export const AGENT_PANE = 'or3-agents';
@@ -21,13 +22,18 @@ export function useAgentNavigation() {
         const epoch = session.scopeEpoch;
         const ticket = ++navigation;
         error.value = '';
-        const { ensurePaletteHostContext } = await import('~/composables/search/useCommandPalette');
-        const host = await ensurePaletteHostContext();
-        if (epoch !== session.scopeEpoch || ticket !== navigation) return;
-        const result = await host?.openPaneApp(AGENT_PANE, threadId, 'active');
-        if (!result?.ok && epoch === session.scopeEpoch && ticket === navigation) {
-            error.value = 'Couldn’t open this conversation. Try again.';
-            await setActiveSidebarPage('sidebar-agents');
+        agentChatOpening.value = true;
+        try {
+            const { ensurePaletteHostContext } = await import('~/composables/search/useCommandPalette');
+            const host = await ensurePaletteHostContext();
+            if (epoch !== session.scopeEpoch || ticket !== navigation) return;
+            const result = await host?.openPaneApp(AGENT_PANE, threadId, 'active');
+            if (!result?.ok && epoch === session.scopeEpoch && ticket === navigation) {
+                error.value = 'Couldn’t open this conversation. Try again.';
+                await setActiveSidebarPage('sidebar-agents');
+            }
+        } finally {
+            if (ticket === navigation) agentChatOpening.value = false;
         }
     }
 
