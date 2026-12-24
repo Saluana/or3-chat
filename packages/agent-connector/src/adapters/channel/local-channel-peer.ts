@@ -8,8 +8,8 @@ import { isRecord } from '../../contracts/index.ts'
 import { lstat, readFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import { ChannelError, ChannelTransportError } from './channel-contract.ts'
-import type { ChannelErrorCode, ChannelReplyLookup, ChannelReplyResult } from './channel-contract.ts'
+import { ChannelError, ChannelTransportError, isChannelErrorCode } from './channel-contract.ts'
+import type { ChannelReplyLookup, ChannelReplyResult } from './channel-contract.ts'
 import type { ChannelPeerDiagnostics, OpenClawChannelPeer } from './openclaw-channel-adapter.ts'
 
 export const CHANNEL_PEER_PATH = '/or3-channel/v1/'
@@ -63,7 +63,7 @@ export async function createLocalChannelPeer(
   const file = localChannelPeerFile(profileId, options.homeDir)
   await discover(file)
 
-  async function call<T>(operation: string, input: unknown): Promise<T> {
+  async function call<T>(operation: string, input: unknown, signal?: AbortSignal): Promise<T> {
     let target: { url: string; secret: string }
     try {
       target = await discover(file)
@@ -73,14 +73,30 @@ export async function createLocalChannelPeer(
     let response: Response
     let body: unknown
     try {
+      const timeout = AbortSignal.timeout(operation === 'events' ? 30_000 : options.timeoutMs ?? 30_000)
       response = await fetch(target.url + CHANNEL_PEER_PATH + operation, {
         method: 'POST',
         headers: { authorization: `Bearer ${target.secret}`, 'content-type': 'application/json' },
         body: JSON.stringify(input),
         redirect: 'error',
-        signal: AbortSignal.timeout(options.timeoutMs ?? 30_000),
+        signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
       })
-      body = await response.json()
+      // Bound even chunked responses before parsing untrusted JSON.
+      const reader = response.body?.getReader()
+      if (!reader) throw offline()
+      const chunks: Uint8Array[] = []
+      let remaining = 4 * 1024 * 1024
+      for (;;) {
+        const chunk = await reader.read()
+        if (chunk.done) break
+        remaining -= chunk.value.length
+        if (remaining < 0) {
+          await reader.cancel()
+          throw offline()
+        }
+        chunks.push(chunk.value)
+      }
+      body = JSON.parse(Buffer.concat(chunks).toString('utf8'))
     } catch (error) {
       // A refused connection cannot have delivered anything. Anything else might have.
       const refused = (error as { cause?: { code?: unknown } }).cause?.code === 'ECONNREFUSED'
@@ -91,14 +107,14 @@ export async function createLocalChannelPeer(
     if ([400, 401, 403, 404].includes(response.status)) {
       throw new ChannelTransportError('The agent refused the request', false)
     }
-    if (response.status === 422 && isRecord(body) && isRecord(body.error) && typeof body.error.code === 'string') {
-      throw new ChannelError(body.error.code as ChannelErrorCode, 'The agent refused the request')
+    if (response.status === 422 && isRecord(body) && isRecord(body.error) && isChannelErrorCode(body.error.code)) {
+      throw new ChannelError(body.error.code, 'The agent refused the request')
     }
     throw new ChannelTransportError('The agent could not complete the request', true)
   }
 
   return {
-    describe: () => call('describe', { callbackOrigin }),
+    describe: () => call('describe', { callbackOrigin, features: ['media'] }),
     async resolveSessionKey(input) {
       return (await call<{ sessionKey: string }>('resolve-session', input)).sessionKey
     },
@@ -108,7 +124,11 @@ export async function createLocalChannelPeer(
     deliverReply: (reply) => call<ChannelReplyResult>('reply', reply),
     lookupReply: (bindingId, requestId) => call<ChannelReplyLookup>('reply-status', { bindingId, requestId }),
     diagnostics: () => call<ChannelPeerDiagnostics>('diagnostics', {}),
-    pendingApprovals: (input) => call<{ approvals: unknown }>('approvals', input),
+    pendingApprovals: (input, signal) => call('approvals', input, signal),
+    events: (input, signal) => call('events', input, signal),
+    stop: (input) => call('stop', input),
+    settings: (input) => call('settings', input),
+    answer: (input) => call('answer', input),
     decideApproval: (input) => call<{ status: 'accepted' | 'rejected' }>('decide', input),
     async flushQueue() {
       await call('flush', { callbackOrigin })

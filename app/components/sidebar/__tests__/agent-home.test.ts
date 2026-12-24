@@ -37,3 +37,16 @@ describe('Home agent history', () => {
         expect(homeHistory([], list, [], '', false)).toEqual([]);
     });
 });
+
+it('keeps draft, renamed, and active empty chats without using draft text for rename', async () => {
+    const { createAgentSession } = await import('~/composables/agents/useAgentSession');
+    const session = createAgentSession({ transport: null });
+    session.state.activeThreadId = 'active';
+    session.setDraft('draft', { text: '', attachments: [{}], largeTexts: [] });
+    const list = [agentThread({ id: 'draft' }), agentThread({ id: 'active' }), agentThread({ id: 'locked', titleLocked: true }), agentThread()];
+    expect(homeHistory([], list, bindings, '', false, false, new Set(), session)).toMatchObject([
+        { id: 'draft', title: 'Draft', chatTitle: 'New chat' }, { id: 'active' }, { id: 'locked' },
+    ]);
+    expect(homeHistory([], [...threads, ...list], bindings, '', false, false, new Set(), session)
+        .map(item => item.id)).toContain('active');
+});

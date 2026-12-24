@@ -41,9 +41,9 @@ const more = computed(() => props.items.length - shown.value.length);
 
 <style scoped>
 .needs-you {
-    border: var(--md-border-width, 1px) solid var(--md-outline-variant);
-    border-radius: var(--md-border-radius-large, 0.75rem);
-    background: var(--md-surface-container-low, var(--md-surface));
+    border: var(--md-border-width) solid var(--md-outline-variant);
+    border-radius: var(--md-border-radius-large);
+    background: var(--md-surface-container-low);
     padding: 0.5rem;
 }
 .needs-you__title {
@@ -57,7 +57,7 @@ const more = computed(() => props.items.length - shown.value.length);
 }
 .needs-you__count {
     min-width: 1.25rem;
-    border-radius: 999px;
+    border-radius: var(--app-radius-pill, 9999px);
     background: var(--md-primary);
     color: var(--md-on-primary);
     padding: 0 0.375rem;
@@ -73,7 +73,7 @@ const more = computed(() => props.items.length - shown.value.length);
     align-items: flex-start;
     gap: 0.5rem;
     padding: 0.375rem 0.25rem;
-    border-radius: var(--md-border-radius-small, 0.5rem);
+    border-radius: var(--md-border-radius-small);
     text-align: start;
     color: var(--md-on-surface);
 }
@@ -82,7 +82,7 @@ const more = computed(() => props.items.length - shown.value.length);
 .needs-you__icon { flex: none; width: 1rem; height: 1rem; margin-top: 0.125rem; color: var(--md-primary); }
 .needs-you__row[data-kind='approval'] .needs-you__icon,
 .needs-you__row[data-kind='needs_auth'] .needs-you__icon,
-.needs-you__row[data-kind='uncertain_turn'] .needs-you__icon { color: var(--md-warning, #b45309); }
+.needs-you__row[data-kind='uncertain_turn'] .needs-you__icon { color: var(--md-warning); }
 .needs-you__copy { display: flex; min-width: 0; flex-direction: column; }
 .needs-you__label { font-size: 0.8125rem; font-weight: 500; }
 .needs-you__detail, .needs-you__host {

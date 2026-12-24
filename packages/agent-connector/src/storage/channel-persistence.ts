@@ -6,6 +6,7 @@ import type {
     PersistedChannelEvent,
     ChannelNotice,
 } from '../adapters/channel/index.ts';
+import { fileInfo, type ChannelFileInfo } from '../adapters/channel/channel-contract.ts';
 import type { ChannelInboundEvent } from '../contracts/index.ts';
 import { requireCondition as check } from './host-store.ts';
 import type { JournalStore } from './journal-store.ts';
@@ -79,14 +80,17 @@ export class SqliteChannelPersistencePort implements ChannelPersistencePort {
             this.active(event);
             const { bindingId, eventId, conversationId, sessionKey, replyToRequestId } = event;
             check(event.senderBindingId === bindingId && event.trust === 'untrusted');
-            const old = this.store.channelRecord<ChannelInboundRecord>('inbound', bindingId, eventId);
+            const { media, ...envelope } = event;
+            const mediaInfo = media?.map(fileInfo);
+            const old = this.store.channelRecord<ChannelInboundRecord & { mediaInfo?: ChannelFileInfo[] }>('inbound', bindingId, eventId);
             if (old) {
                 const same =
                     old.conversationId === conversationId &&
                     old.content.text === event.content.text &&
                     old.sessionKey === sessionKey &&
                     old.replyToRequestId === replyToRequestId &&
-                    old.turnOutcome === event.turnOutcome;
+                    old.turnOutcome === event.turnOutcome &&
+                    JSON.stringify(old.mediaInfo) === JSON.stringify(mediaInfo);
                 return { persisted: false, duplicate: same, conflict: !same };
             }
             const route = this.store.channelRecord<ChannelConversationRoute>('route', bindingId, conversationId);
@@ -96,14 +100,15 @@ export class SqliteChannelPersistencePort implements ChannelPersistencePort {
                 eventId,
                 conversationId,
                 content: event.content.text,
-                title: event.content.text.trim().split(/\r?\n/)[0].slice(0, 100),
+                title: event.content.text.trim().split(/\r?\n/)[0].slice(0, 100) || media?.[0]?.name.slice(0, 100) || 'New chat',
+                media: media?.map((file, i) => ({ ...file, sizeBytes: mediaInfo![i].sizeBytes })),
                 timestamp: event.timestamp,
                 replyToRequestId,
                 turnOutcome: event.turnOutcome,
             });
             // Already delivered once, to a conversation the owner has since deleted.
             if (result.duplicate) return { persisted: false, duplicate: true, conflict: false };
-            this.store.putChannelRecord('inbound', bindingId, eventId, event);
+            this.store.putChannelRecord('inbound', bindingId, eventId, { ...envelope, mediaInfo });
             return { persisted: true, duplicate: false };
         });
     }
@@ -160,6 +165,7 @@ export class SqliteChannelPersistencePort implements ChannelPersistencePort {
                 prior &&
                     prior.conversationId === record.conversationId &&
                     prior.text === record.text &&
+                    JSON.stringify(prior.attachments) === JSON.stringify(record.attachments) &&
                     prior.remoteSessionKey === record.remoteSessionKey,
             );
             this.store.putChannelRecord('reply', record.bindingId, record.requestId, record);

@@ -300,7 +300,7 @@ test('cookie theft does not bootstrap either secret, pairing is disabled and tic
         assert.deepEqual(await res.json(), {
             code: 'remote_access_disabled',
             message:
-                'Remote phone pairing is disabled in the Phase 1 local preview until independent remote transport review is complete.',
+                'Remote device pairing is disabled in the Phase 1 local preview until independent remote transport review is complete.',
         });
     }
     const ticket = async () =>

@@ -32,9 +32,11 @@ Only link a local OR3 app and plugins you trust. Code running in that browser or
 
 Select **Agents** below **Projects**, then **Add agent**. Turn on Agents if prompted and choose **Connect**. The connector detects installed agents and uses their existing account settings.
 
-Home mixes your five most recent agent conversations with chats and documents by last activity. Select a bird or conversation title to reopen the thread. Search Home by title or agent name to find older conversations. Empty new chats stay in Agents.
+Home mixes your five most recent agent conversations with chats and documents by last activity. Select a bird or title to reopen the chat. Search Home by title or agent name to find older conversations. Empty chats aren’t listed unless one is open.
 
-Select an agent’s bird or name to open its latest conversation in an OR3 tab. The bird appears on Home, in the workspace tab and above the chat. Birds blink and glance around independently. Closed eyes and floating Zs mean the agent is unavailable. Check its status in **Agents** to see why. The bird wakes when it reconnects. With reduced motion enabled, the awake and sleeping poses stay still. The row shows a preview of the latest message when connected. If the agent has several conversations, select the arrow beside its name to see them all. With one connected agent, **+ → New agent thread** starts a conversation directly. With several, choose the plus beside the agent you want. Use the workspace tabs to switch between chats, documents and agents.
+Agents stay in the order you added them. Select an agent’s bird or name to open its latest conversation in an OR3 tab. The bird appears on Home, in the workspace tab and above the chat. Birds blink and glance around independently. Closed eyes and floating Zs mean the agent is unavailable. Check its status in **Agents** to see why. The bird wakes when it reconnects. With reduced motion enabled, the awake and sleeping poses stay still. The row shows a preview of the latest message when connected. If the agent has several conversations, select the arrow beside its name to see them all. Search in **Agents** opens the matching conversations and highlights what matched. It covers titles and recent messages.
+
+To start a chat, select the **+** beside an agent. You can also open the main **+** menu and pick one under **Agents**. With one connected agent, the menu shows it directly. If you already have an empty chat with that agent, OR3 opens it instead of adding another. A chat with unsent text is marked **Draft**. Drafts last until you close or reload the tab. Use the workspace tabs to switch between chats, documents and agents.
 
 The first message gives a new conversation its initial title. When Hermes or Codex supplies a title it appears in the workspace tab and in the agent’s conversation list. This leaves the agent’s name unchanged.
 
@@ -46,7 +48,7 @@ Select the model name near **Send** to switch models or change **Reasoning effor
 
 Type **/** at the start of a message to browse the connected agent’s commands. Keep typing to filter the list. Use ↑ and ↓ to move, Tab to insert, or Esc to dismiss. You can also tap a command. Add any arguments and send it like a message. OR3 asks before commands such as `/reset`, `/undo` or `/logout`. Hermes’s `/steer` and `/queue` are not listed. Write another message while it works instead.
 
-Codex and Hermes conversations start in a separate OR3 folder. To work somewhere else, open the chat’s settings before your first message and select **Change** beside **Folder**. A folder picker opens on the computer running the connector. New conversations with that agent then start in the same folder, and **Reset** returns to the OR3 folder. Your home folder, the top of the disk and OR3’s private data can’t be chosen. Once a conversation starts it keeps its folder, and so do its forks. Choosing a folder doesn’t change the agent’s permissions. If no picker can open, run the command shown there instead. It sets the folder for new conversations.
+Codex and Hermes conversations start in a separate OR3 folder. To work somewhere else, select the folder shown in the empty chat before your first message. You can also change it in the chat’s settings. A folder picker opens on the computer running the connector. New conversations with that agent then start in the same folder, and **Reset** returns to the OR3 folder. Your home folder, the top of the disk and OR3’s private data can’t be chosen. Once a conversation starts it keeps its folder, and so do its forks. Choosing a folder doesn’t change the agent’s permissions. If no picker can open, run the command shown there instead. It sets the folder for new conversations.
 
 Select the **shield** beside the composer settings to see the session’s permission mode. Codex offers file, network and approval controls. Hermes controls approval for edits. Review the selected mode and working folder, then choose **Change permissions** to apply it. A less restrictive mode may let the agent take actions without asking you first.
 
@@ -64,7 +66,7 @@ Open tabs share chat and agent changes, replies and approval requests. Reloading
 
 Scroll up to read earlier messages while the agent works. New text and images won’t pull you back down. Select the down arrow above the composer to jump to the latest reply and follow it again.
 
-You can write another message while the agent works. **Send** queues messages in order above the composer. When the agent supports it and no other message is queued, choose **Steer now** to add instructions to the current reply. Slash commands always wait. Edit or remove queued messages above the composer. **Undo** returns a removed message to the queue and holds it until you choose **Send**. The connector keeps waiting messages encrypted on your computer and sends them itself, so you can reload or close the tab. If the reply is stopped or fails, its result is uncertain, or the connector restarts, OR3 holds what was waiting until you choose **Send**. After an uncertain result, sending a message also continues the conversation without checking that result. A message that couldn’t be sent, for example because sign-in expired, goes back to the same place. **Stop** stays beside **Send** throughout. You can stop a request while its session opens. If the agent can’t confirm a stop, check the chat before trying again.
+You can write another message while the agent works. **Send** queues messages in order above the composer. When the agent supports it and no other message is queued, choose **Add to current reply** to give it the instructions straight away. Slash commands always wait. Edit or remove queued messages above the composer. **Undo** returns a removed message to the queue and holds it until you choose **Send**. The connector keeps waiting messages encrypted on your computer and sends them itself, so you can reload or close the tab. If the reply is stopped or fails, its result is uncertain, or the connector restarts, OR3 holds what was waiting until you choose **Send**. After an uncertain result, sending a message also continues the conversation without checking that result. A message that couldn’t be sent, for example because sign-in expired, goes back to the same place. **Stop** stays beside **Send** throughout. You can stop a request while its session opens. If the agent can’t confirm a stop, check the chat before trying again.
 
 When an agent shares its thinking, it appears in a collapsed section above the reply, as in regular chat. It is stored encrypted with the conversation and stays available after a reload. Very long thinking is cut short. Agents that share none show only the indicator.
 
@@ -76,13 +78,13 @@ When Codex reports subagents, expand the subagent count to see their names and p
 
 To rename an agent, open its chat, choose the settings button beside the paperclip, then select the pencil next to its name and **Save**. The name applies to all of that agent’s conversations on this computer. Its profile and sign-in stay the same.
 
-Use the **paperclip** to choose files, drop them on the composer, or paste a screenshot. Review or remove attachments before sending. Agents that accept images can receive up to 5 MB in total per message in the formats shown by the picker. The connector stores new uploads and supported files returned by the agent encrypted on this computer. Select an image in chat to enlarge it, or use the download link below a file. Earlier uploads show only their filenames. The agent and its provider may keep their own copies. Small TXT, Markdown, CSV, JSON and log files are included as ordinary message text and count toward the 64,000-character message limit.
+Use the **paperclip** to choose files, drop them on the composer, or paste a screenshot. Review or remove attachments before sending. Agents that accept images can receive up to 5 MB in total per message in the formats shown by the picker. The connector stores new uploads and supported files returned by the agent encrypted on this computer. Select an image in chat to enlarge it, or use the download link below a file. Earlier uploads show only their filenames. The agent and its provider may keep their own copies. Small TXT, Markdown, CSV, JSON and log files are included as ordinary message text and count toward the 64,000-character message limit. OpenClaw receives them as files instead.
 
 ACP replies can include images, playable audio and video, and downloadable documents (up to 16 files and 10 MB combined per reply). OR3 can also recover earlier Codex images when the original PNG is still in the matching session folder. A path or URL in a reply does not give OR3 permission to open it.
 
 Choose **Copy** below a message to copy its text. **Edit as new message** puts your earlier text in the composer. Reattach any images you want to send again.
 
-Each card shows the folder the agent works in, whose account pays for it, where your messages go, and what it can do. Read **Can do** first: an agent keeps the file, command and network access its own setup already has. The separate OR3 working folder is not a sandbox. A card also shows the installed version when the connector can read it, with a warning if that version's compatibility isn't verified.
+Each agent has one row with one button: **Connect**, **Sign in**, **Set up** or **Open chat**. An agent uses its own account and keeps the file, command and network access its own setup already has. Select the arrow for details: the account, where your messages go, what the agent can access, the folder it works in and its version, with a note if OR3 hasn’t been checked with that version. The separate OR3 working folder is not a sandbox.
 
 | Agent | What you need |
 | --- | --- |
@@ -104,22 +106,36 @@ openclaw gateway restart
 
 If your `plugins.allow` list is set, add `or3-runs` to it without replacing the others. Then choose **Connect** on the OpenClaw card. No address or token is entered.
 
-You can start a conversation yourself: choose **New agent thread** and write to OpenClaw while it is connected. OpenClaw can also send you one, such as a scheduled briefing, and you reply inside it. Each conversation has its own OpenClaw session. Messages are text only. When OpenClaw needs permission for something, OR3 shows the same permission card as for other agents. If you connected before OR3 supported this, install the plugin again, then restart the gateway and the connector.
+You can start a conversation yourself: start a **New chat** and write to OpenClaw while it is connected. OpenClaw can also send you one, such as a scheduled briefing, and you reply inside it. Each conversation has its own OpenClaw session. When OpenClaw needs permission for something, OR3 shows the same permission card as for other agents.
 
-The channel has not yet been proven with a real agent turn on a live gateway.
+With the current plugin you also get:
 
-If a card says one step is left, do that step yourself, then choose **Check again**. **Agent detection unavailable** means the connector couldn't check at all, which is different from finding no agents.
+- Replies, thinking and tool activity as they happen, and **Stop**.
+- The model and **Reasoning effort** picker. Your choice applies to this chat only.
+- The **/** menu with everyday commands such as `/model`, `/think`, `/status` and `/compact`, and your skills.
+- Files both ways, up to 5 MB in total per message. You can send images, PDFs and text files. Files OpenClaw sends back appear in the chat.
+- OpenClaw’s questions as cards.
+
+Commands that approve actions, open a shell or change OpenClaw’s setup don’t run from chat, so a message can never raise its own permissions. Use them on the computer running OpenClaw. A refused command isn’t sent. Its text stays in the composer, and a note above it says why. Instead of `/new` or `/reset`, start a **New chat**.
+
+If you connected with an older plugin, install it again with the commands above, then restart the connector. Until then the chat keeps working, with finished text replies and permission cards.
+
+If OpenClaw restarts in the middle of a reply, it picks the work up again and the answer arrives in the same chat.
+
+The channel has been tested with a live OpenClaw 2026.12.19 gateway and a scripted model. It has not yet been tested with a real model provider.
+
+If a row says **Set up**, select it for the steps, do them yourself, then choose **Check again**. **Agent detection unavailable** means the connector couldn't check at all, which is different from finding no agents.
 
 ## Chat, approvals and questions
 
 Type a message and press **Enter** or **Send**. On a phone-sized screen, **Enter** adds a new line. Replies appear as the agent writes them.
 
-Sometimes the agent stops and asks you something:
+Sometimes the agent stops and asks you something. The request appears at the end of the conversation:
 
-- A **Permission request** is asking to do something. It shows the action and the exact target, such as the command or file. Choose **Allow once** or **Deny**, or type a short reply such as "yes", "go ahead" or "no". The agent's own wording appears under each button. Allowing once never grants standing access.
-- A **Question** just wants an answer. It appears at the end of the conversation and leaves one line behind once it is closed. Answering it gives no permission. It may be a set of choices or a short form. Tap a choice, write your own answer where there is room for one, or choose **Skip**. Codex sometimes asks and carries on without waiting. That question stays for up to a week, also after the reply ends or the connector restarts, and your answer is sent as your next message. **Stop** takes back the questions of the reply it stops. Don’t type passwords or keys into a form, because the agent and its provider receive the answer.
+- A **Permission request** is asking to do something. It shows the action and the exact target, such as the command or file. Choose **Allow once** or **Deny**, or type a short reply such as "yes", "go ahead" or "no". Allowing once never grants standing access.
+- A **Question** just wants an answer. It leaves one line behind once it is closed. Answering it gives no permission. It may be a set of choices or a short form. Tap a choice, write your own answer where there is room for one, or choose **Skip**. Codex sometimes asks and carries on without waiting. That question stays for up to a week, also after the reply ends or the connector restarts, and your answer is sent as your next message. **Stop** takes back the questions of the reply it stops. Don’t type passwords or keys into a form, because the agent and its provider receive the answer.
 
-A typed reply answers the permission request that is open above the message box, and the agent never sees the words. It counts only when it is the whole message. "Yes, but use the other folder" goes to the agent as an ordinary message. When several requests are open, use their buttons. If a request appears while you are already typing, OR3 asks you to check it and send your reply again.
+A typed reply answers the open permission request while its card is on screen, and the agent never sees the words. If you have scrolled away, OR3 takes you to the card first. It counts only when it is the whole message. "Yes, but use the other folder" goes to the agent as an ordinary message. When several requests are open, use their buttons. If a request appears while you are already typing, OR3 asks you to check it and send your reply again.
 
 Only these cards can be approved. A message that says it is an approval request is only text, and replying "yes" to it approves nothing. A request nobody answers expires and nothing is allowed.
 
@@ -129,7 +145,7 @@ Not every agent action asks first. Each agent decides what needs permission.
 
 OR3 never sends a message again on its own.
 
-If the agent can’t resume a conversation, choose **Start fresh session**. The old chat stays in the sidebar. In the new one, the agent starts without earlier messages, and nothing is sent automatically.
+If the agent can’t resume a conversation, choose **Start a new chat**. The old chat stays in the sidebar. In the new one, the agent starts without earlier messages, and nothing is sent automatically.
 
 If the connector is running and an individual agent stays offline, select **Reconnect** beside its name. If Codex is signed out, select **Sign in** and finish on the ChatGPT page that opens on that computer. Your draft stays in place, and OR3 never sees your password or key. If OR3 can’t open the page, or for Hermes, copy the command shown, run it in a terminal on that computer, then select **Check again**. If the first message was rejected before the agent accepted it, retry in the same conversation after reconnecting. If delivery is uncertain, keep the tab open and choose **Check result** before deciding whether to send again.
 
@@ -148,5 +164,5 @@ If the connector is running and an individual agent stays offline, select **Reco
 
 ## Not in this preview
 
-- **Phone access.** **Link my phone** is disabled until an independent review of the remote connection is finished.
+- **Access from your other devices.** **Link your device** is disabled until an independent review of the remote connection is finished.
 - Connections from hosted OR3 sites.

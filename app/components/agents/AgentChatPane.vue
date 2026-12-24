@@ -13,6 +13,7 @@ import { isMobile } from '~/state/global';
 import ChatInputDropper from '~/components/chat/ChatInputDropper.vue';
 import AgentApprovalCard from './AgentApprovalCard.vue';
 import AgentAvatar from './AgentAvatar.vue';
+import AgentFolderControl from './AgentFolderControl.vue';
 import { agentPresence } from './agent-presence';
 import AgentPlan from './AgentPlan.vue';
 import AgentToolActivity from './AgentToolActivity.vue';
@@ -34,8 +35,8 @@ const { $theme } = useNuxtApp();
 const composerShell = computed(() => getComposerShell($theme.activeTheme.value));
 const props = defineProps<{ recordId?: string | null; paneId: string; tabId?: string }>();
 const session = useAgentSession();
-const { openAgentThread } = useAgentNavigation();
-const { thread, binding, turn, working, approvals } = useAgentThreadIsolation(() => props.recordId ?? undefined);
+const { openAgentThread, started } = useAgentNavigation();
+const { thread, binding, turn, working, approvals, replyable } = useAgentThreadIsolation(() => props.recordId ?? undefined);
 const composer = ref<InstanceType<typeof ChatInputDropper>>();
 const container = ref<HTMLElement>();
 const { width, height } = useObservedElementSize(container);
@@ -51,15 +52,24 @@ const {
 } = viewport;
 defineExpose({ captureViewState, restoreViewState });
 const { enteringMessageKeys, animateMessages, resetArrival, onMessageArrivalEnd } = useMessageArrival();
-type Row = { id: string; message?: AgentMessage; question?: ApprovalRequest };
-const messageKey = (message: { id: string }) => message.id;
-const inputHeight = ref(DEFAULT_INPUT_HEIGHT);
+type Row = { id: string; key?: string; message?: AgentMessage; request?: ApprovalRequest };
+const messageKey = (row: Row) => row.key ?? row.id;
+const composerHeight = ref(DEFAULT_INPUT_HEIGHT);
+/** What goes above the composer lines up with it, whatever width the theme gives it. */
+const composerBox = computed<HTMLElement | undefined>(() => {
+    const root = composer.value?.$el as Node | undefined;
+    return (root instanceof Element ? root : root?.nextSibling) as HTMLElement | undefined;
+});
+const { width: composerWidth } = useObservedElementSize(composerBox, undefined, 'border-box');
+const notices = ref<HTMLElement>();
+const { height: noticesHeight } = useObservedElementSize(notices, undefined, 'border-box');
+const inputHeight = computed(() => Math.round(composerHeight.value + noticesHeight.value));
 const bottomPad = computed<number>((previous) => {
     if (!viewActive.value && previous !== undefined) return previous;
     return chatBottomPadding(inputHeight.value, height.value, isMobile.value);
 });
 function onInputResize({ height }: { height: number }) {
-    if (height > 0) inputHeight.value = height;
+    if (height > 0) composerHeight.value = height;
 }
 
 // Some adapters echo a native form as a Markdown list. Only hide an exact
@@ -119,30 +129,51 @@ const displayMessages = computed<AgentMessage[]>(() => {
         streaming: true,
     }];
 });
-const questions = computed(() => approvals.value.filter(approval => approval.kind === 'question'));
+/** A reply keeps the key it streamed under, so the saved one replaces it in place without being drawn again. */
+const replyKeys = computed(() => {
+    const keys = new Map<string, string>();
+    const seen = new Set<string>();
+    for (const { id, role, requestId } of displayMessages.value) {
+        if (role !== 'assistant' || !requestId || seen.has(requestId)) continue;
+        seen.add(requestId);
+        keys.set(id, `stream:${requestId}`);
+    }
+    return keys;
+});
+const waitingFor = computed(() => !approvals.value.length ? undefined : binding.value?.displayName +
+    (approvals.value.some(({ kind }) => kind === 'approval') ? ' needs your permission' : ' has a question'));
 /** A closed question leaves one line behind. An answer sent as a message, and Stop, already speak for themselves. */
 const closed = computed(() => session.state.approvals.filter(a => a.threadId === thread.value?.id && a.kind === 'question' &&
     a.status !== 'pending' && !(a.detached && a.status === 'answered') &&
     !(a.status === 'cancelled' && session.state.turns[a.requestId]?.state === 'cancelled')));
-const questionRow = (question: ApprovalRequest): Row => ({ id: `question:${question.approvalId}`, question });
-/** Open questions come last, so the newest text never pushes one out of reach. */
+const requestRow = (request: ApprovalRequest): Row => ({ id: `${request.kind}:${request.approvalId}`, request });
+/** Whatever is waiting for the owner comes last, so the newest text never pushes it out of reach. */
 const rows = computed<Row[]>(() => {
     const list = displayMessages.value;
     const result: Row[] = [];
     list.forEach((message, index) => {
-        result.push({ id: message.id, message });
+        result.push({ id: message.id, key: replyKeys.value.get(message.id), message });
         const { requestId } = message;
         if (requestId && !list.slice(index + 1).some(other => other.requestId === requestId))
-            result.push(...closed.value.filter(question => question.requestId === requestId).map(questionRow));
+            result.push(...closed.value.filter(question => question.requestId === requestId).map(requestRow));
     });
-    return [...result, ...questions.value.map(questionRow)];
+    return [...result, ...approvals.value.map(requestRow)];
 });
 const announcement = computed(() => {
     const name = binding.value?.displayName;
-    if (approvals.value.some(approval => approval.kind === 'approval')) return `${name} needs your permission`;
-    if (questions.value.length) return `${name} has a question`;
-    return waiting.value ? progress.value || `Waiting for ${name}` : '';
+    return waitingFor.value || (waiting.value ? progress.value || `Waiting for ${name}` : '');
 });
+/** A typed "yes" only counts for a request the owner can see. On a small screen the end of it is enough. */
+function showRequest(approvalId: string) {
+    const card = container.value?.querySelector(`[data-msg-id="${CSS.escape(`approval:${approvalId}`)}"] .approval`)?.getBoundingClientRect();
+    const list = container.value?.querySelector('.or3-scroll')?.getBoundingClientRect();
+    if (card && list) {
+        const end = list.bottom - inputHeight.value;
+        if (card.bottom > list.top && card.bottom <= end && (card.top >= list.top || card.height > end - list.top)) return true;
+    }
+    scroller.value?.scrollToBottom?.({ smooth: false });
+    return false;
+}
 async function decide(id: string, option: string, answers?: AgentAnswers) {
     const result = await session.decide(id, option, answers);
     if (!result.ok && result.error && !session.state.decisionErrors[id]) toast.add({ title: result.error, color: 'warning' });
@@ -158,7 +189,7 @@ function toUi(row: AgentMessage) {
     const cached = rendered.get(row);
     if (cached && cached.reasoning === reasoning) return cached.message;
     const message = ensureUiMessage({
-        id: row.id, role: row.role, text: row.content, pending: row.streaming, reasoning_text: reasoning ?? null,
+        id: replyKeys.value.get(row.id) ?? row.id, role: row.role, text: row.content, pending: row.streaming, reasoning_text: reasoning ?? null,
     });
     if (!row.streaming) rendered.set(row, { reasoning, message });
     return message;
@@ -187,7 +218,9 @@ const retainedImageRows = computed(() => {
     return images ? rows.length : 0;
 });
 const catalog = computed(() => session.state.modelCatalogs[scrollContentKey.value]);
-const canRetry = computed(() => catalog.value?.commands?.some(command => command.name === 'retry') ?? false);
+/** OpenClaw has no such command. There it could only be something of the owner's own. */
+const canRetry = computed(() => binding.value?.protocol !== 'channel' &&
+    !!catalog.value?.commands?.some(command => command.name === 'retry'));
 const presence = computed(() => agentPresence(session.state, binding.value));
 const actionsDisabled = computed(() => !viewActive.value || !!turn.value || !presence.value.online ||
     !!session.state.modelBusy[scrollContentKey.value]);
@@ -229,6 +262,14 @@ function closedAs({ approvalId, status, selectedOptionId, options, form }: Appro
     if (status !== 'answered') return 'Withdrawn';
     return session.state.answers[approvalId] || (!form && options.find(option => option.id === selectedOptionId)?.label) || 'Answered';
 }
+
+// Ready to type after starting a chat, even one that was already open. A phone's keyboard stays down.
+watch([started, composer, viewActive], async () => {
+    if (!started.value || started.value !== props.recordId || !composer.value || !viewActive.value) return;
+    started.value = undefined;
+    await nextTick();
+    if (finePointer.value) composer.value?.focus();
+}, { immediate: true, flush: 'post' });
 
 const pane = Symbol(props.paneId);
 watch(() => viewActive.value ? thread.value?.id : undefined, id => {
@@ -278,22 +319,23 @@ watch(() => last.value?.id, (id, previous) => {
                 mutation-mode="arbitrary"
                 :padding-bottom="bottomPad"
                 :input-height="inputHeight"
-                :tail-count="retainedImageRows + questions.length"
+                :tail-count="retainedImageRows + approvals.length"
                 :entering="enteringMessageKeys"
                 class="min-h-0 flex-1"
                 @prefetch-range="prefetchRange"
                 @arrival-end="onMessageArrivalEnd"
             >
-                <template #default="{ item: { message, question } }">
-                    <p v-if="question && question.status !== 'pending'" class="agent-answered">
-                        <span class="truncate">{{ question.summary }}</span>
-                        <span class="shrink-0">{{ closedAs(question) }}</span>
+                <template #default="{ item: { message, request } }">
+                    <p v-if="request && request.status !== 'pending'" class="agent-answered">
+                        <span class="truncate">{{ request.summary }}</span>
+                        <span class="shrink-0">{{ closedAs(request) }}</span>
                     </p>
-                    <AgentApprovalCard v-else-if="question" class="agent-question" :approval="question" :agent-name="binding.displayName"
-                        :draft="session.answerDraft(question.approvalId)"
-                        :busy="Boolean(session.state.deciding[question.approvalId])"
-                        :error="session.state.decisionErrors[question.approvalId]"
-                        @decide="(option, answers) => decide(question.approvalId, option, answers)" />
+                    <AgentApprovalCard v-else-if="request" class="agent-request" :approval="request" :agent-name="binding.displayName"
+                        :draft="request.kind === 'question' ? session.answerDraft(request.approvalId) : undefined"
+                        :busy="Boolean(session.state.deciding[request.approvalId])"
+                        :error="session.state.decisionErrors[request.approvalId]"
+                        :replyable="replyable?.approvalId === request.approvalId"
+                        @decide="(option, answers) => decide(request.approvalId, option, answers)" />
                     <template v-if="message">
                         <ChatMessage agent
                             :agent-attachment-names="message.media?.length ? undefined : message.attachmentNames"
@@ -305,7 +347,7 @@ watch(() => last.value?.id, (id, previous) => {
                             @fork="fork"
                             @reuse-text="composer?.reuseAgentText($event)">
                             <template #agent-media>
-                                <div v-if="message.media?.length" class="not-prose flex flex-wrap gap-3" :class="{ 'mt-3': message.content }">
+                                <div v-if="message.media?.length" class="not-prose flex flex-wrap items-start gap-2" :class="{ 'mt-3': message.content }">
                                     <AgentMessageMedia v-for="file in message.media" :key="file.id"
                                         :thread-id="thread.id" :file="file" :compact="message.role === 'user'" />
                                 </div>
@@ -325,27 +367,33 @@ watch(() => last.value?.id, (id, previous) => {
                     </template>
                 </template>
             </ChatTranscript>
-            <div v-else class="flex min-h-0 flex-1 items-center justify-center" :style="{ paddingBottom: inputHeight + 'px' }">
-                <p v-if="!working" class="text-xl font-medium">Message {{ binding.displayName }}</p>
+            <div v-else class="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 px-4" :style="{ paddingBottom: inputHeight + 'px' }">
+                <template v-if="!working">
+                    <p class="max-w-full truncate text-xl font-medium">Message {{ binding.displayName }}</p>
+                    <AgentFolderControl :thread="thread" :binding="binding" />
+                </template>
             </div>
             <div v-bind="inputWrapperProps" class="chat-input-wrapper" :class="inputWrapperClass">
                 <div v-bind="innerInputContainerProps" class="chat-inner-input-container relative" :class="innerInputContainerClass">
                     <ChatScrollToBottom v-if="rows.length"
-                        :label="questions.length ? `${binding.displayName} has a question` : undefined"
+                        :label="waitingFor"
                         :distance="jumpDistance" :gap="bottomPad - inputHeight"
                         @jump="scroller?.scrollToBottom?.($event)" />
                     <div v-if="thread.errorCode === 'session_resume_failed'" role="alert"
-                        class="pointer-events-auto mx-auto mb-2 flex flex-wrap items-center justify-center gap-2 bg-default p-3 text-sm">
+                        class="agent-notice pointer-events-auto mx-auto mb-2 flex flex-wrap items-center justify-center gap-2 text-sm">
                         <span>Couldn’t resume. The agent won’t remember earlier messages.</span>
-                        <UButton :loading="startingFresh" :disabled="actionsDisabled" @click="startFresh">Start fresh session</UButton>
+                        <UButton :loading="startingFresh" :disabled="actionsDisabled" @click="startFresh">Start a new chat</UButton>
                     </div>
-                    <div v-else :class="composerShell?.shellClass ?? 'contents'">
+                    <div v-else class="flex w-full min-w-0 flex-col items-center">
+                    <div ref="notices" class="agent-dock" :style="{ width: composerWidth ? composerWidth + 'px' : undefined }" />
+                    <div :class="composerShell?.shellClass ?? 'contents'">
                         <ChatInputDropper ref="composer" :key="thread.id" :thread-id="thread.id" :pane-id="paneId" :tab-id="tabId"
-                            :streaming="working"
+                            :streaming="working" :notices-target="notices" :show-request="showRequest"
                             :class="['chat-input agent-composer pointer-events-auto w-full max-w-[780px] mx-auto mb-1 sm:mb-2', composerShell?.dropperClass]"
                             :container-width="composerShell?.compactWidth ? 1 : width"
                             @resize="onInputResize"
                             @agent-thread-created="openAgentThread($event.threadId)" />
+                    </div>
                     </div>
                 </div>
             </div>
@@ -361,9 +409,22 @@ watch(() => last.value?.id, (id, previous) => {
     padding: 0.375rem 0.5rem 0;
 }
 /* In line with the messages around it. */
-.agent-question { margin-inline: 0.25rem; }
+.agent-request { margin-inline: 0.75rem; }
+@media (min-width: 640px) { .agent-request { margin-inline: 1.75rem; } }
+/* Problems and queued messages sit above the composer, which only ever holds the draft. */
+.agent-dock {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+    max-width: 100%;
+    max-height: 45cqh;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    pointer-events: auto;
+}
+.agent-dock:not(:empty) { padding-bottom: 0.5rem; }
 .agent-answered { display: flex; gap: 0.5rem; padding-inline: 1rem; font-size: 0.8125rem; color: var(--md-on-surface-variant); }
-@media (min-width: 640px) { .agent-answered { padding-inline: 1.625rem; } }
+@media (min-width: 640px) { .agent-answered { padding-inline: 1.75rem; } }
 .agent-answered > :last-child { max-width: 60%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
 .agent-name {
     display: inline-flex;
@@ -372,10 +433,9 @@ watch(() => last.value?.id, (id, previous) => {
     max-width: 100%;
     min-height: 34px;
     padding: 4px 13px 4px 8px;
-    border: 1px solid color-mix(in srgb, var(--md-on-surface) 9%, transparent);
-    border-radius: 999px;
+    border: var(--md-border-width) solid var(--md-border-color);
+    border-radius: var(--app-radius-pill, 9999px);
     background: color-mix(in srgb, var(--md-surface) 80%, transparent);
-    box-shadow: 0 2px 6px rgb(0 0 0 / 4%);
     font-size: 14px;
     font-weight: 500;
 }

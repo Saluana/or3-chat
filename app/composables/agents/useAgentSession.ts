@@ -6,7 +6,7 @@
  * Every async result checks `scopeEpoch`, so work captured before a logout,
  * disconnect or workspace switch is dropped instead of applied or replayed.
  */
-import { computed, nextTick, reactive, shallowRef, type ComputedRef } from 'vue';
+import { computed, nextTick, reactive, shallowReactive, shallowRef, type ComputedRef } from 'vue';
 import {
     isAgentEvent,
     isSafeErrorCode,
@@ -19,9 +19,10 @@ import {
     type SafeErrorCode,
     type TurnRecord,
 } from '../../../packages/agent-connector/src/contracts';
+import { untouchedMetadata } from '~/utils/sidebar/agent-history';
 import { connectorApi } from '~~/shared/agents/connector-api';
 import { buildNeedsYouItems } from '~~/shared/agents/needs-you';
-import { checkAgentAttachments, evaluateAgentSendReadiness } from '~~/shared/agents/readiness';
+import { checkAgentAttachments, evaluateAgentSendReadiness, supportsAgentSettings } from '~~/shared/agents/readiness';
 import { createRuntimeUuid } from '~~/shared/runtime-id';
 import {
     detectedCardId,
@@ -43,6 +44,7 @@ import {
     type TrustedDevice,
     type TurnState,
 } from '~~/shared/agents/types';
+import { makePreviewUrl } from '~/components/chat/chat-input/attachment-preview';
 import { getActiveWorkspaceId, subscribeActiveWorkspaceDb } from '~/db/client';
 import { getLocalWorkspaceSession } from '~/composables/auth/useLocalWorkspaceSession';
 import {
@@ -240,12 +242,14 @@ export function createAgentSession(options: AgentSessionOptions) {
     const createId = options.createId ?? createRuntimeUuid;
     const transport = options.transport;
     const state = reactive(emptyState(transport ? 'idle' : 'launcher')) as AgentSessionState;
-    /** Not rendered, so kept out of reactivity. */
-    const drafts = new Map<string, AgentDraft>();
+    const drafts = shallowReactive(new Map<string, AgentDraft>());
+    const starting = new Map<string, Promise<AgentActionResult<{ threadId: string }>>>();
     /** The last message given back to a chat after its composer closed. */
     const returnedDraft = shallowRef<{ threadId: string; draft: AgentDraft; first: boolean }>();
     /** What this tab wrote, so Edit brings back previews too. Other tabs rebuild it from the connector. */
     const queuedDrafts = new Map<string, { threadId: string; draft: AgentDraft }>();
+    /** What this tab sent, by request, until the agent takes it. */
+    const sentDrafts = new Map<string, { threadId: string; draft: AgentDraft }>();
     const queueSeen = new Map<string, number>();
     /** Shown while the agent decides whether to take it. */
     const outgoing = new Map<string, AgentQueuedMessage>();
@@ -255,6 +259,8 @@ export function createAgentSession(options: AgentSessionOptions) {
     const answerDrafts = new Map<string, Record<string, AgentAnswer | undefined>>();
     const seenEvents = new Set<string>();
     const sending = new Set<string>();
+    /** Chats whose settings are being read without holding up the composer. */
+    const readingSettings = new Set<string>();
     /** Deleted conversations. Late events and reads must not bring them back. */
     const removed = new Set<string>();
     const removalListeners = new Set<(threadId: string) => void>();
@@ -328,7 +334,7 @@ export function createAgentSession(options: AgentSessionOptions) {
 
     function applySnapshot(snapshot: ConnectorState) {
         const previousGeneration = state.host?.hostGeneration;
-        // Phones can't reach this connector yet, so nothing offers to link one.
+        // Other devices can't reach this connector yet, so nothing offers to link one.
         const host: AgentHostState = { ...snapshot.host, remoteAccessAvailable: false };
         if (previousGeneration !== undefined && previousGeneration !== host.hostGeneration) {
             // Authority changed on the host: nothing decided before still counts.
@@ -441,8 +447,9 @@ export function createAgentSession(options: AgentSessionOptions) {
             turnSeq.set(turn.requestId, seq);
             state.turns[turn.requestId] = {
                 threadId, requestId: turn.requestId, state: turn.state,
-                reason: turn.errorMessage ?? (turn.errorCode && safeErrors[turn.errorCode]),
+                reason: turn.errorMessage ?? (turn.errorCode && safeErrors[turn.errorCode]), code: turn.errorCode,
             };
+            returnRefused(turn.requestId);
         }
         if (!activeTurn(threadId)) state.progress[threadId] = undefined;
         if (through >= (approvalSeq.get(threadId) ?? 0)) {
@@ -471,7 +478,19 @@ export function createAgentSession(options: AgentSessionOptions) {
         state.messages[message.threadId] = list;
     }
 
-    function setTurn(threadId: string, requestId: string, turnState: TurnState, reason?: string, seq?: number) {
+    /** The agent turned this message down unread, so its words go back where they were written. */
+    function returnRefused(requestId: string) {
+        const sent = sentDrafts.get(requestId);
+        const turn = state.turns[requestId];
+        if (!sent || !turn || ['stored', 'dispatched', 'uncertain'].includes(turn.state)) return;
+        sentDrafts.delete(requestId);
+        if (turn.state !== 'failed' || turn.code !== 'text_command_blocked') return;
+        const attachments = (sent.draft.attachments as { file: File }[])
+            .map(attachment => ({ ...attachment, url: makePreviewUrl(attachment.file) }));
+        returnDraft(sent.threadId, { ...sent.draft, attachments }, true);
+    }
+
+    function setTurn(threadId: string, requestId: string, turnState: TurnState, reason?: string, seq?: number, code?: string) {
         if (seq !== undefined) {
             if (seq < (turnSeq.get(requestId) ?? 0)) return;
             turnSeq.set(requestId, seq);
@@ -479,7 +498,9 @@ export function createAgentSession(options: AgentSessionOptions) {
         state.turns[requestId] = {
             requestId, threadId, state: turnState,
             reason: isSafeErrorCode(reason) ? safeErrors[reason] : reason,
+            code: isSafeErrorCode(code) ? code : undefined,
         };
+        returnRefused(requestId);
         if (['completed', 'failed', 'cancelled', 'uncertain'].includes(turnState)) {
             state.progress[threadId] = undefined;
             const list = state.messages[threadId];
@@ -571,6 +592,10 @@ export function createAgentSession(options: AgentSessionOptions) {
                 state.progress[threadId] = event.active ? event.statusText : undefined;
                 break;
             case 'session.info': {
+                if (event.workingDirectory && event.seq > (snapshotSeq ?? 0)) {
+                    const binding = bindingFor(threadId);
+                    if (binding) binding.lastFolder = event.workingDirectory.isDefaultSafeDir ? undefined : event.workingDirectory;
+                }
                 applyInfo(threadId, event.seq, event);
                 // Command discovery may arrive before the first catalog request resolves.
                 const permission = state.modelCatalogs[threadId]?.permission;
@@ -608,11 +633,13 @@ export function createAgentSession(options: AgentSessionOptions) {
                     const thread = state.threads.find(t => t.id === threadId);
                     if (thread) thread.errorCode = event.reason;
                 }
-                setTurn(threadId, event.requestId, event.state, event.errorMessage ?? event.reason, event.seq);
+                setTurn(threadId, event.requestId, event.state, event.errorMessage ?? event.reason, event.seq, event.reason);
                 break;
             case 'connection.status': {
                 const binding = state.bindings.find((b) => b.id === event.bindingId);
                 if (binding) {
+                    // An agent that comes back may offer more, or less, than before.
+                    if (event.status === 'connected' && binding.status !== 'connected') scheduleRefresh();
                     binding.status = event.status;
                     if (event.lastContactAt) binding.lastContactAt = event.lastContactAt;
                 }
@@ -675,6 +702,19 @@ export function createAgentSession(options: AgentSessionOptions) {
         }
     }
 
+    function setDraft(threadId: string, draft: AgentDraft | null) {
+        if (removed.has(threadId)) return releaseDraft(draft ?? undefined);
+        if (draft && (draft.text || draft.attachments.length || draft.largeTexts.length)) drafts.set(threadId, draft);
+        else drafts.delete(threadId);
+    }
+
+    /** Gives a message back to a chat whose composer has closed. An open one adds it to what is there. */
+    function returnDraft(threadId: string, draft: AgentDraft, first: boolean) {
+        const saved = drafts.get(threadId);
+        setDraft(threadId, !saved ? draft : first ? joinDrafts(draft, saved) : joinDrafts(saved, draft));
+        returnedDraft.value = { threadId, draft, first };
+    }
+
     function forgetThread(threadId: string) {
         if (removed.has(threadId)) return;
         removed.add(threadId);
@@ -691,6 +731,7 @@ export function createAgentSession(options: AgentSessionOptions) {
         releaseDraft(drafts.get(threadId));
         drafts.delete(threadId);
         releaseQueued(threadId);
+        for (const [id, sent] of sentDrafts) if (sent.threadId === threadId) sentDrafts.delete(id);
         queueSeen.delete(threadId);
         for (const map of [state.messages, state.queue, state.progress, state.modelCatalogs, state.modelBusy]) delete map[threadId];
         historyThrough.delete(threadId);
@@ -725,7 +766,10 @@ export function createAgentSession(options: AgentSessionOptions) {
         signInAttempt = undefined;
         for (const draft of drafts.values()) releaseDraft(draft);
         drafts.clear();
+        starting.clear();
         releaseQueued();
+        sentDrafts.clear();
+        readingSettings.clear();
         queueSeen.clear();
         outgoing.clear();
         changing.clear();
@@ -825,12 +869,16 @@ export function createAgentSession(options: AgentSessionOptions) {
         change?: { modelId: string } | { effortId: string } | { permissionId: string; confirmed: true },
     ): Promise<AgentActionResult> {
         const binding = bindingFor(threadId);
-        if (!binding || binding.protocol !== 'acp' || binding.status !== 'connected' ||
-            state.modelBusy[threadId] || activeTurn(threadId) || sending.has(threadId)) {
+        // Reading them from a channel agent opens nothing there, so the owner can keep sending.
+        const background = !change && binding?.protocol === 'channel';
+        if (!binding || !supportsAgentSettings(binding) || binding.status !== 'connected' ||
+            state.modelBusy[threadId] || readingSettings.has(threadId) ||
+            (!background && (activeTurn(threadId) || sending.has(threadId)))) {
             return { ok: false, error: '' };
         }
         const epoch = scopeEpoch;
-        state.modelBusy[threadId] = true;
+        if (background) readingSettings.add(threadId);
+        else state.modelBusy[threadId] = true;
         try {
             const before = state.modelCatalogs[threadId]?.commands;
             const failure = !change ? 'Couldn’t load agent settings.'
@@ -851,7 +899,10 @@ export function createAgentSession(options: AgentSessionOptions) {
             state.modelCatalogs[threadId] = result.value;
             return { ok: true };
         } finally {
-            if (current(epoch)) delete state.modelBusy[threadId];
+            if (current(epoch)) {
+                if (background) readingSettings.delete(threadId);
+                else delete state.modelBusy[threadId];
+            }
         }
     }
 
@@ -889,7 +940,7 @@ export function createAgentSession(options: AgentSessionOptions) {
 
     /** Errors worth more than "try again". */
     const sendProblems: SafeErrorCode[] = ['agent_offline', 'agent_paused', 'host_paused', 'needs_auth', 'queue_full',
-        'result_unconfirmed', 'session_resume_failed', 'stale_authority'];
+        'result_unconfirmed', 'session_resume_failed', 'stale_authority', 'text_command_blocked'];
 
     /** Sending on is the owner's decision to continue after an unknown result. It repeats nothing. */
     async function continueAfterUncertain(threadId: string): Promise<string | undefined> {
@@ -1030,7 +1081,7 @@ export function createAgentSession(options: AgentSessionOptions) {
     }
 
     const explained = ({ code }: AgentRequestError) =>
-        isSafeErrorCode(code) && sendProblems.includes(code) ? safeErrors[code] + ' Your draft is kept.' : undefined;
+        isSafeErrorCode(code) && sendProblems.includes(code) ? safeErrors[code] + (code === 'text_command_blocked' ? '' : ' Your draft is kept.') : undefined;
 
     async function sendMessage(
         threadId: string,
@@ -1051,7 +1102,7 @@ export function createAgentSession(options: AgentSessionOptions) {
         const text = input.text.trim();
         const problem = messageProblem(binding, text, files);
         if (problem) return { outcome: 'rejected', error: problem };
-        if (state.modelBusy[threadId]) return { outcome: 'rejected', error: 'Wait for the agent to finish updating this session.' };
+        if (state.modelBusy[threadId]) return { outcome: 'rejected', error: 'Wait for the agent to finish updating this chat.' };
         if (sending.has(threadId)) return { outcome: 'rejected', error: 'Still sending your last message.' };
         sending.add(threadId);
         const epoch = scopeEpoch;
@@ -1110,7 +1161,11 @@ export function createAgentSession(options: AgentSessionOptions) {
             if (requestId !== localId) adoptRequestId(threadId, localId, requestId);
             // Events may already be ahead of this response.
             if (!state.turns[requestId] || state.turns[requestId]!.state === 'stored') {
-                setTurn(threadId, requestId, response?.turn?.state ?? 'agent_accepted', response?.turn?.errorMessage ?? response?.turn?.errorCode, response?.turn?.lastConfirmedSeq);
+                setTurn(threadId, requestId, response?.turn?.state ?? 'agent_accepted', response?.turn?.errorMessage ?? response?.turn?.errorCode, response?.turn?.lastConfirmedSeq, response?.turn?.errorCode);
+            }
+            if (input.draft) {
+                sentDrafts.set(requestId, { threadId, draft: input.draft });
+                returnRefused(requestId);
             }
             return { outcome: state.turns[requestId]?.state === 'uncertain' ? 'uncertain' : 'accepted', requestId };
         } catch (error) {
@@ -1173,7 +1228,7 @@ export function createAgentSession(options: AgentSessionOptions) {
         );
         if (!result.ok) return result;
         const next = result.value?.turn?.state ?? 'uncertain';
-        setTurn(threadId, requestId, next, result.value?.turn?.errorMessage ?? result.value?.turn?.errorCode, result.value?.turn?.lastConfirmedSeq);
+        setTurn(threadId, requestId, next, result.value?.turn?.errorMessage ?? result.value?.turn?.errorCode, result.value?.turn?.lastConfirmedSeq, result.value?.turn?.errorCode);
         if (next !== 'uncertain') await loadMessages(threadId);
         return { ok: true, state: next };
     }
@@ -1243,12 +1298,28 @@ export function createAgentSession(options: AgentSessionOptions) {
             approval.status =
                 result.value?.approval?.status ??
                 (option.kind === 'deny' ? 'denied' : option.kind === 'answer' ? 'answered' : 'allowed_once');
+            approval.resolvedAt = result.value?.approval?.resolvedAt ?? approval.resolvedAt ?? now();
             approval.selectedOptionId = optionId;
             if (answers && approval.form && option.kind === 'answer') state.answers[approvalId] = answerSummary(approval.form, answers);
             answerDrafts.delete(approvalId);
             return { ok: true };
         } finally {
             delete state.deciding[approvalId];
+        }
+    }
+
+    async function searchChats(query: string, signal: AbortSignal) {
+        const epoch = scopeEpoch;
+        if (!transport || state.status !== 'ready' || !query || query.length > 256) return [];
+        try {
+            const { results } = await transport.request<{
+                results: { thread?: AgentThread; message?: MessageEvent }[];
+            }>('GET', connectorApi.search(query), undefined, signal);
+            return current(epoch) && !signal.aborted ? results.slice(0, 50).flatMap(({ thread, message }) =>
+                thread?.id && message?.threadId === thread.id && typeof message.content === 'string' &&
+                !removed.has(thread.id) ? [{ thread, message }] : []) : [];
+        } catch {
+            return []; // Older connectors may have no search route.
         }
     }
 
@@ -1307,13 +1378,53 @@ export function createAgentSession(options: AgentSessionOptions) {
             state.threads.find(t => t.id === threadId)?.unreadCount) await markRead(threadId);
     }
 
-    async function createThread(bindingId: string, failure: string): Promise<AgentActionResult<{ threadId: string }>> {
+    function hasActivity(id: string) {
+        return !!(state.messages[id]?.length || state.queue[id]?.length || sending.has(id) ||
+            state.progress[id] || state.approvals.some(a => a.threadId === id) ||
+            Object.values(state.turns).some(turn => turn.threadId === id));
+    }
+
+    function reusable(t: AgentThread, binding: AgentBinding) {
+        return t.bindingId === binding.id && t.workspaceId === binding.workspaceId && t.ownerId === binding.ownerId &&
+            untouchedMetadata(t) && !drafts.has(t.id) && !hasActivity(t.id) &&
+            (t.workingDirectory ?? binding.workingDirectory).path === (binding.lastFolder ?? binding.workingDirectory).path;
+    }
+
+    const agentReady = () => state.status === 'ready';
+    async function startChat(bindingId: string, failure: string): Promise<AgentActionResult<{ threadId: string }>> {
+        const epoch = scopeEpoch;
+        const binding = state.bindings.find(b => b.id === bindingId);
+        const candidate = binding && state.threads.filter(t => reusable(t, binding))
+            .sort((a, b) => b.updatedAt - a.updatedAt)[0];
+        if (candidate && transport && agentReady()) {
+            // Confirm even a previously opened chat: another tab may have sent since.
+            const detail = await transport.request<Partial<ConnectorThreadDetail>>(
+                'GET', connectorApi.messages(candidate.id), undefined, AbortSignal.timeout(5000),
+            )
+                .catch(() => undefined);
+            if (!current(epoch) || !agentReady()) return { ok: false, error: '' };
+            const live = state.threads.find(t => t.id === candidate.id);
+            const agent = bindingFor(candidate.id);
+            if (live && agent && detail?.thread?.id === live.id && reusable(live, agent) && reusable(detail.thread, agent) &&
+                detail.messages?.length === 0 && detail.turns?.length === 0 && detail.queue?.length === 0 &&
+                detail.approvals?.length === 0 && !detail.partials?.length) return { ok: true, threadId: live.id };
+        }
         const result = await mutate<{ thread: AgentThread }>('POST', connectorApi.threads(), { bindingId }, failure);
         if (!result.ok) return result;
         const threadId = result.value.thread.id;
         knownAgentThreadIds.add(threadId);
         await refresh();
-        return { ok: true, threadId };
+        return current(epoch) ? { ok: true, threadId } : { ok: false, error: '' };
+    }
+
+    function newSession(bindingId: string) {
+        const pending = starting.get(bindingId);
+        if (pending) return pending;
+        const task = startChat(bindingId, 'Couldn’t start a new chat.').finally(() => {
+            if (starting.get(bindingId) === task) starting.delete(bindingId);
+        });
+        starting.set(bindingId, task);
+        return task;
     }
 
     async function forkThread(threadId: string): Promise<AgentActionResult<{ threadId: string }>> {
@@ -1344,6 +1455,7 @@ export function createAgentSession(options: AgentSessionOptions) {
         threadId: string,
         summaryText?: string
     ): Promise<AgentActionResult<{ threadId: string }>> {
+        const epoch = scopeEpoch;
         const result = await mutate<{ thread: AgentThread }>(
             'POST',
             connectorApi.freshSession(threadId),
@@ -1354,7 +1466,7 @@ export function createAgentSession(options: AgentSessionOptions) {
         const next = result.value.thread.id;
         knownAgentThreadIds.add(next);
         await refresh();
-        return { ok: true, threadId: next };
+        return current(epoch) ? { ok: true, threadId: next } : { ok: false, error: '' };
     }
 
     const authority = (binding: AgentBinding) => ({
@@ -1367,13 +1479,17 @@ export function createAgentSession(options: AgentSessionOptions) {
         if (!binding) return { ok: false, error: '' };
         const folder = () => (state.threads.find(t => t.id === threadId)?.workingDirectory ?? binding.workingDirectory).path;
         const before = folder();
-        const result = await mutate<{ thread: AgentThread }>('POST', connectorApi.folder(threadId),
+        const result = await mutate<{ thread: AgentThread; binding?: AgentBinding }>('POST', connectorApi.folder(threadId),
             { choice, ...authority(binding) }, 'Couldn’t change the folder. Try again.',
             { explain: ['folder_dialog_unavailable', 'folder_refused', 'working_dir_unconfirmed'] });
         if (!result.ok) return result;
         const thread = state.threads.find(t => t.id === threadId);
         const { infoSeq, workingDirectory } = result.value.thread;
-        if (thread && (infoSeq ?? 0) >= (thread.infoSeq ?? 0)) Object.assign(thread, { infoSeq, workingDirectory });
+        if (thread && (infoSeq ?? 0) >= (thread.infoSeq ?? 0)) {
+            Object.assign(thread, { infoSeq, workingDirectory });
+            const live = bindingFor(threadId);
+            if (live && result.value.binding?.id === live.id) live.lastFolder = result.value.binding.lastFolder;
+        }
         // The agent starts again in the new folder, so its choices may differ.
         if (folder() !== before) void sessionModels(threadId);
         return { ok: true };
@@ -1443,7 +1559,7 @@ export function createAgentSession(options: AgentSessionOptions) {
         return { ok: true };
     }
 
-    /** Connects, then opens a fresh conversation. */
+    /** Connects, then starts a chat. */
     async function connectAgent(
         card: DetectedAgentCard
     ): Promise<AgentActionResult<{ threadId: string; bindingId: string }>> {
@@ -1456,7 +1572,7 @@ export function createAgentSession(options: AgentSessionOptions) {
         );
         if (!result.ok) return result;
         const bindingId = result.value.binding.id;
-        const thread = await createThread(bindingId, failure);
+        const thread = await newSession(bindingId);
         return thread.ok ? { ok: true, bindingId, threadId: thread.threadId } : thread;
     }
 
@@ -1518,10 +1634,13 @@ export function createAgentSession(options: AgentSessionOptions) {
         decide,
         openThread,
         loadPreview,
+        searchChats,
+        showInHistory: (t: AgentThread) => t.id === state.activeThreadId || drafts.has(t.id) ||
+            !untouchedMetadata(t) || hasActivity(t.id),
         loadMedia,
         markRead,
         connectAgent,
-        newSession: (bindingId: string) => createThread(bindingId, 'Couldn’t start a new session.'),
+        newSession,
         freshSession,
         forkThread,
         chooseFolder,
@@ -1586,22 +1705,13 @@ export function createAgentSession(options: AgentSessionOptions) {
             return { ok: true };
         },
         setRemoteEnabled: (hostRemoteEnabled: boolean) =>
-            change(connectorApi.toggles(), { hostRemoteEnabled }, 'Couldn’t change phone access.', 'PATCH'),
+            change(connectorApi.toggles(), { hostRemoteEnabled }, 'Couldn’t change access from other devices.', 'PATCH'),
         stopAllRemote: () =>
             change(connectorApi.stopAllRemote(), {}, 'Couldn’t reach the connector. Close it to stop all access.'),
         draft: (threadId: string) => drafts.get(threadId),
-        setDraft(threadId: string, draft: AgentDraft | null) {
-            if (removed.has(threadId)) return releaseDraft(draft ?? undefined);
-            if (draft && (draft.text || draft.attachments.length || draft.largeTexts.length)) drafts.set(threadId, draft);
-            else drafts.delete(threadId);
-        },
+        setDraft,
         returnedDraft,
-        /** Gives a message back to a chat whose composer has closed. An open one adds it to what is there. */
-        returnDraft(threadId: string, draft: AgentDraft, first: boolean) {
-            const saved = drafts.get(threadId);
-            this.setDraft(threadId, !saved ? draft : first ? joinDrafts(draft, saved) : joinDrafts(saved, draft));
-            returnedDraft.value = { threadId, draft, first };
-        },
+        returnDraft,
     };
 }
 

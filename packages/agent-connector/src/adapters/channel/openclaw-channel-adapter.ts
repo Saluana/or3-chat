@@ -5,28 +5,37 @@
  * and checks. Nothing the plugin declares about isolation is taken on trust.
  */
 import { createHash, randomUUID } from 'node:crypto'
-import { parseChannelApprovals } from './channel-approvals.ts'
-import type { ChannelApproval } from './channel-approvals.ts'
+import { channelAnswers, parseChannelApprovals, parseChannelQuestions } from './channel-approvals.ts'
+import type { AgentAnswers, AgentQuestionField } from '../../contracts/index.ts'
+import { CHANNEL_ATTACHMENTS } from '../../catalog/reviewed-catalog.ts'
+import { parseChannelCatalog, parseChannelEvents } from './channel-updates.ts'
 import { ChannelError, ChannelTransportError, parseChannelCapabilities, parseChannelIdentity } from './channel-contract.ts'
 import type {
   ChannelBinding,
   ChannelCapabilities,
   ChannelCredential,
   ChannelPluginIdentity,
-  ChannelReply,
+  ChannelDelivery,
   ChannelReplyPort,
 } from './channel-contract.ts'
 import { ChannelHostBridge, verifyChannelIsolation } from './channel-host-bridge.ts'
 import type { ChannelHostBridgeOptions } from './channel-host-bridge.ts'
 
+interface Request { bindingId: string; requestId: string }
+interface Authorized { bindingId: string; authorizationGeneration: number }
+interface Settings { conversationId: string; modelId?: string; effortId?: string }
+interface Answer { questionId: string; answers: Record<string, string[]> | null }
+type Decision = { status: 'accepted' | 'rejected' }
+
 export interface OpenClawChannelPeer extends ChannelReplyPort {
-  describe(): Promise<{
+  describe(input?: { features: string[] }): Promise<{
     identity: ChannelPluginIdentity
     capabilities: ChannelCapabilities
     /** Generation of the credential the plugin currently holds, when it reports one. */
     credential?: { bindingId: string; authorizationGeneration: number } | undefined
     /** The plugin can pass on permission requests. Absent from older ones. */
     approvals?: boolean
+    features?: string[]
   }>
   /** The session OpenClaw would actually use to answer this conversation. */
   resolveSessionKey(input: { bindingId: string; conversationId: string }): Promise<string>
@@ -34,7 +43,11 @@ export interface OpenClawChannelPeer extends ChannelReplyPort {
   /** Queue state on the agent side: identifiers and codes only. */
   diagnostics?(): Promise<ChannelPeerDiagnostics>
   /** Permission requests raised by the reply to this request. */
-  pendingApprovals?(input: { bindingId: string; requestId: string }): Promise<{ approvals: unknown }>
+  pendingApprovals?(input: Request, signal?: AbortSignal): Promise<{ approvals: unknown; questions?: unknown }>
+  events?(input: Request & { after: number }, signal: AbortSignal): Promise<unknown>
+  stop?(input: Request & Authorized): Promise<{ status: 'stopped' | 'not_running' }>
+  settings?(input: Authorized & Settings): Promise<unknown>
+  answer?(input: Request & Authorized & Answer): Promise<Decision>
   decideApproval?(input: ChannelApprovalDecision): Promise<{ status: 'accepted' | 'rejected' }>
 }
 
@@ -62,7 +75,7 @@ const CREDENTIAL_ATTEMPTS = 3
 export class OpenClawChannelAdapter {
   readonly bridge: ChannelHostBridge
   readonly #peers = new Map<string, OpenClawChannelPeer>()
-  readonly #approving = new Set<string>()
+  readonly #features = new Map<string, Set<string>>()
 
   constructor(options: Omit<ChannelHostBridgeOptions, 'expectedSessionKey'>) {
     this.bridge = new ChannelHostBridge({
@@ -74,7 +87,7 @@ export class OpenClawChannelAdapter {
 
   /** Call from a trusted local action by the owner of this computer. */
   async connect(input: { ownerId: string; workspaceId: string; peer: OpenClawChannelPeer }): Promise<ChannelCredential> {
-    const described = await input.peer.describe()
+    const described = await input.peer.describe({ features: ['media'] })
     const identity = parseChannelIdentity(described.identity)
     const capabilities = parseChannelCapabilities(described.capabilities)
     // The bridge probes this resolver with two chats before it commits anything.
@@ -92,7 +105,7 @@ export class OpenClawChannelAdapter {
       await this.bridge.revokeBinding(credential.bindingId)
       throw error
     }
-    this.#attached(credential.bindingId, input.peer, described.approvals)
+    this.#attached(credential.bindingId, input.peer, described)
     return credential
   }
 
@@ -100,13 +113,12 @@ export class OpenClawChannelAdapter {
   async reconnect(
     binding: Pick<ChannelBinding, 'bindingId' | 'plugin'>,
     peer: OpenClawChannelPeer,
-  ): Promise<void> {
+  ) {
     // No replies leave until this check passes, even if a port was attached before.
-    this.bridge.detachReplyPort(binding.bindingId)
-    this.#peers.delete(binding.bindingId)
-    const described = await peer.describe()
+    this.detach(binding.bindingId)
+    const described = await peer.describe({ features: ['media'] })
     const identity = parseChannelIdentity(described.identity)
-    parseChannelCapabilities(described.capabilities)
+    const capabilities = parseChannelCapabilities(described.capabilities)
     const { pluginId, instanceId, agentId } = binding.plugin
     if (identity.pluginId !== pluginId || identity.instanceId !== instanceId || identity.agentId !== agentId) {
       throw new ChannelError('scope_violation', 'This is not the agent that was connected')
@@ -117,13 +129,14 @@ export class OpenClawChannelAdapter {
       expected: (conversationId) => openClawChannelSessionKey(agentId, binding.bindingId, conversationId),
     })
     await this.bridge.attachReplyPort(binding.bindingId, peer)
-    this.#attached(binding.bindingId, peer, described.approvals)
+    this.#attached(binding.bindingId, peer, described)
     // A rotation that never reached the plugin is repaired with a new credential.
     const held = described.credential
-    if (held && held.bindingId === binding.bindingId) {
+    if (held && held.bindingId === binding.bindingId && Number.isSafeInteger(held.authorizationGeneration)) {
       const current = await this.bridge.authorizationGeneration(binding.bindingId)
       if (held.authorizationGeneration < current) await this.rotate(binding.bindingId, peer)
     }
+    return capabilities
   }
 
   /**
@@ -154,26 +167,93 @@ export class OpenClawChannelAdapter {
     })
   }
 
-  #attached(bindingId: string, peer: OpenClawChannelPeer, approvals: unknown) {
+  #attached(bindingId: string, peer: OpenClawChannelPeer, described: Awaited<ReturnType<OpenClawChannelPeer['describe']>>) {
+    const features = new Set<string>()
+    const list = Array.isArray(described.features) ? described.features : []
+    for (const name of ['live', 'stop', 'settings', 'attachments', 'questions']) {
+      if (list.includes(name)) features.add(name)
+    }
+    if (described.approvals === true && peer.pendingApprovals && peer.decideApproval) features.add('approvals')
+    this.#features.set(bindingId, features)
     this.#peers.set(bindingId, peer)
-    if (approvals === true && peer.pendingApprovals && peer.decideApproval) this.#approving.add(bindingId)
-    else this.#approving.delete(bindingId)
+  }
+
+  detach(bindingId: string) {
+    this.bridge.detachReplyPort(bindingId)
+    this.#peers.delete(bindingId)
+    this.#features.delete(bindingId)
   }
 
   supportsApprovals(bindingId: string) {
-    return this.#approving.has(bindingId)
+    return this.#features.get(bindingId)?.has('approvals') ?? false
   }
 
-  async pendingApprovals(bindingId: string, requestId: string): Promise<ChannelApproval[]> {
-    const found = await this.#peers.get(bindingId)?.pendingApprovals?.({ bindingId, requestId })
-    return parseChannelApprovals(found?.approvals)
+  capabilities(bindingId: string) {
+    const features = this.#features.get(bindingId) ?? new Set<string>()
+    return {
+      approvals: features.has('approvals'), streaming: features.has('live'), cancellation: features.has('stop'),
+      modelSelection: features.has('settings'), questions: features.has('questions'),
+      attachments: features.has('attachments') ? CHANNEL_ATTACHMENTS : { supported: false },
+    }
+  }
+
+  async pendingPrompts(bindingId: string, requestId: string, signal?: AbortSignal) {
+    const found = await this.#peers.get(bindingId)?.pendingApprovals?.({ bindingId, requestId }, signal)
+    if (!found || !Array.isArray(found.approvals)) throw new ChannelError('invalid_request', 'Invalid prompt list')
+    return {
+      approvals: this.supportsApprovals(bindingId) ? parseChannelApprovals(found.approvals) : [],
+      questions: this.capabilities(bindingId).questions ? parseChannelQuestions(found.questions) : [],
+    }
+  }
+
+  async pendingApprovals(bindingId: string, requestId: string) {
+    return (await this.pendingPrompts(bindingId, requestId)).approvals
+  }
+
+  async events(bindingId: string, requestId: string, after: number, signal: AbortSignal) {
+    const peer = this.#peers.get(bindingId)
+    if (!peer?.events || !this.capabilities(bindingId).streaming) return
+    return parseChannelEvents(await peer.events({ bindingId, requestId, after }, signal), after)
+  }
+
+  async settings(bindingId: string, settings: Settings, requireCurrent: () => void) {
+    const authorizationGeneration = await this.bridge.authorizationGeneration(bindingId)
+    requireCurrent()
+    const peer = this.#peers.get(bindingId)
+    if (!peer?.settings || !this.capabilities(bindingId).modelSelection) throw new Error('agent_offline')
+    const { conversationId, modelId, effortId } = settings
+    const result = await peer.settings({ bindingId, authorizationGeneration, conversationId,
+      ...(modelId !== undefined && { modelId }), ...(effortId !== undefined && { effortId }) })
+    requireCurrent()
+    return parseChannelCatalog(result)
+  }
+
+  async stop(bindingId: string, requestId: string, requireCurrent: () => void) {
+    const authorizationGeneration = await this.bridge.authorizationGeneration(bindingId)
+    requireCurrent()
+    const peer = this.#peers.get(bindingId)
+    if (!peer?.stop || !this.capabilities(bindingId).cancellation) return false
+    return (await peer.stop({ bindingId, requestId, authorizationGeneration })).status === 'stopped'
+  }
+
+  async answer(bindingId: string, requestId: string, questionId: string, form?: AgentQuestionField[],
+    answers?: AgentAnswers, requireCurrent?: () => void) {
+    const authorizationGeneration = await this.bridge.authorizationGeneration(bindingId)
+    requireCurrent?.()
+    const peer = this.#peers.get(bindingId)
+    if (!peer?.answer || !this.capabilities(bindingId).questions) return false
+    const result = await peer.answer({ bindingId, requestId, questionId, authorizationGeneration,
+      answers: form && answers ? channelAnswers(form, answers) : null })
+    return result.status === 'accepted'
   }
 
   /** False when the agent no longer waits for this. A transport failure throws. */
-  async decideApproval(input: Omit<ChannelApprovalDecision, 'authorizationGeneration'>): Promise<boolean> {
+  async decideApproval(input: Omit<ChannelApprovalDecision, 'authorizationGeneration'>, requireCurrent?: () => void): Promise<boolean> {
     const peer = this.#peers.get(input.bindingId)
-    if (!peer?.decideApproval) return false
+    if (!peer?.decideApproval || !this.supportsApprovals(input.bindingId)) return false
     const authorizationGeneration = await this.bridge.authorizationGeneration(input.bindingId)
+    requireCurrent?.()
+    if (input.decision !== 'deny' && this.#peers.get(input.bindingId) !== peer) return false
     try {
       return (await peer.decideApproval({ ...input, authorizationGeneration })).status === 'accepted'
     } catch (error) {
@@ -196,12 +276,11 @@ export class OpenClawChannelAdapter {
   }
 
   revoke(bindingId: string) {
-    this.#peers.delete(bindingId)
-    this.#approving.delete(bindingId)
+    this.detach(bindingId)
     return this.bridge.revokeBinding(bindingId)
   }
 
-  sendReply(reply: ChannelReply) {
+  sendReply(reply: ChannelDelivery) {
     return this.bridge.sendReply(reply)
   }
 
@@ -216,6 +295,7 @@ export class OpenClawChannelAdapter {
   }
 
   close() {
+    this.#features.clear()
     this.#peers.clear()
     return this.bridge.close()
   }

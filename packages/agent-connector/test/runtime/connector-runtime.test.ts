@@ -7,7 +7,7 @@ import { installMock } from '../acp/fixtures/install-mock.ts';
 import { keys, toggles } from '../core/fixture.ts';
 import { SimulatedAdapter } from '../../src/adapters/simulated/simulated-adapter.ts';
 import { AcpAdapter } from '../../src/adapters/acp/index.ts';
-import { ChannelTransportError, type ChannelReply } from '../../src/adapters/channel/index.ts';
+import { ChannelError, ChannelTransportError, type ChannelDelivery, type OpenClawChannelPeer } from '../../src/adapters/channel/index.ts';
 import {
     JournalStore,
     LoopbackConnectorServer,
@@ -394,19 +394,18 @@ test('restart never resends, read-only check and acknowledgment survive fences, 
     await wait(next.turn, 'completed');
 });
 
-async function setupChannel(t: TestContext) {
+async function setupChannel(t: TestContext, features?: string[], peer: Partial<OpenClawChannelPeer> = {}) {
     const { openClawChannelSessionKey, CHANNEL_EVENTS_PATH } = await import('../../src/adapters/channel/index.ts');
     const dataDir = mkdtempSync(join(import.meta.dirname, '.channel-'));
-    const store = new JournalStore({ dataDir, hostName: 'Test Host' });
+    let store = new JournalStore({ dataDir, hostName: 'Test Host' });
     store.setToggles({ userEnabled: true });
-    const replies: ChannelReply[] = [];
+    const replies: ChannelDelivery[] = [];
     const lookups: string[] = [];
     const flushes: string[] = [];
     let token = '',
         pluginBinding = '',
         notices = 0;
-    const runtime = new ConnectorRuntime({
-        store,
+    const options: Omit<ConnectorRuntimeOptions, 'store'> = {
         detection: {
             homeDir: dataDir,
             env: {},
@@ -425,6 +424,7 @@ async function setupChannel(t: TestContext) {
         },
         channelPeer: (_profileId, origin) => ({
             describe: async () => ({
+                features,
                 identity: { pluginId: 'or3', agentId: 'main', instanceId: 'peer' },
                 capabilities: {
                     proactiveMessages: true,
@@ -445,6 +445,8 @@ async function setupChannel(t: TestContext) {
             deliverReply: async (reply) => {
                 replies.push(reply);
                 assert.equal(reply.bindingId, pluginBinding);
+                if (reply.text === 'blocked') throw new ChannelError('privileged_command_blocked', 'private');
+                if (reply.text === 'refuse-command') return { status: 'rejected', code: 'privileged_command_blocked' };
                 if (reply.text === 'offline') throw new ChannelTransportError('connection refused', false);
                 if (reply.text === 'refused') return { status: 'rejected', code: 'context_missing' };
                 return { status: 'accepted' };
@@ -454,12 +456,14 @@ async function setupChannel(t: TestContext) {
                 lookups.push(requestId);
                 return { status: 'accepted' };
             },
+            ...peer,
         }),
         notifyChannel: async () => {
             if (++notices === 1) throw Error('delivery_failed');
         },
-    });
-    const server = new LoopbackConnectorServer({ store, runtime });
+    };
+    let runtime = new ConnectorRuntime({ store, ...options });
+    let server = new LoopbackConnectorServer({ store, runtime });
     t.after(async () => {
         await server.close();
         store.close();
@@ -491,6 +495,7 @@ async function setupChannel(t: TestContext) {
         conversationId = 'chat',
         replyToRequestId?: string,
         turnOutcome?: 'completed_no_reply' | 'outcome_unknown',
+        changes: Record<string, unknown> = {},
     ) =>
         fetch(runtime.channelOrigin + CHANNEL_EVENTS_PATH, {
             method: 'POST',
@@ -504,11 +509,22 @@ async function setupChannel(t: TestContext) {
                 turnOutcome,
                 timestamp: 123,
                 content: { type: 'text', text: 'Daily update' },
+                ...changes,
             }),
         });
     return {
-        store,
-        runtime,
+        get store() { return store; },
+        get runtime() { return runtime; },
+        close: () => server.close(),
+        async restart() {
+            await server.close();
+            store.close();
+            store = new JournalStore({ dataDir, hostName: 'Test Host' });
+            runtime = new ConnectorRuntime({ store, ...options });
+            server = new LoopbackConnectorServer({ store, runtime });
+            await server.start({ recoverBindings: true });
+        },
+        remove: (path: string) => fetch(origin + '/api/' + path, { method: 'DELETE', headers, body: '{}' }),
         origin,
         binding,
         post,
@@ -574,11 +590,11 @@ test('Channel listener isolates plugin callbacks, persists before acknowledgment
             hostGeneration: 1,
             bindingGeneration: 1,
         });
-    await send('/approve once');
-    await t.waitFor(() => assert.equal(store.listTurns(owner, thread.id)[0].errorCode, 'text_command_blocked'));
+    assert.equal((await send('/approve once')).status, 422);
+    assert.equal(store.listTurns(owner, thread.id).length, 0);
     assert.equal(replies.length, 0);
     await send('Thank you');
-    await t.waitFor(() => assert.equal(store.listTurns(owner, thread.id)[1].state, 'agent_accepted'));
+    await t.waitFor(() => assert.equal(store.listTurns(owner, thread.id)[0].state, 'agent_accepted'));
     assert.equal(replies.length, 1);
     assert.equal(replies[0].replyTargetEventId, 'first');
 });
@@ -1083,4 +1099,318 @@ test('sign-in runs beside the live connection and says when it is not possible',
     await assert.rejects(s.api('sign-in', { agentKey: 'simulated' }), /agent_error|sign_in/);
     await assert.rejects(s.api('sign-in', { agentKey: '../evil' }), /409|400/);
     assert.equal(existsSync(join(s.home, 'credentials')), false);
+});
+
+async function channelChat(t: TestContext, features?: string[], peer?: Partial<OpenClawChannelPeer>) {
+    const app = await setupChannel(t, features, peer);
+    const { id } = app.store.createThread(owner, { bindingId: app.binding.id, title: 'Chat' });
+    const path = 'threads/' + id;
+    const auth = { hostGeneration: 1, bindingGeneration: 1 };
+    const send = async (text: string, extra: Record<string, unknown> = {}) => {
+        const res = await app.post(path + '/messages', { ...auth, text, idempotencyKey: randomUUID(), ...extra });
+        assert.equal(res.status, 200);
+        const { turn } = await res.json() as { turn: TurnRecord };
+        await t.waitFor(() => assert.notEqual(app.store.getTurn(owner, turn.requestId).state, 'dispatched'));
+        return turn.requestId;
+    };
+    return { app, id, path, auth, send };
+}
+
+test('legacy channel capabilities are refreshed both ways and settings leave an unused thread untouched', async t => {
+    const features: string[] = [];
+    const requested: unknown[] = [];
+    let extra = {};
+    const { app, id, path, auth } = await channelChat(t, features, {
+        settings: async input => {
+            requested.push(input);
+            return {
+                models: [{ id: 'p/m', label: 'Model\n  1', group: 'Provider' }], currentModelId: 'p/m',
+                effort: { current: 'medium', options: [{ id: 'medium', label: 'Medium' }] },
+                commands: [{ name: 'status', description: 'Show status' }], ...extra,
+            };
+        },
+    });
+    const capabilities = () => app.store.getBinding(owner, app.binding.id).capabilities;
+    const before = capabilities();
+    assert.equal(before.streaming || before.cancellation || before.modelSelection || before.attachments.supported || before.questions, false);
+    const settings = (input = {}) => app.post(path + '/models', { ...auth, ...input });
+    assert.equal((await settings()).ok, false);
+    features.push('settings', 'live', 'stop', 'questions', 'attachments', 'unknown');
+    await app.runtime.reconnectBinding(app.binding.id);
+    const caps = capabilities();
+    assert.ok(caps.streaming && caps.cancellation && caps.modelSelection && caps.attachments.supported && caps.questions);
+    assert.equal(caps.attachments.maxBytes, 5 * 1024 * 1024);
+    assert.equal(caps.attachments.allowedMimeTypes?.length, 9);
+    const catalog = await (await settings()).json() as AgentModelCatalog;
+    assert.equal(catalog.models[0].label, 'Model 1');
+    assert.equal(catalog.commands?.[0].name, 'status');
+    assert.equal((await settings({ effortId: 'medium' })).ok, true);
+    assert.equal((await settings({ permissionId: 'allow', confirmed: true })).ok, false);
+    assert.equal((await app.post(path + '/fork', auth)).ok, false);
+    const scope = { bindingId: app.binding.id, authorizationGeneration: 1, conversationId: 'or3-' + id };
+    assert.deepEqual(requested, [scope, { ...scope, effortId: 'medium' }]);
+    assert.equal(app.store.getThread(owner, id).channelConversationId, undefined);
+    assert.equal(await app.runtime.channelPersistence.getConversationRoute(app.binding.id, scope.conversationId), undefined);
+    for (extra of [{ permission: {} }, { canFork: true }, { commands: Array(501).fill({ name: 'x', description: '' }) },
+        { models: Array.from({ length: 501 }, (_, i) => ({ id: String(i), label: 'M' })) }])
+        assert.equal((await settings()).ok, false);
+    features.length = 0;
+    await app.runtime.reconnectBinding(app.binding.id);
+    assert.deepEqual(capabilities(), before);
+});
+
+test('a refused command never enters the chat, and reading settings does not hold up a message', async t => {
+    let release = () => {};
+    const reading = new Promise<void>(resolve => { release = resolve; });
+    const { app, id, path, auth, send } = await channelChat(t, ['settings'], {
+        settings: async () => {
+            await reading;
+            return { models: [], commands: [{ name: 'odd name', description: '' }, { name: 'approve', description: '' }, { name: 'status', description: '' }] };
+        },
+    });
+    for (const action of ['messages', 'queue']) {
+        const refused = await app.post(path + '/' + action, { ...auth, text: '/exec ls', idempotencyKey: randomUUID() });
+        assert.equal(refused.status, 422);
+        assert.match(await refused.text(), /text_command_blocked/);
+    }
+    assert.equal(app.store.listMessages(owner, id).length + app.store.listQueued(owner, id).length, 0);
+    const pending = app.post(path + '/models', auth);
+    await send('hello');
+    assert.equal(app.store.listQueued(owner, id).length, 0);
+    release();
+    const catalog = await (await pending).json() as AgentModelCatalog;
+    assert.deepEqual(catalog.commands?.map(c => c.name), ['status']);
+});
+
+test('channel preview survives a lost poll, reconnect and restart, then a final answer replaces it exactly once', async t => {
+    const cursors: number[] = [];
+    const { app, id, send } = await channelChat(t, ['live'], {
+        events: async ({ after }, signal) => {
+            cursors.push(after);
+            if (cursors.length === 1) throw Error('offline');
+            const events = [
+                { type: 'thinking', seq: 1, at: 1, delta: 'Thinking' },
+                { type: 'tool', seq: 2, at: 2, id: 'one', title: 'Read\ntoken=abcdefghij', name: 'read', status: 'running' },
+                { type: 'usage', seq: 3, at: 3, used: 17, size: 42 },
+                { type: 'text', seq: 4, at: 4, delta: 'preview' },
+            ];
+            if (after === 0) return { known: true, seq: 4, done: false, events };
+            if (cursors.length === 4) return { known: true, seq: 5, done: false, events: [
+                events[3], { type: 'text', seq: 5, at: 5, delta: '!' },
+            ] };
+            return new Promise((_, reject) => signal.addEventListener('abort', () => reject(Error('cancelled'))));
+        },
+    });
+    const request = await send('go');
+    const activity = () => app.store.listActivity(owner, id);
+    await t.waitFor(() => assert.equal(cursors.length, 3));
+    assert.deepEqual(app.store.getThread(owner, id).usage, { used: 17, size: 42 });
+    assert.equal(activity().reasoning[0].text, 'Thinking');
+    assert.equal(activity().activity[0].summary, 'Read token=[redacted]');
+    await app.runtime.reconnectBinding(app.binding.id);
+    await t.waitFor(() => assert.equal(activity().partials[0].text, 'preview!'));
+    await app.restart();
+    await t.waitFor(() => assert.equal(cursors.length, 6));
+    assert.deepEqual(cursors, [0, 0, 4, 4, 5, 5]);
+    assert.equal(app.store.getTurn(owner, request).state, 'uncertain');
+    assert.equal(activity().partials[0].text, 'preview!');
+    assert.equal((await app.deliver({}, 'or3-' + id, request)).status, 200);
+    const verify = () => {
+        assert.equal(app.store.getTurn(owner, request).state, 'completed');
+        assert.deepEqual(activity().partials, []);
+        assert.deepEqual(app.store.listMessages(owner, id).map(m => m.content), ['go', 'Daily update']);
+        assert.equal(app.replies.length, 1);
+    };
+    verify();
+    await app.restart();
+    verify();
+});
+
+test('only confirmed channel Stop keeps the partial, rejects late answers and permits a new send', async t => {
+    const stopped: string[] = [];
+    const { app, id, path, send } = await channelChat(t, ['live', 'stop'], {
+        events: async () => ({ known: true, seq: 1, done: true, events: [{ type: 'text', at: 1, seq: 1, delta: 'partial' }] }),
+        stop: async ({ requestId }) => {
+            stopped.push(requestId);
+            if (stopped.length === 1) throw Error('timeout');
+            return { status: stopped.length === 2 ? 'not_running' : 'stopped' };
+        },
+    });
+    const request = await send('first');
+    const stop = () => app.post(path + '/turns/' + request + '/cancel', {});
+    for (let i = 0; i < 2; i++) {
+        assert.equal((await stop()).status, 409);
+        assert.equal(app.store.getTurn(owner, request).state, 'agent_accepted');
+    }
+    assert.ok((await stop()).ok);
+    assert.equal(app.store.getTurn(owner, request).state, 'cancelled');
+    assert.equal((await app.deliver({}, 'or3-' + id, request)).status, 409);
+    assert.deepEqual(app.store.listMessages(owner, id).map(m => m.content), ['first', 'partial']);
+    const next = await send('second');
+    assert.equal(app.replies[1].requestId, next);
+    assert.equal(app.replies[1].replyTargetEventId, undefined);
+});
+
+test('a channel answer that beats Stop stays completed', async t => {
+    const { app, id, path, send } = await channelChat(t, ['stop'], {
+        stop: async ({ requestId }) => {
+            await app.deliver({}, 'or3-' + id, requestId);
+            return { status: 'not_running' };
+        },
+    });
+    const request = await send('first');
+    await app.post(path + '/turns/' + request + '/cancel', {});
+    assert.equal(app.store.getTurn(owner, request).state, 'completed');
+    assert.equal(app.store.listMessages(owner, id).at(-1)?.content, 'Daily update');
+});
+
+for (const action of ['revoke', 'close']) {
+    test(action + ' aborts a channel long poll without waiting for the peer', async t => {
+        let pending: AbortSignal | undefined;
+        let release!: (result: unknown) => void;
+        const { app, id, send } = await channelChat(t, ['live'], {
+            events: async (_, signal) => {
+                pending = signal;
+                return new Promise(resolve => { release = resolve; });
+            },
+        });
+        await send('hello');
+        assert.ok(pending && !pending.aborted);
+        const started = Date.now();
+        if (action === 'revoke') assert.ok((await app.remove('bindings/' + app.binding.id)).ok);
+        else await app.close();
+        assert.ok(Date.now() - started < 1000);
+        assert.ok(pending.aborted);
+        release({ seq: 1, known: true, done: true, events: [{ seq: 1, at: 3, type: 'text', delta: 'late' }] });
+        await new Promise(resolve => setImmediate(resolve));
+        assert.deepEqual(app.store.listActivity(owner, id).partials, []);
+    });
+}
+
+test('channel file-only sends survive queue restore and Check result without replaying bytes', async t => {
+    const { app, id, path, send, auth } = await channelChat(t, ['attachments']);
+    const file = { name: 'memo.pdf', mimeType: 'application/pdf', dataBase64: 'YWJj' };
+    const message = { ...auth, text: '', idempotencyKey: randomUUID(), attachments: [file] };
+    const request = await send('', message);
+    assert.deepEqual(app.replies[0].attachments, [file]);
+    const stored = await app.runtime.channelPersistence.getReply(app.binding.id, request);
+    assert.deepEqual(stored?.attachments, [{ name: file.name, mimeType: file.mimeType, sizeBytes: 3,
+        sha256: 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad' }]);
+    assert.equal((await app.post(path + '/messages', message)).status, 200);
+    assert.equal((await app.post(path + '/messages', { ...message, attachments: [{ ...file, dataBase64: 'YQ==' }] })).status, 409);
+    assert.equal((await app.post(path + '/messages', { ...message, attachments: [{ ...file, mimeType: 'text/html' }] })).status, 422);
+    const queued = { ...message, idempotencyKey: randomUUID() };
+    const item = path + '/queue/' + queued.idempotencyKey;
+    assert.ok((await app.post(path + '/queue', queued)).ok);
+    assert.equal((await app.post(path + '/queue', { ...queued, attachments: [{ ...file, name: 'new.pdf' }] })).status, 409);
+    const removed = await (await app.remove(item)).json() as { message: { attachments: unknown[] } };
+    assert.equal(removed.message.attachments.length, 1);
+    assert.ok((await app.post(item + '/restore', { ...queued, ...removed.message })).ok);
+    assert.ok((await app.deliver({}, 'or3-' + id, request, 'outcome_unknown')).ok);
+    assert.ok((await app.post(path + '/turns/' + request + '/check', {})).ok);
+    assert.deepEqual(app.lookups, [request]);
+    assert.equal(app.replies.length, 1);
+    assert.ok((await app.deliver({}, 'or3-' + id, request, undefined, { eventId: 'answer' })).ok);
+    assert.ok((await app.post(item + '/send', auth)).ok);
+    await t.waitFor(() => assert.deepEqual(app.replies[1].attachments, [file]));
+    assert.equal(app.replies[1].replyTargetEventId, 'answer');
+});
+
+test('media-only callbacks authenticate before reading large bodies and deduplicate encrypted files', async t => {
+    const { app } = await channelChat(t);
+    const file = { name: 'asset.dat', mimeType: 'application/x-unrecognized', dataBase64: Buffer.alloc(300_000, 42).toString('base64') };
+    const inbound = (media: unknown[], headers = {}) => app.deliver(headers, 'incoming', undefined, undefined, {
+        media, content: { type: 'text', text: '' },
+    });
+    assert.equal((await inbound([file], { authorization: 'Bearer invalid' })).status, 401);
+    for (const invalid of [{ name: '../private' }, { mimeType: 'file:///path' }, { dataBase64: 'x!' }, { path: '/tmp/x' }])
+        assert.equal((await inbound([{ ...file, ...invalid }])).status, 400);
+    assert.equal((await inbound([])).status, 400);
+    assert.equal((await inbound(Array(17).fill({ ...file, dataBase64: 'YQ==' }))).status, 400);
+    assert.equal((await inbound([{ ...file, dataBase64: Buffer.alloc(5 * 1024 * 1024 + 1).toString('base64') }])).status, 400);
+    assert.equal((await inbound([file])).status, 200);
+    await app.restart();
+    assert.deepEqual(await (await inbound([file])).json(), { status: 'duplicate', eventId: 'first' });
+    assert.equal((await inbound([{ ...file, dataBase64: 'YWJj' }])).status, 409);
+    const thread = app.store.listThreads(owner).find(t => t.channelConversationId === 'incoming')!;
+    const messages = app.store.listMessages(owner, thread.id);
+    assert.equal(messages.length, 1);
+    const descriptor = messages[0].media![0];
+    assert.equal(descriptor.mimeType, file.mimeType);
+    assert.equal(app.store.readMedia(owner, thread.id, descriptor.id), file.dataBase64);
+    assert.ok(!JSON.stringify(app.store.listEvents(owner, thread.id)).includes(file.dataBase64));
+    assert.ok(!JSON.stringify(await app.runtime.channelPersistence.getInboundEvent(app.binding.id, 'first')).includes(file.dataBase64));
+});
+
+test('channel questions accept choices and notes, skip, withdraw and expire without an approval', async t => {
+    const question = (id: string, expiresAt = Date.now() + 60_000) => ({ id, createdAt: Date.now(), expiresAt, fields: [
+        { id: 'first', header: 'First', question: 'Long question '.repeat(100), multiSelect: false, options: [{ label: 'One' }] },
+        { id: 'second', header: 'Second', question: 'Pick any', multiSelect: true, options: [{ label: 'Two' }, { label: 'Three' }] },
+    ] });
+    let questions = [question('q1'), question('q2'), question('q3'), question('q4', Date.now() + 2000)];
+    const answers: unknown[] = [];
+    let decisions = 0;
+    const { app, id, send } = await channelChat(t, ['questions'], {
+        pendingApprovals: async () => ({ approvals: [], questions }),
+        decideApproval: async () => { decisions++; return { status: 'accepted' }; },
+        answer: async input => { answers.push(input); return { status: 'accepted' }; },
+    });
+    const requestId = await send('go');
+    const cards = () => app.store.listApprovals(owner, id);
+    await t.waitFor(() => assert.equal(cards().length, 4));
+    const [first, skip, gone, expired] = cards();
+    assert.equal(first.kind, 'question');
+    assert.equal(first.form![0].description, questions[0].fields[0].question);
+    assert.deepEqual(first.form!.map(x => x.type), ['select', 'text', 'multiselect', 'text']);
+    const resolve = (a: typeof first, optionId: string, answers?: unknown) =>
+        app.post('approvals/' + a.approvalId + '/resolve', { ...a, optionId, answers });
+    assert.equal((await resolve(first, 'submit', { first: 'Unknown' })).status, 422);
+    assert.ok((await resolve(first, 'submit', {
+        [first.form![1].id]: 'my choice', second: ['Three', 'Two'], [first.form![3].id]: 'also four',
+    })).ok);
+    assert.ok((await resolve(skip, 'or3-deny')).ok);
+    questions = [questions[3]];
+    const scope = { bindingId: app.binding.id, requestId, authorizationGeneration: 1 };
+    await t.waitFor(() => assert.equal(app.store.getApproval(owner, gone.approvalId).status, 'cancelled'));
+    await t.waitFor(() => assert.equal(answers.length, 3));
+    assert.equal(app.store.getApproval(owner, expired.approvalId).status, 'expired');
+    assert.deepEqual(JSON.parse(JSON.stringify(answers)), [
+        { ...scope, questionId: 'q1', answers: { first: ['my choice'], second: ['Three', 'Two', 'also four'] } },
+        { ...scope, questionId: 'q2', answers: null },
+        { ...scope, questionId: 'q4', answers: null },
+    ]);
+    assert.equal(decisions, 0);
+});
+
+test('channel command refusals are known not sent at either boundary', async t => {
+    const { app, send } = await channelChat(t);
+    for (const text of ['blocked', 'refuse-command']) {
+        const turn = app.store.getTurn(owner, await send(text));
+        assert.equal(turn.state, 'failed');
+        assert.equal(turn.errorCode, 'text_command_blocked');
+        assert.match(turn.errorMessage!, /Nothing was sent/);
+        assert.doesNotMatch(turn.errorMessage!, /private/);
+    }
+    assert.equal(app.replies.length, 2);
+});
+
+test('untrusted live data cannot create controls, redirect the turn or write after the peer loses authority', async t => {
+    let reads = 0;
+    const { app, send, id } = await channelChat(t, ['live'], {
+        events: async () => {
+            reads++;
+            if (reads === 1) return { known: true, done: false, seq: 1,
+                events: [{ type: 'approval.request', id: 'x', seq: 1, at: 1 }] };
+            if (reads === 2) return { known: true, done: false, seq: 1,
+                events: [{ type: 'text', seq: 1, at: 2, delta: '/approve once', threadId: 'other', permissionId: 'allow' }] };
+            throw new ChannelError('stale_authorization', 'Access changed');
+        },
+    });
+    const requestId = await send('hello');
+    await t.waitFor(() => assert.equal(reads, 3));
+    await new Promise(resolve => setTimeout(resolve, 300));
+    assert.equal(reads, 3);
+    assert.deepEqual(app.store.listApprovals(owner, id), []);
+    assert.deepEqual(app.store.listActivity(owner, id).partials, [{ requestId, text: '/approve once', timestamp: 2 }]);
+    assert.deepEqual(app.store.listThreads(owner).map(t => t.id), [id]);
 });

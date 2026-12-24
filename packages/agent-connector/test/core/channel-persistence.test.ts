@@ -91,3 +91,73 @@ test('Channel persists transcript and outbox together, detects conflicts and com
         true,
     );
 });
+
+test('channel preview cursors, media and final answers commit atomically and respect the authority fence', t => {
+    const f = fixture(t);
+    let db = f.store;
+    const b = db.createBinding({ ...binding('channel-live'), protocol: 'channel' });
+    const thread = db.createThread(owner, { bindingId: b.id, title: 'Live', channelConversationId: 'chat' });
+    const begin = (key: string) => {
+        const { turn } = db.storeTurn(owner, {
+            threadId: thread.id, hostGeneration: 1, bindingGeneration: 1, userText: 'hello', idempotencyKey: key,
+        });
+        db.markDispatched(owner, turn.requestId);
+        return turn.requestId;
+    };
+    const requestId = begin('first');
+    const poll = {
+        known: true, done: false, seq: 2,
+        events: [1, 2].map(seq => ({ type: 'message.delta' as const, timestamp: seq, seq,
+            role: 'assistant' as const, delta: String(seq) })),
+    };
+    db.appendChannelEvents(owner, requestId, poll);
+    db.appendChannelEvents(owner, requestId, poll);
+    assert.equal(db.listActivity(owner, thread.id).partials[0].text, '12');
+    db.markUncertain(owner, requestId);
+    const answer = {
+        bindingId: b.id, conversationId: 'chat', timestamp: 4, title: 'hello', eventId: 'answer',
+        content: 'final', replyToRequestId: requestId,
+        media: [{ name: 'test.csv', mimeType: 'text/csv', dataBase64: 'YWJj', sizeBytes: 3 }],
+    };
+    assert.throws(() => db.transaction(() => {
+        db.persistChannelMessage(owner, answer);
+        throw Error('rollback');
+    }), /rollback/);
+    assert.equal(db.getTurn(owner, requestId).state, 'uncertain');
+    assert.equal(db.listMessages(owner, thread.id).length, 1);
+    assert.equal(db.persistChannelMessage(owner, answer).duplicate, false);
+    db = f.reopen();
+    assert.deepEqual(db.listActivity(owner, thread.id).partials, []);
+    const messages = db.listMessages(owner, thread.id);
+    assert.deepEqual(messages.map(m => m.content), ['hello', 'final']);
+    assert.equal(db.readMedia(owner, thread.id, messages[1].media![0].id), 'YWJj');
+    const next = begin('next');
+    db.setBindingStatus(owner, b.id, 'paused');
+    const resumed = db.setBindingStatus(owner, b.id, 'connected');
+    assert.deepEqual(db.openChannelTurns(owner, resumed), []);
+    assert.throws(() => db.appendChannelEvents(owner, next, poll), /stale_authority/);
+    assert.throws(() => db.persistChannelMessage(owner, {
+        ...answer, eventId: 'late', replyToRequestId: next,
+    }), /stale_authority/);
+});
+
+test('a channel question requires the negotiated question capability, independently of approvals', t => {
+    const { store } = fixture(t);
+    const b = binding('channel-questions');
+    b.capabilities.questions = false;
+    store.createBinding({ ...b, protocol: 'channel' });
+    const thread = store.createThread(owner, { bindingId: b.id, title: 'Questions' });
+    const { turn } = store.storeTurn(owner, {
+        threadId: thread.id, userText: 'test', hostGeneration: 1, bindingGeneration: 1, idempotencyKey: 'unique',
+    });
+    store.markDispatched(owner, turn.requestId);
+    const ask = () => store.createApproval(owner, {
+        kind: 'question', approvalId: 'question', hostName: b.hostName, bindingId: b.id, requestId: turn.requestId,
+        threadId: thread.id, hostGeneration: 1, bindingGeneration: 1, options: [{ id: 'skip', label: 'Skip', kind: 'deny' }],
+        action: 'Choose', target: '', summary: 'Choose', createdAt: 1000, expiresAt: 2000, status: 'pending',
+    });
+    assert.throws(ask);
+    store.setBindingStatus(owner, b.id, 'connected', { ...b.capabilities, approvals: false, questions: true });
+    ask();
+    assert.equal(store.getApproval(owner, 'question').kind, 'question');
+});

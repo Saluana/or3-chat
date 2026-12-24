@@ -6,13 +6,18 @@ Sessions/Runs API at `/or3/` is still included, but is **off unless you enable
 it**.
 
 The package declares compatibility with OpenClaw `2026.7.1-2` through
-`2026.12.x`. It was tested against `2026.7.1-2`, and plugin load is verified on
-`2026.12.18`. The channel is experimental and unreleased: its contract is covered
-by tests with a fake gateway. Replies and permission requests were also run
-through a live `2026.12.18` gateway with a scripted local model. Qualification
-with a real model provider is pending.
+`2026.12.x`. The channel is experimental and unreleased: its contract is covered
+by tests with a fake gateway, and everything below was also run through a live
+`2026.12.19` gateway with a scripted local model. Qualification with a real model
+provider is pending.
 
 ## The OR3 channel
+
+An OR3 chat shows the reply as it is written, with the agent's thinking and
+steps, and can stop it. It has the chat's model and thinking level, a `/` menu,
+images and files in both directions, and cards for permission requests and
+questions. The connector asks the plugin what it supports, so either side can be
+updated first.
 
 ```bash
 openclaw plugins install ./packages/openclaw-or3
@@ -39,11 +44,11 @@ message text.
 - The channel serves one agent, `plugins.entries.or3-runs.config.agentId`
   (default `main`).
 - A scheduled briefing names its chat, for example
-  `--announce --channel or3 --to <conversation-id>`. It is stored before it is
-  sent, and retried with the same ID with increasing delays while the connector
-  is offline. A delivery for which OpenClaw supplies no stable ID is refused
-  rather than risk sending duplicates. Integrations calling the channel contract
-  directly must pass the job's `runId` or their own `eventId`.
+  `--announce --channel or3 --to <conversation-id>`. A reminder set from a chat
+  returns to that chat. It is stored before it is reported as sent, and retried
+  with the same ID with increasing delays while the connector is offline.
+  Integrations calling the channel contract directly must pass the job's `runId`
+  or their own `eventId`.
 - You can also write first in a new chat.
 - Every request the agent accepts is closed. A run that finishes without text
   sends a `completed_no_reply` notice. If the result cannot be confirmed within
@@ -55,7 +60,18 @@ message text.
   again automatically. If an answer arrives after its request has closed, it is
   delivered as a new message and noted in the channel's diagnostics, together
   with refused deliveries.
-- Messages are text only.
+- Live text is a preview kept in memory. The finished answer is stored and sent
+  on its own, so a restart loses the preview, never the answer. It holds
+  everything the agent said for that request, not only the last part. If the
+  Gateway restarts during a reply, OpenClaw resumes the work itself and its
+  answer closes the request that was open.
+- Stopping a reply stops it in OpenClaw. The unfinished text stays in both
+  histories and is not sent as an answer.
+- Files can total 5 MB per message, up to 16 files. A file from the agent that
+  does not fit, or cannot be read, is named in the message instead. Files in a
+  scheduled message are kept in `or3-channel/files` until they are delivered.
+- The model and thinking level apply to that chat only. Opening the pickers does
+  not create a session in OpenClaw.
 
 When OpenClaw needs permission during a reply, OR3 shows it as a card with
 **Allow once** and **Deny**, or you type a short answer such as "yes" or "no".
@@ -68,9 +84,22 @@ it is answered there or expires, instead of being refused at once. This needs a
 Gateway that provides `createOperatorApprovalsGatewayClient`. With an older one,
 such requests are refused as before.
 
-Text sent to the agent cannot approve anything or run a command, including for
-administrators. Messages starting with `/` or `!`, typed approvals such as
-`approve <id> once`, and inline directives such as `/elevated` are refused.
+Questions from the agent use a separate connection that can answer questions and
+nothing else.
+
+### Commands
+
+A chat can run your skills and these commands: `/status`, `/model`, `/think`,
+`/compact`, `/context`, `/usage`, `/fast`, `/goal`, `/skill`, `/tools`, `/learn`,
+`/subagents`, `/agents`, `/models`, `/whoami` and `/help`. They run with the
+`operator.write` scope, which cannot approve requests or change OpenClaw's
+settings.
+
+Every other command OpenClaw knows is refused, for administrators too: approvals,
+`/exec`, `/elevated`, `!` shell commands, `/config` and other setup, and commands
+added by plugins. One refused command refuses the whole message, because OpenClaw
+applies several from one message. All other text is sent with OpenClaw's command
+parsing off, so you can write about any command without running it.
 
 ## The Sessions/Runs API (opt-in)
 

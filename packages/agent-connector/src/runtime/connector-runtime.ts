@@ -1,3 +1,4 @@
+import { setTimeout as delay } from 'node:timers/promises';
 import { randomUUID } from 'node:crypto';
 import { createServer, type Server } from 'node:http';
 import type { AgentAdapter, AdapterEvent, ConnectionStatus } from '../adapters/types.ts';
@@ -13,6 +14,7 @@ import {
     type ApprovalRequest,
     type DetectedAgentCard,
     type SafeErrorCode,
+    type TurnRecord,
 } from '../contracts/index.ts';
 import type {
     AdapterRuntime,
@@ -72,6 +74,13 @@ function safeCode(error: unknown): SafeErrorCode {
             return 'agent_error';
     }
 }
+/** A temporary peer outage can be retried. A revoked or mismatched binding cannot. */
+function retryPoll(error: unknown) {
+    if (error instanceof Error && 'code' in error &&
+        ['stale_authorization', 'binding_revoked', 'unauthorized', 'scope_violation'].includes(String(error.code)))
+        throw Error('stale_authority');
+    return undefined;
+}
 function notSent(code: SafeErrorCode): NotDispatchedResult {
     return { dispatched: false, code, message: safeErrors[code] };
 }
@@ -83,7 +92,7 @@ const textLabel = (value: string) =>
 /** Where a conversation works: its own folder, or the agent's default one. */
 const folderOf = (binding: AgentBinding, thread: AgentThread) => thread.workingDirectory ?? binding.workingDirectory;
 type Prompt = Extract<AdapterEvent, { type: 'approval.request' | 'question.prompt' }>;
-function prompt(ctx: TurnContext, event: Prompt): ApprovalRequest {
+function prompt(ctx: Pick<TurnContext, 'turn' | 'binding'>, event: Prompt): ApprovalRequest {
     const { binding, turn } = ctx;
     const options: ApprovalRequest['options'] = [];
     for (const option of event.options) {
@@ -133,8 +142,11 @@ export class ConnectorRuntime implements AdapterRuntime {
     #busy = new Set<string>();
     #opening = new Set<string>();
     #prompts = new Map<string, AgentAdapter>();
-    /** Permission requests from a channel, by the ID OR3 gave them. */
-    #channelPrompts = new Map<string, { bindingId: string; requestId: string; approvalId: string }>();
+    #channelPrompts = new Map<string, {
+        bindingId: string; requestId: string; remoteId: string; kind: ApprovalRequest['kind'];
+    }>();
+    #watches = new Map<string, { bindingId: string; controller: AbortController }>();
+    #unsubscribe: () => void;
     #channel?: OpenClawChannelAdapter;
     #listener?: Server;
     #starting?: Promise<OpenClawChannelAdapter>;
@@ -148,6 +160,12 @@ export class ConnectorRuntime implements AdapterRuntime {
         this.store = options.store;
         this.ownerId = options.ownerId ?? LOCAL_OWNER_ID;
         this.channelPersistence = new SqliteChannelPersistencePort(this.store);
+        this.#unsubscribe = this.store.subscribe(event => {
+            if (event.type === 'turn.state' && !['dispatched', 'agent_accepted', 'uncertain'].includes(event.state))
+                this.#watches.get(event.requestId)?.controller.abort();
+            if (event.type === 'connection.status' && event.status !== 'connected')
+                this.abortPolls(event.bindingId);
+        });
     }
     async start() {
         // An installed integration may supply the same trusted factory as an embedder.
@@ -310,7 +328,7 @@ export class ConnectorRuntime implements AdapterRuntime {
                     ...capabilities,
                     proactiveMessages: negotiated.proactiveMessages,
                     scheduling: negotiated.scheduling,
-                    approvals: channel.supportsApprovals(id),
+                    ...channel.capabilities(id),
                 };
             } else {
                 const adapter = await this.adapter(input);
@@ -353,7 +371,8 @@ export class ConnectorRuntime implements AdapterRuntime {
     }
     async pauseBinding(id: string) {
         this.#connected.delete(id);
-        this.#channel?.bridge.detachReplyPort(id);
+        this.stopWatching(id);
+        this.#channel?.detach(id);
         const adapter = this.#adapters.get(id);
         if (adapter) {
             for (const [key, value] of this.#prompts) if (value === adapter) this.#prompts.delete(key);
@@ -374,8 +393,9 @@ export class ConnectorRuntime implements AdapterRuntime {
                 if (!binding) throw Error('agent_offline');
                 const peer = await this.peer(b.profileId);
                 this.assertConnect(b);
-                await channel.reconnect(binding, peer);
-                capabilities = { ...capabilities, approvals: channel.supportsApprovals(id) };
+                this.stopWatching(id);
+                const { proactiveMessages, scheduling } = await channel.reconnect(binding, peer);
+                capabilities = { ...capabilities, proactiveMessages, scheduling, ...channel.capabilities(id) };
             } else {
                 if (b.status === 'needs_auth' || b.status === 'error') await this.pauseBinding(id);
                 const adapter = await this.adapter(b);
@@ -391,7 +411,8 @@ export class ConnectorRuntime implements AdapterRuntime {
                 throw Error('stale_authority');
             this.#connected.add(id);
             // Embedders may refresh a peer whose binding is already committed.
-            if (b.status === 'connected') this.bindingConnected(b);
+            if (b.status === 'connected' && b.protocol === 'channel')
+                this.bindingConnected(this.store.setBindingStatus(this.ownerId, id, 'connected', capabilities));
             return capabilities;
         } catch (error) {
             await this.pauseBinding(id);
@@ -402,6 +423,10 @@ export class ConnectorRuntime implements AdapterRuntime {
         if (binding.protocol !== 'channel' || this.#closed) return;
         // Callbacks need a committed, active binding. Delivery failures remain queued at the peer.
         void this.#channel?.flushPeerQueue(binding.id);
+        for (const turn of this.store.openChannelTurns(this.ownerId, binding)) {
+            const reply = this.store.channelRecord<{ consumed: boolean }>('reply', binding.id, turn.requestId);
+            if (reply?.consumed) this.watchChannel(binding, turn);
+        }
         void this.drainNotifications().catch(() => {});
     }
     async disconnectBinding(id: string) {
@@ -448,11 +473,23 @@ export class ConnectorRuntime implements AdapterRuntime {
     async sessionModels(binding: AgentBinding, thread: AgentThread, requireCurrent: () => void,
         modelId?: string, effortId?: string, permissionId?: string) {
         const adapter = this.#adapters.get(binding.id);
-        if (!adapter?.sessionModels || !this.#connected.has(binding.id)) throw Error('agent_offline');
-        if (this.#busy.has(thread.id)) throw Error('agent_error');
-        this.#busy.add(thread.id);
+        if (!this.#connected.has(binding.id) || binding.id !== thread.bindingId) throw Error('agent_offline');
+        const reading = binding.protocol === 'channel' && modelId === undefined && effortId === undefined;
+        if (!reading) {
+            if (this.#busy.has(thread.id)) throw Error('agent_error');
+            this.#busy.add(thread.id);
+        }
         try {
             requireCurrent();
+            if (binding.protocol === 'channel') {
+                if (!binding.capabilities.modelSelection || !this.#channel || permissionId !== undefined ||
+                    (modelId !== undefined && effortId !== undefined)) throw Error('not_sent');
+                return await this.#channel.settings(binding.id, {
+                    conversationId: thread.channelConversationId ?? 'or3-' + thread.id,
+                    modelId, effortId,
+                }, requireCurrent);
+            }
+            if (!adapter?.sessionModels) throw Error('agent_offline');
             const session = await adapter.openSession({
                 threadId: thread.id,
                 workingDirectory: folderOf(binding, thread),
@@ -468,7 +505,7 @@ export class ConnectorRuntime implements AdapterRuntime {
         } catch (error) {
             throw Error(safeCode(error));
         } finally {
-            this.#busy.delete(thread.id);
+            if (!reading) this.#busy.delete(thread.id);
         }
     }
     async chooseFolder(startIn: string, signal: AbortSignal) {
@@ -548,6 +585,10 @@ export class ConnectorRuntime implements AdapterRuntime {
         try {
             ctx.requireCurrent();
             if (binding.protocol === 'channel') {
+                const attachments = ctx.attachments?.map(({ name, mimeType, dataBase64 }) => {
+                    if (!binding.capabilities.attachments.supported || !dataBase64) throw Error('unsupported_attachment');
+                    return { name, mimeType, dataBase64 };
+                });
                 const credential = await this.channelPersistence.getBinding(binding.id);
                 if (!credential || !this.#channel) return notSent('agent_offline');
                 ctx.requireCurrent();
@@ -558,7 +599,8 @@ export class ConnectorRuntime implements AdapterRuntime {
                     conversationId,
                 });
                 ctx.requireCurrent();
-                const target = store.listMessages(this.ownerId, thread.id).findLast((m) => m.role === 'assistant');
+                const target = store.listMessages(this.ownerId, thread.id).findLast(m =>
+                    m.role === 'assistant' && !!store.channelRecord('inbound', binding.id, m.eventId));
                 crossed = true;
                 const result = await this.#channel.sendReply({
                     bindingId: binding.id,
@@ -567,6 +609,7 @@ export class ConnectorRuntime implements AdapterRuntime {
                     remoteSessionKey,
                     replyTargetEventId: target?.eventId,
                     text: turn.userText,
+                    ...(attachments?.length && { attachments }),
                     authorizationGeneration: credential.authorizationGeneration,
                 });
                 if (result.dispatched === false) {
@@ -574,7 +617,7 @@ export class ConnectorRuntime implements AdapterRuntime {
                     return { dispatched: false, code, message: result.message ?? safeErrors[code] };
                 }
                 if (result.state === 'not_sent') return notSent('agent_offline');
-                if (result.state === 'accepted') void this.watchApprovals(ctx);
+                if (result.state === 'accepted') this.watchChannel(binding, turn);
                 return {
                     dispatched: true,
                     accepted: result.state === 'accepted',
@@ -742,55 +785,106 @@ export class ConnectorRuntime implements AdapterRuntime {
             }
         }
     }
-    /** A channel only carries finished messages, so its permission requests are asked for while a reply runs. */
-    private async watchApprovals(ctx: TurnContext) {
-        const { binding, turn, store } = ctx;
+    private abortPolls(bindingId: string) {
+        for (const [id, watch] of this.#watches) {
+            if (watch.bindingId !== bindingId) continue;
+            watch.controller.abort();
+            this.#watches.delete(id);
+        }
+    }
+    private stopWatching(bindingId: string) {
+        this.abortPolls(bindingId);
+        for (const [id, route] of this.#channelPrompts) {
+            if (route.bindingId !== bindingId) continue;
+            this.#channelPrompts.delete(id);
+            this.store.withdrawApproval(this.ownerId, id);
+        }
+    }
+    private watchChannel(binding: AgentBinding, turn: TurnRecord) {
+        const { requestId } = turn;
         const channel = this.#channel;
-        if (!channel?.supportsApprovals(binding.id)) return;
-        const shown = new Map<string, string>();
-        try {
-            for (;;) {
-                await new Promise((resolve) => setTimeout(resolve, 500).unref());
-                if (this.#closed || !this.#connected.has(binding.id)) return;
-                ctx.requireCurrent();
-                const { state } = store.getTurn(this.ownerId, turn.requestId);
-                if (state !== 'agent_accepted' && state !== 'dispatched') return;
-                // The gateway may be restarting.
-                const waiting = await channel.pendingApprovals(binding.id, turn.requestId).catch(() => undefined);
-                if (!waiting) continue;
-                for (const [remoteId, id] of shown) {
-                    if (waiting.some((item) => item.id === remoteId)) continue;
-                    // Answered in OpenClaw, or no longer needed.
-                    shown.delete(remoteId);
-                    this.#channelPrompts.delete(id);
-                    store.withdrawApproval(this.ownerId, id);
-                }
-                for (const item of waiting) {
-                    if (shown.has(item.id)) continue;
-                    const id = randomUUID();
-                    const at = store.now();
-                    const event: Prompt = {
-                        ...item, type: 'approval.request', kind: 'approval', approvalId: id, eventId: randomUUID(),
-                        threadId: turn.threadId, requestId: turn.requestId, occurredAt: at,
-                        hostName: binding.hostName, canDeny: true,
-                    };
-                    const route = { bindingId: binding.id, requestId: turn.requestId, approvalId: item.id };
-                    shown.set(item.id, id);
-                    this.#channelPrompts.set(id, route);
-                    try {
-                        store.appendEvent(this.ownerId, {
-                            eventId: event.eventId, bindingId: binding.id, threadId: turn.threadId,
-                            requestId: turn.requestId, timestamp: at,
-                            type: 'approval.request', approval: prompt(ctx, event),
-                        });
-                    } catch {
-                        this.#channelPrompts.delete(id);
-                        await channel.decideApproval({ ...route, decision: 'deny' }).catch(() => {});
-                    }
-                }
+        const { streaming, questions, approvals } = binding.capabilities;
+        if (!channel || this.#closed || (!streaming && !questions && !approvals) ||
+            this.#watches.get(requestId)?.controller.signal.aborted === false) return;
+        const controller = new AbortController();
+        const { signal } = controller;
+        const current = () => {
+            if (signal.aborted || this.#closed || !this.#connected.has(binding.id)) return false;
+            const active = this.store.requireActiveBinding(this.ownerId, binding.id);
+            const { state } = this.store.getTurn(this.ownerId, requestId);
+            return active.hostGeneration === turn.hostGeneration && active.bindingGeneration === turn.bindingGeneration &&
+                ['dispatched', 'agent_accepted', 'uncertain'].includes(state);
+        };
+        this.#watches.set(requestId, { bindingId: binding.id, controller });
+        const jobs = [];
+        if (streaming) jobs.push(this.watchEvents(channel, binding.id, requestId, current, signal));
+        if (questions || approvals) jobs.push(this.watchPrompts(channel, binding, turn, current, signal));
+        void Promise.allSettled(jobs).then(() => {
+            if (this.#watches.get(requestId)?.controller === controller) this.#watches.delete(requestId);
+        });
+    }
+    private async watchEvents(channel: OpenClawChannelAdapter, bindingId: string, requestId: string,
+        current: () => boolean, signal: AbortSignal) {
+        let after = this.store.channelRecord<{ seq: number }>('live', bindingId, requestId)?.seq ?? 0;
+        let backoff = 250;
+        while (current()) {
+            const batch = await channel.events(bindingId, requestId, after, signal).catch(retryPoll);
+            if (!current()) return;
+            if (!batch) {
+                await delay(backoff, undefined, { signal, ref: false });
+                backoff = Math.min(backoff * 2, 5000);
+                continue;
             }
-        } catch {
-            // The chat was deleted, or its access changed. Its requests are cancelled with it.
+            if (!batch.known) return;
+            if (batch.seq > after) this.store.appendChannelEvents(this.ownerId, requestId, batch);
+            if (batch.done) return;
+            if (batch.seq === after) await delay(100, undefined, { signal, ref: false });
+            after = batch.seq;
+            backoff = 250;
+        }
+    }
+    private async watchPrompts(channel: OpenClawChannelAdapter, binding: AgentBinding, turn: TurnRecord,
+        current: () => boolean, signal: AbortSignal) {
+        const { store, ownerId } = this;
+        const { requestId, threadId, bindingId } = turn;
+        const shown = new Map<string, string>();
+        // Cards from an interrupted process have no live route. Only a fresh peer response can reopen one.
+        for (const card of store.listApprovals(ownerId, threadId)) {
+            if (card.requestId === requestId && card.status === 'pending' && !this.#channelPrompts.has(card.approvalId))
+                store.withdrawApproval(ownerId, card.approvalId);
+        }
+        while (current()) {
+            await delay(500, undefined, { signal, ref: false });
+            if (!current()) return;
+            const waiting = await channel.pendingPrompts(bindingId, requestId, signal).catch(retryPoll);
+            if (!current()) return;
+            store.expireApprovals();
+            if (!waiting) continue;
+            const prompts = [
+                ...waiting.approvals.map(item => ({ ...item, kind: 'approval' as const })),
+                ...waiting.questions.map(item => ({ ...item, kind: 'question' as const })),
+            ];
+            for (const [key, id] of shown) {
+                if (prompts.some(item => item.kind + ':' + item.id === key)) continue;
+                shown.delete(key);
+                this.#channelPrompts.delete(id);
+                store.withdrawApproval(ownerId, id);
+            }
+            for (const item of prompts) {
+                const key = item.kind + ':' + item.id;
+                if (shown.has(key) || item.expiresAt <= store.now()) continue;
+                const approvalId = randomUUID();
+                const base = { approvalId, eventId: randomUUID(), threadId, requestId,
+                    occurredAt: item.createdAt, hostName: binding.hostName };
+                const event: Prompt = item.kind === 'question'
+                    ? { ...item, ...base, type: 'question.prompt',
+                        options: [{ optionId: 'submit', label: 'Submit', kind: 'answer', selectable: true }] }
+                    : { ...item, ...base, type: 'approval.request', canDeny: true };
+                const card = prompt({ binding, turn }, event);
+                store.createApproval(ownerId, card);
+                shown.set(key, approvalId);
+                this.#channelPrompts.set(approvalId, { bindingId, requestId, remoteId: item.id, kind: item.kind });
+            }
         }
     }
     async resolve(ctx: TurnContext, a: ApprovalRequest, answers?: AgentAnswers) {
@@ -798,12 +892,16 @@ export class ConnectorRuntime implements AdapterRuntime {
         const option = a.options.find((o) => o.id === a.selectedOptionId);
         const route = this.#channelPrompts.get(a.approvalId);
         if (route) {
-            if (!option || !this.#channel || !this.#connected.has(route.bindingId)) return false;
+            const { bindingId, requestId, remoteId, kind } = route;
+            if (!option || !this.#channel || !this.#connected.has(bindingId) || a.kind !== kind ||
+                bindingId !== ctx.binding.id || requestId !== ctx.turn.requestId) return false;
             ctx.requireCurrent();
-            const decided = await this.#channel.decideApproval({
-                ...route,
-                decision: option.kind === 'allow_once' ? 'allow-once' : 'deny',
-            });
+            if (kind === 'question' && option.kind === 'answer' && (!a.form || !answers)) return false;
+            const decided = kind === 'question'
+                ? await this.#channel.answer(bindingId, requestId, remoteId, a.form,
+                    option.kind === 'answer' ? answers : undefined, ctx.requireCurrent)
+                : await this.#channel.decideApproval({ bindingId, requestId, approvalId: remoteId,
+                    decision: option.kind === 'allow_once' ? 'allow-once' : 'deny' }, ctx.requireCurrent);
             this.#channelPrompts.delete(a.approvalId);
             return decided;
         }
@@ -820,7 +918,18 @@ export class ConnectorRuntime implements AdapterRuntime {
         const route = this.#channelPrompts.get(approvalId);
         if (route) {
             this.#channelPrompts.delete(approvalId);
-            await this.#channel?.decideApproval({ ...route, decision: 'deny' });
+            const { bindingId, requestId, remoteId, kind } = route;
+            if (this.#closed || !this.#connected.has(bindingId)) return;
+            // Pausing explicitly refuses pending permissions. It never submits an answer or grant.
+            if (kind === 'approval' && this.store.getBinding(this.ownerId, bindingId).status === 'paused') {
+                await this.#channel?.decideApproval({ bindingId, requestId, approvalId: remoteId, decision: 'deny' });
+                return;
+            }
+            const active = this.store.requireActiveBinding(this.ownerId, bindingId);
+            const turn = this.store.getTurn(this.ownerId, requestId);
+            if (active.bindingGeneration !== turn.bindingGeneration || active.hostGeneration !== turn.hostGeneration) return;
+            if (kind === 'question') await this.#channel?.answer(bindingId, requestId, remoteId);
+            else await this.#channel?.decideApproval({ bindingId, requestId, approvalId: remoteId, decision: 'deny' });
             return;
         }
         const adapter = this.#prompts.get(approvalId);
@@ -832,6 +941,10 @@ export class ConnectorRuntime implements AdapterRuntime {
     async cancel(ctx: TurnContext) {
         // Removing this request fences the continuation of openSession, even on resume.
         ctx.requireCurrent();
+        if (ctx.binding.protocol === 'channel') {
+            if (!ctx.binding.capabilities.cancellation || !this.#channel || !this.#connected.has(ctx.binding.id)) return false;
+            return this.#channel.stop(ctx.binding.id, ctx.turn.requestId, ctx.requireCurrent).catch(() => false);
+        }
         if (this.#opening.delete(ctx.turn.requestId)) return true;
         const adapter = this.#adapters.get(ctx.binding.id);
         if (!adapter || !ctx.thread.remoteSessionId) return false;
@@ -858,6 +971,7 @@ export class ConnectorRuntime implements AdapterRuntime {
                 if (reply.dispatched === false)
                     this.store.markFailed(this.ownerId, turn.requestId, reply.code ?? 'not_sent', true);
                 else if (reply.state === 'rejected') this.store.markFailed(this.ownerId, turn.requestId);
+                else if (reply.state === 'accepted') this.watchChannel(binding, turn);
                 // Acceptance alone does not prove completion. Wait for the correlated callback.
             }
             return;
@@ -871,6 +985,9 @@ export class ConnectorRuntime implements AdapterRuntime {
     }
     async close() {
         this.#closed = true;
+        this.#unsubscribe();
+        for (const watch of this.#watches.values()) watch.controller.abort();
+        this.#watches.clear();
         await this.#starting?.catch(() => {});
         clearInterval(this.#retry);
         if (this.#listener) {

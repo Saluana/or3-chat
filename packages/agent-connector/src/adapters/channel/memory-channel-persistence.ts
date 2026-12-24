@@ -22,7 +22,7 @@ export interface ChannelPersistenceSnapshot {
 const key = (...parts: string[]) => JSON.stringify(parts)
 const digest = (event: PersistedChannelEvent) =>
   createHash('sha256')
-    .update(key(event.conversationId, event.sessionKey, event.content.text, event.replyToRequestId ?? '', event.turnOutcome ?? ''))
+    .update(key(event.conversationId, event.sessionKey, event.content.text, event.replyToRequestId ?? '', event.turnOutcome ?? '', JSON.stringify(event.media ?? [])))
     .digest('hex')
 
 export class MemoryChannelPersistence implements ChannelPersistencePort {

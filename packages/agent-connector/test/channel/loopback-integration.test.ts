@@ -6,6 +6,8 @@
  */
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
+import { createServer } from 'node:http'
+import { createLocalChannelPeer } from '../../src/adapters/channel/index.ts'
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -176,4 +178,44 @@ test('briefings, replies and turn completion cross the loopback link, one chat a
   const transcripts = [...gateway.sessions.values()].map((entries) => JSON.stringify(entries))
   assert.equal(transcripts.length, 2)
   assert.ok(transcripts.every((entries) => entries.includes('NB-') !== entries.includes('PS-')), 'no shared context')
+})
+
+test('describe advertises media and an events read has its own cancellable timeout', async t => {
+  const home = mkdtempSync(join(tmpdir(), 'or3-peer-'))
+  const directory = join(home, '.openclaw', 'or3-channel')
+  mkdirSync(directory, { recursive: true })
+  const calls: unknown[] = []
+  const server = createServer(async (req, res) => {
+    const chunks = []
+    for await (const chunk of req) chunks.push(chunk)
+    calls.push([req.url, JSON.parse(Buffer.concat(chunks).toString())])
+    if (req.url?.endsWith('/describe')) res.end('{}')
+    // Leave the long poll open until the connector aborts.
+  })
+  t.after(() => {
+    server.closeAllConnections()
+    server.close()
+    rmSync(home, { recursive: true, force: true })
+  })
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
+  const address = server.address()
+  assert.ok(address && typeof address !== 'string')
+  const url = 'http://127.0.0.1:' + address.port
+  writeFileSync(join(directory, 'peer.json'), JSON.stringify({ url, secret: randomUUID() }), { mode: 0o600 })
+  const peer = await createLocalChannelPeer('default', url, { homeDir: home, timeoutMs: 100 })
+  await peer.describe()
+  const controller = new AbortController()
+  const input = { bindingId: 'binding', requestId: 'request', after: 3 }
+  let ended = false
+  const reading = peer.events!(input, controller.signal).finally(() => { ended = true })
+  const rejected = assert.rejects(reading, /could not be reached/)
+  await until(() => calls.length === 2, 'the events request')
+  await new Promise(resolve => setTimeout(resolve, 150))
+  assert.equal(ended, false)
+  controller.abort()
+  await rejected
+  assert.deepEqual(calls, [
+    ['/or3-channel/v1/describe', { callbackOrigin: url, features: ['media'] }],
+    ['/or3-channel/v1/events', input],
+  ])
 })

@@ -130,6 +130,8 @@ describe('agent thread composer', () => {
         const { wrapper, onSend } = mountComposer();
         await flushPromises();
         await type(wrapper, 'my private plan');
+        await flushPromises();
+        expect(session.draft(THREAD)?.text).toBe('my private plan');
         await vi.waitFor(() => expect(sendButton(wrapper).element.disabled).toBe(false));
 
         // A plugin trying to write or send into this pane gets nowhere.
@@ -143,6 +145,7 @@ describe('agent thread composer', () => {
         await flushPromises();
 
         expect(connector.sends()[0]!.body?.text).toBe('my private plan');
+        expect(session.draft(THREAD)).toBeUndefined();
         expect(plugin.hooks).toEqual([]);
         expect(onSend).not.toHaveBeenCalled();
         expect(wrapper.emitted('send')).toBeUndefined();
@@ -230,7 +233,6 @@ describe('typed permission replies', () => {
 
     it.each([['Yes!', 'yes', 'allowed_once'], ['no thanks', 'no', 'denied']])('takes "%s" as the answer and sends the agent nothing', async (text, optionId, status) => {
         const wrapper = await open(approvalRequest());
-        await vi.waitFor(() => expect(wrapper.text()).toContain('Or reply yes or no.'));
         await type(wrapper, text);
         await submit(wrapper);
         expect(decisions()).toHaveLength(1);
@@ -254,6 +256,20 @@ describe('typed permission replies', () => {
         expect(decisions()).toHaveLength(1);
     });
 
+    it('does not approve a request that is scrolled out of view', async () => {
+        const wrapper = await open(approvalRequest());
+        const showRequest = vi.fn(() => false);
+        await wrapper.setProps({ showRequest });
+        await type(wrapper, 'yes');
+        await submit(wrapper);
+        expect(showRequest).toHaveBeenCalledWith('approval-1');
+        expect(decisions()).toHaveLength(0);
+        expect(connector.sends()).toHaveLength(0);
+        showRequest.mockReturnValue(true);
+        await submit(wrapper);
+        expect(decisions()).toHaveLength(1);
+    });
+
     it.each([
         ['two requests', [approvalRequest(), approvalRequest({ approvalId: 'approval-2' })]],
         ['a question it could answer instead', [approvalRequest(), approvalRequest({
@@ -266,7 +282,6 @@ describe('typed permission replies', () => {
         expect(decisions()).toHaveLength(0);
         expect(connector.sends()).toHaveLength(0);
         expect(wrapper.get('.ProseMirror').text()).toBe('yes');
-        expect(wrapper.text()).not.toContain('Or reply yes or no.');
     });
 
     it('sends anything longer to the agent, and gives the words back when the answer fails', async () => {

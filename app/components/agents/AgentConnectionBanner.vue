@@ -41,7 +41,7 @@ function act(action = copy.value.action) {
 </script>
 
 <template>
-    <div class="agent-banner" :data-tone="copy.tone" :data-kind="state.kind"
+    <div class="agent-banner agent-notice" :data-tone="copy.tone" :data-kind="state.kind"
         :role="copy.tone === 'error' ? 'alert' : 'status'">
         <UIcon :name="copy.tone === 'info' ? infoIcon : warningIcon" class="agent-banner__icon" aria-hidden="true" />
         <div class="agent-banner__copy">
@@ -64,15 +64,10 @@ function act(action = copy.value.action) {
     flex-wrap: wrap;
     align-items: flex-start;
     gap: 0.625rem;
-    padding: 0.625rem 0.75rem;
-    border: var(--md-border-width, 1px) solid var(--md-outline-variant);
-    border-radius: var(--md-border-radius, 0.625rem);
-    background: var(--md-surface-container-low, var(--md-surface));
-    color: var(--md-on-surface);
     font-size: 0.8125rem;
 }
 .agent-banner__icon { flex: none; width: 1rem; height: 1rem; margin-top: 0.125rem; color: var(--md-on-surface-variant); }
-.agent-banner[data-tone='warning'] .agent-banner__icon { color: var(--md-warning, #b45309); }
+.agent-banner[data-tone='warning'] .agent-banner__icon { color: var(--md-warning); }
 .agent-banner[data-tone='error'] .agent-banner__icon { color: var(--md-error); }
 .agent-banner__copy { flex: 1; min-width: 12rem; }
 .agent-banner__title { margin: 0; font-weight: 600; }

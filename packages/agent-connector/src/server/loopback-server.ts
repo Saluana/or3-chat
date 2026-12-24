@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import { createHash, createPublicKey, randomBytes, randomUUID, verify } from 'node:crypto';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { EventStreams } from './event-stream.ts';
@@ -19,6 +20,7 @@ import {
     LOCAL_WORKSPACE_ID,
     sanitizeUntrustedTextBoundary,
 } from '../trust/index.ts';
+import { guardOutboundChannelText } from '../adapters/channel/channel-text-guard.ts';
 import { answerMessage, checkAnswers } from '../adapters/acp/elicitation.ts';
 import type { MediaFile, SteerOutcome } from '../adapters/types.ts';
 import type { AdapterRuntime, TurnContext } from './runtime.ts';
@@ -63,7 +65,7 @@ function secure(res: ServerResponse) {
 }
 type Outgoing = Pick<QueuedMessage, 'id' | 'text' | 'files'>;
 /** `held` is set when the owner presses Stop while the message is on its way. */
-interface Delivery { threadId: string; text: string; held: boolean; done?: Promise<FollowUp> }
+interface Delivery { threadId: string; text: string; files: MediaFile[]; held: boolean; done?: Promise<FollowUp> }
 type FollowUp = { outcome: 'sent' | 'queued'; message?: ReturnType<JournalStore['getMessage']> };
 
 // Only authenticated message posts can carry files. Keep bytes out of journal events.
@@ -73,9 +75,9 @@ function readAttachments(input: unknown, binding: AgentBinding): MediaFile[] {
     const rules = binding.capabilities.attachments;
     let remaining = Math.min(rules.maxBytes ?? 0, 5 * 1024 * 1024);
     return input.map(file => {
-        requireHttp(binding.protocol !== 'channel' && rules.supported && isRecord(file), 422, 'unsupported_attachment');
+        requireHttp(rules.supported && isRecord(file), 422, 'unsupported_attachment');
         const { name, mimeType, dataBase64 } = file;
-        requireHttp(typeof name === 'string' && name.trim() && name.length <= 255 &&
+        requireHttp(typeof name === 'string' && name.trim() && name !== '.' && name !== '..' && name.length <= 255 &&
             !/[\/\\\p{Cc}\p{Bidi_Control}]/u.test(name) &&
             typeof mimeType === 'string' && rules.allowedMimeTypes?.includes(mimeType) &&
             typeof dataBase64 === 'string' && dataBase64.length > 0, 422, 'unsupported_attachment');
@@ -545,9 +547,7 @@ export class LoopbackConnectorServer {
         }
         if (url.pathname === '/api/search')
             return {
-                results: store
-                    .search(ownerId, url.searchParams.get('q') ?? '')
-                    .filter((r) => r.thread.workspaceId === workspaceId),
+                results: store.search(ownerId, url.searchParams.get('q') ?? '', 50, workspaceId),
             };
         const media = /^\/api\/threads\/([^/]+)\/media\/([a-f0-9-]+)$/.exec(url.pathname);
         if (media) {
@@ -665,9 +665,13 @@ export class LoopbackConnectorServer {
     private readMessage(thread: AgentThread, body: Record<string, unknown>): Outgoing {
         const id = body.idempotencyKey;
         requireHttp(isIdentifier(id), 409, 'stale_authority');
-        const files = readAttachments(body.attachments, this.binding(thread.bindingId));
+        const binding = this.binding(thread.bindingId);
+        const files = readAttachments(body.attachments, binding);
         const raw = body.text ?? body.userText;
-        return { id, files, text: files.length && raw === '' ? '' : sanitizeUntrustedTextBoundary(raw).text };
+        const text = files.length && raw === '' ? '' : sanitizeUntrustedTextBoundary(raw).text;
+        // Refused here, it never becomes part of the conversation. The channel checks again before sending.
+        requireHttp(binding.protocol !== 'channel' || guardOutboundChannelText(text).allowed, 422, 'text_command_blocked');
+        return { id, files, text };
     }
     /** `queued` moves a message out of the queue in the same transaction that sends it. */
     private startTurn(threadId: string, message: Outgoing, generation: Pick<NewTurn, 'hostGeneration' | 'bindingGeneration'>, queued = false) {
@@ -736,14 +740,25 @@ export class LoopbackConnectorServer {
             // The message is still stored. The next event, or the owner, tries again.
         }
     }
+    private knownFollowUp(threadId: string, { id, text, files }: Outgoing) {
+        const queued = this.store.getQueued(this.ownerId, threadId, id);
+        if (queued) {
+            requireHttp(queued.text === text && isDeepStrictEqual(queued.files, files), 409);
+            return true;
+        }
+        const sent = this.store.getMessage(this.ownerId, threadId, id);
+        if (!sent) return false;
+        requireHttp(sent.role === 'user' && sent.content === text && this.store.matchesMedia(this.ownerId, sent, files), 409);
+        return true;
+    }
     /** Queue by default. Steering must be explicitly requested. */
     private followUp(thread: AgentThread, message: Outgoing, steer = false): Promise<FollowUp> {
         const known = this.#followUps.get(message.id);
         if (known) {
-            requireHttp(known.threadId === thread.id && known.text === message.text, 409, 'stale_authority');
+            requireHttp(known.threadId === thread.id && known.text === message.text && isDeepStrictEqual(known.files, message.files), 409, 'stale_authority');
             return known.done!;
         }
-        const delivery: Delivery = { threadId: thread.id, text: message.text, held: false };
+        const delivery: Delivery = { threadId: thread.id, text: message.text, files: message.files, held: false };
         this.#followUps.set(message.id, delivery);
         delivery.done = this.deliver(thread, message, delivery, steer).finally(() => this.#followUps.delete(message.id));
         return delivery.done;
@@ -756,7 +771,7 @@ export class LoopbackConnectorServer {
             return sent ? { outcome: 'sent', message: sent } : { outcome: 'queued' };
         };
         // Asked again after the first answer was lost.
-        if (store.getQueued(ownerId, thread.id, id) || store.getMessage(ownerId, thread.id, id)) return outcome();
+        if (this.knownFollowUp(thread.id, message)) return outcome();
         const binding = store.requireActiveBinding(ownerId, thread.bindingId);
         requireHttp(!thread.archived, 409, 'agent_offline');
         const turn = store.runningTurn(ownerId, thread.id);
@@ -1059,12 +1074,16 @@ export class LoopbackConnectorServer {
             }
             if (post && (action === 'models' || action === 'fork') && !requestId) {
                 const binding = this.binding(thread.bindingId);
-                requireHttp(runtime?.sessionModels && binding.protocol === 'acp' && !thread.archived, 409, 'agent_offline');
+                requireHttp(runtime?.sessionModels && !thread.archived && (binding.protocol === 'acp' ||
+                    (action === 'models' && binding.capabilities.modelSelection)), 409, 'agent_offline');
+                requireHttp(binding.protocol === 'acp' || body.permissionId === undefined);
                 requireHttp(body.modelId === undefined || isIdentifier(body.modelId));
                 requireHttp(body.effortId === undefined || (isIdentifier(body.effortId) && body.modelId === undefined));
                 requireHttp(body.permissionId === undefined || (isIdentifier(body.permissionId) &&
                     body.confirmed === true && body.modelId === undefined && body.effortId === undefined));
-                requireHttp(!this.#modelRequests.has(id) && !store.hasOpenTurn(id), 409, 'agent_error');
+                // Looking at a channel's settings opens nothing, so messages need not wait for it.
+                const reading = binding.protocol === 'channel' && body.modelId === undefined && body.effortId === undefined;
+                requireHttp(reading || (!this.#modelRequests.has(id) && !store.hasOpenTurn(id)), 409, 'agent_error');
                 const requireCurrent = () => {
                     const current = store.requireActiveBinding(ownerId, binding.id);
                     requireHttp(!this.#closing && !this.thread(id).archived &&
@@ -1072,6 +1091,7 @@ export class LoopbackConnectorServer {
                         current.bindingGeneration === body.bindingGeneration, 409, 'stale_authority');
                 };
                 requireCurrent();
+                if (reading) return await runtime.sessionModels(binding, thread, requireCurrent);
                 this.#modelRequests.add(id);
                 try {
                     if (action === 'fork') {
@@ -1110,7 +1130,7 @@ export class LoopbackConnectorServer {
                 this.requireGeneration(this.binding(thread.bindingId), body);
                 const message = this.readMessage(thread, body);
                 requireHttp(!thread.archived && message.id === requestId && !this.#followUps.has(requestId), 409, 'stale_authority');
-                if (!store.getQueued(ownerId, id, requestId) && !store.getMessage(ownerId, id, requestId)) {
+                if (!this.knownFollowUp(id, message)) {
                     store.restoreQueued(ownerId, id, {
                         ...message, state: body.unsure === true ? 'unsure' : 'held',
                     }, typeof body.before === 'string' ? body.before : undefined);
@@ -1160,8 +1180,11 @@ export class LoopbackConnectorServer {
                         requireHttp(ctx.binding.capabilities.cancellation && runtime?.cancel, 409, 'unsupported');
                         target.requireCurrent();
                         const confirmed = await runtime.cancel(target);
-                        requireHttp(confirmed, 409, 'agent_still_running');
-                        if (store.getTurn(ownerId, stopping).state !== 'cancelled') store.markCancelled(ownerId, stopping);
+                        const current = store.getTurn(ownerId, stopping).state;
+                        if (current !== 'completed' && current !== 'cancelled') {
+                            requireHttp(confirmed, 409, 'agent_still_running');
+                            store.markCancelled(ownerId, stopping);
+                        }
                     }
                 } else throw new HttpError(404, 'not_found');
                 return { turn: store.getTurn(ownerId, requestId) };

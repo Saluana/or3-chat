@@ -7,13 +7,13 @@ export const safeErrors = {
     agent_paused: 'Resume this agent before sending.',
     needs_auth: 'Sign in to the agent on this computer.',
     unsupported_attachment: 'This agent cannot receive this attachment.',
-    text_command_blocked: 'Commands cannot be sent through chat. Use the trusted controls.',
+    text_command_blocked: 'That command can’t be used from OR3 Chat. Use it on the computer running your agent.',
     approval_expired: 'This request has expired.',
     stale_authority: 'Access changed. Refresh before continuing.',
     remote_access_disabled:
-        'Remote phone pairing is disabled in the Phase 1 local preview until independent remote transport review is complete.',
+        'Remote device pairing is disabled in the Phase 1 local preview until independent remote transport review is complete.',
     session_required: 'Link this browser to the local connector again.',
-    session_resume_failed: 'The agent could not resume this conversation. Start a fresh session.',
+    session_resume_failed: 'The agent could not resume this conversation. Start a new chat.',
     working_dir_unconfirmed: 'Confirm the working folder on this computer.',
     duplicate_binding: 'This agent profile is already connected.',
     user_opt_in_required: 'Enable Agent Chat on this computer first.',
@@ -55,6 +55,7 @@ export interface ChannelInboundEvent {
     sessionKey: string;
     timestamp: number;
     content: { type: 'text'; text: string };
+    media?: { name: string; mimeType: string; dataBase64: string }[];
     replyToRequestId?: string;
     turnOutcome?: 'completed_no_reply' | 'outcome_unknown';
 }

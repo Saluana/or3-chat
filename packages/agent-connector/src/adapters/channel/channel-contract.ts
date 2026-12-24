@@ -1,12 +1,14 @@
 /**
  * The small Channel contract: (1) one scoped plugin binding, (2) a typed private
- * text envelope, (3) persist before acknowledging, (4) replies that stay in
- * their conversation and admit uncertainty, (5) no commands through chat text.
+ * message envelope, (3) persist before acknowledging, (4) replies that stay in
+ * their conversation and admit uncertainty, (5) no privileged commands through chat text.
  * Data and validation only; nothing here grants authority.
  */
+import { createHash } from 'node:crypto'
+import { CHANNEL_ATTACHMENTS } from '../../catalog/reviewed-catalog.ts'
 import { guardOutboundChannelText } from './channel-text-guard.ts'
 
-export { guardOutboundChannelText }
+export { guardOutboundChannelText, commandWords } from './channel-text-guard.ts'
 export type { ChannelTextCategory, ChannelTextGuardResult } from './channel-text-guard.ts'
 
 export const CHANNEL_SESSION_ISOLATION = 'per-conversation'
@@ -43,6 +45,10 @@ const STATUS: Record<ChannelErrorCode, number> = {
   privileged_command_blocked: 422,
   persistence_failed: 503,
   bridge_closed: 503,
+}
+
+export function isChannelErrorCode(value: unknown): value is ChannelErrorCode {
+  return typeof value === 'string' && Object.hasOwn(STATUS, value)
 }
 
 /** Messages are safe to show and log: they never include message content. */
@@ -109,7 +115,40 @@ export interface ChannelCredential {
   token: string
   authorizationGeneration: number
 }
+export interface ChannelFile {
+  name: string
+  mimeType: string
+  dataBase64: string
+}
+export type ChannelFileInfo = Omit<ChannelFile, 'dataBase64'> & { sizeBytes: number; sha256: string }
+
+export function fileInfo({ name, mimeType, dataBase64 }: ChannelFile): ChannelFileInfo {
+  const bytes = Buffer.from(dataBase64, 'base64')
+  return { name, mimeType, sizeBytes: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex') }
+}
+
+function parseFiles(value: unknown, outgoing: boolean): ChannelFile[] | undefined {
+  if (value === undefined) return
+  const invalid = () => new ChannelError('invalid_request', 'Invalid file or file limit exceeded')
+  if (!Array.isArray(value) || value.length > 16) throw invalid()
+  if (!value.length) return
+  let remaining = CHANNEL_ATTACHMENTS.maxBytes
+  return value.map((file) => {
+    const { name, mimeType, dataBase64 } = channelRecord(file, ['name', 'mimeType', 'dataBase64'], 'file')
+    if (typeof name !== 'string' || !name.trim() || name.length > 255 || /[/\\\p{Cc}\p{Bidi_Control}]/u.test(name) ||
+        name === '.' || name === '..' || typeof mimeType !== 'string' ||
+        !/^[a-z0-9][a-z0-9!#$&^_.+-]{0,126}\/[a-z0-9][a-z0-9!#$&^_.+-]{0,126}$/i.test(mimeType) ||
+        (outgoing && !CHANNEL_ATTACHMENTS.allowedMimeTypes.includes(mimeType)) ||
+        typeof dataBase64 !== 'string' || !dataBase64 || dataBase64.length > Math.ceil(remaining / 3) * 4) throw invalid()
+    const bytes = Buffer.from(dataBase64, 'base64')
+    remaining -= bytes.length
+    if (remaining < 0 || bytes.toString('base64') !== dataBase64) throw invalid()
+    return { name, mimeType, dataBase64 }
+  })
+}
+
 export interface ChannelInboundEvent {
+  media?: ChannelFile[]
   eventId: string
   conversationId: string
   senderBindingId: string
@@ -149,14 +188,18 @@ export interface ChannelReply {
   bindingId: string
   requestId: string
   conversationId: string
-  /** Absent only when the owner writes first in a conversation. */
+  /** Only an event delivered by the plugin can be targeted. */
   replyTargetEventId?: string
   remoteSessionKey: string
   authorizationGeneration: number
   text: string
 }
 export type ChannelReplyState = 'sending' | 'accepted' | 'rejected' | 'uncertain' | 'not_sent'
+export interface ChannelDelivery extends ChannelReply {
+  attachments?: ChannelFile[]
+}
 export interface ChannelReplyRecord extends ChannelReply {
+  attachments?: ChannelFileInfo[]
   state: ChannelReplyState
   /** True only after the destination confirmed it accepted the reply. */
   consumed: boolean
@@ -172,7 +215,7 @@ export type ChannelReplyLookup =
   | { status: 'accepted' | 'uncertain' | 'unknown' }
   | { status: 'rejected'; code: string }
 export interface ChannelReplyPort {
-  deliverReply(reply: ChannelReply): Promise<ChannelReplyResult>
+  deliverReply(reply: ChannelDelivery): Promise<ChannelReplyResult>
   lookupReply(bindingId: string, requestId: string): Promise<ChannelReplyLookup>
   /** Sends what the agent queued while this computer could not take it. */
   flushQueue?(): Promise<void>
@@ -240,8 +283,8 @@ export function channelId(value: unknown, name: string): string {
   return value
 }
 
-function channelText(value: unknown): string {
-  if (typeof value !== 'string' || !value.trim()) throw new ChannelError('invalid_request', 'Text is required')
+function channelText(value: unknown, files?: ChannelFile[]): string {
+  if (typeof value !== 'string' || (!value.trim() && !files?.length)) throw new ChannelError('invalid_request', 'Text is required')
   if (Buffer.byteLength(value, 'utf8') > MAX_CHANNEL_TEXT_BYTES) {
     throw new ChannelError('invalid_request', 'Text is too large')
   }
@@ -280,9 +323,10 @@ export function parseChannelCapabilities(value: unknown): ChannelCapabilities {
   }
 }
 
-/** Private direct text only: groups, attachments and implicit routing are refused. */
+/** Private messages only. Groups and implicit routing are refused. */
 export function parseChannelInboundEvent(value: unknown): ChannelInboundEvent {
-  const input = channelRecord(value, ['eventId', 'conversationId', 'senderBindingId', 'sessionKey', 'timestamp', 'content', 'replyToRequestId', 'turnOutcome'], 'event')
+  const input = channelRecord(value, ['eventId', 'conversationId', 'senderBindingId', 'sessionKey', 'timestamp', 'content', 'replyToRequestId', 'turnOutcome', 'media'], 'event')
+  const media = parseFiles(input.media, false)
   const content = channelRecord(input.content, ['type', 'text'], 'content')
   if (content.type !== 'text') throw new ChannelError('invalid_request', 'Only private text is supported')
   if (!Number.isSafeInteger(input.timestamp) || (input.timestamp as number) <= 0) {
@@ -301,7 +345,8 @@ export function parseChannelInboundEvent(value: unknown): ChannelInboundEvent {
     senderBindingId: channelId(input.senderBindingId, 'senderBindingId'),
     sessionKey: channelId(input.sessionKey, 'sessionKey'),
     timestamp: input.timestamp as number,
-    content: { type: 'text', text: channelText(content.text) },
+    content: { type: 'text', text: channelText(content.text, media) },
+    ...(media && { media }),
     ...(input.replyToRequestId === undefined
       ? {}
       : { replyToRequestId: channelId(input.replyToRequestId, 'replyToRequestId') }),
@@ -309,8 +354,9 @@ export function parseChannelInboundEvent(value: unknown): ChannelInboundEvent {
   }
 }
 
-export function parseChannelReply(value: unknown): ChannelReply {
-  const input = channelRecord(value, ['bindingId', 'requestId', 'conversationId', 'replyTargetEventId', 'remoteSessionKey', 'authorizationGeneration', 'text'], 'reply')
+export function parseChannelReply(value: unknown): ChannelDelivery {
+  const input = channelRecord(value, ['bindingId', 'requestId', 'conversationId', 'replyTargetEventId', 'remoteSessionKey', 'authorizationGeneration', 'text', 'attachments'], 'reply')
+  const attachments = parseFiles(input.attachments, true)
   if (!Number.isSafeInteger(input.authorizationGeneration)) {
     throw new ChannelError('invalid_request', 'authorizationGeneration is required')
   }
@@ -323,7 +369,8 @@ export function parseChannelReply(value: unknown): ChannelReply {
       : { replyTargetEventId: channelId(input.replyTargetEventId, 'replyTargetEventId') }),
     remoteSessionKey: channelId(input.remoteSessionKey, 'remoteSessionKey'),
     authorizationGeneration: input.authorizationGeneration as number,
-    text: channelText(input.text),
+    text: channelText(input.text, attachments),
+    ...(attachments && { attachments }),
   }
 }
 

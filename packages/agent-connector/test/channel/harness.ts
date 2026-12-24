@@ -30,6 +30,7 @@ export const plugin = await import(new URL('../../../openclaw-or3/src/channel-co
   createFileChannelStore(file: string): unknown
   createOr3Channel(options: Record<string, unknown>): TestPeer
   guardOutboundChannelText(text: string): unknown
+  commandWords(text: string): string[]
   createHttpChannelTransport(options: { baseUrl: string }): {
     deliver(event: ChannelInboundEvent, token: string): Promise<unknown>
   }

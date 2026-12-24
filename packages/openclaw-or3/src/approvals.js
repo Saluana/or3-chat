@@ -1,10 +1,24 @@
 /**
- * OpenClaw's pending permission requests, for the chats OR3 is waiting on.
+ * What OpenClaw is asking the owner, for the chats OR3 is waiting on: permission
+ * requests, and questions from the agent.
  *
  * OpenClaw refuses a request at once when nobody who could answer is connected,
  * so a connection is held for exactly as long as an OR3 chat has a reply running.
  */
-const KINDS = ["exec", "plugin"];
+const APPROVALS = {
+  what: "permission requests",
+  lists: { exec: "exec.approval.list", plugin: "plugin.approval.list" },
+  event: /^(exec|plugin)\.approval\.(requested|resolved)$/u,
+  rows: (list) => list,
+  sessionKey: (entry) => entry.request?.sessionKey,
+};
+const QUESTIONS = {
+  what: "questions",
+  lists: { question: "question.list" },
+  event: /^(question)\.(requested|resolved)$/u,
+  rows: (list) => list?.questions,
+  sessionKey: (entry) => entry.sessionKey,
+};
 const READY_MS = 5_000;
 
 const text = (value) => (typeof value === "string" ? value.trim() : "");
@@ -37,11 +51,28 @@ export function describeApproval(kind, { id, request, createdAtMs, expiresAtMs }
   };
 }
 
+/** What the agent wants to know. Only complete questions are shown. */
+export function describeQuestion({ id, questions, createdAtMs, expiresAtMs }) {
+  if (!Array.isArray(questions) || !questions.length) return undefined;
+  const fields = questions.map(({ questionId, header, question, multiSelect, options }) => ({
+    id: text(questionId),
+    header: text(header),
+    question: text(question),
+    multiSelect: multiSelect === true,
+    options: (Array.isArray(options) ? options : []).map(({ label, description }) => ({
+      label: text(label),
+      ...(text(description) ? { description: text(description) } : {}),
+    })),
+  }));
+  return fields.every((field) => field.id && field.question) ? { id, createdAt: createdAtMs, expiresAt: expiresAtMs, fields } : undefined;
+}
+
 /**
- * `connect(handlers)` starts a gateway client with the approvals scope and
- * resolves to `{ request, stop }`. It calls `onReady` after every (re)connect.
+ * `connect(handlers)` starts a gateway client with the scope for these prompts
+ * and resolves to `{ request, stop }`. It calls `onReady` after every (re)connect.
  */
-export function createOr3Approvals({ connect, log, now = Date.now, readyMs = READY_MS }) {
+function createPrompts({ what, lists, event: names, rows, sessionKey: sessionOf }, { connect, log, now = Date.now, readyMs = READY_MS }) {
+  const kinds = Object.keys(lists);
   /** Running request → its session. */
   const running = new Map();
   const pending = new Map();
@@ -49,8 +80,7 @@ export function createOr3Approvals({ connect, log, now = Date.now, readyMs = REA
 
   const watched = (sessionKey) => [...running.values()].includes(sessionKey);
   const keep = (kind, entry) => {
-    if (typeof entry?.id !== "string" || !entry.request || !watched(entry.request.sessionKey)) return;
-    pending.set(entry.id, { kind, entry });
+    if (typeof entry?.id === "string" && watched(sessionOf(entry))) pending.set(entry.id, { kind, entry });
   };
 
   function start() {
@@ -61,16 +91,18 @@ export function createOr3Approvals({ connect, log, now = Date.now, readyMs = REA
         // Requests made before this connection, and ones answered while it was down.
         const before = [...pending.keys()];
         const resolved = (own.resolved = new Set());
-        const lists = await Promise.all(KINDS.map((kind) => own.client.request(`${kind}.approval.list`, {})));
+        const found = (await Promise.all(kinds.map((kind) => own.client.request(lists[kind], {})))).map((list) => {
+          const listed = rows(list);
+          return Array.isArray(listed) ? listed : [];
+        });
         if (own.stopped) return;
-        const listed = new Set(lists.flatMap((list) => (Array.isArray(list) ? list.map((entry) => entry?.id) : [])));
+        const listed = new Set(found.flat().map((entry) => entry?.id));
         for (const id of before) if (!listed.has(id)) pending.delete(id);
-        lists.forEach((list, index) => {
-          if (!Array.isArray(list)) return;
-          for (const entry of list) if (!resolved.has(entry?.id)) keep(KINDS[index], entry);
+        found.forEach((entries, index) => {
+          for (const entry of entries) if (!resolved.has(entry?.id)) keep(kinds[index], entry);
         });
       };
-      const failed = () => log?.warn?.("OR3 could not listen for OpenClaw permission requests");
+      const failed = () => log?.warn?.(`OR3 could not listen for OpenClaw ${what}`);
       own.opening = Promise.resolve()
         .then(() => connect({
           onReady: () => {
@@ -80,7 +112,7 @@ export function createOr3Approvals({ connect, log, now = Date.now, readyMs = REA
           },
           onEvent: ({ event, payload }) => {
             if (own.stopped) return;
-            const [, kind, change] = /^(exec|plugin)\.approval\.(requested|resolved)$/u.exec(event ?? "") ?? [];
+            const [, kind, change] = names.exec(event ?? "") ?? [];
             if (change === "requested") keep(kind, payload);
             else if (change === "resolved") {
               own.resolved?.add(payload?.id);
@@ -115,7 +147,7 @@ export function createOr3Approvals({ connect, log, now = Date.now, readyMs = REA
       const sessionKey = running.get(requestId);
       if (!running.delete(requestId)) return;
       if (!watched(sessionKey)) {
-        for (const [id, { entry }] of pending) if (entry.request.sessionKey === sessionKey) pending.delete(id);
+        for (const [id, { entry }] of pending) if (sessionOf(entry) === sessionKey) pending.delete(id);
       }
       if (running.size || !link) return;
       const own = link;
@@ -125,25 +157,61 @@ export function createOr3Approvals({ connect, log, now = Date.now, readyMs = REA
       void Promise.resolve(own.client?.stop()).catch(() => undefined);
     },
 
-    list: (sessionKey) =>
-      [...pending.values()]
-        .filter(({ entry }) => entry.request.sessionKey === sessionKey && entry.expiresAtMs > now())
-        .map(({ kind, entry }) => describeApproval(kind, entry)),
+    waiting: (sessionKey) =>
+      [...pending.values()].filter(({ entry }) => sessionOf(entry) === sessionKey && entry.expiresAtMs > now()),
 
-    /** False when the request is no longer waiting. Throws when the outcome is unknown. */
-    async decide(sessionKey, id, decision) {
+    find(sessionKey, id) {
       const found = pending.get(id);
-      if (!found || !link?.client || found.entry.request.sessionKey !== sessionKey) return false;
-      if (decision !== "deny" && !(decision === "allow-once" && describeApproval(found.kind, found.entry).allowOnce)) return false;
+      return found && link?.client && sessionOf(found.entry) === sessionKey ? found : undefined;
+    },
+
+    /** False when it is no longer waiting. Throws when the outcome is unknown. */
+    async settle(method, params) {
       try {
-        await link.client.request(`${found.kind}.approval.resolve`, { id, decision });
+        await link.client.request(method, params);
       } catch (error) {
-        if (!/not found|already resolved|expired/iu.test(String(error?.message))) throw error;
-        pending.delete(id);
+        if (!/not found|already|expired/iu.test(String(error?.message))) throw error;
+        pending.delete(params.id);
         return false;
       }
-      pending.delete(id);
+      pending.delete(params.id);
       return true;
+    },
+  };
+}
+
+export function createOr3Approvals(options) {
+  const { open, close, waiting, find, settle } = createPrompts(APPROVALS, options);
+  return {
+    open,
+    close,
+    list: (sessionKey) => waiting(sessionKey).map(({ kind, entry }) => describeApproval(kind, entry)),
+    async decide(sessionKey, id, decision) {
+      const found = find(sessionKey, id);
+      if (!found) return false;
+      if (decision !== "deny" && !(decision === "allow-once" && describeApproval(found.kind, found.entry).allowOnce)) return false;
+      return settle(`${found.kind}.approval.resolve`, { id, decision });
+    },
+  };
+}
+
+export function createOr3Questions(options) {
+  const { open, close, waiting, find, settle } = createPrompts(QUESTIONS, options);
+  return {
+    open,
+    close,
+    list: (sessionKey) => waiting(sessionKey).flatMap(({ entry }) => describeQuestion(entry) ?? []),
+    /** `answers` holds chosen labels or the owner's own words by field; null skips the question. */
+    async answer(sessionKey, id, answers) {
+      const found = find(sessionKey, id);
+      if (!found) return false;
+      if (answers === null) return settle("question.resolve", { id, cancel: true });
+      const fields = new Set(describeQuestion(found.entry)?.fields.map((field) => field.id));
+      const valid = Object.entries(answers).every(([field, values]) =>
+        fields.has(field) && Array.isArray(values) && values.length <= 20 &&
+        values.every((value) => typeof value === "string" && value.length <= 10_000));
+      if (!valid) return false;
+      return settle("question.resolve", { id, answers: { answers } });
     },
   };
 }

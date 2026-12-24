@@ -562,7 +562,8 @@ const allActiveIds = computed(() => [
     ...props.activeDocumentIds,
 ]);
 
-const { state: agentState } = useAgentSession();
+const agentSession = useAgentSession();
+const agentState = agentSession.state;
 const askingThreads = computed(() => new Set(agentState.approvals.filter(a => a.status === 'pending').map(a => a.threadId)));
 const { openAgentThread } = useAgentNavigation();
 const showAgents = computed(() => listSidebarPages.value.some(page => page.id === 'sidebar-agents') &&
@@ -574,7 +575,7 @@ const groupedItems = computed(() => {
     const groups = new Map<TimeGroup, HomeHistoryItem[]>();
     const history = includeAgents.value
         ? homeHistory(items.value, agentState.threads, agentState.bindings, sidebarQuery.value, hasMore.value,
-            agentState.host?.paused, askingThreads.value)
+            agentState.host?.paused, askingThreads.value, agentSession)
         : items.value;
     for (const item of history) {
         if (item.type !== 'agent' && item.family?.kind !== 'load-more-members' && pinnedIds.value[item.type].has(item.id)) continue;

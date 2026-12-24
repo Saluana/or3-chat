@@ -17,6 +17,7 @@ export const connectorApi = {
     session: () => '/api/local/session',
     /** GET → {host, toggles, bindings, pastBindings, threads, pastThreads, needsYou, devices, catalog, lastEventId} */
     state: () => '/api/state',
+    search: (query: string) => `/api/search?q=${id(query)}`,
     /** POST → {catalog} */
     detect: () => '/api/catalog/detect',
     /** POST {lastEventId?} → {ticket, expiresAt}. Single use. */

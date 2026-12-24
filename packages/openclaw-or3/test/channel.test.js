@@ -353,6 +353,27 @@ test("an answer still owed is collected after a restart", async (t) => {
   assert.deepEqual(world.delivered.map((envelope) => envelope.content.text), ["Recovered"]);
 });
 
+test("work OpenClaw picks up again after a restart answers the request that is still open", async (t) => {
+  const world = setup(t);
+  world.openclaw.awaitReply = () => new Promise(() => {});
+  const channel = world.start();
+  await channel.applyCredential(credential);
+  await channel.deliverReply(reply("fresh", undefined, { replyTargetEventId: undefined }));
+  await channel.enqueueBriefing(briefing("fresh", "A reminder", { eventId: "before" }));
+  const restarted = world.start();
+  void restarted.resumeAnswers();
+  await restarted.enqueueBriefing(briefing("elsewhere", "Another chat", { eventId: "other" }));
+  const answer = briefing("fresh", "Carried on, done", { eventId: "resumed" });
+  await restarted.enqueueBriefing(answer);
+  assert.equal((await restarted.enqueueBriefing(answer)).status, "pending");
+  await restarted.enqueueBriefing(briefing("fresh", "A later reminder", { eventId: "later" }));
+  await restarted.flush();
+  assert.deepEqual(world.delivered.map(({ content, replyToRequestId }) => [content.text, replyToRequestId]), [
+    ["A reminder", undefined], ["Another chat", undefined], ["Carried on, done", "req-1"], ["A later reminder", undefined],
+  ]);
+  assert.deepEqual(await restarted.stopReply({ bindingId: "chb_1", requestId: "req-1" }), { status: "not_running" });
+});
+
 test("an answer to a closed request is still delivered, as a new message, and noted", async (t) => {
   const world = setup(t);
   const sent = [];

@@ -66,7 +66,7 @@
         <div
             class="sb-item-action-anchor absolute right-1 top-1/2 -translate-y-1/2 opacity-100 transition-[opacity,translate] sm:translate-x-1 sm:opacity-0 sm:group-hover:translate-x-0 sm:group-hover:opacity-100 sm:group-focus-within:translate-x-0 sm:group-focus-within:opacity-100"
         >
-            <AgentThreadMenu v-if="item.type === 'agent'" :thread-id="item.id" :title="item.title" />
+            <AgentThreadMenu v-if="item.type === 'agent'" :thread-id="item.id" :title="item.chatTitle" />
             <UButton
                 v-else-if="!actionsMounted"
                 v-bind="actionTriggerProps"

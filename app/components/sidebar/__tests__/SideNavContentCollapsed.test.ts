@@ -3,6 +3,7 @@ import { hydrateInNextTask } from '~/utils/hydrate-in-next-task';
 import { mount } from '@vue/test-utils';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { createSSRApp, h, ref, type Component } from 'vue';
+import AgentPicker from '~/components/agents/AgentPicker.vue';
 import SideNavContentCollapsed from '../SideNavContentCollapsed.vue';
 import {
     DEFAULT_WORKSPACE_PROFILE_INVENTORY,
@@ -42,6 +43,13 @@ const mockSetActivePage = vi.fn().mockResolvedValue(true);
 const mockToastAdd = vi.fn();
 const mockPrefetch = vi.fn();
 const mockHydrated = vi.fn();
+
+const agents = vi.hoisted(() => ({ connected: [] as object[], start: vi.fn(), error: { value: '' } }));
+vi.mock('~/composables/agents/useAgentNavigation', async () => {
+    const { computed } = await import('vue');
+    return { useAgentNavigation: () => ({ connected: computed(() => agents.connected), newAgentThread: agents.start, error: agents.error }) };
+});
+const agent = (id: string, displayName: string) => ({ id, displayName, agentKey: 'hermes', profileId: 'default' });
 
 vi.mock('~/composables/sidebar/useSidebarPages', () => ({
     useSidebarPages: () => ({
@@ -101,6 +109,8 @@ function mountRail(overrides: Record<string, Component | boolean> = {}) {
 describe('SideNavContentCollapsed', () => {
     beforeEach(() => {
         vi.clearAllMocks();
+        agents.connected = [];
+        agents.error.value = '';
         mockListSidebarPages.value = defaultMockPages.map((page) => ({
             ...page,
         }));
@@ -142,7 +152,7 @@ describe('SideNavContentCollapsed', () => {
             } });
             app.component('ClientOnly', () => h('span'));
             app.component('UButton', { template: '<button />' });
-            for (const name of ['UPopover', 'UTooltip', 'UIcon']) {
+            for (const name of ['UPopover', 'UTooltip', 'UIcon', 'UDropdownMenu']) {
                 app.component(name, { template: '<div><slot /></div>' });
             }
             return app;
@@ -181,6 +191,9 @@ describe('SideNavContentCollapsed', () => {
         expect(wrapper.find('#btn-search').exists()).toBe(false);
         expect(
             wrapper.findAll('#rail-create-menu button').map((b) => b.text())
+        ).toEqual(['Chat', 'Document', 'Project']);
+        expect(
+            wrapper.findAll('#rail-create-menu button').map((b) => b.attributes('aria-label'))
         ).toEqual(['New chat', 'New document', 'New project']);
 
         await wrapper.find('#rail-create-document').trigger('click');
@@ -190,6 +203,28 @@ describe('SideNavContentCollapsed', () => {
         // Dashboard now sits with Home at the top of the rail.
         await wrapper.find('#btn-dashboard').trigger('click');
         expect(wrapper.emitted('toggle-dashboard')).toHaveLength(1);
+    });
+
+    it('puts agents after Chat and starts the chosen one', async () => {
+        const popover = { UPopover: { template: '<div><slot /><slot name="content" /></div>' } };
+        agents.connected = [agent('one', 'Hermes')];
+        const single = mountRail(popover);
+        expect(single.findAll('#rail-create-menu button').map((b) => b.text())).toEqual(['Chat', 'Hermes', 'Document', 'Project']);
+        await single.get('#rail-create-agent').trigger('click');
+        expect(agents.start).toHaveBeenLastCalledWith('one');
+        expect(single.emitted('expand-sidebar')).toBeUndefined();
+
+        agents.connected = [agent('one', 'Hermes'), agent('two', 'Codex')];
+        const several = mountRail(popover);
+        expect(several.findAll('#rail-create-menu > button').map((b) => b.text())).toEqual(['Chat', 'Agents', 'Document', 'Project']);
+        // The Agents page has the reason, so a failure opens the sidebar.
+        agents.error.value = 'Couldn’t start.';
+        const picker = several.getComponent(AgentPicker);
+        await several.get('#rail-create-agent').trigger('click');
+        expect(picker.props('open')).toBe(true);
+        picker.vm.$emit('select', 'two');
+        expect(agents.start).toHaveBeenLastCalledWith('two');
+        await vi.waitFor(() => expect(several.emitted('expand-sidebar')).toHaveLength(1));
     });
 
     it('warms a page on hover, focus and press without selecting it', async () => {

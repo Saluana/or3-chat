@@ -11,6 +11,11 @@ export function supportsNewSession(binding: AgentBinding): boolean {
     return binding.supportsNewSession !== false;
 }
 
+/** The agent offers its own models, effort levels and commands. A channel agent needs a recent plugin for that. */
+export function supportsAgentSettings(binding: AgentBinding | undefined): boolean {
+    return !!binding && (binding.protocol === 'acp' || binding.capabilities.modelSelection);
+}
+
 export type AgentSendBlockReason =
     | 'not_connected'
     | 'offline'

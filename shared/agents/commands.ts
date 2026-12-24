@@ -1,5 +1,7 @@
 /** Review state-changing commands even when the user pasted them directly. */
-export function agentCommandWarning(name: string, hasArgs: boolean): string | undefined {
+export function agentCommandWarning(name: string, hasArgs: boolean, channel = false): string | undefined {
+    // A channel agent runs only what its menu lists. The rest changes just this chat.
+    if (channel && name !== 'compact') return undefined;
     switch (name) {
         case 'clear': case 'new': case 'reset':
             return 'This clears the agent’s conversation context. Previous messages may still appear in OR3.';

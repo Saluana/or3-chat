@@ -55,7 +55,7 @@ test("registers the or3 channel and keeps the Runs API off unless asked for", ()
     assert.deepEqual(channel.capabilities.chatTypes, ["direct"]);
     assert.deepEqual(channel.config.listAccountIds({}), ["default"]);
     assert.equal(channel.config.resolveAccount({}).sessionMode, "per-conversation");
-    assert.deepEqual([routes, subscriptions, lifecycle], [[], [], []]);
+    assert.deepEqual([routes, subscriptions, lifecycle], [[], ["or3-channel-live"], []]);
   }
   assert.deepEqual(register({ enableLegacyRunsApi: true }).routes, ["/or3"]);
 });
@@ -145,7 +145,7 @@ test("finds injected briefings by ID and the answer that follows the question", 
     { role: "user", content: "later" },
     { role: "assistant", content: "unrelated" },
   );
-  assert.equal(await openclaw.awaitReply(ask), "#NB-1042");
+  assert.equal(await openclaw.awaitReply(ask), "Looking.\n\n#NB-1042");
 });
 
 test("the gateway account serves a private loopback endpoint until it is stopped", async (t) => {
@@ -179,8 +179,8 @@ test("the gateway account serves a private loopback endpoint until it is stopped
   const described = await (await post({ authorization: `Bearer ${secret}` })).json();
   assert.equal(described.identity.agentId, "main");
 
-  // No credential yet, so nothing can be queued; no stable ID, so nothing is invented.
-  await assert.rejects(channel.outbound.sendText({ to: "north", text: "x" }), { code: "invalid_request" });
+  // No credential yet, so nothing can be queued, with or without an ID from OpenClaw.
+  await assert.rejects(channel.outbound.sendText({ to: "north", text: "x" }), { code: "not_connected" });
   await assert.rejects(channel.outbound.sendText({ to: "north", text: "x", deliveryQueueId: "q1" }), {
     code: "not_connected",
   });

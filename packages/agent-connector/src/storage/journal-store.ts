@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import type { parseChannelEvents } from '../adapters/channel/channel-updates.ts';
 import type { MediaFile } from '../adapters/types.ts';
 import {
     isAgentBinding,
@@ -22,6 +23,7 @@ import {
     safeErrors,
     isSafeErrorCode,
 } from '../contracts/index.ts';
+import { decisionPreview } from '../contracts/decision-preview.ts';
 import { ChannelRecords } from './channel-records.ts';
 import { requireCondition as check, type StoreOptions } from './host-store.ts';
 export type { StoreOptions, HostState } from './host-store.ts';
@@ -214,7 +216,7 @@ export class JournalStore extends ChannelRecords {
                         status === 'offline'),
             );
             if (status === 'connected') this.requireEnabled();
-            if (status === b.status) return b;
+            if (status === b.status && (status !== 'connected' || !capabilities)) return b;
             if (status === 'paused' || status === 'disconnected' || status === 'offline') {
                 this.flushDeltas(undefined, id);
                 this.interruptTurns(id);
@@ -352,8 +354,9 @@ export class JournalStore extends ChannelRecords {
                 info = rest;
             }
             // Empty conversations have an in-memory composer session, but no durable destination yet.
-            if (thread.remoteSessionId !== remoteId &&
-                (thread.remoteSessionId || info.title || info.usage || !(info.commands || info.permissionId))) return;
+            const destination = thread.remoteSessionId ?? thread.channelConversationId;
+            if (destination !== remoteId &&
+                (destination || info.title || info.usage || !(info.commands || info.permissionId))) return;
             this.requireActiveBinding(ownerId, bindingId);
             if (!info.commands && !info.permissionId && (!info.title || thread.title === info.title) && (!info.usage ||
                 (thread.usage?.used === info.usage.used && thread.usage.size === info.usage.size))) return;
@@ -522,6 +525,14 @@ export class JournalStore extends ChannelRecords {
         );
         if (!row) return '';
         const message = this.envelope.decrypt<Message>(row.payload, 'message', ownerId, String(row.seq));
+        if (message.role === 'assistant' && message.requestId) {
+            const requests = this.all(
+                'SELECT id FROM approvals WHERE owner_id=? AND thread_id=? AND request_id=?',
+                ownerId, threadId, message.requestId,
+            ).map(r => this.getApproval(ownerId, String(r.id)));
+            const decision = decisionPreview(requests, message.requestId, message.timestamp, this.now());
+            if (decision) return decision;
+        }
         return (message.content || message.attachmentNames?.join(', ') || message.media?.map(file => file.name).join(', ') || '').slice(0, 160);
     }
     private saveMedia(ownerId: string, threadId: string, files: MediaFile[]) {
@@ -594,6 +605,32 @@ export class JournalStore extends ChannelRecords {
         }
         return { activity: [...calls.values()], reasoning: [...reasoning.values()], partials: [...partials.values()] };
     }
+    openChannelTurns(ownerId: string, binding: AgentBinding) {
+        return this.all(
+            "SELECT id FROM delivery_journal WHERE owner_id=? AND binding_id=? AND state IN ('dispatched','agent_accepted','uncertain')",
+            ownerId, binding.id,
+        ).map(row => this.getTurn(ownerId, String(row.id))).filter(turn =>
+            turn.hostGeneration === binding.hostGeneration && turn.bindingGeneration === binding.bindingGeneration);
+    }
+    /** A poll and its cursor commit together. Never coalesce independently replayable deltas. */
+    appendChannelEvents(ownerId: string, requestId: string, batch: ReturnType<typeof parseChannelEvents>) {
+        this.transaction(() => {
+            const turn = this.getTurn(ownerId, requestId);
+            const { bindingId, threadId } = turn;
+            const b = this.requireActiveBinding(ownerId, bindingId);
+            const { channelConversationId: conversationId } = this.getThread(ownerId, threadId);
+            check(b.protocol === 'channel' && b.capabilities.streaming && conversationId &&
+                b.hostGeneration === turn.hostGeneration && b.bindingGeneration === turn.bindingGeneration &&
+                ['dispatched', 'agent_accepted', 'uncertain'].includes(turn.state), 'stale_authority');
+            const cursor = this.channelRecord<{ seq: number }>('live', bindingId, requestId)?.seq ?? 0;
+            if (batch.seq <= cursor || !batch.known) return;
+            for (const { seq, ...event } of batch.events) {
+                if (seq <= cursor) continue;
+                this.record(ownerId, { ...event, bindingId, threadId, requestId, eventId: 'live:' + requestId + ':' + seq });
+            }
+            this.putChannelRecord('live', bindingId, requestId, { conversationId, seq: batch.seq });
+        });
+    }
     listTurns(ownerId: string, threadId: string) {
         return this.all(
             'SELECT id,payload FROM delivery_journal WHERE owner_id=? AND thread_id=? ORDER BY rowid',
@@ -655,6 +692,14 @@ export class JournalStore extends ChannelRecords {
                     existing.threadId === thread.id && existing.userText === turn.userText,
                     'idempotency_conflict',
                 );
+                // A retry must match the original files, including a retry that omits all of them.
+                const row = this.get(
+                    'SELECT m.seq,m.payload FROM journal_events e JOIN agent_messages m ON m.seq=e.seq ' +
+                    'WHERE e.owner_id=? AND e.request_id=? ORDER BY e.seq LIMIT 1', ownerId, existing.requestId,
+                );
+                check(row, 'idempotency_conflict');
+                const original = this.envelope.decrypt<Message>(row.payload, 'message', ownerId, String(row.seq));
+                check(original.role === 'user' && this.matchesMedia(ownerId, original, input.media ?? []), 'idempotency_conflict');
                 return { turn: existing, created: false };
             }
             this.run(
@@ -690,6 +735,13 @@ export class JournalStore extends ChannelRecords {
                 state: 'stored',
             });
             return { turn: this.getTurn(ownerId, turn.requestId), created: true };
+        });
+    }
+    matchesMedia(ownerId: string, message: Message, files: MediaFile[]) {
+        return (message.media?.length ?? 0) === files.length && files.every((file, index) => {
+            const original = message.media![index];
+            return file.name === original.name && file.mimeType === original.mimeType &&
+                file.dataBase64 === this.readMedia(ownerId, message.threadId, original.id);
         });
     }
     getMessage(ownerId: string, threadId: string, messageId: string) {
@@ -816,7 +868,10 @@ export class JournalStore extends ChannelRecords {
             this.saveTurn(t);
             if (!['dispatched', 'agent_accepted'].includes(state)) {
                 this.cancelPending(id, state !== 'cancelled');
-                if (['failed', 'cancelled', 'uncertain'].includes(state)) this.preservePartial(ownerId, t);
+                // Channel previews can still be replaced by an answer after a lost receipt or restart.
+                if (state === 'failed' || state === 'cancelled' ||
+                    (state === 'uncertain' && this.getBinding(ownerId, t.bindingId).protocol !== 'channel'))
+                    this.preservePartial(ownerId, t);
                 if (state === 'failed' || state === 'uncertain') this.holdQueued(ownerId, t.threadId);
             }
             this.record(ownerId, {
@@ -876,8 +931,14 @@ export class JournalStore extends ChannelRecords {
                 const owner = String(row.owner_id),
                     id = String(row.id);
                 const binding = this.getBinding(owner, id);
-                if (['connected', 'connecting'].includes(binding.status))
-                    interrupted.push(this.setBindingStatus(owner, id, 'offline'));
+                if (!['connected', 'connecting'].includes(binding.status)) continue;
+                if (binding.protocol === 'channel' && binding.status === 'connected') {
+                    // A connector restart does not revoke the independent gateway. Keep the generation
+                    // for correlated callbacks only. No delivery is accepted before re-verification.
+                    binding.status = 'offline';
+                    this.saveBinding(binding);
+                    interrupted.push(binding);
+                } else interrupted.push(this.setBindingStatus(owner, id, 'offline'));
             }
             return interrupted;
         });
@@ -948,7 +1009,7 @@ export class JournalStore extends ChannelRecords {
         for (const row of events) {
             const event = this.envelope.decrypt<AgentEvent>(row.payload, 'event', ownerId, String(row.seq));
             if (event.type === 'message.delta') content += event.delta;
-            if (event.type === 'message.complete') content = '';
+            if (event.type === 'message.complete' && event.role === 'assistant') content = '';
         }
         if (content)
             this.record(ownerId, {
@@ -1129,6 +1190,7 @@ export class JournalStore extends ChannelRecords {
             eventId: string;
             conversationId: string;
             replyToRequestId?: string;
+            media?: MediaFile[];
             turnOutcome?: ChannelInboundEvent['turnOutcome'];
             content: string;
             timestamp: number;
@@ -1165,6 +1227,8 @@ export class JournalStore extends ChannelRecords {
             );
             const turn = requestId === undefined ? undefined : this.getTurn(ownerId, requestId);
             if (turn) {
+                check(turn.state !== 'cancelled', 'turn_unavailable');
+                this.flushDeltas(turn.requestId);
                 check(
                     turn.bindingId === b.id &&
                         turn.threadId === thread.id &&
@@ -1173,6 +1237,7 @@ export class JournalStore extends ChannelRecords {
                     'stale_authority',
                 );
             }
+            if (turn && turnOutcome === 'completed_no_reply') this.preservePartial(ownerId, turn);
             const event = this.record(ownerId, {
                 ...this.base(thread, requestId),
                 replyToRequestId: requestId,
@@ -1181,6 +1246,7 @@ export class JournalStore extends ChannelRecords {
                 type: 'message.complete',
                 messageId: input.eventId,
                 role: turnOutcome ? 'system' : 'assistant',
+                media: input.media?.length ? this.saveMedia(ownerId, thread.id, input.media) : undefined,
                 content:
                     turnOutcome === 'completed_no_reply'
                         ? 'The agent finished without a reply.'
@@ -1196,6 +1262,11 @@ export class JournalStore extends ChannelRecords {
             }
             return { duplicate: false as const, thread: this.getThread(ownerId, thread.id), event };
         });
+    }
+    private canPrompt(binding: AgentBinding, turn: TurnRecord) {
+        return ['dispatched', 'agent_accepted'].includes(turn.state) ||
+            (binding.protocol === 'channel' && turn.state === 'uncertain' &&
+                this.channelRecord<{ consumed: boolean }>('reply', binding.id, turn.requestId)?.consumed === true);
     }
     private insertApproval(ownerId: string, a: ApprovalRequest) {
         const turn = this.getTurn(ownerId, a.requestId);
@@ -1216,7 +1287,7 @@ export class JournalStore extends ChannelRecords {
                 turn.bindingGeneration === b.bindingGeneration &&
                 a.hostGeneration === b.hostGeneration &&
                 a.bindingGeneration === b.bindingGeneration &&
-                ['dispatched', 'agent_accepted'].includes(turn.state),
+                this.canPrompt(b, turn),
         );
         check(a.kind === 'question' ? b.capabilities.questions : b.capabilities.approvals && !!a.target.trim());
         this.run(
@@ -1373,7 +1444,8 @@ export class JournalStore extends ChannelRecords {
                 option &&
                     a.status === 'pending' &&
                     a.expiresAt > now &&
-                    ['agent_accepted', 'dispatched'].includes(turn.state) &&
+                    this.canPrompt(b, turn) &&
+                    (a.kind === 'question' ? b.capabilities.questions : b.capabilities.approvals) &&
                     a.hostGeneration === b.hostGeneration &&
                     a.bindingGeneration === b.bindingGeneration &&
                     input.hostGeneration === a.hostGeneration &&
@@ -1410,21 +1482,30 @@ export class JournalStore extends ChannelRecords {
             );
         });
     }
-    search(ownerId: string, query: string, limit = 50) {
+    search(ownerId: string, query: string, limit = 50, workspaceId?: string) {
         const q = query.trim().toLowerCase();
         const results: Array<{ thread: AgentThread; message?: Message }> = [];
         check(Number.isSafeInteger(limit) && limit > 0 && limit <= 100, 'invalid_limit');
-        if (!q) return results;
+        if (!q || q.length > 256) return results;
+        // The loopback server shares its event loop with active agents. Bound
+        // synchronous decryption and leave room for more than one chat.
+        let remaining = 2000;
         for (const thread of this.listThreads(ownerId)) {
+            if (workspaceId !== undefined && (thread.workspaceId !== workspaceId || thread.archived)) continue;
             if (thread.title.toLowerCase().includes(q)) results.push({ thread });
             if (results.length >= limit) break;
             const statement = this.db.prepare(
                 'SELECT seq,payload FROM agent_messages WHERE owner_id=? AND thread_id=? ORDER BY seq DESC',
             );
+            let scanned = 0;
             for (const r of statement.iterate(ownerId, thread.id)) {
+                if (++scanned > 250) break;
+                if (--remaining < 0) return results;
                 const message = this.envelope.decrypt<Message>(r.payload, 'message', ownerId, String(r.seq));
-                if (message.content.toLowerCase().includes(q)) results.push({ thread, message });
+                if (!message.content.toLowerCase().includes(q)) continue;
+                results.push({ thread, message });
                 if (results.length >= limit) return results;
+                if (workspaceId !== undefined) break;
             }
         }
         return results;

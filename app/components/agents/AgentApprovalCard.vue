@@ -23,8 +23,6 @@ const props = defineProps<{
 const emit = defineEmits<{ decide: [optionId: string, answers?: AgentAnswers] }>();
 
 const shieldIcon = useIcon('ui.shield');
-const questionIcon = useIcon('sidebar.page.messages');
-const computerIcon = useIcon('ui.lock');
 const hintIcon = useIcon('ui.hint');
 /** Tooltips only follow hover and keyboard focus, so a tap opens this one. */
 const aboutOpen = ref(false);
@@ -61,8 +59,8 @@ const countdown = computed(() => {
     const total = secondsLeft.value;
     return total >= 60 ? `${Math.floor(total / 60)}:${String(total % 60).padStart(2, '0')}` : `${total}s`;
 });
-/** A clock on something that stays for hours only hurries people. */
-const hurry = computed(() => secondsLeft.value < 60 * 60);
+/** A running clock only hurries people. It appears when time is really short. */
+const hurry = computed(() => secondsLeft.value < 5 * 60);
 /** With one question, the agent's message only repeats it. */
 const repeated = computed(() => {
     const questions = props.approval.form?.filter(field => !field.noteFor) ?? [];
@@ -105,76 +103,77 @@ function choose(optionId: string, values?: AgentAnswers) {
 <template>
     <article class="approval" @click.capture="ignoreEarlyTap" :class="isQuestion ? 'approval--question' : 'approval--permission'"
         :data-status="status" :aria-label="isQuestion ? `Question from ${agent}` : `Permission request from ${agent}`">
-        <header class="approval__header">
-            <UIcon :name="isQuestion ? questionIcon : shieldIcon" class="approval__icon" aria-hidden="true" />
-            <h3 class="approval__title">{{ isQuestion ? `${agent} has a question` : `${agent} needs your permission` }}</h3>
-            <UTooltip v-if="isQuestion && approval.form" v-model:open="aboutOpen" text="Your answers go to the agent and its model provider. Don’t enter passwords or keys. Answering gives no permission."
-                :delay-duration="150" disable-closing-trigger :content="{ side: 'top', collisionPadding: 12 }"
-                :ui="{ content: 'h-auto max-w-64 px-3 py-2', text: 'whitespace-normal text-pretty leading-relaxed' }">
-                <UButton type="button" color="neutral" variant="ghost" size="xs" square
-                    aria-label="About your answers" @click.stop="aboutOpen = true">
-                    <UIcon :name="hintIcon" class="size-3.5" />
-                </UButton>
-            </UTooltip>
-            <span v-else-if="!isQuestion" class="approval__host">
-                <UIcon :name="computerIcon" class="size-3" aria-hidden="true" />
-                {{ approval.hostName }}
-            </span>
-        </header>
-
         <template v-if="isQuestion">
-            <p v-if="!open || !repeated" class="approval__summary">{{ approval.summary }}</p>
+            <h3 class="sr-only">{{ agent }} has a question</h3>
+            <p v-if="!open || !repeated" class="approval__title">{{ approval.summary }}</p>
         </template>
-        <dl v-else class="approval__facts">
-            <dt>Action</dt>
-            <dd class="approval__action">{{ approval.action }}</dd>
-            <template v-if="approval.target">
-                <dt>Target</dt>
-                <dd><pre class="approval__target" tabindex="0">{{ approval.target }}</pre></dd>
-            </template>
-            <template v-if="details">
-                <dt>Details</dt>
-                <dd><pre class="approval__target" tabindex="0">{{ details }}</pre></dd>
-            </template>
-        </dl>
+        <template v-else>
+            <header class="approval__header">
+                <UIcon :name="shieldIcon" class="approval__icon" aria-hidden="true" />
+                <p role="heading" aria-level="3" class="approval__title">{{ agent }} needs your permission</p>
+            </header>
+            <dl class="approval__facts">
+                <dt class="sr-only">Action</dt>
+                <dd><span class="approval__action">{{ approval.action }}</span> <span class="approval__host">on {{ approval.hostName }}</span></dd>
+                <template v-if="approval.target">
+                    <dt class="sr-only">Target</dt>
+                    <dd><pre class="approval__target" tabindex="0">{{ approval.target }}</pre></dd>
+                </template>
+                <template v-if="details">
+                    <dt class="sr-only">Details</dt>
+                    <dd><pre class="approval__target" tabindex="0">{{ details }}</pre></dd>
+                </template>
+            </dl>
+        </template>
 
         <p v-if="error && open" role="alert" class="approval__error">{{ error }}</p>
 
         <AgentQuestionForm v-if="open && isQuestion && approval.form && answers[0]" :key="approval.approvalId"
             :fields="approval.form" :needs-answer="approval.detached" :draft="draft" :disabled="locked" :busy="chosen === answers[0].id"
             :submit-label="answers[0].label" @submit="choose(answers[0].id, $event)">
+            <template #meta>
+                <UTooltip v-model:open="aboutOpen" text="Your answers go to the agent and its model provider. Don’t enter passwords or keys. Answering gives no permission."
+                    :delay-duration="150" disable-closing-trigger :content="{ side: 'top', collisionPadding: 12 }"
+                    :ui="{ content: 'h-auto max-w-64 px-3 py-2', text: 'whitespace-normal text-pretty leading-relaxed' }">
+                    <UButton type="button" color="neutral" variant="ghost" size="xs" square class="approval__about"
+                        aria-label="About your answers" @click.stop="aboutOpen = true">
+                        <UIcon :name="hintIcon" class="size-3.5" />
+                    </UButton>
+                </UTooltip>
+                <span v-if="hurry" class="approval__meta">Expires in {{ countdown }}</span>
+            </template>
             <UButton v-if="skip" type="button" color="neutral" variant="ghost" size="sm" data-skip
                 :disabled="locked" @click="choose(skip.id)">Skip</UButton>
         </AgentQuestionForm>
 
-        <div v-else-if="open" class="approval__buttons" role="group" :aria-label="isQuestion ? 'Answers' : 'Your decision'">
-            <template v-if="isQuestion">
-                <button v-for="option in answers" :key="option.id" type="button" class="approval__pill"
-                    :disabled="locked" :aria-busy="chosen === option.id" @click="choose(option.id)">
-                    {{ option.label }}
-                </button>
-                <UButton v-if="skip" type="button" color="neutral" variant="ghost" size="sm" data-skip
-                    :disabled="locked" @click="choose(skip.id)">Skip</UButton>
-            </template>
-            <template v-else>
-                <!-- Fixed verbs: an agent can't relabel these into standing access. -->
-                <div v-for="(choice, index) in decisions" :key="choice.option.id" class="approval__choice">
-                    <UButton :data-decision="choice.option.kind === 'allow_once' ? 'allow' : 'deny'"
-                        :color="choice.option.kind === 'allow_once' ? 'warning' : 'neutral'"
-                        :variant="choice.option.kind === 'allow_once' ? 'solid' : 'outline'" size="md"
-                        class="approval__button" :disabled="locked" :loading="chosen === choice.option.id"
-                        :aria-describedby="choice.description ? `${ids}-${index}` : undefined"
-                        @click="choose(choice.option.id)">{{ choice.verb }}</UButton>
-                    <span v-if="choice.description" :id="`${ids}-${index}`" class="approval__hint">{{ choice.description }}</span>
-                </div>
-            </template>
+        <div v-else-if="open" class="approval__footer">
+            <span v-if="replyable || hurry" class="approval__meta">
+                <span v-if="replyable">{{ APPROVAL_CHAT_NOTE }}</span>
+                <span v-if="hurry">Expires in {{ countdown }}</span>
+            </span>
+            <div class="approval__buttons" role="group" :aria-label="isQuestion ? 'Answers' : 'Your decision'">
+                <template v-if="isQuestion">
+                    <UButton v-for="option in answers" :key="option.id" type="button" color="neutral" variant="outline" size="sm"
+                        :disabled="locked" :loading="chosen === option.id" @click="choose(option.id)">{{ option.label }}</UButton>
+                    <UButton v-if="skip" type="button" color="neutral" variant="ghost" size="sm" data-skip
+                        :disabled="locked" @click="choose(skip.id)">Skip</UButton>
+                </template>
+                <template v-else>
+                    <!-- Fixed verbs: an agent can't relabel these into standing access. -->
+                    <div v-for="(choice, index) in decisions" :key="choice.option.id" class="approval__choice">
+                        <UButton :data-decision="choice.option.kind === 'allow_once' ? 'allow' : 'deny'"
+                            :color="choice.option.kind === 'allow_once' ? 'primary' : 'neutral'"
+                            :variant="choice.option.kind === 'allow_once' ? 'solid' : 'ghost'" size="sm"
+                            class="approval__button" :disabled="locked" :loading="chosen === choice.option.id"
+                            :aria-describedby="choice.description ? `${ids}-${index}` : undefined"
+                            @click="choose(choice.option.id)">{{ choice.verb }}</UButton>
+                        <span v-if="choice.description" :id="`${ids}-${index}`" class="approval__hint">{{ choice.description }}</span>
+                    </div>
+                </template>
+            </div>
         </div>
 
-        <p v-if="open && (replyable || hurry)" class="approval__meta">
-            <span v-if="replyable">{{ APPROVAL_CHAT_NOTE }}</span>
-            <span v-if="hurry" class="approval__countdown">Expires in {{ countdown }}</span>
-        </p>
-        <p v-else-if="!open" class="approval__outcome" role="status">{{ outcome }}</p>
+        <p v-if="!open" class="approval__outcome" role="status">{{ outcome }}</p>
     </article>
 </template>
 
@@ -182,89 +181,46 @@ function choose(optionId: string, values?: AgentAnswers) {
 .approval {
     display: flex;
     flex-direction: column;
-    gap: 0.625rem;
-    padding: 0.875rem;
-    border-radius: var(--md-border-radius-large, 0.75rem);
-    color: var(--md-on-surface);
-}
-.approval--permission {
-    border: 2px solid color-mix(in srgb, var(--md-warning, #b45309) 65%, transparent);
-    background: color-mix(in srgb, var(--md-warning, #b45309) 7%, var(--md-surface));
-}
-.approval--question {
-    border: var(--md-border-width, 1px) solid var(--md-outline-variant);
-    background: var(--md-surface-container-low, var(--md-surface));
-}
-.approval:not([data-status='pending']) { border-width: var(--md-border-width, 1px); border-color: var(--md-outline-variant); background: var(--md-surface); }
-.approval__header { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
-.approval__icon { width: 1.125rem; height: 1.125rem; flex: none; }
-.approval--permission .approval__icon { color: var(--md-warning, #b45309); }
-.approval__title { flex: 1; min-width: 10rem; margin: 0; font-size: 0.875rem; font-weight: 600; }
-.approval__host {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.25rem;
-    border: var(--md-border-width, 1px) solid var(--md-outline-variant);
-    border-radius: 999px;
-    padding: 0.125rem 0.5rem;
-    font-size: 0.75rem;
-    color: var(--md-on-surface-variant);
-}
-.approval__facts { display: grid; grid-template-columns: auto 1fr; gap: 0.25rem 0.75rem; margin: 0; font-size: 0.8125rem; }
-.approval__facts dt { color: var(--md-on-surface-variant); }
-.approval__facts dd { margin: 0; min-width: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
-.approval__target { max-height: 10rem; margin: 0; overflow: auto; padding: 0.375rem 0.5rem; border: var(--md-border-width, 1px) solid var(--md-outline-variant); border-radius: var(--md-border-radius-small, 0.375rem); background: var(--md-surface); font-size: 0.75rem; white-space: pre-wrap; }
-.approval__action { font-weight: 500; }
-.approval__summary { margin: 0; font-size: 0.875rem; white-space: pre-wrap; overflow-wrap: anywhere; }
-.approval__buttons { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
-.approval__choice { display: flex; flex: 1 1 9rem; flex-direction: column; gap: 0.25rem; min-width: 0; }
-.approval__button { width: 100%; min-height: 2.75rem; justify-content: center; }
-.approval__hint { text-align: center; font-size: 0.75rem; color: var(--md-on-surface-variant); overflow-wrap: anywhere; }
-.approval__pill {
-    min-height: 2.5rem;
-    padding: 0.375rem 0.875rem;
-    border: var(--md-border-width, 1px) solid var(--md-outline);
-    border-radius: 999px;
+    gap: 0.75rem;
+    padding: 1rem;
+    border: var(--md-border-width) solid var(--md-border-color);
+    border-radius: var(--md-border-radius-large);
     background: var(--md-surface);
-    font-size: 0.8125rem;
-    text-align: start;
-    overflow-wrap: anywhere;
+    color: var(--md-on-surface);
+    font-size: 0.875rem;
 }
-.approval__pill:hover:not(:disabled) { background: var(--md-surface-hover); }
-.approval__pill:focus-visible { outline: var(--app-focus-ring-width, 2px) solid var(--md-focus-ring, var(--md-primary)); }
-.approval__pill:disabled { opacity: 0.6; }
-.approval__meta { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.25rem 0.75rem; margin: 0; font-size: 0.75rem; color: var(--md-on-surface-variant); }
-.approval__countdown { font-variant-numeric: tabular-nums; }
-.approval__outcome { margin: 0; font-size: 0.8125rem; font-weight: 500; color: var(--md-on-surface-variant); }
+.approval__header { display: flex; align-items: center; gap: 0.5rem; }
+.approval__icon { width: 1rem; height: 1rem; flex: none; color: var(--md-warning); }
+.approval__title { margin: 0; font-size: 0.9375rem; font-weight: 600; white-space: pre-wrap; overflow-wrap: anywhere; }
+.approval__facts { display: grid; gap: 0.5rem; margin: 0; }
+.approval__facts dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.approval__host, .approval__meta, .approval__hint { color: var(--md-on-surface-variant); }
+.approval__target {
+    max-height: 10rem;
+    margin: 0;
+    overflow: auto;
+    padding: 0.625rem 0.75rem;
+    border-radius: var(--md-border-radius-small);
+    background: color-mix(in srgb, var(--md-on-surface) 3%, var(--md-surface));
+    font-size: 0.75rem;
+    line-height: 1.5;
+    white-space: pre-wrap;
+}
+.approval__footer { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 0.75rem; }
+.approval__meta { display: inline-flex; flex-wrap: wrap; gap: 0.25rem 0.75rem; font-size: 0.75rem; font-variant-numeric: tabular-nums; }
+.approval__about { margin-inline-start: -0.25rem; color: var(--md-on-surface-variant); }
+.approval__buttons { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 0.5rem; margin-inline-start: auto; }
+.approval--question .approval__buttons { margin-inline-start: 0; }
+.approval__choice { display: flex; min-width: 0; flex-direction: column; align-items: center; gap: 0.25rem; }
+/* Allow stays first for a screen reader and ends up on the outside edge. */
+.approval__choice:has([data-decision='deny']) { order: -1; }
+.approval__button { min-width: 5rem; justify-content: center; }
+.approval__hint { font-size: 0.75rem; overflow-wrap: anywhere; }
+.approval__outcome { margin: 0; font-size: 0.8125rem; color: var(--md-on-surface-variant); }
 .approval__error { margin: 0; font-size: 0.8125rem; color: var(--md-error); }
-/* Short panes keep the decision visible. Only the request details scroll. */
-@container chat-pane (height < 550px) {
-    .approval--permission {
-        max-height: calc(var(--permission-space, 100cqh) - 1rem);
-        gap: 0.25rem;
-        padding: 0.5rem;
-    }
-    .approval--permission .approval__header { gap: 0.125rem 0.375rem; }
-    .approval--permission .approval__facts {
-        min-height: 2.5rem;
-        overflow-y: auto;
-        scrollbar-width: thin;
-    }
-    .approval--permission .approval__target { max-height: none; overflow: visible; }
-    .approval--permission .approval__choice { flex-basis: 7rem; }
-    .approval--permission .approval__buttons { align-items: flex-start; }
-    .approval--permission .approval__choice:only-child {
-        flex-direction: row;
-        align-items: center;
-        gap: 0.5rem;
-    }
-    .approval--permission .approval__choice:only-child .approval__button {
-        flex: none;
-        width: 40%;
-    }
-    .approval--permission .approval__choice:only-child .approval__hint {
-        text-align: start;
-        line-height: 1.2;
-    }
+@media (width < 640px), (pointer: coarse) {
+    .approval--permission .approval__buttons { width: 100%; }
+    .approval__choice { flex: 1 1 8rem; }
+    .approval__button { width: 100%; min-height: 2.75rem; }
 }
 </style>

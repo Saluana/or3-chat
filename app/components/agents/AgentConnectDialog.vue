@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
+import { until } from '@vueuse/core';
 import AppModal from '~/components/ui/AppModal.vue';
 import { useAgentAccess } from '~/composables/agents/useAgentAccess';
 import { useAgentSession } from '~/composables/agents/useAgentSession';
@@ -13,6 +14,7 @@ const emit = defineEmits<{ 'update:open': [open: boolean]; 'open-thread': [threa
 const session = useAgentSession();
 const access = useAgentAccess();
 const unreachable = computed(() => ['reconnecting', 'idle', 'disabled'].includes(session.state.status));
+const userEnabled = computed(() => session.state.host?.userEnabled === true);
 const busyCard = ref<string | null>(null);
 const enabling = ref(false);
 const errors = ref<Record<string, string>>({});
@@ -24,14 +26,16 @@ watch(() => props.open, (open) => {
     }
 }, { immediate: true });
 
-/** A card whose profile is already linked opens its chat instead. */
+const rank = (card: DetectedAgentCard) => card.agentKey === 'simulated' ? 3 : card.connectedBindingId ? 2 :
+    card.status === 'missing_prerequisite' ? 1 : 0;
+/** Ready to connect first, then one step away, then linked ones to open. The practice agent is always last. */
 const cards = computed(() => session.state.detected.map(card => {
     const binding = session.state.bindings.find(b => b.agentKey === card.agentKey && b.profileId === card.profileId);
     return {
         ...card, connectedBindingId: binding?.id,
         presence: binding && agentPresence(session.state, binding),
     };
-}));
+}).sort((a, b) => rank(a) - rank(b)));
 
 async function connect(card: DetectedAgentCard) {
     const id = detectedCardId(card);
@@ -63,13 +67,17 @@ function openBinding(bindingId: string) {
     });
 }
 
+/** One choice turns Agents on here and on the connector, so nobody is asked twice. */
 async function enable() {
     if (enabling.value) return;
     enabling.value = true;
     delete errors.value.optin;
     try {
         await access.setUserEnabled(true);
-        if (session.state.status !== 'ready') return;
+        if (!access.visible.value) return;
+        await session.connect();
+        await until(() => session.state.status).not.toBe('connecting');
+        if (session.state.status !== 'ready' || userEnabled.value) return;
         const result = await session.setUserEnabled(true);
         if (!result.ok) errors.value.optin = result.error || 'Couldn’t enable Agents on the connector. Try again.';
     } catch {
@@ -97,7 +105,11 @@ async function checkAgain(card: DetectedAgentCard) {
     <AppModal :open="open" title="Add agent" @update:open="emit('update:open', $event)">
         <div class="agent-connect">
             <p v-if="errors.optin" role="alert" class="text-error">{{ errors.optin }}</p>
-            <UButton v-if="!access.visible.value" :loading="enabling" @click="enable">Enable Agents</UButton>
+            <template v-if="!access.visible.value">
+                <p class="agent-connect__lead">Chat with the AI agents on this computer</p>
+                <p class="agent-connect__muted">Agents are experimental. Turning them on doesn’t connect anything yet.</p>
+                <UButton color="primary" class="self-start" :loading="enabling" @click="enable">Turn on Agents</UButton>
+            </template>
             <p v-else-if="session.state.status === 'connecting'" role="status" class="agent-connect__muted">
                 Looking for agents on this computer…
             </p>
@@ -119,16 +131,27 @@ async function checkAgain(card: DetectedAgentCard) {
                 <p v-else-if="!cards.length" class="agent-connect__muted">
                     No agents found on this computer yet. Install one, such as Hermes or Codex, then check again.
                 </p>
-                <AgentConnectCard v-for="card in cards" :key="detectedCardId(card)" :card="card" :presence="card.presence"
-                    :user-enabled="session.state.host?.userEnabled === true" :busy="enabling || busyCard === detectedCardId(card)"
-                    :error="errors[detectedCardId(card)]" @connect="connect(card)"
-                    :signing-in="session.state.signingIn === detectedCardId(card)"
-                    :manual-sign-in="session.state.manualSignIn[detectedCardId(card)]"
-                    @sign-in="signIn(card)" @cancel-sign-in="session.cancelSignIn()"
-                    @enable-agents="enable" @check-again="checkAgain(card)" @open-chat="openBinding" />
-                <UButton color="neutral" variant="ghost" size="sm" class="self-start" @click="session.rescan()">
-                    Check again
-                </UButton>
+                <label v-if="cards.length && !userEnabled" class="agent-connect__optin">
+                    <span class="min-w-0 flex-1">
+                        <span class="block font-medium">Turn on Agents</span>
+                        <span class="agent-connect__muted">Experimental. This doesn’t connect anything yet.</span>
+                    </span>
+                    <USwitch aria-label="Turn on Agents (Experimental)" :model-value="false" :disabled="enabling"
+                        @update:model-value="enable" />
+                </label>
+                <div v-if="cards.length">
+                    <AgentConnectCard v-for="card in cards" :key="detectedCardId(card)" :card="card" :presence="card.presence"
+                        :user-enabled="userEnabled" :busy="enabling || busyCard === detectedCardId(card)"
+                        :error="errors[detectedCardId(card)]" @connect="connect(card)"
+                        :signing-in="session.state.signingIn === detectedCardId(card)"
+                        :manual-sign-in="session.state.manualSignIn[detectedCardId(card)]"
+                        @sign-in="signIn(card)" @cancel-sign-in="session.cancelSignIn()"
+                        @check-again="checkAgain(card)" @open-chat="openBinding" />
+                </div>
+                <p class="agent-connect__muted flex flex-wrap items-center gap-x-1">
+                    Don’t see your agent?
+                    <UButton color="neutral" variant="link" size="sm" class="px-1" @click="session.rescan()">Check again</UButton>
+                </p>
             </template>
         </div>
     </AppModal>
@@ -138,7 +161,5 @@ async function checkAgain(card: DetectedAgentCard) {
 .agent-connect { display: flex; flex-direction: column; gap: 0.75rem; color: var(--md-on-surface); }
 .agent-connect__lead { margin: 0; font-size: 1rem; font-weight: 600; }
 .agent-connect__muted { margin: 0; font-size: 0.875rem; color: var(--md-on-surface-variant); }
-.agent-connect__steps { margin: 0; padding-inline-start: 1.25rem; list-style: decimal; font-size: 0.875rem; }
-.agent-connect__steps li + li { margin-top: 0.5rem; }
-.agent-connect__link { color: var(--md-primary); text-decoration: underline; }
+.agent-connect__optin { display: flex; align-items: center; gap: 0.75rem; }
 </style>

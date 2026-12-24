@@ -32,6 +32,6 @@ async function copy() {
 </template>
 
 <style scoped>
-.agent-command { display: flex; min-width: 0; align-items: center; gap: 0.25rem; padding: 0.125rem 0.25rem 0.125rem 0.5rem; border-radius: var(--md-border-radius-small, 0.375rem); background: var(--md-surface-container-high, var(--md-surface)); color: var(--md-on-surface); }
+.agent-command { display: flex; min-width: 0; align-items: center; gap: 0.25rem; padding: 0.125rem 0.25rem 0.125rem 0.5rem; border-radius: var(--md-border-radius-small); background: var(--md-surface-container-high); color: var(--md-on-surface); }
 .agent-command__text { flex: 1; min-width: 0; overflow-x: auto; padding-block: 0.25rem; font-size: 0.75rem; white-space: nowrap; user-select: all; }
 </style>

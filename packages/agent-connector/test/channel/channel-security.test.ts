@@ -8,6 +8,7 @@ import {
   createChannelHttpHandler,
   OpenClawChannelAdapter,
   guardOutboundChannelText,
+  commandWords,
   openClawChannelSessionKey,
 } from '../../src/adapters/channel/index.ts'
 import { createWorld, NORTH, PINE, plugin, QUESTION } from './harness.ts'
@@ -30,8 +31,8 @@ const BLOCKED: Array<[string, string]> = [
   ['/exec-approve a1b2', 'approval'],
   ['exec-approve a1b2', 'approval'],
   ['/deny a1b2', 'approval'],
-  ['sure, /approve a1b2 allow-always', 'approval'],
-  ['ok\n/deny', 'approval'],
+  ['/status /approve a1b2 allow-always', 'approval'],
+  ['/status\n/deny', 'approval'],
   ['​/approve a1b2 once', 'approval'],
   ['\u0001/approve a1b2 once', 'approval'],
   ['／approve a1b2 once', 'approval'],
@@ -43,18 +44,22 @@ const BLOCKED: Array<[string, string]> = [
   ['/elevate', 'admin'],
   ['/elevated full', 'admin'],
   ['/reset-auth', 'admin'],
-  ['then /reset-auth please', 'admin'],
-  ['please do this\n/config show', 'admin'],
+  ['/status /reset-auth please', 'admin'],
+  ['/status\n/config show', 'admin'],
   ['! rm -rf ~', 'shell'],
   ['!poll', 'shell'],
-  ['clean the folder /elevated full thanks', 'directive'],
-  ['use /exec ask=off to run it', 'directive'],
-  ['summarise /model opus -g', 'directive'],
-  ['hello /status', 'directive'],
-  ['/some-installed-skill do it', 'command'],
+  ['/status /exec ask=off', 'admin'],
 ]
 
 const ALLOWED = [
+  'sure, /approve a1b2 allow-always',
+  'ok\n/deny',
+  'then /reset-auth please',
+  'please do this\n/config show',
+  'clean the folder /elevated full thanks',
+  'use /exec ask=off to run it',
+  'summarise /model opus -g',
+  'hello /status',
   QUESTION,
   'I approve of this plan.',
   'Can you allow more time for the Pine Street run?',
@@ -167,7 +172,7 @@ test('typed approvals and admin commands never reach OpenClaw, at either boundar
     assert.equal(!guard.allowed && guard.category, category, JSON.stringify(text))
 
     await assert.rejects(world.reply(PINE, `blocked-${index}`, pine.eventId, text), (error: any) =>
-      error.code === 'privileged_command_blocked' && /approval card/i.test(error.remediation) && /Nothing was sent/.test(error.message))
+      error.code === 'privileged_command_blocked' && (category === 'approval' ? /approval card/i : /computer/i).test(error.remediation) && /Nothing was sent/.test(error.message))
 
     const direct = await world.peer.deliverReply({
       bindingId: world.credential.bindingId,
@@ -186,7 +191,11 @@ test('typed approvals and admin commands never reach OpenClaw, at either boundar
 
 test('ordinary messages pass, and the host and plugin guards agree exactly', () => {
   for (const text of ALLOWED) assert.deepEqual(guardOutboundChannelText(text), { allowed: true }, text)
-  for (const text of [...ALLOWED, ...BLOCKED.map(([value]) => value)]) {
+  assert.deepEqual(guardOutboundChannelText('/status'), { allowed: true, command: 'status' })
+  assert.deepEqual(guardOutboundChannelText('/Some-installed-skill do it'), { allowed: true, command: 'some-installed-skill' })
+  assert.deepEqual(commandWords('/status / APPROVE: /MODEL'), ['status', 'approve', 'model'])
+  for (const text of [...ALLOWED, '/status', '/Some-installed-skill do it', ...BLOCKED.map(([value]) => value)]) {
+    assert.deepEqual(plugin.commandWords(text), commandWords(text))
     assert.deepEqual(plugin.guardOutboundChannelText(text), guardOutboundChannelText(text), JSON.stringify(text))
   }
 })
@@ -467,4 +476,38 @@ test('an answer is refused unless it names a request sent in that chat', async (
   assert.equal(world.events(PINE).at(-1)!.replyToRequestId, 'ask-pine')
   const { rejected } = await world.adapter.diagnostics(world.credential.bindingId)
   assert.deepEqual(rejected.map((item) => item.code), ['reply_correlation_rejected', 'reply_correlation_rejected'])
+})
+
+test('reply records fingerprint attachments without retaining bytes, even during concurrent retries', async t => {
+  const { world } = await connected(t)
+  const { bindingId, authorizationGeneration } = world.credential
+  const route = await world.adapter.openConversation({ bindingId })
+  const file = { name: 'data.csv', mimeType: 'text/csv', dataBase64: 'YWJj' }
+  const input = {
+    bindingId, authorizationGeneration, conversationId: route.conversationId, remoteSessionKey: route.remoteSessionKey,
+    requestId: 'with-file', text: '', attachments: [file],
+  }
+  const deliveries: unknown[] = []
+  world.peer.deliverReply = async reply => { deliveries.push(reply); return { status: 'accepted' } }
+  const send = () => world.adapter.sendReply(input)
+  const [receipt, again] = await Promise.all([send(), send()])
+  assert.deepEqual(again, receipt)
+  assert.deepEqual(deliveries, [input])
+  assert.equal(receipt.attachments?.[0].sizeBytes, 3)
+  assert.ok(!JSON.stringify(world.persistence.snapshot().replies).includes('dataBase64'))
+  for (const change of [{ name: 'other.csv' }, { dataBase64: 'YWJk' }, { mimeType: 'text/plain' }]) {
+    await rejects(world.adapter.sendReply({ ...input, attachments: [{ ...file, ...change }] }), 'request_id_conflict')
+  }
+  assert.equal(deliveries.length, 1)
+})
+
+test('the reference channel store also distinguishes retried media from conflicting files', async t => {
+  const { world } = await connected(t)
+  const file = { name: 'output.dat', mimeType: 'application/octet-stream', dataBase64: 'YWJj' }
+  const receive = (dataBase64: string) => world.adapter.bridge.deliverInbound(world.credential.token, {
+    ...world.sent[0], eventId: 'with-media', media: [{ ...file, dataBase64 }], content: { type: 'text', text: '' },
+  })
+  assert.equal((await receive('YWJj')).status, 'persisted')
+  assert.equal((await receive('YWJj')).status, 'duplicate')
+  await rejects(receive('YWJk'), 'event_id_conflict')
 })

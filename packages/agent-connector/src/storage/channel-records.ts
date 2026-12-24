@@ -1,5 +1,5 @@
 import { HostStore } from './host-store.ts';
-type Kind = 'binding' | 'route' | 'inbound' | 'reply';
+type Kind = 'binding' | 'route' | 'inbound' | 'reply' | 'live';
 
 /** Opaque lookup keys and encrypted payloads share the transcript's SQLite transaction. */
 export abstract class ChannelRecords extends HostStore {
@@ -49,7 +49,7 @@ export abstract class ChannelRecords extends HostStore {
     /** Everything kept about one conversation. Its event IDs stay known, so nothing old is delivered again. */
     protected deleteChannelConversation(bindingId: string, conversationId: string) {
         for (const row of this.all(
-            "SELECT kind,lookup,payload FROM channel_records WHERE binding_id=? AND kind IN ('route','inbound','reply')",
+            "SELECT kind,lookup,payload FROM channel_records WHERE binding_id=? AND kind IN ('route','inbound','reply','live')",
             bindingId,
         )) {
             const [kind, lookup] = [String(row.kind), String(row.lookup)];

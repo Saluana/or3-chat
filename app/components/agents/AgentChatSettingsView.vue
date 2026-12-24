@@ -6,6 +6,7 @@
 import { computed, nextTick, ref, useId, watch } from 'vue';
 import { useIcon } from '~/composables/useIcon';
 import { useAgentSession, type AgentActionResult } from '~/composables/agents/useAgentSession';
+import { useAgentFolder } from '~/composables/agents/useAgentFolder';
 import { isTrustedAgentClient } from '~/composables/agents/agentTransport';
 import { agentPresence } from './agent-presence';
 import { agentThreadDialog } from '~/composables/agents/useAgentThreadDialog';
@@ -92,7 +93,6 @@ watch(() => props.threadId, () => {
     editingName.value = false;
     error.value = '';
     busy.value = false;
-    folderCommand.value = '';
     confirmingDisconnect.value = false;
 });
 
@@ -131,30 +131,10 @@ async function startSession() {
     }
 }
 
-const folder = computed(() => thread.value?.workingDirectory ?? binding.value?.workingDirectory);
-const folderName = computed(() => !folder.value ? '' : folder.value.isDefaultSafeDir ? 'OR3 folder'
-    : folder.value.path.split(/[\\/]/).filter(Boolean).at(-1) ?? folder.value.path);
-/** An agent's session keeps the folder it started in. */
-const canChooseFolder = computed(() => !!thread.value && online.value && !thread.value.remoteSessionId &&
-    !session.state.messages[thread.value.id]?.length);
-const choosing = ref(false);
-const folderCommand = ref('');
+const {
+    folder, name: folderName, about: folderAbout, canChoose: canChooseFolder, choosing, command: folderCommand, setFolder,
+} = useAgentFolder(() => thread.value, () => binding.value, error);
 const folderAboutOpen = ref(false);
-const folderAbout = computed(() => `${folder.value?.path ?? ''} — ${canChooseFolder.value
-    ? `Change opens a picker on ${binding.value?.hostName}. New chats with this agent start in the same folder. Permissions stay as they are.`
-    : 'A chat keeps the folder it started in. Start a new session to use another.'}`);
-async function setFolder(choice: 'choose' | 'default') {
-    if (!thread.value || choosing.value) return;
-    const threadId = thread.value.id;
-    choosing.value = true;
-    folderCommand.value = '';
-    error.value = '';
-    const result = await session.chooseFolder(threadId, choice);
-    choosing.value = false;
-    if (thread.value?.id !== threadId || result.ok) return;
-    error.value = result.error;
-    if (result.code === 'folder_dialog_unavailable') folderCommand.value = 'or3-agent-connector folder PATH';
-}
 
 function openDialog(kind: 'rename' | 'delete') {
     if (!thread.value) return;
@@ -239,7 +219,7 @@ async function disconnect() {
                 <button v-if="supportsNewSession(binding)" type="button" class="agent-settings__row" data-new-session
                     :disabled="busy || !online" @click="startSession">
                     <UIcon :name="iconNewSession" class="agent-settings__icon" aria-hidden="true" />
-                    <span class="agent-settings__row-title">New session</span>
+                    <span class="agent-settings__row-title">New chat</span>
                 </button>
                 <button v-if="thread && catalog?.canFork && session.state.messages[thread.id]?.length"
                     type="button" class="agent-settings__row" data-fork
@@ -348,11 +328,11 @@ async function disconnect() {
     gap: 0.75rem;
     min-height: 3.25rem;
     padding: 0.625rem 1rem 0.5rem;
-    border-bottom: var(--md-border-width-subtle, 1px) solid color-mix(in srgb, var(--md-border-color, var(--md-outline-variant)) 40%, transparent);
+    border-bottom: var(--md-border-width-subtle) solid color-mix(in srgb, var(--md-border-color, var(--md-outline-variant)) 40%, transparent);
 }
 .agent-settings__title { flex: 1; min-width: 0; margin: 0; font-size: 1rem; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .agent-settings__close { flex: none; margin-inline-end: -0.25rem; }
-.agent-settings__back { display: inline-flex; width: 2rem; height: 2rem; flex: none; align-items: center; justify-content: center; margin-inline-start: -0.25rem; border-radius: var(--md-border-radius-small, 0.5rem); }
+.agent-settings__back { display: inline-flex; width: 2rem; height: 2rem; flex: none; align-items: center; justify-content: center; margin-inline-start: -0.25rem; border-radius: var(--md-border-radius-small); }
 .agent-settings__back:hover { background: var(--md-surface-hover); }
 .agent-settings__identity { flex: 1; min-width: 0; }
 .agent-settings__line { display: flex; min-width: 0; align-items: center; gap: 0.125rem; }
@@ -361,13 +341,13 @@ async function disconnect() {
 .agent-settings__name { min-width: 0; margin: 0; font-size: 1rem; font-weight: 600; line-height: 1.5rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .agent-settings__status { display: flex; min-width: 0; align-items: center; gap: 0.375rem; margin: 0; font-size: 0.75rem; color: var(--md-on-surface-variant); }
 .agent-settings__dot { flex: none; width: 0.5rem; height: 0.5rem; border-radius: 50%; background: var(--md-outline); }
-.agent-settings__status[data-online='true'] .agent-settings__dot { background: var(--md-success, #16a34a); }
+.agent-settings__status[data-online='true'] .agent-settings__dot { background: var(--md-success); }
 .agent-settings__rename { display: flex; flex: 1; min-width: 0; min-height: 3rem; align-items: center; gap: 0.25rem; }
-.agent-settings__input { flex: 1; min-width: 0; min-height: 2.25rem; padding: 0.25rem 0.5rem; border: var(--md-border-width, 1px) solid var(--md-outline-variant); border-radius: var(--md-border-radius-small, 0.5rem); background: var(--md-surface); color: var(--md-on-surface); font-size: 1rem; }
+.agent-settings__input { flex: 1; min-width: 0; min-height: 2.25rem; padding: 0.25rem 0.5rem; border: var(--md-border-width) solid var(--md-outline-variant); border-radius: var(--md-border-radius-small); background: var(--md-surface); color: var(--md-on-surface); font-size: 1rem; }
 .agent-settings__body { display: flex; flex: 1; min-height: 0; flex-direction: column; gap: 0.75rem; overflow-y: auto; overscroll-behavior-y: contain; padding: 0.625rem 0.625rem var(--chat-settings-scroll-end, 0.625rem); }
 .agent-settings__body > * { flex-shrink: 0; }
 .agent-settings__group { display: flex; flex-direction: column; gap: 0.125rem; }
-.agent-settings__row { display: flex; width: 100%; min-height: 2.75rem; align-items: center; gap: 0.75rem; padding: 0.375rem 0.5rem; border-radius: var(--md-border-radius-small, 0.5rem); text-align: start; color: inherit; text-decoration: none; }
+.agent-settings__row { display: flex; width: 100%; min-height: 2.75rem; align-items: center; gap: 0.75rem; padding: 0.375rem 0.5rem; border-radius: var(--md-border-radius-small); text-align: start; color: inherit; text-decoration: none; }
 button.agent-settings__row:hover:not(:disabled), a.agent-settings__row:hover { background: var(--md-surface-hover); }
 button.agent-settings__row:disabled { opacity: 0.55; }
 .agent-settings__row--danger { color: var(--md-error); }

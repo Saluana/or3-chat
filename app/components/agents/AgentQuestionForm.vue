@@ -95,7 +95,7 @@ async function submit() {
 </script>
 
 <template>
-    <form ref="root" class="question" novalidate @submit.prevent="submit">
+    <form ref="root" class="question" :class="{ 'question--single': questions.length === 1 }" novalidate @submit.prevent="submit">
         <component :is="pills(field) ? 'fieldset' : 'div'" v-for="(field, index) in questions" :key="field.id"
             class="question__field" :data-invalid="problem(field) ? '' : undefined"
             :aria-describedby="pills(field) ? describedBy(field, index) : undefined">
@@ -105,10 +105,10 @@ async function submit() {
             </component>
             <p v-if="field.description" :id="`${ids}-${index}-hint`" class="question__hint">{{ field.description }}</p>
 
-            <div v-if="pills(field)" class="question__choices" :class="{ 'question__choices--detailed': field.options?.some((option) => option.description) }">
-                <button v-for="choice in choices(field)" :key="String(choice.value)" type="button" class="question__pill"
+            <div v-if="pills(field)" class="question__choices" :class="{ 'question__choices--list': field.options }">
+                <button v-for="choice in choices(field)" :key="String(choice.value)" type="button" class="question__pill" :data-many="field.type === 'multiselect' || undefined"
                     :aria-pressed="isPicked(field, choice.value)" :disabled="disabled"
-                    @click="pick(field, choice.value)">{{ choice.label }}<span v-if="'description' in choice && choice.description"
+                    @click="pick(field, choice.value)"><span>{{ choice.label }}</span><span v-if="'description' in choice && choice.description"
                         class="question__hint">{{ choice.description }}</span></button>
             </div>
             <select v-else-if="field.options" :id="`${ids}-${index}`" class="question__input" :disabled="disabled"
@@ -133,30 +133,73 @@ async function submit() {
         </component>
         <p v-if="empty" class="question__error" role="alert">{{ questions.length > 1 ? 'Answer at least one question, or skip.' : 'Choose or write an answer.' }}</p>
         <div class="question__actions">
-            <UButton v-if="!oneTap || note(questions[0]!)" type="submit" color="primary" size="sm" data-answer :disabled="disabled" :loading="busy">{{ submitLabel }}</UButton>
+            <slot name="meta" />
+            <span class="question__gap" />
             <slot />
+            <!-- One tap answers. Only written words need sending. -->
+            <UButton v-if="!oneTap || (note(questions[0]!) && values[note(questions[0]!)!.id])" type="submit" color="primary" size="sm" data-answer :disabled="disabled" :loading="busy">{{ submitLabel }}</UButton>
         </div>
     </form>
 </template>
 
 <style scoped>
-.question { display: flex; flex-direction: column; gap: 0.75rem; }
-.question__field { display: flex; min-width: 0; flex-direction: column; gap: 0.25rem; margin: 0; padding: 0; border: 0; }
-.question__label { padding: 0; font-size: 0.8125rem; font-weight: 500; overflow-wrap: anywhere; }
+.question { display: flex; flex-direction: column; gap: 1rem; }
+.question__field { display: flex; min-width: 0; flex-direction: column; gap: 0.375rem; margin: 0; padding: 0; border: 0; }
+.question__label { padding: 0; font-weight: 500; overflow-wrap: anywhere; }
+.question--single .question__label { font-size: 0.9375rem; font-weight: 600; }
 .question__optional, .question__hint { font-weight: 400; color: var(--md-on-surface-variant); }
-.question__hint { margin: 0; font-size: 0.75rem; overflow-wrap: anywhere; }
-.question__choices { display: flex; flex-wrap: wrap; gap: 0.375rem; margin-top: 0.125rem; }
-.question__pill { min-height: 2.25rem; padding: 0.25rem 0.75rem; border: var(--md-border-width, 1px) solid var(--md-outline-variant); border-radius: 999px; background: var(--md-surface); font-size: 0.8125rem; text-align: start; overflow-wrap: anywhere; }
-.question__choices--detailed { flex-direction: column; }
-.question__choices--detailed .question__pill { display: flex; flex-direction: column; border-radius: var(--md-border-radius-medium, 0.625rem); padding: 0.5rem 0.75rem; }
+.question__hint { margin: 0; font-size: 0.8125rem; overflow-wrap: anywhere; }
+.question__choices { display: flex; flex-wrap: wrap; gap: 0.375rem; }
+.question__pill {
+    min-height: 2.25rem;
+    padding: 0.25rem 0.875rem;
+    border: var(--md-border-width) solid var(--md-border-color);
+    border-radius: var(--app-radius-pill, 9999px);
+    text-align: start;
+    overflow-wrap: anywhere;
+}
 .question__pill:hover:not(:disabled) { background: var(--md-surface-hover); }
-.question__pill[aria-pressed='true'] { border-color: var(--md-primary); background: color-mix(in srgb, var(--md-primary) 14%, var(--md-surface)); color: var(--md-primary); }
+.question__pill[aria-pressed='true'] { border-color: var(--md-primary); background: color-mix(in srgb, var(--md-primary) 10%, transparent); }
+/* Choices read as one list. The mark says whether one or several can be picked. */
+.question__choices--list { flex-direction: column; flex-wrap: nowrap; gap: 0.125rem; margin-inline: -0.5rem; }
+.question__choices--list .question__pill {
+    display: grid;
+    grid-template-columns: 1rem minmax(0, 1fr);
+    align-items: center;
+    column-gap: 0.625rem;
+    padding: 0.375rem 0.5rem;
+    border: 0;
+    border-radius: var(--md-border-radius-small);
+}
+.question__choices--list .question__pill::before {
+    content: '';
+    width: 1rem;
+    height: 1rem;
+    border: 1px solid var(--md-outline);
+    border-radius: 50%;
+}
+.question__choices--list .question__pill[data-many]::before { border-radius: 0.25rem; }
+.question__choices--list .question__pill[aria-pressed='true']::before { border: 0.3125rem solid var(--md-primary); }
+.question__choices--list .question__hint { grid-column: 2; }
 /* 16px keeps iOS from zooming into the field. */
-.question__input { width: 100%; min-height: 2.25rem; padding: 0.375rem 0.625rem; border: var(--md-border-width, 1px) solid var(--md-outline-variant); border-radius: var(--md-border-radius-small, 0.5rem); background: var(--md-surface); color: var(--md-on-surface); font-size: 1rem; resize: vertical; }
+.question__input {
+    width: 100%;
+    min-height: 2.5rem;
+    padding: 0.5rem 0.75rem;
+    border: var(--md-border-width) solid var(--md-border-color);
+    border-radius: var(--md-border-radius-small);
+    background: var(--md-surface);
+    color: var(--md-on-surface);
+    font-size: 1rem;
+    resize: vertical;
+}
+.question__input::placeholder { color: var(--md-on-surface-variant); }
 .question__input[aria-invalid='true'] { border-color: var(--md-error); }
-.question__pill:focus-visible, .question__input:focus-visible { outline: var(--app-focus-ring-width, 2px) solid var(--md-focus-ring, var(--md-primary)); }
+.question__pill:focus-visible, .question__input:focus-visible { outline: var(--app-focus-ring-width, 2px) solid var(--md-focus-ring); }
 .question__pill:disabled, .question__input:disabled { opacity: 0.6; }
 .question__error { margin: 0; font-size: 0.75rem; color: var(--md-error); }
-.question__actions { display: flex; align-items: center; gap: 0.5rem; }
+.question__actions { display: flex; min-height: 2rem; align-items: center; gap: 0.5rem; }
+.question__gap { flex: 1; }
 @media (min-width: 640px) { .question__input { font-size: 0.875rem; } }
+@media (pointer: coarse) { .question__choices--list .question__pill { min-height: 2.75rem; } }
 </style>

@@ -21,7 +21,7 @@ export type AgentAccessBlocker =
 export interface ExperimentalAgentsAccess {
     /** The hosted feature (sidebar entry, launcher) is available in this app. */
     featureEnabled: boolean;
-    /** Phones or relay may reach the host. Needs all three switches. */
+    /** Other devices or a relay may reach the host. Needs all three switches. */
     relayAllowed: boolean;
     /** The local OR3 app may connect without a hosted instance. */
     localPreviewAllowed: boolean;

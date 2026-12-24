@@ -1,7 +1,7 @@
 /**
  * The loopback endpoint the OR3 connector on this computer calls: who the agent
- * is, which session a chat would use, its credential, the owner's replies and
- * their decisions on permission requests.
+ * is, which session a chat would use, its credential, the owner's replies, their
+ * decisions, answers and settings, and what the agent is doing meanwhile.
  * Its address and a per-start secret are published in an owner-only file, so no
  * gateway token is ever shared.
  */
@@ -21,6 +21,8 @@ import { Or3ChannelError } from "./channel-contract.js";
 export const OR3_PEER_PATH = "/or3-channel/v1/";
 export const OR3_PEER_FILE = "peer.json";
 const MAX_BODY_BYTES = 512 * 1024;
+/** Only a reply carries files: 5 MB of them, as base64. */
+const MAX_REPLY_BYTES = 8 * 1024 * 1024;
 const LOOPBACK = new Set(["127.0.0.1", "::1", "::ffff:127.0.0.1"]);
 
 function send(res, status, value) {
@@ -28,12 +30,12 @@ function send(res, status, value) {
   res.end(JSON.stringify(value ?? {}));
 }
 
-async function readJson(req) {
+async function readJson(req, limit) {
   const chunks = [];
   let size = 0;
   for await (const chunk of req) {
     size += chunk.length;
-    if (size > MAX_BODY_BYTES) throw new Or3ChannelError("invalid_request", "Request is too large");
+    if (size > limit) throw new Or3ChannelError("invalid_request", "Request is too large");
     chunks.push(chunk);
   }
   try {
@@ -54,8 +56,8 @@ function authorized(header, secret) {
 export async function startOr3PeerServer({ channel, directory, log }) {
   const secret = randomBytes(32).toString("base64url");
   const operations = {
-    async describe({ callbackOrigin }) {
-      await channel.setCallbackOrigin(callbackOrigin);
+    async describe({ callbackOrigin, features = [] }) {
+      await channel.setCallbackOrigin(callbackOrigin, features);
       return channel.describe();
     },
     async "resolve-session"({ bindingId, conversationId }) {
@@ -77,8 +79,15 @@ export async function startOr3PeerServer({ channel, directory, log }) {
     },
     reply: (body) => channel.deliverReply(body),
     "reply-status": ({ bindingId, requestId }) => channel.lookupReply(bindingId, requestId),
-    approvals: ({ bindingId, requestId }) => channel.pendingApprovals({ bindingId, requestId }),
+    approvals: ({ bindingId, requestId }) => ({
+      ...channel.pendingApprovals({ bindingId, requestId }),
+      questions: channel.pendingQuestions({ bindingId, requestId }),
+    }),
     decide: (body) => channel.decideApproval(body),
+    answer: (body) => channel.answerQuestion(body),
+    events: (body) => channel.readEvents(body),
+    stop: (body) => channel.stopReply(body),
+    settings: (body) => channel.chatSettings(body),
     diagnostics: () => channel.diagnostics(),
   };
 
@@ -100,7 +109,7 @@ export async function startOr3PeerServer({ channel, directory, log }) {
       if (!/^application\/json\b/iu.test(req.headers["content-type"] ?? "")) {
         return send(res, 400, { error: { code: "invalid_request" } });
       }
-      return send(res, 200, await operations[name](await readJson(req)));
+      return send(res, 200, await operations[name](await readJson(req, name === "reply" ? MAX_REPLY_BYTES : MAX_BODY_BYTES)));
     } catch (error) {
       if (error instanceof Or3ChannelError) return send(res, 422, { error: { code: error.code } });
       // Message content and storage paths stay out of responses and logs.

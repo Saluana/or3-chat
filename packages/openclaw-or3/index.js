@@ -1,9 +1,18 @@
 import { Or3RunsBridge, createOr3RunsHttpHandler } from "./src/bridge.js";
 import { createOr3ChannelPlugin } from "./src/channel-plugin.js";
+import { MAX_MEDIA_BYTES } from "./src/media.js";
 import { resolveApprovalOverGateway } from "openclaw/plugin-sdk/approval-gateway-runtime";
 import * as gatewayRuntime from "openclaw/plugin-sdk/gateway-runtime";
 
 const { callGatewayFromCli, GatewayClient } = gatewayRuntime;
+
+function connection(client) {
+  client.start();
+  return {
+    request: (method, params) => client.request(method, params),
+    stop: () => client.stopAndWait().catch(() => client.stop()),
+  };
+}
 
 export default {
   id: "or3-runs",
@@ -55,6 +64,11 @@ export default {
         params,
         { expectFinal: false, scopes },
       );
+    const gatewayAddress = () => {
+      const { tls, port } = api.runtime.config.current().gateway ?? {};
+      return { secure: tls?.enabled === true, port: Number(process.env.OPENCLAW_GATEWAY_PORT ?? port ?? 18789) };
+    };
+    const { registerAgentEventSubscription } = api.agent?.events ?? {};
     api.registerChannel({
       plugin: createOr3ChannelPlugin({
         agentId,
@@ -68,12 +82,38 @@ export default {
             onHelloOk: onReady,
             onEvent,
           });
-          client.start();
-          return {
-            request: (method, params) => client.request(method, params),
-            stop: () => client.stopAndWait().catch(() => client.stop()),
-          };
+          return connection(client);
         }),
+        // Its own connection, so that answering a question never comes with the right to approve.
+        connectQuestions: async ({ onReady, onEvent }) => {
+          const { secure, port } = gatewayAddress();
+          return connection(new GatewayClient({
+            url: `${secure ? "wss" : "ws"}://127.0.0.1:${port}`,
+            token: resolveAccess().gatewayToken,
+            deviceIdentity: null,
+            clientName: "gateway-client",
+            clientDisplayName: "OR3 Chat",
+            mode: "backend",
+            role: "operator",
+            scopes: ["operator.questions"],
+            onHelloOk: onReady,
+            onEvent,
+          }));
+        },
+        subscribe: registerAgentEventSubscription && ((handle) =>
+          registerAgentEventSubscription({
+            id: "or3-channel-live",
+            streams: ["assistant", "thinking", "item"],
+            handle,
+          })),
+        gatewayOrigin: () => {
+          const { secure, port } = gatewayAddress();
+          return `${secure ? "https" : "http"}://127.0.0.1:${port}`;
+        },
+        loadFile: async (mediaUrl, { mediaAccess, mediaLocalRoots, mediaReadFile }) => {
+          const { loadOutboundMediaFromUrl } = await import("openclaw/plugin-sdk/outbound-media");
+          return loadOutboundMediaFromUrl(mediaUrl, { maxBytes: MAX_MEDIA_BYTES, mediaAccess, mediaLocalRoots, mediaReadFile });
+        },
         resolveStateDir: () => api.runtime.state.resolveStateDir(process.env),
         log: api.logger,
       }),

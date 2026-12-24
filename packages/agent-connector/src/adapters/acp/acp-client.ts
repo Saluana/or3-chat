@@ -293,7 +293,7 @@ export class AcpAdapter implements AgentAdapter {
     async forkSession(sourceId: string, threadId: string): Promise<string> {
         const source = this.sessions.get(sourceId);
         if (!this.forkSupported || !source || this.runningTurn(sourceId)) {
-            throw new AgentAdapterError('unsupported_capability', 'Cannot fork this session.');
+            throw new AgentAdapterError('unsupported_capability', 'Cannot fork this chat.');
         }
         const result = await this.assertConnected().request('session/fork', {
             sessionId: sourceId, cwd: source.cwd, mcpServers: [],
@@ -676,7 +676,7 @@ export class AcpAdapter implements AgentAdapter {
         if (!session && this.failedResumes.has(params.remoteSessionId)) {
             return notDispatched(
                 'session_resume_failed',
-                'The agent could not resume this conversation. Start a fresh session.',
+                'The agent could not resume this conversation. Start a new chat.',
             );
         }
         if (!session || session.threadId !== params.threadId) {

@@ -87,6 +87,12 @@ const MAX_ATTACHMENT_BYTES = 5 * 1024 * 1024;
 const IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'];
 const TEXT_TYPES = ['text/plain', 'text/markdown', 'text/csv', 'application/json'];
 
+export const CHANNEL_ATTACHMENTS = {
+    supported: true,
+    maxBytes: MAX_ATTACHMENT_BYTES,
+    allowedMimeTypes: [...IMAGE_TYPES, ...TEXT_TYPES, 'application/pdf'],
+};
+
 function capabilities(overrides: Partial<AgentCapabilities>): AgentCapabilities {
     return {
         streaming: false,
@@ -215,7 +221,10 @@ const CATALOG: Readonly<Record<ReviewedAgentKey, ReviewedAgentEntry>> = deepFree
         displayName: 'OpenClaw',
         protocol: 'channel',
         launch: null,
-        capabilities: capabilities({ approvals: true, scheduling: true, proactiveMessages: true }),
+        capabilities: capabilities({
+            approvals: true, scheduling: true, proactiveMessages: true, streaming: true, cancellation: true,
+            questions: true, modelSelection: true, attachments: CHANNEL_ATTACHMENTS,
+        }),
         capabilityNotes: [
             'OpenClaw connects through the OR3 Channel plugin, not ACP.',
             'Each OR3 chat is its own isolated conversation. It is not merged into a shared direct message.',
@@ -236,7 +245,7 @@ const CATALOG: Readonly<Record<ReviewedAgentKey, ReviewedAgentEntry>> = deepFree
     },
     simulated: {
         agentKey: 'simulated',
-        displayName: 'Simulated Agent',
+        displayName: 'Practice agent',
         protocol: 'acp',
         launch: null,
         capabilities: capabilities({

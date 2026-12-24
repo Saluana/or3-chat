@@ -342,7 +342,4 @@ textarea,
     .chat-input-main--agent :deep(.chat-input-bottom-controls-left) {
         min-width: 0;
     }
-    .chat-input-main--agent :deep(.approval__button) {
-        min-height: 44px !important;
-    }
 }

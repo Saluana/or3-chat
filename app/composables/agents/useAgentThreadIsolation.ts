@@ -41,12 +41,20 @@ export function useAgentThreadIsolation(
             : []
     );
 
+    /** The one request a typed "yes" can only mean. A question the agent stopped for could be meant instead. */
+    const replyable = computed(() => {
+        const waiting = approvals.value.filter((a) => !a.detached);
+        const [only] = approvals.value.filter((a) => a.kind === 'approval');
+        return waiting.length === 1 && only?.options.filter((o) => o.kind === 'allow_once').length === 1 ? only : undefined;
+    });
+
     /** The one connection problem worth showing above the composer. */
     const banner = computed<AgentTurnBannerState | null>(() => {
         if (!isAgent.value) return null;
         // A hosted page has no connector: explain where the conversation lives.
         if (session.state.status === 'launcher') return { kind: 'private' };
-        if (turn.value?.state === 'uncertain') return { kind: 'uncertain', requestId: turn.value.requestId };
+        // It is plainly still going while it waits for an answer.
+        if (turn.value?.state === 'uncertain' && !approvals.value.some((a) => a.requestId === turn.value?.requestId)) return { kind: 'uncertain', requestId: turn.value.requestId };
         if (session.state.status === 'reconnecting') return { kind: 'reconnecting' };
         if (session.state.status === 'unavailable') return { kind: 'relink' };
         switch (readiness.value.reason) {
@@ -81,6 +89,7 @@ export function useAgentThreadIsolation(
         working,
         readiness,
         approvals,
+        replyable,
         banner,
         allowOrdinaryPlugins: computed(() => !isAgent.value),
         checkAttachments: (files: { name: string; type: string; size: number }[]) =>

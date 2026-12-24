@@ -46,15 +46,18 @@
         </Teleport>
         <ChatComposerLayout>
             <template #notices v-if="agentMode">
+                <!-- The pane shows these above the box, so it only ever holds the draft. -->
+                <Teleport :to="noticesTarget" :disabled="!noticesTarget">
                 <div v-if="agentComposer.working.value && hasSendableDraft && !agentBlocked &&
                     agentComposer.binding.value?.capabilities.steering && !agentComposer.queue.value.length &&
                     !promptText.trimStart().startsWith('/') && !agentComposer.approvals.value.length"
-                    class="flex items-center justify-between gap-2 px-3 pt-2 text-xs text-(--md-on-surface-variant)" @click.stop>
+                    class="agent-notice flex items-center justify-between gap-2 text-xs text-(--md-on-surface-variant)" @click.stop>
                     <span>Send after this reply</span>
                     <UButton type="button" size="xs" color="neutral" variant="soft"
-                        @click="sendToAgent(undefined, false, true)">Steer now</UButton>
+                        @click="sendToAgent(undefined, false, true)">Add to current reply</UButton>
                 </div>
                 <AgentComposerNotices :controller="agentComposer" @confirm="sendToAgent(undefined, true)" />
+                </Teleport>
                 <input ref="agentFileInput" type="file" multiple class="hidden" tabindex="-1" aria-hidden="true"
                     :accept="agentComposer.fileTypes.value" data-agent-file-input @change="onAgentFiles" />
             </template>
@@ -432,7 +435,7 @@
                 v-for="file in fileAttachments"
                 :key="file.key"
                 :class="[
-                    'chat-input-attachment-pdf-container relative group aspect-square overflow-hidden flex items-center justify-center bg-(--md-surface-container-low) p-2 text-center',
+                    'chat-input-attachment-pdf-container relative group aspect-square overflow-hidden rounded-[var(--md-border-radius-small,var(--md-border-radius))] flex items-center justify-center border-[length:var(--md-border-width)] border-default bg-(--md-surface) p-2 text-center',
                     attachmentPdfContainerProps?.class || '',
                 ]"
                 :data-theme-target="
@@ -447,8 +450,8 @@
                     @click.stop
                 >
                     <span
-                        class="chat-input-attachment-pdf-inner-label text-[10px] font-semibold tracking-wide uppercase bg-(--ui-bg-accented) text-(--ui-text) px-1 py-0.5 rounded mb-1"
-                        >{{ file.kind === 'audio' ? 'Audio' : file.kind === 'video' ? 'Video' : 'PDF' }}</span
+                        class="chat-input-attachment-pdf-inner-label text-[10px] font-semibold tracking-wide uppercase text-(--md-on-surface-variant) mb-0.5"
+                        >{{ FILE_LABELS[file.kind] }}</span
                     >
                     <span
                         :id="`${attachmentNameId}-${file.index}`"
@@ -461,7 +464,7 @@
                     v-bind="attachmentRemoveBtnProps"
                     @click.stop="removeImage(file.index)"
                     :disabled="loading"
-                    :aria-label="file.kind === 'audio' ? 'Remove audio' : file.kind === 'video' ? 'Remove video' : 'Remove PDF'"
+                    :aria-label="`Remove ${file.kind === 'pdf' ? 'PDF' : FILE_LABELS[file.kind].toLowerCase()}`"
                     :aria-describedby="`${attachmentNameId}-${file.index}`"
                 />
             </div>
@@ -867,6 +870,10 @@ const props = defineProps<{
     compactThread?: () => Promise<void>;
     compactionBlockedReason?: string;
     compactionState?: import('~/composables/chat/useThreadCompaction').ThreadCompactionState;
+    /** Where an agent chat's notices go. Without it they stay in the composer. */
+    noticesTarget?: HTMLElement;
+    /** Whether the owner can see this request. If not, brings it into view. */
+    showRequest?: (approvalId: string) => boolean;
 }>();
 
 // Background recovery can finish before this async input hydrates. Start with
@@ -1506,6 +1513,7 @@ const agentComposer = useAgentComposer({
     largePasteWords: policyNumber('workspaceDefaults.composer.largePasteThresholdWords', 600),
     notify: (title, description) => toast.add({ title, description, color: 'warning' }),
     focus: () => focus(),
+    showRequest: id => props.showRequest?.(id) ?? true,
 });
 const { blocked: agentBlocked, commands: agentCommands } = agentComposer;
 const agentName = computed(() => agentComposer.binding.value?.displayName ?? 'Your agent');
@@ -2168,6 +2176,7 @@ watch(() => uploadedImages.value.length + largeTextBlocks.value.length, (count) 
 onBeforeUnmount(finishAttachmentTrayCollapse);
 
 const attachmentNameId = useId();
+const FILE_LABELS = { image: 'Image', pdf: 'PDF', audio: 'Audio', video: 'Video', text: 'Text' };
 const { imageAttachments, fileAttachments } =
     useChatAttachmentDisplay(uploadedImages);
 

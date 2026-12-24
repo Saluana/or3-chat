@@ -17,6 +17,7 @@ import type {
     ApprovalRequest,
     DeviceScope,
     PairingInvitation as HostPairingInvitation,
+    SafeErrorCode,
     TrustedDevice as HostTrustedDevice,
     TurnState,
     WorkingDirectoryPolicy,
@@ -64,6 +65,7 @@ export interface AgentTurn {
     threadId: string;
     state: TurnState;
     reason?: string;
+    code?: SafeErrorCode;
 }
 
 /** One fixed, connector-reviewed way out of a missing prerequisite. */

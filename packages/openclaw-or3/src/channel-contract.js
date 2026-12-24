@@ -14,7 +14,18 @@
  *     `{ turnOutcome: "outcome_unknown" }` when it cannot confirm the result by
  *     `deadlineAt`. Either way the request is told, so its chat is not left waiting.
  *   openclaw.approvals?.list(sessionKey) / decide(sessionKey, id, decision)
- *     Permission requests of the chats that are waiting for an answer.
+ *   openclaw.questions?.list(sessionKey) / answer(sessionKey, id, answers)
+ *     What the agent asks in the chats that are waiting for an answer.
+ *   openclaw.live?.read(requestId, after)
+ *     What the agent is doing for a request, as it happens.
+ *   openclaw.abort?({ sessionKey, runId })
+ *     True only when this stopped the run.
+ *   openclaw.settings?({ sessionKey, modelId, effortId })
+ *     The chat's models, thinking levels and commands, after at most one change.
+ *   openclaw.checkCommand?(text)
+ *     "run", "refuse", or "text" when OpenClaw has no such command.
+ *   openclaw.media?.load(sessionKey, file) / sweep(needed)
+ *     The bytes of a file the agent sends.
  */
 import { createHash } from "node:crypto";
 import {
@@ -25,6 +36,7 @@ import {
   renameSync,
   writeSync,
 } from "node:fs";
+import { fitMedia, MAX_MEDIA_BYTES, MAX_MEDIA_FILES } from "./media.js";
 
 export const OR3_CHANNEL_ID = "or3";
 export const OR3_SESSION_MODE = "per-conversation";
@@ -41,6 +53,7 @@ const MAX_REPLIES = 1_000;
 const MAX_REFUSALS = 100;
 const RETRY_BASE_MS = 1_000;
 const RETRY_MAX_MS = 5 * 60_000;
+const MEDIA_ATTEMPTS = 3;
 
 export class Or3ChannelError extends Error {
   constructor(code, message, remediation) {
@@ -54,11 +67,8 @@ export class Or3ChannelError extends Error {
 // Kept identical to agent-connector's channel-text-guard.ts (parity test there).
 const DECISIONS = new Set(["allow", "once", "allow-once", "allowonce", "always", "allow-always", "allowalways", "deny", "reject", "block"]);
 const APPROVAL_NAME = /^(?:approve.*|approvals|exec-approv.*|allow(?:-.*)?|deny)$/;
-const ADMIN_NAMES = "config|gateway|plugins|plugin|restart|update|elevate|reset-auth|mcp|debug|allowlist|bash|login|pair|acp|send";
-const ADMIN_NAME = new RegExp(`^(?:${ADMIN_NAMES}|elevated|elev|exec|reset|new)$`);
-const ADMIN_LINE = new RegExp(`^[ \\t]*/(${ADMIN_NAMES})(?=$|[\\s:@])`, "im");
-const APPROVAL_ANYWHERE = /(?<![^\s"'`([{<>*_~])\/(approve(?:-always|-once|-all)?|approvals|exec-approve|exec-approvals|allow-always|allow-once|deny|reset-auth|elevate)(?=$|[\s:@.,;!?)\]}"'`*_~>])/i;
-const INLINE_DIRECTIVE = /(?<!\S)\/(elevated|elev|exec|model|models|queue|thinking|think|t|verbose|v|trace|fast|reasoning|reason|help|commands|status|whoami|id)(?=$|\s|:)/i;
+const ADMIN_NAME = /^(?:config|gateway|plugins?|restart|update|elevated?|elev|exec|reset-auth|mcp|debug|allowlist|bash|login|pair|phone|acp|send|openclaw|diagnostics|activation|session|queue|reset|new)$/;
+const COMMAND_WORD = /(?<!\S)\/[ \t]*([^\s/:@]+)(?=$|[\s:@])/gu;
 const STANDALONE_PERMISSION = /^(?:approve|(?:allow|approve)[\s_-]*(?:once|always|all)|always[\s_-]*(?:allow|approve))$/;
 
 function blocked(category, command) {
@@ -70,24 +80,35 @@ function blocked(category, command) {
     command: command.slice(0, 32),
     message: approval
       ? "Approvals cannot be typed into chat. Nothing was sent."
-      : "Agent commands and settings cannot be sent from chat. Nothing was sent.",
+      : "This command cannot be used from chat. Nothing was sent.",
     remediation: approval
       ? "Use the approval card shown with the request on a trusted screen."
-      : "Rephrase without the command, or manage this on the computer running your agent. Approvals use the trusted inline approval card.",
+      : "Use it on the computer running your agent.",
   };
 }
 
-/** Applies to every sender, administrators included. */
+/** Every command word in a message. OpenClaw also reads `/ name`, `/name:` and later ones. */
+export function commandWords(text) {
+  return [...text.matchAll(COMMAND_WORD)].map((match) => match[1].toLowerCase());
+}
+
+/**
+ * Applies to every sender, administrators included. A message that starts with
+ * a command comes back with its `command`; anything else is only ever words,
+ * because it is sent with OpenClaw's command parsing switched off.
+ */
 export function guardOutboundChannelText(text) {
   const normalized = text.normalize("NFKC").replace(/(?![\t\n\r])[\p{Cc}\p{Cf}]/gu, "");
   const trimmed = normalized.trim();
   if (trimmed.startsWith("!")) return blocked("shell", "!");
 
-  const leading = /^\/([^\s/:]+)(\/?)/.exec(trimmed);
-  if (leading && !leading[2]) {
-    const name = leading[1].toLowerCase().split("@")[0];
-    const category = APPROVAL_NAME.test(name) ? "approval" : ADMIN_NAME.test(name) ? "admin" : "command";
-    return blocked(category, `/${name}`);
+  const leading = /^\/[ \t]*([^\s/:@]+)(?=$|[\s:@])/u.exec(trimmed);
+  if (leading) {
+    for (const name of commandWords(trimmed)) {
+      if (APPROVAL_NAME.test(name)) return blocked("approval", `/${name}`);
+      if (ADMIN_NAME.test(name)) return blocked("admin", `/${name}`);
+    }
+    return { allowed: true, command: leading[1].toLowerCase() };
   }
 
   const words = trimmed.toLowerCase().split(/\s+/);
@@ -96,16 +117,6 @@ export function guardOutboundChannelText(text) {
   }
   const bare = trimmed.toLowerCase().replace(/[^\p{L}\p{N}]+$/u, "");
   if (STANDALONE_PERMISSION.test(bare) || /^exec[\s_-]*approve\b/.test(bare)) return blocked("approval", "approve");
-
-  const approval = APPROVAL_ANYWHERE.exec(normalized);
-  if (approval) {
-    const name = approval[1].toLowerCase();
-    return blocked(APPROVAL_NAME.test(name) ? "approval" : "admin", `/${name}`);
-  }
-  const admin = ADMIN_LINE.exec(normalized);
-  if (admin) return blocked("admin", `/${admin[1].toLowerCase()}`);
-  const directive = INLINE_DIRECTIVE.exec(normalized);
-  if (directive) return blocked("directive", `/${directive[1].toLowerCase()}`);
   return { allowed: true };
 }
 
@@ -134,6 +145,8 @@ export function or3ChannelSessionKey(agentId, bindingId, conversationId) {
 const emptyState = () => ({
   credential: null,
   callbackOrigin: null,
+  // What the connector said it can do. Older ones say nothing.
+  connectorFeatures: [],
   outbound: [],
   // Acknowledged deliveries, without their text, for de-duplication and reply targets.
   history: [],
@@ -211,8 +224,23 @@ function required(value, name) {
 
 const hash = (value) => createHash("sha256").update(JSON.stringify(value), "utf8").digest("hex");
 
-const contentHash = (conversationId, text, replyToRequestId) =>
-  hash([conversationId, text, replyToRequestId ?? null]);
+const contentHash = (conversationId, text, replyToRequestId, media) =>
+  hash([conversationId, text, replyToRequestId ?? null, ...(media.length ? [media.map((file) => file.artifactId ?? file.saved)] : [])]);
+
+/** Files the owner attached, as OpenClaw takes them. */
+function readAttachments(value) {
+  if (value === undefined) return [];
+  const invalid = new Or3ChannelError("invalid_request", "These attachments are not valid.");
+  if (!Array.isArray(value) || value.length > MAX_MEDIA_FILES) throw invalid;
+  let room = Math.ceil(MAX_MEDIA_BYTES / 3) * 4 + 4 * value.length;
+  return value.map((file) => {
+    const { name, mimeType, dataBase64 } = file ?? {};
+    if (![name, mimeType, dataBase64].every((part) => typeof part === "string" && part)) throw invalid;
+    room -= dataBase64.length;
+    if (room < 0) throw invalid;
+    return { type: mimeType.startsWith("image/") ? "image" : "file", mimeType, fileName: name, content: dataBase64 };
+  });
+}
 
 function clip(text) {
   if (Buffer.byteLength(text, "utf8") <= MAX_TEXT_BYTES) return text;
@@ -291,6 +319,8 @@ export function createOr3Channel({ config, identity, store, openclaw, transport,
   const read = () => ({ ...emptyState(), ...store.read() });
   const executing = new Set();
   const collecting = new Set();
+  /** Requests from before this start. OpenClaw picks such work up in a new run and sends what it says like any other message. */
+  const inherited = new Set(Object.entries(read().replies).filter(([, item]) => item.answer === "awaiting").map(([key]) => key));
   let flushing = Promise.resolve();
   let recording = Promise.resolve();
   let lastError;
@@ -333,12 +363,14 @@ export function createOr3Channel({ config, identity, store, openclaw, transport,
   const recordBriefing = (entry) => {
     const run = recording.then(async () => {
       const { transcript } = openclaw;
-      const hint = { ref: entry.transcriptRef, text: entry.text };
+      const text = [entry.text, entry.media?.length && `Sent ${entry.media.map((file) => file.name).join(", ")}.`]
+        .filter(Boolean).join("\n\n");
+      const hint = { ref: entry.transcriptRef, text };
       if (!(await transcript.has(entry.sessionKey, entry.eventId, hint))) {
         const ref = await transcript.append(entry.sessionKey, {
           eventId: entry.eventId,
           role: "assistant",
-          text: entry.text,
+          text,
           timestamp: entry.timestamp,
         });
         if (typeof ref === "string") {
@@ -364,7 +396,8 @@ export function createOr3Channel({ config, identity, store, openclaw, transport,
       throw new Or3ChannelError("invalid_destination", "A delivery needs an explicit OR3 conversation for this same agent.");
     }
     const conversationId = required(announce.conversationId, "conversationId");
-    const text = required(input.text, "text");
+    const { text, media } = fitMedia(input.text ?? "", input.media, Boolean(openclaw.media));
+    if (!media.length) required(text, "text");
     const replyToRequestId =
       input.replyToRequestId === undefined ? undefined : required(input.replyToRequestId, "replyToRequestId");
     const { turnOutcome } = input;
@@ -377,7 +410,7 @@ export function createOr3Channel({ config, identity, store, openclaw, transport,
         ? required(input.eventId, "eventId")
         : `or3-${hash([credential.bindingId, conversationId, input.jobId ?? null, required(input.runId, "A stable runId or eventId")])}`;
     const sessionKey = await sessionFor(credential.bindingId, conversationId);
-    const fingerprint = contentHash(conversationId, text, replyToRequestId);
+    const fingerprint = contentHash(conversationId, text, replyToRequestId, media);
     return update((state) => {
       const same = (item) => item.bindingId === credential.bindingId && item.eventId === eventId;
       const existing = state.outbound.find(same) ?? state.history.find(same);
@@ -396,6 +429,7 @@ export function createOr3Channel({ config, identity, store, openclaw, transport,
         conversationId,
         sessionKey,
         text,
+        ...(media.length ? { media } : {}),
         ...(replyToRequestId === undefined ? {} : { replyToRequestId }),
         ...(turnOutcome === undefined ? {} : { turnOutcome }),
         fingerprint,
@@ -410,21 +444,42 @@ export function createOr3Channel({ config, identity, store, openclaw, transport,
     });
   }
 
-  const envelopeFor = (entry) => ({
+  const envelopeFor = (entry, files) => ({
     eventId: entry.eventId,
     conversationId: entry.conversationId,
     senderBindingId: entry.bindingId,
     sessionKey: entry.sessionKey,
     timestamp: entry.timestamp,
     content: { type: "text", text: entry.text },
+    ...(files.length ? { media: files } : {}),
     ...(entry.replyToRequestId === undefined ? {} : { replyToRequestId: entry.replyToRequestId }),
     ...(entry.turnOutcome === undefined ? {} : { turnOutcome: entry.turnOutcome }),
   });
 
+  /** A message is never held back for a file that cannot be read. */
+  async function withFiles(entry) {
+    if (!entry.media?.length) return { entry, files: [] };
+    if (read().connectorFeatures.includes("media")) {
+      try {
+        const files = await Promise.all(entry.media.map((file) => openclaw.media.load(entry.sessionKey, file)));
+        return { entry, files };
+      } catch (error) {
+        if (entry.attempts + 1 < MEDIA_ATTEMPTS) throw error;
+      }
+    }
+    const { text } = fitMedia(entry.text, entry.media, false);
+    // Stored, so that a retry sends exactly the same message.
+    patchEntry(entry.bindingId, entry.eventId, { text, media: undefined });
+    return { entry: { ...entry, text, media: undefined }, files: [] };
+  }
+
   /** "delivered", "rejected", "retry" or "blocked" (the credential is refused). */
-  async function send(entry, token) {
+  async function send(queued, token) {
+    let entry = queued;
     try {
-      const ack = await transport.deliver(envelopeFor(entry), token);
+      const ready = await withFiles(queued);
+      entry = ready.entry;
+      const ack = await transport.deliver(envelopeFor(entry, ready.files), token);
       if (ack?.eventId !== entry.eventId || !["persisted", "duplicate"].includes(ack.status)) return "retry";
       patchEntry(entry.bindingId, entry.eventId, { status: "delivered" });
       lastError = undefined;
@@ -482,6 +537,9 @@ export function createOr3Channel({ config, identity, store, openclaw, transport,
       }
     }
     update(pruneState);
+    openclaw.media?.sweep(new Set(
+      read().outbound.filter((item) => item.status === "pending").flatMap((item) => (item.media ?? []).map((file) => file.saved)),
+    ));
     const pending = read().outbound.filter((item) => item.status === "pending").length;
     report();
     return { delivered, pending };
@@ -518,8 +576,12 @@ export function createOr3Channel({ config, identity, store, openclaw, transport,
       }
       // Disconnected or re-paired while the agent worked: the answer has no home.
       if (read().credential?.bindingId !== bindingId) return;
-      const text = typeof result === "string" && result.trim() ? result : undefined;
-      const turnOutcome = text
+      // Stopped by the owner, who no longer expects an answer.
+      if (read().replies[ledgerKey]?.answer !== "awaiting") return;
+      const media = Array.isArray(result?.media) ? result.media : [];
+      const said = typeof result === "string" ? result : result?.text;
+      const text = typeof said === "string" && (said.trim() || media.length) ? said : undefined;
+      const turnOutcome = text !== undefined
         ? undefined
         : result?.turnOutcome === "outcome_unknown" ? "outcome_unknown" : "completed_no_reply";
       await enqueue("answer", {
@@ -527,12 +589,13 @@ export function createOr3Channel({ config, identity, store, openclaw, transport,
         replyToRequestId: requestId,
         turnOutcome,
         announce: { channel: OR3_CHANNEL_ID, agentId, conversationId: item.conversationId },
-        text: text ? clip(text) : OR3_OUTCOME_NOTICES[turnOutcome],
+        text: text === undefined ? OR3_OUTCOME_NOTICES[turnOutcome] : clip(text),
+        media,
       });
       update((state) => {
         const stored = state.replies[ledgerKey];
         if (stored) {
-          stored.answer = text ? "queued" : turnOutcome === "completed_no_reply" ? "none" : "unknown";
+          stored.answer = text !== undefined ? "queued" : turnOutcome === "completed_no_reply" ? "none" : "unknown";
           delete stored.message;
           delete stored.deadlineAt;
         }
@@ -563,6 +626,13 @@ export function createOr3Channel({ config, identity, store, openclaw, transport,
         capabilities: { proactiveMessages: true, scheduling: true, sessionIsolationMode: sessionMode },
         // Beside the capabilities, whose fields older connectors check exactly.
         approvals: Boolean(openclaw.approvals),
+        features: [
+          openclaw.live && "live",
+          openclaw.abort && "stop",
+          openclaw.settings && "settings",
+          openclaw.questions && "questions",
+          "attachments",
+        ].filter(Boolean),
         ...(credential
           ? { credential: { bindingId: credential.bindingId, authorizationGeneration: credential.authorizationGeneration } }
           : {}),
@@ -587,11 +657,24 @@ export function createOr3Channel({ config, identity, store, openclaw, transport,
     },
 
     /** Where the connector accepts deliveries. It changes when the connector restarts. */
-    async setCallbackOrigin(origin) {
+    async setCallbackOrigin(origin, features) {
       createHttpChannelTransport({ baseUrl: origin });
       update((state) => {
         state.callbackOrigin = origin;
+        if (features) state.connectorFeatures = Array.isArray(features) ? features.filter((name) => typeof name === "string").slice(0, 20) : [];
       });
+    },
+
+    /** OpenClaw names a chat by its session when it writes there on its own, such as for a reminder. */
+    conversationFor(target) {
+      if (!target.startsWith("agent:")) return target;
+      const { credential, replies, outbound, history } = read();
+      const mine = Object.entries(replies)
+        .filter(([key]) => JSON.parse(key)[0] === credential?.bindingId)
+        .map(([, item]) => item);
+      const known = [...mine, ...outbound, ...history].find((item) => item.sessionKey === target);
+      if (!known) throw new Or3ChannelError("invalid_destination", "This is not one of the chats OR3 knows.");
+      return known.conversationId;
     },
 
     diagnostics: async () => diagnostics(),
@@ -600,7 +683,19 @@ export function createOr3Channel({ config, identity, store, openclaw, transport,
      * Persists first; `flush` sends and retries with the same event ID. A
      * scheduled job must pass the `runId` of that run, or its own `eventId`.
      */
-    enqueueBriefing: (input) => enqueue("briefing", input),
+    async enqueueBriefing(input) {
+      const { credential, replies, outbound, history } = read();
+      const prior = [...outbound, ...history].find(({ eventId }) => eventId === input.eventId);
+      const key = !prior && credential && [...inherited].find((item) => replies[item]?.answer === "awaiting" &&
+        JSON.parse(item)[0] === credential.bindingId && replies[item].conversationId === input.announce?.conversationId);
+      if (!key) return enqueue("briefing", prior ? { ...input, replyToRequestId: prior.replyToRequestId } : input);
+      // The chat is still waiting for this. Without it, the request would stay open beside its own answer.
+      const result = await enqueue("answer", { ...input, replyToRequestId: JSON.parse(key)[1] });
+      update((state) => {
+        if (state.replies[key]) state.replies[key].answer = "queued";
+      });
+      return result;
+    },
     enqueueAnswer: (input) => enqueue("answer", input),
 
     /** Sends everything pending now. */
@@ -640,12 +735,14 @@ export function createOr3Channel({ config, identity, store, openclaw, transport,
       const { credential, replies, outbound, history } = read();
       if (!credential || reply.bindingId !== credential.bindingId) return reject("unauthorized");
       if (reply.authorizationGeneration !== credential.authorizationGeneration) return reject("stale_authorization");
-      const guard = guardOutboundChannelText(required(reply.text, "text"));
+      const attachments = readAttachments(reply.attachments);
+      const message = attachments.length ? String(reply.text ?? "") : required(reply.text, "text");
+      const guard = guardOutboundChannelText(message);
       if (!guard.allowed) return reject(guard.code);
 
       const requestId = required(reply.requestId, "requestId");
       const conversationId = required(reply.conversationId, "conversationId");
-      const fingerprint = hash([reply.bindingId, conversationId, reply.replyTargetEventId ?? null, reply.remoteSessionKey, reply.text]);
+      const fingerprint = hash([reply.bindingId, conversationId, reply.replyTargetEventId ?? null, reply.remoteSessionKey, message, ...(attachments.length ? [hash(attachments)] : [])]);
       const ledgerKey = JSON.stringify([reply.bindingId, requestId]);
       const known = Object.hasOwn(replies, ledgerKey) ? replies[ledgerKey] : undefined;
       if (known) {
@@ -662,6 +759,15 @@ export function createOr3Channel({ config, identity, store, openclaw, transport,
         return reject(code);
       };
       try {
+        let command = "text";
+        if (guard.command) {
+          try {
+            command = (await openclaw.checkCommand?.(message)) ?? "refuse";
+          } catch {
+            return refused("agent_rejected");
+          }
+          if (command === "refuse") return reject("privileged_command_blocked");
+        }
         // Without a target the owner is writing first; the chat gets its own session.
         const owned = (item) => item.bindingId === reply.bindingId && item.eventId === reply.replyTargetEventId;
         const target = outbound.find(owned) ?? history.find(owned);
@@ -703,11 +809,12 @@ export function createOr3Channel({ config, identity, store, openclaw, transport,
         try {
           const result = await openclaw.dispatch({
             sessionKey,
-            message: reply.text,
+            message,
             deliver: false,
             idempotencyKey: requestId,
+            ...(attachments.length ? { attachments } : {}),
             // OpenClaw's own switch: no slash, directive or approval parsing.
-            suppressCommandInterpretation: true,
+            ...(command === "run" ? {} : { suppressCommandInterpretation: true }),
           });
           if (result?.accepted === false) {
             settle("rejected", { code: "agent_rejected" });
@@ -725,7 +832,7 @@ export function createOr3Channel({ config, identity, store, openclaw, transport,
                   runId: result.runId ?? requestId,
                   conversationId,
                   sessionKey,
-                  message: reply.text,
+                  message,
                   deadlineAt: now() + OR3_ANSWER_DEADLINE_MS,
                 }
               : {},
@@ -758,6 +865,75 @@ export function createOr3Channel({ config, identity, store, openclaw, transport,
       if (!item || !openclaw.approvals || (decision !== "deny" && !current)) return { status: "rejected" };
       const decided = await openclaw.approvals.decide(item.sessionKey, required(approvalId, "approvalId"), decision);
       return { status: decided ? "accepted" : "rejected" };
+    },
+
+    /** Questions from the agent in the chat this request belongs to. */
+    pendingQuestions({ bindingId, requestId }) {
+      const item = waiting(bindingId, requestId);
+      return (item && openclaw.questions?.list(item.sessionKey)) ?? [];
+    },
+
+    /** The owner's answer from OR3's question card. It cannot approve anything. */
+    async answerQuestion({ bindingId, requestId, questionId, answers, authorizationGeneration }) {
+      if (answers === undefined || typeof answers !== "object" || Array.isArray(answers)) {
+        throw new Or3ChannelError("invalid_request", "Answers must be an object, or null to skip.");
+      }
+      const item = waiting(bindingId, requestId);
+      const current = read().credential?.authorizationGeneration === authorizationGeneration;
+      if (!item || !openclaw.questions || (answers !== null && !current)) return { status: "rejected" };
+      const answered = await openclaw.questions.answer(item.sessionKey, required(questionId, "questionId"), answers);
+      return { status: answered ? "accepted" : "rejected" };
+    },
+
+    /** Live progress of a request. It waits for something new, so call it in a loop. */
+    async readEvents({ bindingId, requestId, after }) {
+      const { credential, replies } = read();
+      const seq = Number.isSafeInteger(after) && after > 0 ? after : 0;
+      if (!openclaw.live || credential?.bindingId !== bindingId || !Object.hasOwn(replies, JSON.stringify([bindingId, requestId]))) {
+        return { events: [], seq, done: true, known: false };
+      }
+      return openclaw.live.read(requestId, seq);
+    },
+
+    async stopReply({ bindingId, requestId }) {
+      const item = waiting(bindingId, requestId);
+      if (!item || !openclaw.abort) return { status: "not_running" };
+      const key = JSON.stringify([bindingId, requestId]);
+      const mark = (answer) => update((state) => {
+        if (state.replies[key]) state.replies[key].answer = answer;
+      });
+      // First, or the unfinished text would be sent as the answer.
+      mark("stopped");
+      let stopped = false;
+      try {
+        // The original run ended with the old gateway. Whatever continues it has another ID, or none does.
+        if (inherited.has(key)) stopped = (await openclaw.abort({ sessionKey: item.sessionKey }), true);
+        else stopped = await openclaw.abort({ sessionKey: item.sessionKey, runId: item.runId });
+      } finally {
+        if (!stopped) {
+          // It had just finished, or may still be running: its answer is still wanted.
+          mark("awaiting");
+          void collectAnswer(key);
+        }
+      }
+      return { status: stopped ? "stopped" : "not_running" };
+    },
+
+    /** What a chat can use: models, thinking levels and commands. Reading it leaves no trace in OpenClaw. */
+    async chatSettings({ bindingId, conversationId, authorizationGeneration, modelId, effortId }) {
+      const { credential } = read();
+      if (!credential || bindingId !== credential.bindingId) throw new Or3ChannelError("unauthorized", "Not connected.");
+      if (authorizationGeneration !== credential.authorizationGeneration) {
+        throw new Or3ChannelError("stale_authorization", "The connection changed.");
+      }
+      if (!openclaw.settings || (modelId !== undefined && effortId !== undefined)) {
+        throw new Or3ChannelError("invalid_request", "Change one setting at a time.");
+      }
+      required(conversationId, "conversationId");
+      const sessionKey = modelId === undefined && effortId === undefined
+        ? or3ChannelSessionKey(agentId, bindingId, conversationId)
+        : await sessionFor(bindingId, conversationId);
+      return openclaw.settings({ sessionKey, modelId, effortId });
     },
 
     async lookupReply(bindingId, requestId) {

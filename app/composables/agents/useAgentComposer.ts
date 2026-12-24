@@ -8,6 +8,7 @@ import type { SendResult } from '~/utils/chat/types';
 import type { AgentTurnBannerState } from '~~/shared/agents/types';
 import { clipboardDraft, textBlock, makePreviewUrl, releaseAttachment } from '~/components/chat/chat-input/attachment-preview';
 import { agentCommandWarning } from '~~/shared/agents/commands';
+import { supportsAgentSettings } from '~~/shared/agents/readiness';
 import { permissionReply } from '~~/shared/agents/replies';
 import { joinDrafts } from './useAgentSession';
 import { useAgentThreadIsolation } from './useAgentThreadIsolation';
@@ -25,12 +26,18 @@ export interface AgentComposerOptions {
     maxFiles: number;
     largePasteWords: number;
     notify: (title: string, description?: string) => void;
+    /** Whether the owner can see this permission request. If not, it is brought into view. */
+    showRequest?: (approvalId: string) => boolean;
     /** After a message comes back, the next thing the owner does is type. */
     focus?: () => void;
 }
 
 const EMPTY = (): AgentComposerDraft => ({ text: '', attachments: [], largeTexts: [] });
 const isTextFile = (file: File) => file.type.startsWith('text/') || /\.(txt|md|csv|json|log)$/i.test(file.name);
+
+/** Browsers leave some of these without a type. */
+const TEXT_TYPES: Record<string, string> = { md: 'text/markdown', csv: 'text/csv', json: 'application/json' };
+const textType = (file: File) => TEXT_TYPES[file.name.split('.').pop()!.toLowerCase()] ?? 'text/plain';
 
 function attachmentKind(mime: string): UploadedImage['kind'] | null {
     if (mime.startsWith('image/')) return 'image';
@@ -54,12 +61,7 @@ export function useAgentComposer(options: AgentComposerOptions) {
     }, { flush: 'sync' });
 
     const permissions = computed(() => isolation.approvals.value.filter(a => a.kind === 'approval'));
-    /** The one request a typed "yes" can only mean. A question the agent stopped for could be meant instead. */
-    const replyable = computed(() => {
-        const waiting = isolation.approvals.value.filter(a => !a.detached);
-        const [only] = permissions.value;
-        return waiting.length === 1 && only?.options.filter(o => o.kind === 'allow_once').length === 1 ? only : undefined;
-    });
+    const { replyable } = isolation;
     /** Requests already on screen when the owner began to type. */
     let noticed: string[] = [];
     const notice = () => { noticed = permissions.value.map(a => a.approvalId); };
@@ -68,10 +70,17 @@ export function useAgentComposer(options: AgentComposerOptions) {
 
     const fileTypes = computed(() => {
         const rules = isolation.binding.value?.capabilities.attachments;
-        const images = rules?.supported ? rules.allowedMimeTypes?.filter(type => type.startsWith('image/')) : [];
-        return [...(images ?? []), '.txt', '.md', '.csv', '.json', '.log'].join(',');
+        const media = rules?.supported
+            ? rules.allowedMimeTypes?.filter(type => type.startsWith('image/') || type === 'application/pdf') : [];
+        return [...(media ?? []), '.txt', '.md', '.csv', '.json', '.log'].join(',');
     });
-    const commands = computed(() => isolation.isAgent.value && !pendingCommand.value && !blocked.value
+    /** A channel agent opens text files itself. Others get them as part of the message. */
+    const takesTextFile = (type: string) => {
+        const { protocol, capabilities } = isolation.binding.value ?? {};
+        return protocol === 'channel' && !!capabilities?.attachments.supported &&
+            !!capabilities.attachments.allowedMimeTypes?.includes(type);
+    };
+    const commands = computed(() => supportsAgentSettings(isolation.binding.value) && !pendingCommand.value && !blocked.value
         ? session.state.modelCatalogs[options.threadId() ?? '']?.commands : undefined);
     const showStop = computed(() => isolation.working.value && isolation.binding.value?.capabilities.cancellation === true);
     const queue = computed(() => session.state.queue[options.threadId() ?? ''] ?? []);
@@ -94,6 +103,11 @@ export function useAgentComposer(options: AgentComposerOptions) {
         if (state) return state;
         return sendError.value ? { kind: 'send_failed', message: sendError.value } : null;
     });
+    // The message it was about has changed, so it no longer applies.
+    let refused = '';
+    watch(() => sendError.value && options.read().text.trim(), text => {
+        if (text !== refused) sendError.value = '';
+    });
     watch(options.threadId, () => {
         sendError.value = '';
         checking.value = false;
@@ -114,6 +128,24 @@ export function useAgentComposer(options: AgentComposerOptions) {
             largeTexts: draft.largeTexts.slice(),
         });
     }
+
+    // Keep the existing in-memory draft current even before leaving the pane.
+    // Lists show it, so they learn at once that one began or ended, but not of every key.
+    let saving: ReturnType<typeof setTimeout> | undefined;
+    onScopeDispose(() => clearTimeout(saving));
+    watch(() => {
+        const thread = isolation.thread.value;
+        if (!thread) return;
+        const { text, attachments, largeTexts } = options.read();
+        return [thread.id, text, attachments.length, largeTexts.length];
+    }, () => {
+        clearTimeout(saving);
+        const id = isolation.thread.value?.id;
+        if (!id) return;
+        const { text, attachments, largeTexts } = options.read();
+        if (!!session.draft(id) !== !!(text || attachments.length || largeTexts.length)) save(id);
+        else saving = setTimeout(() => { if (isolation.thread.value?.id === id) save(id); }, 400);
+    }, { flush: 'post' });
 
     function load(threadId: string) {
         options.write((session.draft(threadId) as AgentComposerDraft | undefined) ?? EMPTY());
@@ -137,7 +169,7 @@ export function useAgentComposer(options: AgentComposerOptions) {
     }
 
     function attach(file: File) {
-        const kind = attachmentKind(file.type);
+        const kind = attachmentKind(file.type) ?? (isTextFile(file) ? 'text' : null);
         return kind && reactive<UploadedImage>({
             file, url: makePreviewUrl(file), name: file.name, status: 'ready', mime: file.type, kind,
         });
@@ -148,14 +180,17 @@ export function useAgentComposer(options: AgentComposerOptions) {
         const threadId = options.threadId();
         const thread = isolation.thread.value;
         if (!thread) return;
-        for (const file of files) {
-            const kind = attachmentKind(file.type);
+        for (const chosen of files) {
+            let file = chosen;
+            const text = !attachmentKind(file.type);
             let block: LargeTextBlock | undefined;
-            if (!kind) {
-                if (!isTextFile(file)) {
-                    options.notify('Attachment not accepted', `${file.name} isn’t a supported file type.`);
-                    continue;
-                }
+            if (text && !isTextFile(file)) {
+                options.notify('Attachment not accepted', `${file.name} isn’t a supported file type.`);
+                continue;
+            }
+            if (text && takesTextFile(textType(file))) {
+                file = new File([file], file.name, { type: textType(file) });
+            } else if (text) {
                 if (!file.size || file.size > 256 * 1024) {
                     options.notify('Choose a smaller, nonempty text file', 'The combined message can contain up to 64,000 characters.');
                     continue;
@@ -242,9 +277,10 @@ export function useAgentComposer(options: AgentComposerOptions) {
             options.notify('Use the buttons for this one', 'A typed reply could mean more than one thing.');
             return;
         }
-        if (!noticed.includes(request.approvalId)) {
+        const isNew = !noticed.includes(request.approvalId);
+        if (options.showRequest?.(request.approvalId) === false || isNew) {
             notice();
-            options.notify('This request just arrived', 'Check it, then send your reply again.');
+            options.notify(isNew ? 'This request just arrived' : 'This request was out of view', 'Check it, then send your reply again.');
             return;
         }
         if (session.state.deciding[request.approvalId]) return;
@@ -269,10 +305,10 @@ export function useAgentComposer(options: AgentComposerOptions) {
                 return { status: 'rejected', reason: 'filtered' };
             }
         }
-        if (isolation.binding.value?.protocol === 'acp') {
+        if (supportsAgentSettings(isolation.binding.value)) {
             const [word, args] = options.read().text.trim().split(/\s+/, 2);
             const name = word?.startsWith('/') ? word.slice(1).toLowerCase() : '';
-            const description = agentCommandWarning(name, !!args);
+            const description = agentCommandWarning(name, !!args, isolation.binding.value?.protocol === 'channel');
             if (description && (!confirmCommand || pendingCommand.value?.name !== name)) {
                 pendingCommand.value = { name, description };
                 return { status: 'rejected', reason: 'filtered' };
@@ -304,7 +340,10 @@ export function useAgentComposer(options: AgentComposerOptions) {
         sending.value = false;
         const requestId = result.requestId ?? 'agent-send';
         if (result.outcome === 'rejected') {
-            if (giveBack(threadId, submitted, true)) sendError.value = result.error ?? 'Your message wasn’t sent.';
+            if (giveBack(threadId, submitted, true)) {
+                refused = submitted.text.trim();
+                sendError.value = result.error ?? 'Your message wasn’t sent.';
+            }
             return { status: 'rejected', reason: 'unavailable', error: result.error };
         }
         // The session keeps the previews, so the message can still be edited.

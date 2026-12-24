@@ -46,10 +46,10 @@ const settled = (item: AgentQueuedMessage) => item.state === 'held' || item.stat
 </template>
 
 <style scoped>
-.agent-queue { display: flex; max-height: 9rem; flex-direction: column; gap: 0.125rem; margin: 0; padding: 0; overflow-y: auto; list-style: none; }
+.agent-queue { display: flex; max-height: 9rem; flex-direction: column; gap: 0.125rem; margin: 0; overflow-y: auto; list-style: none; }
 .agent-queue__row { display: flex; min-width: 0; align-items: center; gap: 0.375rem; color: var(--md-on-surface); font-size: 0.8125rem; }
 .agent-queue__icon { flex: none; width: 0.875rem; height: 0.875rem; color: var(--md-on-surface-variant); }
-.agent-queue__row:is([data-status='held'], [data-status='unsure']) > .agent-queue__icon { color: var(--md-warning, #b45309); }
+.agent-queue__row:is([data-status='held'], [data-status='unsure']) > .agent-queue__icon { color: var(--md-warning); }
 .agent-queue__copy { display: flex; flex: 1; min-width: 0; flex-direction: column; line-height: 1.3; }
 .agent-queue__text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .agent-queue__status { font-size: 0.75rem; color: var(--md-on-surface-variant); }

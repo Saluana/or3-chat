@@ -247,3 +247,20 @@ test('upgrading the preview schema preserves existing threads and supports fresh
     const fresh = upgraded.freshSession(owner, original.id, 'Keep this');
     assert.equal(f.reopen().getThread(owner, fresh.id).summaryText, 'Keep this');
 });
+
+test('sidebar search scopes hits before limiting and previews retire a resolved request', t => {
+    const { store, thread, approval, advance } = fixture(t);
+    const a = approval();
+    const reply = (content: string, timestamp: number) => store.appendEvent(owner, {
+        eventId: String(timestamp), bindingId: 'binding', threadId: thread.id, requestId: a.requestId, timestamp,
+        type: 'message.complete', messageId: String(timestamp), role: 'assistant', content,
+    });
+    reply('Please allow flight.txt', 1001);
+    advance(2);
+    store.resolveLocalApprovalOnce(owner, a);
+    assert.equal(store.latestMessagePreview(owner, thread.id), 'Permission granted');
+    reply('Saved flight.txt', 1003);
+    assert.equal(store.latestMessagePreview(owner, thread.id), 'Saved flight.txt');
+    assert.deepEqual(store.search(owner, 'flight.txt', 50, 'elsewhere'), []);
+    assert.deepEqual(store.search(owner, 'flight.txt', 50, thread.workspaceId).map(r => r.message?.content), ['Saved flight.txt']);
+});

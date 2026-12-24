@@ -3,6 +3,7 @@ import { computed, nextTick, ref, watch } from 'vue';
 import ChatModelMenu from '~/components/chat/ChatModelMenu.vue';
 import { useAgentThreadIsolation } from '~/composables/agents/useAgentThreadIsolation';
 import { useThemeOverrides } from '~/composables/useThemeResolver';
+import { agentModelRows } from './agent-model-name';
 
 const props = defineProps<{ threadId: string; sending: boolean }>();
 const { session, binding, readiness, turn } = useAgentThreadIsolation(() => props.threadId);
@@ -11,13 +12,17 @@ const theme = useThemeOverrides({
     component: 'popover', context: 'chat', identifier: 'chat.agent-model', isNuxtUI: true,
 });
 const catalog = computed(() => session.state.modelCatalogs[props.threadId]);
-const busy = computed(() => session.state.modelBusy[props.threadId]);
+const loading = ref(false);
+const busy = computed(() => loading.value || session.state.modelBusy[props.threadId]);
 const available = computed(() => readiness.value.ready && !turn.value && !props.sending);
+/** A channel agent can say what it uses while it replies. Changing it still waits. */
+const readable = computed(() => available.value || (binding.value?.protocol === 'channel' &&
+    session.state.status === 'ready' && binding.value.status === 'connected'));
 const failed = ref(false);
 const open = ref(false);
 const query = ref('');
 const list = ref<HTMLElement>();
-const models = computed(() => catalog.value?.models ?? []);
+const models = computed(() => agentModelRows(catalog.value?.models ?? []));
 const menuItems = computed(() => models.value.map(({ id, label, group }) => ({
     value: id, label, description: group,
 })));
@@ -35,14 +40,16 @@ const filtered = computed(() => {
 });
 
 async function load() {
-    if (!available.value || busy.value) return;
+    if (!readable.value || busy.value) return;
     failed.value = false;
+    loading.value = true;
     const result = await session.sessionModels(props.threadId);
+    loading.value = false;
     failed.value = !result.ok && !!result.error;
 }
-watch([available, () => binding.value?.bindingGeneration], () => {
+watch([available, readable, () => binding.value?.bindingGeneration], () => {
     if (!available.value) open.value = false;
-    else void load();
+    if (available.value || !catalog.value) void load();
 }, { immediate: true });
 watch(open, value => { if (!value) query.value = ''; });
 watch(list, async el => {
@@ -82,7 +89,7 @@ function navigate(event: KeyboardEvent) {
 </script>
 
 <template>
-    <UButton v-if="failed && available" size="sm" color="neutral" variant="ghost" type="button"
+    <UButton v-if="failed && readable" size="sm" color="neutral" variant="ghost" type="button"
         icon="i-lucide-refresh-cw" aria-label="Retry loading models" @click="load">Models</UButton>
     <ChatModelMenu v-else-if="models.length && !levels.length" data-agent-model
         :items="menuItems" :model-value="current" :disabled="!available || !!busy"

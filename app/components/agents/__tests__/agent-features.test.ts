@@ -270,6 +270,7 @@ describe('sign-in', () => {
         expect([wrapper.emitted('sign-in'), wrapper.emitted('cancel-sign-in')]).toEqual([[[]], [[]]]);
         for (const props of [{ manualSignIn: true }, { card: card() }]) {
             const manual = mountCard(props);
+            if (!props.manualSignIn) await manual.get('[data-setup]').trigger('click');
             expect(manual.find('[data-sign-in]').exists()).toBe(false);
             expect(manual.get('.agent-command__text').text()).toBe('codex login');
             expect(manual.text()).toContain('Check again');

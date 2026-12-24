@@ -7,10 +7,13 @@ import { useAgentNavigation } from '~/composables/agents/useAgentNavigation';
 import { useAgentAccess } from '~/composables/agents/useAgentAccess';
 import { useAgentSession } from '~/composables/agents/useAgentSession';
 import { useViewOnlyAccess } from '~/composables/auth/useViewOnlyAccess';
-import { agentPresence } from '~/components/agents/agent-presence';
-import type { AgentThread } from '~~/shared/agents/types';
+import { agentName, agentPresence } from '~/components/agents/agent-presence';
+import AgentMatch from './AgentMatch.vue';
+import { previewText } from '~/utils/sidebar/agent-history';
+import { useAgentPreviews } from '~/composables/agents/useAgentPreviews';
 import AgentConnectDialog from '~/components/agents/AgentConnectDialog.vue';
 import AgentAvatar from '~/components/agents/AgentAvatar.vue';
+import AgentIdentity from '~/components/agents/AgentIdentity.vue';
 import AgentThreadMenu from '~/components/agents/AgentThreadMenu.vue';
 
 defineOptions({ name: 'sidebar-agents', inheritAttrs: false });
@@ -21,6 +24,7 @@ const { creating, error, newAgentThread, openAgentThread } = useAgentNavigation(
 const session = useAgentSession();
 const access = useAgentAccess();
 const state = session.state;
+const { groups, previews, asks, messageText, draftTitle, summary, previewLine } = useAgentPreviews();
 const addOpen = ref(false);
 const expanded = ref(new Set<string>());
 const ready = computed(() => state.status === 'ready');
@@ -33,60 +37,77 @@ function updatedAt(time: number) {
     return (new Date(time).toDateString() === new Date().toDateString() ? shortTime : shortDate).format(time);
 }
 const query = computed(() => props.sidebarQuery?.trim().toLowerCase() || '');
-const previews = ref<Record<string, string>>({});
-
-const groups = computed(() => state.bindings.map(agent => {
-    const threads = state.threads.filter(t => t.bindingId === agent.id && !t.archived)
-        .sort((a, b) => b.updatedAt - a.updatedAt);
-    // Opening an empty tab shouldn't bury the last actual conversation.
-    const recent = threads.find(t => t.updatedAt > t.createdAt || state.messages[t.id]?.length) ?? threads[0];
-    return { agent, threads, recent };
-}).sort((a, b) => (b.recent?.updatedAt ?? 0) - (a.recent?.updatedAt ?? 0)));
-
-watch([groups, ready], async ([items, online], _, onCleanup) => {
-    let stale = false;
-    onCleanup(() => { stale = true; });
-    if (!online) {
-        previews.value = {};
-        return;
-    }
-    for (const { recent } of items) {
-        if (!recent || state.messages[recent.id]?.length || recent.id in previews.value) continue;
-        const text = await session.loadPreview(recent.id);
-        if (stale) return;
-        previews.value[recent.id] = text;
-    }
+const hits = ref(new Map<string, string>());
+const searching = ref(false);
+watch([query, ready], ([term, online], _, onCleanup) => {
+    // Typing on narrows the results already shown, so they don't blink away between letters.
+    hits.value = new Map([...hits.value].filter(([, text]) => term && text.toLowerCase().includes(term)));
+    searching.value = online && !!term && term.length <= 256;
+    if (!searching.value) return;
+    const controller = new AbortController();
+    const timer = setTimeout(async () => {
+        const results = await session.searchChats(term, controller.signal);
+        if (controller.signal.aborted) return;
+        const found = new Map<string, string>();
+        for (const { thread, message } of results) {
+            if (!found.has(thread.id)) found.set(thread.id, previewText(message.content, term));
+        }
+        hits.value = found;
+        searching.value = false;
+    }, 250);
+    onCleanup(() => { clearTimeout(timer); controller.abort(); });
 }, { immediate: true });
 
-function summary(thread: AgentThread) {
-    const last = state.messages[thread.id]?.at(-1);
-    const text = last?.content || last?.attachmentNames?.join(', ') || last?.media?.[0]?.name || previews.value[thread.id];
-    return text?.slice(0, 160).replace(/\s+/g, ' ').trim() || '';
-}
+// Cap local work across chats as well as within each transcript.
+const localHits = computed(() => {
+    const term = query.value;
+    const results = new Map<string, string>();
+    if (!term || term.length > 256) return results;
+    let remaining = 2_000_000;
+    for (const { threads } of groups.value) {
+        for (const thread of threads) {
+            const messages = state.messages[thread.id] ?? [];
+            for (let i = messages.length - 1; i >= Math.max(0, messages.length - 50); i--) {
+                const text = messageText(messages[i]!).slice(0, 8192);
+                remaining -= text.length + 1;
+                if (remaining < 0) return results;
+                const hit = previewText(text, term);
+                if (hit) {
+                    results.set(thread.id, hit);
+                    break;
+                }
+            }
+        }
+    }
+    return results;
+});
 
-const rows = computed(() => groups.value.flatMap(({ agent, threads, recent }) => {
-    const name = agent.profileId === 'default' ? agent.displayName : agent.displayName + ' · ' + agent.profileId;
-    const matches = name.toLowerCase().includes(query.value);
-    const history = matches ? threads : threads.filter(t =>
-        (t.title + ' ' + summary(t)).toLowerCase().includes(query.value));
+const rows = computed(() => groups.value.flatMap(group => {
+    const { agent, threads, recent } = group;
+    const name = agentName(agent);
+    const term = query.value;
+    const matches = name.toLowerCase().includes(term);
+    const history = threads.flatMap(thread => {
+        const draft = draftTitle(thread);
+        const named = thread.titleLocked || thread.title !== 'New chat';
+        const title = named ? thread.title : draft || (!term && summary(thread)) || thread.title;
+        const snippet = term ? localHits.value.get(thread.id) || hits.value.get(thread.id) ||
+            previewText(named && draft || previews.value.get(thread.id)?.text || '', term) : named ? draft : '';
+        if (!matches && !snippet && !title.toLowerCase().includes(term)) return [];
+        return [{ thread, title, snippet }];
+    });
     if (!matches && !history.length) return [];
-    const target = matches ? recent : history[0];
+    const target = matches ? recent : history[0]?.thread;
     const { online, label: status } = agentPresence(state, agent);
-    const text = target && summary(target);
+    const request = asks(threads);
     return [{
         agent, name, history, target, online, status,
         canManage: ready.value && !viewOnly.value && state.host?.userEnabled && !state.host.paused,
-        preview: online ? asks(threads) || text || 'Start a conversation' : status.split(' · ')[0],
+        preview: term ? undefined : previewLine(group),
         active: threads.some(t => t.id === state.activeThreadId),
-        unread: threads.some(t => t.unreadCount > 0) || !!asks(threads),
+        unread: threads.some(t => t.unreadCount > 0) || !!request,
     }];
 }));
-
-/** The agent is stopped, or wants something, until the owner looks. */
-function asks(threads: AgentThread[]) {
-    const open = state.approvals.filter(a => a.status === 'pending' && threads.some(t => t.id === a.threadId));
-    return open.some(a => a.kind === 'approval') ? 'Needs permission' : open.length ? 'Has a question' : undefined;
-}
 
 function toggleHistory(id: string) {
     if (expanded.value.has(id)) expanded.value.delete(id);
@@ -113,36 +134,36 @@ function toggleHistory(id: string) {
                 <div class="agent-row" :class="{ selected: row.active }">
                     <button type="button" class="agent-open" :disabled="!row.target && (!row.online || viewOnly || creating)"
                         @click="row.target ? openAgentThread(row.target.id) : newAgentThread(row.agent.id)">
-                        <AgentAvatar :agent-key="row.agent.agentKey" :sleeping="!row.online" />
-                        <span class="flex min-w-0 flex-col gap-0.5">
-                            <span class="agent-title truncate">{{ row.name }}</span>
-                            <span class="agent-preview truncate" :title="row.online ? undefined : row.status">{{ row.preview }}</span>
-                        </span>
+                        <AgentIdentity :agent-key="row.agent.agentKey" :sleeping="!row.online" :preview="row.preview"
+                            :preview-title="row.online ? undefined : row.status">
+                            <AgentMatch :text="row.name" :query="query" />
+                        </AgentIdentity>
                     </button>
                     <span v-if="row.unread" class="size-2 shrink-0 rounded-full bg-primary" role="img" aria-label="New activity" />
                     <div class="agent-actions">
                         <button v-if="row.online && !viewOnly" type="button" class="row-icon new-thread"
-                            :aria-label="'New agent thread with ' + row.name" title="New agent thread"
+                            :aria-label="'New chat with ' + row.name" title="New chat"
                             :disabled="creating" @click="newAgentThread(row.agent.id)">
                             <UIcon :name="plus" class="size-4" />
                         </button>
                         <UButton v-else-if="row.canManage && row.agent.status === 'paused'" size="xs" variant="soft" @click="session.setPaused(row.agent.id, false)">Resume</UButton>
                         <UButton v-else-if="row.canManage && row.agent.status !== 'connecting'" size="xs" variant="soft" @click="session.reconnect(row.agent.id)">Reconnect</UButton>
-                        <button v-if="row.history.length > 1" type="button" class="row-icon"
+                        <button v-if="!query && row.history.length" type="button" class="row-icon"
                             :aria-label="'Conversations with ' + row.name" :aria-expanded="expanded.has(row.agent.id)"
                             title="Conversations" @click="toggleHistory(row.agent.id)">
                             <UIcon name="i-lucide-chevron-down" class="size-4" :class="{ 'rotate-180': expanded.has(row.agent.id) }" />
                         </button>
                     </div>
                 </div>
-                <div v-if="expanded.has(row.agent.id) && row.history.length > 1" class="agent-history">
-                    <div v-for="thread in row.history" :key="thread.id" class="history-row"
+                <div v-if="row.history.length && (query || expanded.has(row.agent.id))" class="agent-history">
+                    <div v-for="{ thread, title, snippet } in row.history" :key="thread.id" class="history-row"
                         :class="{ selected: thread.id === state.activeThreadId }">
                         <button type="button" class="history-open"
                             :aria-current="thread.id === state.activeThreadId ? 'true' : undefined"
                             @click="openAgentThread(thread.id)">
-                            <span class="min-w-0 flex-1 truncate" :title="thread.title">
-                                {{ thread.title === 'New chat' && !thread.titleLocked ? summary(thread) || thread.title : thread.title }}
+                            <span class="min-w-0 flex-1" :title="thread.title">
+                                <span class="block truncate"><AgentMatch :text="title" :query="query" /></span>
+                                <span v-if="snippet" class="agent-preview block truncate"><AgentMatch :text="snippet" :query="query" /></span>
                             </span>
                             <span class="shrink-0 text-xs opacity-60">{{ updatedAt(thread.updatedAt) }}</span>
                         </button>
@@ -174,7 +195,8 @@ function toggleHistory(id: string) {
                     <code v-if="state.status !== 'launcher'" class="text-xs">or3-agent-connector start</code>
                     <a href="/documentation/guides/experimental-agent-chat" class="underline">Setup guide</a>
                 </template>
-                <p v-else>{{ state.bindings.length ? 'No matching agents or threads.' : 'Add an agent to start a conversation.' }}</p>
+                <p v-else-if="searching" role="status">Searching…</p>
+                <p v-else>{{ state.bindings.length ? 'No matching agents or chats.' : 'Add an agent to start a conversation.' }}</p>
             </div>
         </div>
     </div>
@@ -197,23 +219,15 @@ function toggleHistory(id: string) {
     min-width: 0;
     align-items: center;
     text-align: start;
-    gap: 10px;
     padding-block: 9px;
 }
-.agent-title { font-size: 15px; font-weight: 500; line-height: 20px; }
 .agent-preview { font-size: 13px; line-height: 18px; color: var(--md-on-surface-variant); }
 .agent-actions, .row-icon { display: flex; align-items: center; flex: none; }
 .row-icon { justify-content: center; width: 27px; height: 32px; border-radius: 9px; color: var(--md-on-surface-variant); }
+@media (pointer: coarse) { .row-icon { width: 40px; height: 40px; } }
 button:enabled { cursor: pointer; }
 button:focus-visible { outline: 2px solid var(--md-focus-ring, var(--md-primary)); border-radius: 8px; }
 .agent-history { margin: 3px 0 6px 27px; padding-left: 9px; border-left: 1px solid var(--md-outline-variant); }
 .history-row { gap: 0; padding-inline: 0 2px; }
 .history-open { display: flex; min-width: 0; flex: 1; align-items: center; gap: 8px; padding: 7px 4px 7px 8px; font-size: 13px; text-align: start; }
-@media (hover: hover) and (pointer: fine) {
-    .agent-row:not(:hover, :focus-within) .new-thread {
-        width: 0;
-        opacity: 0;
-        overflow: hidden;
-    }
-}
 </style>

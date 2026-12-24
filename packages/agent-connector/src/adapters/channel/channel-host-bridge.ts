@@ -9,6 +9,8 @@ import {
   parseChannelIdentity,
   parseChannelInboundEvent,
   parseChannelReply,
+  fileInfo,
+  isChannelErrorCode,
 } from './channel-contract.ts'
 import { safeErrors } from '../../contracts/index.ts'
 import type { SafeErrorCode } from '../../contracts/index.ts'
@@ -20,6 +22,8 @@ import type {
   ChannelNotificationPort,
   ChannelPersistencePort,
   ChannelReply,
+  ChannelDelivery,
+  ChannelFileInfo,
   ChannelReplyPort,
   ChannelReplyRecord,
 } from './channel-contract.ts'
@@ -30,6 +34,8 @@ export const CHANNEL_TOKEN_OVERLAP_MS = 30_000
 const MAX_REJECTIONS = 50
 const SHARED_SESSION = /^(?:global|unknown|agent:[^:]+:main)$/i
 const REPLY_FIELDS = ['bindingId', 'requestId', 'conversationId', 'replyTargetEventId', 'remoteSessionKey', 'authorizationGeneration', 'text'] as const
+
+type StoredReply = ChannelReply & { attachments?: ChannelFileInfo[] }
 
 export interface ChannelHostBridgeOptions {
   persistence: ChannelPersistencePort
@@ -55,6 +61,10 @@ const REFUSAL_CODES: Record<string, SafeErrorCode> = {
   privileged_command_blocked: 'text_command_blocked',
   unauthorized: 'stale_authority',
   stale_authorization: 'stale_authority',
+}
+
+function rejectionCode(code: unknown) {
+  return isChannelErrorCode(code) || code === 'context_missing' ? code : 'agent_rejected'
 }
 
 function replyOutcome(record: ChannelReplyRecord): ChannelReplyOutcome {
@@ -276,6 +286,12 @@ export class ChannelHostBridge {
     }
   }
 
+  /** Reject invalid tokens before reading a large body. Delivery checks again after the read. */
+  async verifyCredential(token: string) {
+    this.#assertOpen()
+    await this.#authenticate(token)
+  }
+
   /** Resolves only after the event is durable, so the caller may then acknowledge it. */
   deliverInbound(token: string, envelope: unknown): Promise<ChannelDeliveryAck> {
     return this.#track(async () => {
@@ -390,9 +406,11 @@ export class ChannelHostBridge {
    * Sends one user reply at most once. Repeating a requestId returns what is
    * known about it; only a reply that certainly never left can be sent again.
    */
-  sendReply(input: ChannelReply): Promise<ChannelReplyOutcome> {
+  sendReply(input: ChannelDelivery): Promise<ChannelReplyOutcome> {
     return this.#track(async () => {
-      const reply = parseChannelReply(input)
+      const delivery = parseChannelReply(input)
+      const { attachments, ...fields } = delivery
+      const reply: StoredReply = { ...fields, ...(attachments && { attachments: attachments.map(fileInfo) }) }
       const binding = await this.#activeBinding(reply.bindingId)
       if (reply.authorizationGeneration !== binding.authorizationGeneration) {
         throw new ChannelError('stale_authorization', 'The connection changed. Review the message and send it again.')
@@ -412,7 +430,7 @@ export class ChannelHostBridge {
       const key = JSON.stringify([reply.bindingId, reply.requestId])
       const running = this.#replies.get(key)
       if (running) return running.then((record) => replyOutcome(this.#sameReply(record, reply)))
-      const operation = this.#dispatch(reply).finally(() => this.#replies.delete(key))
+      const operation = this.#dispatch(reply, delivery).finally(() => this.#replies.delete(key))
       this.#replies.set(key, operation)
       return operation.then(replyOutcome)
     })
@@ -436,7 +454,7 @@ export class ChannelHostBridge {
       try {
         const found = await port?.lookupReply(bindingId, requestId)
         if (found?.status === 'accepted') next = { ...record, state: 'accepted', consumed: true }
-        else if (found?.status === 'rejected') next = { ...record, state: 'rejected', errorCode: found.code }
+        else if (found?.status === 'rejected') next = { ...record, state: 'rejected', errorCode: rejectionCode(found.code) }
       } catch {
         // Unreachable destination: the outcome stays unknown.
       }
@@ -465,7 +483,7 @@ export class ChannelHostBridge {
     this.#enrollments.clear()
   }
 
-  async #dispatch(reply: ChannelReply): Promise<ChannelReplyRecord> {
+  async #dispatch(reply: StoredReply, delivery: ChannelDelivery): Promise<ChannelReplyRecord> {
     const now = this.#now()
     const { created, record } = await this.#store.createReply({
       ...reply, state: 'sending', consumed: false, createdAt: now, updatedAt: now,
@@ -483,11 +501,13 @@ export class ChannelHostBridge {
     if (!port) return this.#save({ ...sending, state: 'not_sent', errorCode: 'agent_offline' })
     let next: ChannelReplyRecord
     try {
-      const result = await port.deliverReply({ ...reply })
+      const result = await port.deliverReply(delivery)
       if (result?.status === 'accepted') next = { ...sending, state: 'accepted', consumed: true }
-      else if (result?.status === 'rejected') next = { ...sending, state: 'rejected', errorCode: result.code }
+      else if (result?.status === 'rejected') next = { ...sending, state: 'rejected', errorCode: rejectionCode(result.code) }
       else next = { ...sending, state: 'uncertain' }
     } catch (error) {
+      if (error instanceof ChannelError && error.code === 'privileged_command_blocked')
+        return this.#save({ ...sending, state: 'rejected', errorCode: error.code })
       next = error instanceof ChannelTransportError && !error.sent
         ? { ...sending, state: 'not_sent', errorCode: 'agent_offline' }
         : { ...sending, state: 'uncertain' }
@@ -495,9 +515,10 @@ export class ChannelHostBridge {
     return this.#save(next)
   }
 
-  #sameReply(record: ChannelReplyRecord, reply: ChannelReply): ChannelReplyRecord {
+  #sameReply(record: ChannelReplyRecord, reply: StoredReply): ChannelReplyRecord {
     // A rotated credential must not turn an already recorded request into a new one.
-    if (REPLY_FIELDS.some((field) => field !== 'authorizationGeneration' && record[field] !== reply[field])) {
+    if (JSON.stringify(record.attachments) !== JSON.stringify(reply.attachments) ||
+        REPLY_FIELDS.some((field) => field !== 'authorizationGeneration' && record[field] !== reply[field])) {
       throw new ChannelError('request_id_conflict', 'This request ID was already used for a different reply')
     }
     return record

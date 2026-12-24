@@ -1,22 +1,20 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils';
-import { computed, nextTick, ref } from 'vue';
-import { approvalRequest, fakeConnector, THREAD } from '~/composables/agents/__tests__/fake-connector';
+import { nextTick } from 'vue';
+import { agentBinding, approvalRequest, fakeConnector, THREAD } from '~/composables/agents/__tests__/fake-connector';
 import { createAgentSession, setAgentSession } from '~/composables/agents/useAgentSession';
 import AgentChatPane from '../AgentChatPane.vue';
-import AgentComposerNotices from '../AgentComposerNotices.vue';
 import type { ApprovalRequest } from '~~/shared/agents/types';
-import type { useAgentComposer } from '~/composables/agents/useAgentComposer';
 
 vi.unmock('or3-scroll');
-vi.mock('~/composables/agents/useAgentNavigation', () => ({ useAgentNavigation: () => ({ openAgentThread: vi.fn() }) }));
+vi.mock('~/composables/agents/useAgentNavigation', () => ({ useAgentNavigation: () => ({ openAgentThread: vi.fn(), started: { value: undefined } }) }));
 vi.mock('~/composables/useThemeResolver', () => ({ useThemeOverrides: () => ({ value: {} }) }));
 vi.mock('~/composables/useIcon', () => ({ useIcon: () => ({ value: 'arrow-down' }) }));
 vi.mock('~/components/chat/ChatMessage.vue', () => ({
     default: { props: ['agent', 'message'], template: '<span :data-thinking="message.reasoning_text">{{ message.text || (message.pending ? "Waiting" : "") }}</span>' },
 }));
 vi.mock('~/components/chat/ChatInputDropper.vue', () => ({
-    default: { name: 'ChatInputDropper', emits: ['resize'], methods: { focus() {} }, template: '<div />' },
+    default: { name: 'ChatInputDropper', props: ['noticesTarget', 'showRequest'], emits: ['resize'], methods: { focus() {} }, template: '<div />' },
 }));
 
 enableAutoUnmount(afterEach);
@@ -32,8 +30,8 @@ afterEach(() => {
 });
 
 const base = { threadId: THREAD, bindingId: 'binding-1', requestId: 'server-1', timestamp: 1 };
-async function openPane(count: number, approvals: ApprovalRequest[] = []) {
-    const connector = fakeConnector();
+async function openPane(count: number, approvals: ApprovalRequest[] = [], binding = agentBinding()) {
+    const connector = fakeConnector({ binding });
     connector.detail.approvals = approvals;
     connector.detail.messages = Array.from({ length: count }, (_, index) => ({
         ...base, type: 'message.complete', eventId: 'event-' + index, seq: index + 1,
@@ -114,17 +112,29 @@ describe('an agent question', () => {
         expect(wrapper.find('article').exists()).toBe(false);
     });
 
-    it('stays out of the composer, where permission requests are', async () => {
-        const { session } = await openPane(0);
-        const approvals = ref([question]);
-        const controller = { session, banner: ref(), approvals, blocked: ref(false), pendingCommand: ref(), queue: ref([]),
-            binding: computed(() => undefined) } as unknown as ReturnType<typeof useAgentComposer>;
-        const notices = mount(AgentComposerNotices, { props: { controller } });
-        await flushPromises();
-        expect(notices.find('.agent-notices').exists()).toBe(false);
-        approvals.value = [question, approvalRequest()];
-        await vi.waitFor(() => expect(notices.findAll('article')).toHaveLength(1));
-        expect(notices.get('article').attributes('aria-label')).toContain('Permission request');
+    it('shares the end of the conversation with permission requests, and nothing sits in the composer', async () => {
+        const { wrapper } = await openPane(2, [approvalRequest(), question]);
+        const ids = () => wrapper.findAll('.chat-message-row').map(row => row.attributes('data-msg-id'));
+        expect(ids()).toEqual(['m-0', 'm-1', 'approval:approval-1', 'question:ask']);
+        expect(wrapper.get('[data-msg-id="approval:approval-1"] article').attributes('aria-label')).toContain('Permission request');
+        const composer = wrapper.getComponent({ name: 'ChatInputDropper' });
+        expect(composer.find('article').exists()).toBe(false);
+        expect(composer.element.contains(composer.props('noticesTarget'))).toBe(false);
+        expect(wrapper.get('header [role=status]').text()).toBe('Hermes needs your permission');
+    });
+
+    it('lets a typed reply count only while the request can be seen', async () => {
+        const { wrapper } = await openPane(1, [approvalRequest()]);
+        const composer = wrapper.getComponent({ name: 'ChatInputDropper' });
+        let top = 100;
+        vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+            return this.classList.contains('approval') ? new DOMRect(0, top, 600, 200) : new DOMRect(0, 0, 800, 800);
+        });
+        const showRequest = composer.props('showRequest') as (id: string) => boolean;
+        expect(showRequest('approval-1')).toBe(true);
+        top = 700;
+        expect(showRequest('approval-1')).toBe(false);
+        expect(showRequest('other')).toBe(false);
     });
 });
 
@@ -135,7 +145,7 @@ describe('agent transcript', () => {
         await nextTick();
         expect(wrapper.get('[role=alert]').text()).toContain('won’t remember');
         const button = wrapper.get('[role=alert] button');
-        expect(button.text()).toBe('Start fresh session');
+        expect(button.text()).toBe('Start a new chat');
         connector.on(`POST /api/threads/${THREAD}/fresh-session`, () => ({ thread: { id: 'new' } }));
         await button.trigger('click');
         await flushPromises();
@@ -203,8 +213,10 @@ describe('agent transcript', () => {
     it('keeps one reply as the pending row streams, then reconciles the saved message IDs', async () => {
         const { wrapper, session, connector } = await openPane(0);
         expect(wrapper.text()).toContain('Message Hermes');
+        expect(wrapper.get('[data-folder-choose]').text()).toBe('OR3 folder');
         await session.sendMessage(THREAD, { text: 'Question' });
         await flushPromises();
+        expect(wrapper.find('[data-folder-choose]').exists()).toBe(false);
         const stream = '[data-msg-id="stream:server-1"]';
         const row = wrapper.get(stream);
         expect(row.text()).toBe('Waiting');
@@ -223,5 +235,43 @@ describe('agent transcript', () => {
         await flushPromises();
         expect(wrapper.findAll('.chat-message-row').map(row => row.text())).toEqual(['Question', 'Partial answer']);
         expect(wrapper.find(stream).exists()).toBe(false);
+    });
+
+    it('shows a channel reply live, then puts the finished one in its place without drawing it again', async () => {
+        const { wrapper, session, connector } = await openPane(0, [], agentBinding({ protocol: 'channel', agentKey: 'openclaw', displayName: 'OpenClaw' }));
+        await session.sendMessage(THREAD, { text: 'Question' });
+        let seq = 0;
+        const emit = async (event: object) => {
+            connector.emit({ ...base, eventId: 'c' + ++seq, seq, ...event });
+            await flushPromises();
+        };
+        const rows = () => wrapper.findAll('.chat-message-row').map(row => row.attributes('data-msg-id'));
+        await emit({ type: 'message.complete', role: 'user', messageId: 'prompt', content: 'Question' });
+        const row = wrapper.get('[data-msg-id="stream:server-1"]').element;
+        await emit({ type: 'reasoning.delta', delta: 'Hm.' });
+        await emit({ type: 'tool.activity', toolCallId: 't1', toolName: 'read', summary: 'Read notes', status: 'running' });
+        await emit({ type: 'message.delta', role: 'assistant', delta: 'Draft' });
+        expect(row.textContent).toBe('Draft');
+        expect(row.querySelector('[data-thinking]')?.getAttribute('data-thinking')).toBe('Hm.');
+        expect(wrapper.text()).toContain('Read notes');
+        await emit({ type: 'question.prompt', question: approvalRequest({ approvalId: 'ask', requestId: 'server-1', kind: 'question',
+            summary: 'Which one?', form: [{ id: 'q', label: 'Which one?', type: 'text', required: true }],
+            options: [{ id: 'submit', label: 'Send', kind: 'answer' }, { id: 'skip', label: 'Skip', kind: 'deny' }] }) });
+        expect(rows()).toEqual(['prompt', 'stream:server-1', 'question:ask']);
+        await emit({ type: 'approval.resolved', approvalId: 'ask', status: 'answered', resolvedAt: 3 });
+        await emit({ type: 'message.complete', role: 'assistant', messageId: 'answer', content: 'Final' });
+        expect(wrapper.get('[data-msg-id="answer"]').element).toBe(row);
+        await emit({ type: 'turn.state', state: 'completed' });
+        // A later read of the saved history changes nothing on screen.
+        connector.detail.messages = [
+            { ...base, eventId: 'c1', seq: 1, type: 'message.complete', role: 'user', messageId: 'prompt', content: 'Question' },
+            { ...base, eventId: 'c7', seq: 7, type: 'message.complete', role: 'assistant', messageId: 'answer', content: 'Final',
+                media: [{ id: 'm1', name: 'report.pdf', mimeType: 'application/pdf', sizeBytes: 3 }] },
+        ];
+        connector.detail.lastEventId = 8;
+        await session.openThread(THREAD);
+        await flushPromises();
+        expect(wrapper.get('[data-msg-id="answer"]').element).toBe(row);
+        expect(rows()).toEqual(['prompt', 'answer']);
     });
 });

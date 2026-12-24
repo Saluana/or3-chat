@@ -19,7 +19,7 @@ vi.mock('~/composables/useIcon', async () => {
 let visible = true;
 vi.mock('~/composables/agents/useAgentAccess', async () => {
     const { ref } = await import('vue');
-    return { useAgentAccess: () => ({ visible: ref(visible), userEnabled: ref(true), setUserEnabled: vi.fn() }) };
+    return { useAgentAccess: () => ({ visible: { get value() { return visible; } }, userEnabled: ref(true), setUserEnabled: vi.fn() }) };
 });
 vi.mock('~/components/ui/AppModal.vue', () => ({
     default: { props: ['open', 'title'], template: '<div v-if="open"><h2>{{ title }}</h2><slot /></div>' },
@@ -57,7 +57,17 @@ describe('agent connect card', () => {
             const wrapper = mount(AgentConnectDialog, { props: { open: true }, global: { stubs } });
             await flushPromises();
             expect(connector.calls).toEqual([]);
-            expect(wrapper.text()).toContain('Enable Agents');
+            expect(wrapper.text()).toContain('Turn on Agents');
+            // Turning it on once covers the connector too.
+            connector.snapshot.host.userEnabled = false;
+            connector.snapshot.catalog = [card];
+            connector.on('PATCH /api/host/toggles', () => { connector.snapshot.host.userEnabled = true; });
+            visible = true;
+            await wrapper.get('button').trigger('click');
+            await flushPromises();
+            await flushPromises();
+            expect(connector.calls.filter(call => JSON.stringify(call).includes('toggles'))).toHaveLength(1);
+            expect(wrapper.find('[role=switch]').exists()).toBe(false);
         } finally {
             visible = true;
         }
@@ -81,20 +91,57 @@ describe('agent connect card', () => {
         expect(session.state.host?.userEnabled).toBe(true);
     });
 
+    it('gives every agent one row with one action, and keeps the technical facts behind Details', async () => {
+        const connector = fakeConnector();
+        const agent = (agentKey: string, displayName: string, patch = {}) => ({ ...card, agentKey, displayName, versionWarning: 'Untested version.', ...patch });
+        connector.snapshot.catalog = [
+            agent('simulated', 'Simulated Agent'),
+            agent('hermes', 'Hermes'),
+            agent('codex', 'Codex', { status: 'missing_prerequisite', prerequisiteHint: 'Codex is not signed in for this profile.',
+                recoveryAction: { kind: 'sign_in', label: 'Sign in with Codex', instructions: 'Then return.', requiresConfirmation: true } }),
+            agent('openclaw', 'OpenClaw', { workingDirectory: { ...card.workingDirectory, path: '/Users/x/site', isDefaultSafeDir: false } }),
+        ];
+        connector.snapshot.bindings[0]!.status = 'offline';
+        const session = createAgentSession({ transport: connector.transport });
+        setAgentSession(session);
+        await session.connect();
+        const wrapper = mount(AgentConnectDialog, { props: { open: true }, global: { stubs: { ...stubs, UButton: { template: '<button><slot /></button>' } } } });
+        await flushPromises();
+        const cards = () => wrapper.findAll('article');
+        expect(cards().map(row => row.get('h3').text())).toEqual(['OpenClaw', 'Codex', 'Hermes', 'Practice agent']);
+        // What the owner agrees to stays in sight: whose account, what it can reach, and a folder of their own.
+        expect(cards()[0]!.get('[role=status]').text()).toBe('Uses your OpenClaw account and permissions.');
+        expect(cards()[0]!.find('[data-consent]').exists()).toBe(true);
+        expect(cards()[1]!.get('[role=status]').text()).toBe('Sign in to use it.');
+        expect(cards()[3]!.get('[role=status]').text()).toBe('Try it out. Nothing leaves this computer.');
+        for (const row of cards()) expect(row.find('dl').exists()).toBe(false);
+        const connected = cards()[2]!;
+        expect(connected.get('[role=status]').text()).toContain('Offline');
+        await connected.get('[data-details]').trigger('click');
+        expect(connected.text()).toContain('Your model provider');
+        expect(connected.get('[role=note]').text()).toBe('Untested version.');
+        expect(connected.find('[data-connect]').exists()).toBe(false);
+        await connected.findAll('button').find(button => button.text() === 'Open chat')!.trigger('click');
+        expect(wrapper.emitted('open-thread')).toHaveLength(1);
+    });
+
     const warning = 'OpenClaw 2027.1.0 is newer than the version OR3 was reviewed with.';
 
-    it('shows the detected version and its compatibility warning without blocking Connect', () => {
+    it('shows the detected version and its compatibility warning in Details, without blocking Connect', async () => {
         const wrapper = mount(AgentConnectCard, {
             props: { card: { ...card, installedVersion: '2027.1.0', versionWarning: warning }, userEnabled: true },
             global: { stubs: { UButton: { template: '<button><slot /></button>' } } },
         });
+        expect(wrapper.find('[role="note"]').exists()).toBe(false);
+        await wrapper.get('[data-details]').trigger('click');
         expect(wrapper.get('[data-version]').text()).toBe('2027.1.0');
         expect(wrapper.get('[role="note"]').text()).toBe(warning);
         expect(wrapper.get('[data-connect]').attributes('disabled')).toBeUndefined();
     });
 
-    it('shows neither when the connector reports no version', () => {
+    it('shows neither when the connector reports no version', async () => {
         const wrapper = mount(AgentConnectCard, { props: { card, userEnabled: true } });
+        await wrapper.get('[data-details]').trigger('click');
         expect(wrapper.find('[data-version]').exists()).toBe(false);
         expect(wrapper.find('[role="note"]').exists()).toBe(false);
     });

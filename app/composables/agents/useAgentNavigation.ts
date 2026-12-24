@@ -5,6 +5,9 @@ import { useAgentSession } from './useAgentSession';
 export const AGENT_PANE = 'or3-agents';
 const creating = ref(false);
 const error = ref('');
+/** The chat just asked for. Its pane puts the cursor in the message box, then clears this. */
+const started = ref<string>();
+let navigation = 0;
 
 export function useAgentNavigation() {
     const session = useAgentSession();
@@ -15,11 +18,14 @@ export function useAgentNavigation() {
     });
 
     async function openAgentThread(threadId: string) {
+        const epoch = session.scopeEpoch;
+        const ticket = ++navigation;
         error.value = '';
         const { ensurePaletteHostContext } = await import('~/composables/search/useCommandPalette');
         const host = await ensurePaletteHostContext();
+        if (epoch !== session.scopeEpoch || ticket !== navigation) return;
         const result = await host?.openPaneApp(AGENT_PANE, threadId, 'active');
-        if (!result?.ok) {
+        if (!result?.ok && epoch === session.scopeEpoch && ticket === navigation) {
             error.value = 'Couldn’t open this conversation. Try again.';
             await setActiveSidebarPage('sidebar-agents');
         }
@@ -29,11 +35,17 @@ export function useAgentNavigation() {
         if (creating.value) return;
         const id = bindingId ?? (connected.value.length === 1 ? connected.value[0]?.id : undefined);
         if (!id) return setActiveSidebarPage('sidebar-agents');
+        const epoch = session.scopeEpoch;
+        const ticket = ++navigation;
+        const active = session.state.activeThreadId;
         creating.value = true;
         try {
             const result = await session.newSession(id);
-            if (result.ok) await openAgentThread(result.threadId);
-            else {
+            if (epoch !== session.scopeEpoch || ticket !== navigation || active !== session.state.activeThreadId) return;
+            if (result.ok) {
+                started.value = result.threadId;
+                await openAgentThread(result.threadId);
+            } else {
                 error.value = result.error;
                 await setActiveSidebarPage('sidebar-agents');
             }
@@ -42,5 +54,5 @@ export function useAgentNavigation() {
         }
     }
 
-    return { connected, creating, error, newAgentThread, openAgentThread };
+    return { connected, creating, error, started, newAgentThread, openAgentThread };
 }

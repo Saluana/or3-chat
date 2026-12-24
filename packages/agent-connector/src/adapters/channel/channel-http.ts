@@ -16,12 +16,12 @@ function send(res: ServerResponse, status: number, value: unknown): void {
   res.end(JSON.stringify(value))
 }
 
-async function readJson(req: IncomingMessage): Promise<unknown> {
+async function readJson(req: IncomingMessage, limit = MAX_BODY_BYTES): Promise<unknown> {
   const chunks: Buffer[] = []
   let size = 0
   for await (const chunk of req) {
     size += (chunk as Buffer).length
-    if (size > MAX_BODY_BYTES) throw new ChannelError('invalid_request', 'Request is too large')
+    if (size > limit) throw new ChannelError('invalid_request', 'Request is too large')
     chunks.push(chunk as Buffer)
   }
   try {
@@ -52,7 +52,8 @@ export function createChannelHttpHandler(bridge: ChannelHostBridge) {
       if (path === CHANNEL_REGISTER_PATH) return send(res, 201, await bridge.registerPlugin(await readJson(req)))
       const token = /^Bearer (\S+)$/.exec(req.headers.authorization ?? '')?.[1]
       if (!token) throw new ChannelError('unauthorized', 'A channel credential is required')
-      return send(res, 200, await bridge.deliverInbound(token, await readJson(req)))
+      await bridge.verifyCredential(token)
+      return send(res, 200, await bridge.deliverInbound(token, await readJson(req, 8 * 1024 * 1024)))
     } catch (error) {
       if (error instanceof ChannelError) {
         return send(res, error.status, { error: { code: error.code, message: error.message, remediation: error.remediation } })

@@ -1,6 +1,7 @@
 import { mount } from '@vue/test-utils';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { defineComponent, ref, type Component } from 'vue';
+import AgentPicker from '~/components/agents/AgentPicker.vue';
 import SideMobileBottomNav from '../SideMobileBottomNav.vue';
 import {
     DEFAULT_WORKSPACE_PROFILE_INVENTORY,
@@ -62,6 +63,13 @@ const testConfig = {
         },
     },
 };
+
+const agents = vi.hoisted(() => ({ connected: [] as object[], start: vi.fn() }));
+vi.mock('~/composables/agents/useAgentNavigation', async () => {
+    const { computed } = await import('vue');
+    return { useAgentNavigation: () => ({ connected: computed(() => agents.connected), newAgentThread: agents.start }) };
+});
+const agent = (id: string, displayName: string) => ({ id, displayName, agentKey: 'hermes', profileId: 'default' });
 
 vi.mock('~/composables/sidebar/useSidebarPages', () => ({
     useSidebarPages: () => ({
@@ -186,6 +194,7 @@ async function openMoreSheet(
 describe('SideMobileBottomNav', () => {
     beforeEach(() => {
         vi.clearAllMocks();
+        agents.connected = [];
         mockListSidebarPages.value = defaultMockPages.map((page) => ({
             ...page,
         }));
@@ -231,6 +240,25 @@ describe('SideMobileBottomNav', () => {
 
         await createChat.trigger('click');
         expect(wrapper.emitted('new-chat')).toBeTruthy();
+    });
+
+    it('opens the agent sheet from the row after Chat and starts the chosen one', async () => {
+        const labels = (menu: ReturnType<typeof mountComponent>) => menu.findAll('.mobile-nav-menu button').map((b) => b.text());
+        expect(labels(mountComponent())).toEqual(['Chat', 'Document', 'Project']);
+        agents.connected = [agent('one', 'Hermes')];
+        const single = mountComponent();
+        expect(labels(single)).toEqual(['Chat', 'Hermes', 'Document', 'Project']);
+        await single.get('#mobile-nav-create-agent').trigger('click');
+        expect(agents.start).toHaveBeenLastCalledWith('one');
+
+        agents.connected = [agent('one', 'Hermes'), agent('two', 'Codex')];
+        const several = mountComponent();
+        expect(labels(several)).toEqual(['Chat', 'Agents', 'Document', 'Project']);
+        await several.get('#mobile-nav-create-agent').trigger('click');
+        const picker = several.getComponent(AgentPicker);
+        expect(picker.props()).toMatchObject({ open: true, mobile: true });
+        picker.vm.$emit('select', 'two');
+        expect(agents.start).toHaveBeenLastCalledWith('two');
     });
 
     it('emits new-document and new-project from the create menu', async () => {
