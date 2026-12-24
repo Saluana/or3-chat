@@ -13,6 +13,7 @@
                 aria-hidden="true"
             />
             <p role="status" aria-live="polite" class="text-base leading-6 text-balance">{{ sentence }}</p>
+            <p v-if="state === 'ready'" data-address class="text-lg font-medium leading-7 break-all select-all">{{ address }}</p>
             <UButton v-if="action" block size="touch" color="neutral" variant="outline" @click="action.run">
                 {{ action.label }}
             </UButton>
@@ -31,7 +32,7 @@ definePageMeta({
 
 const SENTENCES = {
     sending: 'Getting this computer ready.',
-    ready: 'This computer is ready to link. Open Agents on your other device.',
+    ready: 'This computer is ready to link. Open OR3 on your other device.',
     expired: 'This took too long, so choose Link your device on your computer again.',
     missing: 'To link a computer, choose Link your device on it.',
     signedOut: 'Sign in to link this computer.',
@@ -47,6 +48,8 @@ const warningIcon = useIcon('ui.warning');
 const config = useRuntimeConfig();
 const state = ref<State>('sending');
 const sentence = computed(() => SENTENCES[state.value]);
+/** This site, as someone would type it on their other device. Only shown in the browser, after mounting. */
+const address = computed(() => state.value === 'ready' ? window.location.origin.replace(/^https:\/\//, '') : '');
 let expiry: ReturnType<typeof setTimeout> | undefined;
 
 const action = computed(() => {

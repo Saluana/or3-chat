@@ -71,8 +71,9 @@ async function call(method: string, path: string, { user, body, raw, headers }: 
     };
 }
 
+const newOfferId = () => Buffer.from(crypto.getRandomValues(new Uint8Array(16))).toString('base64url');
 const offer = (changes: Record<string, unknown> = {}) => ({
-    offerId: crypto.randomUUID(),
+    offerId: newOfferId(),
     route: { provider: 'iroh', version: 1, data: 'made-up-route-data' },
     expiresAt: Date.now() + 110_000,
     ...changes,
@@ -169,10 +170,10 @@ describe('link offers', () => {
 
     it('takes the offer ID the agent-link contract makes, and no other shape', async () => {
         const alice = person();
-        const offerId = Buffer.from(crypto.getRandomValues(new Uint8Array(16))).toString('base64url');
+        const offerId = newOfferId();
         expect((await post(alice, offer({ offerId }))).status).toBe(200);
         expect((await list(alice))[0].offerId).toBe(offerId);
-        for (const bad of [offerId + 'A', offerId.slice(1), 'a'.repeat(64), 'not an id at all here!']) {
+        for (const bad of [offerId + 'A', offerId.slice(1), 'a'.repeat(64), 'not an id at all here!', crypto.randomUUID()]) {
             expect((await post(person(), offer({ offerId: bad }))).status, bad).toBe(400);
         }
     });
@@ -194,7 +195,7 @@ describe('link offers', () => {
         const alice = person();
         expect((await call('POST', '/api/agents/link-offers', { body: offer() })).status).toBe(401);
         expect((await call('GET', '/api/agents/link-offers')).status).toBe(401);
-        expect((await call('DELETE', `/api/agents/link-offers/${crypto.randomUUID()}`)).status).toBe(401);
+        expect((await call('DELETE', `/api/agents/link-offers/${newOfferId()}`)).status).toBe(401);
         const attempts: Record<string, string>[] = [
             { origin: 'https://evil.example' },
             { 'x-or3-agents-intent': '' },

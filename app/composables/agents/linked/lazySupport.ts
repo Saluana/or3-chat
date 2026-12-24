@@ -32,7 +32,13 @@ export function lazyLinkedSupport(
             const code = started.then(item => item.code);
             code.catch(() => {});
             const outcome = started.then(item => item.outcome, (): LinkOutcome =>
-                ({ allowed: false, reason: cancelled ? 'cancelled' : 'offer_unavailable' }));
+                ({ allowed: false, reason: cancelled ? 'cancelled' : 'offer_unavailable' })).then(result => {
+                // Stop advertising a used offer to other browsers. If the site is down it expires on its own.
+                if (result.allowed) void $fetch('/api/agents/link-offers/' + encodeURIComponent(offer.offerId), {
+                    method: 'DELETE', headers: { 'x-or3-agents-intent': 'link' }, retry: 0,
+                }).catch(() => {});
+                return result;
+            });
             return {
                 code,
                 outcome,

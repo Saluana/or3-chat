@@ -51,13 +51,15 @@ export function createLinkedDevice(connection: LinkedConnection, session: AgentS
         ? { state: 'locked', method: state.lock.method } : state.lock);
     const locked = computed(() => !!lock.value && lock.value.state !== 'unlocked');
     onScopeDispose(session.onLockedOut(() => { if (state.lock?.state === 'unlocked') expired.value = true; }));
+    /** An unlock or a set up is under way. */
+    const busy = ref(false);
     // A device may lock reading too. Only reading again tells.
     watch(() => lock.value?.state, (next, previous) => {
         if (previous === 'unlocked' && next && next !== 'unlocked' && session.state.status === 'ready') void session.refresh();
+        // Another tab unlocked it.
+        if (next === 'unlocked' && !busy.value && session.state.readingLocked) void session.connect();
     });
 
-    /** An unlock or a set up is under way. */
-    const busy = ref(false);
     /** `done` runs while the unlock panel is still there, so focus can move straight from it to the message. */
     async function prove(run: () => Promise<UnlockResult>, done?: () => void): Promise<UnlockResult> {
         if (busy.value) return { ok: false, reason: 'challenge_expired' };

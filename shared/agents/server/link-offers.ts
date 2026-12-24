@@ -22,8 +22,8 @@ const routeSchema = z.object({
 
 /** Strict: an offer with anything else in it is refused, so nothing else can be stored. */
 export const linkOfferSchema = z.object({
-    // A UUID, or the 128 random bits of `isOfferId` in the agent-link contract.
-    offerId: z.union([z.string().uuid(), z.string().regex(/^[\w-]{22}$/)]),
+    // The 128 random bits of `isOfferId` in the agent-link contract.
+    offerId: z.string().regex(/^[\w-]{22}$/),
     route: routeSchema,
     expiresAt: z.number().int().positive(),
 }).strict();

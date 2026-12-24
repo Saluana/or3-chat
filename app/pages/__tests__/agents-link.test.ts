@@ -12,7 +12,7 @@ import { keepLinkOffer, readLinkOffer } from '~/utils/agents-link-offer';
 const run = middleware as unknown as (to: { path: string; hash: string; query: object }) => unknown;
 const fragment = (value: unknown) => '#offer=' + Buffer.from(JSON.stringify(value)).toString('base64url');
 const offer = (changes: Record<string, unknown> = {}) => ({
-    offerId: '6b0f6f1e-9b1a-4c8e-9d55-0f6b2a1c7d3e',
+    offerId: 'made-up-offer-id-00000',
     route: { provider: 'iroh', version: 1, data: 'made-up' },
     expiresAt: Date.now() + 100_000,
     ...changes,
@@ -98,7 +98,9 @@ describe('/agents/link', () => {
         expect(post).toHaveBeenCalledWith('/api/agents/link-offers', expect.objectContaining({
             method: 'POST', headers: { 'x-or3-agents-intent': 'link' }, body: made,
         }));
-        expect(page.text()).toBe('This computer is ready to link. Open Agents on your other device.');
+        expect(page.find('[role="status"]').text()).toBe('This computer is ready to link. Open OR3 on your other device.');
+        // Where to go, as they would type it.
+        expect(page.find('[data-address]').text()).toBe(location.origin);
         expect(sessionStorage.getItem('or3:agents-link-offer')).not.toContain('made-up');
         expect((await open()).text()).toContain('ready to link');
         expect(post).toHaveBeenCalledTimes(1);
