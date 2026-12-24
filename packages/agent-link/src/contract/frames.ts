@@ -29,12 +29,14 @@ export interface SendProof {
     signature: string;
 }
 
+/** `mac`: macOS itself asks, in a window on the same Mac. The page can start that but never answer it. */
+export type LockMethod = 'passkey' | 'pin' | 'mac';
 export type LockState =
     /** Linked, but no passkey or PIN chosen yet. Behaves as locked. */
     | { state: 'setup' }
-    | { state: 'locked'; method: 'passkey' | 'pin'; triesLeft?: number }
+    | { state: 'locked'; method: LockMethod; triesLeft?: number }
     /** `until` is on the host's clock. `remainingMs` is what a device should count down. */
-    | { state: 'unlocked'; method: 'passkey' | 'pin'; until: number; remainingMs: number }
+    | { state: 'unlocked'; method: LockMethod; until: number; remainingMs: number }
     | { state: 'blocked' };
 
 /**
@@ -47,7 +49,7 @@ export type ChallengePurpose =
     | { purpose: 'approve'; request: string };
 /** WebAuthn's own JSON shapes. The passkey library on each side checks what is inside. */
 export type PasskeyJson = Record<string, unknown>;
-export type ChallengeAnswer = { kind: 'passkey'; response: PasskeyJson } | { kind: 'pin'; pin: string };
+export type ChallengeAnswer = { kind: 'passkey'; response: PasskeyJson } | { kind: 'pin'; pin: string } | { kind: 'mac' };
 
 export type FrameFromDevice =
     | { type: 'request'; id: number; method: RequestMethod; path: string; body?: unknown; split?: SplitBody; proof?: SendProof; approval?: string }
@@ -69,7 +71,7 @@ export type FrameFromHost =
     | { type: 'reset'; seq?: number }
     | { type: 'deleted'; threadId: string }
     | { type: 'lock'; lock: LockState }
-    /** One use, one minute. `options` go to the browser's passkey call; without them only a PIN is accepted. */
+    /** One use, one minute. `options` go to the browser's passkey call; without them only a PIN or macOS is accepted. */
     | { type: 'challenge'; id: number; challengeId: string; expiresInMs: number; options?: PasskeyJson }
     /** `approval` is what the approved request then carries. */
     | { type: 'challenge.result'; id: number; ok: true; approval?: string }
@@ -83,7 +85,7 @@ export type FrameFromHost =
     | { type: 'pong' };
 export type ChallengeRefusal =
     /** `pin_too_easy` only answers `setup`, and nothing was saved. Ask for a new challenge with the next PIN. */
-    'wrong_pin' | 'pin_too_easy' | 'passkey_failed' | 'challenge_expired' | 'blocked' | 'setup_required' | 'approvals_off' | 'passkey_required';
+    'wrong_pin' | 'pin_too_easy' | 'passkey_failed' | 'not_confirmed' | 'challenge_expired' | 'blocked' | 'setup_required' | 'approvals_off' | 'passkey_required';
 export type ByeReason = 'removed' | 'remote_off' | 'host_paused' | 'too_many_connections' | 'protocol_error' | 'stopping';
 
 export interface ChunkFrame { type: 'chunk'; id: number; index: number; bytes: Uint8Array }
@@ -106,7 +108,7 @@ const isProof = (value: unknown): value is SendProof => hasShape(value, {
     nonce: isId, timestamp: isCount, hostGeneration: isCount, bindingGeneration: isCount, deviceGeneration: isCount, signature: isBytes(64),
 });
 const isMethod = isOneOf('GET', 'POST', 'PATCH', 'DELETE');
-const isLockMethod = isOneOf('passkey', 'pin');
+const isLockMethod = isOneOf('passkey', 'pin', 'mac');
 export const isLockState = (value: unknown): value is LockState =>
     hasShape(value, { state: isOneOf('setup', 'blocked') }) ||
     hasShape(value, { state: isOneOf('locked'), method: isLockMethod }, { triesLeft: isCount }) ||
@@ -114,7 +116,8 @@ export const isLockState = (value: unknown): value is LockState =>
 export const isPin: Check<string> = (value): value is string =>
     typeof value === 'string' && value.length === PIN_LENGTH && /^[0-9]+$/.test(value);
 const isAnswer = (value: unknown): value is ChallengeAnswer =>
-    hasShape(value, { kind: isOneOf('passkey'), response: isPasskeyJson }) || hasShape(value, { kind: isOneOf('pin'), pin: isPin });
+    hasShape(value, { kind: isOneOf('passkey'), response: isPasskeyJson }) || hasShape(value, { kind: isOneOf('pin'), pin: isPin }) ||
+    hasShape(value, { kind: isOneOf('mac') });
 const oneBody = (value: Record<string, unknown>) => !(Object.hasOwn(value, 'body') && Object.hasOwn(value, 'split'));
 
 type Rule = (value: unknown) => boolean;
@@ -149,7 +152,7 @@ const fromHost: Record<FrameFromHost['type'], Rule> = {
         hasShape(v, { type: named('challenge.result'), id: isRequestId, ok: (ok): ok is true => ok === true }, { approval: isId }) ||
         hasShape(v, {
             type: named('challenge.result'), id: isRequestId, ok: (ok): ok is false => ok === false,
-            reason: isOneOf('wrong_pin', 'pin_too_easy', 'passkey_failed', 'challenge_expired', 'blocked', 'setup_required', 'approvals_off', 'passkey_required'),
+            reason: isOneOf('wrong_pin', 'pin_too_easy', 'passkey_failed', 'not_confirmed', 'challenge_expired', 'blocked', 'setup_required', 'approvals_off', 'passkey_required'),
         }),
     sleeping: (v) => hasShape(v, { type: named('sleeping') }),
     route: (v) => hasShape(v, { type: named('route'), route: isRoute }),

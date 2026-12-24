@@ -8,9 +8,9 @@ import {
     type SocketFromConnector,
 } from '../../../agent-link/src/contract/index.ts';
 import { isRecord } from '../contracts/index.ts';
+import type { RemoteHost } from '../remote/index.ts';
 import { bodyLimit, type AgentApi } from '../server/agent-api.ts';
 
-export type Power = 'awake' | 'sleeping';
 const path = 'desktop.sock';
 
 // Relative to the already checked, private working directory. Absolute paths on macOS
@@ -19,7 +19,7 @@ export async function listenDesktop(
     api: AgentApi,
     key: string,
     stop: () => void,
-    power: (state: Power) => void,
+    remote?: Pick<RemoteHost, 'power' | 'relay' | 'window'>,
 ) {
     const stale = lstatSync(path, { throwIfNoEntry: false });
     if (stale) {
@@ -35,6 +35,7 @@ export async function listenDesktop(
         socket.on('error', () => socket.destroy());
         const pending = new Map<number, AbortController>();
         const streams = new Map<number, () => void>();
+        const pipes = new Set<number>();
         const clients = {
             shell: api.connect({ kind: 'owner', from: 'shell' }),
             window: api.connect({ kind: 'owner', from: 'window' }),
@@ -43,6 +44,7 @@ export async function listenDesktop(
             peers.delete(socket);
             for (const controller of pending.values()) controller.abort();
             for (const close of streams.values()) close();
+            for (const id of pipes) remote?.window.end(id, 'lost');
             clients.shell.close();
             clients.window.close();
             if (socket === owner) stop();
@@ -73,7 +75,26 @@ export async function listenDesktop(
                 return send({ type: 'hello', version: 1 });
             }
             if (frame.type === 'hello') return socket.destroy();
-            if (frame.type === 'power') return power(frame.state);
+            if (frame.type === 'power') return remote?.power(frame.state);
+            if (frame.type === 'relay') return remote?.relay(frame.url);
+            if (frame.type === 'pipe.open') {
+                const { id, origin } = frame;
+                const taken = remote?.window.open(id, origin, {
+                    send: (bytes) => send({ type: 'pipe.data', id, data: Buffer.from(bytes).toString('base64') }),
+                    close: () => {
+                        pipes.delete(id);
+                        void send({ type: 'pipe.close', id, reason: 'closed' });
+                    },
+                });
+                if (!taken) return send({ type: 'pipe.close', id, reason: 'refused' });
+                pipes.add(id);
+                return;
+            }
+            if (frame.type === 'pipe.data') return remote?.window.receive(frame.id, Buffer.from(frame.data, 'base64'));
+            if (frame.type === 'pipe.close') {
+                pipes.delete(frame.id);
+                return remote?.window.end(frame.id, frame.reason);
+            }
             const { id } = frame;
             if (frame.type === 'abandon') return pending.get(id)?.abort();
             if (frame.type === 'unsubscribe') {

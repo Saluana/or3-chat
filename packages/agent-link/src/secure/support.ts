@@ -13,16 +13,16 @@ export function readLinkOffers(answer: unknown): LinkOffer[] {
 }
 
 export interface LinkedSupportOptions extends Omit<LinkedAccessOptions, 'provider'> {
-    /** OR3's own relay. Without it, iroh's public development relays: made-up messages only. */
-    relayUrl?: string;
+    /** OR3's own relay. Without one, no other computer can be reached. See `IrohDeviceOptions`. */
+    relayUrl?: IrohDeviceOptions['relayUrl'];
     /** With our own relay: tell OR3 both IDs. See `IrohDeviceOptions`. */
     beforeConnect?: IrohDeviceOptions['beforeConnect'];
     provider?: DeviceProvider;
     /** The answer of `GET /api/agents/link-offers`. */
     readOffers(): Promise<unknown>;
 }
-/** `setLinkedSupport(createLinkedSupport({ relayUrl, readOffers: () => $fetch('/api/agents/link-offers') }))` */
-export function createLinkedSupport({ relayUrl, beforeConnect, provider = createIrohDeviceProvider({ relayUrl, beforeConnect }), readOffers, ...rest }: LinkedSupportOptions) {
+/** `setLinkedSupport(createLinkedSupport({ relayUrl: () => relay, readOffers: () => $fetch('/api/agents/link-offers') }))` */
+export function createLinkedSupport({ relayUrl = () => undefined, beforeConnect, provider = createIrohDeviceProvider({ relayUrl, beforeConnect }), readOffers, ...rest }: LinkedSupportOptions) {
     const access: LinkedAccess = createLinkedAccess({ provider, ...rest });
     return { access, offers: async () => readLinkOffers(await readOffers()), passkey: askPasskey };
 }

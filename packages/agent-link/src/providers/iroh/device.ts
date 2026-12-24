@@ -2,7 +2,7 @@ import { LinkError } from '../../contract/errors.ts';
 import type { DeviceProvider } from '../../contract/provider.ts';
 import type { Identity, IrohPipe } from '../../../iroh-web/dist/iroh.js';
 import { messagePipe } from './pipe.ts';
-import { readRoute } from './route.ts';
+import { DEVELOPMENT_RELAYS, readRoute } from './route.ts';
 
 async function release(pipe: IrohPipe) {
     try {
@@ -17,8 +17,8 @@ const HOOK_MS = 5_000;
 const ASK_AGAIN_MS = 12 * 60 * 60_000;
 
 export interface IrohDeviceOptions {
-    /** Omit only for development with iroh's public relays. */
-    relayUrl?: string;
+    /** Our own relay's address, or `development` for iroh's public ones. Asked for each connection. */
+    relayUrl(): string | undefined | Promise<string | undefined>;
     /**
      * OR3's own relay lets in only the IDs OR3 knows. This is the moment to tell it both: the
      * computer's and this page's. Not called for every reconnect. Connecting goes on without an
@@ -34,12 +34,12 @@ interface Name {
     askAt: number;
 }
 
-export function createIrohDeviceProvider({ relayUrl, beforeConnect }: IrohDeviceOptions = {}): DeviceProvider {
+export function createIrohDeviceProvider({ relayUrl, beforeConnect }: IrohDeviceOptions): DeviceProvider {
     // Kept in memory only. A copied tab would copy a stored name, and the two would push each other out.
     const unused: Name[] = [];
 
-    async function introduce(name: Name, host: string, signal: AbortSignal) {
-        if (!beforeConnect || (name.host === host && Date.now() < name.askAt)) return;
+    async function introduce(name: Name, host: string, relay: string, signal: AbortSignal) {
+        if (!beforeConnect || relay === DEVELOPMENT_RELAYS || (name.host === host && Date.now() < name.askAt)) return;
         const limit = AbortSignal.any([signal, AbortSignal.timeout(HOOK_MS)]);
         try {
             await Promise.race([
@@ -57,7 +57,10 @@ export function createIrohDeviceProvider({ relayUrl, beforeConnect }: IrohDevice
         id: 'iroh',
         async connect(route, signal) {
             signal.throwIfAborted();
-            const { id, relay } = readRoute(route, relayUrl);
+            const chosen = await relayUrl();
+            signal.throwIfAborted();
+            if (!chosen) throw new LinkError('no_relay');
+            const { id, relay } = readRoute(route, chosen);
             const cancel = AbortSignal.any([signal, AbortSignal.timeout(20_000)]);
             const open = async () => {
                 const wasm = await import('../../../iroh-web/dist/iroh.js');
@@ -66,7 +69,7 @@ export function createIrohDeviceProvider({ relayUrl, beforeConnect }: IrohDevice
                 const name = unused.pop() ?? { identity: new wasm.Identity(), askAt: 0 };
                 let pipe: IrohPipe;
                 try {
-                    await introduce(name, id, cancel);
+                    await introduce(name, id, chosen, cancel);
                     pipe = await wasm.IrohPipe.connect(name.identity, id, relay);
                 } catch (error) {
                     name.askAt = 0;

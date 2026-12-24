@@ -1,8 +1,21 @@
 import { ProtocolError } from '../../contract/check.ts';
 import { isRoute, type Route } from '../../contract/provider.ts';
 
-// Development only. Never let an offer from a server turn into an arbitrary
-// WebSocket request from the user's browser (including to their LAN).
+/** Instead of an address: iroh's free public relays. Has to be asked for by name, with made-up messages only. */
+export const DEVELOPMENT_RELAYS = 'development';
+/** For a setting. Undefined for anything that isn't a relay's address. */
+export function readRelaySetting(value: string | undefined): string | undefined {
+    if (!value) return undefined;
+    if (value === DEVELOPMENT_RELAYS) return value;
+    try {
+        return relayAddress(value);
+    } catch {
+        return undefined;
+    }
+}
+
+// Never let an offer from a server turn into an arbitrary WebSocket request
+// from the user's browser (including to their LAN).
 const developmentRelays = ['use1-1', 'usw1-1', 'euc1-1', 'aps1-1'].map(
     (region) => `https://${region}.relay.n0.iroh.link/`,
 );
@@ -35,7 +48,11 @@ export function makeRoute(id: string, relay: string): Route {
     return Object.freeze(route);
 }
 
-export function readRoute(route: Route, relayUrl?: string) {
+/**
+ * With a relay of our own only the computer's ID counts. The device always goes to the relay its OR3
+ * server names now, so moving that relay keeps every link, and an offer can't send a browser elsewhere.
+ */
+export function readRoute(route: Route, relayUrl: string) {
     if (!isRoute(route) || route.provider !== 'iroh') throw new ProtocolError();
     const data: unknown = JSON.parse(route.data);
     if (
@@ -49,7 +66,7 @@ export function readRoute(route: Route, relayUrl?: string) {
         makeRoute(data.id, data.relay).data !== route.data
     )
         throw new ProtocolError();
-    const allowed = relayUrl === undefined ? developmentRelays : [relayAddress(relayUrl)];
-    if (!allowed.includes(data.relay)) throw new ProtocolError();
+    if (relayUrl !== DEVELOPMENT_RELAYS) return { id: data.id, relay: relayAddress(relayUrl) };
+    if (!developmentRelays.includes(data.relay)) throw new ProtocolError();
     return { id: data.id, relay: data.relay };
 }

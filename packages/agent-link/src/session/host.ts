@@ -21,7 +21,8 @@ export interface HostHandlers {
     /** Returns a function that stops it. A promise from `send` means wait before the next one. */
     subscribe(after: number | undefined, send: (item: ApiEvent) => Promise<void>): () => void;
     challenge(purpose: ChallengePurpose): Promise<{ challengeId: string; expiresInMs: number; options?: PasskeyJson } | ChallengeRefusal>;
-    answer(challengeId: string, answer: ChallengeAnswer): Promise<{ approval?: string } | ChallengeRefusal>;
+    /** `signal` ends when the device is gone. */
+    answer(challengeId: string, answer: ChallengeAnswer, signal: AbortSignal): Promise<{ approval?: string } | ChallengeRefusal>;
     ended?(): void;
 }
 
@@ -33,6 +34,7 @@ export class HostSession {
     #split = new Map<number, Extract<FrameFromDevice, { type: 'request' }>>();
     #unsubscribe?: () => void;
     #ended = false;
+    #gone = new AbortController();
     #heard = new Set<() => void>();
     #pulse: ReturnType<typeof keepPulse>;
     constructor(pipe: MessagePipe, welcome: Omit<Extract<FrameFromHost, { type: 'welcome' }>, 'type'>, handlers: HostHandlers, silenceMs?: number) {
@@ -98,16 +100,21 @@ export class HostSession {
                     ? { type: 'challenge.result', id, ok: false, reason: result } : { type: 'challenge', id, ...result });
             }
             case 'challenge.answer': {
-                const { id } = frame;
-                const result = await this.#handlers.answer(frame.challengeId, frame.answer);
-                return void this.#send(typeof result === 'string'
-                    ? { type: 'challenge.result', id, ok: false, reason: result } : { type: 'challenge.result', id, ok: true, ...result });
+                const answered = this.#answer(frame);
+                // A person may take a minute over a macOS prompt. Everything else carries on meanwhile.
+                if (frame.answer.kind === 'mac') return void answered.catch(() => this.#finish());
+                return answered;
             }
             case 'ping':
                 return void this.#send({ type: 'pong' });
             case 'pong':
                 return;
         }
+    }
+    async #answer({ id, challengeId, answer }: Extract<FrameFromDevice, { type: 'challenge.answer' }>) {
+        const result = await this.#handlers.answer(challengeId, answer, this.#gone.signal);
+        void this.#send(typeof result === 'string'
+            ? { type: 'challenge.result', id, ok: false, reason: result } : { type: 'challenge.result', id, ok: true, ...result });
     }
     async #run({ id, method, path, proof, approval }: Extract<FrameFromDevice, { type: 'request' }>, body: unknown) {
         const stop = new AbortController();
@@ -183,6 +190,7 @@ export class HostSession {
     #finish(close = true) {
         if (this.#ended) return;
         this.#ended = true;
+        this.#gone.abort();
         this.#pulse.stop();
         this.#unsubscribe?.();
         // A send already handed to the agent carries on. Only its asker is gone.

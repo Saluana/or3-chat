@@ -122,7 +122,7 @@ export async function runDesktop(dir: string, remote?: RemoteHost) {
         try {
             await api.start({ recoverBindings: true });
             await remote?.start();
-            close = await listenDesktop(api, key, stop, (state) => remote?.power(state));
+            close = await listenDesktop(api, key, stop, remote);
             process.stdout.write('ready\n');
             await stopped;
         } finally {

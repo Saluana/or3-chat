@@ -22,7 +22,7 @@ export type Caller =
 export interface Proven {
     /** Signed by the device's sending key, over this exact request, and never seen before. */
     signed?: boolean;
-    /** Agreed to with a fresh passkey, for this exact request. */
+    /** Agreed to with a fresh passkey, or in a macOS prompt, for this exact request. */
     approved?: boolean;
 }
 

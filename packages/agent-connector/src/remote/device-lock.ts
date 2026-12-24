@@ -19,13 +19,18 @@ const slowHash = (pin: string, salt: string) => new Promise<Buffer>((resolve, re
 /** A clock that was set back by more than this ends the unlocked time. */
 const CLOCK_SLACK_MS = 60_000;
 
+/** macOS asks the person at this computer. True only for a yes. */
+type AskMac = (origin: string, signal?: AbortSignal) => Promise<boolean>;
+
 export class DeviceLock {
     #store: JournalStore;
     #ticks: () => number;
     #changed: (deviceId: string) => void;
+    #askMac: AskMac;
     #sends = new Map<string, { at: number; tick: number }>();
     /** `ticks` only ever goes forward, whatever happens to the clock on the wall. */
-    constructor(store: JournalStore, changed: (deviceId: string) => void, ticks = () => performance.now()) {
+    constructor(store: JournalStore, changed: (deviceId: string) => void, ticks = () => performance.now(), askMac: AskMac = async () => false) {
+        this.#askMac = askMac;
         this.#store = store;
         this.#changed = changed;
         this.#ticks = ticks;
@@ -56,7 +61,7 @@ export class DeviceLock {
     }
     /** For one connection. Its challenges and approvals are worth nothing on another one. */
     challenges(deviceId: string) {
-        return new Challenges(this.#store, this, deviceId, this.#ticks, () => this.#changed(deviceId));
+        return new Challenges(this.#store, this, deviceId, this.#ticks, () => this.#changed(deviceId), this.#askMac);
     }
 }
 
@@ -68,9 +73,11 @@ export class Challenges {
     #deviceId: string;
     #ticks: () => number;
     #changed: () => void;
+    #askMac: AskMac;
     #open = new Map<string, Open>();
     #approved = new Map<string, { request: string; endsAt: number }>();
-    constructor(store: JournalStore, lock: DeviceLock, deviceId: string, ticks: () => number, changed: () => void) {
+    constructor(store: JournalStore, lock: DeviceLock, deviceId: string, ticks: () => number, changed: () => void, askMac: AskMac) {
+        this.#askMac = askMac;
         this.#store = store;
         this.#lock = lock;
         this.#deviceId = deviceId;
@@ -109,16 +116,14 @@ export class Challenges {
         });
     }
     /** `approval` is good for one request, the one that was asked about. */
-    async answer(challengeId: string, answer: ChallengeAnswer): Promise<{ approval?: string } | ChallengeRefusal> {
+    async answer(challengeId: string, answer: ChallengeAnswer, signal?: AbortSignal): Promise<{ approval?: string } | ChallengeRefusal> {
         const open = this.#open.get(challengeId);
         // Used up whatever comes next.
         this.#open.delete(challengeId);
         const device = this.#store.linkedDevice(this.#deviceId);
         if (!device || device.wrongPins >= PIN_TRIES) return 'blocked';
         if (!open || open.endsAt <= this.#ticks()) return 'challenge_expired';
-        const refused = open.purpose.purpose === 'setup' ? await this.setUp(device, open, answer)
-            : answer.kind === 'pin' ? open.purpose.purpose === 'approve' ? 'passkey_required' : await this.checkPin(answer.pin)
-            : await this.checkPasskey(device, open, answer.response);
+        const refused = await this.check(device, open, answer, signal);
         if (refused) return refused;
         // Linked, allowed and answered in time are asked again: checking took a moment.
         const now = this.#store.linkedDevice(this.#deviceId);
@@ -148,7 +153,7 @@ export class Challenges {
             this.#changed();
         }
     }
-    private async setUp({ origin }: LinkedDeviceRecord, { challenge }: Open, answer: ChallengeAnswer): Promise<ChallengeRefusal | undefined> {
+    private async setUp({ origin }: LinkedDeviceRecord, { challenge }: Open, answer: Exclude<ChallengeAnswer, { kind: 'mac' }>): Promise<ChallengeRefusal | undefined> {
         let method: UnlockMethod;
         if (answer.kind === 'pin') {
             if (isEasyPin(answer.pin)) return 'pin_too_easy';
@@ -178,6 +183,17 @@ export class Challenges {
             device.wrongPins = 0;
         });
         return saved ? undefined : 'challenge_expired';
+    }
+    private check(device: LinkedDeviceRecord, open: Open, answer: ChallengeAnswer, signal?: AbortSignal) {
+        if (answer.kind === 'mac') return this.checkMac(device, open, signal);
+        if (open.purpose.purpose === 'setup') return this.setUp(device, open, answer);
+        if (answer.kind === 'passkey') return this.checkPasskey(device, open, answer.response);
+        return open.purpose.purpose === 'approve' ? 'passkey_required' : this.checkPin(answer.pin);
+    }
+    /** Whatever the page says, only the answer from macOS counts. Approving has its own question. */
+    private async checkMac({ origin, method }: LinkedDeviceRecord, { purpose }: Open, signal?: AbortSignal): Promise<ChallengeRefusal | undefined> {
+        if (method?.kind !== 'mac' || purpose.purpose !== 'unlock') return 'passkey_failed';
+        return await this.#askMac(origin, signal) ? undefined : 'not_confirmed';
     }
     private async checkPin(pin: string): Promise<ChallengeRefusal | undefined> {
         let method: UnlockMethod | undefined;

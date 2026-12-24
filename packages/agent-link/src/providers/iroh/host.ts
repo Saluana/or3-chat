@@ -4,7 +4,7 @@ import type { Connection, Endpoint as IrohEndpoint, Incoming, WatchHandle } from
 import { LinkError } from '../../contract/errors.ts';
 import type { HostProvider, MessagePipe, Route, RunningHost } from '../../contract/provider.ts';
 import { MAX_WIRE_BYTES, messagePipe } from './pipe.ts';
-import { makeRoute, relayAddress } from './route.ts';
+import { DEVELOPMENT_RELAYS, makeRoute, relayAddress } from './route.ts';
 
 const ALPN = new TextEncoder().encode('or3/agent-link/1');
 const MAX_CONNECTIONS = 64;
@@ -17,8 +17,8 @@ const SOON_MS = 10 * 60_000;
 export interface IrohHostOptions {
     /** Dedicated 32-byte iroh identity, loaded from the connector's protected store. */
     secretKey: Uint8Array;
-    /** Omit only in development. */
-    relayUrl?: string;
+    /** Our own relay's address, or `development` for iroh's public ones. */
+    relayUrl: string;
     onRouteChange?: (route: Route) => void;
 }
 
@@ -78,7 +78,7 @@ export function createIrohHostProvider(options: IrohHostOptions): HostProvider {
         async start(): Promise<RunningHost> {
             if (options.secretKey.byteLength !== 32) throw new LinkError('protocol_error');
             const { Endpoint, RelayMode } = await import('@number0/iroh');
-            const ownRelay = options.relayUrl === undefined ? undefined : relayAddress(options.relayUrl);
+            const ownRelay = options.relayUrl === DEVELOPMENT_RELAYS ? undefined : relayAddress(options.relayUrl);
             // A real copy: `slice` on a Buffer would share the caller's memory, which it wipes.
             const secretKey = new Uint8Array(options.secretKey);
             function bind() {

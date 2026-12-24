@@ -5,7 +5,7 @@
 import { hasShape, isOneOf, isText, ProtocolError, type Check } from './check.ts';
 import { MAX_ROUTE_BYTES } from './limits.ts';
 
-export type ProviderId = 'iroh' | 'memory' | 'cloudflare' | 'tailscale';
+export type ProviderId = 'iroh' | 'this-mac' | 'memory' | 'cloudflare' | 'tailscale';
 export type PipeEnd = 'closed' | 'lost' | 'refused';
 
 /** A two-way, ordered pipe of whole messages. It promises delivery order, never trust. */
@@ -19,6 +19,8 @@ export interface MessagePipe {
      * so the last messages may not have arrived. `refused`: the other end would not take it.
      */
     readonly closed: Promise<PipeEnd>;
+    /** The web address of the page at the other end, when the Mac app itself vouches for it. */
+    readonly origin?: string;
     /** Safe to call twice. Messages already accepted by `send` still go out first. */
     close(): void;
 }
@@ -48,7 +50,7 @@ export interface Route {
     data: string;
 }
 
-export const isProviderId: Check<ProviderId> = isOneOf('iroh', 'memory', 'cloudflare', 'tailscale');
+export const isProviderId: Check<ProviderId> = isOneOf('iroh', 'this-mac', 'memory', 'cloudflare', 'tailscale');
 
 export function isRoute(value: unknown): value is Route {
     return hasShape(value, {

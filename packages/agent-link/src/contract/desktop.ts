@@ -5,6 +5,8 @@
  */
 import { hasShape, isBoolean, isCount, isId, isObject, isOneOf, isText } from './check.ts';
 import { isRequestPath, type RequestMethod } from './frames.ts';
+import { MAX_MESSAGE_BYTES } from './limits.ts';
+import type { PipeEnd } from './provider.ts';
 
 export const DESKTOP_BRIDGE_KEY = '__OR3_DESKTOP__';
 export const DESKTOP_BRIDGE_VERSION = 1;
@@ -82,23 +84,33 @@ export const isApiEvent = (value: unknown): value is ApiEvent =>
  */
 export interface HostPrompt {
     id: string;
-    kind: 'install' | 'allow_device' | 'device_approvals' | 'take_over';
+    kind: 'install' | 'allow_device' | 'device_approvals' | 'take_over'
+        /** Let the workspace window use agents. No other device is involved. */
+        | 'allow_site'
+        /** macOS asks for Touch ID, a watch or the Mac's password. */
+        | 'unlock'
+        /** The shell shows the action and then asks the same way. */
+        | 'approve';
     title: string;
     message: string;
     /** The button that says yes. */
     confirm: string;
     cancel: string;
+    /** The address of the page this is about. The shell answers only while that page is in front. */
+    origin?: string;
     expiresAt?: number;
 }
+/** One action an agent wants a yes for, as a dialog shows it. */
+export interface ApprovalQuestion { agent: string; action: string; target: string; summary: string; choice: string }
 export const isHostPrompt = (value: unknown): value is HostPrompt =>
     hasShape(value, {
         id: isId,
-        kind: isOneOf('install', 'allow_device', 'device_approvals', 'take_over'),
+        kind: isOneOf('install', 'allow_device', 'device_approvals', 'take_over', 'allow_site', 'unlock', 'approve'),
         title: isText(200),
-        message: isText(1000, 0),
+        message: isText(4000, 0),
         confirm: isText(40),
         cancel: isText(40),
-    }, { expiresAt: isCount });
+    }, { expiresAt: isCount, origin: isOrigin });
 
 /**
  * The private socket between shell and connector: one JSON object per line, UTF-8, at most
@@ -113,13 +125,24 @@ export type SocketFromShell =
     | { type: 'subscribe'; id: number; from: 'window' | 'shell'; after?: number }
     | { type: 'unsubscribe'; id: number }
     /** The computer is about to sleep, or woke up. */
-    | { type: 'power'; state: 'sleeping' | 'awake' };
+    | { type: 'power'; state: 'sleeping' | 'awake' }
+    /** The relay of the OR3 server this Mac uses. Without one, no other device can be linked. */
+    | { type: 'relay'; url?: string }
+    /** The workspace window wants to talk. `origin` is the page's address, which the shell looked up itself. */
+    | { type: 'pipe.open'; id: number; origin: string }
+    /** One frame, as base64. See `providers/this-mac/pipe.ts`. */
+    | { type: 'pipe.data'; id: number; data: string }
+    | { type: 'pipe.close'; id: number; reason: PipeEnd };
 export type SocketFromConnector =
     | { type: 'hello'; version: typeof DESKTOP_BRIDGE_VERSION }
     | { type: 'response'; id: number; status: number; body: unknown }
     | { type: 'event'; id: number; item: ApiEvent }
-    | { type: 'unsubscribed'; id: number };
+    | { type: 'unsubscribed'; id: number }
+    | { type: 'pipe.data'; id: number; data: string }
+    | { type: 'pipe.close'; id: number; reason: PipeEnd };
 
+/** The largest pipe frame, one byte more than a message, as base64. */
+const MAX_PIPE_TEXT = Math.ceil((MAX_MESSAGE_BYTES + 1) / 3) * 4;
 const isMethod = isOneOf('GET', 'POST', 'PATCH', 'DELETE');
 const isFrom = isOneOf('window', 'shell');
 const isVersion = (value: unknown): value is typeof DESKTOP_BRIDGE_VERSION => value === DESKTOP_BRIDGE_VERSION;
@@ -129,9 +152,14 @@ export const isSocketFromShell = (value: unknown): value is SocketFromShell =>
         { body: (_body): _body is unknown => true }) ||
     hasShape(value, { type: isOneOf('abandon', 'unsubscribe'), id: isCount }) ||
     hasShape(value, { type: isOneOf('subscribe'), id: isCount, from: isFrom }, { after: isCount }) ||
-    hasShape(value, { type: isOneOf('power'), state: isOneOf('sleeping', 'awake') });
+    hasShape(value, { type: isOneOf('power'), state: isOneOf('sleeping', 'awake') }) ||
+    hasShape(value, { type: isOneOf('relay') }, { url: isText(300) }) ||
+    hasShape(value, { type: isOneOf('pipe.open'), id: isCount, origin: isOrigin }) ||
+    hasShape(value, { type: isOneOf('pipe.data'), id: isCount, data: isText(MAX_PIPE_TEXT) }) ||
+    hasShape(value, { type: isOneOf('pipe.close'), id: isCount, reason: isOneOf('closed', 'lost', 'refused') });
 
-const isOrigin = (value: unknown): value is string => {
+/** An OR3 server's address: https, or http on this Mac itself. */
+export const isOrigin = (value: unknown): value is string => {
     if (typeof value !== 'string' || value.length > 200) return false;
     try {
         const url = new URL(value);

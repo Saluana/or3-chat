@@ -47,6 +47,8 @@ const MAX_LINKED_DEVICES = 32;
 
 export type UnlockMethod =
     | { kind: 'pin'; salt: string; hash: string }
+    /** macOS asks. Only for the workspace window on this same computer. */
+    | { kind: 'mac' }
     | { kind: 'passkey'; id: string; publicKey: string; counter: number; transports?: string[] };
 export interface LinkedDeviceRecord {
     deviceId: string;
@@ -58,6 +60,8 @@ export interface LinkedDeviceRecord {
     /** The one address its passkeys work on. */
     origin: string;
     agentIds: string[];
+    /** Every agent connected here, also ones added later. `agentIds` counts again once somebody chooses. */
+    allAgents?: true;
     approvals: boolean;
     lockReading: boolean;
     linkedAt: number;

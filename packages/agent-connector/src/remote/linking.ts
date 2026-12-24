@@ -2,13 +2,14 @@
 import { randomUUID, timingSafeEqual } from 'node:crypto';
 import {
     encodeLinkMessage, LINK_OFFER_MS, parseLinkFromDevice, toBase64Url,
-    type LinkFromHost, type LinkOffer, type LinkRefusal, type LinkStatus, type Route,
+    type LinkFromDevice, type LinkFromHost, type LinkOffer, type LinkRefusal, type LinkStatus, type MessagePipe, type Route,
 } from '../../../agent-link/src/contract/index.ts';
 import type { Visitor } from '../../../agent-link/src/secure/channel.ts';
 import { commitTo, random, sixDigits } from '../../../agent-link/src/secure/code.ts';
 import type { HostPrompts } from '../server/host-prompts.ts';
 import type { JournalStore } from '../storage/index.ts';
 import { askOnHost } from './host-question.ts';
+import type { MacQuestions } from './mac-questions.ts';
 import { readSendingKey } from './signed-send.ts';
 
 /** How long the device may take for each step that no person is part of. */
@@ -23,6 +24,90 @@ export async function inTime<T>(work: Promise<T>, ms = STEP_MS): Promise<T> {
         return await Promise.race([work, late]);
     } finally {
         clearTimeout(timer);
+    }
+}
+
+/** The device at the other end while it is being linked. */
+class LinkLine {
+    readonly pipe: MessagePipe;
+    readonly hash: Uint8Array;
+    #reader: AsyncIterator<Uint8Array>;
+    constructor(pipe: MessagePipe, hash: Uint8Array) {
+        this.pipe = pipe;
+        this.hash = hash;
+        this.#reader = pipe.messages[Symbol.asyncIterator]();
+    }
+    send = (message: LinkFromHost) => inTime(this.pipe.send(encodeLinkMessage(message)));
+    refuse = async (reason: LinkRefusal) => {
+        await this.send({ type: 'link.result', allowed: false, reason }).catch(() => {});
+        this.pipe.close();
+    };
+    next = async () => {
+        const message = await inTime(this.#reader.next());
+        if (message.done) throw Error('link_ended');
+        return parseLinkFromDevice(message.value);
+    };
+    /** It said something out of turn, or it is gone. */
+    left = () => this.#reader.next().then(() => {}, () => {});
+}
+type Hello = Extract<LinkFromDevice, { type: 'link.hello' }>;
+/** Both ends show their hidden numbers, which gives the six digits. */
+async function compareNumbers({ hash, send, next }: LinkLine, hello: Hello, hostName: string) {
+    const nonce = random(32);
+    await send({ type: 'link.commit', commitment: await commitTo(hash, nonce) });
+    const reply = await next();
+    if (reply.type !== 'link.nonce') throw Error('link_ended');
+    await send({ type: 'link.reveal', nonce, hostName });
+    return sixDigits(hash, hello, nonce, reply.nonce);
+}
+export const connectedAgents = (store: JournalStore, ownerId: string) =>
+    store.listBindings(ownerId).filter(({ status }) => status !== 'disconnected').map(({ id }) => id);
+
+/**
+ * The workspace window of the Mac app asks to use the agents on this same computer. The shell connects
+ * both ends and says which address the page has, so there is no offer and no code to compare.
+ */
+export async function linkSite(
+    { pipe, hash, peerKey, origin }: Extract<Visitor, { purpose: 'link' }>, site: string | undefined,
+    { store, ownerId, mac, linked }: { store: JournalStore; ownerId: string; mac: MacQuestions; linked(): void },
+) {
+    const line = new LinkLine(pipe, hash);
+    const stop = new AbortController();
+    try {
+        const hello = await line.next();
+        if (hello.type !== 'link.hello' || origin !== site || !readSendingKey(hello.sendingKey)) return await line.refuse('link_refused');
+        await compareNumbers(line, hello, store.getHostState().hostName);
+        void line.left().then(() => stop.abort());
+        const { host } = new URL(origin);
+        const allowed = await mac.ask({
+            kind: 'allow_site', title: `Let ${host} use the agents on this Mac?`,
+            message: 'Its pages could then read your agent chats, and send messages while unlocked. Only allow a server you trust.',
+            confirm: 'Allow', cancel: 'Don’t allow', origin,
+        }, stop.signal);
+        if (!allowed) return await line.refuse('link_refused');
+        const state = store.getHostState();
+        if (state.paused || !state.userEnabled) return await line.refuse('remote_off');
+        store.setToggles({ instanceEnabled: true });
+        // Whoever used this server here before, perhaps with another account, is replaced.
+        for (const device of store.linkedDevices())
+            if (device.method?.kind === 'mac' && device.origin === origin) store.removeLinkedDevice(device.deviceId);
+        const deviceId = randomUUID();
+        store.addLinkedDevice({
+            deviceId, name: `OR3 on this Mac · ${host}`.slice(0, 80), readingKey: toBase64Url(peerKey), sendingKey: hello.sendingKey, origin,
+            agentIds: connectedAgents(store, ownerId), allAgents: true, approvals: true, lockReading: false, linkedAt: store.now(), generation: 1, wrongPins: 0,
+            method: { kind: 'mac' },
+        });
+        try {
+            await line.send({ type: 'link.result', allowed: true, deviceId });
+        } catch {
+            store.removeLinkedDevice(deviceId);
+            return;
+        } finally {
+            linked();
+        }
+        pipe.close();
+    } catch {
+        await line.refuse('link_refused');
     }
 }
 
@@ -75,17 +160,8 @@ export class Linking {
 
     async receive({ pipe, hash, peerKey, origin }: Extract<Visitor, { purpose: 'link' }>) {
         const { store, prompts, ownerId, waiting } = this.#options;
-        const reader = pipe.messages[Symbol.asyncIterator]();
-        const send = (message: LinkFromHost) => inTime(pipe.send(encodeLinkMessage(message)));
-        const refuse = async (reason: LinkRefusal) => {
-            await send({ type: 'link.result', allowed: false, reason }).catch(() => {});
-            pipe.close();
-        };
-        const next = async () => {
-            const message = await inTime(reader.next());
-            if (message.done) throw Error('link_ended');
-            return parseLinkFromDevice(message.value);
-        };
+        const line = new LinkLine(pipe, hash);
+        const { send, refuse, next } = line;
         let mine: Open | undefined;
         try {
             const hello = await next();
@@ -102,17 +178,12 @@ export class Linking {
             }
             if (!readSendingKey(hello.sendingKey)) throw Error('unusable_key');
 
-            const hostNonce = random(32);
-            await send({ type: 'link.commit', commitment: await commitTo(hash, hostNonce) });
-            const reply = await next();
-            if (reply.type !== 'link.nonce') throw Error('link_ended');
-            await send({ type: 'link.reveal', nonce: hostNonce, hostName: store.getHostState().hostName });
-            const code = await sixDigits(hash, hello, hostNonce, reply.nonce);
+            const code = await compareNumbers(line, hello, store.getHostState().hostName);
             if (stop.signal.aborted) return await refuse(stop.signal.reason === 'offer_expired' ? 'offer_expired' : 'link_refused');
             this.set({ phase: 'code', offerId: offer.offerId, deviceName: hello.deviceName, code, endsAt: offer.endsAt });
 
             // The device has nothing more to say. Anything from it, or its leaving, ends this.
-            void reader.next().then(() => {}, () => {}).then(() => this.#current === current && this.end('cancelled'));
+            void line.left().then(() => this.#current === current && this.end('cancelled'));
             const allowed = await askOnHost({ prompts, store, waiting }, {
                 kind: 'allow_device', title: `Let “${hello.deviceName}” chat with your agents?`,
                 message: `${code}\n\nOnly allow it if your device shows the same numbers and you use OR3 at ${new URL(origin).host}.`, confirm: 'Allow', cancel: 'Cancel',
@@ -133,7 +204,7 @@ export class Linking {
             const deviceId = randomUUID();
             store.addLinkedDevice({
                 deviceId, name: hello.deviceName, readingKey: toBase64Url(peerKey), sendingKey: hello.sendingKey, origin,
-                agentIds: store.listBindings(ownerId).filter(({ status }) => status !== 'disconnected').map(({ id }) => id),
+                agentIds: connectedAgents(store, ownerId),
                 approvals: false, lockReading: false, linkedAt: store.now(), generation: 1, wrongPins: 0,
             });
             clearTimeout(current.timer);

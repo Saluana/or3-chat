@@ -62,6 +62,8 @@ export interface ApiResult { status: number; body: unknown }
 
 /** Linking and linked devices. Supplied by the code that owns the secure channel. */
 export interface LinkControl {
+    /** False while the OR3 server has no relay: then no other device can be linked. */
+    readonly available: boolean;
     status(): LinkStatus;
     start(): Promise<LinkStatus>;
     cancel(): LinkStatus;
@@ -347,7 +349,7 @@ export class AgentApi {
     private readHost(path: string) {
         if (path === '/api/installs') return { installs: this.#installs.list() };
         if (path === '/api/prompts') return { prompts: this.prompts.list() };
-        if (path === '/api/link') return { link: this.link?.status() ?? { phase: 'off' } };
+        if (path === '/api/link') return { link: this.link?.status() ?? { phase: 'off' }, available: this.link?.available ?? false };
         if (path === '/api/devices') return { devices: this.link?.devices() ?? [] };
     }
     private control(key: string, work: () => Promise<void> | void) {

@@ -9,6 +9,9 @@ export class AsyncQueue<T> implements AsyncIterable<T> {
     constructor(limit = Infinity) {
         this.#limit = limit;
     }
+    get size() {
+        return this.#items.length;
+    }
     get ended() {
         return this.#ended;
     }

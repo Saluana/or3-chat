@@ -4,10 +4,12 @@
  */
 import {
     encodeFrame, hashRequest, LinkError, linkErrorText, matchAction, MAX_CONNECTIONS_PER_DEVICE, toBase64Url,
-    type ActionName, type ByeReason, type Caller, type HostProvider, type LinkedDevice, type LinkedDeviceChange, type LinkStatus, type LockState, type MessagePipe,
-    type Route, type RunningHost,
+    type ActionName, type ApprovalQuestion, type ByeReason, type Caller, type HostProvider, type LinkedDevice, type LinkedDeviceChange, type LinkErrorCode, type LinkStatus, type LockState, type MessagePipe,
+    type RequestMethod, type Route, type RunningHost,
 } from '../../../agent-link/src/contract/index.ts';
 import { createIrohHostProvider } from '../../../agent-link/src/providers/iroh/host.ts';
+import { readRelaySetting } from '../../../agent-link/src/providers/iroh/route.ts';
+import { createThisMacHost, type ThisMacHost } from '../../../agent-link/src/providers/this-mac/host.ts';
 import { answer, type Visitor } from '../../../agent-link/src/secure/channel.ts';
 import type { StaticKey } from '../../../agent-link/src/secure/noise.ts';
 import { connectBytes } from '../../../agent-link/src/secure/proof.ts';
@@ -19,7 +21,8 @@ import { remoteClosed, type HostAuthority } from '../trust/index.ts';
 import { DeviceLock } from './device-lock.ts';
 import { channelKey, networkKey } from './host-keys.ts';
 import { askOnHost } from './host-question.ts';
-import { inTime, Linking } from './linking.ts';
+import { connectedAgents, inTime, Linking, linkSite } from './linking.ts';
+import { MacQuestions } from './mac-questions.ts';
 import { isSigned, isSignedBy } from './signed-send.ts';
 
 /** Strangers who know the address can knock. This many at once, and no more. */
@@ -31,10 +34,13 @@ const SENDS: ReadonlySet<ActionName | undefined> = new Set<ActionName>(['sendMes
 const STILL_THERE_MS = 2_000;
 /** Time for a last word to reach the devices before the door closes. */
 const GOODBYE_MS = 1_000;
+/** A reload comes back sooner than this. Signing out or closing the window doesn't, and locks. */
+const WINDOW_GONE_MS = 10_000;
 
 export interface RemoteHostOptions {
-    /** OR3's own relay. Without it, iroh's public development relays: made-up messages only. */
+    /** The relay other devices meet this computer on. Without one, none can be linked. See `readRelaySetting`. */
     relayUrl?: string;
+    windowGoneMs?: number;
     /** Nobody can show a dialog, so a question waits for `allowInTerminal`. Say so on this terminal. */
     onTerminalQuestion?(): void;
     /** Another way to be reached, for tests. */
@@ -46,6 +52,10 @@ export interface RemoteHostOptions {
 /** Pass `link` to the connector's API. Start it after the API, and stop it before. */
 export interface RemoteHost {
     link: NonNullable<AgentApiOptions['link']>;
+    /** Where the Mac app's shell connects its workspace window. */
+    readonly window: ThisMacHost;
+    /** The OR3 server this Mac uses names its relay. An address given at the start wins. */
+    relay(url: string | undefined): void;
     start(): Promise<void>;
     /** The computer is about to sleep, or woke up. */
     power(state: 'sleeping' | 'awake'): void;
@@ -53,14 +63,25 @@ export interface RemoteHost {
 }
 export function createRemoteHost(options: RemoteHostOptions = {}): RemoteHost {
     let remote: Remote | undefined;
+    const window = createThisMacHost();
+    let relayUrl = readRelaySetting(options.relayUrl);
+    const fixed = relayUrl !== undefined;
     return {
-        link: (context) => (remote = new Remote(options, context)),
+        window,
+        link: (context) => (remote = new Remote(options, context, window, relayUrl)),
+        relay(url) {
+            if (fixed) return;
+            relayUrl = readRelaySetting(url);
+            remote?.relay(relayUrl);
+        },
         start: async () => remote?.open(),
         power: (state) => void (state === 'sleeping' && remote?.sleeping()),
         stop: async () => remote?.stop(),
     };
 }
 
+const isRefused = ({ status, body }: { status: number; body: unknown }, code: LinkErrorCode) =>
+    status === 403 && (body as { code?: string } | null)?.code === code;
 /** The time left moves by itself. Only a new state, or a new end, is news. */
 const news = (lock: LockState) => JSON.stringify(
     lock.state === 'unlocked' ? { ...lock, remainingMs: 0, until: Math.round(lock.until / 10_000) } : lock);
@@ -86,13 +107,21 @@ class Remote implements LinkControl {
     #failures = 0;
     #retryAt = 0;
     #idleSince?: number;
-    constructor(options: RemoteHostOptions, { store, authority, prompts, api }: Parameters<RemoteHost['link']>[0]) {
+    #relayUrl?: string;
+    #window: ThisMacHost;
+    #windowRunning?: Promise<RunningHost>;
+    #mac: MacQuestions;
+    #gone = new Map<string, NodeJS.Timeout>();
+    constructor(options: RemoteHostOptions, { store, authority, prompts, api }: Parameters<RemoteHost['link']>[0], window: ThisMacHost, relayUrl?: string) {
+        this.#window = window;
+        this.#relayUrl = relayUrl;
+        this.#mac = new MacQuestions(prompts, () => store.now(), options.ticks ?? (() => performance.now()));
         this.#options = options;
         this.#store = store;
         this.#authority = authority;
         this.#prompts = prompts;
         this.#api = api;
-        this.#lock = new DeviceLock(store, (deviceId) => this.tellLock(deviceId), options.ticks);
+        this.#lock = new DeviceLock(store, (deviceId) => this.tellLock(deviceId), options.ticks, (origin, signal) => this.#mac.unlock(origin, signal));
         this.#linking = new Linking({
             store, prompts, ownerId: api.ownerId, waiting: options.onTerminalQuestion, changed: () => this.changed('link'),
         });
@@ -101,7 +130,31 @@ class Remote implements LinkControl {
     // Being reachable
     open() {
         this.#ready = true;
+        this.#windowRunning ??= (async () => {
+            this.#key ??= channelKey(this.#store);
+            await this.#key;
+            const running = await this.#window.start();
+            void this.listen(running, this.#window.id);
+            return running;
+        })();
+        this.#windowRunning.catch(() => {});
         this.refresh();
+    }
+    /** Devices find the new one through their OR3 server, so their links stay. */
+    relay(url: string | undefined) {
+        if (url === this.#relayUrl) return;
+        this.#relayUrl = url;
+        this.#linking.end('cancelled');
+        this.#failures = this.#retryAt = 0;
+        const running = this.#running;
+        this.#running = undefined;
+        if (running) this.#closing = running.stop().catch(() => {});
+        this.changed('link');
+        this.refresh();
+    }
+    /** Other devices can be linked at all. */
+    get available() {
+        return this.#relayUrl !== undefined || this.#options.provider !== undefined;
     }
     async stop() {
         this.#ready = false;
@@ -114,11 +167,15 @@ class Remote implements LinkControl {
         if (live.length) await Promise.race([
             Promise.all(live.map(({ pipe }) => pipe.closed)), new Promise((resolve) => setTimeout(resolve, GOODBYE_MS)),
         ]);
+        for (const timer of this.#gone.values()) clearTimeout(timer);
         await running?.stop();
+        await (await this.#windowRunning?.catch(() => undefined))?.stop();
+        this.#windowRunning = undefined;
         await this.#closing;
     }
     private get wanted() {
-        return this.#ready && (this.#linking.active || (!remoteClosed(this.#store) && this.#store.linkedDevices().length > 0));
+        return this.#ready && this.available && (this.#linking.active || (!remoteClosed(this.#store) &&
+            this.#store.linkedDevices().some(({ method }) => method?.kind !== 'mac')));
     }
     refresh() {
         for (const live of this.#live) this.tell(live);
@@ -135,13 +192,20 @@ class Remote implements LinkControl {
         if (this.#running) return Promise.resolve(this.#running);
         const mine = this.#starting ??= (async () => {
             await this.#closing;
+            const relayUrl = this.#relayUrl;
+            if (!this.available) throw new LinkError('no_relay');
             const secretKey = networkKey(this.#store);
-            const { provider = (keys) => createIrohHostProvider({ ...keys, relayUrl: this.#options.relayUrl }) } = this.#options;
+            const { provider = (keys) => createIrohHostProvider({ ...keys, relayUrl: relayUrl! }) } = this.#options;
             try {
                 this.#key ??= channelKey(this.#store);
                 await this.#key;
                 const chosen = provider({ secretKey, onRouteChange: (route) => { for (const { session } of this.#live) session.route(route); } });
                 const running = await chosen.start();
+                if (relayUrl !== this.#relayUrl) {
+                    // It moved in the meantime.
+                    await running.stop();
+                    throw new LinkError('host_unreachable');
+                }
                 this.#failures = 0;
                 this.#running = running;
                 void this.listen(running, chosen.id);
@@ -180,12 +244,18 @@ class Remote implements LinkControl {
         }
         if (!this.#ready) return visitor.pipe.close();
         // Both end by themselves, so strangers in here still count as handshakes.
-        if (visitor.purpose === 'link') await this.#linking.receive(visitor);
-        else await this.serve(visitor);
+        if (visitor.purpose === 'connect') return this.serve(visitor, provider, pipe.origin);
+        if (provider !== 'this-mac') return this.#linking.receive(visitor);
+        await linkSite(visitor, pipe.origin, {
+            store: this.#store, ownerId: this.#api.ownerId, mac: this.#mac, linked: () => {
+                this.#authority.refreshSessions();
+                this.changed('devices');
+            },
+        });
     }
 
     // One connection
-    private async serve({ pipe, peerKey, hash, signature }: Extract<Visitor, { purpose: 'connect' }>) {
+    private async serve({ pipe, peerKey, hash, signature }: Extract<Visitor, { purpose: 'connect' }>, provider: Route['provider'], site?: string) {
         const store = this.#store;
         const away = async (reason: ByeReason) => {
             await inTime(pipe.send(encodeFrame({ type: 'bye', reason }))).catch(() => {});
@@ -202,8 +272,12 @@ class Remote implements LinkControl {
         }
         let device: LinkedDeviceRecord | undefined;
         try {
-            const closed = remoteClosed(store);
             device = store.linkedDevices().find((item) => item.readingKey === readingKey);
+            // The workspace window's key counts only inside that window, on the address it was allowed for.
+            // Copied to another computer, or used from there, it opens nothing. The same the other way round.
+            const isWindow = device?.method?.kind === 'mac';
+            if (device && (isWindow !== (provider === 'this-mac') || (isWindow && device.origin !== site))) return away('removed');
+            const closed = remoteClosed(store, device);
             if (closed) return away(closed);
             // The right reading key without the browser it belongs to is a stolen one.
             if (!device || !isSignedBy(device.sendingKey, connectBytes(hash), signature)) return away('removed');
@@ -218,9 +292,9 @@ class Remote implements LinkControl {
             kind: 'device', deviceId,
             access: () => {
                 const now = store.linkedDevice(deviceId);
-                if (!now || now.generation !== generation || remoteClosed(store)) return;
-                const { agentIds, approvals, lockReading } = now;
-                return { agentIds, approvals, lockReading, unlocked: this.#lock.isUnlocked(now), needsSetup: !now.method };
+                if (!now || now.generation !== generation || remoteClosed(store, now)) return;
+                const { approvals, lockReading } = now;
+                return { agentIds: this.agentsFor(now), approvals, lockReading, unlocked: this.#lock.isUnlocked(now), needsSetup: !now.method };
             },
         };
         const client = this.#api.connect(caller);
@@ -234,7 +308,12 @@ class Remote implements LinkControl {
                     const now = store.linkedDevice(deviceId);
                     const signed = !!now && await isSigned(store, toBase64Url((await this.#key!).publicKey), now, { method, path, body }, proof);
                     const approved = challenges.wasApproved(approval, await hashRequest(method, path, body));
-                    const result = await client.request({ method, path, body, signal, proven: { signed, approved } });
+                    let result = await client.request({ method, path, body, signal, proven: { signed, approved } });
+                    if (now?.method?.kind === 'mac' && signed && isRefused(result, 'passkey_required')) {
+                        const refused = await this.askMacToApprove(now, method, path, body, signal);
+                        result = refused ? { status: 403, body: { code: refused, message: linkErrorText(refused, hostName) } }
+                            : await client.request({ method, path, body, signal, proven: { signed, approved: true } });
+                    }
                     const after = store.linkedDevice(deviceId);
                     if (signed && result.status === 200 && after && SENDS.has(matchAction(method, path, body)?.name) &&
                         this.#lock.isUnlocked(after)) this.#lock.extend(deviceId);
@@ -253,19 +332,51 @@ class Remote implements LinkControl {
                 }
             },
             challenge: (purpose) => challenges.ask(purpose),
-            answer: (challengeId, reply) => challenges.answer(challengeId, reply),
+            answer: (challengeId, reply, signal) => challenges.answer(challengeId, reply, signal),
             ended: () => {
                 untrack();
                 client.close();
                 this.#live.delete(live);
+                if (provider === 'this-mac') this.windowLeft(deviceId);
                 this.changed('devices');
             },
         });
+        clearTimeout(this.#gone.get(deviceId));
         const live: Live = { session, pipe, deviceId, readingKey, told: news(lock) };
         const untrack = this.#authority.trackSession({ deviceId, generation, hostGeneration, close: (reason) => session.bye(reason) });
         this.#live.add(live);
         store.touchLinkedDevice(deviceId);
         this.changed('devices');
+    }
+    /** Signing out or closing the window locks it. */
+    private windowLeft(deviceId: string) {
+        clearTimeout(this.#gone.get(deviceId));
+        const timer = setTimeout(() => {
+            this.#gone.delete(deviceId);
+            if (![...this.#live].some((live) => live.deviceId === deviceId)) this.#lock.lock(deviceId);
+        }, this.#options.windowGoneMs ?? WINDOW_GONE_MS);
+        timer.unref();
+        this.#gone.set(deviceId, timer);
+    }
+    /** The words come from the approval this computer saved, never from the page. Undefined for a yes. */
+    private async askMacToApprove(device: LinkedDeviceRecord, method: RequestMethod, path: string, body: unknown, signal: AbortSignal): Promise<LinkErrorCode | undefined> {
+        const action = matchAction(method, path, body as Record<string, unknown>);
+        // Typing yes is not the way to answer a request.
+        if (action?.name !== 'resolveApproval') return 'answer_request';
+        const asked = this.#store.getApproval(this.#api.ownerId, action.params.approval!);
+        const option = asked.options.find(({ id }) => id === (body as { optionId?: unknown } | undefined)?.optionId);
+        if (!option || asked.status !== 'pending') return 'not_confirmed';
+        // Saying no gives nothing away.
+        if (option.kind === 'deny') return;
+        const question: ApprovalQuestion = {
+            agent: this.#store.getBinding(this.#api.ownerId, asked.bindingId).displayName,
+            action: asked.action, target: asked.target, summary: asked.summary, choice: option.label,
+        };
+        const answer = this.#mac.approve(device.origin, question, signal);
+        return !answer ? 'host_only' : await answer ? undefined : 'not_confirmed';
+    }
+    private agentsFor({ allAgents, agentIds }: LinkedDeviceRecord) {
+        return allAgents ? connectedAgents(this.#store, this.#api.ownerId) : agentIds;
     }
     private tell(live: Live) {
         const device = this.#store.linkedDevice(live.deviceId);
@@ -297,6 +408,7 @@ class Remote implements LinkControl {
     }
     async start(): Promise<LinkStatus> {
         this.#store.requireEnabled();
+        if (!this.available) throw new LinkError('no_relay');
         if (!this.#ready) throw new LinkError('offer_unavailable');
         this.#linking.end('cancelled');
         const running = await this.reach().catch(() => {
@@ -312,9 +424,11 @@ class Remote implements LinkControl {
         return this.#store.linkedDevices().map((device) => this.describe(device));
     }
     private describe(device: LinkedDeviceRecord): LinkedDevice {
-        const { deviceId, name, agentIds, approvals, lockReading, linkedAt, lastUsedAt } = device;
+        const { deviceId, name, approvals, lockReading, linkedAt, lastUsedAt } = device;
+        const agentIds = this.agentsFor(device);
+        const isWindow = device.method?.kind === 'mac';
         return {
-            deviceId, name, agentIds, approvals, lockReading, linkedAt, ...(lastUsedAt !== undefined && { lastUsedAt }),
+            deviceId, name, agentIds, approvals, lockReading, linkedAt, ...(lastUsedAt !== undefined && { lastUsedAt }), ...(isWindow && { thisMac: true as const }),
             blocked: this.#lock.state(device).state === 'blocked',
             connected: [...this.#live].some((live) => live.deviceId === deviceId),
         };
@@ -329,11 +443,14 @@ class Remote implements LinkControl {
         if (change.approvals && !before.approvals && !await askOnHost(
             { prompts: this.#prompts, store: this.#store, waiting: this.#options.onTerminalQuestion }, {
                 kind: 'device_approvals', title: `Let “${before.name}” approve?`,
-                message: 'It can then agree to what your agents ask, with a fresh passkey each time.', confirm: 'Allow', cancel: 'Cancel',
+                message: `It can then agree to what your agents ask, ${before.method?.kind === 'mac' ? 'and this Mac asks you' : 'with a fresh passkey'} each time.`, confirm: 'Allow', cancel: 'Cancel',
             }, AbortSignal.timeout(5 * 60_000))) return this.describe(this.device(deviceId));
         const { agentIds, approvals, lockReading } = change;
         this.#store.changeLinkedDevice(deviceId, (device) => {
-            if (agentIds) device.agentIds = [...new Set(agentIds)];
+            if (agentIds) {
+                device.agentIds = [...new Set(agentIds)];
+                delete device.allAgents;
+            }
             if (approvals !== undefined) device.approvals = approvals;
             if (lockReading !== undefined) device.lockReading = lockReading;
             device.generation++;

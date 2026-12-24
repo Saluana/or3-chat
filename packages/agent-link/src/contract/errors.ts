@@ -15,6 +15,8 @@ const errors = {
     signature_required: 'This couldn’t be confirmed as coming from this device. Try again.',
     // Unlocking
     wrong_pin: 'That PIN isn’t right.',
+    not_confirmed: 'Not confirmed on {host}.',
+    answer_request: 'Answer with the buttons on the request.',
     pin_too_easy: 'Choose a PIN that’s harder to guess.',
     passkey_failed: 'That didn’t work. Try again.',
     challenge_expired: 'That took too long. Try again.',
@@ -24,6 +26,7 @@ const errors = {
     offer_unavailable: 'No computer is ready to link. Choose Link your device on it first.',
     link_refused: 'This device wasn’t allowed.',
     code_mismatch: 'The connection couldn’t be checked. Start linking again.',
+    no_relay: 'Linking other devices isn’t set up on your OR3 server.',
     // Connection
     removed: 'This device was removed. Link it again to continue.',
     remote_off: 'Linked devices are turned off on {host}.',

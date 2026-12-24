@@ -16,7 +16,7 @@ import { allowInTerminal, createRemoteHost } from './remote/index.ts';
 const usage =
     'Usage: or3-agent-connector start [--port NUMBER] [--print-url] | open [--print-url] | status | pause [binding-id] | resume | allow | stop-remote | unlink [binding-id] | folder PATH|default [binding-id]';
 
-/** Set for your own relay. Without it, iroh's public ones carry the sealed traffic. */
+/** Your own relay's address. `development` uses iroh's free public ones. Without it no other device can be linked. */
 const relayUrl = process.env.OR3_AGENT_RELAY_URL || undefined;
 
 export async function runCli(args: string[], runtime?: AdapterRuntime) {

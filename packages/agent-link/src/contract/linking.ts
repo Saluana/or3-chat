@@ -94,6 +94,8 @@ export interface LinkedDevice {
     agentIds: string[];
     approvals: boolean;
     lockReading: boolean;
+    /** The workspace window of the Mac app on this same computer. */
+    thisMac?: true;
     blocked: boolean;
     linkedAt: number;
     lastUsedAt?: number;

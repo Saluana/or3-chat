@@ -50,13 +50,14 @@ test('a home relay change updates the address once and keeps the host identity',
     const changes = [];
     const provider = createIrohHostProvider({
         secretKey: identity,
+        relayUrl: 'development',
         onRouteChange: (route) => changes.push(route),
     });
     const running = await provider.start();
     t.after(() => running.stop());
     assert.ok(minimal);
     const before = running.route;
-    assert.deepEqual(readRoute(before), { id, relay: first.replace('./', '/') });
+    assert.deepEqual(readRoute(before, 'development'), { id, relay: first.replace('./', '/') });
     home = null;
     notify();
     assert.equal(running.route, before);
@@ -64,7 +65,7 @@ test('a home relay change updates the address once and keeps the host identity',
     notify();
     notify();
     assert.deepEqual(changes, [running.route]);
-    assert.deepEqual(readRoute(running.route), { id, relay: second.replace('./', '/') });
+    assert.deepEqual(readRoute(running.route, 'development'), { id, relay: second.replace('./', '/') });
     await Promise.all([running.stop(), running.stop()]);
     assert.ok(stopped);
     home = first;

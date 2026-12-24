@@ -439,6 +439,8 @@ export class PretendConnector {
         const device = this.#devices.get(deviceId);
         if (!device || device.blocked) return 'blocked';
         if (!open || open.deviceId !== deviceId || open.endsAt <= Date.now()) return 'challenge_expired';
+        // Only the real Mac app has macOS to ask.
+        if (answer.kind === 'mac') return 'not_confirmed';
         if (open.purpose.purpose === 'setup') {
             if (answer.kind === 'pin' && isEasyPin(answer.pin)) return 'pin_too_easy';
             device.method = answer.kind;

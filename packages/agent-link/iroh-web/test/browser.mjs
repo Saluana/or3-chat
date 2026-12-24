@@ -14,7 +14,7 @@ import init, { Channel, new_key } from '../dist/noise.js';
 const gated = process.env.IROH_GATE === '1';
 const relayUrl =
     process.env.IROH_PUBLIC === '1'
-        ? undefined
+        ? 'development'
         : (process.env.IROH_RELAY_URL ?? 'http://127.0.0.1:' + (gated ? 24692 : 24687) + '/');
 const runs = Number(process.env.IROH_RUNS ?? 1);
 assert.ok(Number.isSafeInteger(runs) && runs >= 1);
@@ -123,14 +123,14 @@ async function gate(page) {
                 window.asked = [];
                 window.away = false;
                 window.device = createIrohDeviceProvider({
-                    relayUrl,
+                    relayUrl: () => relayUrl,
                     async beforeConnect(ids) {
                         window.asked.push(ids);
                         if (window.away) throw Error('OR3 is away');
                         await window.register(ids);
                     },
                 });
-                await createIrohDeviceProvider({ relayUrl }).connect(route, AbortSignal.timeout(3_000));
+                await createIrohDeviceProvider({ relayUrl: () => relayUrl }).connect(route, AbortSignal.timeout(3_000));
             },
             { relayUrl, route: { provider: 'iroh', version: 1, data: JSON.stringify({ id: 'd2'.repeat(32), relay: relayUrl }) } },
         ),
@@ -264,7 +264,7 @@ async function run(engine) {
         await page.evaluate(async (relayUrl) => {
             const { createIrohDeviceProvider } = await import('/src/providers/iroh/device.ts');
             window.relayUrl = relayUrl;
-            window.device = createIrohDeviceProvider({ relayUrl });
+            window.device = createIrohDeviceProvider({ relayUrl: () => relayUrl });
         }, relayUrl);
         assert(!loaded.some((url) => url.includes('/dist/')));
         await noise(page, 'XX');

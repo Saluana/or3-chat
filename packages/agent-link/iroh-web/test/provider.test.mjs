@@ -5,28 +5,41 @@ import { AsyncQueue } from '../../src/queue.ts';
 import { createIrohDeviceProvider } from '../../src/providers/iroh/device.ts';
 import { createIrohHostProvider } from '../../src/providers/iroh/host.ts';
 import { messagePipe } from '../../src/providers/iroh/pipe.ts';
-import { makeRoute, readRoute } from '../../src/providers/iroh/route.ts';
+import { makeRoute, readRelaySetting, readRoute } from '../../src/providers/iroh/route.ts';
 
 const id = 'd2'.repeat(32);
 const local = 'http://127.0.0.1:24687/';
 const home = 'https://usw1-1.relay.n0.iroh.link/';
 
 test('only the selected relay can be dialed, never a URL from an untrusted offer', () => {
-    assert.deepEqual(readRoute(makeRoute(id, home.replace('link/', 'link./'))), { id, relay: home });
+    const free = 'development';
+    assert.deepEqual(readRoute(makeRoute(id, home.replace('link/', 'link./')), free), { id, relay: home });
     assert.deepEqual(readRoute(makeRoute(id, local), local), { id, relay: local });
-    assert.throws(() => readRoute(makeRoute(id, local)));
-    assert.throws(() => readRoute(makeRoute(id, home), local));
-    assert.throws(() => readRoute(makeRoute(id, 'https://example.org/')));
+    // A relay that moved keeps the link, and an offer naming another one changes nothing.
+    assert.deepEqual(readRoute(makeRoute(id, home), local), { id, relay: local });
+    assert.deepEqual(readRoute(makeRoute(id, 'https://example.org/'), local), { id, relay: local });
+    assert.throws(() => readRoute(makeRoute(id, local), free));
+    assert.throws(() => readRoute(makeRoute(id, 'https://example.org/'), free));
+    assert.throws(() => readRoute(makeRoute(id, home), 'http://example.org/'));
     assert.throws(() => makeRoute(id, 'http://example.org/'));
     assert.throws(() => makeRoute(id, 'https://user@example.org/'));
-    assert.throws(() => readRoute(makeRoute('bad', home)));
-    assert.throws(() => readRoute({ ...makeRoute(id, home), provider: 'memory' }));
-    assert.throws(() => readRoute({ ...makeRoute(id, home), version: 2 }));
-    assert.throws(() => readRoute({ ...makeRoute(id, home), data: 'a'.repeat(1025) }));
+    assert.throws(() => readRoute(makeRoute('bad', home), free));
+    assert.throws(() => readRoute({ ...makeRoute(id, home), provider: 'memory' }, free));
+    assert.throws(() => readRoute({ ...makeRoute(id, home), version: 2 }, free));
+    assert.throws(() => readRoute({ ...makeRoute(id, home), data: 'a'.repeat(1025) }, free));
+});
+
+test('the free relays are used only when asked for by name', async () => {
+    assert.equal(readRelaySetting('development'), 'development');
+    assert.equal(readRelaySetting('https://relay.example.com'), 'https://relay.example.com/');
+    for (const value of [undefined, '', 'relay.example.com', 'http://relay.example.com/', 'free']) assert.equal(readRelaySetting(value), undefined);
+    const device = createIrohDeviceProvider({ relayUrl: () => undefined });
+    await assert.rejects(device.connect(makeRoute(id, home), AbortSignal.timeout(1000)), { code: 'no_relay' });
+    await assert.rejects(createIrohHostProvider({ secretKey: new Uint8Array(32) }).start());
 });
 
 test('cancelled connect and malformed host identity fail before loading either SDK', async () => {
-    const device = createIrohDeviceProvider();
+    const device = createIrohDeviceProvider({ relayUrl: () => 'development' });
     await assert.rejects(device.connect(makeRoute(id, home), AbortSignal.abort()), { name: 'AbortError' });
     await assert.rejects(createIrohHostProvider({ secretKey: new Uint8Array(31) }).start(), {
         code: 'protocol_error',
