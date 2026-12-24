@@ -303,7 +303,7 @@ test('fixed-profile image declares the extension archive runtime', () => {
   const manifest = JSON.parse(readFileSync(ROOT_MANIFEST, 'utf8')) as {
     dependencies?: Record<string, string>;
   };
-  expect(manifest.dependencies?.fflate).toBe('^0.8.3');
+  expect(manifest.dependencies?.fflate).toBe('^0.8.4');
 });
 
 test('compose.yaml deep health treats degraded as unhealthy', () => {
