@@ -1,24 +1,29 @@
 /** Runs the agent installers one step at a time: look, ask, install. */
 import {
     InstallError, isInstallPlan, isInstallState, LinkError,
-    type AgentInstaller, type InstallPlan, type InstallState,
+    type AgentInstaller, type InstallPlan, type InstallReport, type InstallState,
 } from '../../../agent-link/src/contract/index.ts';
 import type { HostPrompts } from './host-prompts.ts';
 
+/** Some agents are signed in by the code that installed them. */
+type Installer = AgentInstaller & { signIn?(report: (report: InstallReport) => void, signal: AbortSignal): Promise<void> };
+type Report = (report: InstallReport & { canCancel?: boolean }) => void;
 interface Run { state: InstallState; stop: AbortController; done: Promise<void>; active: boolean }
 
-const megabytes = (bytes: number) => Math.max(1, Math.round(bytes / 1_000_000)).toLocaleString('en-US') + ' MB';
+/** "90 MB", "4 GB", "1.5 GB" */
+const size = (bytes: number) => bytes >= 999_500_000
+    ? Number((bytes / 1e9).toFixed(1)).toLocaleString('en-US') + ' GB' : Math.max(1, Math.round(bytes / 1e6)) + ' MB';
 function describe({ what, from, downloadBytes, diskBytes, note }: InstallPlan) {
     return [
         `${what}, from ${from}.`,
-        downloadBytes === undefined ? '' : `Download: ${megabytes(downloadBytes)}.`,
-        diskBytes === undefined ? '' : `Space used: ${megabytes(diskBytes)}.`,
+        downloadBytes === undefined ? '' : `Download: ${size(downloadBytes)}.`,
+        diskBytes === undefined ? '' : `Space used: ${size(diskBytes)}.`,
         note ?? '',
     ].filter(Boolean).join(' ');
 }
 
 export class AgentInstalls {
-    #installers: Map<string, AgentInstaller>;
+    #installers: Map<string, Installer>;
     #runs = new Map<string, Run>();
     #prompts: HostPrompts;
     #changed: () => void;
@@ -37,40 +42,63 @@ export class AgentInstalls {
         this.#prompts.requireAvailable();
         const running = this.#runs.get(agentKey);
         if (running?.active) return running.state;
+        return this.begin(installer, { phase: 'checking', sentence: 'Checking what is already here.' }, (run, report) =>
+            this.install(installer, run.stop.signal, report)).state;
+    }
+    signsIn(agentKey: string) {
+        return !!this.#installers.get(agentKey)?.signIn;
+    }
+    /** Shows its progress like an install does. Rejects when it didn't finish. */
+    async signIn(agentKey: string, signal: AbortSignal) {
+        const installer = this.#installers.get(agentKey);
+        if (!installer?.signIn || this.#runs.get(agentKey)?.active) throw Error('sign_in_failed');
+        const run = this.begin(installer, { phase: 'needs_sign_in', sentence: 'Finish signing in in your browser.' }, async (run, report) => {
+            await installer.signIn!(report, run.stop.signal);
+            if (run.state.phase !== 'ready') report({ phase: 'ready', sentence: 'Ready.' });
+            return true;
+        });
+        const give = () => run.stop.abort();
+        signal.addEventListener('abort', give, { once: true });
+        if (signal.aborted) give();
+        await run.done;
+        signal.removeEventListener('abort', give);
+        if (run.state.phase !== 'ready' || run.stop.signal.aborted) throw Error('sign_in_failed');
+    }
+    private begin(installer: Installer, first: InstallReport, work: (run: Run, report: Report) => Promise<boolean>) {
+        const { agentKey } = installer;
         const run: Run = {
-            state: { agentKey, phase: 'checking', sentence: 'Checking what is already here.', canCancel: true },
-            stop: new AbortController(),
-            active: true,
-            done: Promise.resolve(),
+            state: { ...first, agentKey, canCancel: true }, stop: new AbortController(), active: true, done: Promise.resolve(),
         };
         this.#runs.set(agentKey, run);
-        run.done = this.run(installer, run).finally(() => {
+        run.done = this.run(agentKey, run, work).finally(() => {
             run.active = false;
             this.#changed();
         });
         this.#changed();
-        return run.state;
+        return run;
     }
-    private async run(installer: AgentInstaller, run: Run) {
-        const { agentKey } = installer;
+    /** False when the person said no. */
+    private async install(installer: Installer, signal: AbortSignal, report: Report) {
+        const plan = await installer.plan(signal);
+        if (!plan) return true;
+        if (!isInstallPlan(plan) || plan.agentKey !== installer.agentKey) throw new InstallError('This didn’t finish. Try again.');
+        const allowed = await this.#prompts.ask({
+            kind: 'install', title: `Install ${plan.what}?`, message: describe(plan), confirm: 'Install', cancel: 'Cancel',
+        }, signal);
+        if (allowed) await installer.install(plan, report, signal);
+        return allowed;
+    }
+    private async run(agentKey: string, run: Run, work: (run: Run, report: Report) => Promise<boolean>) {
         const { signal } = run.stop;
-        const report = (next: Omit<InstallState, 'agentKey' | 'canCancel'> & { canCancel?: boolean }) => {
+        const report: Report = (next) => {
             const state: InstallState = { canCancel: true, ...next, agentKey };
             if (!isInstallState(state)) throw new InstallError('This didn’t finish. Try again.');
             run.state = state;
             this.#changed();
         };
         try {
-            const plan = await installer.plan(signal);
-            if (plan) {
-                if (!isInstallPlan(plan) || plan.agentKey !== agentKey) throw new InstallError('This didn’t finish. Try again.');
-                const allowed = await this.#prompts.ask({
-                    kind: 'install', title: `Install ${plan.what}?`, message: describe(plan), confirm: 'Install', cancel: 'Cancel',
-                }, signal);
-                if (!allowed) return void this.#runs.delete(agentKey);
-                await installer.install(plan, report, signal);
-            }
-            if (signal.aborted) return void this.#runs.delete(agentKey);
+            const wanted = await work(run, report);
+            if (!wanted || signal.aborted) return void this.#runs.delete(agentKey);
             if (!['ready', 'needs_sign_in'].includes(run.state.phase)) report({ phase: 'ready', sentence: 'Ready.', canCancel: false });
         } catch (error) {
             if (signal.aborted) return void this.#runs.delete(agentKey);

@@ -1,6 +1,6 @@
 # @or3/agent-connector
 
-OR3 Agent Chat's local preview runs a foreground Node process on your computer. It serves an API on an IPv4 loopback port chosen on first launch and owns the local transcript, agent subprocesses and approvals. The UI lives in OR3 Chat. The connector never starts a public listener. Device pairing is disabled pending independent transport review.
+OR3 Agent Chat's local preview runs a foreground Node process on your computer. It serves an API on an IPv4 loopback port chosen on first launch and owns the local transcript, agent subprocesses and approvals. The UI lives in OR3 Chat. The connector never starts a public listener. Linked devices reach it through a relay, only after a person allows them at this computer. See [the security design](../agent-link/SECURITY-DESIGN.md).
 
 ## Run locally
 
@@ -23,7 +23,7 @@ The installed command is `or3-agent-connector`. A private launch file opens OR3 
 | `resume` | Clear the host pause. Reconnect offline agents individually. |
 | `unlink [binding-id]` | Disconnect permanently and preserve readable history. |
 | `folder PATH\|default [binding-id]` | Set the working folder for an ACP agent's new conversations, for computers without a folder dialog. |
-| `stop-remote` | Disable remote access and invalidate existing enrollments, including when the browser is closed. |
+| `stop-remote` | Switch access from linked devices off and remove them all, including when the browser is closed. |
 
 Data defaults to `~/.or3/agent-connector`. Set `OR3_AGENT_DATA_DIR` consistently for all commands to use a different private directory. It must belong to the current user with mode 0700. A separate SQLite lock protects foreground ownership across process crashes and PID reuse. The local control socket and temporary redirect files use mode 0600. Launch secrets stay out of opener arguments.
 
@@ -116,7 +116,7 @@ For a new tab or restart, `POST /local/session/challenge` with `{publicKey}` sel
 | `POST /threads/:id/fresh-session` | `{summaryText?}` keeps the old thread listed, returns a linked one and sends no prompt. Only user-reviewed text is carried into its new session. Chat offers **Start a new chat** after `session_resume_failed` and supplies no earlier text. |
 | `POST /approvals/:id/resolve` | `{optionId, action, target, hostGeneration, bindingGeneration}` copied from the displayed card. Form questions also take `answers`, checked against the agent's fields. A 422 `invalid_answer` leaves the card pending. For a `detached` question use the binding's current generations. Its answer goes through the queue as an ordinary message. |
 | `GET /search?q=...` | Local transcript search. |
-| `POST /remote/stop-all`, `DELETE /devices/:id` | Invalidate all enrollments or revoke one key. Invitation creation, claim and approval return 503. |
+| `POST /remote/stop-all`, `DELETE /devices/:id` | Remove every linked device or one. Live connections end at once. The old invitation routes return 503. |
 
 ACP command discovery returns `{name, description, hint?}` entries. Send the selected command as ordinary text prefixed with `/`. Text that joins a running turn uses the ACP steering extension. Slash commands always wait for their own turn. The list excludes permission shortcuts, Codex prompt skills and the concurrent Hermes commands `/steer` and `/queue`. Codex ACP v1 omits command discovery on forks, so a branch uses its parent's list until it gets its own update.
 

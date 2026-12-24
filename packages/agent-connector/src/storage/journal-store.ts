@@ -1405,15 +1405,12 @@ export class JournalStore extends ChannelRecords {
         });
     }
     /** Device identity comes from a verified request, never from the decision body. */
-    resolveApprovalOnce(ownerId: string, input: Resolution, authenticatedDeviceId: string) {
-        check(isIdentifier(authenticatedDeviceId));
-        return this.resolve(ownerId, input, authenticatedDeviceId);
-    }
     resolveLocalApprovalOnce(ownerId: string, input: Resolution) {
-        return this.resolve(ownerId, input, null);
+        return this.resolve(ownerId, input);
     }
-    claimLocalDecision(ownerId: string, input: Resolution) {
-        return this.resolve(ownerId, input, null, true);
+    /** `deviceId` is the linked device that decided. Whether it may was checked before this. */
+    claimLocalDecision(ownerId: string, input: Resolution, deviceId?: string) {
+        return this.resolve(ownerId, input, true, deviceId);
     }
     settleLocalDecision(ownerId: string, id: string, accepted: boolean) {
         return this.transaction(() => {
@@ -1434,14 +1431,13 @@ export class JournalStore extends ChannelRecords {
             );
         });
     }
-    private resolve(ownerId: string, input: Resolution, deviceId: string | null, claim = false) {
+    private resolve(ownerId: string, input: Resolution, claim = false, deviceId = this.getHostState().hostId) {
         this.expireApprovals();
         return this.transaction(() => {
             const a = this.getApproval(ownerId, input.approvalId);
             check(a.status !== 'expired', 'approval_expired');
             check(!this.get('SELECT 1 FROM approval_claims WHERE id=?', a.approvalId), 'approval_closed');
             const b = this.requireActiveBinding(ownerId, a.bindingId);
-            if (deviceId !== null) this.requireDevice(deviceId, b.id, a.kind === 'approval' ? 'approve' : 'chat');
             const turn = this.getTurn(ownerId, a.requestId);
             const option = a.options.find((o) => o.id === input.optionId);
             const now = this.now();
@@ -1468,7 +1464,7 @@ export class JournalStore extends ChannelRecords {
                 ),
                 'operation_changed',
             );
-            a.resolvedByDeviceId = deviceId ?? this.getHostState().hostId;
+            a.resolvedByDeviceId = deviceId;
             a.selectedOptionId = option.id;
             if (claim) {
                 this.run('INSERT INTO approval_claims VALUES(?)', a.approvalId);

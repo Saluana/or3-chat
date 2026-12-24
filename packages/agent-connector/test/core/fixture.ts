@@ -1,17 +1,12 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
-import { generateKeyPairSync, sign, randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import type { TestContext } from 'node:test';
 import {
     JournalStore,
-    HostAuthority,
     LOCAL_OWNER_ID,
     LOCAL_WORKSPACE_ID,
-    pairingProofBytes,
-    requestProofBytes,
     type AgentBinding,
-    type DeviceScope,
-    type SignedRequest,
     type ApprovalRequest,
 } from '../../src/index.ts';
 
@@ -118,45 +113,14 @@ export function fixture(t: TestContext) {
     };
     return { store, open, close, reopen, thread, queue, approval, dataDir, advance: (ms: number) => (time += ms) };
 }
-export function keys() {
-    const { privateKey, publicKey } = generateKeyPairSync('ed25519');
-    const publicKeyPem = publicKey.export({ type: 'spki', format: 'pem' }).toString();
-    return {
-        claim: (i: { invitationId: string; hostKeyFingerprint: string }) => ({
-            deviceName: 'Phone',
-            invitationId: i.invitationId,
-            publicKeyPem,
-            signature: sign(null, pairingProofBytes(i.invitationId, i.hostKeyFingerprint), privateKey),
-        }),
-        signRequest: (r: Omit<SignedRequest, 'signature'>) => ({
-            ...r,
-            signature: sign(null, requestProofBytes(r), privateKey),
-        }),
-    };
-}
-export function enroll(store: JournalStore, scope?: DeviceScope) {
-    const authority = new HostAuthority(store);
-    const peer = keys();
-    const i = authority.createPairingInvitation({ agentIds: ['binding'], scope });
-    const claim = authority.submitPairingClaim(peer.claim(i));
-    const device = authority.approvePairingOnHost({
-        invitationId: i.invitationId,
-        confirmedCode: claim.verificationCode,
+/** A device as linking leaves it, without going through linking. */
+export function linkDevice(store: JournalStore) {
+    const deviceId = randomUUID();
+    store.addLinkedDevice({
+        deviceId, name: 'Safari on iPad', readingKey: randomBytes(32).toString('base64url'), origin: 'https://or3.example',
+        sendingKey: { algorithm: 'ed25519', spki: 'x' }, agentIds: ['binding'], approvals: false, lockReading: false,
+        linkedAt: store.now(), generation: 1, wrongPins: 0,
     });
-    const request = (patch: Partial<Omit<SignedRequest, 'signature'>> = {}) =>
-        peer.signRequest({
-            hostId: i.hostId,
-            deviceId: device.deviceId,
-            agentId: 'binding',
-            permission: 'chat',
-            hostGeneration: device.enrolledHostGeneration,
-            deviceGeneration: device.deviceGeneration,
-            bindingGeneration: store.getBinding(owner, 'binding').bindingGeneration,
-            nonce: randomUUID(),
-            timestamp: store.now(),
-            payload: 'read',
-            ...patch,
-        });
-    return { authority, device, request, peer };
+    return deviceId;
 }
 export const toggles = { hostRemoteEnabled: true, instanceEnabled: true, userEnabled: true };

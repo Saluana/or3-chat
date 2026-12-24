@@ -1,0 +1,134 @@
+/** The device's side of linking and of every connection after it. */
+import {
+    encodeLinkMessage, LINK_OFFER_MS, LinkError, linkErrorText, parseLinkFromHost, toBase64Url,
+    type DeviceProvider, type LinkAttempt, type LinkedAccess, type LinkFromDevice, type LinkOffer, type LinkOutcome,
+    type MessagePipe, type ProofRequest, type SavedLink, type SendProof,
+} from '../contract/index.ts';
+import { dialHost, dialLink } from './channel.ts';
+import { commitTo, random, sixDigits } from './code.ts';
+import { makeKeys, openReadingKey, publicSendingKey, signWith } from './device-keys.ts';
+import { browserStore, type DeviceStore } from './device-store.ts';
+import { proofBytes, statedGenerations } from './proof.ts';
+
+export interface LinkedAccessOptions {
+    provider: DeviceProvider;
+    store?: DeviceStore;
+    /** This page's own address. Passkeys made while linked only ever work here. */
+    origin?: string;
+    /** Milliseconds since 1970, for tests. */
+    now?: () => number;
+}
+
+export function createLinkedAccess({ provider, store = browserStore(), origin = globalThis.location?.origin, now = Date.now }: LinkedAccessOptions): LinkedAccess {
+    /** How far this device's clock is behind the host's. The host says its time in every handshake. */
+    let behind = 0;
+
+    async function attempt(offer: LinkOffer, name: string, signal: AbortSignal, showCode: (code: string) => void): Promise<LinkOutcome> {
+        let pipe: MessagePipe | undefined;
+        try {
+            const keys = await makeKeys(store);
+            const key = await openReadingKey(keys);
+            let line;
+            try {
+                pipe = await provider.connect(offer.route, signal);
+                line = await dialLink(pipe, { provider: provider.id, key, signal, origin });
+            } finally {
+                key.privateKey.fill(0);
+            }
+            pipe = line.pipe;
+            const send = (message: LinkFromDevice) => pipe!.send(encodeLinkMessage(message));
+            const reader = pipe.messages[Symbol.asyncIterator]();
+            const stopped = new Promise<never>((_resolve, reject) => {
+                const stop = () => {
+                    void send({ type: 'link.cancel' }).catch(() => {}).then(() => pipe!.close());
+                    reject(signal.reason);
+                };
+                if (signal.aborted) stop();
+                else signal.addEventListener('abort', stop, { once: true });
+            });
+            stopped.catch(() => {});
+            const next = async () => {
+                const message = await Promise.race([reader.next(), stopped]);
+                if (message.done) throw new LinkError('offer_unavailable');
+                return parseLinkFromHost(message.value);
+            };
+
+            const hello = { type: 'link.hello', offerId: offer.offerId, deviceName: name, sendingKey: await publicSendingKey(keys) } as const;
+            await send(hello);
+            const commit = await next();
+            if (commit.type === 'link.result' && !commit.allowed) return { allowed: false, reason: commit.reason };
+            if (commit.type !== 'link.commit') return { allowed: false, reason: 'code_mismatch' };
+            const nonce = random(32);
+            await send({ type: 'link.nonce', nonce });
+            const reveal = await next();
+            if (reveal.type === 'link.result' && !reveal.allowed) return { allowed: false, reason: reveal.reason };
+            if (reveal.type !== 'link.reveal' || await commitTo(line.hash, reveal.nonce) !== commit.commitment)
+                return { allowed: false, reason: 'code_mismatch' };
+            showCode(await sixDigits(line.hash, hello, reveal.nonce, nonce));
+            const result = await next();
+            if (result.type !== 'link.result') return { allowed: false, reason: 'code_mismatch' };
+            if (!result.allowed) return { allowed: false, reason: result.reason };
+            const link: SavedLink = { deviceId: result.deviceId, hostName: reveal.hostName, route: offer.route, linkedAt: now() };
+            await store.put('link', { link, hostKey: line.hostKey, keys });
+            return { allowed: true, link };
+        } catch {
+            return { allowed: false, reason: signal.aborted ? 'cancelled' : 'offer_unavailable' };
+        } finally {
+            if (!signal.aborted) pipe?.close();
+            await store.delete('linking').catch(() => {});
+        }
+    }
+
+    return {
+        saved: async () => (await store.get('link'))?.link,
+        link(offer, name): LinkAttempt {
+            const stop = new AbortController();
+            let showCode!: (code: string) => void;
+            let noCode!: (error: Error) => void;
+            const code = new Promise<string>((resolve, reject) => {
+                showCode = resolve;
+                noCode = reject;
+            });
+            code.catch(() => {});
+            // The host ends an offer by its own clock. This only covers a host that went quiet.
+            let late = false;
+            const limit = setTimeout(() => {
+                late = true;
+                stop.abort();
+            }, LINK_OFFER_MS + 15_000);
+            const outcome = attempt(offer, name, stop.signal, showCode).then((result): LinkOutcome => {
+                clearTimeout(limit);
+                noCode(new Error(linkErrorText('offer_unavailable')));
+                return late && !result.allowed ? { allowed: false, reason: 'offer_expired' } : result;
+            });
+            return { code, outcome, cancel: () => stop.abort() };
+        },
+        async open(link, signal) {
+            const stored = await store.get('link');
+            if (!stored || stored.link.deviceId !== link.deviceId) throw new LinkError('removed');
+            const key = await openReadingKey(stored.keys);
+            try {
+                const pipe = await provider.connect(link.route, signal);
+                const line = await dialHost(pipe, { provider: provider.id, key, signal, hostKey: stored.hostKey });
+                behind = line.hostNow - now();
+                return line.pipe;
+            } finally {
+                key.privateKey.fill(0);
+            }
+        },
+        async prove({ link, method, path, body, deviceGeneration }: ProofRequest): Promise<SendProof> {
+            const stored = await store.get('link');
+            if (!stored || stored.link.deviceId !== link.deviceId) throw new LinkError('removed');
+            const proof = {
+                nonce: random(16), timestamp: Math.max(0, now() + behind), deviceGeneration, ...statedGenerations(body),
+            };
+            const bytes = await proofBytes({ hostKey: toBase64Url(stored.hostKey), deviceId: link.deviceId, method, path, body }, proof);
+            return { ...proof, signature: toBase64Url(await signWith(stored.keys, bytes)) };
+        },
+        async saveRoute(route) {
+            const stored = await store.get('link');
+            if (stored) await store.put('link', { ...stored, link: { ...stored.link, route } });
+        },
+        forget: () => store.delete('link'),
+    };
+}

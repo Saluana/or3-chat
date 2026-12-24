@@ -5,7 +5,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdirSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { enroll, fixture, owner, toggles } from './fixture.ts';
+import { fixture, linkDevice, owner, toggles } from './fixture.ts';
 
 test('open explains how to launch a missing connector without exposing socket details', (t) => {
     const { dataDir } = fixture(t);
@@ -119,8 +119,8 @@ test('stop-remote fences every grant even with an unreadable private record', as
     const { DatabaseSync } = await import('node:sqlite');
     const f = fixture(t);
     f.store.setToggles(toggles);
-    const { authority, request } = enroll(f.store);
-    const proof = request();
+    const deviceId = linkDevice(f.store);
+    assert.ok(f.store.linkedDevice(deviceId));
     const broken = f.approval(),
         healthy = f.approval();
     const db = new DatabaseSync(f.store.databasePath);
@@ -136,5 +136,5 @@ test('stop-remote fences every grant even with an unreadable private record', as
     assert.equal(f.store.getHostState().hostGeneration, 1);
     assert.equal(f.store.getApproval(owner, healthy.approvalId).status, 'pending');
     f.store.setToggles(toggles);
-    assert.throws(() => authority.authorizeRequest(proof));
+    assert.equal(f.store.linkedDevice(deviceId), undefined);
 });

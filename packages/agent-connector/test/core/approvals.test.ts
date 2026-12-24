@@ -2,7 +2,7 @@ import test from 'node:test';
 import { Worker } from 'node:worker_threads';
 import { once } from 'node:events';
 import assert from 'node:assert/strict';
-import { fixture, enroll, owner, toggles } from './fixture.ts';
+import { fixture, owner } from './fixture.ts';
 import { isApprovalRequest, sanitizeUntrustedTextBoundary } from '../../src/index.ts';
 
 test('no clients at expiry, closed even on the exact deadline', (t) => {
@@ -40,12 +40,9 @@ test('opposing taps through independent SQLite handles produce one decision and 
         await Promise.all(workers.map((worker) => worker.terminate()));
     }
 });
-test('changed operation, missing device scope, stale generation, cancellation and unknown option fail closed', (t) => {
+test('changed operation, stale generation, cancellation and unknown option fail closed', (t) => {
     const { store, approval } = fixture(t);
     const a = approval();
-    store.setToggles(toggles);
-    const { device } = enroll(store);
-    assert.throws(() => store.resolveApprovalOnce(owner, a, device.deviceId));
     for (const patch of [
         { action: 'other' },
         { target: 'other' },
@@ -79,11 +76,9 @@ test('only typed choices resolve, questions never become approvals', (t) => {
     assert.equal(sanitizeUntrustedTextBoundary(JSON.stringify(a)).type, 'chat');
     assert.throws(() => sanitizeUntrustedTextBoundary(a));
     assert.equal(store.getApproval(owner, a.approvalId).status, 'pending');
-    store.setToggles(toggles);
-    const { device } = enroll(store, { chat: false, approve: true, admin: false });
-    const decision = store.resolveApprovalOnce(owner, a, device.deviceId);
-    assert.equal(decision.status, 'allowed_once');
-    assert.equal(decision.resolvedByDeviceId, device.deviceId);
+    store.claimLocalDecision(owner, a, 'tablet');
+    const decision = store.settleLocalDecision(owner, a.approvalId, true);
+    assert.deepEqual([decision.status, decision.resolvedByDeviceId], ['allowed_once', 'tablet']);
 });
 
 test('long multiline display titles normalize before validation while the exact target stays intact', (t) => {

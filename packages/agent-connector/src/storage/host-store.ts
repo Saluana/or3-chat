@@ -1,6 +1,7 @@
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import { randomUUID, generateKeyPairSync } from 'node:crypto';
 import {
+    chmodSync,
     closeSync,
     fsyncSync,
     openSync,
@@ -14,12 +15,10 @@ import { dirname, join } from 'node:path';
 import { hostname } from 'node:os';
 import { Envelope, LocalKeyStore, prepareDirectory, type KeyStore } from './encryption.ts';
 import { schema, connectorSchema } from './schema.ts';
+import type { SendingKey } from '../../../agent-link/src/contract/index.ts';
 import {
-    isTrustedDevice,
-    isDeviceScope,
     isIdentifier,
     type AgentEvent,
-    type TrustedDevice,
     type ExperimentalToggleState,
 } from '../contracts/index.ts';
 
@@ -36,10 +35,50 @@ interface Identity {
 }
 interface Fence {
     remoteGeneration?: number;
+    /** Access from other devices was switched off. */
+    remoteOff?: boolean;
     generation: number;
+    /** From the first pairing experiment. Kept so an older connector can still read this file. */
     revoked: Record<string, number>;
-    enrollmentFloor?: number;
-    deviceGenerations?: Record<string, number>;
+    /** The newest revision of each linked device, including removed ones. */
+    revisions?: Record<string, number>;
+}
+const MAX_LINKED_DEVICES = 32;
+
+export type UnlockMethod =
+    | { kind: 'pin'; salt: string; hash: string }
+    | { kind: 'passkey'; id: string; publicKey: string; counter: number; transports?: string[] };
+export interface LinkedDeviceRecord {
+    deviceId: string;
+    name: string;
+    /** Opens the secure channel. */
+    readingKey: string;
+    /** Signs sends and approvals. */
+    sendingKey: SendingKey;
+    /** The one address its passkeys work on. */
+    origin: string;
+    agentIds: string[];
+    approvals: boolean;
+    lockReading: boolean;
+    linkedAt: number;
+    lastUsedAt?: number;
+    /** Goes up when access changes, so a signature made before no longer counts. */
+    generation: number;
+    method?: UnlockMethod;
+    /** In a row. Saved before each PIN is checked. At `PIN_TRIES` the device is blocked. */
+    wrongPins: number;
+    /** Newest one-time number that was forgotten. */
+    numbersOver?: number;
+    revision: number;
+    remoteGeneration: number;
+}
+export interface TerminalQuestion {
+    id: string;
+    title: string;
+    message: string;
+    /** The person has to type these digits, as the other device shows them. */
+    code?: string;
+    expiresAt: number;
 }
 export type HostState = ExperimentalToggleState & {
     remoteGeneration: number;
@@ -90,6 +129,7 @@ export abstract class HostStore {
         this.envelope = new Envelope(keyStore ?? new LocalKeyStore(dataDir));
         this.db = new DatabaseSync(this.databasePath);
         try {
+            this.backUpBeforeLinking(dataDir);
             this.db.exec(schema + connectorSchema);
             this.#identity = this.transaction(() => {
                 // Additive upgrades for existing preview databases, under the same writer lock.
@@ -123,6 +163,17 @@ export abstract class HostStore {
             this.envelope.clear();
             throw e;
         }
+    }
+    /** Data from before linked devices gets a full copy next to it first. Nothing in it is deleted. */
+    private backUpBeforeLinking(dataDir: string) {
+        const has = (name: string) => this.get("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", name);
+        this.db.exec('PRAGMA busy_timeout=5000');
+        if (!has('host_meta') || has('linked_devices')) return;
+        const copy = join(dataDir, 'journal.before-linked-devices.sqlite');
+        const temporary = copy + '.' + randomUUID();
+        this.db.prepare('VACUUM INTO ?').run(temporary);
+        chmodSync(temporary, 0o600);
+        renameSync(temporary, copy);
     }
     /** Claim before crash recovery, never from a status or offline control command. */
     claimForeground() {
@@ -262,9 +313,7 @@ export abstract class HostStore {
             requireCondition(fence.generation >= current && remoteFloor >= remoteGeneration, 'invalid_fence');
             if (remoteFloor > remoteGeneration)
                 this.run('UPDATE host_meta SET remote_enabled=0, remote_generation=?', remoteFloor);
-            for (const [fingerprint, time] of Object.entries(fence.revoked)) {
-                this.run('INSERT OR IGNORE INTO revoked_keys VALUES (?,?)', fingerprint, time);
-            }
+            if (fence.remoteOff) this.run('UPDATE host_meta SET remote_enabled=0');
             if (fence.generation > current) {
                 this.run('UPDATE host_meta SET remote_enabled=0, authorization_generation=?', fence.generation);
                 this.fenceWork();
@@ -282,6 +331,7 @@ export abstract class HostStore {
                 'stale_authority',
             );
             fence.remoteGeneration = host.remoteGeneration + 1;
+            fence.remoteOff = true;
             this.writeFence(fence);
             this.run('UPDATE host_meta SET remote_enabled=0, remote_generation=?', fence.remoteGeneration);
             return this.getHostState();
@@ -304,12 +354,16 @@ export abstract class HostStore {
         return this.transaction(() => {
             const host = this.getHostState();
             let disable = false;
+            const wasRemote = host.hostRemoteEnabled;
             for (const key of ['hostRemoteEnabled', 'instanceEnabled', 'userEnabled'] as const) {
                 if (!Object.hasOwn(patch, key)) continue;
                 requireCondition(typeof patch[key] === 'boolean', 'invalid_toggle');
-                if (host[key] && !patch[key]) disable = true;
+                // Closing this computer to other devices leaves the work on it alone.
+                if (host[key] && !patch[key] && key !== 'hostRemoteEnabled') disable = true;
                 host[key] = patch[key];
             }
+            if (host.hostRemoteEnabled !== wasRemote)
+                this.writeFence({ ...this.readFence(), remoteOff: !host.hostRemoteEnabled });
             this.run(
                 'UPDATE host_meta SET remote_enabled=?,instance_enabled=?,user_enabled=?',
                 +host.hostRemoteEnabled,
@@ -327,123 +381,139 @@ export abstract class HostStore {
             if (paused) this.bumpHostGeneration();
         });
     }
-    isRevoked(fingerprint: string) {
-        const fence = this.readFence();
-        return (
-            fence.generation !== this.getHostState().hostGeneration ||
-            Object.hasOwn(fence.revoked, fingerprint) ||
-            !!this.get('SELECT 1 FROM revoked_keys WHERE fingerprint=?', fingerprint)
-        );
-    }
-    listDevices() {
-        const fence = this.readFence();
-        return this.all('SELECT id,payload FROM trusted_devices').map((row) => {
-            const device = this.envelope.decrypt<TrustedDevice & { authorizationGeneration?: number }>(
-                row.payload,
-                'device',
-                String(row.id),
-            );
-            // Legacy grants cannot safely inherit authority from a later generation.
-            device.enrolledHostGeneration ??= device.authorizationGeneration ?? 0;
-            device.deviceGeneration ??= 1;
-            const legacyStale =
-                device.authorizationGeneration !== undefined &&
-                device.authorizationGeneration !== fence.generation;
-            delete device.authorizationGeneration;
-            requireCondition(isTrustedDevice(device) && device.deviceId === row.id);
-            const revoked = this.get(
-                'SELECT revoked_at FROM revoked_keys WHERE fingerprint=?',
-                device.keyFingerprint,
-            );
-            if (revoked) device.revokedAt = Number(revoked.revoked_at);
-            if (
-                legacyStale ||
-                (device.enrolledRemoteGeneration ?? 1) !== (fence.remoteGeneration ?? 1) ||
-                device.enrolledHostGeneration < (fence.enrollmentFloor ?? 1) ||
-                device.deviceGeneration < (fence.deviceGenerations?.[device.deviceId] ?? 1)
-            )
-                device.revokedAt ??= 0;
-            return device;
+
+    /** A private value kept with the owner's other sealed records. Made once, then always the same. */
+    hostKey(name: 'noise' | 'iroh', make: () => string): string {
+        return this.transaction(() => {
+            const row = this.get('SELECT payload FROM host_keys WHERE name=?', name);
+            if (row) return this.envelope.decrypt<string>(row.payload, 'host-key', name);
+            const value = make();
+            this.run('INSERT INTO host_keys VALUES(?,?)', name, this.envelope.encrypt(value, 'host-key', name));
+            return value;
         });
     }
-    enrollDevice(device: TrustedDevice) {
-        requireCondition(
-            isTrustedDevice(device) &&
-                device.deviceGeneration === 1 &&
-                !this.isRevoked(device.keyFingerprint) &&
-                device.enrolledHostGeneration === this.getHostState().hostGeneration &&
-                (device.enrolledRemoteGeneration ?? 1) === this.getHostState().remoteGeneration,
-        );
-        const prior = this.listDevices().find((d) => d.keyFingerprint === device.keyFingerprint);
-        if (prior) {
-            requireCondition(prior.revokedAt !== undefined);
-            this.run('DELETE FROM request_nonces WHERE device_id=?', prior.deviceId);
-            this.run('DELETE FROM trusted_devices WHERE id=?', prior.deviceId);
-        }
-        this.run(
-            'INSERT INTO trusted_devices VALUES(?,?,?)',
-            device.deviceId,
-            device.keyFingerprint,
-            this.envelope.encrypt(device, 'device', device.deviceId),
-        );
+
+    // Linked devices. Every change that matters raises the device's `revision` here and in the fence, so a
+    // database restored from before that change is noticed and the device has to be linked again.
+    linkedDevices(): LinkedDeviceRecord[] {
+        const { revisions = {}, remoteGeneration = 1 } = this.readFence();
+        return this.all('SELECT id,payload FROM linked_devices').flatMap((row) => {
+            const id = String(row.id);
+            const device = this.envelope.decrypt<LinkedDeviceRecord>(row.payload, 'linked-device', id);
+            const known = Object.hasOwn(revisions, id) && device.revision >= revisions[id]!;
+            return known && device.deviceId === id && device.remoteGeneration === remoteGeneration ? [device] : [];
+        });
     }
-    requireDevice(deviceId: string, bindingId: string, permission: keyof TrustedDevice['scope']) {
-        const host = this.getHostState();
-        const device = this.listDevices().find((d) => d.deviceId === deviceId);
-        requireCondition(
-            host.hostRemoteEnabled &&
-                host.instanceEnabled &&
-                host.userEnabled &&
-                !host.paused &&
-                device &&
-                device.revokedAt === undefined &&
-                !this.isRevoked(device.keyFingerprint) &&
-                device.scope[permission] === true &&
-                device.agentIds.includes(bindingId),
-        );
+    linkedDevice(deviceId: string) {
+        return this.linkedDevices().find((device) => device.deviceId === deviceId);
+    }
+    addLinkedDevice(device: Omit<LinkedDeviceRecord, 'revision' | 'remoteGeneration'>) {
+        const { deviceId } = device;
+        this.transaction(() => {
+            requireCondition(isIdentifier(deviceId) && device.agentIds.every(isIdentifier));
+            // Rows from before a stop-all are over for good.
+            const live = this.linkedDevices();
+            for (const { id } of this.all('SELECT id FROM linked_devices'))
+                if (!live.some((item) => item.deviceId === id)) this.deleteLinkedDevice(String(id));
+            requireCondition(live.length < MAX_LINKED_DEVICES, 'too_many_devices');
+            requireCondition(!live.some((item) => item.readingKey === device.readingKey), 'duplicate_device');
+            this.run('INSERT INTO linked_devices VALUES(?,?)', deviceId, '');
+            this.saveLinkedDevice({ ...device, revision: 1, remoteGeneration: this.getHostState().remoteGeneration });
+        });
+        this.fenceDevice(deviceId, 1);
+    }
+    /** Runs `change` on the newest record under the write lock. It throws to leave everything as it was. */
+    changeLinkedDevice(deviceId: string, change: (device: LinkedDeviceRecord) => void) {
+        const device = this.transaction(() => {
+            const current = this.linkedDevice(deviceId);
+            requireCondition(current, 'device_unavailable');
+            change(current);
+            current.revision++;
+            this.saveLinkedDevice(current);
+            return current;
+        });
+        this.fenceDevice(deviceId, device.revision);
         return device;
     }
-    consumeNonce(device: TrustedDevice, nonce: string, expiresAt: number) {
-        this.run('DELETE FROM request_nonces WHERE expires_at<?', this.now());
-        requireCondition(
-            this.run('INSERT OR IGNORE INTO request_nonces VALUES(?,?,?)', device.deviceId, nonce, expiresAt)
-                .changes === 1,
-            'replayed_request',
-        );
-        device.lastUsedAt = this.now();
-        this.run(
-            'UPDATE trusted_devices SET payload=? WHERE id=?',
-            this.envelope.encrypt(device, 'device', device.deviceId),
-            device.deviceId,
-        );
+    touchLinkedDevice(deviceId: string) {
+        this.transaction(() => {
+            const device = this.linkedDevice(deviceId);
+            if (device) this.saveLinkedDevice({ ...device, lastUsedAt: this.now() });
+        });
     }
-    updateDeviceScope(deviceId: string, scope: TrustedDevice['scope'], agentIds: string[]) {
-        requireCondition(isDeviceScope(scope) && Array.isArray(agentIds) && agentIds.every(isIdentifier));
-        return this.changeDevice(deviceId, { scope, agentIds });
+    removeLinkedDevice(deviceId: string) {
+        const next = this.transaction(() => {
+            const device = this.linkedDevice(deviceId);
+            requireCondition(device, 'device_unavailable');
+            this.deleteLinkedDevice(deviceId);
+            return device.revision + 1;
+        });
+        this.fenceDevice(deviceId, next);
     }
-    removeDevice(deviceId: string) {
-        this.changeDevice(deviceId);
-    }
-    private changeDevice(deviceId: string, change?: Pick<TrustedDevice, 'scope' | 'agentIds'>) {
-        return this.transaction(() => {
-            const device = this.listDevices().find((d) => d.deviceId === deviceId);
-            requireCondition(device && device.revokedAt === undefined);
-            const fence = this.readFence();
-            requireCondition(fence.generation === this.getHostState().hostGeneration, 'stale_authority');
-            if (change) Object.assign(device, change);
-            else {
-                device.revokedAt = this.now();
-                fence.revoked[device.keyFingerprint] = device.revokedAt;
-                this.run('INSERT INTO revoked_keys VALUES(?,?)', device.keyFingerprint, device.revokedAt);
+    /**
+     * Refuses a number seen before. Numbers are forgotten once their time is over, and from then on
+     * anything as old as they were is refused too, even if the clock is set back.
+     */
+    useNonce(deviceId: string, nonce: string, expiresAt: number) {
+        this.transaction(() => {
+            const device = this.linkedDevice(deviceId);
+            requireCondition(device, 'device_unavailable');
+            const over = Number(this.get(
+                'SELECT max(expires_at) AS latest FROM linked_nonces WHERE device_id=? AND expires_at<?', deviceId, this.now(),
+            )?.latest ?? 0);
+            if (over > (device.numbersOver ?? 0)) {
+                device.numbersOver = over;
+                this.saveLinkedDevice(device);
+                this.run('DELETE FROM linked_nonces WHERE device_id=? AND expires_at<=?', deviceId, over);
             }
-            (fence.deviceGenerations ??= {})[deviceId] = ++device.deviceGeneration;
+            requireCondition(expiresAt > (device.numbersOver ?? 0) &&
+                this.run('INSERT OR IGNORE INTO linked_nonces VALUES(?,?,?)', deviceId, nonce, expiresAt).changes === 1,
+            'replayed_request');
+        });
+    }
+    private saveLinkedDevice(device: LinkedDeviceRecord) {
+        this.run('UPDATE linked_devices SET payload=? WHERE id=?',
+            this.envelope.encrypt(device, 'linked-device', device.deviceId), device.deviceId);
+    }
+    private deleteLinkedDevice(deviceId: string) {
+        this.run('DELETE FROM linked_nonces WHERE device_id=?', deviceId);
+        this.run('DELETE FROM linked_devices WHERE id=?', deviceId);
+    }
+    /** After the commit, so a crash in between leaves the device working and the change kept. */
+    private fenceDevice(deviceId: string, revision: number) {
+        this.transaction(() => {
+            const fence = this.readFence();
+            fence.revisions = { ...fence.revisions, [deviceId]: Math.max(revision, fence.revisions?.[deviceId] ?? 0) };
             this.writeFence(fence);
-            this.run(
-                'UPDATE trusted_devices SET payload=? WHERE id=?',
-                this.envelope.encrypt(device, 'device', deviceId),
-                deviceId,
-            );
-            return device;
+        });
+    }
+
+    // One question at a time for a person at this computer's terminal, when no Mac app can show a dialog.
+    askInTerminal(question: TerminalQuestion) {
+        this.run('INSERT OR REPLACE INTO terminal_question VALUES(1,?,NULL)',
+            this.envelope.encrypt(question, 'terminal-question'));
+    }
+    terminalQuestion(): (TerminalQuestion & { answer?: boolean }) | undefined {
+        const row = this.get('SELECT payload,answer FROM terminal_question');
+        if (!row) return;
+        const question = this.envelope.decrypt<TerminalQuestion>(row.payload, 'terminal-question');
+        if (question.expiresAt <= this.now()) return;
+        return row.answer === null ? question : { ...question, answer: row.answer === 1 };
+    }
+    /** False when that question is gone or already answered. */
+    answerInTerminal(id: string, allow: boolean) {
+        return this.transaction(() => {
+            const open = this.terminalQuestion();
+            if (open?.id !== id || open.answer !== undefined) return false;
+            this.run('UPDATE terminal_question SET answer=?', +allow);
+            return true;
+        });
+    }
+    endTerminalQuestion(id: string) {
+        this.transaction(() => {
+            const row = this.get('SELECT payload FROM terminal_question');
+            if (row && this.envelope.decrypt<TerminalQuestion>(row.payload, 'terminal-question').id === id)
+                this.run('DELETE FROM terminal_question');
         });
     }
 }

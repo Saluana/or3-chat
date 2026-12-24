@@ -16,12 +16,13 @@ import {
     isSafeErrorCode,
     safeErrors,
     isRecord,
-    isDeviceScope,
     isIdentifier,
     type AgentBinding,
     type AgentThread,
     type ApprovalRequest,
 } from '../contracts/index.ts';
+import { answerForDevice, eventForDevice, type Viewer } from '../remote/device-view.ts';
+import { changesPermission, soundsLikeDecision } from '../remote/device-text.ts';
 import type { JournalStore, NewTurn, QueuedMessage } from '../storage/index.ts';
 import {
     HostAuthority,
@@ -67,6 +68,8 @@ export interface LinkControl {
     devices(): LinkedDevice[];
     change(deviceId: string, change: LinkedDeviceChange): Promise<LinkedDevice>;
     allowAgain(deviceId: string): LinkedDevice;
+    /** Switches may have changed, here or in another process. Called often. */
+    refresh(): void;
     /** Returns a function that stops listening. */
     onChange(listener: (what: 'link' | 'devices') => void): () => void;
 }
@@ -75,7 +78,6 @@ export interface AgentApiOptions {
     runtime?: AdapterRuntime;
     installers?: readonly AgentInstaller[];
     link?: (context: { store: JournalStore; authority: HostAuthority; prompts: HostPrompts; api: AgentApi }) => LinkControl;
-    allowExperimentalPairingForTests?: boolean;
     ownerId?: string;
     workspaceId?: string;
 }
@@ -95,6 +97,9 @@ export function errorResult(error: unknown, hostName?: string): ApiResult {
     const code = isSafeErrorCode(name) ? name : 'agent_error';
     return { status, body: { code, message: safeErrors[code] } };
 }
+
+const isPlainQuestion = ({ kind, options }: ApprovalRequest) =>
+    kind === 'question' && options.every((option) => option.kind !== 'allow_once');
 
 type Outgoing = Pick<QueuedMessage, 'id' | 'text' | 'files'>;
 /** `held` is set when the owner presses Stop while the message is on its way. */
@@ -163,7 +168,6 @@ export class AgentApi {
     #installs: AgentInstalls;
     #clients = new Set<ApiClient>();
     #streams: EventStreams;
-    #pairing: boolean;
     #untrack?: () => void;
     #cursor = 0;
     #hostGeneration = 0;
@@ -193,7 +197,6 @@ export class AgentApi {
         this.workspaceId = opts.workspaceId ?? LOCAL_WORKSPACE_ID;
         this.authority = new HostAuthority(this.store, this.ownerId);
         this.runtime = opts.runtime;
-        this.#pairing = opts.allowExperimentalPairingForTests === true;
         this.#streams = new EventStreams(this.store, this.ownerId, this.workspaceId);
         this.prompts = new HostPrompts(() => this.#streams.broadcast({ type: 'changed', what: 'prompts' }));
         this.#installs = new AgentInstalls(opts.installers ?? [], this.prompts,
@@ -228,10 +231,11 @@ export class AgentApi {
     listen(client: ApiClient, sink: Omit<EventSink, 'accepts'>, after = this.store.latestSeq()) {
         requireApi(!this.#closing, 503, 'shutting_down');
         const { caller } = client;
+        const viewer = caller.kind === 'device' ? this.viewer(caller) : undefined;
         const isShell = caller.kind === 'owner' && caller.from === 'shell';
         const detach = isShell ? this.prompts.attach() : undefined;
         const close = this.#streams.open({
-            send: (item) => sink.send(item),
+            send: (item) => sink.send(viewer ? eventForDevice(item, viewer) : item),
             end: () => {
                 detach?.();
                 sink.end();
@@ -272,10 +276,14 @@ export class AgentApi {
             this.syncBindings();
             this.store.expireApprovals();
             this.drain();
-            this.authority.refreshSessions();
+            this.refreshRemote();
         } catch {
             this.#streams.close();
         }
+    }
+    private refreshRemote() {
+        this.authority.refreshSessions();
+        this.link?.refresh();
     }
     async handle(client: ApiClient, request: ApiRequest): Promise<ApiResult> {
         try {
@@ -288,15 +296,14 @@ export class AgentApi {
             requireApi(action, 404, caller.kind === 'device' ? 'unknown_action' : 'not_found');
             const url = new URL(path, 'http://connector');
             this.authorize(caller, action, request.proven, body);
-            if (method === 'GET') {
-                const value = this.readHost(url.pathname) ?? await this.read(url);
-                return { status: 200, body: caller.kind === 'device' ? this.limitToDevice(value, caller) : value };
-            }
-            requireApi(this.#pairing || !url.pathname.startsWith('/api/devices/invitations'), 503, 'remote_access_disabled');
+            const answer = (value: unknown): ApiResult =>
+                ({ status: 200, body: caller.kind === 'device' ? answerForDevice(value, this.viewer(caller)) : value });
+            if (method === 'GET') return answer(this.readHost(url.pathname) ?? await this.read(url));
+            requireApi(!url.pathname.startsWith('/api/devices/invitations'), 503, 'remote_access_disabled');
             const result = await this.mutate(method, url.pathname, body, client, signal);
             if (url.pathname.startsWith('/api/bindings') || (isRecord(result) && 'thread' in result))
                 this.#streams.refreshHost();
-            return { status: 200, body: result };
+            return answer(result);
         } catch (error) {
             return errorResult(error, client.caller.kind === 'device' ? this.store.getHostState().hostName : undefined);
         }
@@ -317,31 +324,26 @@ export class AgentApi {
             const asked = this.store.getApproval(this.ownerId, action.params.approval!);
             bindingId = asked.bindingId;
             // Answering a question is sending. Only real approvals need more.
-            if (asked.kind === 'question' && asked.options.every(({ kind }) => kind !== 'allow_once')) needed = 'send';
+            if (isPlainQuestion(asked)) needed = 'send';
         } else bindingId = this.thread(action.params.thread!).bindingId;
         check({ ...action, class: needed });
         requireApi(caller.access()!.agentIds.includes(String(bindingId)), 403, 'agent_not_shared');
+        this.checkDeviceText(caller, action, body);
     }
-    /** Lists that cover every agent. A device sees only the agents it may use, and nothing about other devices. */
-    private limitToDevice(value: unknown, caller: Extract<Caller, { kind: 'device' }>) {
-        const agentIds = caller.access()?.agentIds ?? [];
-        if (!isRecord(value)) return value;
-        const only = <T>(list: unknown, id: (item: T) => string) =>
-            Array.isArray(list) ? (list as T[]).filter((item) => agentIds.includes(id(item))) : [];
-        if ('results' in value)
-            return { results: only<{ thread: AgentThread }>(value.results, ({ thread }) => thread.bindingId) };
-        if (!('catalog' in value)) return value;
-        const bindingOf = (item: { bindingId: string }) => item.bindingId;
-        return {
-            ...value,
-            bindings: only<AgentBinding>(value.bindings, ({ id }) => id),
-            pastBindings: only<AgentBinding>(value.pastBindings, ({ id }) => id),
-            threads: only(value.threads, bindingOf),
-            pastThreads: only(value.pastThreads, bindingOf),
-            needsYou: only(value.needsYou, bindingOf),
-            devices: [],
-            catalog: [],
-        };
+    /** Every way a device's words can reach an agent passes here. */
+    private checkDeviceText(caller: Extract<Caller, { kind: 'device' }>, { name, params }: MatchedAction, body: Record<string, unknown>) {
+        const { thread = '', message = '' } = params;
+        const text = name === 'sendQueued' ? this.store.getQueued(this.ownerId, thread, message)?.text
+            : name === 'sendMessage' || name === 'queueMessage' || name === 'restoreQueued' ? body.text ?? body.userText
+            : name === 'freshSession' ? body.summaryText : undefined;
+        if (typeof text !== 'string') return;
+        requireApi(!changesPermission(text), 422, 'text_command_blocked');
+        const waiting = soundsLikeDecision(text) && this.store.listApprovals(this.ownerId, thread)
+            .some((asked) => asked.status === 'pending' && !isPlainQuestion(asked));
+        requireApi(!waiting, 403, caller.access()?.approvals ? 'passkey_required' : 'approvals_off');
+    }
+    private viewer(caller: Extract<Caller, { kind: 'device' }>): Viewer {
+        return { deviceId: caller.deviceId, shared: (id) => caller.access()?.agentIds.includes(id) === true };
     }
     private readHost(path: string) {
         if (path === '/api/installs') return { installs: this.#installs.list() };
@@ -441,7 +443,6 @@ export class AgentApi {
             const pastBindings = all.filter((b) => b.status === 'disconnected');
             const threads = store.listThreads(ownerId).filter((t) => t.workspaceId === workspaceId);
             const ids = new Set(bindings.map((b) => b.id));
-            const workspaceIds = new Set(all.map((b) => b.id));
             const { instanceEnabled, userEnabled, hostRemoteEnabled, hostGeneration } = host;
             return {
                 host,
@@ -452,9 +453,8 @@ export class AgentApi {
                 pastThreads: threads.filter((t) => !ids.has(t.bindingId) || t.archived),
                 lastEventId: store.latestSeq(),
                 needsYou: store.getNeedsYouItems(ownerId).filter((i) => ids.has(i.bindingId)),
-                devices: store
-                    .listDevices()
-                    .filter((d) => d.agentIds.every((id) => workspaceIds.has(id)) && d.revokedAt === undefined),
+                // Linked devices have their own route, for host screens only.
+                devices: [],
                 catalog,
             };
         }
@@ -882,11 +882,13 @@ export class AgentApi {
             store.requireEnabled();
             const profileId = body.profileId ?? 'default';
             requireApi(isIdentifier(body.agentKey) && isIdentifier(profileId));
-            requireApi(runtime?.signIn, 409, 'sign_in_unavailable');
+            const installer = this.#installs.signsIn(body.agentKey);
+            requireApi(installer || runtime?.signIn, 409, 'sign_in_unavailable');
             requireApi(!this.#signingIn, 409, 'sign_in_failed');
             this.#signingIn = true;
             try {
-                await runtime.signIn(body.agentKey, profileId, signal);
+                if (installer) await this.#installs.signIn(body.agentKey, signal);
+                else await runtime!.signIn!(body.agentKey, profileId, signal);
             } finally {
                 this.#signingIn = false;
             }
@@ -1150,7 +1152,7 @@ export class AgentApi {
                 target: body.target,
                 hostGeneration: body.hostGeneration,
                 bindingGeneration: body.bindingGeneration,
-            });
+            }, client.caller.kind === 'device' ? client.caller.deviceId : undefined);
             let accepted = false;
             try {
                 ctx.requireCurrent();
@@ -1164,42 +1166,6 @@ export class AgentApi {
             const approval = store.settleLocalDecision(ownerId, id, accepted);
             requireApi(accepted && approval.status !== 'expired', 409, 'approval_expired');
             return { approval };
-        }
-        if (post && path === '/api/devices/invitations') {
-            const { agentIds, scope, ttlMs } = body;
-            requireApi(
-                Array.isArray(agentIds) &&
-                    agentIds.every(isIdentifier) &&
-                    (ttlMs === undefined || typeof ttlMs === 'number') &&
-                    (scope === undefined || isDeviceScope(scope)),
-            );
-            for (const agentId of agentIds) this.binding(agentId);
-            return { invitation: authority.createPairingInvitation({ agentIds, scope, ttlMs }) };
-        }
-        if (post && resource === 'devices' && id === 'invitations' && action && !verb) {
-            if (requestId === 'claim') {
-                const { deviceName, publicKeyPem, signature } = body;
-                requireApi(
-                    isIdentifier(deviceName) && typeof publicKeyPem === 'string' && typeof signature === 'string',
-                );
-                return {
-                    invitation: authority.submitPairingClaim({
-                        invitationId: action,
-                        deviceName,
-                        publicKeyPem,
-                        signature,
-                    }),
-                };
-            }
-            if (requestId === 'approve') {
-                requireApi(typeof body.confirmedCode === 'string');
-                return {
-                    device: authority.approvePairingOnHost({
-                        invitationId: action,
-                        confirmedCode: body.confirmedCode,
-                    }),
-                };
-            }
         }
         if (path === '/api/installs' && post) {
             requireApi(isIdentifier(body.agentKey));
@@ -1225,14 +1191,16 @@ export class AgentApi {
         }
         if (resource === 'devices' && id && action === 'allow-again') return { device: this.requireLink().allowAgain(id) };
         if (method === 'DELETE' && resource === 'devices' && id && !action) {
-            const device = store.listDevices().find((d) => d.deviceId === id);
-            requireApi(device);
-            for (const bid of device.agentIds) this.binding(bid);
+            requireApi(store.linkedDevice(id), 404, 'not_found');
             authority.removeDevice(id);
+            this.#streams.broadcast({ type: 'changed', what: 'devices' });
             return { ok: true };
         }
         if (post && path === '/api/remote/stop-all') {
-            return { host: authority.stopAllRemoteAccess() };
+            const host = authority.stopAllRemoteAccess();
+            this.link?.refresh();
+            this.#streams.broadcast({ type: 'changed', what: 'devices' });
+            return { host };
         }
         if (method === 'PATCH' && path === '/api/host/toggles') {
             requireApi(
@@ -1242,11 +1210,11 @@ export class AgentApi {
                         typeof body[key] === 'boolean',
                 ),
             );
-            requireApi(this.#pairing || body.hostRemoteEnabled !== true, 503, 'remote_access_disabled');
+            requireApi(this.link || body.hostRemoteEnabled !== true, 503, 'remote_access_disabled');
             const host = store.setToggles(body);
             this.poll();
             await Promise.allSettled(this.#controls.values());
-            authority.refreshSessions();
+            this.refreshRemote();
             return { host, toggles: host };
         }
         throw new ApiError(404, 'not_found');

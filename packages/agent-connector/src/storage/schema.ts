@@ -11,14 +11,13 @@ CREATE TABLE IF NOT EXISTS host_meta (
   remote_generation INTEGER NOT NULL DEFAULT 1, remote_enabled INTEGER NOT NULL DEFAULT 0,
   instance_enabled INTEGER NOT NULL DEFAULT 0, user_enabled INTEGER NOT NULL DEFAULT 0
 );
-CREATE TABLE IF NOT EXISTS trusted_devices (
-  id TEXT PRIMARY KEY, fingerprint TEXT UNIQUE NOT NULL, payload TEXT NOT NULL
-);
-CREATE TABLE IF NOT EXISTS revoked_keys (fingerprint TEXT PRIMARY KEY, revoked_at INTEGER NOT NULL);
-CREATE TABLE IF NOT EXISTS request_nonces (
-  device_id TEXT REFERENCES trusted_devices(id), nonce TEXT NOT NULL, expires_at INTEGER NOT NULL,
+CREATE TABLE IF NOT EXISTS linked_devices (id TEXT PRIMARY KEY, payload TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS linked_nonces (
+  device_id TEXT NOT NULL REFERENCES linked_devices(id), nonce TEXT NOT NULL, expires_at INTEGER NOT NULL,
   PRIMARY KEY(device_id,nonce)
 );
+CREATE TABLE IF NOT EXISTS host_keys (name TEXT PRIMARY KEY, payload TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS terminal_question (id INTEGER PRIMARY KEY CHECK(id=1), payload TEXT NOT NULL, answer INTEGER);
 CREATE TABLE IF NOT EXISTS agent_bindings (
   id TEXT PRIMARY KEY, owner_id TEXT NOT NULL, payload TEXT NOT NULL, UNIQUE(owner_id,id)
 );

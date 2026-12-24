@@ -2,9 +2,9 @@ import test, { type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { request } from 'node:http';
 import { LoopbackConnectorServer, type AdapterRuntime } from '../../src/index.ts';
-import { fixture, binding, owner, keys } from './fixture.ts';
+import { fixture, binding, owner, linkDevice } from './fixture.ts';
 
-async function setup(t: TestContext, runtime?: Partial<AdapterRuntime>, allowExperimentalPairingForTests = false) {
+async function setup(t: TestContext, runtime?: Partial<AdapterRuntime>) {
     const f = fixture(t);
     const stub: AdapterRuntime = {
         connect: (input) => ({ ...binding(), ...input }),
@@ -20,7 +20,6 @@ async function setup(t: TestContext, runtime?: Partial<AdapterRuntime>, allowExp
     const server = new LoopbackConnectorServer({
         store: f.store,
         runtime: stub,
-        allowExperimentalPairingForTests,
     });
     const { origin, launchNonce } = await server.start();
     t.after(async () => server.close());
@@ -246,33 +245,18 @@ test('HTTP approvals use the local session identity and reject mutated or replay
     assert.equal(f.store.getApproval(owner, a.approvalId).resolvedByDeviceId, f.store.getHostState().hostId);
     assert.equal(decisions, 1);
 });
-test('authenticated local host controls enrollment and removal', async (t) => {
-    const f = await setup(t, {}, true);
+test('the local host removes a linked device and ends its connection', async (t) => {
+    const f = await setup(t);
     const headers = await f.login();
-    const path = '/api/devices/invitations';
-    const created = await f.call(path, 'POST', { agentIds: ['binding'] }, headers);
-    const { invitation } = (await created.json()) as {
-        invitation: { invitationId: string; hostKeyFingerprint: string };
-    };
-    const claim = keys().claim(invitation);
-    const base = path + '/' + invitation.invitationId;
-    const response = await f.call(
-        base + '/claim',
-        'POST',
-        { ...claim, signature: claim.signature.toString('base64') },
-        headers,
-    );
-    const pending = (await response.json()) as { invitation: { verificationCode: string } };
-    assert.equal(f.store.listDevices().length, 0);
-    const approved = await f.call(
-        base + '/approve',
-        'POST',
-        { confirmedCode: pending.invitation.verificationCode },
-        headers,
-    );
-    const { device } = (await approved.json()) as { device: { deviceId: string } };
-    assert.equal((await f.call('/api/devices/' + device.deviceId, 'DELETE', {}, headers)).status, 200);
-    assert.ok(f.store.listDevices()[0].revokedAt);
+    f.store.setToggles({ hostRemoteEnabled: true, instanceEnabled: true, userEnabled: true });
+    const deviceId = linkDevice(f.store);
+    const ended: string[] = [];
+    f.server.authority.trackSession({
+        deviceId, generation: 1, hostGeneration: f.store.getHostState().hostGeneration, close: (why) => void ended.push(why),
+    });
+    assert.equal((await f.call('/api/devices/' + deviceId, 'DELETE', {}, headers)).status, 200);
+    assert.deepEqual([ended, f.store.linkedDevices()], [['removed'], []]);
+    assert.equal((await f.call('/api/devices/' + deviceId, 'DELETE', {}, headers)).status, 404);
 });
 
 test('cookie theft does not bootstrap either secret, pairing is disabled and tickets are single-use', async (t) => {

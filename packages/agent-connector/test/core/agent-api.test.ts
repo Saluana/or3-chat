@@ -209,3 +209,49 @@ test('installing waits for the Mac app’s own dialog', async (t) => {
     await wait(5);
     assert.deepEqual([await prompts(), await phases(), ran.length], [[], [], 1]);
 });
+
+test('the installer signs its agent in, and says how big things are in plain sizes', async (t) => {
+    let finish!: () => void;
+    let outcome: 'works' | 'fails' = 'works';
+    const installer: AgentInstaller & { signIn: unknown } = {
+        agentKey: 'hermes',
+        plan: async () => ({ agentKey: 'hermes', kind: 'install', what: 'Hermes 1.0', from: 'Nous Research', downloadBytes: 1_460_000_000, diskBytes: 4_000_000_000 }),
+        install: async (_plan, report) => report({ phase: 'needs_sign_in', sentence: 'Sign in to Hermes.' }),
+        signIn: async (report: (item: object) => void, signal: AbortSignal) => {
+            report({ phase: 'needs_sign_in', sentence: 'Waiting for your browser.' });
+            await new Promise<void>((resolve, reject) => {
+                finish = resolve;
+                signal.addEventListener('abort', reject);
+            });
+            if (outcome === 'fails') throw Error('private detail');
+        },
+    };
+    const f = await setup(t, { installers: [installer] });
+    const window = f.api.connect({ kind: 'owner', from: 'window' });
+    f.api.connect({ kind: 'owner', from: 'shell' }).subscribe({ send() {}, end() {} });
+    f.store.setToggles({ userEnabled: true });
+    const install = async () => ((await window.request({ method: 'GET', path: '/api/installs' })).body as any).installs[0];
+    await window.request({ method: 'POST', path: '/api/installs', body: { agentKey: 'hermes' } });
+    await wait(5);
+    const [prompt] = f.api.prompts.list();
+    assert.equal(prompt!.message, 'Hermes 1.0, from Nous Research. Download: 1.5 GB. Space used: 4 GB.');
+    f.api.prompts.answer(prompt!.id, true);
+    await wait(5);
+    assert.equal((await install()).phase, 'needs_sign_in');
+
+    const signIn = (signal?: AbortSignal) => window.request({ method: 'POST', path: '/api/sign-in', body: { agentKey: 'hermes' }, signal });
+    const first = signIn();
+    await wait(5);
+    assert.equal((await install()).sentence, 'Waiting for your browser.');
+    assert.equal(((await signIn()).body as any).code, 'sign_in_failed');
+    finish();
+    assert.equal((await first).status, 200);
+    assert.equal((await install()).phase, 'ready');
+    outcome = 'fails';
+    const second = signIn();
+    await wait(5);
+    finish();
+    const failed = await second;
+    assert.deepEqual([failed.status === 200, JSON.stringify(failed.body).includes('private detail')], [false, false]);
+    assert.equal((await f.ask('POST', '/api/sign-in', { agentKey: 'hermes' })).code, 'host_only');
+});

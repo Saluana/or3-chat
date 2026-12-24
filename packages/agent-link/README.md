@@ -7,6 +7,7 @@ both have.
 
 ```text
 src/contract   the agreement: types, limits, fail-closed validators, the table of actions
+src/secure     layer 2 on both ends, and everything a linked browser keeps. See SECURITY-DESIGN.md
 src/session    layer 4 over any pipe of frames: requests, large bodies, events, challenges
 src/providers  ways to carry bytes, one folder each
 test-kit       stand-ins and the provider test set

@@ -1,0 +1,220 @@
+import assert from 'node:assert/strict';
+import { PassThrough } from 'node:stream';
+import test from 'node:test';
+import { connectorApi } from '../../../../shared/agents/connector-api.ts';
+import { allowInTerminal } from '../../src/index.ts';
+import { owner } from './fixture.ts';
+import { connect, linkedSetup, TestPasskey, until } from './linked-fixture.ts';
+
+test('link, choose a PIN, send, lock, unlock', async (t) => {
+    const f = await linkedSetup(t);
+    assert.equal(f.store.getHostState().hostRemoteEnabled, false);
+    const device = await f.linkNew();
+    const [prompt] = f.prompts;
+    assert.equal(prompt!.kind, 'allow_device');
+    assert.match(prompt!.title, /Safari on iPad/);
+    assert.match(device.code, /^\d{3} \d{3}$/);
+    assert.ok(prompt!.message.startsWith(device.code));
+    assert.equal((await f.owner('GET', '/api/link')).link.phase, 'done');
+    assert.equal(f.store.getHostState().hostRemoteEnabled, true);
+    // Nothing usable is stored outside the browser's own key objects.
+    assert.equal((device.store.kept.get('link') as any).keys.seal.extractable, false);
+    assert.equal((device.store.kept.get('link') as any).keys.sending.pair.privateKey.extractable, false);
+    assert.equal(device.store.kept.has('linking'), false);
+
+    const tab = await connect(device.access);
+    assert.deepEqual([tab.welcome.hostName, tab.welcome.lock], ['Test Computer', { state: 'setup' }]);
+    assert.equal((await tab.send('POST', f.messages, f.message('Too early'))).code, 'locked');
+    assert.deepEqual(await tab.pin('123456', 'setup').then((r: any) => r.reason), 'wrong_pin');
+    assert.equal((await tab.pin('802417', 'setup')).ok, true);
+    await until(() => tab.seen.locks.at(-1)?.state === 'unlocked');
+    assert.equal((await tab.ask('POST', f.messages, f.message('Unsigned'))).code, 'signature_required');
+    const body = f.message('Hello');
+    assert.equal((await tab.send('POST', f.messages, body)).status, 200);
+    assert.deepEqual(f.sent, ['Hello']);
+    assert.equal((await tab.ask('GET', connectorApi.sendOutcome(f.thread.id, body.idempotencyKey))).outcome, 'sent');
+
+    // Fifteen minutes from the last send, whichever tab it came from, and not a moment longer.
+    f.pass(14 * 60_000);
+    const other = await connect(device.access);
+    assert.equal(other.welcome.lock.state, 'unlocked');
+    assert.equal((await other.send('POST', f.messages, f.message('Still here'))).status, 200);
+    f.pass(14 * 60_000);
+    assert.equal((await tab.send('POST', f.messages, f.message('Again'))).status, 200);
+    f.pass(15 * 60_000);
+    assert.equal((await tab.send('POST', f.messages, f.message('Late'))).code, 'locked');
+    await until(() => tab.seen.locks.at(-1)?.state === 'locked' && other.seen.locks.at(-1)?.state === 'locked');
+    assert.equal((await tab.ask('GET', f.messages)).status, 200);
+    assert.equal((await tab.pin('802417')).ok, true);
+    assert.equal((await other.send('POST', f.messages, f.message('Back'))).status, 200);
+    assert.deepEqual(f.sent, ['Hello', 'Still here', 'Again', 'Back']);
+});
+
+test('a passkey unlocks, and only the real one on the right address with the person there', async (t) => {
+    const f = await linkedSetup(t);
+    const { access } = await f.linkNew();
+    const tab = await connect(access);
+    const key = new TestPasskey();
+    key.verified = false;
+    assert.equal((await tab.passkey(key, 'setup') as any).reason, 'passkey_failed');
+    key.verified = true;
+    key.origin = 'https://or3.example.attacker.test';
+    assert.equal((await tab.passkey(key, 'setup') as any).reason, 'passkey_failed');
+    key.origin = 'https://or3.example';
+    assert.equal((await tab.passkey(key, 'setup')).ok, true);
+    // Setting it up once is all.
+    await assert.rejects(tab.session.ask({ purpose: 'setup' }), { code: 'setup_required' });
+    f.pass(16 * 60_000);
+    for (const change of [{ verified: false }, { origin: 'https://elsewhere.test' }]) {
+        const before = { verified: key.verified, origin: key.origin };
+        Object.assign(key, change);
+        assert.equal((await tab.passkey(key) as any).reason, 'passkey_failed');
+        Object.assign(key, before);
+    }
+    // Synced passkeys always say 0. One that counts has to keep going up.
+    assert.equal((await tab.passkey(key)).ok, true);
+    assert.equal((await tab.passkey(key)).ok, true);
+    key.counter = 5;
+    assert.equal((await tab.passkey(key)).ok, true);
+    assert.equal((await tab.passkey(key) as any).reason, 'passkey_failed');
+    key.counter = 6;
+    assert.equal((await tab.passkey(key)).ok, true);
+    assert.equal((await tab.pin('802417') as any).reason, 'passkey_required');
+});
+
+test('without the Mac app, a person allows it in the terminal by typing the code', async (t) => {
+    let told = 0;
+    const f = await linkedSetup(t, { macApp: false, onTerminalQuestion: () => void told++ });
+    const terminal = (typed: string, isTTY = true) => {
+        const input = Object.assign(new PassThrough(), { isTTY });
+        const output = new PassThrough();
+        input.write(typed + '\n');
+        return allowInTerminal(f.store, { input, output }).then((allowed) => ({ allowed, text: String(output.read() ?? '') }));
+    };
+    assert.match((await terminal('1')).text, /Nothing is waiting/);
+    const first = f.newDevice().access.link(await f.offer(), 'Safari on iPad');
+    await first.code;
+    await until(() => f.store.terminalQuestion());
+    assert.equal((await terminal('000000', false)).allowed, false);
+    const wrong = await terminal('000000');
+    assert.match(wrong.text, /don’t match/);
+    assert.deepEqual(await first.outcome, { allowed: false, reason: 'link_refused' });
+    assert.deepEqual(f.store.linkedDevices(), []);
+
+    const second = f.newDevice().access.link(await f.offer(), 'Safari on iPad');
+    const code = await second.code;
+    await until(() => f.store.terminalQuestion());
+    assert.equal((await terminal(code)).allowed, true);
+    assert.equal((await second.outcome).allowed, true);
+    assert.equal(told, 2);
+    assert.equal(f.store.terminalQuestion(), undefined);
+});
+
+test('a device sees no paths, accounts, other devices or agents it may not use', async (t) => {
+    const f = await linkedSetup(t);
+    const { access } = await f.linkNew('First');
+    await f.linkNew('Second tablet');
+    f.store.createBinding({ ...f.store.getBinding(owner, 'binding'), id: 'hidden', profileId: 'hidden', displayName: 'Hidden Agent' });
+    f.store.createThread(owner, { bindingId: 'hidden', title: 'Hidden Thread' });
+    const card = f.approval();
+    const tab = await connect(access);
+    tab.session.subscribe(0);
+    await tab.pin('802417', 'setup');
+    const created = await tab.send('POST', '/api/threads', { bindingId: 'binding', title: 'Mine' });
+    assert.equal(created.status, 200);
+    await until(() => tab.seen.events.some((item) => item.type === 'event'));
+    const all = JSON.stringify([
+        await tab.ask('GET', '/api/state'), await tab.ask('GET', f.messages), await tab.ask('GET', connectorApi.search('hidden')),
+        await tab.ask('GET', connectorApi.search('private')), created, tab.seen.events,
+    ]);
+    assert.ok(all.includes(card.approvalId));
+    for (const secret of ['/private/example', 'Hidden', 'hidden', 'No charge', 'Read notes', 'Second tablet', 'PUBLIC KEY', f.store.getHostState().hostId])
+        assert.ok(!all.includes(secret), secret);
+});
+
+test('sleep, a new address, a narrowed device and a removed one reach it at once', async (t) => {
+    const f = await linkedSetup(t);
+    const { access, link } = await f.linkNew();
+    let tab = await connect(access);
+    await tab.pin('802417', 'setup');
+    f.remote.power('sleeping');
+    f.moved({ provider: 'memory', version: 1, data: 'new-office' });
+    await until(() => tab.seen.slept === 1 && tab.seen.routes.length === 1);
+    f.store.createBinding({ ...f.store.getBinding(owner, 'binding'), id: 'other', profileId: 'other' });
+    const changed = await f.owner('PATCH', connectorApi.device(link.deviceId), { agentIds: ['other'] });
+    assert.deepEqual(changed.device.agentIds, ['other']);
+    await until(() => tab.seen.end === 'stopping');
+    tab = await connect(access);
+    // Unlocked before, unlocked still: the clock runs on the computer, not in the tab.
+    assert.equal(tab.welcome.lock.state, 'unlocked');
+    assert.equal((await tab.ask('GET', f.messages)).code, 'agent_not_shared');
+    assert.equal((await f.owner('GET', '/api/devices')).devices[0].connected, true);
+    await f.owner('DELETE', connectorApi.device(link.deviceId));
+    await until(() => tab.seen.end === 'removed');
+    await assert.rejects(connect(access), { end: 'removed' });
+    assert.deepEqual(f.sent, []);
+});
+
+test('turning access off closes the door and turning it on opens it again, for linked devices only', async (t) => {
+    const f = await linkedSetup(t);
+    const { access } = await f.linkNew();
+    const tab = await connect(access);
+    await f.owner('PATCH', '/api/host/toggles', { hostRemoteEnabled: false });
+    await until(() => tab.seen.end === 'remote_off');
+    await assert.rejects(connect(access));
+    await f.restart();
+    await assert.rejects(connect(access));
+    await f.owner('PATCH', '/api/host/toggles', { hostRemoteEnabled: true });
+    await until(() => f.network.device.connect({ provider: 'memory', version: 1, data: 'office' }, AbortSignal.timeout(500)).then((p) => p.close()));
+    const again = await connect(access);
+    assert.equal(again.welcome.lock.state, 'setup');
+    f.store.setPaused(true);
+    await until(() => again.seen.end === 'host_paused');
+    f.store.setPaused(false);
+    await until(() => f.store.linkedDevices().length === 1);
+    const last = await connect(access);
+    await f.owner('POST', '/api/remote/stop-all', {});
+    await until(() => last.seen.end === 'removed');
+    await f.owner('PATCH', '/api/host/toggles', { hostRemoteEnabled: true });
+    await assert.rejects(connect(access));
+    assert.deepEqual((await f.owner('GET', '/api/devices')).devices, []);
+});
+
+test('after a lost answer the device asks what became of its message, and sending it again changes nothing', async (t) => {
+    const f = await linkedSetup(t);
+    const { access } = await f.linkNew();
+    const tab = await connect(access);
+    await tab.pin('802417', 'setup');
+    const body = f.message('Only once');
+    const outcome = connectorApi.sendOutcome(f.thread.id, body.idempotencyKey);
+    assert.equal((await tab.ask('GET', outcome)).outcome, 'none');
+    f.network.drop(1, 'to device');
+    void tab.send('POST', f.messages, body).catch(() => {});
+    await until(() => f.sent.length === 1);
+    f.network.cut();
+    const again = await connect(access);
+    assert.equal((await again.ask('GET', outcome)).outcome, 'sent');
+    assert.equal((await again.send('POST', f.messages, body)).status, 200);
+    assert.deepEqual(f.sent, ['Only once']);
+});
+
+test('every way into a chat of an agent that isn’t shared is closed', async (t) => {
+    const f = await linkedSetup(t);
+    const { access } = await f.linkNew();
+    f.store.createBinding({ ...f.store.getBinding(owner, 'binding'), id: 'hidden', profileId: 'hidden' });
+    const { id } = f.store.createThread(owner, { bindingId: 'hidden', title: 'Hidden Thread' });
+    const tab = await connect(access);
+    await tab.pin('802417', 'setup');
+    tab.session.subscribe(0);
+    for (const path of [connectorApi.messages(id), connectorApi.media(id, 'a'.repeat(8)), connectorApi.sendOutcome(id, 'key')])
+        assert.equal((await tab.ask('GET', path)).code, 'agent_not_shared', path);
+    for (const path of [connectorApi.messages(id), connectorApi.models(id), connectorApi.queue(id), connectorApi.fork(id), connectorApi.freshSession(id), connectorApi.sendQueued(id, 'x')])
+        assert.equal((await tab.send('POST', path, f.message('Hi'))).code, 'agent_not_shared', path);
+    assert.equal((await tab.send('POST', '/api/threads', { bindingId: 'hidden' })).code, 'agent_not_shared');
+    // Its chat moves on while the device listens.
+    await f.owner('POST', connectorApi.messages(id), f.message('Secret plan'));
+    await tab.send('POST', f.messages, f.message('Mine'));
+    await until(() => f.sent.length === 2 && tab.seen.events.length);
+    await tab.ask('GET', '/api/state');
+    assert.ok(!JSON.stringify(tab.seen.events).includes(id));
+});

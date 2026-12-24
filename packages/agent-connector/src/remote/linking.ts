@@ -1,0 +1,156 @@
+/** The host's side of linking one device. The order of these messages is explained in `contract/linking.ts`. */
+import { randomUUID, timingSafeEqual } from 'node:crypto';
+import {
+    encodeLinkMessage, LINK_OFFER_MS, parseLinkFromDevice, toBase64Url,
+    type LinkFromHost, type LinkOffer, type LinkRefusal, type LinkStatus, type Route,
+} from '../../../agent-link/src/contract/index.ts';
+import type { Visitor } from '../../../agent-link/src/secure/channel.ts';
+import { commitTo, random, sixDigits } from '../../../agent-link/src/secure/code.ts';
+import type { HostPrompts } from '../server/host-prompts.ts';
+import type { JournalStore } from '../storage/index.ts';
+import { askOnHost } from './host-question.ts';
+import { readSendingKey } from './signed-send.ts';
+
+/** How long the device may take for each step that no person is part of. */
+const STEP_MS = 10_000;
+type Ending = Extract<LinkStatus, { phase: 'ended' }>['reason'];
+
+/** Someone who neither answers nor listens can't keep a connection waiting. */
+export async function inTime<T>(work: Promise<T>, ms = STEP_MS): Promise<T> {
+    let timer: NodeJS.Timeout | undefined;
+    const late = new Promise<never>((_resolve, reject) => (timer = setTimeout(() => reject(Error('too_slow')), ms)));
+    try {
+        return await Promise.race([work, late]);
+    } finally {
+        clearTimeout(timer);
+    }
+}
+
+interface Open { offer: LinkOffer; used: boolean; stop: AbortController; timer: NodeJS.Timeout }
+export interface LinkingOptions {
+    store: JournalStore;
+    prompts: HostPrompts;
+    ownerId: string;
+    changed(): void;
+    /** Nobody can show a dialog, so the question waits in the terminal. */
+    waiting?(): void;
+}
+export class Linking {
+    #options: LinkingOptions;
+    #status: LinkStatus = { phase: 'off' };
+    /** The offer and everything that came of it. Only one at a time. */
+    #current?: Open;
+    constructor(options: LinkingOptions) {
+        this.#options = options;
+    }
+    get status() {
+        return this.#status;
+    }
+    /** An offer is open, or someone is being asked about a device. */
+    get active() {
+        return this.#current !== undefined;
+    }
+    offer(route: Route): LinkStatus {
+        this.end('cancelled');
+        const offer = { offerId: random(16), route, endsAt: this.#options.store.now() + LINK_OFFER_MS };
+        const timer = setTimeout(() => this.end('offer_expired'), LINK_OFFER_MS);
+        timer.unref();
+        this.#current = { offer, used: false, stop: new AbortController(), timer };
+        return this.set({ phase: 'waiting', offer });
+    }
+    /** Ends whatever is open. Nothing that was waiting for it can still be allowed. */
+    end(reason: Ending) {
+        const current = this.#current;
+        if (!current) return;
+        this.#current = undefined;
+        clearTimeout(current.timer);
+        current.stop.abort(reason);
+        this.set({ phase: 'ended', reason });
+    }
+    private set(status: LinkStatus) {
+        this.#status = status;
+        this.#options.changed();
+        return status;
+    }
+
+    async receive({ pipe, hash, peerKey, origin }: Extract<Visitor, { purpose: 'link' }>) {
+        const { store, prompts, ownerId, waiting } = this.#options;
+        const reader = pipe.messages[Symbol.asyncIterator]();
+        const send = (message: LinkFromHost) => inTime(pipe.send(encodeLinkMessage(message)));
+        const refuse = async (reason: LinkRefusal) => {
+            await send({ type: 'link.result', allowed: false, reason }).catch(() => {});
+            pipe.close();
+        };
+        const next = async () => {
+            const message = await inTime(reader.next());
+            if (message.done) throw Error('link_ended');
+            return parseLinkFromDevice(message.value);
+        };
+        let mine: Open | undefined;
+        try {
+            const hello = await next();
+            const current = this.#current;
+            if (hello.type !== 'link.hello' || !current || current.used ||
+                !timingSafeEqual(Buffer.from(current.offer.offerId), Buffer.from(hello.offerId))) return await refuse('offer_unavailable');
+            // One device, one try. Whoever comes next needs a new offer, even if this one fails.
+            current.used = true;
+            mine = current;
+            const { offer, stop } = current;
+            if (offer.endsAt <= store.now()) {
+                this.end('offer_expired');
+                return await refuse('offer_expired');
+            }
+            if (!readSendingKey(hello.sendingKey)) throw Error('unusable_key');
+
+            const hostNonce = random(32);
+            await send({ type: 'link.commit', commitment: await commitTo(hash, hostNonce) });
+            const reply = await next();
+            if (reply.type !== 'link.nonce') throw Error('link_ended');
+            await send({ type: 'link.reveal', nonce: hostNonce, hostName: store.getHostState().hostName });
+            const code = await sixDigits(hash, hello, hostNonce, reply.nonce);
+            if (stop.signal.aborted) return await refuse(stop.signal.reason === 'offer_expired' ? 'offer_expired' : 'link_refused');
+            this.set({ phase: 'code', offerId: offer.offerId, deviceName: hello.deviceName, code, endsAt: offer.endsAt });
+
+            // The device has nothing more to say. Anything from it, or its leaving, ends this.
+            void reader.next().then(() => {}, () => {}).then(() => this.#current === current && this.end('cancelled'));
+            const allowed = await askOnHost({ prompts, store, waiting }, {
+                kind: 'allow_device', title: `Let “${hello.deviceName}” chat with your agents?`,
+                message: `${code}\n\nOnly allow it if your device shows the same numbers.`, confirm: 'Allow', cancel: 'Cancel',
+                expiresAt: offer.endsAt, code,
+            }, stop.signal);
+            if (stop.signal.aborted || !allowed || offer.endsAt <= store.now()) {
+                if (!stop.signal.aborted) this.end(offer.endsAt <= store.now() ? 'offer_expired' : 'link_refused');
+                return await refuse(stop.signal.reason === 'offer_expired' ? 'offer_expired' : 'link_refused');
+            }
+            const host = store.getHostState();
+            if (host.paused || !host.userEnabled) {
+                this.end('remote_off');
+                return await refuse('remote_off');
+            }
+
+            // Without a linked device this alone opens nothing.
+            store.setToggles({ hostRemoteEnabled: true, instanceEnabled: true });
+            const deviceId = randomUUID();
+            store.addLinkedDevice({
+                deviceId, name: hello.deviceName, readingKey: toBase64Url(peerKey), sendingKey: hello.sendingKey, origin,
+                agentIds: store.listBindings(ownerId).filter(({ status }) => status !== 'disconnected').map(({ id }) => id),
+                approvals: false, lockReading: false, linkedAt: store.now(), generation: 1, wrongPins: 0,
+            });
+            clearTimeout(current.timer);
+            this.#current = undefined;
+            try {
+                await send({ type: 'link.result', allowed: true, deviceId });
+            } catch {
+                // It never heard the yes, so it can't use it either.
+                store.removeLinkedDevice(deviceId);
+                this.set({ phase: 'ended', reason: 'cancelled' });
+                return;
+            }
+            this.set({ phase: 'done', deviceId, deviceName: hello.deviceName });
+            pipe.close();
+        } catch {
+            if (mine && this.#current === mine) this.end('cancelled');
+            await refuse('link_refused');
+        }
+    }
+}

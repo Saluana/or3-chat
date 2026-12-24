@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { installMock } from '../acp/fixtures/install-mock.ts';
-import { keys, toggles } from '../core/fixture.ts';
+import { linkDevice, toggles } from '../core/fixture.ts';
 import { SimulatedAdapter } from '../../src/adapters/simulated/simulated-adapter.ts';
 import { AcpAdapter } from '../../src/adapters/acp/index.ts';
 import { ChannelError, ChannelTransportError, type ChannelDelivery, type OpenClawChannelPeer } from '../../src/adapters/channel/index.ts';
@@ -138,22 +138,16 @@ for (const action of ['stop', 'delete']) {
 test('remote stop revokes a paired device while a local approval and its turn finish normally', async (t) => {
     const { api, store, binding, wait, send, authority } = await setup(t);
     store.setToggles(toggles);
-    const invitation = authority.createPairingInvitation({ agentIds: [binding.id] });
-    const claim = authority.submitPairingClaim(keys().claim(invitation));
-    const device = authority.approvePairingOnHost({
-        invitationId: invitation.invitationId,
-        confirmedCode: claim.verificationCode,
-    });
+    const deviceId = linkDevice(store);
     let closed = false;
-    authority.trackSession(device, () => {
-        closed = true;
-    });
+    const { hostGeneration } = store.getHostState();
+    authority.trackSession({ deviceId, generation: 1, hostGeneration, close: () => { closed = true; } });
     const turn = await send('[sim:unanswered_permission]');
     await t.waitFor(() => assert.equal(store.listApprovals(owner)[0]?.status, 'pending'));
     await api('remote/stop-all', {});
     assert.equal(closed, true);
     assert.equal(store.getHostState().hostRemoteEnabled, false);
-    assert.ok(store.listDevices()[0].revokedAt !== undefined);
+    assert.equal(store.linkedDevice(deviceId), undefined);
     assert.deepEqual(store.getBinding(owner, binding.id), binding);
     assert.equal(store.getTurn(owner, turn.requestId).state, 'agent_accepted');
     const approval = store.listApprovals(owner)[0];
