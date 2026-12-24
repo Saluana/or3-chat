@@ -211,7 +211,7 @@ const CATALOG: Readonly<Record<ReviewedAgentKey, ReviewedAgentEntry>> = deepFree
         install: {
             kind: 'install',
             label: 'Install the Codex adapter',
-            instructions: 'Install the pinned Codex ACP adapter. OR3 does not download or install it for you.',
+            instructions: 'Let OR3 install it, or install the pinned Codex ACP adapter yourself.',
             displayCommand: `npm install -g ${CODEX_ACP_PACKAGE.name}@${CODEX_ACP_PACKAGE.version}`,
             requiresConfirmation: true,
         },

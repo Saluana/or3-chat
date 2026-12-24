@@ -15,7 +15,7 @@ function takeLaunch() {
 const launch = takeLaunch();
 
 export default defineNuxtPlugin(() => {
-    const { visible, trustedClient } = useAgentAccess();
+    const { visible, trustedClient, clientKind } = useAgentAccess();
     const stop = watch(() => trustedClient || visible.value, (enabled, _, cleanup) => {
         if (!enabled) return;
         cleanup(registerSidebarPage({
@@ -23,7 +23,7 @@ export default defineNuxtPlugin(() => {
             component: () => import('~/components/sidebar/SidebarAgentsPage.vue'),
             usesDefaultHeader: true,
         }));
-        if (!trustedClient) return;
+        if (!trustedClient && clientKind !== 'linked') return;
         const pane = usePaneApps().registerPaneApp({
             id: AGENT_PANE, label: 'Agent chat', icon: 'i-lucide-bot',
             component: () => import('~/components/agents/AgentChatPane.vue'),

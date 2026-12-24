@@ -7,7 +7,7 @@ import { computed, nextTick, ref, useId, watch } from 'vue';
 import { useIcon } from '~/composables/useIcon';
 import { useAgentSession, type AgentActionResult } from '~/composables/agents/useAgentSession';
 import { useAgentFolder } from '~/composables/agents/useAgentFolder';
-import { isTrustedAgentClient } from '~/composables/agents/agentTransport';
+import { isHostClient } from '~/composables/agents/agentTransport';
 import { agentPresence } from './agent-presence';
 import { agentThreadDialog } from '~/composables/agents/useAgentThreadDialog';
 import { supportsNewSession } from '~~/shared/agents/readiness';
@@ -49,7 +49,7 @@ const binding = computed(() => props.binding
 const catalog = computed(() => thread.value && session.state.modelCatalogs[thread.value.id]);
 const presence = computed(() => agentPresence(session.state, binding.value));
 const online = computed(() => presence.value.online);
-const local = computed(() => props.isResponsibleDevice ?? isTrustedAgentClient());
+const local = computed(() => props.isResponsibleDevice ?? isHostClient());
 const dashboardUrl = computed(() => local.value
     ? safeLocalDashboardUrl(binding.value?.capabilities.localDashboardUrl) : null);
 const paused = computed(() => binding.value?.status === 'paused' || binding.value?.pausedAt !== undefined);

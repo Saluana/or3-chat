@@ -11,7 +11,7 @@ import { programmaticSend } from '~/composables/chat/useChatInputBridge';
 import { useWorkspaceTabDrafts } from '~/composables/core/useWorkspaceTabDrafts';
 import { createAgentSession, isAgentThreadId, setAgentSession, type AgentSession } from '../useAgentSession';
 import { useAgentComposer } from '../useAgentComposer';
-import { isTrustedAgentClient } from '../agentTransport';
+import { agentClientKind } from '../agentTransport';
 import { getDb } from '~/db/client';
 import { THREAD, approvalRequest, fakeConnector } from './fake-connector';
 
@@ -333,7 +333,7 @@ describe('hosted isolation after a reload', () => {
         page.__OR3_AGENT_TRUSTED_CLIENT__ = true;
         page.__OR3_TRUSTED_AGENT_CLIENT__ = true;
         expect(window.location.hostname).toBe('localhost');
-        expect(isTrustedAgentClient()).toBe(false);
+        expect(agentClientKind()).toBe('none');
         delete page.__OR3_AGENT_TRUSTED_CLIENT__;
         delete page.__OR3_TRUSTED_AGENT_CLIENT__;
     });

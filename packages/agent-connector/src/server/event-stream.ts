@@ -1,16 +1,23 @@
-import type { ServerResponse } from 'node:http';
+import type { ApiEvent } from '../../../agent-link/src/contract/index.ts';
 import type { AgentEvent } from '../contracts/index.ts';
 import type { JournalStore } from '../storage/index.ts';
 
-const deletedFrame = (threadId: string) => 'event: thread-deleted\ndata: ' + JSON.stringify({ threadId }) + '\n\n';
-/** Journal sequence is also the SSE cursor. Replay survives process restarts. */
+/** One listener, however its events travel. */
+export interface EventSink {
+    /** Return a promise when there is no room for more. The next event waits for it. */
+    send(item: ApiEvent): void | Promise<void>;
+    /** Nothing more will come. */
+    end(): void;
+    /** Decides per event, because access can change while the stream is open. */
+    accepts?(item: ApiEvent, bindingId?: string): boolean;
+}
+interface Client { cursor: number; queue: { item: ApiEvent; bytes: number }[]; bytes: number; blocked: boolean }
+
+/** Journal sequence is also the cursor. Replay survives process restarts. */
 export class EventStreams {
-    #clients = new Map<
-        ServerResponse,
-        { expiresAt: number; cursor: number; queue: string[]; bytes: number; blocked: boolean }
-    >();
+    #clients = new Map<EventSink, Client>();
     /** Deleted conversations leave no journal event, so a client that was away hears about them here. */
-    #deleted: { seq: number; threadId: string }[] = [];
+    #deleted: { seq: number; threadId: string; bindingId: string }[] = [];
     #store: JournalStore;
     #owner: string;
     #workspace: string;
@@ -19,66 +26,76 @@ export class EventStreams {
         this.#owner = owner;
         this.#workspace = workspace;
     }
-    open(res: ServerResponse, expiresAt: number, cursor: number) {
-        const client = { expiresAt, cursor, queue: [] as string[], bytes: 0, blocked: false };
-        this.#clients.set(res, client);
-        res.on('close', () => this.#clients.delete(res));
-        res.on('error', () => this.#clients.delete(res));
-        res.on('drain', () => {
-            client.blocked = false;
-            while (!client.blocked && client.queue.length) {
-                const frame = client.queue.shift()!;
-                client.bytes -= Buffer.byteLength(frame);
-                this.write(res, frame);
-            }
-        });
-        res.writeHead(200, { 'Content-Type': 'text/event-stream', Connection: 'keep-alive' });
-        this.write(res, ': connected\n\n');
+    open(sink: EventSink, cursor: number) {
+        const client: Client = { cursor, queue: [], bytes: 0, blocked: false };
+        this.#clients.set(sink, client);
+        this.write(sink, { type: 'ready' });
         const replay = this.#store.eventsSince(this.#owner, cursor, 513);
         if (replay.length > 512 || cursor > this.#store.latestSeq()) {
             client.cursor = this.#store.latestSeq();
-            this.write(res, 'id: ' + client.cursor + '\nevent: reset\ndata: {}\n\n');
-        } else for (const event of replay) this.send(res, event);
-        for (const { seq, threadId } of this.#deleted) if (seq >= cursor) this.write(res, deletedFrame(threadId));
+            this.write(sink, { type: 'reset', seq: client.cursor });
+        } else for (const event of replay) this.send(sink, event);
+        for (const { seq, threadId, bindingId } of this.#deleted)
+            if (seq >= cursor) this.write(sink, { type: 'deleted', threadId }, bindingId);
+        return () => void this.#clients.delete(sink);
     }
-    private write(res: ServerResponse, frame: string) {
-        const client = this.#clients.get(res);
-        if (!client) return;
-        if (res.destroyed || res.writableEnded || client.expiresAt <= this.#store.now()) {
-            this.#clients.delete(res);
-            res.end();
-        } else if (client.blocked) {
-            client.bytes += Buffer.byteLength(frame);
-            if (client.queue.length >= 128 || client.bytes > 512 * 1024) {
-                this.#clients.delete(res);
-                res.destroy();
-            } else client.queue.push(frame);
-        } else client.blocked = !res.write(frame);
+    private write(sink: EventSink, item: ApiEvent, bindingId?: string) {
+        const client = this.#clients.get(sink);
+        if (!client || (sink.accepts && !sink.accepts(item, bindingId))) return;
+        if (client.blocked) {
+            const bytes = Buffer.byteLength(JSON.stringify(item));
+            client.bytes += bytes;
+            client.queue.push({ item, bytes });
+            // Too slow to follow along. Reloading the state replaces everything that was waiting.
+            if (client.queue.length > 128 || client.bytes > 512 * 1024) {
+                client.cursor = this.#store.latestSeq();
+                client.queue = [{ item: { type: 'reset', seq: client.cursor }, bytes: 0 }];
+                client.bytes = 0;
+            }
+            return;
+        }
+        this.deliver(sink, client, item);
     }
-    private send(res: ServerResponse, event: AgentEvent) {
-        const client = this.#clients.get(res);
+    private deliver(sink: EventSink, client: Client, item: ApiEvent) {
+        const full = sink.send(item);
+        if (!full) return;
+        client.blocked = true;
+        void full.then(() => {
+            client.blocked = false;
+            while (this.#clients.get(sink) === client && !client.blocked && client.queue.length) {
+                const next = client.queue.shift()!;
+                client.bytes -= next.bytes;
+                this.deliver(sink, client, next.item);
+            }
+        }, () => {
+            if (this.#clients.delete(sink)) sink.end();
+        });
+    }
+    private send(sink: EventSink, event: AgentEvent) {
+        const client = this.#clients.get(sink);
         if (!client || event.seq <= client.cursor) return;
-        if (this.#store.getThread(this.#owner, event.threadId).workspaceId !== this.#workspace) return;
+        const thread = this.#store.getThread(this.#owner, event.threadId);
+        if (thread.workspaceId !== this.#workspace) return;
         client.cursor = event.seq;
-        this.write(res, 'id: ' + event.seq + '\ndata: ' + JSON.stringify(event) + '\n\n');
+        this.write(sink, { type: 'event', seq: event.seq, event }, thread.bindingId);
     }
     publish(event: AgentEvent) {
-        for (const res of this.#clients.keys()) this.send(res, event);
+        for (const sink of this.#clients.keys()) this.send(sink, event);
     }
-    threadDeleted(threadId: string) {
-        this.#deleted = [...this.#deleted.slice(-63), { seq: this.#store.latestSeq(), threadId }];
-        for (const res of this.#clients.keys()) this.write(res, deletedFrame(threadId));
+    broadcast(item: ApiEvent) {
+        for (const sink of this.#clients.keys()) this.write(sink, item);
+    }
+    threadDeleted(threadId: string, bindingId: string) {
+        this.#deleted = [...this.#deleted.slice(-63), { seq: this.#store.latestSeq(), threadId, bindingId }];
+        for (const sink of this.#clients.keys()) this.write(sink, { type: 'deleted', threadId }, bindingId);
     }
     // Host pause and resume can happen outside this process without a thread event.
     refreshHost() {
-        for (const res of this.#clients.keys()) this.write(res, 'event: reset\ndata: {}\n\n');
-    }
-    tick(heartbeat: boolean) {
-        for (const [res, client] of this.#clients)
-            if (heartbeat || client.expiresAt <= this.#store.now()) this.write(res, ': heartbeat\n\n');
+        this.broadcast({ type: 'reset' });
     }
     close() {
-        for (const res of this.#clients.keys()) res.end();
+        const sinks = [...this.#clients.keys()];
         this.#clients.clear();
+        for (const sink of sinks) sink.end();
     }
 }

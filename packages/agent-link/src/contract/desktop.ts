@@ -1,0 +1,155 @@
+/**
+ * The bridge between the Mac app's window and its shell. Five commands and nothing else: no shell
+ * commands and no file access. The shell puts one object under `DESKTOP_BRIDGE_KEY` on `window` before
+ * the page's own code runs, so nothing in the app depends on Tauri.
+ */
+import { hasShape, isBoolean, isCount, isId, isObject, isOneOf, isText } from './check.ts';
+import { isRequestPath, type RequestMethod } from './frames.ts';
+
+export const DESKTOP_BRIDGE_KEY = '__OR3_DESKTOP__';
+export const DESKTOP_BRIDGE_VERSION = 1;
+
+export interface DesktopRequest {
+    method: RequestMethod;
+    path: string;
+    body?: unknown;
+}
+export interface DesktopResponse {
+    status: number;
+    body: unknown;
+}
+export interface DesktopNotification {
+    title: string;
+    body: string;
+    /** Opened when the notification is chosen. */
+    threadId?: string;
+}
+export interface DesktopSettings {
+    startAtLogin: boolean;
+    keepAwake: boolean;
+    automaticUpdates: boolean;
+    /** Where the person signs in to link a device. An https origin. */
+    siteOrigin: string;
+    provider: 'iroh';
+    /** Read only. */
+    appVersion: string;
+    /** Read only. A version that installs on the next restart. */
+    updateReady?: string;
+}
+export type DesktopSettingsChange =
+    Partial<Pick<DesktopSettings, 'startAtLogin' | 'keepAwake' | 'automaticUpdates' | 'siteOrigin' | 'provider'>>;
+
+export interface DesktopBridge {
+    readonly version: typeof DESKTOP_BRIDGE_VERSION;
+    /** 1. Call the connector. Rejects only when no answer arrived, so the outcome is unknown. */
+    request(request: DesktopRequest, signal?: AbortSignal): Promise<DesktopResponse>;
+    /**
+     * 2. Listen to events. `ended` runs once when the stream stops for any reason but the returned
+     * function, and the page subscribes again.
+     */
+    events(after: number | undefined, listener: (item: ApiEvent) => void, ended: () => void): () => void;
+    /** 3. Open an https link in the normal browser. */
+    openLink(url: string): Promise<void>;
+    /** 4. Show a notification. */
+    notify(notification: DesktopNotification): Promise<void>;
+    /** 5. Read the settings, or change some and read them back. */
+    settings(change?: DesktopSettingsChange): Promise<DesktopSettings>;
+}
+
+/** What every transport gets from the connector, whichever way it travels. */
+export type ApiEvent =
+    /** The stream is open. Sent once, before any missed events. */
+    | { type: 'ready' }
+    /** One journaled agent event. */
+    | { type: 'event'; seq: number; event: unknown }
+    /** Reload the state. `seq` replaces the last event number when present. */
+    | { type: 'reset'; seq?: number }
+    | { type: 'deleted'; threadId: string }
+    /** An install or a link moved on: read it again. Host screens only. */
+    | { type: 'changed'; what: 'installs' | 'link' | 'devices' }
+    /** Someone has to answer a dialog. The Mac app's shell only. */
+    | { type: 'changed'; what: 'prompts' };
+export const isApiEvent = (value: unknown): value is ApiEvent =>
+    hasShape(value, { type: isOneOf('ready') }) ||
+    hasShape(value, { type: isOneOf('event'), seq: isCount, event: isObject }) ||
+    hasShape(value, { type: isOneOf('reset') }, { seq: isCount }) ||
+    hasShape(value, { type: isOneOf('deleted'), threadId: isId }) ||
+    hasShape(value, { type: isOneOf('changed'), what: isOneOf('installs', 'link', 'devices', 'prompts') });
+
+/**
+ * A question only a macOS dialog can answer. The connector writes the text and the shell draws it, so a
+ * page can ask for these steps but never confirm them.
+ */
+export interface HostPrompt {
+    id: string;
+    kind: 'install' | 'allow_device' | 'device_approvals' | 'take_over';
+    title: string;
+    message: string;
+    /** The button that says yes. */
+    confirm: string;
+    cancel: string;
+    expiresAt?: number;
+}
+export const isHostPrompt = (value: unknown): value is HostPrompt =>
+    hasShape(value, {
+        id: isId,
+        kind: isOneOf('install', 'allow_device', 'device_approvals', 'take_over'),
+        title: isText(200),
+        message: isText(1000, 0),
+        confirm: isText(40),
+        cancel: isText(40),
+    }, { expiresAt: isCount });
+
+/**
+ * The private socket between shell and connector: one JSON object per line, UTF-8, at most
+ * `MAX_SOCKET_LINE_BYTES`. The first line from the shell is `hello`, with a one-time key the shell gave
+ * the connector when it started it. The shell marks what the page asked for with `from: 'window'`.
+ */
+export const MAX_SOCKET_LINE_BYTES = 48 * 1024 * 1024;
+export type SocketFromShell =
+    | { type: 'hello'; version: typeof DESKTOP_BRIDGE_VERSION; key: string }
+    | { type: 'request'; id: number; from: 'window' | 'shell'; method: RequestMethod; path: string; body?: unknown }
+    | { type: 'abandon'; id: number }
+    | { type: 'subscribe'; id: number; from: 'window' | 'shell'; after?: number }
+    | { type: 'unsubscribe'; id: number }
+    /** The computer is about to sleep, or woke up. */
+    | { type: 'power'; state: 'sleeping' | 'awake' };
+export type SocketFromConnector =
+    | { type: 'hello'; version: typeof DESKTOP_BRIDGE_VERSION }
+    | { type: 'response'; id: number; status: number; body: unknown }
+    | { type: 'event'; id: number; item: ApiEvent }
+    | { type: 'unsubscribed'; id: number };
+
+const isMethod = isOneOf('GET', 'POST', 'PATCH', 'DELETE');
+const isFrom = isOneOf('window', 'shell');
+const isVersion = (value: unknown): value is typeof DESKTOP_BRIDGE_VERSION => value === DESKTOP_BRIDGE_VERSION;
+export const isSocketFromShell = (value: unknown): value is SocketFromShell =>
+    hasShape(value, { type: isOneOf('hello'), version: isVersion, key: isText(128, 32) }) ||
+    hasShape(value, { type: isOneOf('request'), id: isCount, from: isFrom, method: isMethod, path: isRequestPath },
+        { body: (_body): _body is unknown => true }) ||
+    hasShape(value, { type: isOneOf('abandon', 'unsubscribe'), id: isCount }) ||
+    hasShape(value, { type: isOneOf('subscribe'), id: isCount, from: isFrom }, { after: isCount }) ||
+    hasShape(value, { type: isOneOf('power'), state: isOneOf('sleeping', 'awake') });
+
+const isOrigin = (value: unknown): value is string => {
+    if (typeof value !== 'string' || value.length > 200) return false;
+    try {
+        const url = new URL(value);
+        return url.origin === value && url.protocol === 'https:';
+    } catch {
+        return false;
+    }
+};
+export const isDesktopSettingsChange = (value: unknown): value is DesktopSettingsChange =>
+    hasShape(value, {}, {
+        startAtLogin: isBoolean, keepAwake: isBoolean, automaticUpdates: isBoolean,
+        siteOrigin: isOrigin, provider: isOneOf('iroh'),
+    });
+
+/** The bridge the shell provided, or undefined in an ordinary browser. */
+export function findDesktopBridge(scope: object = globalThis): DesktopBridge | undefined {
+    const bridge = (scope as Record<string, unknown>)[DESKTOP_BRIDGE_KEY];
+    return isObject(bridge) && bridge.version === DESKTOP_BRIDGE_VERSION &&
+        ['request', 'events', 'openLink', 'notify', 'settings'].every((name) => typeof bridge[name] === 'function')
+        ? bridge as unknown as DesktopBridge : undefined;
+}

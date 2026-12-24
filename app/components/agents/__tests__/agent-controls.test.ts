@@ -50,7 +50,7 @@ describe('Native agent controls', () => {
             } },
         });
         const route = '/api/threads/' + THREAD;
-        connector.on('POST ' + route + '/models', () => ({ ...catalog, permission: { ...catalog.permission, current: 'session' } }));
+        connector.on('POST ' + route + '/permission', () => ({ ...catalog, permission: { ...catalog.permission, current: 'session' } }));
         await wrapper.get('button[aria-pressed=false]').trigger('click');
         expect(wrapper.text()).toContain('Allow session edits');
         expect(connector.calls.some(c => c.method === 'POST')).toBe(false);

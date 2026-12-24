@@ -1,7 +1,8 @@
 /**
- * Local OR3 Chat uses the connector API directly.
- * After the launch exchange every request, reads included, carries the session
- * cookie plus `X-OR3-Session` and `X-OR3-CSRF`.
+ * What the connector can be asked, whichever way the request travels: the local browser, the Mac app's
+ * bridge or a linked device. Every path here needs an entry in `packages/agent-link/src/contract/actions.ts`,
+ * which says who may use it. The session, ticket and event-stream paths exist only over local HTTP, where
+ * every request carries the session cookie plus `X-OR3-Session` and `X-OR3-CSRF`.
  */
 const id = encodeURIComponent;
 
@@ -46,8 +47,12 @@ export const connectorApi = {
     messages: (threadId: string) => `/api/threads/${id(threadId)}/messages`,
     /** GET authenticated, thread-scoped file bytes. */
     media: (threadId: string, mediaId: string) => `/api/threads/${id(threadId)}/media/${id(mediaId)}`,
-    /** POST {hostGeneration, bindingGeneration, modelId?, effortId?, permissionId?, confirmed?} → the session's current model and choices. */
+    /** POST {hostGeneration, bindingGeneration, modelId?, effortId?} → the session's current model and choices. */
     models: (threadId: string) => `/api/threads/${id(threadId)}/models`,
+    /** POST {hostGeneration, bindingGeneration, permissionId, confirmed: true} → the same as `models`. Never from a linked device. */
+    permission: (threadId: string) => `/api/threads/${id(threadId)}/permission`,
+    /** GET → {outcome: 'sent' | 'queued' | 'none', turn?, message?, queue?, queueRevision?}, for a send whose answer was lost. */
+    sendOutcome: (threadId: string, idempotencyKey: string) => `/api/threads/${id(threadId)}/sends/${id(idempotencyKey)}`,
     /** POST {hostGeneration, bindingGeneration} → {thread} */
     fork: (threadId: string) => `/api/threads/${id(threadId)}/fork`,
     /** POST {summaryText?} → {thread} */
@@ -73,7 +78,18 @@ export const connectorApi = {
     /** The pairing routes answer 503 until independent transport review finishes. */
     invitations: () => '/api/devices/invitations',
     approveInvitation: (invitationId: string) => `/api/devices/invitations/${id(invitationId)}/approve`,
+    /** GET → {devices} */
+    devices: () => '/api/devices',
+    /** PATCH {agentIds?, approvals?, lockReading?} → {device}; DELETE → {ok} */
     device: (deviceId: string) => `/api/devices/${id(deviceId)}`,
+    /** POST → {device}. Clears a block and asks the device for a new PIN. */
+    allowDeviceAgain: (deviceId: string) => `/api/devices/${id(deviceId)}/allow-again`,
+    /** GET → {link}; POST starts an offer; DELETE ends it. */
+    link: () => '/api/link',
+    /** GET → {installs}; POST {agentKey} → {install}. The Mac app asks before anything is changed. */
+    installs: () => '/api/installs',
+    /** DELETE → {installs}. Stops it, or clears a finished line. */
+    install: (agentKey: string) => `/api/installs/${id(agentKey)}`,
     stopAllRemote: () => '/api/remote/stop-all',
     /** PATCH {hostRemoteEnabled?, instanceEnabled?, userEnabled?} */
     toggles: () => '/api/host/toggles',

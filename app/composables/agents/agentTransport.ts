@@ -1,5 +1,8 @@
 import { browserKeyAlgorithm, browserLink, encodeBrowserProof } from '~/utils/agents-browser-link';
 import { connectorApi, CSRF_HEADER, SESSION_HEADER } from '~~/shared/agents/connector-api';
+import { findDesktopBridge, type ApiEvent } from '../../../packages/agent-link/src/contract';
+import { createDesktopTransport } from './desktopTransport';
+import { hasLinkedSupport, useLinkedConnection } from './linkedTransport';
 
 export class AgentRequestError extends Error {
     constructor(
@@ -19,6 +22,8 @@ export interface AgentEventHandlers {
     refresh(): void;
     /** A conversation was deleted, here or in another tab. */
     deleted(threadId: string): void;
+    /** An install or a link moved on. Only on the computer running the agents. */
+    changed?(what: Extract<ApiEvent, { type: 'changed' }>['what']): void;
     lost(error?: unknown): void;
     restored(): void;
 }
@@ -32,8 +37,54 @@ export interface AgentTransport {
     subscribe(handlers: AgentEventHandlers, lastEventId?: number): () => void;
 }
 
-export function isTrustedAgentClient(): boolean {
-    return import.meta.dev === true && typeof window !== 'undefined' && window.location.origin === 'http://127.0.0.1:3000';
+/**
+ * How this page reaches agents.
+ *   desktop  the Mac app's own window, through its bridge
+ *   local    the development page on the computer running them
+ *   linked   another browser, linked to that computer
+ *   none     nothing private can be loaded or sent
+ */
+export type AgentClientKind = 'local' | 'desktop' | 'linked' | 'none';
+
+export function agentClientKind(): AgentClientKind {
+    if (typeof window === 'undefined') return 'none';
+    // The app's window has its own address. On a website a script could have put that object there.
+    if ((import.meta.dev || !/^https?:$/.test(window.location.protocol)) && findDesktopBridge(window)) return 'desktop';
+    if (import.meta.dev && window.location.origin === 'http://127.0.0.1:3000') return 'local';
+    return hasLinkedSupport() ? 'linked' : 'none';
+}
+
+/** This page is on the computer running the agents, so it may manage them. */
+export function isHostClient(): boolean {
+    const kind = agentClientKind();
+    return kind === 'local' || kind === 'desktop';
+}
+
+/** Null where agents can't be reached. */
+export function createAgentTransport(identity: () => string): AgentTransport | null {
+    switch (agentClientKind()) {
+        case 'desktop': return createDesktopTransport(findDesktopBridge(window)!);
+        case 'local': return createLoopbackTransport(identity);
+        case 'linked': return useLinkedConnection()?.transport ?? null;
+        default: return null;
+    }
+}
+
+/** An answer that arrived whole over the bridge or a link. */
+export function readAnswer<T>({ status, body }: { status: number; body: unknown }): T {
+    if (status >= 200 && status < 300) return body as T;
+    const { code, message } = (body ?? {}) as { code?: string; message?: string };
+    throw new AgentRequestError(status, code, message);
+}
+
+export function deliverApiEvent(item: ApiEvent, handlers: AgentEventHandlers) {
+    switch (item.type) {
+        case 'ready': return handlers.restored();
+        case 'event': return handlers.event(item.event);
+        case 'reset': return handlers.refresh();
+        case 'deleted': return handlers.deleted(item.threadId);
+        case 'changed': return handlers.changed?.(item.what);
+    }
 }
 
 interface Credentials { sessionSecret: string; csrfToken: string; expiresAt: number }
@@ -55,7 +106,7 @@ export function createLoopbackTransport(identity: () => string): AgentTransport 
     }
 
     function checkScope(epoch: number) {
-        if (epoch !== generation || identity() !== scope || !isTrustedAgentClient())
+        if (epoch !== generation || identity() !== scope || agentClientKind() !== 'local')
             throw new AgentRequestError(401, 'session_required');
     }
 
@@ -139,7 +190,7 @@ export function createLoopbackTransport(identity: () => string): AgentTransport 
         clear,
         async exchange(launchNonce) {
             const match = /^(\d{1,5})\.([\w-]{43})$/.exec(launchNonce);
-            if (!match || !isTrustedAgentClient()) throw new AgentRequestError(401);
+            if (!match || agentClientKind() !== 'local') throw new AgentRequestError(401);
             const port = match[1]!;
             const epoch = ++generation;
             credentials = null;
@@ -171,6 +222,11 @@ export function createLoopbackTransport(identity: () => string): AgentTransport 
                     catch { handlers.refresh(); }
                 };
                 source.addEventListener('reset', () => { if (!closed) handlers.refresh(); });
+                source.addEventListener('changed', (message) => {
+                    if (closed) return;
+                    try { handlers.changed?.(JSON.parse(message.data).what); }
+                    catch { handlers.refresh(); }
+                });
                 source.addEventListener('thread-deleted', (message) => {
                     if (closed) return;
                     try { handlers.deleted(String(JSON.parse(message.data).threadId)); }

@@ -19,6 +19,7 @@ import {
     type SafeErrorCode,
     type TurnRecord,
 } from '../../../packages/agent-connector/src/contracts';
+import { isLinkErrorCode, type ApiEvent, type LinkErrorCode } from '../../../packages/agent-link/src/contract';
 import { untouchedMetadata } from '~/utils/sidebar/agent-history';
 import { connectorApi } from '~~/shared/agents/connector-api';
 import { buildNeedsYouItems } from '~~/shared/agents/needs-you';
@@ -49,14 +50,13 @@ import { getActiveWorkspaceId, subscribeActiveWorkspaceDb } from '~/db/client';
 import { getLocalWorkspaceSession } from '~/composables/auth/useLocalWorkspaceSession';
 import {
     AgentRequestError,
-    createLoopbackTransport,
-    isTrustedAgentClient,
+    createAgentTransport,
     type AgentRequestMethod,
     type AgentTransport,
 } from './agentTransport';
 
 export type AgentSessionStatus =
-    /** Agent transport is unavailable on hosted pages. */
+    /** This page has no way to reach agents. */
     | 'launcher'
     | 'idle'
     | 'connecting'
@@ -67,7 +67,10 @@ export type AgentSessionStatus =
 
 export type AgentActionResult<T = object> =
     | ({ ok: true } & T)
-    | { ok: false; error: string; code?: SafeErrorCode; /** Null when no answer arrived. */ status?: number | null };
+    | { ok: false; error: string; code?: SafeErrorCode | LinkErrorCode; /** Null when no answer arrived. */ status?: number | null };
+
+/** What moved on at the computer running the agents. */
+export type HostNews = Extract<ApiEvent, { type: 'changed' }>['what'];
 
 export interface AgentSendResult {
     /** `queued` is safe in the connector, waiting or held. */
@@ -231,7 +234,7 @@ function detectedCards(catalog: unknown): DetectedAgentCard[] {
 }
 
 export interface AgentSessionOptions {
-    /** Null on hosted pages: nothing private can be loaded or sent. */
+    /** Null where agents can't be reached: nothing private can be loaded or sent. */
     transport: AgentTransport | null;
     now?: () => number;
     createId?: () => string;
@@ -264,6 +267,7 @@ export function createAgentSession(options: AgentSessionOptions) {
     /** Deleted conversations. Late events and reads must not bring them back. */
     const removed = new Set<string>();
     const removalListeners = new Set<(threadId: string) => void>();
+    const hostListeners = new Set<(what: HostNews) => void>();
     let signInAttempt: AbortController | undefined;
     // History and SSE share the connector's journal sequence. A history read
     // must never rewind a newer reply, turn or permission decision.
@@ -805,6 +809,7 @@ export function createAgentSession(options: AgentSessionOptions) {
                 event: (value) => current(epoch) && applyEvent(value),
                 refresh: () => current(epoch) && scheduleRefresh(),
                 deleted: (threadId) => current(epoch) && forgetThread(threadId),
+                changed: (what) => { if (current(epoch)) for (const listener of hostListeners) listener(what); },
                 lost: (error) => current(epoch) && retryConnection(error),
                 restored: () => { if (current(epoch)) retryDelay = 1000; },
             }, snapshotSeq);
@@ -822,7 +827,7 @@ export function createAgentSession(options: AgentSessionOptions) {
 
     /** One mutation with scope checks and plain failure text. `explain` names codes whose own text says more. */
     async function mutate<T>(
-        method: Exclude<AgentRequestMethod, 'GET'>,
+        method: AgentRequestMethod,
         path: string,
         body: unknown,
         failure: string,
@@ -838,11 +843,11 @@ export function createAgentSession(options: AgentSessionOptions) {
             return { ok: true, value };
         } catch (error) {
             if (!current(epoch) || signal?.aborted) return { ok: false, error: '' };
-            const code = error instanceof AgentRequestError && isSafeErrorCode(error.code) ? error.code : undefined;
-            return {
-                ok: false, error: code && explain.includes(code) ? safeErrors[code] : failure, code,
-                status: error instanceof AgentRequestError ? error.status : null,
-            };
+            const { code, status = null, message = '' } = error instanceof AgentRequestError ? error : {};
+            if (isSafeErrorCode(code)) return { ok: false, error: explain.includes(code) ? safeErrors[code] : failure, code, status };
+            // These already say what to do, and on which computer.
+            if (isLinkErrorCode(code)) return { ok: false, error: message, code, status };
+            return { ok: false, error: failure, code: undefined, status };
         }
     }
 
@@ -884,7 +889,8 @@ export function createAgentSession(options: AgentSessionOptions) {
             const failure = !change ? 'Couldn’t load agent settings.'
                 : 'permissionId' in change ? 'The agent didn’t confirm the permission change. Check the current mode.'
                 : 'effortId' in change ? 'Couldn’t change reasoning effort.' : 'Couldn’t switch models. Check the agent’s available models.';
-            const result = await mutate<AgentModelCatalog>('POST', connectorApi.models(threadId), {
+            const path = change && 'permissionId' in change ? connectorApi.permission(threadId) : connectorApi.models(threadId);
+            const result = await mutate<AgentModelCatalog>('POST', path, {
                 hostGeneration: binding.hostGeneration,
                 bindingGeneration: binding.bindingGeneration,
                 ...change,
@@ -1080,8 +1086,11 @@ export function createAgentSession(options: AgentSessionOptions) {
         }
     }
 
-    const explained = ({ code }: AgentRequestError) =>
-        isSafeErrorCode(code) && sendProblems.includes(code) ? safeErrors[code] + (code === 'text_command_blocked' ? '' : ' Your draft is kept.') : undefined;
+    const explained = ({ code, message }: AgentRequestError) => {
+        if (isSafeErrorCode(code) && sendProblems.includes(code))
+            return safeErrors[code] + (code === 'text_command_blocked' ? '' : ' Your draft is kept.');
+        return !isSafeErrorCode(code) && isLinkErrorCode(code) ? message + ' Your draft is kept.' : undefined;
+    };
 
     async function sendMessage(
         threadId: string,
@@ -1651,6 +1660,13 @@ export function createAgentSession(options: AgentSessionOptions) {
             removalListeners.add(listener);
             return () => removalListeners.delete(listener);
         },
+        /** For screens that keep their own data, such as installs and linked devices. */
+        call: mutate,
+        /** Hears when to read that data again. Returns its own cleanup. */
+        onHostNews(listener: (what: HostNews) => void) {
+            hostListeners.add(listener);
+            return () => hostListeners.delete(listener);
+        },
         reconnect,
         rescan,
         setUserEnabled: (userEnabled: boolean) =>
@@ -1742,7 +1758,7 @@ function watchScope(session: AgentSession) {
 
 export function useAgentSession(): AgentSession {
     if (!shared) {
-        shared = createAgentSession({ transport: isTrustedAgentClient() ? createLoopbackTransport(identity) : null });
+        shared = createAgentSession({ transport: createAgentTransport(identity) });
         watchScope(shared);
     }
     return shared;

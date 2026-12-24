@@ -9,7 +9,7 @@ import { useRuntimeConfig } from '#imports';
 import { createAgentAccessTracker, evaluateExperimentalAgentsAccess, type AgentAccessInputs } from '~~/shared/agents/policy';
 import type { ExperimentalAgentsPolicy } from '~~/shared/agents/types';
 import { useAiSettings } from '~/composables/chat/useAiSettings';
-import { isTrustedAgentClient } from './agentTransport';
+import { agentClientKind, isHostClient } from './agentTransport';
 import { useAgentSession } from './useAgentSession';
 
 const policy = ref<ExperimentalAgentsPolicy | null>(null);
@@ -35,7 +35,7 @@ export function refreshAgentPolicy(): Promise<void> {
             policy.value = next;
             policyAvailable.value = true;
             // A disable and re-enable between two reads still ends old work.
-            if (!isTrustedAgentClient() && previous?.instanceEnabled && next.instanceEnabled &&
+            if (!isHostClient() && previous?.instanceEnabled && next.instanceEnabled &&
                 previous.policyGeneration !== next.policyGeneration) {
                 useAgentSession().disconnect('disabled');
             }
@@ -51,7 +51,7 @@ export function useAgentAccess() {
     const ai = useAiSettings();
     const userEnabled = computed(() => ai.settings.value.experimentalAgents === true);
     const staticBuild = isStaticBuild();
-    const trustedClient = isTrustedAgentClient();
+    const trustedClient = isHostClient();
     const inputs = computed<AgentAccessInputs>(() => ({
         instanceEnabled: policy.value?.instanceEnabled === true,
         userEnabled: userEnabled.value,
@@ -68,7 +68,7 @@ export function useAgentAccess() {
         // Detached so it outlives whichever component asked first.
         effectScope(true).run(() => {
             watch(inputs, (next) => {
-                // The local preview depends only on the personal switch.
+                // On the agents' own computer only the personal switch counts.
                 const change = tracker.update(trustedClient ? { ...next, instanceEnabled: false } : next);
                 if (change.disconnect === 'all') useAgentSession().disconnect('disabled');
             }, { immediate: true, flush: 'sync' });
@@ -86,8 +86,10 @@ export function useAgentAccess() {
         /** The instance answered and Agents is off there. */
         instanceOff: computed(() => !staticBuild && policyAvailable.value && policy.value !== null && !policy.value.instanceEnabled),
         isStaticBuild: staticBuild,
+        /** This page is on the computer running the agents. */
         trustedClient,
-        /** The local app needs only the personal opt-in; hosted needs both. */
+        clientKind: agentClientKind(),
+        /** There, only the personal opt-in counts. Everywhere else both do. */
         visible: computed(() => (trustedClient ? access.value.localPreviewAllowed : access.value.featureEnabled)),
         async setUserEnabled(enabled: boolean) {
             await ai.set({ experimentalAgents: enabled });

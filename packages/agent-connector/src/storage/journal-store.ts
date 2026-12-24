@@ -775,6 +775,11 @@ export class JournalStore extends ChannelRecords {
         return !!this.get('SELECT 1 FROM delivery_journal WHERE owner_id=? AND idempotency_key=?',
             ownerId, this.envelope.index('idempotency', ownerId, idempotencyKey));
     }
+    turnFor(ownerId: string, idempotencyKey: string) {
+        const row = this.get('SELECT id FROM delivery_journal WHERE owner_id=? AND idempotency_key=?',
+            ownerId, this.envelope.index('idempotency', ownerId, idempotencyKey));
+        return row && this.getTurn(ownerId, String(row.id));
+    }
     /** Names of the files only. Reading the files themselves is left to `getQueued`. */
     listQueued(ownerId: string, threadId: string) {
         return this.all('SELECT id,state,payload FROM queued_messages WHERE owner_id=? AND thread_id=? ORDER BY rowid',

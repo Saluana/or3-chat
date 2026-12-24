@@ -9,6 +9,8 @@ import path from 'node:path';
 import type { AgentCapabilities, AgentProtocol, WorkingDirectoryPolicy } from '../adapters/types.ts';
 import { findExecutable, nodeFsProbe } from './executables.ts';
 import type { FsProbe } from './executables.ts';
+import { managedBinDir, managedCodex, readManagedState } from './managed.ts';
+import type { ManagedHermesState } from './managed.ts';
 import {
     CODEX_ACP_PACKAGE,
     OPENCLAW_CHANNEL_ID,
@@ -136,7 +138,7 @@ function compareIdentifier(a: string, b: string): number {
     return a < b ? -1 : 1;
 }
 
-function compareVersions(a: string, b: string): number {
+export function compareVersions(a: string, b: string): number {
     // Build metadata has no precedence. A release sorts after all its prereleases.
     const parts = (version: string) => version.split('+', 1)[0]!.replace('-', '.').split('.');
     const left = parts(a);
@@ -271,14 +273,37 @@ function hermesVersion(executable: string, { probe, homeDir }: Context): string 
 
 function hermesMissing(context: Context, profile: Profile, check: VersionCheck): Missing | undefined {
     const entry = getReviewedAgent('hermes');
+    const managed = readManagedState<ManagedHermesState>(context.homeDir, 'hermes', context.probe);
+    if (managed?.incomplete) {
+        return {
+            hint: 'OR3 has not finished installing Hermes.',
+            action: { ...entry.install!, label: 'Finish installing Hermes' },
+        };
+    }
     if (!findExecutable('hermes', context.pathValue, context.probe)) {
         return { hint: 'Hermes was not found on this computer.', action: entry.install! };
     }
     if (check.missing) return check.missing;
+    // A fresh install already has the config files, so only a real sign-in counts.
+    if (managed?.needsSignIn && !context.probe.isFile(path.join(profile.dir, 'auth.json'))) {
+        return { hint: 'Hermes is installed. Sign in to start.', action: entry.signIn! };
+    }
     const configured = ['auth.json', '.env', 'config.yaml'].some((file) =>
         context.probe.isFile(path.join(profile.dir, file)),
     );
     return configured ? undefined : { hint: 'Hermes has no provider set up in this profile.', action: entry.signIn! };
+}
+
+/** OR3's own start script for its copy of the adapter. */
+function isManagedCodexLauncher(executable: string, homeDir: string): boolean {
+    return executable === path.join(managedBinDir(homeDir), 'codex-acp');
+}
+
+/** Whether the person's own adapter can be used as it is. */
+export function codexAdapterUsable(executable: string, probe: FsProbe = nodeFsProbe): boolean {
+    const found = ownPackage(executable, probe, [CODEX_ACP_PACKAGE.name, ...CODEX_ACP_PACKAGE.deprecatedNames]);
+    if (found?.name && CODEX_ACP_PACKAGE.deprecatedNames.includes(found.name)) return false;
+    return !checkVersion('codex', 'The Codex adapter', found?.version).missing;
 }
 
 function codexMissing(context: Context, profile: Profile, check: VersionCheck): Missing | undefined {
@@ -286,6 +311,14 @@ function codexMissing(context: Context, profile: Profile, check: VersionCheck): 
     const executable = findExecutable('codex-acp', context.pathValue, context.probe);
     if (!executable) {
         return { hint: 'The Codex ACP adapter (codex-acp) is not installed.', action: entry.install! };
+    }
+    if (isManagedCodexLauncher(executable, context.homeDir)) {
+        if (!managedCodex(context.homeDir, context.probe)) {
+            return {
+                hint: "OR3's copy of Codex is incomplete.",
+                action: { ...entry.install!, kind: 'update', label: 'Install Codex again' },
+            };
+        }
     }
     const found = ownPackage(executable, context.probe, [CODEX_ACP_PACKAGE.name, ...CODEX_ACP_PACKAGE.deprecatedNames]);
     if (found?.name && CODEX_ACP_PACKAGE.deprecatedNames.includes(found.name)) {
@@ -305,11 +338,16 @@ function codexMissing(context: Context, profile: Profile, check: VersionCheck): 
     );
     // API keys in the connector's environment are never passed to Codex, so they do not count.
     const signedIn = context.probe.isFile(path.join(profile.dir, 'auth.json')) || usesKeyring;
-    return signedIn ? undefined : { hint: 'Codex is not signed in for this profile.', action: entry.signIn! };
+    if (signedIn) return undefined;
+    // OR3's copy puts no `codex` command on the path, so there is nothing to copy and run.
+    const { displayCommand, ...inApp } = entry.signIn!;
+    const inAppOnly =
+        isManagedCodexLauncher(executable, context.homeDir) && !findExecutable('codex', context.pathValue, context.probe);
+    return { hint: 'Codex is not signed in for this profile.', action: inAppOnly ? inApp : entry.signIn! };
 }
 
 /** Installed plugin folders: hand-placed extensions, npm installs and linked paths. */
-function openClawPlugins(context: Context, profile: Profile, loadPaths: unknown): Array<{ id?: string; dir: string }> {
+function openClawPlugins(context: { probe: FsProbe }, profile: { dir: string }, loadPaths: unknown): Array<{ id?: string; dir: string }> {
     const { probe } = context;
     const extensions = path.join(profile.dir, 'extensions');
     const found: Array<{ id?: string; dir: string }> = probe
@@ -330,7 +368,7 @@ function openClawPlugins(context: Context, profile: Profile, loadPaths: unknown)
     return found;
 }
 
-function hasOpenClawChannel(context: Context, profile: Profile): boolean {
+export function hasOpenClawChannel(context: { probe: FsProbe }, profile: { dir: string }): boolean {
     const { probe } = context;
     const config = readJson(probe, path.join(profile.dir, 'openclaw.json')) as
         | {
@@ -429,7 +467,10 @@ export function detectLocalAgents(options: DetectLocalAgentsOptions = {}): Detec
         'codex',
         'codex-acp',
         'The Codex adapter',
-        (file) => ownPackage(file, context.probe, [CODEX_ACP_PACKAGE.name])?.version,
+        (file) =>
+            isManagedCodexLauncher(file, context.homeDir)
+                ? managedCodex(context.homeDir, context.probe)?.version
+                : ownPackage(file, context.probe, [CODEX_ACP_PACKAGE.name])?.version,
     );
     const openclaw = versionOf(
         'openclaw',

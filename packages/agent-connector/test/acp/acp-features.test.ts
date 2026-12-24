@@ -31,7 +31,9 @@ afterEach(async () => {
 });
 
 const agentLog = (): Array<Record<string, any>> =>
-    fs.existsSync(logFile) ? fs.readFileSync(logFile, 'utf8').trim().split('\n').map((line) => JSON.parse(line)) : [];
+    fs.existsSync(logFile)
+        // The last piece is empty, or a line the mock is still writing.
+        ? fs.readFileSync(logFile, 'utf8').split('\n').slice(0, -1).map((line) => JSON.parse(line)) : [];
 const received = (method: string) => agentLog().filter((entry) => entry.received === method).map((entry) => entry.params);
 const folder = (name: string) => {
     fs.mkdirSync(path.join(home, name), { recursive: true });

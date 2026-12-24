@@ -1,0 +1,3 @@
+http_bind_addr = "127.0.0.1:24687"
+enable_quic_addr_discovery = false
+enable_metrics = false
