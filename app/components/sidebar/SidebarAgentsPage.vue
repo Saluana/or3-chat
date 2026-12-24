@@ -15,6 +15,8 @@ import AgentConnectDialog from '~/components/agents/AgentConnectDialog.vue';
 import AgentAvatar from '~/components/agents/AgentAvatar.vue';
 import AgentIdentity from '~/components/agents/AgentIdentity.vue';
 import AgentThreadMenu from '~/components/agents/AgentThreadMenu.vue';
+import LinkedSidebar from '~/components/agents/link/LinkedSidebar.vue';
+import { useLinkedDevice } from '~/composables/agents/linked/useLinkedDevice';
 
 defineOptions({ name: 'sidebar-agents', inheritAttrs: false });
 const props = defineProps<{ sidebarQuery?: string }>();
@@ -24,6 +26,11 @@ const { creating, error, newAgentThread, openAgentThread } = useAgentNavigation(
 const session = useAgentSession();
 const access = useAgentAccess();
 const state = session.state;
+/** Set when this browser is a device linked to the computer running the agents. */
+const linked = useLinkedDevice();
+/** Until it is linked, and while reading is locked, there is nothing of the computer's to list. */
+const nothingToList = computed(() => !!linked &&
+    (linked.saved === null || linked.linking.step !== 'ready' || state.readingLocked));
 const { groups, previews, asks, messageText, draftTitle, summary, previewLine } = useAgentPreviews();
 const addOpen = ref(false);
 const expanded = ref(new Set<string>());
@@ -102,7 +109,7 @@ const rows = computed(() => groups.value.flatMap(group => {
     const request = asks(threads);
     return [{
         agent, name, history, target, online, status,
-        canManage: ready.value && !viewOnly.value && state.host?.userEnabled && !state.host.paused,
+        canManage: !linked && ready.value && !viewOnly.value && state.host?.userEnabled && !state.host.paused,
         preview: term ? undefined : previewLine(group),
         active: threads.some(t => t.id === state.activeThreadId),
         unread: threads.some(t => t.unreadCount > 0) || !!request,
@@ -119,20 +126,24 @@ function toggleHistory(id: string) {
     <div class="h-full flex flex-col min-h-0">
         <div class="px-3 py-2 flex items-center justify-between shrink-0">
             <UButton variant="ghost" color="neutral" size="sm" :icon="back" class="theme-btn" @click="setActivePage('sidebar-home')">Home</UButton>
-            <UButton v-if="ready && !viewOnly" variant="ghost" size="sm" :icon="plus" class="theme-btn bg-[color:var(--md-primary)]/5" @click="addOpen = true">Add agent</UButton>
+            <UButton v-if="ready && !viewOnly && !linked" variant="ghost" size="sm" :icon="plus" class="theme-btn bg-[color:var(--md-primary)]/5" @click="addOpen = true">Add agent</UButton>
         </div>
         <AgentConnectDialog v-if="addOpen" v-model:open="addOpen" @open-thread="openAgentThread" />
         <div class="overflow-y-auto min-h-0 px-2 py-1">
-            <p v-if="ready && state.host?.paused" role="status" class="px-2 py-3 text-sm">
+            <LinkedSidebar v-if="linked" />
+            <p v-if="linked && ready && state.host?.paused" role="status" class="px-2 py-3 text-sm">
+                OR3 is paused on {{ linked.hostName }}. Resume it there.
+            </p>
+            <p v-else-if="ready && state.host?.paused" role="status" class="px-2 py-3 text-sm">
                 Connector paused. Run <code>or3-agent-connector resume</code> on this computer, then reconnect your agent.
             </p>
-            <p v-if="rows.length && state.status === 'unavailable'" class="px-2 py-3 text-sm" role="status">
+            <p v-if="!linked && rows.length && state.status === 'unavailable'" class="px-2 py-3 text-sm" role="status">
                 Link this browser again with <code>or3-agent-connector open</code>.
             </p>
             <p v-if="error" role="alert" class="text-sm text-error">{{ error }}</p>
             <section v-for="row in rows" :key="row.agent.id" class="mb-1">
                 <div class="agent-row" :class="{ selected: row.active }">
-                    <button type="button" class="agent-open" :disabled="!row.target && (!row.online || viewOnly || creating)"
+                    <button type="button" class="agent-open" :disabled="!row.target && (!row.online || viewOnly || creating || linked?.locked)"
                         @click="row.target ? openAgentThread(row.target.id) : newAgentThread(row.agent.id)">
                         <AgentIdentity :agent-key="row.agent.agentKey" :sleeping="!row.online" :preview="row.preview"
                             :preview-title="row.online ? undefined : row.status">
@@ -143,7 +154,7 @@ function toggleHistory(id: string) {
                     <div class="agent-actions">
                         <button v-if="row.online && !viewOnly" type="button" class="row-icon new-thread"
                             :aria-label="'New chat with ' + row.name" title="New chat"
-                            :disabled="creating" @click="newAgentThread(row.agent.id)">
+                            :disabled="creating || linked?.locked" @click="newAgentThread(row.agent.id)">
                             <UIcon :name="plus" class="size-4" />
                         </button>
                         <UButton v-else-if="row.canManage && row.agent.status === 'paused'" size="xs" variant="soft" @click="session.setPaused(row.agent.id, false)">Resume</UButton>
@@ -171,7 +182,7 @@ function toggleHistory(id: string) {
                     </div>
                 </div>
             </section>
-            <div v-if="!rows.length" class="flex flex-col items-center text-center gap-3 mt-12 text-sm text-[color:var(--md-on-surface-variant)]">
+            <div v-if="!rows.length && !nothingToList" class="flex flex-col items-center text-center gap-3 mt-12 text-sm text-[color:var(--md-on-surface-variant)]">
                 <AgentAvatar agent-key="hermes" :sleeping="!ready || !state.host?.userEnabled || state.host.paused" />
                 <p v-if="state.status === 'connecting'">Connecting…</p>
                 <template v-else-if="!ready && access.trustedClient && !access.userEnabled.value">
@@ -180,6 +191,11 @@ function toggleHistory(id: string) {
                         query: { ...route.query, dashboard: 'core:settings', page: 'experimental-settings' },
                         hash: route.hash,
                     }">Open Experimental settings</NuxtLink>
+                </template>
+                <template v-else-if="linked">
+                    <p v-if="searching" role="status">Searching…</p>
+                    <p v-else-if="ready">{{ state.bindings.length ? 'No matching agents or chats.'
+                        : `No agents are shared with this device. Choose them on ${linked.hostName}.` }}</p>
                 </template>
                 <template v-else-if="state.status === 'reconnecting'">
                     <p>Waiting for the local connector. We’ll reconnect automatically.</p>

@@ -18,6 +18,9 @@ import { agentPresence } from './agent-presence';
 import AgentPlan from './AgentPlan.vue';
 import AgentToolActivity from './AgentToolActivity.vue';
 import AgentMessageMedia from './AgentMessageMedia.vue';
+import LinkedComposerLock from './link/LinkedComposerLock.vue';
+import LinkedPaneState from './link/LinkedPaneState.vue';
+import { useLinkedDevice } from '~/composables/agents/linked/useLinkedDevice';
 import {
     chatBottomPadding,
     DEFAULT_INPUT_HEIGHT, inputWrapperClass, innerInputContainerClass,
@@ -35,6 +38,8 @@ const { $theme } = useNuxtApp();
 const composerShell = computed(() => getComposerShell($theme.activeTheme.value));
 const props = defineProps<{ recordId?: string | null; paneId: string; tabId?: string }>();
 const session = useAgentSession();
+/** Set when this browser is a device linked to the computer running the agents. */
+const linked = useLinkedDevice();
 const { openAgentThread, started } = useAgentNavigation();
 const { thread, binding, turn, working, approvals, replyable } = useAgentThreadIsolation(() => props.recordId ?? undefined);
 const composer = ref<InstanceType<typeof ChatInputDropper>>();
@@ -54,6 +59,8 @@ defineExpose({ captureViewState, restoreViewState });
 const { enteringMessageKeys, animateMessages, resetArrival, onMessageArrivalEnd } = useMessageArrival();
 type Row = { id: string; key?: string; message?: AgentMessage; request?: ApprovalRequest };
 const messageKey = (row: Row) => row.key ?? row.id;
+const boxClass = computed(() => ['chat-input agent-composer pointer-events-auto w-full max-w-[780px] mx-auto mb-1 sm:mb-2',
+    composerShell.value?.dropperClass]);
 const composerHeight = ref(DEFAULT_INPUT_HEIGHT);
 /** What goes above the composer lines up with it, whatever width the theme gives it. */
 const composerBox = computed<HTMLElement | undefined>(() => {
@@ -334,7 +341,8 @@ watch(() => last.value?.id, (id, previous) => {
                         :draft="request.kind === 'question' ? session.answerDraft(request.approvalId) : undefined"
                         :busy="Boolean(session.state.deciding[request.approvalId])"
                         :error="session.state.decisionErrors[request.approvalId]"
-                        :replyable="replyable?.approvalId === request.approvalId"
+                        :replyable="replyable?.approvalId === request.approvalId && !linked?.locked"
+                        :elsewhere="linked?.answerElsewhere(request)"
                         @decide="(option, answers) => decide(request.approvalId, option, answers)" />
                     <template v-if="message">
                         <ChatMessage agent
@@ -386,18 +394,22 @@ watch(() => last.value?.id, (id, previous) => {
                     </div>
                     <div v-else class="flex w-full min-w-0 flex-col items-center">
                     <div ref="notices" class="agent-dock" :style="{ width: composerWidth ? composerWidth + 'px' : undefined }" />
-                    <div :class="composerShell?.shellClass ?? 'contents'">
-                        <ChatInputDropper ref="composer" :key="thread.id" :thread-id="thread.id" :pane-id="paneId" :tab-id="tabId"
-                            :streaming="working" :notices-target="notices" :show-request="showRequest"
-                            :class="['chat-input agent-composer pointer-events-auto w-full max-w-[780px] mx-auto mb-1 sm:mb-2', composerShell?.dropperClass]"
-                            :container-width="composerShell?.compactWidth ? 1 : width"
-                            @resize="onInputResize"
-                            @agent-thread-created="openAgentThread($event.threadId)" />
-                    </div>
+                    <LinkedComposerLock :shell-class="composerShell?.shellClass" :box-class="boxClass"
+                        :stoppable="working && binding.capabilities.cancellation" @stop="session.cancelTurn(thread.id)">
+                        <div :class="composerShell?.shellClass ?? 'contents'">
+                            <ChatInputDropper ref="composer" :key="thread.id" :thread-id="thread.id" :pane-id="paneId" :tab-id="tabId"
+                                :streaming="working" :notices-target="notices" :show-request="showRequest"
+                                :class="boxClass"
+                                :container-width="composerShell?.compactWidth ? 1 : width"
+                                @resize="onInputResize"
+                                @agent-thread-created="openAgentThread($event.threadId)" />
+                        </div>
+                    </LinkedComposerLock>
                     </div>
                 </div>
             </div>
         </template>
+        <LinkedPaneState v-else-if="linked" />
         <p v-else class="m-auto text-sm" role="status">
             {{ session.state.status === 'connecting' ? 'Loading conversation…' : 'Open Agents in the sidebar to reconnect.' }}
         </p>

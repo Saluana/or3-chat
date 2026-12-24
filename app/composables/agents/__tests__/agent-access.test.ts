@@ -1,6 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { refreshAgentPolicy, resetAgentPolicyCache, useAgentAccess } from '../useAgentAccess';
 import { createAgentSession, setAgentSession } from '../useAgentSession';
+import { setLinkedSupport, useLinkedConnection, type LinkedState, type LinkedSupport } from '../linkedTransport';
 import { fakeConnector, THREAD } from './fake-connector';
 
 vi.mock('#imports', () => ({ useRuntimeConfig: () => ({ public: { ssrAuthEnabled: true } }) }));
@@ -12,6 +13,7 @@ afterEach(() => {
     vi.unstubAllGlobals();
     resetAgentPolicyCache();
     setAgentSession(null);
+    setLinkedSupport(undefined);
 });
 
 it('blocks hosted access while policy is unknown and only drops drafts on a confirmed disable', async () => {
@@ -40,4 +42,21 @@ it('blocks hosted access while policy is unknown and only drops drafts on a conf
     await refreshAgentPolicy();
     expect(access.instanceOff.value).toBe(true);
     expect(session.draft(THREAD)).toBeUndefined();
+});
+
+it('keeps agents in view on a linked device while the server can’t be reached', async () => {
+    const policy = { instanceEnabled: true, policyGeneration: 1, connectorInstallHint: '' };
+    vi.stubGlobal('$fetch', vi.fn().mockResolvedValueOnce(policy)
+        .mockRejectedValueOnce(new Error('offline'))
+        .mockResolvedValueOnce({ ...policy, instanceEnabled: false, policyGeneration: 2 }));
+    setLinkedSupport({ access: {} as LinkedSupport['access'], offers: async () => [], passkey: async () => ({}) });
+    useLinkedConnection()!.state.saved = {} as NonNullable<LinkedState['saved']>;
+    setAgentSession(createAgentSession({ transport: null }));
+    const access = useAgentAccess();
+    await refreshAgentPolicy();
+    await refreshAgentPolicy();
+    expect(access.visible.value).toBe(true);
+    // Only the server's own no takes them away.
+    await refreshAgentPolicy();
+    expect(access.visible.value).toBe(false);
 });

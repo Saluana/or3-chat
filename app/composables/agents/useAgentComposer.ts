@@ -12,6 +12,7 @@ import { supportsAgentSettings } from '~~/shared/agents/readiness';
 import { permissionReply } from '~~/shared/agents/replies';
 import { joinDrafts } from './useAgentSession';
 import { useAgentThreadIsolation } from './useAgentThreadIsolation';
+import { useLinkedDevice } from './linked/useLinkedDevice';
 
 export interface AgentComposerDraft {
     text: string;
@@ -49,6 +50,7 @@ function attachmentKind(mime: string): UploadedImage['kind'] | null {
 export function useAgentComposer(options: AgentComposerOptions) {
     const isolation = useAgentThreadIsolation(options.threadId);
     const { session } = isolation;
+    const linked = useLinkedDevice();
     let disposed = false;
     onScopeDispose(() => { disposed = true; }, true);
     const sending = ref(false);
@@ -115,6 +117,8 @@ export function useAgentComposer(options: AgentComposerOptions) {
     // Disconnect, logout or a workspace switch empties the composer too.
     watch(isolation.thread, (thread, previous) => {
         if (thread || !previous || previous.id !== options.threadId()) return;
+        // Locked for reading: the chat leaves the screen, and what was being written waits for the unlock.
+        if (session.state.readingLocked) return save(previous.id);
         options.read().attachments.forEach(releaseAttachment);
         options.write(EMPTY());
         sendError.value = '';
@@ -273,6 +277,12 @@ export function useAgentComposer(options: AgentComposerOptions) {
     async function answerPermission(threadId: string, answer: 'allow_once' | 'deny') {
         const request = replyable.value;
         const option = request?.options.find(o => o.kind === answer);
+        // Typed words count only where the buttons would. They stay in the box.
+        const elsewhere = linked?.answerElsewhere({ kind: 'approval' });
+        if (elsewhere) {
+            options.notify(elsewhere);
+            return;
+        }
         if (!request || !option) {
             options.notify('Use the buttons for this one', 'A typed reply could mean more than one thing.');
             return;
@@ -354,6 +364,23 @@ export function useAgentComposer(options: AgentComposerOptions) {
         return { status: 'accepted', requestId };
     }
 
+    /** "Send when it's back": the message leaves the box and waits in this tab. */
+    function sendWhenBack() {
+        const threadId = options.threadId();
+        const draft = options.read();
+        if (!threadId || unsupported.value || (!draft.text.trim() && !draft.attachments.length && !draft.largeTexts.length)) return;
+        const submitted = { ...draft, attachments: draft.attachments.slice(), largeTexts: draft.largeTexts.slice() };
+        const held = session.holdMessage(threadId, {
+            text: [submitted.text, ...submitted.largeTexts.map((b) => b.text)].filter((t) => t.trim()).join('\n\n'),
+            files: submitted.attachments.map((a) => a.file),
+            draft: submitted,
+        });
+        if (!held) return;
+        sendError.value = '';
+        options.write(EMPTY());
+        session.setDraft(threadId, null);
+    }
+
     async function takeQueued(id: string) {
         const threadId = options.threadId();
         const result = threadId && (await session.takeQueued(threadId, id));
@@ -413,7 +440,12 @@ export function useAgentComposer(options: AgentComposerOptions) {
     return {
         ...isolation,
         commands, pendingCommand, reviewRetry, cancelCommand, fileTypes, showStop, queue, reachable, editQueued,
-        sendQueued, removeQueued, replyable,
+        sendQueued, removeQueued, replyable, sendWhenBack,
+        /** Something is written and not yet sent. */
+        hasDraft: computed(() => {
+            const { text, attachments, largeTexts } = options.read();
+            return !!(text.trim() || attachments.length || largeTexts.length);
+        }),
         banner,
         blocked,
         sending,

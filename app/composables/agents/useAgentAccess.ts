@@ -10,6 +10,7 @@ import { createAgentAccessTracker, evaluateExperimentalAgentsAccess, type AgentA
 import type { ExperimentalAgentsPolicy } from '~~/shared/agents/types';
 import { useAiSettings } from '~/composables/chat/useAiSettings';
 import { agentClientKind, isHostClient } from './agentTransport';
+import { useLinkedConnection } from './linkedTransport';
 import { useAgentSession } from './useAgentSession';
 
 const policy = ref<ExperimentalAgentsPolicy | null>(null);
@@ -59,8 +60,10 @@ export function useAgentAccess() {
         isStaticBuild: staticBuild,
     }));
     const access = computed(() => evaluateExperimentalAgentsAccess({
-        ...inputs.value, instanceEnabled: policyAvailable.value && inputs.value.instanceEnabled,
+        ...inputs.value, instanceEnabled: (policyAvailable.value || lastAnswerCounts()) && inputs.value.instanceEnabled,
     }));
+    /** A linked device talks to the computer itself, so it carries on while the OR3 server can't be reached. */
+    const lastAnswerCounts = () => agentClientKind() === 'linked' && !!useLinkedConnection()?.state.saved;
 
     if (!watching && typeof window !== 'undefined') {
         watching = true;

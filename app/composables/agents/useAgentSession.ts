@@ -50,6 +50,7 @@ import { getActiveWorkspaceId, subscribeActiveWorkspaceDb } from '~/db/client';
 import { getLocalWorkspaceSession } from '~/composables/auth/useLocalWorkspaceSession';
 import {
     AgentRequestError,
+    agentClientKind,
     createAgentTransport,
     type AgentRequestMethod,
     type AgentTransport,
@@ -134,6 +135,12 @@ export interface AgentSessionState {
     signingIn: string | null;
     /** Agents that turned out to need their own sign-in command. */
     manualSignIn: Record<string, boolean>;
+    /** A linked device that locks reading too: nothing loaded is shown until it is unlocked. */
+    readingLocked: boolean;
+    /** The one message waiting for the computer to come back. It is only in this tab's memory. */
+    held: { threadId: string; id: string; sending: boolean } | null;
+    /** Why the waiting message was put back in its box. */
+    heldError: { threadId: string; message: string } | null;
 }
 
 /** Opaque ids seen this page load, so a cleared session still isolates them. */
@@ -172,6 +179,9 @@ function emptyState(status: AgentSessionStatus): AgentSessionState {
         activeThreadId: null,
         signingIn: null,
         manualSignIn: {},
+        readingLocked: false,
+        held: null,
+        heldError: null,
     };
 }
 
@@ -238,7 +248,12 @@ export interface AgentSessionOptions {
     transport: AgentTransport | null;
     now?: () => number;
     createId?: () => string;
+    /** How long to wait after each failed connection. The last one repeats. */
+    retryDelays?: number[];
 }
+
+/** A linked device is often a phone coming back from a pocket, so it looks again soon. */
+export const LINKED_RETRY_DELAYS = [1000, 2000, 5000, 10_000, 30_000];
 
 export function createAgentSession(options: AgentSessionOptions) {
     const now = options.now ?? Date.now;
@@ -309,7 +324,11 @@ export function createAgentSession(options: AgentSessionOptions) {
     let snapshotSeq: number | undefined;
     let unsubscribe: (() => void) | null = null;
     let reconnectTimer: ReturnType<typeof setTimeout> | undefined;
-    let retryDelay = 1000;
+    /** Failed connections since the last good one. */
+    let failures = 0;
+    /** What the held message says. */
+    let heldInput: { text: string; files: File[]; draft: AgentDraft } | undefined;
+    const lockedListeners = new Set<() => void>();
     let connecting = false;
     let scopeEpoch = 0;
     let authorizationGeneration = 0;
@@ -337,6 +356,7 @@ export function createAgentSession(options: AgentSessionOptions) {
     }
 
     function applySnapshot(snapshot: ConnectorState) {
+        state.readingLocked = false;
         const previousGeneration = state.host?.hostGeneration;
         // Other devices can't reach this connector yet, so nothing offers to link one.
         const host: AgentHostState = { ...snapshot.host, remoteAccessAvailable: false };
@@ -395,7 +415,7 @@ export function createAgentSession(options: AgentSessionOptions) {
     });
 
     function applyDetail(threadId: string, detail: ConnectorThreadDetail) {
-        if (removed.has(threadId)) return;
+        if (removed.has(threadId) || state.readingLocked) return;
         if (detail.thread?.id === threadId) applyInfo(threadId, detail.thread.infoSeq ?? 0, detail.thread);
         for (const event of detail.activity ?? []) {
             if (event.threadId === threadId) applyToolActivity(event);
@@ -518,7 +538,7 @@ export function createAgentSession(options: AgentSessionOptions) {
 
     function applyEvent(value: unknown) {
         // Untrusted shapes are ignored; only typed prompts can ask for authority.
-        if (!isAgentEvent(value)) return;
+        if (!isAgentEvent(value) || state.readingLocked) return;
         const event: AgentEvent = value;
         if (seenEvents.has(event.eventId) || (event.seq > 0 && event.seq <= lastSeq)) return;
         seenEvents.add(event.eventId);
@@ -659,16 +679,42 @@ export function createAgentSession(options: AgentSessionOptions) {
         unsubscribe?.();
         unsubscribe = null;
         clearTimeout(reconnectTimer);
+        // Only a linked device set to lock reading is told this. Asking again would not help.
+        if (isLockedOut(error)) return hideUntilUnlocked();
         if (error instanceof AgentRequestError && error.code === 'session_required') {
             state.status = 'unavailable';
             return;
         }
         state.status = 'reconnecting';
         const epoch = scopeEpoch;
+        const delays = options.retryDelays;
         reconnectTimer = setTimeout(() => {
             if (current(epoch)) void connect();
-        }, retryDelay);
-        retryDelay = Math.min(15_000, retryDelay * 2);
+        }, delays ? delays[Math.min(failures, delays.length - 1)] : Math.min(15_000, 1000 * 2 ** failures));
+        failures++;
+    }
+
+    /** Everything read from the computer leaves the screen. Drafts and the held message stay. */
+    function hideUntilUnlocked() {
+        const { held, heldError } = state;
+        historyThrough.clear();
+        turnSeq.clear();
+        approvalSeq.clear();
+        replyTail.clear();
+        reasoningTail.clear();
+        seenEvents.clear();
+        queueSeen.clear();
+        lastSeq = 0;
+        snapshotSeq = undefined;
+        Object.assign(state, emptyState('unavailable'), { readingLocked: true, held, heldError });
+    }
+
+    /** Refused because nothing has unlocked this device, or nothing to unlock it with is chosen yet. */
+    const isLockedOut = (error: unknown) => error instanceof AgentRequestError &&
+        (error.code === 'locked' || error.code === 'setup_required');
+
+    function noteLocked(error: unknown) {
+        if (isLockedOut(error)) for (const listener of lockedListeners) listener();
     }
 
     async function refresh(): Promise<boolean> {
@@ -734,6 +780,11 @@ export function createAgentSession(options: AgentSessionOptions) {
         }
         releaseDraft(drafts.get(threadId));
         drafts.delete(threadId);
+        if (state.held?.threadId === threadId) {
+            releaseDraft(heldInput?.draft);
+            heldInput = undefined;
+            state.held = null;
+        }
         releaseQueued(threadId);
         for (const [id, sent] of sentDrafts) if (sent.threadId === threadId) sentDrafts.delete(id);
         queueSeen.delete(threadId);
@@ -760,8 +811,10 @@ export function createAgentSession(options: AgentSessionOptions) {
         refreshTimer = undefined;
         refreshing = refreshAgain = false;
         clearTimeout(reconnectTimer);
-        retryDelay = 1000;
+        failures = 0;
         connecting = false;
+        releaseDraft(heldInput?.draft);
+        heldInput = undefined;
         transport?.clear?.(reason === 'logout');
         if (reason === 'disabled') authorizationGeneration++;
         unsubscribe?.();
@@ -811,7 +864,7 @@ export function createAgentSession(options: AgentSessionOptions) {
                 deleted: (threadId) => current(epoch) && forgetThread(threadId),
                 changed: (what) => { if (current(epoch)) for (const listener of hostListeners) listener(what); },
                 lost: (error) => current(epoch) && retryConnection(error),
-                restored: () => { if (current(epoch)) retryDelay = 1000; },
+                restored: () => { if (current(epoch)) failures = 0; },
             }, snapshotSeq);
             return true;
         } catch (error) {
@@ -843,6 +896,7 @@ export function createAgentSession(options: AgentSessionOptions) {
             return { ok: true, value };
         } catch (error) {
             if (!current(epoch) || signal?.aborted) return { ok: false, error: '' };
+            noteLocked(error);
             const { code, status = null, message = '' } = error instanceof AgentRequestError ? error : {};
             if (isSafeErrorCode(code)) return { ok: false, error: explain.includes(code) ? safeErrors[code] : failure, code, status };
             // These already say what to do, and on which computer.
@@ -1031,17 +1085,17 @@ export function createAgentSession(options: AgentSessionOptions) {
     /** Queue by default. Only an explicit steer may join the running turn. */
     async function sendWhileWorking(
         threadId: string,
-        input: { text: string; files?: File[]; draft: AgentDraft; steer?: boolean }
+        input: { text: string; files?: File[]; draft: AgentDraft; steer?: boolean },
+        id = createId()
     ): Promise<AgentSendResult> {
         const binding = bindingFor(threadId);
         const turn = activeTurn(threadId);
-        if (!transport || !binding || !turn || turn.state === 'uncertain') return sendMessage(threadId, input);
+        if (!transport || !binding || !turn || turn.state === 'uncertain') return sendMessage(threadId, input, id);
         const text = input.text.trim();
         const files = input.files ?? [];
         const error = messageProblem(binding, text, files);
         if (error) return { outcome: 'rejected', error };
         if (sending.has(threadId)) return { outcome: 'rejected', error: 'Still sending your last message.' };
-        const id = createId();
         const epoch = scopeEpoch;
         const gone = () => !current(epoch) || removed.has(threadId);
         /** Where the message is now, whatever became of the answer. */
@@ -1072,6 +1126,7 @@ export function createAgentSession(options: AgentSessionOptions) {
         } catch (failure) {
             if (gone()) return { outcome: 'stale' };
             landed();
+            noteLocked(failure);
             if (!(failure instanceof AgentRequestError))
                 return { outcome: 'rejected', error: 'Couldn’t read an attachment. Remove it and try again.' };
             const refused = `${binding.displayName} didn’t accept that message. Your draft is kept.`;
@@ -1179,6 +1234,7 @@ export function createAgentSession(options: AgentSessionOptions) {
             return { outcome: state.turns[requestId]?.state === 'uncertain' ? 'uncertain' : 'accepted', requestId };
         } catch (error) {
             if (!current(epoch)) return { outcome: 'stale', requestId: localId };
+            noteLocked(error);
             const status = error instanceof AgentRequestError ? error.status : null;
             if (status !== null && status >= 400 && status < 500) {
                 forgetLocal();
@@ -1193,6 +1249,53 @@ export function createAgentSession(options: AgentSessionOptions) {
         } finally {
             if (current(epoch)) sending.delete(threadId);
         }
+    }
+
+    /**
+     * "Send when it's back". One message waits, chosen by the person; a second choice puts the first back
+     * in its box. Nothing else is ever held.
+     */
+    function holdMessage(threadId: string, input: { text: string; files: File[]; draft: AgentDraft }) {
+        if (state.held?.sending) return false;
+        cancelHeld();
+        heldInput = input;
+        state.held = { threadId, id: createId(), sending: false };
+        state.heldError = null;
+        return true;
+    }
+
+    function cancelHeld() {
+        const held = state.held;
+        if (!held || held.sending || !heldInput) return;
+        const { draft } = heldInput;
+        heldInput = undefined;
+        state.held = null;
+        returnDraft(held.threadId, draft, true);
+    }
+
+    /** Sends the held message if the agent can take it now. It goes out once, under one request number. */
+    async function sendHeld() {
+        const held = state.held;
+        const input = heldInput;
+        if (!held || held.sending || !input) return;
+        const { threadId, id } = held;
+        const turn = activeTurn(threadId);
+        const { ready, reason } = evaluateAgentSendReadiness({
+            linked: state.status === 'ready', binding: bindingFor(threadId), hostPaused: state.host?.paused, activeTurn: turn,
+        });
+        if ((!ready && reason !== 'busy') || sending.has(threadId) || state.modelBusy[threadId]) return;
+        held.sending = true;
+        const epoch = scopeEpoch;
+        const result = await (turn && turn.state !== 'uncertain'
+            ? sendWhileWorking(threadId, input, id)
+            : sendMessage(threadId, input, id));
+        if (!current(epoch) || state.held?.id !== id) return;
+        state.held = null;
+        heldInput = undefined;
+        if (result.outcome === 'rejected') {
+            returnDraft(threadId, input.draft, true);
+            state.heldError = { threadId, message: result.error || 'Your message wasn’t sent.' };
+        } else if (result.outcome !== 'queued') releaseDraft(input.draft);
     }
 
     /**
@@ -1630,6 +1733,14 @@ export function createAgentSession(options: AgentSessionOptions) {
             isAgentThreadId(threadId) || state.threads.some((t) => t.id === threadId),
         sendMessage,
         sendWhileWorking,
+        holdMessage,
+        cancelHeld,
+        sendHeld,
+        /** Hears that the computer refused something because this device is locked. */
+        onLockedOut(listener: () => void) {
+            lockedListeners.add(listener);
+            return () => lockedListeners.delete(listener);
+        },
         sendQueued,
         takeQueued,
         answerDraft(approvalId: string) {
@@ -1758,7 +1869,10 @@ function watchScope(session: AgentSession) {
 
 export function useAgentSession(): AgentSession {
     if (!shared) {
-        shared = createAgentSession({ transport: createAgentTransport(identity) });
+        shared = createAgentSession({
+            transport: createAgentTransport(identity),
+            ...(agentClientKind() === 'linked' && { retryDelays: LINKED_RETRY_DELAYS }),
+        });
         watchScope(shared);
     }
     return shared;

@@ -59,7 +59,7 @@ describe('a linked device', () => {
         const { host, device, session, thread } = await linked();
         expect(device.state).toMatchObject({ connection: 'open', hostName: 'Office Mac', lock: { state: 'setup' } });
         expect(await session.sendMessage(thread, { text: 'Hello' }))
-            .toEqual({ outcome: 'rejected', error: 'Unlock to continue. Your draft is kept.' });
+            .toEqual({ outcome: 'rejected', error: 'Set up a way to unlock this device first. Your draft is kept.' });
         expect(host.agents.received).toEqual([]);
         expect(await device.setUp('493817')).toEqual({ ok: true });
         await vi.waitFor(() => expect(device.state.lock?.state).toBe('unlocked'));

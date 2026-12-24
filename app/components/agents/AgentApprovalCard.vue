@@ -17,6 +17,8 @@ const props = defineProps<{
     error?: string;
     /** A typed yes or no in the composer answers this request. */
     replyable?: boolean;
+    /** This device can't answer it. The sentence says where or how, and takes the controls' place. */
+    elsewhere?: string;
     /** Where a half-written answer is kept. */
     draft?: Record<string, AgentAnswer | undefined>;
 }>();
@@ -128,7 +130,8 @@ function choose(optionId: string, values?: AgentAnswers) {
 
         <p v-if="error && open" role="alert" class="approval__error">{{ error }}</p>
 
-        <AgentQuestionForm v-if="open && isQuestion && approval.form && answers[0]" :key="approval.approvalId"
+        <p v-if="open && elsewhere" class="approval__elsewhere" role="status">{{ elsewhere }}</p>
+        <AgentQuestionForm v-else-if="open && isQuestion && approval.form && answers[0]" :key="approval.approvalId"
             :fields="approval.form" :needs-answer="approval.detached" :draft="draft" :disabled="locked" :busy="chosen === answers[0].id"
             :submit-label="answers[0].label" @submit="choose(answers[0].id, $event)">
             <template #meta>
@@ -218,6 +221,7 @@ function choose(optionId: string, values?: AgentAnswers) {
 .approval__hint { font-size: 0.75rem; overflow-wrap: anywhere; }
 .approval__outcome { margin: 0; font-size: 0.8125rem; color: var(--md-on-surface-variant); }
 .approval__error { margin: 0; font-size: 0.8125rem; color: var(--md-error); }
+.approval__elsewhere { margin: 0; font-size: 0.8125rem; font-weight: 500; }
 @media (width < 640px), (pointer: coarse) {
     .approval--permission .approval__buttons { width: 100%; }
     .approval__choice { flex: 1 1 8rem; }

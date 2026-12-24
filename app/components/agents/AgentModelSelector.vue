@@ -2,19 +2,21 @@
 import { computed, nextTick, ref, watch } from 'vue';
 import ChatModelMenu from '~/components/chat/ChatModelMenu.vue';
 import { useAgentThreadIsolation } from '~/composables/agents/useAgentThreadIsolation';
+import { useLinkedDevice } from '~/composables/agents/linked/useLinkedDevice';
 import { useThemeOverrides } from '~/composables/useThemeResolver';
 import { agentModelRows } from './agent-model-name';
 
 const props = defineProps<{ threadId: string; sending: boolean }>();
 const { session, binding, readiness, turn } = useAgentThreadIsolation(() => props.threadId);
 const toast = useToast();
+const linked = useLinkedDevice();
 const theme = useThemeOverrides({
     component: 'popover', context: 'chat', identifier: 'chat.agent-model', isNuxtUI: true,
 });
 const catalog = computed(() => session.state.modelCatalogs[props.threadId]);
 const loading = ref(false);
 const busy = computed(() => loading.value || session.state.modelBusy[props.threadId]);
-const available = computed(() => readiness.value.ready && !turn.value && !props.sending);
+const available = computed(() => readiness.value.ready && !turn.value && !props.sending && !linked?.locked);
 /** A channel agent can say what it uses while it replies. Changing it still waits. */
 const readable = computed(() => available.value || (binding.value?.protocol === 'channel' &&
     session.state.status === 'ready' && binding.value.status === 'connected'));

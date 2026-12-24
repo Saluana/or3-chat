@@ -2,13 +2,20 @@
 import { computed, defineAsyncComponent } from 'vue';
 import { useToast } from '#imports';
 import AgentQueuedMessages from '~/components/agents/AgentQueuedMessages.vue';
+import LinkedComposerStatus from '~/components/agents/link/LinkedComposerStatus.vue';
+import { useLinkedDevice } from '~/composables/agents/linked/useLinkedDevice';
 import type { useAgentComposer } from '~/composables/agents/useAgentComposer';
 
 const props = defineProps<{ controller: ReturnType<typeof useAgentComposer> }>();
 const emit = defineEmits<{ confirm: [] }>();
 const toast = useToast();
 const agentComposer = props.controller;
-const { session: agentSession, banner: agentBanner, blocked: agentBlocked, pendingCommand, queue } = agentComposer;
+const linked = useLinkedDevice();
+/** A linked device says these its own way: there is no terminal or connector to talk about here. */
+const saidByLink = ['reconnecting', 'relink', 'private', 'offline', 'paused', 'sign_in'];
+const banner = computed(() => linked && saidByLink.includes(agentComposer.banner.value?.kind ?? '')
+    ? null : agentComposer.banner.value);
+const { session: agentSession, blocked: agentBlocked, pendingCommand, queue } = agentComposer;
 const agentName = computed(() => agentComposer.binding.value?.displayName ?? 'Your agent');
 const agentHost = computed(() => agentComposer.binding.value?.hostName ?? agentSession.state.host?.hostName ?? 'your computer');
 const AgentConnectionBanner = defineAsyncComponent(
@@ -29,7 +36,8 @@ async function resumeAgent() {
 </script>
 
 <template>
-    <div v-if="pendingCommand || agentBanner || queue.length" class="agent-notices">
+    <LinkedComposerStatus v-if="linked" :controller="agentComposer" />
+    <div v-if="pendingCommand || banner || queue.length" class="agent-notices">
         <div v-if="pendingCommand" role="alert" class="agent-notice text-sm" @click.stop>
             <p class="font-medium">Run /{{ pendingCommand.name }} with {{ agentName }}?</p>
             <p class="mt-1 text-xs text-(--md-on-surface-variant)">{{ pendingCommand.description }}</p>
@@ -38,14 +46,14 @@ async function resumeAgent() {
                 <UButton size="sm" color="primary" :disabled="agentBlocked" @click="emit('confirm')">Run command</UButton>
             </div>
         </div>
-        <AgentConnectionBanner v-if="agentBanner" :state="agentBanner" :agent-name="agentName"
-            :host-name="agentHost" :busy="agentBanner.kind === 'uncertain' && agentBanner.checking"
+        <AgentConnectionBanner v-if="banner" :state="banner" :agent-name="agentName"
+            :host-name="agentHost" :busy="banner.kind === 'uncertain' && banner.checking"
             @retry="agentComposer.retry()" @reconnect="agentComposer.reconnect()"
             @check-result="agentComposer.checkResult()" @acknowledge="agentComposer.acknowledge()"
             @sign-in="agentComposer.signIn()" @cancel-sign-in="agentSession.cancelSignIn()" @resume="resumeAgent"
             @remove-attachment="agentComposer.removeUnsupported()" />
         <AgentQueuedMessages v-if="queue.length" class="agent-notice" :items="queue"
-            :busy="!agentComposer.reachable.value || agentComposer.sending.value"
+            :busy="!agentComposer.reachable.value || agentComposer.sending.value || linked?.locked"
             @send="agentComposer.sendQueued" @edit="agentComposer.editQueued" @remove="remove" />
     </div>
 </template>

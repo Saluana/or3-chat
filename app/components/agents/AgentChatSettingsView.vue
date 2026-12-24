@@ -7,7 +7,7 @@ import { computed, nextTick, ref, useId, watch } from 'vue';
 import { useIcon } from '~/composables/useIcon';
 import { useAgentSession, type AgentActionResult } from '~/composables/agents/useAgentSession';
 import { useAgentFolder } from '~/composables/agents/useAgentFolder';
-import { isHostClient } from '~/composables/agents/agentTransport';
+import { agentClientKind, isHostClient } from '~/composables/agents/agentTransport';
 import { agentPresence } from './agent-presence';
 import { agentThreadDialog } from '~/composables/agents/useAgentThreadDialog';
 import { supportsNewSession } from '~~/shared/agents/readiness';
@@ -50,6 +50,9 @@ const catalog = computed(() => thread.value && session.state.modelCatalogs[threa
 const presence = computed(() => agentPresence(session.state, binding.value));
 const online = computed(() => presence.value.online);
 const local = computed(() => props.isResponsibleDevice ?? isHostClient());
+/** A linked device leaves the computer's own settings to the computer. */
+const linked = agentClientKind() === 'linked';
+const onComputer = computed(() => `Do this on ${binding.value?.hostName.replace(/\.local$/, '')}`);
 const dashboardUrl = computed(() => local.value
     ? safeLocalDashboardUrl(binding.value?.capabilities.localDashboardUrl) : null);
 const paused = computed(() => binding.value?.status === 'paused' || binding.value?.pausedAt !== undefined);
@@ -176,7 +179,7 @@ async function disconnect() {
                 <div v-else class="agent-settings__identity">
                     <div class="agent-settings__line">
                         <h2 class="agent-settings__name">{{ binding.displayName }}</h2>
-                        <UButton color="neutral" variant="ghost" size="xs" square aria-label="Rename agent" data-rename
+                        <UButton v-if="!linked" color="neutral" variant="ghost" size="xs" square aria-label="Rename agent" data-rename
                             :disabled="busy" @click="startRename">
                             <UIcon :name="iconRename" class="size-3.5" />
                         </UButton>
@@ -250,7 +253,8 @@ async function disconnect() {
                 <AgentCommand v-if="folderCommand" :command="folderCommand" class="mx-2" />
                 <div v-if="thread && catalog?.permission" class="agent-settings__row">
                     <span class="agent-settings__row-title">{{ binding.agentKey === 'hermes' ? 'Edit permissions' : 'Permissions' }}</span>
-                    <AgentPermissionSelector :thread-id="thread.id" settings :disabled="busy" />
+                    <span v-if="linked" class="agent-settings__muted">{{ onComputer }}</span>
+                    <AgentPermissionSelector v-else :thread-id="thread.id" settings :disabled="busy" />
                 </div>
                 <div v-if="thread" class="agent-settings__row">
                     <UIcon :name="iconMute" class="agent-settings__icon" aria-hidden="true" />
@@ -281,7 +285,7 @@ async function disconnect() {
             </div>
 
             <div v-else-if="view === 'connection'" class="agent-settings__group">
-                <div class="agent-settings__row">
+                <div v-if="!linked" class="agent-settings__row">
                     <span :id="`${ids}-pause`" class="agent-settings__row-title">Pause new messages</span>
                     <USwitch data-pause :aria-labelledby="`${ids}-pause`" size="sm" :model-value="paused" :disabled="busy || session.state.host?.paused"
                         @update:model-value="run(() => session.setPaused(binding!.id, $event))" />
@@ -290,7 +294,10 @@ async function disconnect() {
                     <span class="agent-settings__row-title">Devices</span>
                     <UIcon :name="iconNext" class="agent-settings__icon" aria-hidden="true" />
                 </button>
-                <div v-if="confirmingDisconnect" class="agent-settings__confirm">
+                <p v-if="linked" class="agent-settings__muted px-2 py-2">
+                    To pause or disconnect this agent, {{ onComputer.replace('Do', 'do') }}.
+                </p>
+                <div v-else-if="confirmingDisconnect" class="agent-settings__confirm">
                     <p class="agent-settings__muted">{{ binding.displayName }}, its sign-in and your files stay as they are.</p>
                     <div class="agent-settings__actions">
                         <UButton size="sm" color="error" data-confirm-disconnect :loading="busy" :disabled="busy" @click="disconnect">Disconnect</UButton>

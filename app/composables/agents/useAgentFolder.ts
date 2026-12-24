@@ -1,6 +1,7 @@
 import { computed, reactive, ref, watch, type Ref } from 'vue';
 import { agentPresence } from '~/components/agents/agent-presence';
 import type { AgentBinding, AgentThread } from '~~/shared/agents/types';
+import { agentClientKind } from './agentTransport';
 import { useAgentSession } from './useAgentSession';
 
 /** Chats with a picker open. Shared, so the empty chat and its settings agree. */
@@ -21,7 +22,9 @@ export function useAgentFolder(
     /** An agent's session keeps the folder it started in. */
     const changeable = computed(() => !!threadId.value && !!folder.value && binding()?.protocol === 'acp' &&
         !thread()?.remoteSessionId && !session.state.messages[threadId.value]?.length);
-    const canChoose = computed(() => changeable.value && agentPresence(session.state, binding()).online);
+    /** A linked device can't: the picker is on the computer running the agents. */
+    const canChoose = computed(() => changeable.value && agentClientKind() !== 'linked' &&
+        agentPresence(session.state, binding()).online);
     const choosing = computed(() => !!threadId.value && picking.has(threadId.value));
     const about = computed(() => `${folder.value?.path ?? ''} — ${changeable.value
         ? `Change opens a picker on ${binding()?.hostName}. New chats with this agent start in the same folder. Permissions stay as they are.`
