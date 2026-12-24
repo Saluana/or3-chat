@@ -1,0 +1,105 @@
+# Link your device (experimental)
+
+Use the agents on your computer from another device, in the ordinary OR3 web app. A laptop, a tablet or another computer all work the same way. There is no app to install on the other device.
+
+**This is experimental.** The Mac app can't be downloaded yet. Nobody outside the project has reviewed the security. Read [what linked devices protect](/documentation/guides/experimental-linked-devices-privacy) first.
+
+**Only link devices on an OR3 site you trust.**
+
+## Before you start
+
+- An OR3 site with accounts that runs this version of OR3. Its administrator turns on **Agents (Experimental)** in the admin area, under Features.
+- The same OR3 account on both devices.
+- [OR3 for Mac](/documentation/guides/experimental-mac-app) with an agent connected, or the terminal connector ([see below](#without-the-mac-app)).
+- On the Mac, the **OR3 site** setting points to your site. It is under **Settings**, then **Advanced**.
+- On the other device, **Agents** turned on in **Settings → Experimental**.
+
+## Link
+
+1. On the Mac, open **Link your device** and choose the **Link your device** button. Your browser opens a page on your OR3 site. Sign in if asked. It says **This computer is ready to link.**
+2. On the other device, open OR3, sign in and open **Agents**. It says **A computer is ready to link.** Choose **Link your device**.
+3. Both show a six-digit code. Check that they match.
+4. On the Mac, choose **Allow** in the macOS dialog. Choose **Cancel** if the codes differ, or if you didn't start this.
+
+You have two minutes, and each try uses up the offer. If it runs out, choose **Link your device** on the Mac again.
+
+The new device can use every agent that is connected when you link it. Approvals are off. An agent you connect later is not shared until you tick it on the Mac.
+
+## Choose how to unlock
+
+The new device asks once how you want to unlock it.
+
+- **Use a passkey.** Face ID, Touch ID, Windows Hello or a security key.
+- **Use a PIN instead.** Six digits, entered twice. Easy ones are refused.
+
+Passkeys need a site with a name, such as `https://chat.example.com` or `localhost`. They don't work on a number address.
+
+## Locked and unlocked
+
+You can read your chats without unlocking. **Stop** always works.
+
+Sending needs an unlock. So do new chats, answering questions, changing the model, editing the queue and renaming or deleting a chat. When the device is locked, the message box becomes the unlock button. Your draft stays.
+
+It stays unlocked until 15 minutes pass without sending. Reloading the page does not lock it. Restarting OR3 on the computer does.
+
+Turn on **Also lock reading** for a device to ask for the unlock before any chat is shown.
+
+## Blocked
+
+Five wrong PINs in a row block that device. It says to choose **Allow again** on the computer. Do that in the device list there. The device then chooses a new way to unlock. No chats are deleted.
+
+## Approvals
+
+A linked device can't approve what an agent asks to do, unless you turn it on.
+
+1. On the Mac, open **Link your device** and select the arrow beside the device.
+2. Turn on **Approvals from this device** and confirm in the dialog.
+
+Each approval then shows the exact action and asks for your passkey again. A PIN is never enough. Without a passkey, or with approvals off, answer on the computer.
+
+Typing "yes" or "no" on a linked device does not get around this. Commands that change what an agent may do are refused.
+
+Connecting, renaming, pausing or disconnecting agents, installing them, signing them in, changing their permissions or working folder, and linking or removing devices can only be done on the computer.
+
+## When the computer is away
+
+- **Office Mac is asleep** (with your computer's name) means the Mac app said so before it slept.
+- **Can't reach Office Mac** means OR3 doesn't know why. It shows the last contact time when it has one.
+
+Chats you already opened in that tab stay readable. The rest waits until the computer is back.
+
+Write a message and choose **Send when it's back** to hold one message. It is held in that tab only. Keep the tab open, or choose **Cancel**. Nothing is held unless you choose it.
+
+OR3 never sends a message twice on its own. If a connection drops while sending, check the result before you send again.
+
+## Remove a device
+
+On the Mac, **Link your device** lists your devices, when each was last used and whether it can approve.
+
+- **Remove** ends that device's access right away. What it already saw can't be taken back.
+- **Stop all access** ends every device at once. It works even when the OR3 server is down.
+
+A lost device, cleared browser data or a lost passkey means linking again. There is no recovery code.
+
+## Without the Mac app
+
+The terminal connector can link too. This is mainly for development, because of where the linking page lives.
+
+1. Run your OR3 development server with accounts on `http://127.0.0.1:3000`, and start the connector. See [Experimental Agent Chat](/documentation/guides/experimental-agent-chat).
+2. Open an agent chat on that page. Choose the chat's settings, then **Connection**, then **Devices**, then **Link your device**.
+3. Choose **Open linking page** and sign in.
+4. On the other device, open the same OR3 server and continue from step 2 under [Link](#link). A server that listens only on `127.0.0.1` can be reached only from the same computer, for example from another browser at `http://localhost:3000`.
+5. When both show a code, run this in a new terminal on the computer:
+
+```sh
+cd packages/agent-connector
+node dist/cli.js allow
+```
+
+Type the six numbers your device shows, or press Return to refuse. The installed command is `or3-agent-connector allow`. If you set `OR3_AGENT_DATA_DIR` for the connector, set it here too.
+
+Turning on approvals asks in the same way. `node dist/cli.js stop-remote` removes every linked device.
+
+## Your own relay
+
+A linked device and the computer meet through a relay, which only passes sealed traffic along. Without your own, OR3 uses the free public relays of the iroh project. Those are for development only. To run your own, see the settings under [Linked devices](/documentation/cloud/environment-reference#linked-devices-experimental) and `deploy/agent-relay/README.md` in the source folder.

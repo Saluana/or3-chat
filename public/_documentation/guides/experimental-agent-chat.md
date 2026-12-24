@@ -1,6 +1,8 @@
 # Experimental Agent Chat
 
-Chat with Hermes, Codex or OpenClaw in an OR3 workspace tab. The connector runs in the background on your computer. This preview supports the local development build of OR3 Chat.
+Chat with Hermes, Codex or OpenClaw in an OR3 workspace tab. The connector runs in the background on your computer. These steps use the local development build of OR3 Chat.
+
+Two related guides: [OR3 for Mac](/documentation/guides/experimental-mac-app) does this without a terminal, and [Link your device](/documentation/guides/experimental-linked-devices) lets you use your agents from another device.
 
 ## Start locally
 
@@ -26,7 +28,7 @@ To link another browser or renew an expired link, run `node dist/cli.js open` fr
 
 Switching workspaces or turning Agents off clears open conversations and drafts from the tab’s memory. The browser keeps the link for the original workspace. Return to that workspace and turn on **Agents** in **Settings → Experimental** to reconnect. If the sidebar says Agents are turned off, choose **Open Experimental settings** to go straight there. You can link several workspaces or accounts in the same browser. Signing out of OR3 clears all saved agent links in this browser. With Agents off, only an explicit connector launch link starts a connection.
 
-Only link a local OR3 app and plugins you trust. Code running in that browser origin can access the agent session. Hosted sites cannot connect in this preview.
+Only link a local OR3 app and plugins you trust. Code running in that browser origin can access the agent session. A hosted site can't use this local link. It reaches your agents only as a [linked device](/documentation/guides/experimental-linked-devices).
 
 ## Connect an agent
 
@@ -151,7 +153,7 @@ If the connector is running and an individual agent stays offline, select **Reco
 
 ## Privacy and limits
 
-- Conversations are stored on the computer running the connector, in `~/.or3/agent-connector`. They are not synced to your OR3 account, your server or your other devices.
+- Conversations are stored on the computer running the connector, in `~/.or3/agent-connector`. They are not synced to your OR3 account or your server. A device you link reads them from this computer.
 - The text is encrypted on disk, but anyone who can use your computer account can read it. Protect the computer and that folder.
 - What you send goes to the agent, and from there to whichever model provider the agent uses. Their terms and costs apply.
 - If you lose that computer, its history may be gone.
@@ -162,7 +164,6 @@ If the connector is running and an individual agent stays offline, select **Reco
 - **Pause new messages** (agent settings, then **Connection**) stops new messages to one agent until you resume.
 - **Disconnect** (agent settings, then **Connection**) stops OR3 from talking to the agent. The agent, its sign-in and your files are left exactly as they are.
 
-## Not in this preview
+## Other devices
 
-- **Access from your other devices.** **Link your device** is disabled until an independent review of the remote connection is finished.
-- Connections from hosted OR3 sites.
+[Link your device](/documentation/guides/experimental-linked-devices) lets you chat from another device through your OR3 site. It is experimental, and nobody outside the project has reviewed its security. Read [what linked devices protect](/documentation/guides/experimental-linked-devices-privacy) first.

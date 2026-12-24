@@ -1,0 +1,40 @@
+# What linked devices protect (experimental)
+
+This page says what [linked devices](/documentation/guides/experimental-linked-devices) protect against, and what they don't.
+
+**Nobody outside the project has reviewed this security.** It is experimental. Don't rely on it for anything you could not afford to have read or misused.
+
+## The promise
+
+A device that you allowed at your computer can read and send to the agents you gave it. The connection is encrypted from one end to the other. The computer running your agents decides what each device may do. Anything it does not recognise is refused.
+
+## If someone else controls a part
+
+| If someone else controls | They can | They cannot |
+| --- | --- | --- |
+| Your OR3 account, or the server's database and backups | See that a computer offered to link, for two minutes | Read agent chats, link a device, unlock sending, approve or run anything |
+| The relay | See network addresses, when you talk and how much. Block the connection | Read, change or replay messages |
+| A linked device someone picks up | Read your chats, unless **Also lock reading** is on | Send without your passkey or PIN |
+| The OR3 website's own code, or a harmful plugin in it | Read chats open on a linked device, and send while it is unlocked. It could also mislead you | Link another device, install agents, change access, send while locked, approve without your passkey, or carry on after you remove the device |
+| Your computer, or the agent itself | Everything the agent can do | OR3 cannot protect you from this |
+
+Whoever runs or breaks into the server that serves the website controls the website's code. That line is the price of using the normal web app. **Only link devices on an OR3 site you trust.** The Mac app carries its own screens, so a hacked website does not reach your Mac that way.
+
+## What it does not protect against
+
+- **Harmful software running under your account on the computer.** It can read what you can, and could pretend to be you.
+- **What an agent writes.** Devices see agent messages as they are. A message may contain file paths or other private details.
+- **Someone who can read your files on the computer.** The computer keeps its keys in a file, not in the Mac's Keychain. With that file they could copy the keys and guess a PIN without limit.
+- **Restoring the whole OR3 folder from an old copy**, or a disk snapshot. It can bring back devices you removed and reset wrong PIN counts.
+- **Permission given in other words.** While an approval is waiting, a linked device can't send a plain yes or no. That list is in English. An agent that treats other chat text as permission might accept it. It still can't press the approval.
+- **A recording of your traffic plus a key stolen later.** It could show which device connected. Not what was said.
+
+## Also worth knowing
+
+- Your OR3 server learns that your account offered to link a computer. If you use your own relay, the server is also told a connection ID for the computer and for each open page, so the relay knows whom to let in. Those IDs give no access to anything.
+- Removing a device ends its access right away. What it already saw can't be taken back.
+- A passkey does not encrypt anything by itself. The computer checks it before it accepts a message.
+- We wrote no cryptography of our own. The encryption uses the Noise protocol through the `snow` library, which has had no formal audit that we know of.
+- If the computer's clock jumps by more than two minutes, sending fails until the device reconnects.
+
+The technical design is in `packages/agent-link/SECURITY-DESIGN.md` in the source folder.

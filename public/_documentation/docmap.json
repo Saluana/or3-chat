@@ -1103,7 +1103,34 @@
                     "category": "Start here",
                     "categoryOrder": 0,
                     "order": 0,
-                    "summary": "Restore partial replies, track unread chats in split panes, link multiple workspaces and start fresh when an agent cannot resume. Reconnect across tabs, workspace switches and connector restarts. Resolve uncertain sends, busy ports and connector pauses. Recognize unavailable agents by their sleeping birds and open Experimental settings from the sidebar when Agents are off. Find recent agent chats on Home, search conversations from the Agents sidebar, start a chat with a chosen agent from the create menu, resume drafts, open conversations from the Agents sidebar, choose a model and reasoning effort, check context usage, find automatically titled conversations, browse slash commands, change session permissions, review retries, fork conversations from the latest reply, follow native checklists, tool calls and subagent activity, rename agents, rename and delete conversations, choose a working folder, answer agent questions, read an agent's thinking, queue follow-ups, undo removal and add instructions to a running reply, sign in to Codex, attach images and text files, and reopen encrypted uploads and generated media in chat. Check supported versions and set up the OR3 Agent Connector to chat privately with Hermes, Codex or OpenClaw on your computer. See what OpenClaw can do with the current plugin, including live replies, Stop, its models, commands and files, and which commands stay blocked. Review permissions, reconnect after signing in, recover messages and summaries, read earlier messages while an agent works, jump to the latest reply, and learn what stays on this computer."
+                    "summary": "Restore partial replies, track unread chats in split panes, link multiple workspaces and start fresh when an agent cannot resume. Reconnect across tabs, workspace switches and connector restarts. Resolve uncertain sends, busy ports and connector pauses. Recognize unavailable agents by their sleeping birds and open Experimental settings from the sidebar when Agents are off. Find recent agent chats on Home, search conversations from the Agents sidebar, start a chat with a chosen agent from the create menu, resume drafts, open conversations from the Agents sidebar, choose a model and reasoning effort, check context usage, find automatically titled conversations, browse slash commands, change session permissions, review retries, fork conversations from the latest reply, follow native checklists, tool calls and subagent activity, rename agents, rename and delete conversations, choose a working folder, answer agent questions, read an agent's thinking, queue follow-ups, undo removal and add instructions to a running reply, sign in to Codex, attach images and text files, and reopen encrypted uploads and generated media in chat. Check supported versions and set up the OR3 Agent Connector to chat privately with Hermes, Codex or OpenClaw on your computer. See what OpenClaw can do with the current plugin, including live replies, Stop, its models, commands and files, and which commands stay blocked. Review permissions, reconnect after signing in, recover messages and summaries, read earlier messages while an agent works, jump to the latest reply, and learn what stays on this computer. Find the guides for OR3 for Mac and linked devices."
+                },
+                {
+                    "name": "experimental-mac-app.md",
+                    "path": "/guides/experimental-mac-app",
+                    "title": "OR3 for Mac (experimental)",
+                    "category": "Start here",
+                    "categoryOrder": 0,
+                    "order": 1,
+                    "summary": "Build OR3 for Mac from source, connect or install Codex, Hermes and OpenClaw, keep agents working from the menu bar, change Mac app settings and learn what stays on the Mac. No download is available yet."
+                },
+                {
+                    "name": "experimental-linked-devices.md",
+                    "path": "/guides/experimental-linked-devices",
+                    "title": "Link your device (experimental)",
+                    "category": "Start here",
+                    "categoryOrder": 0,
+                    "order": 2,
+                    "summary": "Link a laptop, tablet or other device to the computer running your agents, unlock with a passkey or PIN, handle locked and blocked devices, turn on approvals, see what happens while the computer is asleep, remove devices, link without the Mac app with or3-agent-connector allow, and use your own relay."
+                },
+                {
+                    "name": "experimental-linked-devices-privacy.md",
+                    "path": "/guides/experimental-linked-devices-privacy",
+                    "title": "What linked devices protect",
+                    "category": "Start here",
+                    "categoryOrder": 0,
+                    "order": 3,
+                    "summary": "Plain account of what linked devices protect against and what they do not: your OR3 server, the relay, a lost device, the website code, the computer itself and known gaps. Nobody outside the project has reviewed the security."
                 }
             ]
         }
