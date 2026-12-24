@@ -46,3 +46,15 @@ Nuxt prerender reported a 404 loading custom icons and missing font and icon war
 A test-only bundle with the earlier static client ran for 1,815 seconds. It exercised 16 close and reopen cycles, 15 pairs of simulated sleep and wake callbacks, a duplicate launch and four forced connector kills. The menu showed Working with the idle-sleep hold active during sampled replies. No Ready sample held it. A history read during the fourth restart failed transiently and the next poll recovered. This test did not deliberately kill an in-flight send.
 
 On quit, SQLite quick_check returned ok. There were 55 completed turns with 55 distinct idempotency keys, 110 messages, five chats and 995 streamed events seen by the test subscriber. The newer integrated Mac screen build reopened the same data, verified the saved turns and finished one new practice turn. SQLite then reported 56 distinct completed turns and 112 messages in six chats. No real sleep or network change was induced.
+
+## Server and workspace window
+
+24 December 2026, the same Mac, Apple Development check build.
+
+| Check | Result |
+| --- | --- |
+| Pretend servers | `workspace.mjs`, 10 of 10. Wrong addresses, a bad certificate, a redirect, a stolen and a repeated code, a page and frames reaching for the app, trips to other sites, a server that stops, switching, removing, and a second start. |
+| Real OR3 site | `e2e/agents-link/server.mjs`. Signed in through Chromium with a session of its own, allowed the practice agent, unlocked, sent and got an answer in the site's own page, then linked a second browser through a local iroh-relay without opening one on the Mac. |
+| Saved keys | WebKit asked for a login keychain to seal the page's keys. The pretend home has none, so macOS showed a dialog and the page waited for it. Check builds now use a fixed key. The normal app uses the Mac's keychain, which is still a manual check. |
+| macOS prompts | Answered by the check build. The sign-in window, Touch ID, an Apple Watch, the password and the dialogs themselves remain manual checks. |
+| Still manual | Clerk, Google, passkey sign-in, saving a file, the microphone, billing and staying signed in after an update. |
