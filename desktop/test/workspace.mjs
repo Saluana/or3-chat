@@ -329,7 +329,25 @@ try {
         await where('workspace');
         assert.match(JSON.parse(await page('bridge')).mac, /^showAgents,(signIn,)?takeSignIn,version$/);
         assert.equal(await page('refuse'), Array(7).fill('refused').join());
-        await quit();
+    });
+
+    await test('a dialog holds nothing up, waits its turn and can be taken back', async () => {
+        put('step', 'dialogs');
+        assert.equal(await take('result'), 'three no,one,one no,two,two no');
+    });
+
+    await test('logging out waits for an answer, and then for the connector', async () => {
+        const kept = () => mac.log.split('CHECK quit to log out').length - 1;
+        await act('log out working');
+        await until(() => kept() === 1 && mac.log.includes('CHECK dialog restart'), 'the question');
+        await delay(500);
+        // The check build answers "Keep working".
+        await where('workspace');
+        const ended = once(mac, 'exit');
+        await act('log out');
+        assert.equal((await ended)[0], 0);
+        assert.equal(kept(), 2);
+        assert.ok(mac.log.includes('CHECK connector exit 0'));
     });
 } catch (error) {
     console.error(mac?.log.split('\n').filter((line) => line.includes('CHECK')).slice(-20).join('\n'));

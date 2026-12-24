@@ -154,9 +154,12 @@ describe('letting devices in', () => {
         expect((await admit(id('1'), secret)).status).toBe(403);
     });
 
-    it('uses the server’s own secret when there is one', async () => {
+    it('uses the server’s own secret only for the server’s own relay', async () => {
         const saved = await working();
         config.agentRelayToken = 's'.repeat(32);
+        expect((await admit(id('2'), saved)).status).toBe(403);
+        expect((await admit(id('2'), 's'.repeat(32))).status).toBe(401);
+        config.public.agentRelayUrl = 'https://env.example.com';
         expect((await admit(id('2'), saved)).status).toBe(401);
         expect((await admit(id('2'), 's'.repeat(32))).status).toBe(403);
     });

@@ -6,6 +6,16 @@
 #import <sys/file.h>
 #import <sys/stat.h>
 
+/// One of the app's own dialogs, on screen or waiting for its turn.
+@interface Dialog : NSObject
+@property NSDictionary *prompt;
+@property(copy) void (^then)(BOOL);
+@property NSAlert *alert;
+@property BOOL withdrawn;
+@end
+@implementation Dialog
+@end
+
 @interface Shell : NSObject <WKScriptMessageHandlerWithReply, ConnectorUI, WorkspaceUI,
                          UNUserNotificationCenterDelegate, NSMenuItemValidation>
 @property WKWebView *view;
@@ -18,11 +28,12 @@
 @property NSString *problem;
 @property NSString *workspaceScript;
 @property Workspace *workspace;
-@property NSAlert *alert;
+@property NSMutableArray<Dialog *> *dialogs;
 @property LAContext *touch;
 @property NSDictionary *snapshot;
 @property id activity;
-@property BOOL quitting, didStop;
+/// macOS waits for our answer when someone logs out, restarts or shuts down.
+@property BOOL quitting, didStop, loggingOut;
 @end
 static Shell *shell;
 static NSString *const usual = @"https://or3.chat";
@@ -98,7 +109,9 @@ static BOOL openLink(NSURL *url) {
         NSAlert *alert = [NSAlert new];
         alert.messageText = @"Choose “Use an existing API key” to connect OpenRouter on this Mac.";
         [alert addButtonWithTitle:@"OK"];
-        [alert runModal];
+        [NSRunLoop.mainRunLoop performBlock:^{
+            [alert runModal];
+        }];
         return NO;
     }
 #ifdef OR3_CHECK
@@ -125,6 +138,8 @@ const char *or3_save(const char *name) {
     panel.nameFieldStringValue = [@(name) lastPathComponent];
     if ([panel runModal] != NSModalResponseOK)
         return NULL;
+    // Replacing was already agreed to in the panel. WebKit won't write over a file.
+    [NSFileManager.defaultManager removeItemAtURL:panel.URL error:nil];
     destination = panel.URL.path;
     return destination.fileSystemRepresentation;
 }
@@ -361,12 +376,33 @@ const char *or3_save(const char *name) {
 #endif
 }
 - (void)dialog:(NSDictionary *)prompt then:(void (^)(BOOL))then {
-    if (_alert) {
-        then(NO);
-        return;
-    }
-    or3_open();
-    NSAlert *alert = _alert = [NSAlert new];
+    Dialog *question = [Dialog new];
+    question.prompt = prompt;
+    question.then = then;
+    _dialogs = _dialogs ?: [NSMutableArray new];
+    [_dialogs addObject:question];
+    if (_dialogs.count == 1)
+        [self nextDialog];
+}
+/// A dialog opened from the main queue would hold up everything else on it: the agents, the pages and its own
+/// withdrawal. The run loop's common modes also show it while macOS waits to log out.
+- (void)nextDialog {
+    [NSRunLoop.mainRunLoop performInModes:@[ NSRunLoopCommonModes ]
+                                    block:^{
+                                        Dialog *question = self.dialogs.firstObject;
+                                        if (!question || question.alert)
+                                            return;
+                                        or3_open();
+                                        question.alert = [self alertFor:question.prompt];
+                                        BOOL yes = [question.alert runModal] == NSAlertSecondButtonReturn;
+                                        [self.dialogs removeObject:question];
+                                        if (self.dialogs.count)
+                                            [self nextDialog];
+                                        question.then(yes && !question.withdrawn);
+                                    }];
+}
+- (NSAlert *)alertFor:(NSDictionary *)prompt {
+    NSAlert *alert = [NSAlert new];
     NSString *message = prompt[@"message"];
     alert.messageText = prompt[@"title"];
     if ([prompt[@"kind"] isEqual:@"approve"]) {
@@ -388,9 +424,7 @@ const char *or3_save(const char *name) {
     // The first button is the one Return presses.
     [alert addButtonWithTitle:prompt[@"cancel"]];
     [alert addButtonWithTitle:prompt[@"confirm"]];
-    BOOL yes = [alert runModal] == NSAlertSecondButtonReturn;
-    _alert = nil;
-    then(yes);
+    return alert;
 }
 /// Touch ID, a watch or the Mac's password. `plain` runs on a Mac that has none of them.
 - (void)touch:(NSString *)reason plain:(dispatch_block_t)plain then:(void (^)(BOOL))then {
@@ -417,10 +451,18 @@ const char *or3_save(const char *name) {
                           });
                       }];
 }
-- (void)withdraw {
+- (void)withdraw:(NSString *)identifier {
     [_touch invalidate];
-    if (_alert)
-        [NSApp abortModal];
+    for (Dialog *question in _dialogs.copy) {
+        if (![question.prompt[@"id"] isEqual:identifier])
+            continue;
+        question.withdrawn = YES;
+        if (!question.alert) {
+            [_dialogs removeObject:question];
+            question.then(NO);
+        } else if (NSApp.modalWindow == question.alert.window)
+            [NSApp abortModal];
+    }
 }
 
 // The two views in the one window
@@ -605,6 +647,7 @@ const char *or3_save(const char *name) {
              [preferences() removeObjectForKey:@"siteOrigin"];
              self.origin = usual;
              self.info = nil;
+             self.problem = nil;
              self.macItem.hidden = YES;
              [self showAgents];
              [self.connector relay:nil];
@@ -656,7 +699,17 @@ const char *or3_save(const char *name) {
 }
 - (void)stopped {
     _didStop = YES;
-    or3_exit();
+    if (_loggingOut)
+        [self mayLogOut:YES];
+    else
+        or3_exit();
+}
+- (void)mayLogOut:(BOOL)yes {
+    _loggingOut = NO;
+    // Never before `shouldQuit` has said to wait for this.
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [NSApp replyToApplicationShouldTerminate:yes];
+    });
 }
 - (NSDictionary *)settings:(NSDictionary *)changes {
     if (![changes isKindOfClass:NSDictionary.class])
@@ -765,10 +818,7 @@ bool or3_quit(void) {
         return true;
     if (shell.quitting)
         return false;
-    dispatch_block_t quit = ^{
-        shell.quitting = YES;
-        [shell.connector stop];
-    };
+    shell.quitting = YES;
     if ([shell.snapshot[@"running"] count])
         [shell ask:@{
             @"title" : @"Quit while an agent is working?",
@@ -777,11 +827,16 @@ bool or3_quit(void) {
             @"cancel" : @"Keep working"
         }
             then:^(BOOL yes) {
-                if (yes)
-                    quit();
+                if (yes) {
+                    [shell.connector stop];
+                    return;
+                }
+                shell.quitting = NO;
+                if (shell.loggingOut)
+                    [shell mayLogOut:NO];
             }];
     else
-        quit();
+        [shell.connector stop];
     return false;
 }
 
@@ -792,7 +847,15 @@ bool or3_quit(void) {
 // Tao 0.38 only implements applicationWillTerminate, which is too late to
 // cancel. Add the optional callback without replacing Tao's delegate or methods.
 static NSApplicationTerminateReply shouldQuit(id delegate, SEL action, NSApplication *application) {
-    return or3_quit() ? NSTerminateNow : NSTerminateCancel;
+    NSAppleEventDescriptor *event = NSAppleEventManager.sharedAppleEventManager.currentAppleEvent;
+    // Logging out, restarting or shutting down. "Cancel" would stop that for every app, so macOS waits instead.
+    BOOL loggingOut = event.eventID == kAEQuitApplication && [event attributeDescriptorForKeyword:kAEQuitReason];
+    if (loggingOut && !shell.didStop)
+        shell.loggingOut = YES;
+#ifdef OR3_CHECK
+    NSLog(@"CHECK quit %@", loggingOut ? @"to log out" : @"");
+#endif
+    return or3_quit() ? NSTerminateNow : loggingOut ? NSTerminateLater : NSTerminateCancel;
 }
 
 void or3_reset(void) { [shell.connector resetWindow]; }

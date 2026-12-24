@@ -71,6 +71,51 @@ static void checkTick(NSTimer *timer, int ticks) {
     }
 }
 
+static void answer(NSString *text) {
+    [text writeToFile:[dataDirectory() stringByAppendingPathComponent:@"result"]
+           atomically:YES
+             encoding:NSUTF8StringEncoding
+                error:nil];
+}
+/// Two real dialogs, asked and withdrawn from the main queue, as the connector does it.
+static void dialogs(void) {
+    dispatch_queue_t queue = dispatch_get_main_queue();
+    NSMutableArray *said = [NSMutableArray new];
+    void (^look)(double, NSString *) = ^(double after, NSString *question) {
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, after * NSEC_PER_SEC), queue, ^{
+            NSAlert *alert = shell.dialogs.firstObject.alert;
+            [said addObject:alert && NSApp.modalWindow == alert.window ? alert.messageText : @"nothing"];
+            [shell withdraw:question];
+        });
+    };
+    dispatch_async(queue, ^{
+        for (NSString *name in @[ @"one", @"two", @"three" ])
+            [shell dialog:@{@"id" : name, @"title" : name, @"message" : @"A check", @"cancel" : @"No", @"confirm" : @"Yes"}
+                     then:^(BOOL yes) {
+                         [said addObject:[name stringByAppendingString:yes ? @" yes" : @" no"]];
+                         if (said.count == 5)
+                             answer([said componentsJoinedByString:@","]);
+                     }];
+        // Never shown.
+        [shell withdraw:@"three"];
+    });
+    look(1, @"one");
+    look(2, @"two");
+}
+/// What macOS sends every app when someone logs out.
+static void logOut(BOOL working) {
+    shell.snapshot = @{@"running" : working ? @[ @{} ] : @[]};
+    NSAppleEventDescriptor *event = [NSAppleEventDescriptor
+        appleEventWithEventClass:kCoreEventClass
+                         eventID:kAEQuitApplication
+                targetDescriptor:[NSAppleEventDescriptor descriptorWithProcessIdentifier:getpid()]
+                        returnID:kAutoGenerateReturnID
+                   transactionID:kAnyTransactionID];
+    [event setAttributeDescriptor:[NSAppleEventDescriptor descriptorWithEnumCode:kAEReallyLogOut]
+                       forKeyword:kAEQuitReason];
+    [event sendEventWithOptions:NSAppleEventSendNoReply timeout:5 error:nil];
+}
+
 // A single command at a time, in the check app's private temporary directory.
 // Pass the step as data. The only script we run is part of the signed bundle.
 static void linkTick(NSTimer *timer, int ticks) {
@@ -95,6 +140,10 @@ static void linkTick(NSTimer *timer, int ticks) {
             [menu performActionForItemAtIndex:index];
         [index < 0 ? @"missing" : on ? @"ok" : @"off" writeToFile:[dataDirectory() stringByAppendingPathComponent:@"result"]
                                                        atomically:YES encoding:NSUTF8StringEncoding error:nil];
+    } else if ([step isEqual:@"dialogs"]) {
+        dialogs();
+    } else if ([step hasPrefix:@"log out"]) {
+        logOut([step hasSuffix:@"working"]);
     } else if ([step isEqual:@"snapshot"]) {
         snapshot();
     } else if ([step isEqual:@"show"]) {

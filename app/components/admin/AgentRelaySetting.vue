@@ -30,6 +30,8 @@ const host = (url?: string) => {
         return url === 'development' ? 'iroh’s free relays, for trying things out only' : '';
     }
 };
+/** What to put back in the form. A relay on this computer is http, which a bare name would lose. */
+const typed = (url = '') => url.startsWith('http:') ? url : host(url);
 const next = computed(() => relay.value?.draft);
 const nextHost = computed(() => host(next.value?.url ?? relay.value?.url));
 
@@ -78,7 +80,7 @@ async function load() {
 onMounted(load);
 
 function edit() {
-    address.value = next.value ? host(next.value.url) : '';
+    address.value = typed(next.value?.url);
     contact.value = next.value?.contact ?? relay.value?.active?.contact ?? '';
     error.value = '';
     step.value = 'address';
@@ -103,7 +105,7 @@ async function prepare() {
     }
 }
 function newFolder() {
-    address.value = host(next.value?.url);
+    address.value = typed(next.value?.url);
     contact.value = next.value?.contact ?? '';
     void prepare();
 }

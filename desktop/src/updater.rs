@@ -22,38 +22,32 @@ pub fn configure(builder: Builder<Wry>) -> Builder<Wry> {
     )
 }
 
+/// At launch and then once a day, because the app stays open for weeks.
 pub fn check(app: AppHandle) {
-    if !unsafe { or3_updates_enabled() } {
-        return;
-    }
-    tauri::async_runtime::spawn(async move {
-        let Ok(url) = tauri::Url::parse(env!("OR3_UPDATE_URL")) else {
-            return;
-        };
-        if url.scheme() != "https" || !url.username().is_empty() || url.password().is_some() {
-            return;
+    std::thread::spawn(move || loop {
+        if unsafe { or3_updates_enabled() } && READY.lock().unwrap().is_none() {
+            let _ = tauri::async_runtime::block_on(look(&app));
         }
-        let Ok(builder) = app.updater_builder().endpoints(vec![url.clone()]) else {
-            return;
-        };
-        let Ok(updater) = builder.timeout(Duration::from_secs(120)).build() else {
-            return;
-        };
-        let Ok(Some(update)) = updater.check().await else {
-            return;
-        };
-        if update.download_url.origin() != url.origin() {
-            return;
-        }
-        let Ok(bytes) = update.download(|_, _| {}, || {}).await else {
-            return;
-        };
-        let Ok(version) = CString::new(update.version.as_str()) else {
-            return;
-        };
-        *READY.lock().unwrap() = Some((update, bytes));
-        unsafe { or3_update_ready(version.as_ptr()) }
+        std::thread::sleep(Duration::from_secs(24 * 60 * 60));
     });
+}
+
+async fn look(app: &AppHandle) -> Option<()> {
+    let url = tauri::Url::parse(env!("OR3_UPDATE_URL")).ok()?;
+    if url.scheme() != "https" || !url.username().is_empty() || url.password().is_some() {
+        return None;
+    }
+    let builder = app.updater_builder().endpoints(vec![url.clone()]).ok()?;
+    let updater = builder.timeout(Duration::from_secs(120)).build().ok()?;
+    let update = updater.check().await.ok()??;
+    if update.download_url.origin() != url.origin() {
+        return None;
+    }
+    let bytes = update.download(|_, _| {}, || {}).await.ok()?;
+    let version = CString::new(update.version.as_str()).ok()?;
+    *READY.lock().unwrap() = Some((update, bytes));
+    unsafe { or3_update_ready(version.as_ptr()) }
+    Some(())
 }
 
 // Called only after the user quits and the connector has completely stopped.
@@ -74,14 +68,24 @@ fn backup(app: &AppHandle, version: &str) -> Option<()> {
     let current = std::env::current_exe().ok()?;
     let bundle = current.ancestors().nth(3)?;
     let previous = app_dir.join(format!("OR3-{version}.app"));
-    if bundle.extension()? != "app" || previous.exists() {
+    if bundle.extension()? != "app" {
         return None;
     }
+    // Left by an update that didn't go through. It is already the copy we want.
+    if previous.exists() {
+        return Some(());
+    }
+    // Only a whole copy gets the final name.
+    let copying = app_dir.join("OR3-copying.app");
+    let _ = std::fs::remove_dir_all(&copying);
     std::fs::create_dir_all(&app_dir).ok()?;
     let result = std::process::Command::new("/usr/bin/ditto")
         .arg(bundle)
-        .arg(previous)
+        .arg(&copying)
         .status()
         .ok()?;
-    result.success().then_some(())
+    if !result.success() {
+        return None;
+    }
+    std::fs::rename(copying, previous).ok()
 }

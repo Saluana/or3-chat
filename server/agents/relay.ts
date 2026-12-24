@@ -37,9 +37,9 @@ export function relayOrigins(url: string | undefined): string[] {
 
 /** Is this our relay asking, and which setup of it? `unknown` when no relay is set up here at all. */
 export async function isRelay(event: H3Event, authorization: string | undefined): Promise<{ fingerprint: string } | 'no' | 'unknown'> {
-    const { secret } = fromSettings(event);
-    const record = secret ? {} : await relaySettings().read();
-    const known = secret ? [relayFingerprint(secret)] : [record.active, record.draft].flatMap(relay => relay ? [relay.fingerprint] : []);
+    const { url, secret } = fromSettings(event);
+    const record = url ? {} : await relaySettings().read();
+    const known = url ? (secret ? [relayFingerprint(secret)] : []) : [record.active, record.draft].flatMap(relay => relay ? [relay.fingerprint] : []);
     if (!known.length) return 'unknown';
     const asked = Buffer.from(relayFingerprint(/^Bearer (.+)$/.exec(authorization ?? '')?.[1] ?? ''), 'hex');
     const fingerprint = known.find(item => timingSafeEqual(asked, Buffer.from(item, 'hex')));

@@ -55,6 +55,8 @@ static BOOL isGoogle(NSURL *url) { return [url.host.lowercaseString isEqual:@"ac
 @property NSDictionary *handed;
 /// The page's number for a pipe, and the connector's.
 @property NSMutableDictionary<NSNumber *, NSNumber *> *pipes;
+/// Where each download is written, and where the person wants it.
+@property NSMapTable<WKDownload *, NSArray<NSURL *> *> *saving;
 @property Trip *trip;
 - (void)returned:(NSURLRequest *)request;
 - (void)google:(NSURL *)url;
@@ -168,6 +170,7 @@ static BOOL isGoogle(NSURL *url) { return [url.host.lowercaseString isEqual:@"ac
         _agents = agents;
         _signIn = signIn;
         _pipes = [NSMutableDictionary new];
+        _saving = [NSMapTable strongToStrongObjectsMapTable];
         WKWebViewConfiguration *configuration = configure(storeFor(origin));
         WKUserContentController *controller = configuration.userContentController;
         [controller addScriptMessageHandlerWithReply:self contentWorld:WKContentWorld.pageWorld name:@"or3mac"];
@@ -503,12 +506,51 @@ static BOOL isGoogle(NSURL *url) { return [url.host.lowercaseString isEqual:@"ac
     panel.nameFieldStringValue = name.lastPathComponent;
     [panel beginSheetModalForWindow:_view.window
                   completionHandler:^(NSModalResponse answer) {
-                      if (answer == NSModalResponseOK)
-                          // Replacing was already agreed to in the panel. WebKit won't write over a file.
-                          [NSFileManager.defaultManager removeItemAtURL:panel.URL error:nil];
-                      completion(answer == NSModalResponseOK ? panel.URL : nil);
+                      completion(answer == NSModalResponseOK ? [self place:download at:panel.URL] : nil);
                   }];
 #endif
+}
+/// Where to write. WebKit won't write over a file, and the one being replaced stays until the new one is whole.
+- (NSURL *)place:(WKDownload *)download at:(NSURL *)chosen {
+    NSURL *file = chosen;
+    if ([chosen checkResourceIsReachableAndReturnError:nil])
+        file = [[NSFileManager.defaultManager URLForDirectory:NSItemReplacementDirectory
+                                                     inDomain:NSUserDomainMask
+                                            appropriateForURL:chosen
+                                                       create:YES
+                                                        error:nil] URLByAppendingPathComponent:chosen.lastPathComponent];
+    if (file)
+        [_saving setObject:@[ file, chosen ] forKey:download];
+    else
+        [self notSaved:chosen];
+    return file;
+}
+- (void)notSaved:(NSURL *)file {
+    [self say:[NSString stringWithFormat:@"Couldn't save %@", file.lastPathComponent]
+         text:@"Try downloading it again."
+       button:@"OK"
+         then:nil];
+}
+- (void)downloadDidFinish:(WKDownload *)download {
+    NSArray<NSURL *> *places = [_saving objectForKey:download];
+    [_saving removeObjectForKey:download];
+    if (places && ![places[0] isEqual:places[1]] &&
+        ![NSFileManager.defaultManager replaceItemAtURL:places[1]
+                                          withItemAtURL:places[0]
+                                         backupItemName:nil
+                                                options:0
+                                       resultingItemURL:nil
+                                                  error:nil])
+        [self notSaved:places[1]];
+}
+- (void)download:(WKDownload *)download didFailWithError:(NSError *)error resumeData:(NSData *)resume {
+    // Without a place it was cancelled in the panel.
+    NSArray<NSURL *> *places = [_saving objectForKey:download];
+    [_saving removeObjectForKey:download];
+    if (!places)
+        return;
+    [NSFileManager.defaultManager removeItemAtURL:places[0] error:nil];
+    [self notSaved:places[1]];
 }
 - (void)webView:(WKWebView *)view
     runOpenPanelWithParameters:(WKOpenPanelParameters *)parameters

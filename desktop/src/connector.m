@@ -302,13 +302,15 @@ static int connectPeer(NSString *name, pid_t pid) {
         event(frame[@"item"]);
     }
 }
+/// `then` always runs, with nil when the connector couldn't do it.
 - (void)shell:(NSString *)method path:(NSString *)path body:(NSDictionary *)body then:(Response)then {
-    if (!_ready)
+    if (!_ready) {
+        then(nil);
         return;
+    }
     NSNumber *n = @(++_sequence);
     _pending[n] = ^(NSDictionary *frame) {
-        if ([frame[@"status"] isEqual:@200])
-            then(frame[@"body"]);
+        then([frame[@"status"] isEqual:@200] ? frame[@"body"] : nil);
     };
     [self write:@{
         @"type" : @"request",
@@ -332,7 +334,8 @@ static int connectPeer(NSString *name, pid_t pid) {
            body:@{}
            then:^(NSDictionary *body) {
                self->_refreshing = NO;
-               [self.ui status:body];
+               if (body)
+                   [self.ui status:body];
                if (self->_changed) {
                    self->_changed = NO;
                    [self refresh];
@@ -344,7 +347,8 @@ static int connectPeer(NSString *name, pid_t pid) {
            path:@"/api/desktop/status"
            body:@{@"paused" : @(paused)}
            then:^(NSDictionary *body) {
-               [self.ui status:body];
+               if (body)
+                   [self.ui status:body];
            }];
 }
 - (void)relay:(NSString *)url {
@@ -405,9 +409,9 @@ static int connectPeer(NSString *name, pid_t pid) {
                path:@"/api/prompts"
                body:@{}
                then:^(NSDictionary *body) {
-                   if ([self->_question isEqual:question] &&
+                   if (body && [self->_question isEqual:question] &&
                        ![[body[@"prompts"] valueForKey:@"id"] containsObject:question])
-                       [self.ui withdraw];
+                       [self.ui withdraw:question];
                }];
         return;
     }
@@ -645,8 +649,9 @@ static int connectPeer(NSString *name, pid_t pid) {
     _ready = NO;
     _prompting = _refreshing = _changed = NO;
     if (_question) {
+        NSString *question = _question;
         _question = nil;
-        [_ui withdraw];
+        [_ui withdraw:question];
     }
     NSArray<PipeEvent> *pipes = _pipes.allValues;
     [_pipes removeAllObjects];

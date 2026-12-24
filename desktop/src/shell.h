@@ -11,8 +11,8 @@ typedef void (^PipeEvent)(NSString *data, NSString *ended);
 @protocol ConnectorUI
 - (void)status:(NSDictionary *)snapshot;
 - (void)ask:(NSDictionary *)prompt then:(void (^)(BOOL))then;
-/// The question on screen no longer matters.
-- (void)withdraw;
+/// This question no longer matters, on screen or still waiting for its turn.
+- (void)withdraw:(NSString *)question;
 - (void)online;
 - (void)offline;
 - (void)stopped;

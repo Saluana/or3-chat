@@ -81,6 +81,8 @@ jobs:
             agent_link:
               - 'packages/agent-link/**'
               - 'packages/agent-connector/**'
+              - 'packages/openclaw-or3/**'
+              - 'shared/agents/**'
               - 'desktop/test/**'
               - '.github/workflows/tests.yml'
             banned_imports:
@@ -164,6 +166,9 @@ jobs:
       - name: Test device linking and the desktop control socket
         if: github.event_name == 'workflow_dispatch' || steps.changes.outputs.agent_link == 'true'
         run: node --experimental-strip-types --test packages/agent-link/test/*.test.ts desktop/test/control.test.mjs
+      - name: Test the agent connector
+        if: github.event_name == 'workflow_dispatch' || steps.changes.outputs.agent_link == 'true'
+        run: npm test --prefix packages/agent-connector
       - name: Check banned provider imports
         if: github.event_name == 'workflow_dispatch' || steps.changes.outputs.banned_imports == 'true'
         run: bash scripts/check-banned-imports.sh

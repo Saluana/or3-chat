@@ -434,7 +434,7 @@ You don't need these for [Link your device](/documentation/guides/experimental-l
 
 | Variable | Set on | Default | Purpose |
 |---|---|---:|---|
-| `NUXT_AGENT_RELAY_TOKEN` | OR3 server | unset | Secret your relay sends when it asks whether to admit a connection. At least 32 characters. Set it when the server starts, not at build time. |
+| `NUXT_AGENT_RELAY_TOKEN` | OR3 server | unset | Secret your relay sends when it asks whether to admit a connection. At least 32 characters. Used only together with `NUXT_PUBLIC_AGENT_RELAY_URL`. Set it when the server starts, not at build time. |
 | `NUXT_PUBLIC_AGENT_RELAY_URL` | OR3 server | unset | Address of your relay, such as `https://relay.example.com/`, that browsers and the Mac app use. The word `development` uses the free public relays of the iroh project, for trying things out with made-up data only. |
 | `OR3_AGENT_RELAY_URL` | The computer running the agents | unset | The same relay address, or `development`, for the terminal connector. The Mac app learns the relay from its server and needs nothing here. |
 

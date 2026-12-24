@@ -60,7 +60,8 @@ watch(() => [access.userEnabled.value, session.state.status, session.state.host?
     try {
         if (!access.userEnabled.value) await access.setUserEnabled(true);
         if (session.state.status === 'idle' || session.state.status === 'disabled') await session.connect();
-        else if (session.state.status === 'ready' && session.state.host?.userEnabled === false) await session.setUserEnabled(true);
+        // Changes made while this runs don't start it again, so look once more after connecting.
+        if (session.state.status === 'ready' && session.state.host?.userEnabled === false) await session.setUserEnabled(true);
     } catch {
         errors.value.optin = 'Couldn’t turn on agents. Try again.';
     } finally {
