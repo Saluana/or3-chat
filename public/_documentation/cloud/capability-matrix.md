@@ -29,6 +29,10 @@ Deployment administration does not silently grant ordinary workspace
 membership. A deployment admin must still be a member when an operation reads
 or writes workspace data, except for explicitly deployment-scoped maintenance.
 
+### Cloud agents (trial)
+
+A cloud agent signs in with its own connection, not as its owner. That connection is tied to one owner, one workspace and one private chat, and allows two things: read the waiting message and answer it. It gets none of the capabilities above. Every call checks again that the owner is still a member with `workspace.read`. Disconnecting, turning Agents off or the end of the connection stops it at once. Only the owner can see the chat or manage the connection. Other members and deployment admins can’t.
+
 ## Convex function boundary
 
 `Public` means a browser/direct provider may call the function after Convex

@@ -143,6 +143,31 @@ Only these cards can be approved. A message that says it is an approval request 
 
 Not every agent action asks first. Each agent decides what needs permission.
 
+## Cloud agents
+
+> Cloud agents are a trial. They are off, and an OR3 server can’t offer Grok yet. The parts below work in our tests with a scripted agent. No real Grok Bot has been connected.
+
+A cloud agent runs in its provider’s service, so it can answer while your computer sleeps. It gets one private chat with you. It can’t see your other chats, your documents or anything else in OR3. It never sees your computer’s agents, and it stays when they disconnect.
+
+**Before you connect.** What you write in that chat goes to Grok’s service, under your Grok account and its terms. Grok shares a connection with [every Bot on your account](https://docs.grok.com/grok-bot/computer-and-apps#connect-an-app), so each of them could read and answer this chat.
+
+**Connect.** Choose **Agents**, **Add agent**, then **Set up** beside Grok. OR3 shows one step at a time. You can close it, reload or switch devices and carry on with **Finish setting up**.
+
+1. In Grok, add OR3 with the address OR3 shows. When Grok opens an OR3 page, enter the code. It works once, for ten minutes.
+2. Compare the two numbers. Continue only if they are the same.
+3. Ask your Bot for the routine OR3 suggests, then copy its URL and key into OR3. OR3 keeps the key encrypted on the server and never shows it again.
+4. OR3 sends a test message. Grok is connected once it answers.
+
+**Chat.** Write one message at a time. While OR3 waits, you can write the next one but not send it. After a minute you can choose **Check again** or **Stop waiting**. Stopping only ends the wait in OR3. Grok may still be working, and a late answer appears in the chat. If your connection breaks while sending, OR3 finds out what happened and never sends the message twice.
+
+**Grok asks for your OK.** Grok decides when to ask, and you answer in Grok. OR3 can’t show or answer that request. A request from a routine [expires after about 30 minutes](https://docs.grok.com/grok-bot/troubleshooting#an-approval-expired-or-is-blocked).
+
+**Grok can’t be reached.** Your message is kept. Check in Grok that the routine isn’t paused, then choose **Fix connection** and enter its URL and key again.
+
+**Disconnect.** Select the agent’s name above the chat, then **Disconnect**. It can’t read or answer here from then on, but may finish what it already started. The chat stays until you delete it. Messages already sent stay with Grok. In the trial a connection also ends by itself after 24 hours. **Connect again** starts a new chat and keeps the old one.
+
+If Grok is missing from **Add agent**, your server doesn’t offer it. Operators can read the [settings](/documentation/cloud/environment-reference#cloud-agents-trial).
+
 ## When something goes wrong
 
 OR3 never sends a message again on its own.

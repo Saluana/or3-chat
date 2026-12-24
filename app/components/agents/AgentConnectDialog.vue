@@ -8,6 +8,9 @@ import { detectedCardId, type DetectedAgentCard } from '~~/shared/agents/types';
 import { agentPresence } from './agent-presence';
 import AgentConnectCard from './AgentConnectCard.vue';
 import AgentListSkeleton from './AgentListSkeleton.vue';
+import CloudAgentAdd from './cloud/CloudAgentAdd.vue';
+import { useCloudOffered } from '~/composables/agents/cloud/useCloudAgents';
+import { useLinkedDevice } from '~/composables/agents/linked/useLinkedDevice';
 import DesktopAgentList from '~/features/desktop/DesktopAgentList.vue';
 import { desktopBridge } from '~/features/desktop/shell';
 import { useAgentCardActions } from '~/features/desktop/useAgentCardActions';
@@ -22,6 +25,13 @@ const inApp = !!desktopBridge();
 const unreachable = computed(() => ['reconnecting', 'idle', 'disabled'].includes(session.state.status));
 const userEnabled = computed(() => session.state.host?.userEnabled === true);
 const enabling = ref(false);
+/** A cloud agent is being set up. */
+const cloudSetup = ref(false);
+const linked = useLinkedDevice();
+const cloudOffered = useCloudOffered();
+/** The agents of this computer, which only it can add. */
+const showLocal = computed(() => !cloudSetup.value && !linked &&
+    (!cloudOffered.value || access.trustedClient || access.visible.value));
 const { busyCard, errors, connect, openChat: openBinding, signIn, checkAgain } = useAgentCardActions(openThread);
 
 watch(() => props.open, (open) => {
@@ -70,8 +80,8 @@ async function enable() {
 
 <template>
     <AppModal :open="open" title="Add agent" @update:open="emit('update:open', $event)">
-        <DesktopAgentList v-if="inApp" @open-thread="openThread" />
-        <div v-else class="agent-connect">
+        <DesktopAgentList v-if="inApp && showLocal" @open-thread="openThread" />
+        <div v-else-if="showLocal" class="agent-connect">
             <p v-if="errors.optin" role="alert" class="text-error">{{ errors.optin }}</p>
             <template v-if="!access.visible.value">
                 <p class="agent-connect__lead">Chat with the AI agents on this computer</p>
@@ -119,6 +129,7 @@ async function enable() {
                 </p>
             </template>
         </div>
+        <CloudAgentAdd v-model:active="cloudSetup" @close="emit('update:open', false)" />
     </AppModal>
 </template>
 

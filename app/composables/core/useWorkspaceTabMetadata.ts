@@ -3,6 +3,7 @@ import { liveQuery, type Subscription } from 'dexie';
 import { getDb, getWorkspaceGeneration, subscribeActiveWorkspaceDb } from '~/db/client';
 import { AGENT_PANE } from '~/composables/agents/useAgentNavigation';
 import { useAgentSession } from '~/composables/agents/useAgentSession';
+import { CLOUD_PANE, useCloudAgents } from '~/composables/agents/cloud/useCloudAgents';
 import { usePaneApps } from '~/composables/core/usePaneApps';
 import type { WorkspaceTab } from '~/core/workspace-tabs/types';
 import { getCanonicalResourceKey } from '~/core/workspace-tabs/resource-key';
@@ -132,6 +133,8 @@ export function useWorkspaceTabMetadata(binding?: TabBinding) {
         const fallback = tab.cachedTitle || fallbackTitle(tab);
         if (tab.resource.kind === 'app') {
             const app = getPaneApp(tab.resource.appId);
+            const cloudName = tab.resource.appId === CLOUD_PANE && tab.resource.recordId && useCloudAgents().agent(tab.resource.recordId)?.name;
+            if (cloudName) return { title: cloudName, fullTitle: cloudName, icon: app?.icon };
             const threadId = tab.resource.appId === AGENT_PANE && tab.resource.recordId;
             if (threadId) {
                 const session = useAgentSession();

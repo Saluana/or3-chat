@@ -1,0 +1,285 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils';
+import { cloudAgentRow, fakeCloud } from '~/composables/agents/cloud/__tests__/fake-cloud';
+import { setCloudAgents, startWriting } from '~/composables/agents/cloud/useCloudAgents';
+import CloudAgentAdd from '../CloudAgentAdd.vue';
+import CloudAgentDetails from '../CloudAgentDetails.vue';
+import CloudAgentRows from '../CloudAgentRows.vue';
+import CloudAgentSetup from '../CloudAgentSetup.vue';
+import CloudChatPane from '../CloudChatPane.vue';
+
+vi.unmock('or3-scroll');
+vi.mock('~/composables/useThemeResolver', () => ({ useThemeOverrides: () => ({ value: {} }) }));
+vi.mock('~/composables/useIcon', () => ({ useIcon: (name: string) => ({ value: name }) }));
+vi.mock('~/components/chat/ChatMessage.vue', () => ({
+    default: { props: ['agent', 'message'], template: '<span>{{ message.text || (message.pending ? "…" : "") }}</span>' },
+}));
+
+const UButton = {
+    props: ['loading', 'disabled'],
+    template: '<button :disabled="disabled || undefined"><slot /></button>',
+};
+const UInput = {
+    props: ['modelValue'], emits: ['update:modelValue'],
+    template: '<input :value="modelValue" @input="$emit(\'update:modelValue\', $event.target.value)" />',
+};
+const global = { stubs: { AgentAvatar: true, UIcon: true, AppModal: { props: ['title'], template: '<div role="dialog" :aria-label="title"><slot /></div>' }, UButton, UInput } };
+
+enableAutoUnmount(afterEach);
+beforeEach(() => {
+    vi.useFakeTimers({ now: 1_800_000_000_000 });
+    const clientHeight = Object.getOwnPropertyDescriptor(Element.prototype, 'clientHeight')!.get!;
+    vi.spyOn(Element.prototype, 'clientHeight', 'get').mockImplementation(function (this: Element) {
+        return this.classList.contains('or3-scroll') ? 800 : clientHeight.call(this);
+    });
+});
+afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+    setCloudAgents(null);
+    startWriting.value = undefined;
+});
+
+async function start(options: Parameters<typeof fakeCloud>[0] = {}) {
+    const fake = fakeCloud(options);
+    const cloud = fake.open();
+    setCloudAgents(cloud);
+    await cloud.load();
+    return { ...fake, cloud };
+}
+async function pane() {
+    const wrapper = mount(CloudChatPane, { attachTo: document.body, props: { recordId: 'grok-1', paneId: 'pane' }, global });
+    await flushPromises();
+    return wrapper;
+}
+const tick = async (ms: number) => { await vi.advanceTimersByTimeAsync(ms); await flushPromises(); };
+
+describe('setting up a Grok Bot', () => {
+    const step = (w: ReturnType<typeof mount>) => w.get('.cloud-setup').attributes('data-step');
+
+    it('goes one step at a time, with one main button at most, from the invitation to the answer', async () => {
+        const { server, cloud } = await start({ agents: [] });
+        const wrapper = mount(CloudAgentSetup, { props: { provider: 'grok' as const, 'onUpdate:agentId': (agentId?: string) => wrapper.setProps({ agentId }) }, attachTo: document.body, global });
+        const one = () => expect(wrapper.findAll('[data-primary]').length).toBeLessThanOrEqual(1);
+        expect(wrapper.text()).toContain('go to Grok’s service');
+        expect(wrapper.text()).toContain('can’t see anything else in OR3');
+        await wrapper.get('form').trigger('submit');
+        await flushPromises();
+        expect(step(wrapper)).toBe('code'); one();
+        for (const value of ['https://or3.example.test/api/mcp', 'or3-grok', 'CODE-XYZ1']) expect(wrapper.text()).toContain(value);
+        expect(wrapper.get('[role=status].cloud-setup__waiting').text()).toContain('Waiting for Grok to sign in');
+
+        const id = server.agents[0]!.id;
+        server.setAgent(id, { status: 'confirm', challenge: '482137' });
+        await tick(3000);
+        expect(step(wrapper)).toBe('compare'); one();
+        expect(document.activeElement?.textContent).toBe('Is this your Grok?');
+        expect(wrapper.get('.cloud-setup__challenge').text()).toBe('482 137');
+        await wrapper.get('[data-primary]').trigger('click');
+        await flushPromises();
+        expect(step(wrapper)).toBe('routine'); one();
+        expect(wrapper.get('[data-primary]').attributes('disabled')).toBeDefined();
+        const [url, key] = wrapper.findAll('input');
+        expect(key!.attributes('type')).toBe('password');
+        await url!.setValue('https://routine.example.test/x');
+        await key!.setValue('made-up-key');
+        await wrapper.get('form').trigger('submit');
+        await flushPromises();
+        expect(step(wrapper)).toBe('test'); one();
+        expect(wrapper.html()).not.toContain('made-up-key');
+        await tick(61_000);
+        expect(wrapper.get('[data-primary]').text()).toBe('Check again');
+
+        server.setAgent(id, { status: 'active' });
+        await wrapper.get('[data-primary]').trigger('click');
+        await flushPromises();
+        expect(step(wrapper)).toBe('done'); one();
+        await wrapper.get('[data-primary]').trigger('click');
+        expect(wrapper.emitted('open-chat')).toEqual([[id]]);
+        expect(cloud.agent(id)?.status).toBe('active');
+    });
+
+    it('offers a new code when there is none in this browser, and cancelling leaves nothing behind', async () => {
+        const { server } = await start({ agents: [cloudAgentRow({ status: 'pending', inviteExpiresAt: 1_800_000_100_000 })] });
+        const wrapper = mount(CloudAgentSetup, { props: { provider: 'grok', agentId: 'grok-1' }, global });
+        expect(step(wrapper)).toBe('expired');
+        expect(wrapper.get('[data-primary]').text()).toBe('Get a new code');
+        await wrapper.get('[data-cancel]').trigger('click');
+        await flushPromises();
+        expect(server.agents).toEqual([]);
+        expect(wrapper.emitted('done')).toHaveLength(1);
+    });
+
+    it('says when the routine could not be called, and keeps what was typed when saving fails', async () => {
+        const { server, cloud } = await start({ agents: [cloudAgentRow({ status: 'testing' })] });
+        server.add('Test', { alert: 'failed' });
+        const wrapper = mount(CloudAgentSetup, { props: { provider: 'grok', agentId: 'grok-1' }, global });
+        await flushPromises();
+        expect(wrapper.text()).toContain('didn’t answer the call');
+        await wrapper.get('[data-primary]').trigger('click');
+        const [url, key] = wrapper.findAll('input');
+        await url!.setValue('https://routine.example.test/x');
+        await key!.setValue('k');
+        server.before = method => { if (method === 'PUT') throw new Error('offline'); };
+        await wrapper.get('form').trigger('submit');
+        await flushPromises();
+        expect(wrapper.get('[role=alert]').text()).toContain('Can’t reach OR3');
+        expect((wrapper.findAll('input')[0]!.element as HTMLInputElement).value).toBe('https://routine.example.test/x');
+        expect(cloud.state.error).toBe('');
+    });
+
+    it('only offers providers with instructions, carries on where it was, and says why it can’t', async () => {
+        const { server, cloud } = await start({ agents: [cloudAgentRow({ status: 'confirm', challenge: '482137' })] });
+        server.providers = [{ provider: 'grok', trial: true }, { provider: 'muse', trial: true }];
+        await cloud.load();
+        const wrapper = mount(CloudAgentAdd, { props: { active: false, 'onUpdate:active': (active: boolean) => wrapper.setProps({ active }) }, global });
+        await flushPromises();
+        expect(wrapper.findAll('[data-provider]').map(r => r.attributes('data-provider'))).toEqual(['grok']);
+        expect(wrapper.text()).toContain('Continue');
+        await wrapper.get('[data-provider]').trigger('click');
+        await flushPromises();
+        expect(step(wrapper)).toBe('compare');
+
+        Object.assign(server, { providers: [], agents: [], unavailable: 'no_https' });
+        const off = mount(CloudAgentAdd, { props: { active: false }, global });
+        await flushPromises();
+        expect(off.text()).toContain('secure public address');
+        server.unavailable = 'off';
+        await cloud.load();
+        await flushPromises();
+        expect(off.text()).toBe('');
+    });
+});
+
+describe('a cloud chat', () => {
+    it('shows the message at once, waits calmly, and only then offers to check or stop', async () => {
+        const { server } = await start();
+        const wrapper = await pane();
+        await wrapper.get('textarea').setValue('Hello');
+        await wrapper.get('textarea').trigger('keydown', { key: 'Enter' });
+        await flushPromises();
+        expect(wrapper.findAll('.chat-message-row').map(r => r.text())).toEqual(['Hello', 'Waiting for Grok']);
+        expect(wrapper.find('.cloud-notice').exists()).toBe(false);
+        expect(wrapper.get('header [role=status]').text()).toBe('Waiting for Grok');
+        await tick(66_000);
+        expect(wrapper.get('.cloud-notice').text()).toContain('It may still be working');
+        expect(wrapper.findAll('.cloud-notice button').map(b => b.text())).toEqual(['Check again', 'Stop waiting']);
+        expect(wrapper.get('.cloud-composer').find('.cloud-notice').exists()).toBe(false);
+
+        await wrapper.get('[data-act=stop]').trigger('click');
+        await flushPromises();
+        expect(wrapper.findAll('.chat-message-row').at(-1)!.text()).toContain('You stopped waiting');
+        server.answer('r1', 'Sorry I’m late', true);
+        window.dispatchEvent(new Event('focus'));
+        await flushPromises();
+        expect(wrapper.text()).toContain('Sorry I’m late');
+        expect(wrapper.text()).toContain('after you stopped waiting');
+    });
+
+    it('starts empty after the connection test, and keeps a message written offline', async () => {
+        const { server } = await start();
+        server.add('482137');
+        server.answer('r1', '482137');
+        const wrapper = await pane();
+        expect(wrapper.text()).toContain('Message Grok');
+        expect(wrapper.text()).not.toContain('482137');
+        const online = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+        await wrapper.get('textarea').setValue('Hello');
+        await wrapper.get('textarea').trigger('keydown', { key: 'Enter' });
+        await flushPromises();
+        expect(wrapper.get('.cloud-notice').text()).toContain('You’re offline');
+        expect(wrapper.get('textarea').element.value).toBe('Hello');
+        expect(server.turns['grok-1']).toHaveLength(1);
+        online.mockRestore();
+    });
+
+    it('explains why a second message can’t go yet, and keeps it', async () => {
+        const { server } = await start();
+        server.add('One');
+        const wrapper = await pane();
+        await wrapper.get('textarea').setValue('Two');
+        await wrapper.get('textarea').trigger('keydown', { key: 'Enter' });
+        await flushPromises();
+        expect(wrapper.get('.cloud-notice').text()).toContain('Still waiting for Grok');
+        // Looking for the answer again doesn't take it away.
+        await tick(6000);
+        expect(wrapper.get('.cloud-notice').text()).toContain('Still waiting for Grok');
+        expect(wrapper.get('textarea').element.value).toBe('Two');
+        expect(server.turns['grok-1']).toHaveLength(1);
+        server.answer('r1', 'Done');
+        await tick(3000);
+        expect(wrapper.find('.cloud-notice').exists()).toBe(false);
+        expect(wrapper.get('[aria-label="Send message"]').attributes('disabled')).toBeUndefined();
+    });
+
+    it('keeps Enter for a new line in the middle of a composed word', async () => {
+        const { server } = await start();
+        const wrapper = await pane();
+        await wrapper.get('textarea').setValue('にほ');
+        await wrapper.get('textarea').trigger('keydown', { key: 'Enter', isComposing: true });
+        await flushPromises();
+        expect(server.calls.some(c => c.startsWith('POST'))).toBe(false);
+    });
+
+    it('is gone from the screen after a switch, and says so for a chat of another workspace', async () => {
+        const { server, cloud } = await start();
+        server.answer(server.add('Secret question').requestId, 'Secret answer');
+        const wrapper = await pane();
+        expect(wrapper.text()).toContain('Secret answer');
+        server.scope = 'other|workspace';
+        server.agents = [];
+        cloud.reset();
+        await cloud.load();
+        await flushPromises();
+        expect(wrapper.text()).not.toContain('Secret');
+        expect(wrapper.text()).toContain('isn’t in this workspace');
+    });
+
+    it('stays readable when it is disconnected or can’t be reached', async () => {
+        const { server, cloud } = await start();
+        server.answer(server.add('Q').requestId, 'Kept');
+        const wrapper = await pane();
+        server.before = () => { throw new Error('offline'); };
+        await cloud.refresh('grok-1');
+        await flushPromises();
+        expect(wrapper.text()).toContain('Kept');
+        expect(wrapper.get('.cloud-notice').text()).toContain('Can’t reach OR3');
+        server.before = undefined;
+        await cloud.disconnect('grok-1');
+        await flushPromises();
+        expect(wrapper.text()).toContain('Kept');
+        expect(wrapper.get('.cloud-notice').text()).toContain('is disconnected');
+        expect(wrapper.find('textarea').exists()).toBe(false);
+    });
+});
+
+describe('the sidebar and details', () => {
+    it('lists each agent with its last words, and opens unfinished ones where they were', async () => {
+        const { server, cloud } = await start({ agents: [cloudAgentRow(), cloudAgentRow({ id: 'two', name: 'Travel Bot', status: 'testing', delivery: { kind: 'routine', ready: false }, createdAt: 2 })] });
+        server.answer(server.add('Q').requestId, 'The last words');
+        const wrapper = mount(CloudAgentRows, { global });
+        await flushPromises();
+        expect(wrapper.findAll('[data-cloud-agent]').map(r => r.text())).toEqual(['GrokThe last words', 'Travel BotFinish setting up']);
+        cloud.setDraft('grok-1', 'Half');
+        await flushPromises();
+        expect(wrapper.text()).toContain('Draft · Half');
+        await wrapper.findAll('.cloud-row__open')[1]!.trigger('click');
+        await flushPromises();
+        expect(wrapper.get('.cloud-setup').attributes('data-step')).toBe('routine');
+        await wrapper.setProps({ query: 'travel' });
+        expect(wrapper.findAll('[data-cloud-agent]')).toHaveLength(1);
+    });
+
+    it('asks once before disconnecting, in the same dialog', async () => {
+        const { server } = await start();
+        const wrapper = mount(CloudAgentDetails, { props: { agentId: 'grok-1' }, global });
+        expect(wrapper.text()).toContain('See or change anything else in OR3');
+        await wrapper.get('[data-ask-end]').trigger('click');
+        expect(wrapper.get('[role=alert]').text()).toContain('Your chat stays');
+        expect(server.agents[0]!.status).toBe('active');
+        await wrapper.get('[data-end]').trigger('click');
+        await flushPromises();
+        expect(server.agents[0]!.status).toBe('revoked');
+        expect(wrapper.text()).toContain('Disconnected');
+    });
+});

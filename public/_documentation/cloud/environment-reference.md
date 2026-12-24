@@ -442,6 +442,26 @@ The Content Security Policy allows the relay by itself. A web server of your own
 
 The relay holds the same secret as `OR3_AGENT_RELAY_TOKEN` in its own `.env`. Link offers wait in the server's memory, so run one OR3 server process.
 
+## Cloud agents (trial)
+
+These settings are for development. Cloud agents stay off on every real server, even with `OR3_MCP_ENABLED=true`, because Grok can’t yet keep one Bot’s access apart from the others on the same account. Only the local test journey turns them on.
+
+They also need sign-in, SQLite sync, the [secret store](/documentation/cloud/secret-store) and **Agents** turned on for the instance. If something is missing, **Add agent** says so or doesn’t list them.
+
+| Variable | Default | Purpose |
+|---|---:|---|
+| `OR3_MCP_ENABLED` | off | `true` turns on the connection address and its sign-in. |
+| `OR3_MCP_DISPATCH` | off | `true` lets OR3 call an agent’s routine when there is a new message. Turn it off to stop all calls. Messages are kept. |
+| `OR3_MCP_ORIGIN` | unset | Public `https://` address of this server, without a path. |
+| `OR3_MCP_CLIENT_ID` | unset | Name the agent’s service signs in with. People copy it into the agent’s app. |
+| `OR3_MCP_REDIRECT_URI` | unset | Where the agent’s service finishes its sign-in. Must match exactly. |
+| `OR3_MCP_KEY` | unset | Secret. 32 random bytes in base64url. Encrypts the sign-in records. |
+| `OR3_MCP_JWKS` | unset | Secret. JSON set with the private signing key. |
+| `OR3_MCP_ROUTINE_HOST` | unset | The only host whose routines OR3 may call. Without it, no routine can be saved. |
+| `OR3_MCP_RETENTION_DAYS` | keep | Whole days to keep old messages. Unset keeps them until the owner deletes them. |
+
+Keep both secrets in the server’s environment, never in the browser or a log. What a person sees is in the [agent guide](/documentation/guides/experimental-agent-chat#cloud-agents).
+
 ## Wizard and operator tooling
 
 | Variable | Scope | Purpose |
