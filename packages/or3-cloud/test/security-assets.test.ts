@@ -847,7 +847,7 @@ test('candidate qualification leaves deep browser and host builds off the critic
   expect(source).toBeDefined();
   expect(source).not.toContain('playwright');
   expect(builds).toHaveLength(2);
-  for (const build of builds ?? []) expect(build).toContain('needs: [identity, source-validation]');
+  for (const build of builds ?? []) expect(build).toContain('needs: [identity]');
   expect(tools).toContain('bun run test:e2e:chat-tools');
   expect(tools).toContain('bun run test:e2e:chat-tools:cloud');
   expect(candidate).not.toContain('bun run build');
