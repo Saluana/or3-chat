@@ -60,8 +60,8 @@ test('offers, routes, linking messages, events and settings accept their own sha
     assert.equal(parseLinkFromDevice(hello('Safari on iPad')).type, 'link.hello');
     for (const name of ['', 'a\nb', 'x'.repeat(500), 'abc‮def']) assert.throws(() => parseLinkFromDevice(hello(name)), ProtocolError);
     assert.ok(isApiEvent({ type: 'reset' }) && !isApiEvent({ type: 'reset', what: 'link' }) && !isApiEvent({ type: 'changed', what: 'keys' }));
-    assert.ok(isDesktopSettingsChange({ siteOrigin: 'https://or3.example' }));
-    for (const wrong of [{ siteOrigin: 'http://or3.example' }, { siteOrigin: 'https://or3.example/path' }, { appVersion: '9' }, { shell: 'x' }])
+    assert.ok(isDesktopSettingsChange({ keepAwake: false }));
+    for (const wrong of [{ siteOrigin: 'https://or3.example' }, { appVersion: '9' }, { shell: 'x' }])
         assert.equal(isDesktopSettingsChange(wrong), false);
     assert.equal(isSocketFromShell({ type: 'request', id: 1, from: 'device', method: 'GET', path: '/api/state' }), false);
     assert.equal(findDesktopBridge({ __OR3_DESKTOP__: { version: 1, request() {} } }), undefined);

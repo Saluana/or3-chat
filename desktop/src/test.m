@@ -18,7 +18,7 @@ static void checkTick(NSTimer *timer, int ticks) {
     NSString *relay = NSProcessInfo.processInfo.environment[@"OR3_AGENT_RELAY_URL"];
     if (ticks == 6) {
         snapshot();
-        [shell.view evaluateJavaScript:@"!!document.querySelector('.desktop-screen [data-chats]')"
+        [shell.view evaluateJavaScript:@"!!document.querySelector('.desktop-screen [data-chats], .desktop-screen [data-sign-in]')"
                      completionHandler:^(id value, NSError *error) {
                          NSLog(@"CHECK screen %@", value);
                      }];
@@ -87,8 +87,31 @@ static void linkTick(NSTimer *timer, int ticks) {
             [menu performActionForItemAtIndex:index];
     } else if ([step isEqual:@"snapshot"]) {
         snapshot();
+    } else if ([step isEqual:@"show"]) {
+        [shell show:nil];
+    } else if ([step isEqual:@"where"]) {
+        // Which of the two views is on screen, the title above it, and the menu entries that depend on it.
+        NSString *where = [NSString stringWithFormat:@"%@|%@|%@|%@", shell.view.hidden ? @"workspace" : @"agents",
+                                                     shell.view.window.title, shell.macItem.hidden ? @"" : @"mac",
+                                                     shell.linkItem.hidden ? @"" : @"link"];
+        [where writeToFile:[dataDirectory() stringByAppendingPathComponent:@"result"]
+                atomically:YES
+                  encoding:NSUTF8StringEncoding
+                     error:nil];
     } else if (step) {
-        [shell.view callAsyncJavaScript:@"return await window.checkMac?.(step) || 'pending'"
+        // `page …` runs the server page's own check function. Everything else is for the app's screens.
+        BOOL page = [step hasPrefix:@"page "];
+        WKWebView *view = page ? [shell.workspace valueForKey:@"web"] : shell.view;
+        if (!view) {
+            [@"failed" writeToFile:[dataDirectory() stringByAppendingPathComponent:@"result"]
+                        atomically:YES
+                          encoding:NSUTF8StringEncoding
+                             error:nil];
+            return;
+        }
+        if (page)
+            step = [step substringFromIndex:5];
+        [view callAsyncJavaScript:@"return await window.checkMac?.(step) || 'pending'"
                               arguments:@{@"step" : step}
                                 inFrame:nil
                          inContentWorld:WKContentWorld.pageWorld

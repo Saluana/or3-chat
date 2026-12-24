@@ -49,9 +49,10 @@
                 .status === 404,
             'control',
         );
-        await bridge.settings({ siteOrigin: 'http://example.org' }).then(
+        // Only signing in changes the server.
+        await bridge.settings({ siteOrigin: 'https://example.org' }).then(
             () => {
-                throw Error('insecure');
+                throw Error('server setting');
             },
             () => {},
         );
@@ -80,8 +81,7 @@
         window.checkLink = async (relay) => {
             if (!openedThread) return 'missing notification target';
             const siteOrigin = 'http://127.0.0.1:26472';
-            await bridge.settings({ siteOrigin: 'http://localhost:26472' });
-            assert((await bridge.settings({ siteOrigin })).siteOrigin === siteOrigin, 'local site');
+            assert((await bridge.settings()).siteOrigin === siteOrigin, 'local site');
             for (const url of [siteOrigin + '/other', relay + 'agents/link', 'http://localhost:26472/agents/link']) {
                 const allowed = await bridge.openLink(url).then(() => true, () => false);
                 assert(!allowed, 'unrelated local page');

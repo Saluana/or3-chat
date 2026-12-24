@@ -35,13 +35,14 @@ export function linkPageUrl(siteOrigin: string, offer: LinkOffer): string {
     return `${siteOrigin}/agents/link#offer=${text}`;
 }
 
-/** The address a shell uses to open one of these screens: `#or3-mac=agents|link|settings`. */
+/** The address a shell uses to open one of these screens, such as `#or3-mac=link`. */
 export const SCREEN_HASH = '#or3-mac=';
 export const SCREEN_PATH = '/agents/this-mac';
-export type Screen = 'agents' | 'link' | 'settings';
+const SCREENS = ['agents', 'link', 'settings', 'server', 'offline'] as const;
+export type Screen = (typeof SCREENS)[number];
 export function screenFromHash(hash: string): Screen | undefined {
     const name = hash.startsWith(SCREEN_HASH) ? hash.slice(SCREEN_HASH.length) : '';
-    return name === 'agents' || name === 'link' || name === 'settings' ? name : undefined;
+    return SCREENS.find(screen => screen === name);
 }
 /** A clicked notification: `#or3-mac=thread&threadId=…`. */
 export function threadFromHash(hash: string): string | undefined {

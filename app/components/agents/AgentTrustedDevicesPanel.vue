@@ -67,9 +67,12 @@ watch(() => link.value.phase === 'done' || devices.value.length > 0, linked => {
 });
 
 /** Opens the OR3 site with the offer, so the person's other device can find this computer. */
+const offered = ref(false);
 async function openLinkPage(offer: LinkOffer) {
+    offered.value = false;
     try {
-        if (bridge) await bridge.openLink(linkPageUrl((await bridge.settings()).siteOrigin, offer));
+        // Someone signed in to their workspace in this app needs no browser.
+        if (bridge) offered.value = await bridge.openLink(linkPageUrl((await bridge.settings()).siteOrigin, offer)) === 'sent';
         else window.open(linkPageUrl(window.location.origin, offer), '_blank', 'noopener');
     } catch {
         error.value = 'Couldn’t open your browser. Try again.';
@@ -159,12 +162,12 @@ const linked = computed(() => {
                         <span class="devices__pulse" aria-hidden="true" />
                         Open OR3 on your other device, then choose Link your device.
                     </p>
-                    <p class="devices__muted">
+                    <p v-if="!offered" class="devices__muted">
                         {{ bridge ? 'OR3 opened in your browser so your other device can find this Mac. Sign in there if asked.' :
                             'Open the linking page on this computer and sign in, so your other device can find it.' }}
                     </p>
                     <div class="devices__actions">
-                        <UButton color="neutral" variant="soft" data-open-page
+                        <UButton v-if="!offered" color="neutral" variant="soft" data-open-page
                             @click="openLinkPage(link.offer)">{{ bridge ? 'Open it again' : 'Open linking page' }}</UButton>
                         <UButton color="neutral" variant="ghost" data-cancel-link :disabled="busy !== ''"
                             @click="run('cancel', cancel)">Cancel</UButton>

@@ -51,6 +51,9 @@
             notify({ threadId } = {}) {
                 return send({ cmd: 'notify', threadId: threadId ?? '' });
             },
+            server(request = { action: 'status' }) {
+                return send({ cmd: 'server', action: request.action, address: request.address });
+            },
             settings(change = {}) {
                 return send({ cmd: 'settings', change });
             },

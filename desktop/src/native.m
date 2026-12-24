@@ -1,25 +1,36 @@
 #import "shell.h"
+#import <LocalAuthentication/LocalAuthentication.h>
 #import <ServiceManagement/ServiceManagement.h>
 #import <UserNotifications/UserNotifications.h>
 #import <objc/runtime.h>
 #import <sys/file.h>
 #import <sys/stat.h>
 
-@interface Shell : NSObject <WKScriptMessageHandlerWithReply, ConnectorUI, UNUserNotificationCenterDelegate>
+@interface Shell : NSObject <WKScriptMessageHandlerWithReply, ConnectorUI, WorkspaceUI,
+                         UNUserNotificationCenterDelegate, NSMenuItemValidation>
 @property WKWebView *view;
 @property Connector *connector;
 @property NSStatusItem *tray;
-@property NSMenuItem *state, *pause;
+@property NSMenuItem *state, *pause, *linkItem, *macItem;
+/// The server in use, and what it last said about itself.
+@property NSString *origin;
+@property NSDictionary *info;
+@property NSString *problem;
+@property NSString *workspaceScript;
+@property Workspace *workspace;
+@property NSAlert *alert;
+@property LAContext *touch;
 @property NSDictionary *snapshot;
 @property id activity;
 @property BOOL quitting, didStop;
 @end
 static Shell *shell;
+static NSString *const usual = @"https://or3.chat";
 static NSString *directory;
 #ifdef OR3_UPDATER
 static NSString *updateReady;
 bool or3_updates_enabled(void) {
-    return [NSUserDefaults.standardUserDefaults boolForKey:@"automaticUpdates"];
+    return [preferences() boolForKey:@"automaticUpdates"];
 }
 void or3_update_ready(const char *version) {
     NSString *ready = @(version);
@@ -76,21 +87,9 @@ void or3_open(void) {
     [shell.view.window makeKeyAndOrderFront:nil];
 }
 
-static BOOL secure(NSURL *url) {
-    return [url.scheme.lowercaseString isEqual:@"https"] && url.host.length && !url.user && !url.password;
-}
-// A copy of OR3 running on this Mac.
-static BOOL local(NSURL *url) {
-    return [url.scheme.lowercaseString isEqual:@"http"] &&
-           [@[ @"localhost", @"127.0.0.1" ] containsObject:url.host.lowercaseString ?: @""] && !url.user &&
-           !url.password;
-}
 // The OR3 site the person chose, when it runs on this Mac. No other page on this Mac can be opened.
 static BOOL ownSite(NSURL *url) {
-    NSURL *site =
-        [NSURL URLWithString:[NSUserDefaults.standardUserDefaults stringForKey:@"siteOrigin"] ?: @""];
-    return local(url) && local(site) && [url.host.lowercaseString isEqual:site.host.lowercaseString] &&
-           (url.port ?: @80).intValue == (site.port ?: @80).intValue && [url.path isEqual:@"/agents/link"];
+    return local(url) && [originOf(url) isEqual:shell.origin] && [url.path isEqual:@"/agents/link"];
 }
 static BOOL openLink(NSURL *url) {
     if (!secure(url) && !ownSite(url))
@@ -132,11 +131,23 @@ const char *or3_save(const char *name) {
 
 @implementation Shell
 - (void)show:(id)sender {
+    if (self.inUse)
+        [self showWorkspace];
     or3_open();
 }
 - (void)link:(id)sender {
+    [self screen:@"link"];
     or3_open();
-    [_view evaluateJavaScript:@"location.hash='or3-mac=link'" completionHandler:nil];
+}
+- (void)thisMac:(id)sender {
+    [self screen:@"agents"];
+    or3_open();
+}
+- (void)reload:(id)sender {
+    [_workspace reload];
+}
+- (BOOL)validateMenuItem:(NSMenuItem *)item {
+    return item.action != @selector(reload:) || (_workspace && !_workspace.view.hidden);
 }
 - (void)toggle:(id)sender {
     if (_connector.ready)
@@ -152,6 +163,7 @@ const char *or3_save(const char *name) {
 }
 - (void)wake:(id)sender {
     [_connector power:@"awake"];
+    [self learn];
 }
 - (NSMenuItem *)add:(NSString *)title action:(SEL)action {
     NSMenuItem *item = [_tray.menu addItemWithTitle:title action:action keyEquivalent:@""];
@@ -164,7 +176,8 @@ const char *or3_save(const char *name) {
     _state = [self add:@"Ready" action:nil];
     [_tray.menu addItem:NSMenuItem.separatorItem];
     [self add:@"Open OR3" action:@selector(show:)];
-    [self add:@"Link your device" action:@selector(link:)];
+    _macItem = [self add:@"On this Mac" action:@selector(thisMac:)];
+    _linkItem = [self add:@"Link your device" action:@selector(link:)];
     _pause = [self add:@"Pause" action:@selector(toggle:)];
     [_tray.menu addItem:NSMenuItem.separatorItem];
     [self add:@"Quit OR3" action:@selector(quit:)];
@@ -188,6 +201,7 @@ const char *or3_save(const char *name) {
     });
 }
 - (void)openThread:(NSString *)threadId {
+    [self showAgents];
     or3_open();
     if (![threadId isKindOfClass:NSString.class] || !threadId.length)
         return;
@@ -223,7 +237,7 @@ const char *or3_save(const char *name) {
 }
 - (void)awake {
     BOOL working =
-        [_snapshot[@"running"] count] && [NSUserDefaults.standardUserDefaults boolForKey:@"keepAwake"];
+        [_snapshot[@"running"] count] && [preferences() boolForKey:@"keepAwake"];
     if (working && !_activity)
         _activity = [NSProcessInfo.processInfo beginActivityWithOptions:NSActivityIdleSystemSleepDisabled
                                                                  reason:@"An agent is replying in OR3"];
@@ -246,6 +260,8 @@ const char *or3_save(const char *name) {
     _tray.button.toolTip = title;
     _state.title = title;
     _pause.title = paused ? @"Resume" : @"Pause";
+    _linkItem.hidden = ![next[@"linking"] boolValue];
+    _macItem.hidden = !self.inUse;
     for (NSDictionary *question in next[@"questions"]) {
         if (![_snapshot[@"questions"] containsObject:question]) {
             [self notify:@"An agent needs your answer." thread:question[@"threadId"]];
@@ -263,32 +279,357 @@ const char *or3_save(const char *name) {
     _snapshot = next;
     [self awake];
 }
+- (void)online {
+    [_workspace online];
+}
 - (void)offline {
     _snapshot = nil;
     [self status:@{@"paused" : @YES, @"running" : @[], @"questions" : @[]}];
 }
-- (BOOL)ask:(NSDictionary *)prompt {
+// The connector wrote every word. A page can start a question, never answer it.
+- (void)ask:(NSDictionary *)prompt then:(void (^)(BOOL))then {
+    NSString *origin = prompt[@"origin"], *kind = prompt[@"kind"];
+    // Only for the page the person is looking at. Anything else would be a surprise.
+    if (origin && !([_workspace.origin isEqual:origin] && _workspace.inFront)) {
+        then(NO);
+        return;
+    }
 #ifdef OR3_CHECK
-    NSLog(@"CHECK dialog %@", prompt[@"kind"] ?: @"restart");
-    if ([prompt[@"kind"] isEqual:@"allow_device"] &&
+    NSLog(@"CHECK dialog %@", kind ?: @"restart");
+    if ([kind isEqual:@"allow_device"] &&
         [NSProcessInfo.processInfo.environment[@"OR3_CHECK_ALLOW_DEVICE"] isEqual:@"1"]) {
         NSString *path = [dataDirectory() stringByAppendingPathComponent:@"allow"];
         NSString *answer = [NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:nil];
         [NSFileManager.defaultManager removeItemAtPath:path error:nil];
         NSString *code = [prompt[@"message"] componentsSeparatedByString:@"\n"].firstObject;
-        return answer.length == 6 && [answer isEqual:[code stringByReplacingOccurrencesOfString:@" " withString:@""]];
-    }
-    return [prompt[@"kind"] isEqual:@"take_over"] &&
-           [prompt[@"id"] isEqual:NSProcessInfo.processInfo.environment[@"OR3_CHECK_TAKEOVER_PID"]];
+        then(answer.length == 6 && [answer isEqual:[code stringByReplacingOccurrencesOfString:@" " withString:@""]]);
+    } else if (origin) {
+        [prompt[@"message"] writeToFile:[dataDirectory() stringByAppendingPathComponent:kind]
+                             atomically:YES
+                               encoding:NSUTF8StringEncoding
+                                  error:nil];
+        then([NSProcessInfo.processInfo.environment[@"OR3_CHECK_SITE"] isEqual:@"1"]);
+    } else if ([@[ @"switch", @"forget" ] containsObject:kind ?: @""])
+        then([NSProcessInfo.processInfo.environment[@"OR3_CHECK_SITE"] isEqual:@"1"]);
+    else
+        then([kind isEqual:@"take_over"] &&
+             [prompt[@"id"] isEqual:NSProcessInfo.processInfo.environment[@"OR3_CHECK_TAKEOVER_PID"]]);
 #else
+    if ([kind isEqual:@"unlock"])
+        [self touch:prompt[@"message"]
+              plain:^{
+                  [self dialog:prompt then:then];
+              }
+               then:then];
+    else if ([kind isEqual:@"approve"])
+        [self dialog:prompt
+                then:^(BOOL yes) {
+                    if (yes)
+                        [self touch:@"approve this action"
+                              plain:^{
+                                  then(YES);
+                              }
+                               then:then];
+                    else
+                        then(NO);
+                }];
+    else
+        [self dialog:prompt then:then];
+#endif
+}
+- (void)dialog:(NSDictionary *)prompt then:(void (^)(BOOL))then {
+    if (_alert) {
+        then(NO);
+        return;
+    }
     or3_open();
-    NSAlert *alert = [NSAlert new];
+    NSAlert *alert = _alert = [NSAlert new];
+    NSString *message = prompt[@"message"];
     alert.messageText = prompt[@"title"];
-    alert.informativeText = prompt[@"message"];
+    if ([prompt[@"kind"] isEqual:@"approve"]) {
+        // The whole action, however long. macOS would otherwise make a dialog taller than the screen.
+        NSScrollView *scroll = [NSTextView scrollableTextView];
+        NSTextView *text = scroll.documentView;
+        text.editable = NO;
+        text.string = message;
+        text.font = [NSFont monospacedSystemFontOfSize:NSFont.smallSystemFontSize weight:NSFontWeightRegular];
+        text.textContainerInset = NSMakeSize(4, 6);
+        scroll.frame = NSMakeRect(0, 0, 420, 40);
+        [text.layoutManager ensureLayoutForTextContainer:text.textContainer];
+        CGFloat height = [text.layoutManager usedRectForTextContainer:text.textContainer].size.height + 16;
+        scroll.frame = NSMakeRect(0, 0, 420, MIN(MAX(height, 40), 320));
+        scroll.borderType = NSBezelBorder;
+        alert.accessoryView = scroll;
+    } else
+        alert.informativeText = message;
+    // The first button is the one Return presses.
     [alert addButtonWithTitle:prompt[@"cancel"]];
     [alert addButtonWithTitle:prompt[@"confirm"]];
-    return [alert runModal] == NSAlertSecondButtonReturn;
-#endif
+    BOOL yes = [alert runModal] == NSAlertSecondButtonReturn;
+    _alert = nil;
+    then(yes);
+}
+/// Touch ID, a watch or the Mac's password. `plain` runs on a Mac that has none of them.
+- (void)touch:(NSString *)reason plain:(dispatch_block_t)plain then:(void (^)(BOOL))then {
+    LAContext *context = [LAContext new];
+    NSError *error;
+    if (_touch) {
+        then(NO);
+        return;
+    }
+    if (![context canEvaluatePolicy:LAPolicyDeviceOwnerAuthentication error:&error]) {
+        if (error.code == LAErrorPasscodeNotSet)
+            plain();
+        else
+            then(NO);
+        return;
+    }
+    _touch = context;
+    [context evaluatePolicy:LAPolicyDeviceOwnerAuthentication
+            localizedReason:reason
+                      reply:^(BOOL yes, NSError *error) {
+                          dispatch_async(dispatch_get_main_queue(), ^{
+                              self.touch = nil;
+                              then(yes);
+                          });
+                      }];
+}
+- (void)withdraw {
+    [_touch invalidate];
+    if (_alert)
+        [NSApp abortModal];
+}
+
+// The two views in the one window
+- (BOOL)inUse {
+    return [[preferences() stringForKey:@"workspace"] isEqual:_origin];
+}
+- (void)showWorkspace {
+    if (!_workspace) {
+        _workspace = [[Workspace alloc] initWithOrigin:_origin
+                                                script:_workspaceScript
+                                             connector:_connector
+                                                agents:[preferences() boolForKey:@"workspaceAgents"]
+                                                signIn:[[preferences() stringForKey:@"signsIn"] isEqual:_origin]];
+        _workspace.ui = self;
+        _workspace.view.frame = _view.frame;
+        _workspace.view.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+        [_view.superview addSubview:_workspace.view];
+        [_workspace load:@"/"];
+    }
+    _problem = nil;
+    _view.hidden = YES;
+    _workspace.view.hidden = NO;
+    [_view.window makeFirstResponder:_workspace.view.subviews.firstObject];
+    // Everyone else's address stays in sight. Our own needs no reminder.
+    _view.window.title = [_origin isEqual:usual] ? @"OR3" : [@"OR3 · " stringByAppendingString:hostOf(_origin)];
+}
+- (void)showAgents {
+    _view.hidden = NO;
+    _workspace.view.hidden = YES;
+    [_view.window makeFirstResponder:_view];
+    _view.window.title = @"OR3";
+}
+- (void)screen:(NSString *)name {
+    [self showAgents];
+    [_view callAsyncJavaScript:@"location.hash='or3-mac='+name"
+                     arguments:@{@"name" : name}
+                       inFrame:nil
+                inContentWorld:WKContentWorld.pageWorld
+             completionHandler:nil];
+}
+- (void)workspaceShowAgents {
+    [self screen:@"agents"];
+}
+- (void)workspaceFailed:(NSString *)problem {
+    if (!_workspace)
+        return;
+    _problem = problem;
+    [_workspace close];
+    _workspace = nil;
+    [self screen:@"offline"];
+}
+- (void)workspaceSignIn {
+    [self signIn:_origin
+           reply:^(NSDictionary *status, NSString *error) {
+               if (!status[@"problem"] || [status[@"problem"] isEqual:@"cancelled"])
+                   return;
+               self.problem = status[@"problem"];
+               [self screen:@"offline"];
+           }];
+}
+
+// The server
+/// What the app's screens may know. Nothing here came from anywhere but the shell and the server's own answer.
+- (NSDictionary *)about:(NSDictionary *)info {
+    NSMutableDictionary *status = [@{
+        @"origin" : info[@"origin"] ?: _origin,
+        @"inUse" : @(self.inUse),
+        @"old" : info[@"old"] ?: @NO
+    } mutableCopy];
+    for (NSString *key in @[ @"name", @"problem", @"movedTo" ])
+        status[key] = info[key];
+    return status;
+}
+/// Asks the server in use where its relay is. When it can't say, the last answer still stands.
+- (void)learn {
+    NSString *origin = _origin;
+    checkServer(origin, ^(NSDictionary *info) {
+        if (!info[@"problem"] && [origin isEqual:self.origin])
+            [self keep:info];
+    });
+}
+- (void)keep:(NSDictionary *)info {
+    _info = info;
+    NSString *relay = info[@"relayUrl"];
+    [preferences() setObject:relay forKey:@"relay"];
+    [preferences() setObject:info[@"origin"] forKey:@"relayFrom"];
+    [preferences() setObject:[info[@"appSignIn"] boolValue] ? info[@"origin"] : nil forKey:@"signsIn"];
+    [_connector relay:relay];
+}
+- (void)use:(NSDictionary *)info {
+    if (![info[@"origin"] isEqual:_origin] || !self.inUse) {
+        [_workspace close];
+        _workspace = nil;
+    }
+    _origin = info[@"origin"];
+    [preferences() setObject:_origin forKey:@"siteOrigin"];
+    [preferences() setObject:_origin forKey:@"workspace"];
+    _macItem.hidden = NO;
+    [self keep:info];
+    [self showWorkspace];
+}
+/// Devices linked through the old server can't find this Mac through the new one.
+- (void)leaving:(NSString *)next then:(void (^)(BOOL))then {
+    if ([next isEqual:_origin]) {
+        then(YES);
+        return;
+    }
+    [_connector devices:^(NSArray *devices) {
+        NSUInteger others = 0;
+        for (NSDictionary *device in devices)
+            others += [device isKindOfClass:NSDictionary.class] && ![device[@"thisMac"] isEqual:@YES];
+        if (!others) {
+            then(YES);
+            return;
+        }
+        [self ask:@{
+            @"kind" : @"switch",
+            @"title" : [NSString stringWithFormat:@"Switch to %@?", hostOf(next)],
+            @"message" : [NSString stringWithFormat:@"Devices you linked through %@ can't reach this Mac until you "
+                                                     "switch back or link them again.",
+                                                    hostOf(self.origin)],
+            @"confirm" : @"Switch",
+            @"cancel" : @"Cancel"
+        }
+             then:then];
+    }];
+}
+- (void)signIn:(NSString *)origin reply:(Answer)reply {
+    void (^no)(NSString *) = ^(NSString *problem) {
+        reply([self about:@{@"origin" : origin, @"problem" : problem}], nil);
+    };
+    checkServer(origin, ^(NSDictionary *info) {
+        if (info[@"problem"]) {
+            reply([self about:info], nil);
+            return;
+        }
+        [self leaving:origin
+                 then:^(BOOL yes) {
+                     if (!yes) {
+                         no(@"cancelled");
+                         return;
+                     }
+                     // No accounts, or a server from before the Mac app: its own pages do the rest.
+                     if (![info[@"accounts"] boolValue] || ![info[@"appSignIn"] boolValue]) {
+                         [self use:info];
+                         reply([self about:info], nil);
+                         return;
+                     }
+                     signInWithBrowser(origin, self.view.window, ^(NSDictionary *handed, NSString *problem) {
+                         or3_open();
+                         if (!handed) {
+                             no(problem);
+                             return;
+                         }
+                         [self use:info];
+                         [self.workspace finishSignIn:handed];
+                         reply([self about:info], nil);
+                     });
+                 }];
+    });
+}
+- (void)forget:(Answer)reply {
+    NSString *host = hostOf(_origin);
+    [self ask:@{
+        @"kind" : @"forget",
+        @"title" : [NSString stringWithFormat:@"Remove %@ from this app?", host],
+        @"message" : @"You'll be signed out here. Changes that haven't synced yet are lost. Nothing is deleted from "
+                      "the server.",
+        @"confirm" : @"Remove",
+        @"cancel" : @"Cancel"
+    }
+         then:^(BOOL yes) {
+             if (!yes) {
+                 reply([self about:self.info], nil);
+                 return;
+             }
+             if (!self.workspace)
+                 [self showWorkspace];
+             Workspace *workspace = self.workspace;
+             self.workspace = nil;
+             [preferences() removeObjectForKey:@"workspace"];
+             [preferences() removeObjectForKey:@"siteOrigin"];
+             self.origin = usual;
+             self.info = nil;
+             self.macItem.hidden = YES;
+             [self showAgents];
+             [self.connector relay:nil];
+             [self learn];
+             [workspace forget:^{
+                 reply([self about:nil], nil);
+             }];
+         }];
+}
+- (void)server:(NSDictionary *)m reply:(Answer)reply {
+    NSString *action = m[@"action"];
+    NSDictionary *typed = [m[@"address"] isKindOfClass:NSString.class] ? cleanAddress(m[@"address"]) : nil;
+    if ([action isEqual:@"status"]) {
+        NSMutableDictionary *status = [[self about:_info] mutableCopy];
+        status[@"problem"] = _problem;
+        reply(status, nil);
+    } else if ([action isEqual:@"check"] || [action isEqual:@"signIn"]) {
+        NSString *origin = m[@"address"] ? typed[@"origin"] : _origin;
+        if (!origin)
+            reply([self about:@{@"origin" : @"", @"problem" : typed[@"problem"] ?: @"address"}], nil);
+        else if ([action isEqual:@"signIn"])
+            [self signIn:origin reply:reply];
+        else
+            checkServer(origin, ^(NSDictionary *info) {
+                reply([self about:info], nil);
+            });
+    } else if ([action isEqual:@"cancel"]) {
+        cancelSignIn();
+        reply([self about:_info], nil);
+    } else if ([action isEqual:@"open"] && self.inUse) {
+        [self showWorkspace];
+        reply([self about:_info], nil);
+    } else if ([action isEqual:@"forget"] && self.inUse)
+        [self forget:reply];
+    else
+        reply(nil, @"OR3 couldn't do that.");
+}
+/// The offer in a link page's address, when that page is on the server in use.
+- (NSString *)offerIn:(NSURL *)url {
+    if (![originOf(url) isEqual:_origin] || ![url.path isEqual:@"/agents/link"] ||
+        ![url.fragment hasPrefix:@"offer="])
+        return nil;
+    NSString *text = [url.fragment substringFromIndex:6];
+    text = [[text stringByReplacingOccurrencesOfString:@"-" withString:@"+"] stringByReplacingOccurrencesOfString:@"_"
+                                                                                                       withString:@"/"];
+    text = [text stringByPaddingToLength:(text.length + 3) / 4 * 4 withString:@"=" startingAtIndex:0];
+    NSData *data = [[NSData alloc] initWithBase64EncodedString:text options:0];
+    return data ? [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] : nil;
 }
 - (void)stopped {
     _didStop = YES;
@@ -297,16 +638,10 @@ const char *or3_save(const char *name) {
 - (NSDictionary *)settings:(NSDictionary *)changes {
     if (![changes isKindOfClass:NSDictionary.class])
         return nil;
-    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+    NSUserDefaults *defaults = preferences();
     for (NSString *key in changes) {
         id value = changes[key];
-        if ([key isEqual:@"siteOrigin"]) {
-            if (![value isKindOfClass:NSString.class] || [value length] > 200)
-                return nil;
-            NSURL *url = [NSURL URLWithString:value];
-            if (!(secure(url) || local(url)) || url.path.length || url.query || url.fragment)
-                return nil;
-        } else if ([key isEqual:@"provider"]) {
+        if ([key isEqual:@"provider"]) {
             if (![value isEqual:@"iroh"])
                 return nil;
         } else if (![@[ @"startAtLogin", @"automaticUpdates", @"keepAwake" ] containsObject:key] ||
@@ -324,7 +659,7 @@ const char *or3_save(const char *name) {
             return nil;
 #endif
     }
-    for (NSString *key in @[ @"keepAwake", @"automaticUpdates", @"siteOrigin" ])
+    for (NSString *key in @[ @"keepAwake", @"automaticUpdates" ])
         if (changes[key]) {
 #ifdef OR3_CHECK
             [defaults registerDefaults:@{key : changes[key]}];
@@ -337,7 +672,7 @@ const char *or3_save(const char *name) {
         @"startAtLogin" : @(login.status == SMAppServiceStatusEnabled),
         @"keepAwake" : @([defaults boolForKey:@"keepAwake"]),
         @"provider" : @"iroh",
-        @"siteOrigin" : [defaults stringForKey:@"siteOrigin"],
+        @"siteOrigin" : _origin,
         @"automaticUpdates" : @([defaults boolForKey:@"automaticUpdates"]),
         @"appVersion" : NSBundle.mainBundle.infoDictionary[@"CFBundleShortVersionString"] ?: @"0.1.0"
     } mutableCopy];
@@ -375,8 +710,23 @@ const char *or3_save(const char *name) {
         NSDictionary *result = [self settings:m[@"change"]];
         reply(result, result ? nil : error);
     } else if ([cmd isEqual:@"openLink"]) {
-        BOOL ok = [m[@"url"] isKindOfClass:NSString.class] && openLink([NSURL URLWithString:m[@"url"]]);
-        reply(nil, ok ? nil : error);
+        NSURL *url = [m[@"url"] isKindOfClass:NSString.class] ? [NSURL URLWithString:m[@"url"]] : nil;
+        void (^browser)(void) = ^{
+            reply(nil, openLink(url) ? nil : error);
+        };
+        NSString *offer = [self offerIn:url];
+        if (offer && _workspace)
+            [_workspace offer:offer
+                         then:^(BOOL sent) {
+                             if (sent)
+                                 reply(@"sent", nil);
+                             else
+                                 browser();
+                         }];
+        else
+            browser();
+    } else if ([cmd isEqual:@"server"]) {
+        [self server:m reply:reply];
     } else if ([cmd isEqual:@"notify"]) {
         // Ask for the authoritative snapshot. Notify only for a new transition,
         // including when it was the page that first learned about a question.
@@ -392,15 +742,23 @@ bool or3_quit(void) {
         return true;
     if (shell.quitting)
         return false;
-    if ([shell.snapshot[@"running"] count] && ![shell ask:@{
+    dispatch_block_t quit = ^{
+        shell.quitting = YES;
+        [shell.connector stop];
+    };
+    if ([shell.snapshot[@"running"] count])
+        [shell ask:@{
             @"title" : @"Quit while an agent is working?",
             @"message" : @"Quitting stops the connector.",
             @"confirm" : @"Quit OR3",
             @"cancel" : @"Keep working"
-        }])
-        return false;
-    shell.quitting = YES;
-    [shell.connector stop];
+        }
+            then:^(BOOL yes) {
+                if (yes)
+                    quit();
+            }];
+    else
+        quit();
     return false;
 }
 
@@ -415,7 +773,7 @@ static NSApplicationTerminateReply shouldQuit(id delegate, SEL action, NSApplica
 }
 
 void or3_reset(void) { [shell.connector resetWindow]; }
-void or3_start(void *raw, const char *script) {
+void or3_start(void *raw, const char *script, const char *workspace) {
     id<NSApplicationDelegate> delegate = NSApp.delegate;
     SEL terminate = @selector(applicationShouldTerminate:);
     if (class_addMethod(
@@ -428,15 +786,19 @@ void or3_start(void *raw, const char *script) {
     shell.view = (__bridge WKWebView *)raw;
     shell.connector = [Connector new];
     shell.connector.ui = shell;
-    [NSUserDefaults.standardUserDefaults registerDefaults:@{
+    [preferences() registerDefaults:@{
         @"keepAwake" : @YES,
 #ifdef OR3_UPDATER
         @"automaticUpdates" : @YES,
 #else
         @"automaticUpdates" : @NO,
 #endif
-        @"siteOrigin" : @"https://or3.chat"
+        @"siteOrigin" : usual,
+        @"workspaceAgents" : @NO
     }];
+    shell.workspaceScript = @(workspace);
+    NSString *saved = [preferences() stringForKey:@"siteOrigin"];
+    shell.origin = originOf([NSURL URLWithString:saved ?: @""]) ?: usual;
     [shell menu];
     WKUserContentController *controller = shell.view.configuration.userContentController;
     // The first document is empty. Drop all of Wry's generic IPC and Tauri scripts
@@ -447,7 +809,19 @@ void or3_start(void *raw, const char *script) {
     [controller addUserScript:[[WKUserScript alloc] initWithSource:@(script)
                                                      injectionTime:WKUserScriptInjectionTimeAtDocumentStart
                                                   forMainFrameOnly:YES]];
+    if ([[preferences() stringForKey:@"relayFrom"] isEqual:shell.origin])
+        [shell.connector relay:[preferences() stringForKey:@"relay"]];
     [shell.connector start];
+    [shell learn];
+    // Someone may change the relay in Admin while this Mac stays on for weeks.
+    [NSTimer scheduledTimerWithTimeInterval:30 * 60
+                                    repeats:YES
+                                      block:^(NSTimer *timer) {
+                                          [shell learn];
+                                      }]
+        .tolerance = 5 * 60;
+    if (shell.inUse)
+        [shell showWorkspace];
 #ifdef OR3_CHECK
     runCheck();
 #endif

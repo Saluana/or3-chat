@@ -1,0 +1,568 @@
+#import "shell.h"
+#import <CommonCrypto/CommonDigest.h>
+
+// A sealed message and one byte, as base64. The same limit as MAX_LOCAL_FRAME_BYTES.
+static const NSUInteger maxFrame = (64 * 1024 + 1 + 2) / 3 * 4;
+static const NSUInteger maxPipes = 8;
+
+static WKWebsiteDataStore *storeFor(NSString *origin) {
+#ifdef OR3_CHECK
+    static NSMutableDictionary *stores;
+    stores = stores ?: [NSMutableDictionary new];
+    return stores[origin] = stores[origin] ?: WKWebsiteDataStore.nonPersistentDataStore;
+#else
+    // One store for each server, and none shared with a connector kept somewhere else.
+    NSString *folder = NSProcessInfo.processInfo.environment[@"OR3_AGENT_DATA_DIR"] ?: @"";
+    NSData *name = [[NSString stringWithFormat:@"or3 workspace\n%@\n%@", folder, origin]
+        dataUsingEncoding:NSUTF8StringEncoding];
+    unsigned char hash[CC_SHA256_DIGEST_LENGTH];
+    CC_SHA256(name.bytes, (CC_LONG)name.length, hash);
+    hash[6] = (hash[6] & 0x0f) | 0x80;
+    hash[8] = (hash[8] & 0x3f) | 0x80;
+    return [WKWebsiteDataStore dataStoreForIdentifier:[[NSUUID alloc] initWithUUIDBytes:hash]];
+#endif
+}
+static WKWebViewConfiguration *configure(WKWebsiteDataStore *store) {
+    WKWebViewConfiguration *configuration = [WKWebViewConfiguration new];
+    configuration.websiteDataStore = store;
+    configuration.preferences.javaScriptCanOpenWindowsAutomatically = NO;
+    configuration.applicationNameForUserAgent = @"OR3Mac";
+    return configuration;
+}
+static void openOutside(NSURL *url) {
+#ifdef OR3_CHECK
+    NSLog(@"CHECK outside %@", url.host ?: url.scheme);
+#else
+    [NSWorkspace.sharedWorkspace openURL:url];
+#endif
+}
+/// Where a trip may go. A test's other site can only be on this Mac.
+static BOOL visitable(NSURL *url) {
+#ifdef OR3_CHECK
+    if (local(url))
+        return YES;
+#endif
+    return secure(url);
+}
+static BOOL isGoogle(NSURL *url) { return [url.host.lowercaseString isEqual:@"accounts.google.com"]; }
+
+@class Trip;
+@interface Workspace () <WKScriptMessageHandlerWithReply, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate>
+@property(weak) Connector *connector;
+@property WKWebView *web;
+@property NSProgressIndicator *spinner;
+@property BOOL agents, signIn;
+@property NSDictionary *handed;
+/// The page's number for a pipe, and the connector's.
+@property NSMutableDictionary<NSNumber *, NSNumber *> *pipes;
+@property Trip *trip;
+- (void)returned:(NSURLRequest *)request;
+- (void)google:(NSURL *)url;
+- (void)tripFailed:(NSString *)host;
+@end
+
+/**
+ * Paying, connecting a service and some sign-ins visit another site and come back. They get a small window
+ * that shares the cookies and nothing else. It appears only when there is something to see, because an
+ * account provider may bounce the page away and back in an instant.
+ */
+@interface Trip : NSObject <WKNavigationDelegate, WKUIDelegate, NSWindowDelegate>
+@property(weak) Workspace *home;
+@property NSWindow *window;
+@property WKWebView *web;
+@end
+@implementation Trip
+- (instancetype)initFrom:(Workspace *)home request:(NSURLRequest *)request {
+    if ((self = [super init])) {
+        _home = home;
+        _web = [[WKWebView alloc] initWithFrame:NSMakeRect(0, 0, 560, 720)
+                                  configuration:configure(home.web.configuration.websiteDataStore)];
+        _web.navigationDelegate = self;
+        _web.UIDelegate = self;
+        [_web loadRequest:request];
+    }
+    return self;
+}
+- (void)close {
+    _web.navigationDelegate = nil;
+    _web.UIDelegate = nil;
+    [_web stopLoading];
+    _window.delegate = nil;
+    [_window close];
+    _window = nil;
+    if (_home.trip == self)
+        _home.trip = nil;
+}
+- (void)windowWillClose:(NSNotification *)note {
+    [self close];
+}
+- (void)webView:(WKWebView *)view
+    decidePolicyForNavigationAction:(WKNavigationAction *)action
+                    decisionHandler:(void (^)(WKNavigationActionPolicy))decide {
+    NSURL *url = action.request.URL;
+    if (action.targetFrame && !action.targetFrame.mainFrame) {
+        decide(WKNavigationActionPolicyAllow);
+        return;
+    }
+    if ([originOf(url) isEqual:_home.origin]) {
+        decide(WKNavigationActionPolicyCancel);
+        Workspace *home = _home;
+        [self close];
+        [home returned:action.request];
+    } else if (isGoogle(url)) {
+        decide(WKNavigationActionPolicyCancel);
+        Workspace *home = _home;
+        [self close];
+        [home google:url];
+    } else
+        decide(visitable(url) ? WKNavigationActionPolicyAllow : WKNavigationActionPolicyCancel);
+}
+- (WKWebView *)webView:(WKWebView *)view
+    createWebViewWithConfiguration:(WKWebViewConfiguration *)configuration
+               forNavigationAction:(WKNavigationAction *)action
+                    windowFeatures:(WKWindowFeatures *)features {
+    if (secure(action.request.URL))
+        openOutside(action.request.URL);
+    return nil;
+}
+// The person always sees which site they are typing into.
+- (void)webView:(WKWebView *)view didCommitNavigation:(WKNavigation *)navigation {
+    if (!_window) {
+        _window = [[NSWindow alloc]
+            initWithContentRect:_web.frame
+                      styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskResizable
+                        backing:NSBackingStoreBuffered
+                          defer:NO];
+        _window.releasedWhenClosed = NO;
+        _window.contentView = _web;
+        _window.delegate = self;
+        [_window center];
+        [_window makeKeyAndOrderFront:nil];
+    }
+    _window.title = hostOf(originOf(view.URL) ?: @"");
+#ifdef OR3_CHECK
+    NSLog(@"CHECK trip %@", _window.title);
+#endif
+}
+- (void)webView:(WKWebView *)view
+    didFailProvisionalNavigation:(WKNavigation *)navigation
+                       withError:(NSError *)error {
+    if (![error.domain isEqual:NSURLErrorDomain] || error.code == NSURLErrorCancelled)
+        return;
+    Workspace *home = _home;
+    NSURL *url = error.userInfo[NSURLErrorFailingURLErrorKey];
+    [self close];
+    [home tripFailed:url.host ?: @"that page"];
+}
+@end
+
+@implementation Workspace
+- (instancetype)initWithOrigin:(NSString *)origin
+                        script:(NSString *)script
+                     connector:(Connector *)connector
+                        agents:(BOOL)agents
+                        signIn:(BOOL)signIn {
+    if ((self = [super init])) {
+        _origin = origin;
+        _connector = connector;
+        _agents = agents;
+        _signIn = signIn;
+        _pipes = [NSMutableDictionary new];
+        WKWebViewConfiguration *configuration = configure(storeFor(origin));
+        WKUserContentController *controller = configuration.userContentController;
+        [controller addScriptMessageHandlerWithReply:self contentWorld:WKContentWorld.pageWorld name:@"or3mac"];
+        NSData *options = [NSJSONSerialization dataWithJSONObject:@{@"origin" : origin, @"agents" : @(agents), @"signIn" : @(signIn)}
+                                                          options:NSJSONWritingWithoutEscapingSlashes
+                                                            error:nil];
+        NSString *source =
+            [script stringByReplacingOccurrencesOfString:@"= OPTIONS"
+                                              withString:[@"= " stringByAppendingString:[[NSString alloc]
+                                                                                            initWithData:options
+                                                                                                encoding:NSUTF8StringEncoding]]];
+        [controller addUserScript:[[WKUserScript alloc] initWithSource:source
+                                                         injectionTime:WKUserScriptInjectionTimeAtDocumentStart
+                                                      forMainFrameOnly:YES]];
+        _view = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 100, 100)];
+        _web = [[WKWebView alloc] initWithFrame:_view.bounds configuration:configuration];
+        _web.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+        _web.navigationDelegate = self;
+        _web.UIDelegate = self;
+        _web.hidden = YES;
+        [_view addSubview:_web];
+        _spinner = [[NSProgressIndicator alloc] initWithFrame:NSMakeRect(38, 38, 24, 24)];
+        _spinner.style = NSProgressIndicatorStyleSpinning;
+        _spinner.displayedWhenStopped = NO;
+        _spinner.autoresizingMask =
+            NSViewMinXMargin | NSViewMaxXMargin | NSViewMinYMargin | NSViewMaxYMargin;
+        [_view addSubview:_spinner];
+    }
+    return self;
+}
+- (NSURLRequest *)request:(NSString *)path {
+    return [NSURLRequest requestWithURL:[NSURL URLWithString:[_origin stringByAppendingString:path]]
+                            cachePolicy:NSURLRequestUseProtocolCachePolicy
+                        timeoutInterval:20];
+}
+- (void)load:(NSString *)path {
+    [_spinner startAnimation:nil];
+    [_web loadRequest:[self request:path]];
+}
+- (void)reload {
+    if (_loaded)
+        [_web reload];
+    else
+        [self load:@"/"];
+}
+- (void)finishSignIn:(NSDictionary *)handed {
+    _handed = handed;
+    [self load:@"/desktop/finish"];
+}
+- (BOOL)inFront {
+    return _loaded && !_view.hiddenOrHasHiddenAncestor && _view.window.visible &&
+           [originOf(_web.URL) isEqual:_origin]
+#ifndef OR3_CHECK
+           && NSApp.active && _view.window.keyWindow
+#endif
+        ;
+}
+- (void)online {
+    [_web evaluateJavaScript:@"dispatchEvent(new Event('online'))" completionHandler:nil];
+}
+- (void)dropPipes {
+    for (NSNumber *pipe in _pipes.allValues)
+        [_connector closePipe:pipe];
+    [_pipes removeAllObjects];
+}
+- (void)close {
+    [self dropPipes];
+    [_trip close];
+    _handed = nil;
+    _loaded = NO;
+    _web.navigationDelegate = nil;
+    _web.UIDelegate = nil;
+    [_web.configuration.userContentController removeAllScriptMessageHandlers];
+    [_web.configuration.userContentController removeAllUserScripts];
+    [_web stopLoading];
+    [_view removeFromSuperview];
+}
+- (void)forget:(dispatch_block_t)then {
+    WKWebsiteDataStore *store = _web.configuration.websiteDataStore;
+    [self close];
+    [store removeDataOfTypes:WKWebsiteDataStore.allWebsiteDataTypes
+               modifiedSince:NSDate.distantPast
+           completionHandler:then];
+}
+// Its own world, so nothing on the page can watch or change it. The person's session does the rest.
+- (void)offer:(NSString *)offer then:(void (^)(BOOL))then {
+    if (!_loaded) {
+        then(NO);
+        return;
+    }
+    [_web callAsyncJavaScript:
+              @"const stop = new AbortController(); setTimeout(() => stop.abort(), 10000);"
+               "const answer = await fetch('/api/agents/link-offers', { method: 'POST', body: offer, signal: stop.signal, "
+               "headers: { 'content-type': 'application/json', 'x-or3-agents-intent': 'link' } });"
+               "return answer.ok;"
+                    arguments:@{@"offer" : offer}
+                      inFrame:nil
+               inContentWorld:[WKContentWorld worldWithName:@"or3-shell"]
+            completionHandler:^(id value, NSError *error) {
+                then(!error && [value isKindOfClass:NSNumber.class] && [value boolValue]);
+            }];
+}
+
+// What the page may ask for
+- (void)userContentController:(WKUserContentController *)controller
+      didReceiveScriptMessage:(WKScriptMessage *)message
+                 replyHandler:(Answer)reply {
+    WKFrameInfo *frame = message.frameInfo;
+    WKSecurityOrigin *from = frame.securityOrigin;
+    NSURLComponents *address = [NSURLComponents new];
+    address.scheme = from.protocol;
+    address.host = from.host;
+    if (from.port)
+        address.port = @(from.port);
+    NSDictionary *m = message.body;
+    NSString *no = @"OR3 couldn't do that.";
+    // Every frame can find this handler. Only the server's own top page is answered.
+    if (message.webView != _web || !frame.mainFrame || ![originOf(address.URL) isEqual:_origin] ||
+        ![m isKindOfClass:NSDictionary.class]) {
+        reply(nil, no);
+        return;
+    }
+    NSString *cmd = m[@"cmd"];
+    if ([cmd isEqual:@"showAgents"]) {
+        [_ui workspaceShowAgents];
+        reply(nil, nil);
+    } else if ([cmd isEqual:@"signIn"] && _signIn) {
+        [_ui workspaceSignIn];
+        reply(nil, nil);
+    } else if ([cmd isEqual:@"takeSignIn"]) {
+        reply(_handed ?: NSNull.null, nil);
+        _handed = nil;
+    } else if (_agents && [m[@"id"] isKindOfClass:NSNumber.class])
+        reply(nil, [self pipe:m] ? nil : no);
+    else
+        reply(nil, no);
+}
+- (BOOL)pipe:(NSDictionary *)m {
+    NSNumber *page = m[@"id"], *pipe = _pipes[page];
+    if ([m[@"cmd"] isEqual:@"open"]) {
+        if (pipe || _pipes.count >= maxPipes)
+            return NO;
+        __weak Workspace *weak = self;
+        __block NSNumber *mine;
+        mine = [_connector openPipe:_origin
+                              event:^(NSString *data, NSString *ended) {
+                                  Workspace *self = weak;
+                                  // The page that opened it may be gone, and its number in use again.
+                                  if (!mine || ![self.pipes[page] isEqual:mine])
+                                      return;
+                                  if (ended)
+                                      [self.pipes removeObjectForKey:page];
+                                  [self.web callAsyncJavaScript:@"window.__or3MacPipe?.(id, data, ended)"
+                                                      arguments:@{
+                                                          @"id" : page,
+                                                          @"data" : data ?: NSNull.null,
+                                                          @"ended" : ended ?: NSNull.null
+                                                      }
+                                                        inFrame:nil
+                                                 inContentWorld:WKContentWorld.pageWorld
+                                              completionHandler:nil];
+                              }];
+        if (mine)
+            _pipes[page] = mine;
+        return mine != nil;
+    }
+    if (!pipe)
+        return NO;
+    if ([m[@"cmd"] isEqual:@"close"]) {
+        [_pipes removeObjectForKey:page];
+        [_connector closePipe:pipe];
+        return YES;
+    }
+    NSString *data = m[@"data"];
+    return [m[@"cmd"] isEqual:@"data"] && [data isKindOfClass:NSString.class] && data.length &&
+           data.length <= maxFrame && [_connector pipe:pipe send:data];
+}
+
+// Where the page may go
+- (void)webView:(WKWebView *)view
+    decidePolicyForNavigationAction:(WKNavigationAction *)action
+                    decisionHandler:(void (^)(WKNavigationActionPolicy))decide {
+    NSURL *url = action.request.URL;
+    if (action.shouldPerformDownload) {
+        decide(WKNavigationActionPolicyDownload);
+        return;
+    }
+    // A new window is answered below. Other frames are the page's own business and its content policy's.
+    if (!action.targetFrame || !action.targetFrame.mainFrame || [originOf(url) isEqual:_origin] ||
+        [url.absoluteString isEqual:@"about:blank"]) {
+        decide(WKNavigationActionPolicyAllow);
+        return;
+    }
+    decide(WKNavigationActionPolicyCancel);
+    if (action.navigationType == WKNavigationTypeLinkActivated)
+        [self outside:url];
+    else if (isGoogle(url))
+        [self google:url];
+    else if (visitable(url)) {
+        [_trip close];
+        _trip = [[Trip alloc] initFrom:self request:action.request];
+    }
+}
+- (void)outside:(NSURL *)url {
+    if (secure(url) || [originOf(url) isEqual:_origin] || [url.scheme.lowercaseString isEqual:@"mailto"])
+        openOutside(url);
+}
+- (void)returned:(NSURLRequest *)request {
+    [_web loadRequest:request];
+}
+- (void)say:(NSString *)title text:(NSString *)text button:(NSString *)button then:(dispatch_block_t)then {
+#ifdef OR3_CHECK
+    NSLog(@"CHECK say %@", title);
+#else
+    NSAlert *alert = [NSAlert new];
+    alert.messageText = title;
+    alert.informativeText = text;
+    [alert addButtonWithTitle:button];
+    if (then)
+        [alert addButtonWithTitle:@"Cancel"];
+    [alert beginSheetModalForWindow:_view.window
+                  completionHandler:^(NSModalResponse answer) {
+                      if (then && answer == NSAlertFirstButtonReturn)
+                          then();
+                  }];
+#endif
+}
+- (void)google:(NSURL *)url {
+    // Coming back to an account provider means someone is signing in, and we have a better way.
+    for (NSURLQueryItem *item in [NSURLComponents componentsWithURL:url resolvingAgainstBaseURL:NO].queryItems)
+        if (_signIn && [item.name isEqual:@"redirect_uri"] &&
+            ![originOf([NSURL URLWithString:item.value ?: @""]) isEqual:_origin]) {
+            [_ui workspaceSignIn];
+            return;
+        }
+    NSString *host = hostOf(_origin);
+    [self say:@"Google only signs in from a browser"
+         text:[NSString stringWithFormat:@"Do this at %@ in your browser. It then works here too.", host]
+       button:@"Open browser"
+         then:^{
+             openOutside([NSURL URLWithString:self.origin]);
+         }];
+}
+- (void)tripFailed:(NSString *)host {
+    [self say:[NSString stringWithFormat:@"Can't reach %@", host]
+         text:@"Check your connection and try again."
+       button:@"OK"
+         then:nil];
+}
+- (WKWebView *)webView:(WKWebView *)view
+    createWebViewWithConfiguration:(WKWebViewConfiguration *)configuration
+               forNavigationAction:(WKNavigationAction *)action
+                    windowFeatures:(WKWindowFeatures *)features {
+    NSURL *url = action.request.URL;
+    // A file the page made exists only here, so it can't be opened anywhere else.
+    if ([@[ @"blob", @"data" ] containsObject:url.scheme.lowercaseString ?: @""])
+        [view startDownloadUsingRequest:action.request
+                      completionHandler:^(WKDownload *download) {
+                          download.delegate = self;
+                      }];
+    else
+        [self outside:url];
+    return nil;
+}
+- (void)webView:(WKWebView *)view
+    decidePolicyForNavigationResponse:(WKNavigationResponse *)response
+                      decisionHandler:(void (^)(WKNavigationResponsePolicy))decide {
+    NSHTTPURLResponse *http = (id)response.response;
+    BOOL isHttp = [http isKindOfClass:NSHTTPURLResponse.class];
+    NSString *disposition = isHttp ? [http valueForHTTPHeaderField:@"Content-Disposition"] : nil;
+    if ([disposition.lowercaseString hasPrefix:@"attachment"] || !response.canShowMIMEType)
+        decide(WKNavigationResponsePolicyDownload);
+    else if (response.forMainFrame && isHttp && http.statusCode >= 502 && http.statusCode <= 504) {
+        decide(WKNavigationResponsePolicyCancel);
+        [self failed:@"unreachable"];
+    } else
+        decide(WKNavigationResponsePolicyAllow);
+}
+- (void)webView:(WKWebView *)view didCommitNavigation:(WKNavigation *)navigation {
+    [self dropPipes];
+    [_spinner stopAnimation:nil];
+    _web.hidden = NO;
+    _loaded = YES;
+}
+- (void)failed:(NSString *)problem {
+    [_spinner stopAnimation:nil];
+    // The answer throws this view away, so let WebKit finish with it first.
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [self.ui workspaceFailed:problem];
+    });
+}
+- (void)webView:(WKWebView *)view
+    didFailProvisionalNavigation:(WKNavigation *)navigation
+                       withError:(NSError *)error {
+    // Anything else is a page that turned into a download, or one we stopped.
+    if ([error.domain isEqual:NSURLErrorDomain] && error.code != NSURLErrorCancelled)
+        [self failed:problemOf(error)];
+}
+- (void)webViewWebContentProcessDidTerminate:(WKWebView *)view {
+    [self dropPipes];
+    [view reload];
+}
+
+// Files, questions and the microphone use macOS's own panels
+- (void)webView:(WKWebView *)view
+     navigationAction:(WKNavigationAction *)action
+    didBecomeDownload:(WKDownload *)download {
+    download.delegate = self;
+}
+- (void)webView:(WKWebView *)view
+    navigationResponse:(WKNavigationResponse *)response
+     didBecomeDownload:(WKDownload *)download {
+    download.delegate = self;
+}
+- (void)download:(WKDownload *)download
+    decideDestinationUsingResponse:(NSURLResponse *)response
+                 suggestedFilename:(NSString *)name
+                 completionHandler:(void (^)(NSURL *))completion {
+#ifdef OR3_CHECK
+    NSLog(@"CHECK download %@", name);
+    completion(nil);
+#else
+    NSSavePanel *panel = [NSSavePanel savePanel];
+    panel.nameFieldStringValue = name.lastPathComponent;
+    [panel beginSheetModalForWindow:_view.window
+                  completionHandler:^(NSModalResponse answer) {
+                      if (answer == NSModalResponseOK)
+                          // Replacing was already agreed to in the panel. WebKit won't write over a file.
+                          [NSFileManager.defaultManager removeItemAtURL:panel.URL error:nil];
+                      completion(answer == NSModalResponseOK ? panel.URL : nil);
+                  }];
+#endif
+}
+- (void)webView:(WKWebView *)view
+    runOpenPanelWithParameters:(WKOpenPanelParameters *)parameters
+              initiatedByFrame:(WKFrameInfo *)frame
+             completionHandler:(void (^)(NSArray<NSURL *> *))completion {
+    NSOpenPanel *panel = [NSOpenPanel openPanel];
+    panel.allowsMultipleSelection = parameters.allowsMultipleSelection;
+    panel.canChooseDirectories = parameters.allowsDirectories;
+    [panel beginSheetModalForWindow:_view.window
+                  completionHandler:^(NSModalResponse answer) {
+                      completion(answer == NSModalResponseOK ? panel.URLs : nil);
+                  }];
+}
+- (NSAlert *)alert:(NSString *)message cancel:(BOOL)cancel {
+    NSAlert *alert = [NSAlert new];
+    // Named after the server, so a page can't pass for macOS or for the app itself.
+    alert.messageText = [hostOf(_origin) stringByAppendingString:@" says"];
+    alert.informativeText = message.length > 2000 ? [message substringToIndex:2000] : message;
+    [alert addButtonWithTitle:@"OK"];
+    if (cancel)
+        [alert addButtonWithTitle:@"Cancel"];
+    return alert;
+}
+- (void)webView:(WKWebView *)view
+    runJavaScriptAlertPanelWithMessage:(NSString *)message
+                      initiatedByFrame:(WKFrameInfo *)frame
+                     completionHandler:(void (^)(void))completion {
+    [[self alert:message cancel:NO] beginSheetModalForWindow:_view.window
+                                           completionHandler:^(NSModalResponse answer) {
+                                               completion();
+                                           }];
+}
+- (void)webView:(WKWebView *)view
+    runJavaScriptConfirmPanelWithMessage:(NSString *)message
+                        initiatedByFrame:(WKFrameInfo *)frame
+                       completionHandler:(void (^)(BOOL))completion {
+    [[self alert:message cancel:YES] beginSheetModalForWindow:_view.window
+                                            completionHandler:^(NSModalResponse answer) {
+                                                completion(answer == NSAlertFirstButtonReturn);
+                                            }];
+}
+- (void)webView:(WKWebView *)view
+    runJavaScriptTextInputPanelWithPrompt:(NSString *)prompt
+                              defaultText:(NSString *)value
+                         initiatedByFrame:(WKFrameInfo *)frame
+                        completionHandler:(void (^)(NSString *))completion {
+    NSAlert *alert = [self alert:prompt cancel:YES];
+    NSTextField *field = [[NSTextField alloc] initWithFrame:NSMakeRect(0, 0, 260, 24)];
+    field.stringValue = value ?: @"";
+    alert.accessoryView = field;
+    alert.window.initialFirstResponder = field;
+    [alert beginSheetModalForWindow:_view.window
+                  completionHandler:^(NSModalResponse answer) {
+                      completion(answer == NSAlertFirstButtonReturn ? field.stringValue : nil);
+                  }];
+}
+- (void)webView:(WKWebView *)view
+    requestMediaCapturePermissionForOrigin:(WKSecurityOrigin *)origin
+                          initiatedByFrame:(WKFrameInfo *)frame
+                                      type:(WKMediaCaptureType)type
+                           decisionHandler:(void (^)(WKPermissionDecision))decide {
+    // The app has no camera permission to give.
+    decide(type == WKMediaCaptureTypeMicrophone && frame.mainFrame ? WKPermissionDecisionPrompt
+                                                                   : WKPermissionDecisionDeny);
+}
+@end

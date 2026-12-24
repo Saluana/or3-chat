@@ -152,7 +152,7 @@ describe('admin Features page', () => {
         const fetcher = vi.fn(async (_url: string, options?: { body?: unknown }) =>
             options ? options.body : { experimentalAgentsEnabled: false });
         vi.stubGlobal('$fetch', fetcher);
-        const wrapper = mount(FeaturesPage, { global: { stubs } });
+        const wrapper = mount(FeaturesPage, { global: { stubs: { ...stubs, AgentRelaySetting: true } } });
         await flushPromises();
         expect(wrapper.text()).toContain('hides Agents for everyone on this OR3');
         expect(wrapper.text()).toContain('doesn’t stop a connector already running');

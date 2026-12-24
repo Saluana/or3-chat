@@ -5,6 +5,8 @@
  */
 import { computed, nextTick, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
+import DesktopServer from './DesktopServer.vue';
+import { useServer } from './useServer';
 import { useAgentNavigation } from '~/composables/agents/useAgentNavigation';
 import { useAgentSession } from '~/composables/agents/useAgentSession';
 import { useIcon } from '~/composables/useIcon';
@@ -12,7 +14,7 @@ import AgentTrustedDevicesPanel from '~/components/agents/AgentTrustedDevicesPan
 import DesktopAgentList from './DesktopAgentList.vue';
 import DesktopSettings from './DesktopSettings.vue';
 import { SCREEN_HASH, screenFromHash, type Screen } from './shell';
-import { chooseChats } from './start';
+import { chooseChats, finishWelcome, needsWelcome } from './start';
 import { useLinkedDevices } from './useLinkedDevices';
 
 const route = useRoute();
@@ -23,15 +25,43 @@ const iconBack = useIcon('ui.chevron.left');
 const iconForward = useIcon('ui.chevron.right');
 const iconSettings = useIcon('ui.settings');
 
-const screen = computed<Screen>(() => screenFromHash(route.hash) ?? 'agents');
-const TITLES = { agents: 'Chat with the AI agents on this Mac', link: 'Link your device', settings: 'Settings' } as const;
-const show = (next: Screen) => router.replace({ path: route.path, hash: next === 'agents' ? '' : SCREEN_HASH + next });
+const server = useServer();
+const { status, host, inUse } = server;
+const welcome = ref(needsWelcome());
+const screen = computed<Screen | 'welcome'>(() => {
+    const asked = screenFromHash(route.hash);
+    if (asked) return asked;
+    if (inUse.value && status.value?.problem) return 'offline';
+    return welcome.value && !inUse.value ? 'welcome' : 'agents';
+});
+const title = computed(() => {
+    switch (screen.value) {
+        case 'welcome': return 'Welcome to OR3';
+        case 'server': return inUse.value ? 'Switch server' : 'Use your own server';
+        case 'offline':
+            return status.value?.problem === 'sign_in' ? 'Signing in didn’t finish'
+                : `Can’t ${status.value?.problem === 'unreachable' ? 'reach' : 'open'} ${host.value}`;
+        case 'link': return 'Link your device';
+        case 'settings': return 'Settings';
+        default: return 'Chat with the AI agents on this Mac';
+    }
+});
+const show = (next: Screen) => router.replace({ path: route.path, hash: SCREEN_HASH + next });
 
 const heading = ref<HTMLElement>();
-watch(screen, async () => {
+watch(screen, async next => {
+    if (next === 'offline' || next === 'agents') void server.refresh();
     await nextTick();
     heading.value?.focus();
 });
+
+function withoutAccount() {
+    finishWelcome();
+    welcome.value = false;
+    void showAgents();
+}
+/** Says so in the address, or a server that can't be reached would take the screen straight back. */
+const showAgents = () => router.replace({ path: route.path, hash: SCREEN_HASH + 'agents' });
 
 async function toChats() {
     chooseChats();
@@ -53,24 +83,35 @@ const ready = computed(() => session.state.status === 'ready');
 <template>
     <main class="desktop-screen">
         <nav class="desktop-screen__nav" aria-label="OR3">
-            <UButton v-if="screen !== 'agents'" color="neutral" variant="ghost" :icon="iconBack" data-back
-                @click="show('agents')">Agents</UButton>
-            <span class="flex-1" />
-            <UButton v-if="screen !== 'settings'" color="neutral" variant="ghost" :icon="iconSettings" data-settings
-                @click="show('settings')">Settings</UButton>
-            <UButton color="neutral" variant="ghost" trailing :icon="iconForward" data-chats @click="toChats">Chats</UButton>
+            <UButton v-if="screen === 'server' && welcome && !inUse" color="neutral" variant="ghost" :icon="iconBack" data-back
+                @click="router.replace(route.path)">Back</UButton>
+            <template v-else-if="screen !== 'welcome'">
+                <UButton v-if="screen !== 'agents' && screen !== 'offline'" color="neutral" variant="ghost" :icon="iconBack" data-back
+                    @click="show('agents')">Agents</UButton>
+                <span class="flex-1" />
+                <UButton v-if="screen !== 'settings'" color="neutral" variant="ghost" :icon="iconSettings" data-settings
+                    @click="show('settings')">Settings</UButton>
+                <UButton v-if="inUse && (screen !== 'offline' || status?.problem === 'sign_in')" color="neutral" variant="ghost" trailing :icon="iconForward" data-workspace
+                    class="desktop-screen__host" @click="server.open()">{{ host }}</UButton>
+                <UButton v-else-if="!inUse" color="neutral" variant="ghost" trailing :icon="iconForward" data-chats @click="toChats">Chats</UButton>
+            </template>
         </nav>
 
         <div class="desktop-screen__column">
-            <h1 ref="heading" tabindex="-1" class="desktop-screen__title">{{ TITLES[screen] }}</h1>
+            <h1 ref="heading" tabindex="-1" class="desktop-screen__title">{{ title }}</h1>
 
-            <template v-if="screen === 'agents'">
+            <DesktopServer v-if="screen === 'welcome' || screen === 'server' || screen === 'offline'" :key="screen" :server="server" :mode="screen"
+                @without="withoutAccount" @own="show('server')" @agents="showAgents" @done="showAgents" />
+            <template v-else-if="screen === 'agents'">
+                <p v-if="inUse && status?.old" class="desktop-screen__note">Update your OR3 server to use agents at {{ host }}.</p>
                 <DesktopAgentList @open-thread="openThread" />
                 <!-- Holds its place while agents load, so nothing below the rows jumps. -->
-                <p v-if="linking" class="desktop-screen__more" :class="{ invisible: !ready }">
-                    <UButton color="primary" variant="link" class="px-0" data-link-screen @click="show('link')">
+                <p v-if="linking || inUse" class="desktop-screen__more" :class="{ invisible: !ready }">
+                    <UButton v-if="linking" color="primary" variant="link" class="px-0" data-link-screen @click="show('link')">
                         {{ linking }}
                     </UButton>
+                    <!-- Chats made without an account stay here. Signing in never moves them. -->
+                    <UButton v-if="inUse" color="neutral" variant="link" class="px-0" data-chats @click="toChats">Chats on this Mac</UButton>
                 </p>
             </template>
             <AgentTrustedDevicesPanel v-else-if="screen === 'link'" />
@@ -106,7 +147,9 @@ const ready = computed(() => session.state.status === 'ready');
 }
 .desktop-screen__title { margin: 0; font-size: clamp(1.375rem, 4vw, 1.75rem); font-weight: 650; line-height: 1.25; text-align: center; text-wrap: balance; }
 .desktop-screen__title:focus { outline: none; }
-.desktop-screen__more { margin: 0; text-align: center; }
+.desktop-screen__more { display: flex; flex-wrap: wrap; justify-content: center; gap: 0.25rem 1.5rem; margin: 0; }
+.desktop-screen__note { margin: 0; font-size: 0.875rem; text-align: center; color: var(--md-on-surface-variant); overflow-wrap: anywhere; }
+.desktop-screen__host { max-width: 16rem; }
 @media (max-width: 26rem) {
     .desktop-screen__column { padding-inline: 1rem; }
 }

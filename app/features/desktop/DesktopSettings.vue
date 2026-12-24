@@ -1,9 +1,11 @@
 <script setup lang="ts">
 /** The Mac app's own settings. The shell keeps them, so each switch shows what it says back. */
 import { computed, onMounted, ref, useId } from 'vue';
+import { useRouter } from 'vue-router';
 import { useIcon } from '~/composables/useIcon';
 import type { DesktopSettings, DesktopSettingsChange } from '../../../packages/agent-link/src/contract';
-import { desktopBridge } from './shell';
+import { desktopBridge, SCREEN_HASH, SCREEN_PATH } from './shell';
+import { useServer } from './useServer';
 
 const bridge = desktopBridge();
 const ids = useId();
@@ -11,15 +13,16 @@ const iconNext = useIcon('ui.chevron.down');
 const settings = ref<DesktopSettings>();
 const error = ref('');
 const advanced = ref(false);
-const site = ref('');
-const siteError = ref('');
+const router = useRouter();
+const server = useServer();
+const { host, inUse, doing, problem } = server;
+const switchServer = () => router.push({ path: SCREEN_PATH, hash: SCREEN_HASH + 'server' });
 
 async function apply(change?: DesktopSettingsChange) {
     if (!bridge) return false;
     error.value = '';
     try {
         settings.value = await bridge.settings(change);
-        site.value = settings.value.siteOrigin;
         return true;
     } catch {
         error.value = change ? 'Couldn’t change that. Try again.' : 'Couldn’t read the settings.';
@@ -27,24 +30,6 @@ async function apply(change?: DesktopSettingsChange) {
     }
 }
 onMounted(() => void apply());
-
-async function saveSite() {
-    siteError.value = '';
-    let origin: string;
-    try {
-        const text = site.value.trim();
-        const url = new URL(text.includes('://') ? text : `https://${text}`);
-        // Plain http only for a copy of OR3 running on this Mac.
-        const local = url.protocol === 'http:' && ['localhost', '127.0.0.1'].includes(url.hostname);
-        if (url.protocol !== 'https:' && !local) throw new Error('not https');
-        origin = url.origin;
-    } catch {
-        siteError.value = 'Use an address like https://chat.example.com.';
-        return;
-    }
-    if (origin !== settings.value?.siteOrigin) await apply({ siteOrigin: origin });
-    else site.value = origin;
-}
 
 const switches = computed(() => [
     { key: 'startAtLogin' as const, label: 'Start OR3 when you log in', hint: '' },
@@ -65,6 +50,26 @@ const switches = computed(() => [
             <UButton v-if="!settings" color="neutral" variant="link" class="px-1" @click="apply()">Try again</UButton>
         </p>
         <template v-if="settings">
+            <section class="desktop-settings__server" :aria-labelledby="`${ids}-server`" :aria-busy="doing !== ''">
+                <div class="desktop-settings__text">
+                    <span :id="`${ids}-server`" class="desktop-settings__label">{{ inUse ? host : 'No account' }}</span>
+                    <span class="desktop-settings__hint" role="status">
+                        {{ doing === 'signing-in' ? 'Finish signing in in your browser.' : inUse ? 'Your OR3 server' : 'Sign in to see your OR3 workspace here.' }}
+                    </span>
+                    <span v-if="problem" role="alert" class="desktop-settings__error">{{ problem }}</span>
+                </div>
+                <div class="desktop-settings__actions">
+                    <UButton v-if="doing === 'signing-in'" color="neutral" variant="ghost" data-cancel-sign-in @click="server.cancel()">Cancel</UButton>
+                    <template v-else-if="inUse">
+                        <UButton color="neutral" variant="ghost" data-forget-server :disabled="doing !== ''" @click="server.forget()">Remove</UButton>
+                        <UButton color="neutral" variant="outline" data-switch-server :disabled="doing !== ''" @click="switchServer">Switch server</UButton>
+                    </template>
+                    <template v-else>
+                        <UButton color="neutral" variant="ghost" data-switch-server :disabled="doing !== ''" @click="switchServer">Use your own server</UButton>
+                        <UButton color="primary" variant="soft" data-sign-in :loading="doing === 'checking'" :disabled="doing !== ''" @click="server.signIn()">Sign in</UButton>
+                    </template>
+                </div>
+            </section>
             <ul class="desktop-settings__list">
                 <li v-for="item in switches" :key="item.key">
                     <label class="desktop-settings__text" :for="`${ids}-${item.key}-switch`">
@@ -86,14 +91,6 @@ const switches = computed(() => [
                         <span class="desktop-settings__label">Connection provider</span>
                         <span class="desktop-settings__hint">{{ settings.provider }}</span>
                     </div>
-                    <form class="desktop-settings__field" novalidate @submit.prevent="saveSite">
-                        <label :for="`${ids}-site`" class="desktop-settings__label">OR3 site</label>
-                        <span :id="`${ids}-site-hint`" class="desktop-settings__hint">Where your other devices open OR3.</span>
-                        <UInput :id="`${ids}-site`" v-model="site" type="url" inputmode="url" autocomplete="off" spellcheck="false"
-                            :aria-describedby="`${ids}-site-hint`" :aria-invalid="siteError ? true : undefined"
-                            class="w-full max-w-sm" @blur="saveSite" />
-                        <span v-if="siteError" role="alert" class="desktop-settings__error">{{ siteError }}</span>
-                    </form>
                 </div>
             </div>
 
@@ -105,6 +102,10 @@ const switches = computed(() => [
 <style scoped>
 .desktop-settings { display: flex; flex-direction: column; gap: 1.25rem; color: var(--md-on-surface); }
 .desktop-settings p { margin: 0; }
+.desktop-settings__server { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.75rem 1rem; }
+.desktop-settings__server .desktop-settings__label { overflow-wrap: anywhere; }
+.desktop-settings__actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
+.desktop-settings__server .desktop-settings__text::after { content: none; }
 .desktop-settings__list { margin: 0; padding: 0; list-style: none; }
 .desktop-settings__list li { position: relative; display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: 0.875rem 0; border-bottom: var(--md-border-width) solid color-mix(in srgb, var(--md-border-color) 55%, transparent); }
 .desktop-settings__list li:first-child { padding-top: 0; }

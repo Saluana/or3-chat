@@ -9,7 +9,7 @@ use tauri::{
 
 extern "C" {
     fn or3_claim() -> bool;
-    fn or3_start(view: *mut c_void, script: *const c_char);
+    fn or3_start(view: *mut c_void, script: *const c_char, workspace: *const c_char);
     fn or3_open();
     fn or3_reset();
     fn or3_quit() -> bool;
@@ -106,7 +106,8 @@ fn main() {
             let window = window.build()?;
             window.with_webview(|webview| {
                 let script = CString::new(include_str!("bridge.js")).unwrap();
-                unsafe { or3_start(webview.inner().cast(), script.as_ptr()) }
+                let workspace = CString::new(include_str!("workspace.js")).unwrap();
+                unsafe { or3_start(webview.inner().cast(), script.as_ptr(), workspace.as_ptr()) }
             })?;
             Ok(())
         })

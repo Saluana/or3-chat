@@ -148,7 +148,7 @@ export async function listenDesktop(
                     type: 'response',
                     id,
                     status: 200,
-                    body: { paused: store.getHostState().paused, running, questions },
+                    body: { paused: store.getHostState().paused, running, questions, linking: api.link?.available ?? false },
                 });
             }
             const controller = new AbortController();

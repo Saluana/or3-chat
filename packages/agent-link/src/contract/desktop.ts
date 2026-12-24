@@ -1,5 +1,5 @@
 /**
- * The bridge between the Mac app's window and its shell. Five commands and nothing else: no shell
+ * The bridge between the Mac app's window and its shell. Six commands and nothing else: no shell
  * commands and no file access. The shell puts one object under `DESKTOP_BRIDGE_KEY` on `window` before
  * the page's own code runs, so nothing in the app depends on Tauri.
  */
@@ -30,7 +30,7 @@ export interface DesktopSettings {
     startAtLogin: boolean;
     keepAwake: boolean;
     automaticUpdates: boolean;
-    /** Where the person signs in to link a device. An https origin. */
+    /** Read only. The OR3 server in use. The person changes it by signing in to another. */
     siteOrigin: string;
     provider: 'iroh';
     /** Read only. */
@@ -39,7 +39,35 @@ export interface DesktopSettings {
     updateReady?: string;
 }
 export type DesktopSettingsChange =
-    Partial<Pick<DesktopSettings, 'startAtLogin' | 'keepAwake' | 'automaticUpdates' | 'siteOrigin' | 'provider'>>;
+    Partial<Pick<DesktopSettings, 'startAtLogin' | 'keepAwake' | 'automaticUpdates' | 'provider'>>;
+
+/** Why a server can't be used, or why signing in stopped. */
+export const SERVER_PROBLEMS = ['address', 'unreachable', 'insecure', 'not_or3', 'moved', 'cancelled', 'sign_in'] as const;
+export type ServerProblem = (typeof SERVER_PROBLEMS)[number];
+export interface ServerStatus {
+    /** The address asked about, or the server in use. Empty when what was typed isn't an address. */
+    origin: string;
+    /** What the server calls itself. Anyone can call theirs OR3, so show the address too. */
+    name?: string;
+    /** The person's workspace on the server in use is part of this app. */
+    inUse: boolean;
+    /** From before the Mac app. Ordinary chat works, agents don't. */
+    old: boolean;
+    problem?: ServerProblem;
+    /** With `moved`: where it sends people now. */
+    movedTo?: string;
+}
+export type ServerRequest =
+    | { action: 'status' }
+    /** Is OR3 there? Changes nothing. */
+    | { action: 'check'; address?: string }
+    /** Opens the normal browser, then shows the workspace. Without an address, the server in use. */
+    | { action: 'signIn'; address?: string }
+    | { action: 'cancel' }
+    /** Shows the workspace. */
+    | { action: 'open' }
+    /** Signs out here and deletes what the server kept in this app, after a macOS dialog. */
+    | { action: 'forget' };
 
 export interface DesktopBridge {
     readonly version: typeof DESKTOP_BRIDGE_VERSION;
@@ -50,12 +78,14 @@ export interface DesktopBridge {
      * function, and the page subscribes again.
      */
     events(after: number | undefined, listener: (item: ApiEvent) => void, ended: () => void): () => void;
-    /** 3. Open an https link in the normal browser. */
-    openLink(url: string): Promise<void>;
+    /** 3. Open an https link in the normal browser. `sent`: a link offer the signed-in workspace posted itself. */
+    openLink(url: string): Promise<'sent' | null | undefined | void>;
     /** 4. Show a notification. */
     notify(notification: DesktopNotification): Promise<void>;
     /** 5. Read the settings, or change some and read them back. */
     settings(change?: DesktopSettingsChange): Promise<DesktopSettings>;
+    /** 6. The OR3 server behind the workspace window. The shell asks it, signs in and shows it. */
+    server(request?: ServerRequest): Promise<ServerStatus>;
 }
 
 /** What every transport gets from the connector, whichever way it travels. */
@@ -173,13 +203,13 @@ export const isOrigin = (value: unknown): value is string => {
 export const isDesktopSettingsChange = (value: unknown): value is DesktopSettingsChange =>
     hasShape(value, {}, {
         startAtLogin: isBoolean, keepAwake: isBoolean, automaticUpdates: isBoolean,
-        siteOrigin: isOrigin, provider: isOneOf('iroh'),
+        provider: isOneOf('iroh'),
     });
 
 /** The bridge the shell provided, or undefined in an ordinary browser. */
 export function findDesktopBridge(scope: object = globalThis): DesktopBridge | undefined {
     const bridge = (scope as Record<string, unknown>)[DESKTOP_BRIDGE_KEY];
     return isObject(bridge) && bridge.version === DESKTOP_BRIDGE_VERSION &&
-        ['request', 'events', 'openLink', 'notify', 'settings'].every((name) => typeof bridge[name] === 'function')
+        ['request', 'events', 'openLink', 'notify', 'settings', 'server'].every((name) => typeof bridge[name] === 'function')
         ? bridge as unknown as DesktopBridge : undefined;
 }

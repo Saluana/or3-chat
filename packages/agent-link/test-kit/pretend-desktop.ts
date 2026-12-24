@@ -1,11 +1,16 @@
 /** The Mac app's bridge without a Mac app. Put it on `window` under `DESKTOP_BRIDGE_KEY`. */
-import { isDesktopSettingsChange, type DesktopBridge, type DesktopNotification, type DesktopSettings } from '../src/contract/index.ts';
+import { isDesktopSettingsChange, type DesktopBridge, type DesktopNotification, type DesktopSettings, type ServerRequest, type ServerStatus } from '../src/contract/index.ts';
 import type { PretendConnector } from './pretend-connector.ts';
 
 export interface PretendDesktop extends DesktopBridge {
     /** What the shell was asked to do. */
     readonly opened: string[];
     readonly notified: DesktopNotification[];
+    /** What the server screens asked for, and what each address answers. Unknown addresses can't be reached. */
+    readonly asked: ServerRequest[];
+    readonly servers: Map<string, Omit<ServerStatus, 'origin' | 'inUse'>>;
+    /** The workspace in use can't be shown. */
+    setProblem(problem: ServerStatus['problem']): void;
     /** Ends every event stream, as a connector crash would. */
     crash(): void;
 }
@@ -13,6 +18,11 @@ export function pretendDesktop(connector: PretendConnector): PretendDesktop {
     let settings: DesktopSettings = {
         startAtLogin: false, keepAwake: true, automaticUpdates: true, siteOrigin: 'https://or3.example', provider: 'iroh', appVersion: '0.0.0-pretend',
     };
+    const asked: ServerRequest[] = [];
+    const servers: PretendDesktop['servers'] = new Map([[settings.siteOrigin, { name: 'OR3', old: false }]]);
+    let inUse = false;
+    let problem: ServerStatus['problem'];
+    const about = (origin: string): ServerStatus => ({ origin, inUse, ...(servers.get(origin) ?? { old: false, problem: 'unreachable' }) });
     const streams = new Set<() => void>();
     const opened: string[] = [];
     const notified: DesktopNotification[] = [];
@@ -20,6 +30,36 @@ export function pretendDesktop(connector: PretendConnector): PretendDesktop {
         version: 1,
         opened,
         notified,
+        asked,
+        servers,
+        setProblem(next) {
+            problem = next;
+        },
+        async server(request = { action: 'status' }) {
+            asked.push(request);
+            const { siteOrigin } = settings;
+            switch (request.action) {
+                case 'check':
+                case 'signIn': {
+                    const text = request.address ?? siteOrigin;
+                    const origin = URL.parse(text.includes('://') ? text : `https://${text}`)?.origin;
+                    if (!origin) return { origin: '', inUse, old: false, problem: 'address' };
+                    const found = about(origin);
+                    if (request.action === 'check' || found.problem) return found;
+                    settings = { ...settings, siteOrigin: origin };
+                    inUse = true;
+                    problem = undefined;
+                    return about(origin);
+                }
+                case 'open':
+                    problem = undefined;
+                    break;
+                case 'forget':
+                    inUse = false;
+                    break;
+            }
+            return { ...about(settings.siteOrigin), ...(problem && { problem }) };
+        },
         async request(request, signal) {
             signal?.throwIfAborted();
             const answer = connector.request(request);

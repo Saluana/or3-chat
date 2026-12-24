@@ -64,9 +64,11 @@ static int connectPeer(NSString *name, pid_t pid) {
     NSMutableDictionary<NSNumber *, NSNumber *> *_window;
     NSMutableArray<NSNumber *> *_order;
     NSMutableDictionary<NSNumber *, void (^)(BOOL)> *_waiting;
+    NSMutableDictionary<NSNumber *, PipeEvent> *_pipes;
+    NSString *_relay, *_question;
     NSDictionary *_terminal;
     NSUInteger _sequence, _crashes, _generation;
-    BOOL _stopping, _prompting, _refreshing, _changed;
+    BOOL _stopping, _prompting, _refreshing, _changed, _relayKnown;
     Answer _takeover;
 }
 @synthesize ready = _ready;
@@ -79,6 +81,7 @@ static int connectPeer(NSString *name, pid_t pid) {
         _window = [NSMutableDictionary new];
         _order = [NSMutableArray new];
         _waiting = [NSMutableDictionary new];
+        _pipes = [NSMutableDictionary new];
     }
     return self;
 }
@@ -257,15 +260,19 @@ static int connectPeer(NSString *name, pid_t pid) {
             if ([type isEqual:@"ready"] || [type isEqual:@"reset"] || [type isEqual:@"deleted"] || [@[
                     @"turn.state", @"approval.request", @"question.prompt", @"approval.resolved",
                     @"question.resolved", @"connection.status", @"message.complete"
-                ] containsObject:item[@"event"][@"type"]])
+                ] containsObject:item[@"event"][@"type"]] ||
+                [item[@"what"] isEqual:@"link"])
                 [self refresh];
         };
+        if (_relayKnown)
+            [self tellRelay];
         [self write:@{@"type" : @"subscribe", @"from" : @"shell", @"id" : @0}];
         if (_takeover) {
             _takeover(@{@"status" : @200, @"body" : @{}}, nil);
             _takeover = nil;
         }
         [self flush];
+        [_ui online];
         NSUInteger generation = _generation;
         later(60, ^{
             if (generation == self->_generation && self.ready)
@@ -276,7 +283,14 @@ static int connectPeer(NSString *name, pid_t pid) {
     NSNumber *n = frame[@"id"];
     if (!n)
         return;
-    if ([frame[@"type"] isEqual:@"response"]) {
+    if ([frame[@"type"] hasPrefix:@"pipe."]) {
+        PipeEvent event = _pipes[n];
+        BOOL data = [frame[@"type"] isEqual:@"pipe.data"];
+        if (!data)
+            [_pipes removeObjectForKey:n];
+        if (event)
+            event(data ? frame[@"data"] : nil, data ? nil : frame[@"reason"] ?: @"lost");
+    } else if ([frame[@"type"] isEqual:@"response"]) {
         Response reply = _pending[n];
         [_pending removeObjectForKey:n];
         if (reply)
@@ -333,7 +347,70 @@ static int connectPeer(NSString *name, pid_t pid) {
                [self.ui status:body];
            }];
 }
+- (void)relay:(NSString *)url {
+    if (_relayKnown && (url == _relay || [url isEqual:_relay]))
+        return;
+    _relay = url;
+    _relayKnown = YES;
+    if (_ready)
+        [self tellRelay];
+}
+- (void)tellRelay {
+    [self write:_relay ? @{@"type" : @"relay", @"url" : _relay} : @{@"type" : @"relay"}];
+}
+- (void)devices:(void (^)(NSArray *))then {
+    if (!_ready) {
+        then(nil);
+        return;
+    }
+    NSNumber *n = @(++_sequence);
+    _pending[n] = ^(NSDictionary *frame) {
+        NSArray *devices = [frame[@"status"] isEqual:@200] ? frame[@"body"][@"devices"] : nil;
+        then([devices isKindOfClass:NSArray.class] ? devices : nil);
+    };
+    [self write:@{
+        @"type" : @"request",
+        @"from" : @"shell",
+        @"method" : @"GET",
+        @"path" : @"/api/devices",
+        @"body" : @{},
+        @"id" : n
+    }];
+}
+- (NSNumber *)openPipe:(NSString *)origin event:(PipeEvent)event {
+    if (!_ready)
+        return nil;
+    NSNumber *n = @(++_sequence);
+    _pipes[n] = event;
+    [self write:@{@"type" : @"pipe.open", @"id" : n, @"origin" : origin}];
+    return n;
+}
+- (BOOL)pipe:(NSNumber *)pipe send:(NSString *)data {
+    if (!_pipes[pipe])
+        return NO;
+    [self write:@{@"type" : @"pipe.data", @"id" : pipe, @"data" : data}];
+    return YES;
+}
+- (void)closePipe:(NSNumber *)pipe {
+    if (!_pipes[pipe])
+        return;
+    [_pipes removeObjectForKey:pipe];
+    [self write:@{@"type" : @"pipe.close", @"id" : pipe, @"reason" : @"closed"}];
+}
 - (void)prompts {
+    if (_question) {
+        // Answered elsewhere, out of time, or the page that asked is gone.
+        NSString *question = _question;
+        [self shell:@"GET"
+               path:@"/api/prompts"
+               body:@{}
+               then:^(NSDictionary *body) {
+                   if ([self->_question isEqual:question] &&
+                       ![[body[@"prompts"] valueForKey:@"id"] containsObject:question])
+                       [self.ui withdraw];
+               }];
+        return;
+    }
     if (_prompting)
         return;
     _prompting = YES;
@@ -357,18 +434,24 @@ static int connectPeer(NSString *name, pid_t pid) {
                }
 #endif
                NSUInteger generation = self->_generation;
-               BOOL yes = [self.ui ask:prompt];
-               if (!self.ready || generation != self->_generation)
-                   return;
-               self->_prompting = NO;
-               [self shell:@"POST"
-                      path:[NSString stringWithFormat:@"/api/prompts/%@/answer", prompt[@"id"]]
-                      body:@{
-                          @"allow" : @(yes)
-                      }
-                      then:^(NSDictionary *result){
-                      }];
-               [self prompts];
+               self->_question = prompt[@"id"];
+               [self.ui ask:prompt
+                       then:^(BOOL yes) {
+                           if (generation != self->_generation)
+                               return;
+                           self->_question = nil;
+                           if (!self.ready)
+                               return;
+                           self->_prompting = NO;
+                           [self shell:@"POST"
+                                  path:[NSString stringWithFormat:@"/api/prompts/%@/answer", prompt[@"id"]]
+                                  body:@{
+                                      @"allow" : @(yes)
+                                  }
+                                  then:^(NSDictionary *result){
+                                  }];
+                           [self prompts];
+                       }];
            }];
 }
 - (void)power:(NSString *)state {
@@ -390,12 +473,16 @@ static int connectPeer(NSString *name, pid_t pid) {
         return;
     }
     _prompting = YES;
-    BOOL allow = [self.ui ask:_terminal];
-    _prompting = NO;
-    if (!allow) {
-        reply(@{@"status" : @409, @"body" : @{@"code" : @"terminal_running"}}, nil);
-        return;
-    }
+    [_ui ask:_terminal
+        then:^(BOOL allow) {
+            self->_prompting = NO;
+            if (allow && self->_terminal)
+                [self takeOverNow:reply];
+            else
+                reply(@{@"status" : @409, @"body" : @{@"code" : @"terminal_running"}}, nil);
+        }];
+}
+- (void)takeOverNow:(Answer)reply {
     pid_t pid = [_terminal[@"id"] intValue];
     int fd = pid > 1 ? connectPeer(@"open.sock", pid) : -1;
     if (fd < 0 || kill(pid, SIGTERM)) {
@@ -557,6 +644,14 @@ static int connectPeer(NSString *name, pid_t pid) {
     _task = nil;
     _ready = NO;
     _prompting = _refreshing = _changed = NO;
+    if (_question) {
+        _question = nil;
+        [_ui withdraw];
+    }
+    NSArray<PipeEvent> *pipes = _pipes.allValues;
+    [_pipes removeAllObjects];
+    for (PipeEvent event in pipes)
+        event(nil, @"lost");
     if (_peer)
         shutdown(_peer.fileDescriptor, SHUT_RDWR);
     _peer = nil;
@@ -586,15 +681,19 @@ static int connectPeer(NSString *name, pid_t pid) {
                 self->_takeover(nil, offline);
                 self->_takeover = nil;
             }
-            BOOL again = [self.ui ask:@{
+            [self.ui ask:@{
                 @"title" : @"OR3 couldn't keep the agents connected.",
                 @"message" : @"Your chats are still here.",
                 @"confirm" : @"Try again",
                 @"cancel" : @"Cancel"
-            }];
-            if (!again)
-                return;
-            self->_crashes = 0;
+            }
+                    then:^(BOOL again) {
+                        if (!again)
+                            return;
+                        self->_crashes = 0;
+                        [self start];
+                    }];
+            return;
         }
         later(self->_crashes, ^{
             [self start];

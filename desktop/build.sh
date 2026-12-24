@@ -93,7 +93,7 @@ sign --entitlements node.entitlements "$resources/bin/node"
 native="$resources/connector/node_modules/@number0/iroh-darwin-arm64/iroh.darwin-arm64.node"
 test -f "$native"
 while IFS= read -r -d '' file; do sign "$file"; done < <(find "$resources" -type f -name '*.node' -print0)
-sign "$app"
+sign --entitlements app.entitlements "$app"
 codesign --verify --deep --strict "$app"
 "$resources/bin/node" --version
 "$resources/bin/node" "$resources/npm/bin/npm-cli.js" --version

@@ -129,7 +129,7 @@ test(
             () => {
                 stopped = true;
             },
-            (state) => power.push(state),
+            { power: (state) => power.push(state) },
         );
         try {
             assert.equal(lstatSync('desktop.sock').mode & 0o777, 0o600);
@@ -178,6 +178,7 @@ test(
                 { kind: 'needs_auth', id: 'account' },
             ]);
             const { body } = await request('shell', 'GET', '/api/desktop/status');
+            assert.equal(body.linking, false, 'no menu entry without a relay');
             assert.deepEqual(body.running, [{ id: 'turn', since: 12, threadId: 'chat' }]);
             assert.deepEqual(body.questions, [
                 { id: 'ask', threadId: 'other' },

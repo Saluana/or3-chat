@@ -78,7 +78,26 @@ window.checkMac = async (step) => {
         case 'removed':
             if (visible('.devices')?.innerText.includes('was removed') && !visible('[data-remove]')) return 'ok';
             break;
-        default:
+        case 'screen':
+            return document.querySelector('.desktop-screen__title')?.innerText;
+        case 'signed-in':
+            return window.checkSignIn;
+        default: {
+            // The server screens' own command, with what a person would have typed.
+            if (step.startsWith('server ')) return JSON.stringify(await bridge.server(JSON.parse(step.slice(7))));
+            if (step.startsWith('sign-in ')) {
+                window.checkSignIn = undefined;
+                void bridge.server({ action: 'signIn', address: step.slice(8) || undefined })
+                    .then((status) => (window.checkSignIn = JSON.stringify(status)));
+                return 'ok';
+            }
+            if (step.startsWith('open-offer ')) {
+                const { origin, offer } = JSON.parse(step.slice(11));
+                return await bridge.openLink(origin + '/agents/link#offer=' + btoa(JSON.stringify(offer)));
+            }
+            if (step.startsWith('get ')) return JSON.stringify(await api('GET', step.slice(4)));
+            if (step.startsWith('press ')) return click(visible(step.slice(6)));
             return 'failed';
+        }
     }
 };

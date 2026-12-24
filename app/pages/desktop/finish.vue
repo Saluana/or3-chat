@@ -3,7 +3,10 @@
         <p role="status" aria-live="polite" class="text-base leading-6 text-balance">
             {{ failed ? 'Signing in didn’t finish.' : 'Signing in.' }}
         </p>
-        <UButton v-if="failed" block size="touch" color="neutral" variant="outline" @click="again">Try again</UButton>
+        <template v-if="failed">
+            <UButton block size="touch" color="neutral" variant="outline" @click="again">Try again</UButton>
+            <UButton block size="touch" color="neutral" variant="ghost" @click="here">Sign in here instead</UButton>
+        </template>
     </PlainCard>
 </template>
 
@@ -35,10 +38,12 @@ function again() {
     if (mac?.signIn) mac.signIn();
     else void navigateTo('/welcome');
 }
+/** The server's own sign-in, in this window. */
+const here = () => window.location.replace('/');
 onMounted(async () => {
     const handed = await findThisMac(window)?.takeSignIn?.().catch(() => null);
     // Reloaded, or opened by hand: there is nothing to finish.
-    if (!handed) return void window.location.replace('/');
+    if (!handed) return void here();
     try {
         const { ticket } = await $fetch<{ ticket?: string }>('/api/desktop/session', {
             method: 'POST', headers: { 'x-or3-desktop-intent': 'sign-in' }, body: handed, retry: 0, timeout: 20_000,

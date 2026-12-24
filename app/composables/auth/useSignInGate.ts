@@ -9,6 +9,7 @@ import { useRuntimeConfig, useToast } from '#imports';
 import { useLocalWorkspaceSession } from '~/composables/auth/useLocalWorkspaceSession';
 import { isMobile } from '~/state/global';
 import { resolveAuthUiAdapter } from '~/core/auth-ui/registry';
+import { findThisMac } from '../../../packages/agent-link/src/providers/this-mac/device';
 import { useOverlay } from '@nuxt/ui/composables/useOverlay';
 
 export const SIGN_IN_PROMPT = 'Sign in to start chatting';
@@ -52,6 +53,9 @@ export function useSignInGate() {
     }
 
     function promptSignIn(): void {
+        // The Mac app signs in through the normal browser, where Google and passkeys work.
+        const mac = findThisMac(window);
+        if (mac?.signIn) return mac.signIn();
         const adapter = resolveAuthUiAdapter(String(config.public.authProvider));
         if (adapter?.openSignIn) {
             adapter.openSignIn();

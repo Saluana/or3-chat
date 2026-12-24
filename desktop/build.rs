@@ -5,6 +5,8 @@ fn main() {
     for file in [
         "src/native.m",
         "src/connector.m",
+        "src/server.m",
+        "src/workspace.m",
         "src/shell.h",
         "src/test.m",
     ] {
@@ -13,7 +15,7 @@ fn main() {
     for name in ["OR3_UPDATE_URL", "OR3_UPDATE_PUBLIC_KEY"] {
         println!("cargo:rerun-if-env-changed={name}");
     }
-    for file in ["native", "connector"] {
+    for file in ["native", "connector", "server", "workspace"] {
         let output = format!("{}/{file}.o", env::var("OUT_DIR").unwrap());
         let mut clang = Command::new("xcrun");
         clang.args([
@@ -42,7 +44,14 @@ fn main() {
             .success());
         println!("cargo:rustc-link-arg={output}");
     }
-    for framework in ["ServiceManagement", "UserNotifications", "WebKit", "AppKit"] {
+    for framework in [
+        "AuthenticationServices",
+        "LocalAuthentication",
+        "ServiceManagement",
+        "UserNotifications",
+        "WebKit",
+        "AppKit",
+    ] {
         println!("cargo:rustc-link-lib=framework={framework}");
     }
 }

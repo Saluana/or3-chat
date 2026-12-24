@@ -1,6 +1,7 @@
 /** The Mac app's screens against the pretend computer, over the pretend bridge. */
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils';
+import { enableAutoUnmount, flushPromises, mount, type VueWrapper } from '@vue/test-utils';
+import type { Component } from 'vue';
 import { createMemoryHistory, createRouter } from 'vue-router';
 import { DESKTOP_BRIDGE_KEY, type LinkOffer } from '../../../../packages/agent-link/src/contract';
 import { pretendDesktop, pretendInstaller, PretendConnector, type PretendDesktop } from '../../../../packages/agent-link/test-kit';
@@ -9,6 +10,7 @@ import { createAgentSession, setAgentSession } from '~/composables/agents/useAge
 import AgentTrustedDevicesPanel from '~/components/agents/AgentTrustedDevicesPanel.vue';
 import AgentConnectCard from '~/components/agents/AgentConnectCard.vue';
 import DesktopAgentList from '../DesktopAgentList.vue';
+import DesktopScreen from '../DesktopScreen.vue';
 import DesktopSettings from '../DesktopSettings.vue';
 import { offerStartAtLogin } from '../loginOffer';
 import { registerDesktopApp } from '../register';
@@ -71,6 +73,13 @@ async function mac(options: ConstructorParameters<typeof PretendConnector>[0] = 
     setAgentSession(session);
     await session.connect();
     return { host, bridge, session };
+}
+/** On its own route, as the app shows it. */
+function mountIn(component: Component, hash = '') {
+    const history = createMemoryHistory();
+    history.replace(SCREEN_PATH + hash);
+    const router = createRouter({ history, routes: [{ path: '/:any(.*)*', component }] });
+    return mount(component, { global: { stubs, plugins: [router] } });
 }
 /** The pretend computer answers after real timers, so wait for the screen instead of guessing. */
 const see = (check: () => unknown) => vi.waitFor(check, { timeout: 4000, interval: 10 });
@@ -285,24 +294,120 @@ describe('linking and devices', () => {
 });
 
 describe('Mac app settings', () => {
-    it('saves a switch and refuses a site that isn’t https', async () => {
+    it('saves a switch', async () => {
         const { bridge } = await mac();
-        const wrapper = mount(DesktopSettings, { global: { stubs } });
+        const wrapper = mountIn(DesktopSettings);
         await see(() => expect(wrapper.find('[data-setting=startAtLogin]').exists()).toBe(true));
         await wrapper.get('[data-setting=startAtLogin]').trigger('click');
         await see(async () => expect((await bridge.settings()).startAtLogin).toBe(true));
-        await wrapper.get('[data-advanced]').trigger('click');
-        const site = wrapper.get('input');
-        await site.setValue('http://plain.example');
-        await site.trigger('blur');
-        await flushPromises();
-        expect(wrapper.get('[role=alert]').text()).toContain('https://');
-        await site.setValue('chat.example.org/some/path');
-        await site.trigger('blur');
-        await see(async () => expect((await bridge.settings()).siteOrigin).toBe('https://chat.example.org'));
-        await site.setValue('http://localhost:3000/chat');
-        await site.trigger('blur');
-        await see(async () => expect((await bridge.settings()).siteOrigin).toBe('http://localhost:3000'));
+    });
+
+    it('signs in, names the server, and removes it again', async () => {
+        const { bridge } = await mac();
+        const wrapper = mountIn(DesktopSettings);
+        await see(() => expect(wrapper.find('[data-sign-in]').exists()).toBe(true));
+        expect(wrapper.text()).toContain('No account');
+        await wrapper.get('[data-sign-in]').trigger('click');
+        await see(() => expect(wrapper.find('[data-forget-server]').exists()).toBe(true));
+        expect(wrapper.text()).toContain('or3.example');
+        await wrapper.get('[data-forget-server]').trigger('click');
+        await see(() => expect(wrapper.find('[data-sign-in]').exists()).toBe(true));
+        expect(bridge.asked.map(item => item.action)).toContain('forget');
+    });
+});
+
+describe('the first screen and the server', () => {
+    const open = async (hash = '', prepare?: (bridge: PretendDesktop) => void | Promise<void>) => {
+        const { bridge } = await mac();
+        await prepare?.(bridge);
+        return { bridge, wrapper: mountIn(DesktopScreen, hash) };
+    };
+    const title = (wrapper: VueWrapper) => wrapper.get('h1').text();
+
+    it('asks one question once, and works without an account', async () => {
+        const { bridge, wrapper } = await open();
+        await see(() => expect(title(wrapper)).toBe('Welcome to OR3'));
+        expect(wrapper.find('[data-settings]').exists()).toBe(false);
+        await wrapper.get('[data-without-account]').trigger('click');
+        await see(() => expect(title(wrapper)).toBe('Chat with the AI agents on this Mac'));
+        expect(bridge.asked.every(item => item.action === 'status')).toBe(true);
+        wrapper.unmount();
+        await see(() => expect(title(mountIn(DesktopScreen))).toBe('Chat with the AI agents on this Mac'));
+    });
+
+    it('signs in from the first screen and leads back to the workspace', async () => {
+        const { bridge, wrapper } = await open();
+        await see(() => expect(wrapper.find('[data-sign-in]').exists()).toBe(true));
+        await wrapper.get('[data-sign-in]').trigger('click');
+        await see(() => expect(wrapper.find('[data-workspace]').exists()).toBe(true));
+        expect(wrapper.get('[data-workspace]').text()).toBe('or3.example');
+        await see(() => expect(wrapper.get('[data-chats]').text()).toBe('Chats on this Mac'));
+        await wrapper.get('[data-workspace]').trigger('click');
+        await see(() => expect(bridge.asked.map(item => item.action)).toContain('open'));
+    });
+
+    it('says what is wrong with an address, one sentence each', async () => {
+        const { bridge, wrapper } = await open('#or3-mac=server', bridge => {
+            bridge.servers.set('https://plain.example', { old: false, problem: 'insecure' });
+            bridge.servers.set('https://shop.example', { old: false, problem: 'not_or3' });
+            bridge.servers.set('https://old.example', { old: false, problem: 'moved', movedTo: 'https://new.example' });
+            bridge.servers.set('https://new.example', { name: 'New', old: false });
+        });
+        const attempt = async (address: string, says: string) => {
+            await wrapper.get('input').setValue(address);
+            await wrapper.get('form').trigger('submit');
+            await see(() => expect(wrapper.get('[role=alert]').text()).toBe(says));
+        };
+        await see(() => expect(wrapper.find('input').exists()).toBe(true));
+        await attempt('???', 'That isn’t an address. Try something like chat.example.com.');
+        await attempt('nobody.example', 'Can’t reach nobody.example.');
+        await attempt('plain.example', 'plain.example has no secure connection, so OR3 won’t use it.');
+        await attempt('shop.example', 'OR3 isn’t running at shop.example.');
+        await attempt('old.example', 'old.example now sends people to new.example.');
+        expect(bridge.asked.some(item => item.action === 'signIn')).toBe(false);
+        await wrapper.get('[data-use-moved]').trigger('click');
+        await see(async () => expect((await bridge.settings()).siteOrigin).toBe('https://new.example'));
+        await see(() => expect(title(wrapper)).toBe('Chat with the AI agents on this Mac'));
+    });
+
+    it('can be stopped while the browser is open', async () => {
+        let finish!: () => void;
+        const { bridge, wrapper } = await open('', bridge => {
+            const real = bridge.server;
+            bridge.server = async request => {
+                if (request?.action === 'signIn') await new Promise<void>(resolve => (finish = resolve));
+                return real(request);
+            };
+        });
+        await see(() => expect(wrapper.find('[data-sign-in]').exists()).toBe(true));
+        await wrapper.get('[data-sign-in]').trigger('click');
+        await see(() => expect(wrapper.get('[role=status]').text()).toBe('Finish signing in in your browser.'));
+        await wrapper.get('[data-cancel-sign-in]').trigger('click');
+        await see(() => expect(wrapper.find('[data-sign-in]').exists()).toBe(true));
+        expect(bridge.asked.at(-1)).toEqual({ action: 'cancel' });
+        finish();
+    });
+
+    it('offers the agents when the server can’t be reached, and never an empty workspace', async () => {
+        const { bridge, wrapper } = await open('#or3-mac=offline', async bridge => {
+            await bridge.server({ action: 'signIn' });
+            bridge.setProblem('unreachable');
+            bridge.servers.set('https://or3.example', { old: false, problem: 'unreachable' });
+        });
+        await see(() => expect(title(wrapper)).toBe('Can’t reach or3.example'));
+        await wrapper.get('[data-try-server]').trigger('click');
+        await see(() => expect(wrapper.get('[role=alert]').text()).toBe('It still doesn’t answer.'));
+        await wrapper.get('[data-open-agents]').trigger('click');
+        await see(() => expect(title(wrapper)).toBe('Chat with the AI agents on this Mac'));
+        expect(bridge.asked.some(item => item.action === 'open')).toBe(false);
+    });
+
+    it('says when a server is too old for agents', async () => {
+        const { wrapper } = await open('#or3-mac=agents', async bridge => {
+            bridge.servers.set('https://or3.example', { name: 'OR3', old: true });
+            await bridge.server({ action: 'signIn' });
+        });
+        await see(() => expect(wrapper.text()).toContain('Update your OR3 server to use agents at or3.example.'));
     });
 });
 

@@ -1,8 +1,10 @@
 // A test-only app. The release app never reads these test flags or loads check.js.
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, copyFileSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 
@@ -47,8 +49,8 @@ async function waitFor(condition, seconds = 15) {
     }
     throw Error('Timeout in app check');
 }
-async function run(seconds, extra = {}, check) {
-    const task = launch(executable, [], { ...extra, OR3_TEST_SECONDS: String(seconds) }, true);
+async function run(seconds, extra = {}, check, args = []) {
+    const task = launch(executable, args, { ...extra, OR3_TEST_SECONDS: String(seconds) }, true);
     const outcome = once(task, 'exit', { signal: AbortSignal.timeout((seconds + 20) * 1000) });
     if (check) await check(task);
     const [code] = await outcome;
@@ -69,7 +71,8 @@ try {
         ].join('\n'));
         const relay = launch(resolve(binary), ['--dev', '--config-path', config]);
         await once(relay, 'spawn');
-        const result = await run(26, { OR3_AGENT_RELAY_URL: 'http://127.0.0.1:26471/' });
+        const result = await run(26, { OR3_AGENT_RELAY_URL: 'http://127.0.0.1:26471/' }, undefined,
+            ['-siteOrigin', 'http://127.0.0.1:26472']);
         assert.ok(active.has(relay), 'Local relay exited early');
         assert.match(result, /CHECK result ok/);
         assert.match(result, /CHECK link #or3-mac=link/);
@@ -167,4 +170,8 @@ try {
     for (const child of active) child.kill('SIGTERM');
     if (active.size) await delay(1500);
     rmSync(root, { recursive: true, force: true });
+    // Settings for this folder are kept under its hash, in macOS's own place for them.
+    const settings = 'net.or3.check.' + createHash('sha256').update(data).digest('hex').slice(0, 12);
+    try { execFileSync('defaults', ['delete', settings], { stdio: 'ignore' }); } catch { /* Never written. */ }
+    rmSync(join(homedir(), 'Library/Preferences', settings + '.plist'), { force: true });
 }

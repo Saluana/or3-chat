@@ -197,6 +197,8 @@ test('the desktop bridge installs an agent only after the shell agrees', async (
     bridge.crash();
     assert.equal(ended, 1);
     await assert.rejects(bridge.openLink('http://example.com'));
-    await assert.rejects(bridge.settings({ siteOrigin: 'file:///etc' }));
+    await assert.rejects(bridge.settings({ siteOrigin: 'https://or3.example' } as never), 'only signing in changes the server');
+    assert.equal((await bridge.server({ action: 'signIn', address: 'nowhere.example' })).problem, 'unreachable');
+    assert.deepEqual(await bridge.server({ action: 'signIn' }), { origin: 'https://or3.example', name: 'OR3', old: false, inUse: true });
     assert.equal((await bridge.settings({ keepAwake: false })).keepAwake, false);
 });
