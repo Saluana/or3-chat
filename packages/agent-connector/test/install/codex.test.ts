@@ -9,7 +9,7 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
-import { after, afterEach, before, beforeEach, describe, it } from 'node:test';
+import { after, afterEach, before, beforeEach, describe, it, mock } from 'node:test';
 
 import { agentSearchPath } from '../../src/catalog/agent-path.ts';
 import { detectLocalAgents } from '../../src/catalog/detector.ts';
@@ -237,6 +237,22 @@ describe('when something goes wrong', () => {
         write(npm, `console.error('npm error code ENOSPC'); process.exit(1)`);
         assert.match(await failure(run(installer(sourceFor('2.17.0'), { npmCliPath: npm }))), /free space/);
         nothingInstalled();
+    });
+
+    it('says the disk is full when writing fails, and leaves nothing behind', async () => {
+        const writeFile = fs.writeFileSync;
+        const codex = installer(sourceFor('2.17.0'));
+        const full = mock.method(fs, 'writeFileSync', (...args: Parameters<typeof writeFile>) => {
+            if (typeof args[0] === 'number') throw Object.assign(new Error('write failed'), { code: 'ENOSPC' });
+            writeFile(...args);
+        });
+        try {
+            assert.match(await failure(run(codex)), /free space/);
+        } finally {
+            full.mock.restore();
+        }
+        nothingInstalled();
+        assert.equal((await run(codex)).phase, 'needs_sign_in');
     });
 
     it('says so when it may not write', { skip: process.getuid?.() === 0 }, async () => {

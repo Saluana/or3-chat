@@ -5,6 +5,7 @@
 
 import { createHash, randomBytes } from 'node:crypto';
 import fs from 'node:fs';
+import net from 'node:net';
 import path from 'node:path';
 
 import { InstallError } from '../../../agent-link/src/contract/index.ts';
@@ -67,6 +68,8 @@ const STAGES: Array<{ name: string; phase: InstallReport['phase']; sentence: str
 const STAGE_TIMEOUT_MS = 45 * 60 * 1000;
 const SCRIPT_LIMIT = 1024 * 1024;
 const LAUNCHERS = ['hermes', 'hermes-agent', 'hermes-acp'];
+/** Fixed by OpenAI's sign-in, so Hermes can't use another. */
+const SIGN_IN_PORT = 1455;
 
 export interface HermesOptions {
     source?: HermesSource;
@@ -74,6 +77,8 @@ export interface HermesOptions {
     download?: (url: string, signal: AbortSignal) => Promise<Uint8Array>;
     pollMs?: number;
     handOverTimeoutMs?: number;
+    /** Where ChatGPT's sign-in page sends the browser back to. Replaced in tests. */
+    signInPort?: number;
 }
 
 export interface HermesInstaller extends AgentInstaller {
@@ -81,6 +86,14 @@ export interface HermesInstaller extends AgentInstaller {
     recover(): Promise<void>;
     /** Sign in with ChatGPT in the browser, with Hermes's own command. No terminal needed. */
     signIn(report: (report: InstallReport) => void, signal: AbortSignal): Promise<void>;
+}
+
+function portFree(port: number): Promise<boolean> {
+    return new Promise((resolve) => {
+        const server = net.createServer();
+        server.once('error', () => resolve(false));
+        server.listen(port, '127.0.0.1', () => server.close(() => resolve(true)));
+    });
 }
 
 async function download(url: string, signal: AbortSignal): Promise<Uint8Array> {
@@ -286,24 +299,17 @@ export function createHermesInstaller(options: InstallerOptions = {}, hermes: He
         const program = findOwnProgram(context, 'hermes');
         if (!program) throw new InstallError(SENTENCES.changed);
         const failed = 'Sign-in didn’t finish. Try again, or sign in from the Hermes app.';
-        const elsewhere = new AbortController();
-        const run = (args: string[], timeoutMs: number, onLine?: (line: string) => void) =>
-            runProgram(program, args, {
-                cwd: homeDir,
-                env: hermesEnv(),
-                signal: AbortSignal.any([signal, elsewhere.signal]),
-                timeoutMs,
-                onLine,
-            });
+        const run = (args: string[], timeoutMs: number) =>
+            runProgram(program, args, { cwd: homeDir, env: hermesEnv(), signal, timeoutMs });
+        // With the port taken, Hermes falls back to typing a code, which OR3 can't show. Its output
+        // only arrives when it ends, so look before starting it.
+        if (!(await portFree(hermes.signInPort ?? SIGN_IN_PORT))) {
+            throw new InstallError('Another sign-in is open on this computer. Finish it, then try again.');
+        }
         report({ phase: 'needs_sign_in', sentence: 'Finish signing in to ChatGPT in your browser.' });
         try {
             // Its output holds the sign-in address, so none of it is kept or logged.
-            const result = await run(['auth', 'add', 'openai-codex', '--browser', '--label', 'OR3'], 6 * 60_000, (line) => {
-                // With the sign-in port taken it falls back to typing a code, which OR3 can't show.
-                if (line.includes('/codex/device')) {
-                    elsewhere.abort(new InstallError('Another sign-in is open on this computer. Finish it, then try again.'));
-                }
-            });
+            const result = await run(['auth', 'add', 'openai-codex', '--browser', '--label', 'OR3'], 6 * 60_000);
             if (result.code !== 0) throw new InstallError(failed);
             const read = async (key: string) => {
                 const got = await run(['config', 'get', key], 60_000);

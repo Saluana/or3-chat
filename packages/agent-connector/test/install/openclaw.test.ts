@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, it } from 'node:test';
+import { afterEach, beforeEach, describe, it, mock } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 import { createOpenClawInstaller, OPENCLAW_DOWNLOAD_PAGE } from '../../src/install/openclaw.ts';
@@ -159,6 +159,105 @@ describe('adding OR3 to OpenClaw', () => {
         }
     });
 
+    const extensions = () => fs.mkdirSync(path.join(dir(), 'extensions'));
+    const backups = () => {
+        const folder = process.platform === 'darwin'
+            ? path.join(box.home, 'Library', 'Application Support', 'OR3', 'agents', 'openclaw', 'backups')
+            : path.join(box.home, '.local', 'share', 'or3', 'agents', 'openclaw', 'backups');
+        return fs.existsSync(folder) ? fs.readdirSync(folder).map((name) => path.join(folder, name)) : [];
+    };
+
+    it('keeps a private copy of the settings from before', async () => {
+        setUp();
+        await run(installer());
+        const [backup, ...more] = backups();
+        assert.deepEqual(more, []);
+        assert.equal(fs.readFileSync(backup!, 'utf8'), ORIGINAL);
+        assert.equal(fs.statSync(backup!).mode & 0o077, 0);
+    });
+
+    it('leaves a settings file linked from elsewhere as a link, after a failure and after removal', async () => {
+        installOpenClaw();
+        const kept = path.join(box.home, 'dotfiles', 'openclaw.json');
+        write(kept, ORIGINAL, 0o600);
+        fs.chmodSync(kept, 0o640);
+        fs.mkdirSync(dir());
+        fs.symlinkSync(kept, config());
+        extensions();
+        const before = picture(box.home).filter((line) => /^(dotfiles|\.openclaw)/.test(line));
+        const now = () => picture(box.home).filter((line) => /^(dotfiles|\.openclaw)/.test(line));
+
+        write(path.join(box.home, 'broken'), '');
+        await failure(run(installer()));
+        assert.deepEqual(now(), before);
+
+        fs.rmSync(path.join(box.home, 'broken'));
+        const openclaw = installer();
+        await run(openclaw);
+        await openclaw.remove();
+        assert.deepEqual(now(), before);
+    });
+
+    it('brings an older OR3 plugin back as it was when updating it fails', async () => {
+        setUp();
+        write(path.join(dir(), 'extensions', 'or3-runs', 'package.json'), '{"version":"0.0.1"}');
+        write(path.join(dir(), 'extensions', 'or3-runs', 'old.js'), 'old');
+        const before = picture(dir());
+        write(path.join(box.home, 'broken'), '');
+        await failure(run(installer()));
+        assert.deepEqual(picture(dir()), before);
+        assert.doesNotMatch(calls(), /uninstall/);
+    });
+
+    it('says the disk is full and changes nothing when the backup can’t be written', async () => {
+        setUp();
+        const before = picture(dir());
+        const writeFile = fs.writeFileSync;
+        const full = mock.method(fs, 'writeFileSync', (...args: Parameters<typeof writeFile>) => {
+            if (typeof args[0] === 'number') throw Object.assign(new Error('write failed'), { code: 'ENOSPC' });
+            writeFile(...args);
+        });
+        try {
+            assert.match(await failure(run(installer())), /free space/);
+        } finally {
+            full.mock.restore();
+        }
+        assert.deepEqual(picture(dir()), before);
+        assert.doesNotMatch(calls(), /plugins install/);
+    });
+
+    it('puts everything back when OpenClaw itself runs out of space', async () => {
+        setUp();
+        extensions();
+        const before = picture(dir());
+        nodeProgram(
+            path.join(box.bin, 'openclaw'),
+            OPENCLAW.replace("console.error('that did not work')", "console.error('ENOSPC: no space left on device')"),
+        );
+        write(path.join(box.home, 'fail-config-set'), '');
+        assert.match(await failure(run(installer())), /free space/);
+        assert.deepEqual(picture(dir()), before);
+    });
+
+    it('says so when it may not write', { skip: process.getuid?.() === 0 }, async () => {
+        setUp();
+        extensions();
+        // OpenClaw can't change its own settings.
+        fs.chmodSync(config(), 0o400);
+        const before = picture(dir());
+        assert.match(await failure(run(installer())), /allowed to write/);
+        assert.deepEqual(picture(dir()), before);
+
+        // OR3 can't write its backup.
+        fs.chmodSync(config(), 0o600);
+        const own = path.join(box.home, process.platform === 'darwin' ? 'Library/Application Support' : '.local/share');
+        fs.rmSync(own, { recursive: true });
+        fs.mkdirSync(own, { mode: 0o500 });
+        const unchanged = picture(dir());
+        assert.match(await failure(run(installer())), /allowed to write/);
+        assert.deepEqual(picture(dir()), unchanged);
+    });
+
     it('undoes an install a crash cut short', async () => {
         setUp();
         const openclaw = installer();
@@ -199,9 +298,56 @@ describe('adding OR3 to OpenClaw', () => {
         assert.deepEqual(opened, [OPENCLAW_DOWNLOAD_PAGE]);
         assert.ok(fs.existsSync(path.join(dir(), 'extensions', 'or3-runs')));
     });
+
+    it('finds an OpenClaw that appears in a folder that wasn’t there before', async () => {
+        const later = path.join(box.home, '.npm-global', 'bin');
+        const openclaw = installer({
+            openLink: async () => {
+                setTimeout(() => {
+                    nodeProgram(path.join(later, 'openclaw'), OPENCLAW);
+                    write(config(), ORIGINAL);
+                }, 50);
+            },
+            // As the app does: look for new program folders.
+            onChanged: () => {
+                if (fs.existsSync(later) && !box.env.PATH!.includes(later)) box.env.PATH = `${later}:${box.env.PATH}`;
+            },
+        });
+        assert.equal((await run(openclaw)).phase, 'ready');
+    });
+
+    it('stops waiting when cancelled, or after a long time, and changes nothing', async () => {
+        const controller = new AbortController();
+        const job = run(installer({ openLink: async () => void setTimeout(() => controller.abort(), 50) }), {
+            signal: controller.signal,
+        });
+        await assert.rejects(job, { name: 'AbortError' });
+        const impatient = createOpenClawInstaller(
+            { env: box.env, homeDir: box.home, openclawPackageDir: PLUGIN, openLink: async () => {} },
+            { pollMs: 10, handOverTimeoutMs: 30 },
+        );
+        assert.match(await failure(run(impatient)), /still waiting for OpenClaw/);
+        assert.equal(fs.existsSync(dir()), false);
+    });
 });
 
 describe('removing OR3’s plugin', () => {
+    it('keeps settings changed before an update, too', async () => {
+        setUp();
+        await run(installer());
+        const changed = JSON.parse(fs.readFileSync(config(), 'utf8'));
+        write(config(), JSON.stringify({ ...changed, mine: 1 }));
+        // A newer plugin in the app, as far as the installer can tell.
+        write(path.join(dir(), 'extensions', 'or3-runs', 'package.json'), '{"version":"0.0.1"}');
+        const openclaw = installer();
+        assert.equal((await run(openclaw)).plan.kind, 'update');
+        await openclaw.remove();
+        const after = JSON.parse(fs.readFileSync(config(), 'utf8'));
+        assert.equal(after.mine, 1);
+        assert.equal(after.channels?.or3, undefined);
+        assert.equal(fs.existsSync(path.join(dir(), 'extensions', 'or3-runs')), false);
+    });
+
     it('leaves OpenClaw byte for byte as it was', async () => {
         setUp();
         fs.mkdirSync(path.join(dir(), 'extensions'));

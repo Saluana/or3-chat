@@ -49,7 +49,7 @@ export interface OpenClawInstaller extends AgentInstaller {
 
 interface OpenClawState {
     /** Set while an install is under way. */
-    pending?: { backup: string; configPath: string; hadPlugin: boolean; lastHash: string };
+    pending?: { backup: string; configPath: string; hadPlugin: boolean; lastHash: string; pluginBackup?: string };
     /** OR3 put the plugin there, so removing OR3 takes it out again. */
     added?: boolean;
     backup?: string;
@@ -69,6 +69,14 @@ const sleep = (ms: number, signal: AbortSignal) =>
         const timer = setTimeout(() => (done(), resolve()), ms);
         signal.addEventListener('abort', onAbort, { once: true });
     });
+
+/** Put a backup back, keeping the file's permissions and, for settings linked from elsewhere, the link. */
+function restoreFile(file: string, backup: string): void {
+    const target = fs.existsSync(file) ? fs.realpathSync(file) : file;
+    const mode = fs.existsSync(target) ? fs.statSync(target).mode & 0o777 : 0o600;
+    writeFileAtomic(target, fs.readFileSync(backup), mode);
+    fs.chmodSync(target, mode);
+}
 
 const fileHash = (file: string): string => {
     try {
@@ -127,10 +135,12 @@ export function createOpenClawInstaller(options: InstallerOptions = {}, openclaw
         return result;
     }
 
+    const pluginDir = path.join(stateDir, 'extensions', PLUGIN_ID);
+
     /** Version of the OR3 plugin in this profile, when it is one OpenClaw copied in. */
     function installedVersion(): string | undefined {
         try {
-            const file = path.join(stateDir, 'extensions', PLUGIN_ID, 'package.json');
+            const file = path.join(pluginDir, 'package.json');
             return String(JSON.parse(fs.readFileSync(file, 'utf8')).version);
         } catch {
             return undefined;
@@ -197,9 +207,13 @@ export function createOpenClawInstaller(options: InstallerOptions = {}, openclaw
         if (!pending.hadPlugin && findOwnProgram(context, 'openclaw')) {
             await cli(['plugins', 'uninstall', PLUGIN_ID, '--force']).catch(() => undefined);
         }
-        if (untouched && fs.existsSync(pending.backup)) {
-            writeFileAtomic(pending.configPath, fs.readFileSync(pending.backup));
+        // A plugin that was there before comes back as it was.
+        if (pending.pluginBackup && fs.existsSync(pending.pluginBackup)) {
+            removeTree(pluginDir);
+            fs.cpSync(pending.pluginBackup, pluginDir, { recursive: true, verbatimSymlinks: true });
+            removeTree(pending.pluginBackup);
         }
+        if (untouched && fs.existsSync(pending.backup)) restoreFile(pending.configPath, pending.backup);
         const { pending: _done, ...rest } = state();
         save(rest);
     }
@@ -238,7 +252,10 @@ export function createOpenClawInstaller(options: InstallerOptions = {}, openclaw
         const hadPlugin = installedVersion() !== undefined;
         const backup = path.join(root, 'backups', `openclaw-${new Date().toISOString().replaceAll(':', '-')}.json`);
         writeFileAtomic(backup, fs.readFileSync(configPath));
-        const pending = { backup, configPath, hadPlugin, lastHash: fileHash(configPath) };
+        const pluginBackup = hadPlugin ? backup.replace(/\.json$/, '-plugin') : undefined;
+        if (pluginBackup) fs.cpSync(pluginDir, pluginBackup, { recursive: true, verbatimSymlinks: true });
+        const lastHash = fileHash(configPath);
+        const pending = { backup, configPath, hadPlugin, lastHash, pluginBackup };
         save({ ...before, pending });
 
         const step = async (args: string[]) => {
@@ -283,9 +300,11 @@ export function createOpenClawInstaller(options: InstallerOptions = {}, openclaw
             signal.throwIfAborted();
             throw installFailure(error);
         }
+        if (pluginBackup) removeTree(pluginBackup);
         const added = before.added || !hadPlugin;
-        // The first backup is the one from before OR3, and the one removal should restore.
-        const original = before.backup && fs.existsSync(before.backup) ? before.backup : backup;
+        // The first backup is the one from before OR3, and the one removal should restore. It is out of
+        // date once the settings have changed since OR3 last left them: removal then only takes the plugin out.
+        const original = !before.added ? backup : before.installedHash === lastHash ? before.backup : undefined;
         save({ added, backup: original, configPath, installedHash: fileHash(configPath) });
 
         const restart =
@@ -338,7 +357,7 @@ export function createOpenClawInstaller(options: InstallerOptions = {}, openclaw
                 if (result.code !== 0) {
                     throw new InstallError('OR3 couldn’t remove its plugin from OpenClaw. Try again.');
                 }
-                if (untouched && backup && fs.existsSync(backup)) writeFileAtomic(configPath, fs.readFileSync(backup));
+                if (untouched && backup && fs.existsSync(backup)) restoreFile(configPath, backup);
             }
             removeTree(root);
             await options.onChanged?.();

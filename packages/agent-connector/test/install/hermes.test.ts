@@ -3,14 +3,18 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
+import http from 'node:http';
+import net from 'node:net';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, it } from 'node:test';
+import { afterEach, beforeEach, describe, it, mock } from 'node:test';
 
 import { detectLocalAgents } from '../../src/catalog/detector.ts';
 import { createHermesInstaller, HERMES_SOURCE } from '../../src/install/hermes.ts';
 import type { HermesOptions } from '../../src/install/hermes.ts';
 import type { InstallerOptions } from '../../src/install/shared.ts';
-import { failure, FAKE_ACP, picture, run, sandbox, write, type Sandbox } from './helpers.ts';
+import { AgentApi } from '../../src/server/agent-api.ts';
+import { JournalStore } from '../../src/storage/index.ts';
+import { failure, FAKE_ACP, listenInRange, picture, run, sandbox, write, type Sandbox } from './helpers.ts';
 
 const SCRIPT = `#!/bin/bash
 agent="\${HERMES_HOME:-$HOME/.hermes}/hermes-agent"
@@ -48,8 +52,8 @@ const [command, action, key, value] = process.argv.slice(2);
 if (command === 'acp') {
     ${FAKE_ACP}
 } else if (command === 'auth') {
-    if (fs.existsSync(path.join(process.env.HOME, 'port-busy'))) {
-        console.log('Open https://auth.openai.com/codex/device and enter the code');
+    fs.appendFileSync(path.join(process.env.HOME, 'auth.log'), process.argv.slice(2).join(' ') + '\\n');
+    if (fs.existsSync(path.join(process.env.HOME, 'auth-waits'))) {
         setTimeout(() => {}, 60000);
     } else {
         fs.writeFileSync(path.join(home, 'auth.json'), '{}');
@@ -64,7 +68,12 @@ if (command === 'acp') {
 `;
 
 let box: Sandbox;
-beforeEach(() => {
+/** A free port stands in for the one ChatGPT's sign-in uses, which may be busy for real. */
+let signInPort: number;
+beforeEach(async () => {
+    const free = net.createServer();
+    signInPort = await listenInRange(free);
+    await new Promise((done) => free.close(done));
     box = sandbox();
     box.env.PATH = `${path.join(box.home, '.local', 'bin')}:${box.env.PATH}`;
     write(path.join(box.home, 'fake-hermes.js'), HERMES);
@@ -81,7 +90,7 @@ const fake: HermesOptions = {
     download: async () => Buffer.from(SCRIPT),
 };
 const installer = (options: InstallerOptions = {}, hermes: HermesOptions = {}) =>
-    createHermesInstaller({ env: box.env, homeDir: box.home, ...options }, { ...fake, ...hermes });
+    createHermesInstaller({ env: box.env, homeDir: box.home, ...options }, { ...fake, signInPort, ...hermes });
 const command = () => path.join(box.home, '.local', 'bin', 'hermes');
 const config = () => JSON.parse(fs.readFileSync(path.join(box.home, '.hermes', 'config.json'), 'utf8'));
 const card = () =>
@@ -124,6 +133,92 @@ describe('installing Hermes', () => {
         assert.match(await failure(run(installer({ freeBytes: () => 10 }))), /free space/);
         write(path.join(box.home, 'fail-python-deps'), 'write error: No space left on device');
         assert.match(await failure(run(installer())), /free space/);
+    });
+
+    const agents = () =>
+        process.platform === 'darwin'
+            ? path.join(box.home, 'Library', 'Application Support', 'OR3', 'agents')
+            : path.join(box.home, '.local', 'share', 'or3', 'agents');
+    /** Nothing left that would run, or that looks like a finished install. */
+    const nothingInstalled = () => {
+        assert.equal(fs.existsSync(command()), false, 'no command');
+        const own = path.join(agents(), 'hermes');
+        assert.deepEqual(
+            fs.existsSync(own) ? fs.readdirSync(own).filter((name) => name !== 'state.json') : [],
+            [],
+            'no leftovers',
+        );
+    };
+
+    it('reports progress that only moves forward', async () => {
+        const { reports } = await run(installer());
+        const progress = reports.flatMap((report) => report.progress ?? []);
+        assert.deepEqual(progress, [...progress].sort((a, b) => a - b));
+        assert.equal(progress.at(-1), 1);
+        assert.ok(progress.length > 8);
+    });
+
+    it('downloads the installer itself and refuses a half, missing or unreachable one', async () => {
+        let fault: 'none' | 'cut' | 'short' | 'missing' = 'cut';
+        const server = http.createServer((_request, response) => {
+            if (fault === 'missing') return void response.writeHead(404).end();
+            if (fault === 'short') return void response.end(SCRIPT.slice(0, 100));
+            response.writeHead(200, { 'content-length': SCRIPT.length });
+            if (fault === 'none') return void response.end(SCRIPT);
+            response.write(SCRIPT.slice(0, 100));
+            setTimeout(() => response.destroy(), 20);
+        });
+        const port = await listenInRange(server);
+        const real = (scriptUrl: string) => installer({}, { download: undefined, source: { ...fake.source!, scriptUrl } });
+        const url = `http://127.0.0.1:${port}/install.sh`;
+        try {
+            for (const [kind, sentence] of [['cut', /internet connection/], ['short', /didn't match/], ['missing', /internet connection/]] as const) {
+                fault = kind;
+                assert.match(await failure(run(real(url))), sentence, kind);
+                nothingInstalled();
+                assert.equal(fs.existsSync(path.join(box.home, 'stages.log')), false, kind);
+            }
+            assert.match(await failure(run(real('http://127.0.0.1:1/install.sh'))), /internet connection/);
+            fault = 'none';
+            assert.equal((await run(real(url))).phase, 'needs_sign_in');
+        } finally {
+            server.closeAllConnections();
+            server.close();
+        }
+    });
+
+    it('says why a stage failed: the connection or the permissions', async () => {
+        for (const [error, sentence] of [
+            ["fatal: unable to access 'https://github.com/': Could not resolve host: github.com", /internet connection/],
+            ['mkdir: /somewhere: Permission denied', /allowed to write/],
+        ] as const) {
+            write(path.join(box.home, 'fail-repository'), error);
+            assert.match(await failure(run(installer())), sentence);
+            nothingInstalled();
+        }
+    });
+
+    it('says the disk is full when writing the installer fails, and Try again works', async () => {
+        const writeFile = fs.writeFileSync;
+        const full = mock.method(fs, 'writeFileSync', (...args: Parameters<typeof writeFile>) => {
+            if (typeof args[0] === 'number') throw Object.assign(new Error('write failed'), { code: 'ENOSPC' });
+            writeFile(...args);
+        });
+        try {
+            assert.match(await failure(run(installer())), /free space/);
+        } finally {
+            full.mock.restore();
+        }
+        nothingInstalled();
+        assert.equal(fs.existsSync(path.join(box.home, 'stages.log')), false);
+        assert.equal((await run(installer())).phase, 'needs_sign_in');
+    });
+
+    it('says so when it may not write', { skip: process.getuid?.() === 0 }, async () => {
+        fs.mkdirSync(path.dirname(agents()), { recursive: true });
+        fs.chmodSync(path.dirname(agents()), 0o500);
+        assert.match(await failure(run(installer())), /allowed to write/);
+        nothingInstalled();
     });
 
     it('refuses while Hermes is running', async () => {
@@ -235,11 +330,52 @@ describe('signing in to Hermes', () => {
         assert.deepEqual(config(), { 'model.default': 'mine', 'model.provider': 'other' });
     });
 
-    it('stops when only a typed code would work', async () => {
+    it('does not start when only a typed code would work', async () => {
         await run(installer());
-        write(path.join(box.home, 'port-busy'), '');
-        const started = Date.now();
-        assert.match(await failure(signIn()), /Another sign-in is open/);
-        assert.ok(Date.now() - started < 10_000);
+        const other = net.createServer().listen(signInPort, '127.0.0.1');
+        await new Promise((done) => other.once('listening', done));
+        try {
+            assert.match(await failure(signIn()), /Another sign-in is open/);
+            assert.equal(fs.existsSync(path.join(box.home, 'auth.log')), false);
+        } finally {
+            other.close();
+        }
+    });
+
+    it('goes from the app’s request to Hermes’s own browser sign-in, and can be cancelled', async () => {
+        await run(installer());
+        const dataDir = path.join(box.root, 'data');
+        const store = new JournalStore({ dataDir, hostName: 'Test' });
+        store.claimForeground();
+        const api = new AgentApi({ store, installers: [installer()] });
+        await api.start();
+        try {
+            store.setToggles({ userEnabled: true });
+            const window = api.connect({ kind: 'owner', from: 'window' });
+            const installs = async () => ((await window.request({ method: 'GET', path: '/api/installs' })).body as any).installs;
+            const ask = (signal?: AbortSignal) =>
+                window.request({ method: 'POST', path: '/api/sign-in', body: { agentKey: 'hermes' }, signal });
+            const started = () => fs.existsSync(path.join(box.home, 'auth.log'));
+
+            write(path.join(box.home, 'auth-waits'), '');
+            const controller = new AbortController();
+            const waiting = ask(controller.signal);
+            while (!started()) await new Promise((done) => setTimeout(done, 10));
+            assert.equal((await installs())[0].sentence, 'Finish signing in to ChatGPT in your browser.');
+            controller.abort();
+            assert.notEqual((await waiting).status, 200);
+            assert.deepEqual(await installs(), []);
+            assert.equal(card().prerequisiteHint, 'Hermes is installed. Sign in to start.');
+
+            fs.rmSync(path.join(box.home, 'auth-waits'));
+            assert.equal((await ask()).status, 200);
+            assert.equal((await installs())[0].phase, 'ready');
+            assert.match(fs.readFileSync(path.join(box.home, 'auth.log'), 'utf8'), /^auth add openai-codex --browser --label OR3$/m);
+            assert.notEqual(card().prerequisiteHint, 'Hermes is installed. Sign in to start.');
+            assert.equal(config()['model.provider'], 'openai-codex');
+        } finally {
+            await api.close();
+            store.close();
+        }
     });
 });
