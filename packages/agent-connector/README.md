@@ -18,7 +18,7 @@ The installed command is `or3-agent-connector`. A private launch file opens OR3 
 | `start [--port NUMBER]` | Reuse the saved loopback port or reopen the running connector. If the saved port is busy, the connector selects a free port. An explicit port replaces the saved port only when available. Changing ports requires a fresh browser link. |
 | `open` | Request another single-use browser launch from the running process. |
 | `start --print-url`, `open --print-url` | Print a two-minute launch URL to a private terminal. Anyone with this URL can exchange it once. |
-| `status` | Show host state, binding IDs and connection states without transcript contents. |
+| `status` | Show whether the connector is running, host state, binding IDs and connection states without transcript contents. |
 | `pause [binding-id]` | Stop one agent or pause the host. Pending decisions close. |
 | `resume` | Clear the host pause. Reconnect offline agents individually. |
 | `unlink [binding-id]` | Disconnect permanently and preserve readable history. |

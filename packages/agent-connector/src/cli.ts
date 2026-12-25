@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { LaunchControl, requestOpen } from './server/launch-control.ts';
+import { LaunchControl, isRunning, requestOpen } from './server/launch-control.ts';
 import { ConnectorRuntime } from './runtime/connector-runtime.ts';
 import { readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -157,6 +157,10 @@ export async function runCli(args: string[], runtime?: AdapterRuntime) {
                 }
                 store.setBindingStatus(LOCAL_OWNER_ID, id, 'disconnected');
                 console.log('Unlinked. Private history and external agent files are preserved.');
+            }
+            if (command === 'status') {
+                process.chdir(dataDir);
+                console.log(await isRunning() ? 'Running.' : 'Not running.');
             }
             const host = store.getHostState();
             console.log(

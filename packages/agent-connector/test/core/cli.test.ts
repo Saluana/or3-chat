@@ -37,7 +37,7 @@ test('offline CLI controls the same host and preserves the private transcript', 
         assert.doesNotMatch(output, /Private (Agent|Thread|Prompt)|nonce|key|token/i);
         return output;
     }
-    assert.match(run('status'), /binding connected/);
+    assert.match(run('status'), /^Not running\.[^]*binding connected/);
     run('pause');
     assert.equal(f.store.getHostState().paused, true);
     run('resume');
@@ -85,6 +85,7 @@ test('open and repeated start issue independent single-use launches over a priva
         await t.waitFor(() => assert.ok(output.includes('#or3-agent=') || child.exitCode !== null), { timeout: 5000 });
         assert.equal(child.exitCode, null, err);
         assert.equal(statSync(join(f.dataDir, 'open.sock')).mode & 0o777, 0o600);
+        assert.match(execFileSync(process.execPath, [cli, 'status'], { env, encoding: 'utf8' }), /^Running\./);
         const urls = [
             output.split('\n')[0],
             ...['open', 'start'].map((command) =>
