@@ -499,6 +499,19 @@ prints a maintenance warning, still exits successfully, and never recreates a
 pending operation or restores old data. Re-run `npx @or3/cloud backup list` to
 inspect what cleanup left behind.
 
+### Disk space and old images
+
+An update is refused before any downtime when the backup filesystem has less
+than 2 GiB free (`backup-filesystem-space-insufficient`), and prints a warning
+below 4 GiB. Free space, then retry. Backups and unused Docker images are the
+usual causes.
+
+After a successful update, the updater removes published OR3 images that no
+container on the host uses. It keeps the new release, the rollback release and
+their operator images, never forces a removal, and never fails the update.
+Restoring an older backup downloads its image again. With
+`OR3_CLOUD_SKIP_PULL=true` every image is kept.
+
 ### Compatibility bridge (managed state schema 1 → 2)
 
 The incarnation candidate **reads** managed `state.json` schemas 1 and 2
