@@ -514,7 +514,7 @@ export function createAgentSession(options: AgentSessionOptions) {
         const turn = state.turns[requestId];
         if (!sent || !turn || ['stored', 'dispatched', 'uncertain'].includes(turn.state)) return;
         sentDrafts.delete(requestId);
-        if (turn.state !== 'failed' || turn.code !== 'text_command_blocked') return;
+        if (turn.state !== 'failed' || !['text_command_blocked', 'session_resume_failed'].includes(turn.code ?? '')) return;
         const attachments = (sent.draft.attachments as { file: File }[])
             .map(attachment => ({ ...attachment, url: makePreviewUrl(attachment.file) }));
         returnDraft(sent.threadId, { ...sent.draft, attachments }, true);
@@ -1372,7 +1372,8 @@ export function createAgentSession(options: AgentSessionOptions) {
             'POST',
             connectorApi.cancelTurn(threadId, turn.requestId),
             {},
-            'Couldn’t ask the agent to stop.'
+            'Couldn’t ask the agent to stop.',
+            { explain: ['agent_still_running'] }
         );
         return result.ok ? { ok: true } : result;
     }
@@ -1604,6 +1605,12 @@ export function createAgentSession(options: AgentSessionOptions) {
         if (!result.ok) return result;
         const next = result.value.thread.id;
         knownAgentThreadIds.add(next);
+        // What the agent never got comes along, for the owner to send.
+        const draft = current(epoch) && drafts.get(threadId);
+        if (draft) {
+            drafts.delete(threadId);
+            setDraft(next, draft);
+        }
         await refresh();
         return current(epoch) ? { ok: true, threadId: next } : { ok: false, error: '' };
     }

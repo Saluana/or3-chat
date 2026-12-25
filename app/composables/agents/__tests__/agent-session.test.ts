@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { watch } from 'vue';
 import { bannerCopy } from '~~/shared/agents/copy';
+import { connectorApi } from '~~/shared/agents/connector-api';
 import { AgentRequestError } from '../agentTransport';
 import { createAgentSession } from '../useAgentSession';
 import { evaluateAgentSendReadiness, checkAgentAttachments } from '../useAgentThreadIsolation';
@@ -341,6 +342,31 @@ describe('agent session', () => {
         expect(connector.calls.find((c) => c.path.endsWith('/fresh-session'))?.body).toEqual({ summaryText: 'We were fixing the fence.' });
         await session.reconnect('binding-1');
         expect(connector.calls.some((c) => c.path === '/api/bindings/binding-1/reconnect')).toBe(true);
+    });
+
+    it('takes a message the agent never got along to the new chat, unsent', async () => {
+        const { session, connector } = await connected();
+        session.state.bindings[0]!.capabilities.attachments.supported = true;
+        const file = new File(['fence'], 'fence.txt', { type: 'text/plain' });
+        const draft = { text: 'Do you remember?', attachments: [{ file, name: 'fence.txt' }], largeTexts: [] };
+        connector.on(`POST /api/threads/${THREAD}/messages`, () => ({ turn: { requestId: 'server-1', state: 'dispatched' } }));
+        const { outcome, requestId } = await session.sendMessage(THREAD, { text: draft.text, files: [file], draft });
+        expect(outcome).toBe('accepted');
+        connector.emit({ ...base, type: 'turn.state', requestId: requestId!, state: 'failed',
+            reason: 'session_resume_failed', seq: 9, eventId: 'lost' });
+        connector.on(`POST /api/threads/${THREAD}/fresh-session`, () => ({ thread: agentThread({ id: 'or3-agent-next' }) }));
+        const sent = connector.calls.filter(c => c.path.endsWith('/messages') && c.method === 'POST').length;
+        await expect(session.freshSession(THREAD)).resolves.toMatchObject({ ok: true });
+        expect(session.draft('or3-agent-next')).toMatchObject({ text: 'Do you remember?', attachments: [{ name: 'fence.txt' }] });
+        expect(session.draft(THREAD)).toBeUndefined();
+        expect(connector.calls.filter(c => c.path.endsWith('/messages') && c.method === 'POST')).toHaveLength(sent);
+    });
+
+    it('says that the agent is still working when it ignored Stop', async () => {
+        const { session, connector } = await connected();
+        const { requestId } = await session.sendMessage(THREAD, { text: 'A long job' });
+        connector.on('POST ' + connectorApi.cancelTurn(THREAD, requestId!), () => { throw new AgentRequestError(409, 'agent_still_running'); });
+        await expect(session.cancelTurn(THREAD)).resolves.toMatchObject({ ok: false, error: expect.stringContaining('has not stopped yet') });
     });
 
     it('tells unavailable detection apart from finding nothing', async () => {

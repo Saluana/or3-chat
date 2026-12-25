@@ -2,7 +2,7 @@ import {
     nextTick, onActivated, onBeforeUnmount, onDeactivated, shallowRef, watch,
     type ComponentPublicInstance, type Ref,
 } from 'vue';
-import { useEventListener } from '@vueuse/core';
+import { useEventListener, useResizeObserver } from '@vueuse/core';
 import type { Or3ScrollViewState } from 'or3-scroll';
 import type { WorkspaceTabScrollState } from '~/core/workspace-tabs/types';
 import { disclosureMotionDuration } from '~/utils/motion';
@@ -196,13 +196,53 @@ export function useChatViewport(
     // anchor memento (which cannot re-anchor reattached rows) does not move it.
     let keptViewRestored = false;
     let retainedScroller: ScrollApi | null = null;
-    useEventListener(() => (scroller.value as { $el?: HTMLElement } | null)?.$el, 'scroll', (event: Event) => {
+    const listElement = () => (scroller.value as { $el?: HTMLElement } | null)?.$el;
+    useEventListener(listElement, 'scroll', (event: Event) => {
         const root = event.currentTarget as HTMLElement;
         if (!root.isConnected) return;
         lastScrollActivityAt = Date.now();
+        if (!holding) rest();
         attachedScrollTop = root.scrollTop;
         attachedAtBottom = root.scrollHeight - root.scrollTop - root.clientHeight <= 2;
     }, { passive: true });
+    // Turn a phone sideways, or drag a window past the phone width, and the sidebar slides in from
+    // the full width. For a moment the list is 0 px wide and the browser forgets how far it was
+    // scrolled. So keep the place from when scrolling last rested, and hold it while the width changes.
+    let place: ReturnType<typeof captureViewState>['scroll'] | undefined;
+    let listWidth: number | undefined;
+    let holding = false;
+    let restTimer: ReturnType<typeof setTimeout> | undefined;
+    function rest(delay = 120) {
+        clearTimeout(restTimer);
+        restTimer = setTimeout(() => {
+            holding = false;
+            const root = listElement();
+            if (viewActive.value && root?.isConnected && root.clientWidth === listWidth) place = captureViewState().scroll;
+        }, delay);
+    }
+    function letGo() {
+        holding = false;
+        clearTimeout(restTimer);
+    }
+    useResizeObserver(listElement, ([entry]) => {
+        const root = entry?.target as HTMLElement | undefined;
+        if (!viewActive.value || !root?.isConnected || root.clientWidth === listWidth) return;
+        const first = listWidth === undefined;
+        listWidth = root.clientWidth;
+        if (first) return;
+        holding = true;
+        rest(250);
+        if (!listWidth) return;
+        // A list that never scrolled was showing its end.
+        if (!place || place.mode === 'bottom') scroller.value?.scrollToBottom?.({ smooth: false });
+        else void scroller.value?.restoreScrollState?.({
+            ...place, anchors: place.anchors?.map(({ key, withinItem, fallbackIndex }) => ({ key, withinItem, index: fallbackIndex })),
+        });
+    });
+    // Whoever scrolls in the meantime is right.
+    for (const event of ['wheel', 'touchmove', 'pointerdown', 'keydown'] as const)
+        useEventListener(listElement, event, () => { if (holding) { letGo(); rest(); } }, { passive: true });
+    onBeforeUnmount(letGo);
     let scrollRestoreRevision = 0;
     const pendingScrollRestores = new Set<() => void>();
     const revealRestoringScroll = shallowRef<() => void>();
@@ -218,6 +258,8 @@ export function useChatViewport(
         keptViewRestored = false;
         retainedScroller = null;
         cancelScrollRestore();
+        place = undefined;
+        letGo();
     }, { flush: 'sync' });
     watch(viewActive, (active) => {
         if (!active) {
