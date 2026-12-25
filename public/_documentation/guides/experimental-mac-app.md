@@ -8,7 +8,7 @@ OR3 for Mac finds the AI agents on your Mac and lets you chat with them. No Term
 
 You need an Apple silicon Mac with macOS 14 or newer.
 
-To build it, you need Xcode, Node 24, npm, Rust and the project's installed dependencies. From the OR3 Chat source folder:
+To build it, you need Xcode 26 or newer, Node 24, npm, Rust and the project's installed dependencies. From the OR3 Chat source folder:
 
 ```sh
 desktop/build.sh
@@ -82,9 +82,9 @@ While OR3 is not in front, it tells you when an agent needs an answer, and when 
 
 ## Settings
 
-Choose **Settings** at the top of the agent screen.
+Choose **Settings** at the top of the agent screen, or press **⌘,**.
 
-- **Start OR3 when you log in.** OR3 also offers this once, after your first reply.
+- **Start OR3 when you log in.** It starts in the menu bar, without opening its window. OR3 also offers this once, after your first reply.
 - **Stay awake while an agent works.** The screen can still turn off. Closing the lid still puts the Mac to sleep.
 - **Update automatically.** There are no published updates yet, so a build you make yourself does not update.
 

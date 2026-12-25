@@ -102,7 +102,9 @@ const switches = computed(() => [
 .desktop-settings__actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
 .desktop-settings__server .desktop-settings__text::after { content: none; }
 .desktop-settings__list { margin: 0; padding: 0; list-style: none; }
-.desktop-settings__list li { position: relative; display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: 0.875rem 0; border-bottom: var(--md-border-width) solid color-mix(in srgb, var(--md-border-color) 55%, transparent); }
+.desktop-settings__list li { position: relative; display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: 0.875rem 0; }
+/* On its own, so the row's round corners don't bend it. */
+.desktop-settings__list li::before { content: ''; position: absolute; inset: auto 0 0; border-bottom: var(--md-border-width) solid color-mix(in srgb, var(--md-border-color) 55%, transparent); }
 .desktop-settings__text::after { content: ''; position: absolute; inset: 0; cursor: pointer; }
 .desktop-settings__text { display: flex; flex-direction: column; min-width: 0; }
 .desktop-settings__label { font-size: 0.9375rem; font-weight: 500; }

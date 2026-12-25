@@ -191,6 +191,7 @@ static BOOL isGoogle(NSURL *url) { return [url.host.lowercaseString isEqual:@"ac
         _web.navigationDelegate = self;
         _web.UIDelegate = self;
         _web.hidden = YES;
+        [_web addObserver:self forKeyPath:@"underPageBackgroundColor" options:0 context:nil];
         [_view addSubview:_web];
         _spinner = [[NSProgressIndicator alloc] initWithFrame:NSMakeRect(38, 38, 24, 24)];
         _spinner.style = NSProgressIndicatorStyleSpinning;
@@ -200,6 +201,15 @@ static BOOL isGoogle(NSURL *url) { return [url.host.lowercaseString isEqual:@"ac
         [_view addSubview:_spinner];
     }
     return self;
+}
+- (void)dealloc {
+    [_web removeObserver:self forKeyPath:@"underPageBackgroundColor"];
+}
+- (NSColor *)colour {
+    return _web.hidden ? nil : _web.underPageBackgroundColor;
+}
+- (void)observeValueForKeyPath:(NSString *)path ofObject:(id)object change:(NSDictionary *)change context:(void *)context {
+    [_ui workspacePainted];
 }
 - (NSURLRequest *)request:(NSString *)path {
     return [NSURLRequest requestWithURL:[NSURL URLWithString:[_origin stringByAppendingString:path]]
@@ -462,6 +472,7 @@ static BOOL isGoogle(NSURL *url) { return [url.host.lowercaseString isEqual:@"ac
     [self dropPipes];
     [_spinner stopAnimation:nil];
     _web.hidden = NO;
+    [_ui workspacePainted];
     _loaded = YES;
 }
 - (void)failed:(NSString *)problem {

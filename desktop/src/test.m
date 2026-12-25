@@ -15,7 +15,34 @@ static void snapshot(void) {
                             }];
 }
 
+/// Where the window is, and whether the page starts below a title bar of its own colour that can be read.
+static void checkWindow(int ticks) {
+    NSWindow *window = shell.view.window;
+    if (ticks == 1)
+        NSLog(@"CHECK window %@", NSStringFromRect(window.frame));
+    if (ticks == 3)
+        [window setFrame:NSMakeRect(80, 120, 1000, 700) display:YES];
+    NSArray *pages = @[ @"#fafafa", @"#101418", @"" ];
+    // WebKit takes its time to paint while the screen is locked.
+    if (ticks == 15 || ticks == 17) {
+        BOOL dark = ticks == 17;
+        NSColor *page = [shell.view.underPageBackgroundColor colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+        BOOL same = fabs(window.backgroundColor.redComponent - page.redComponent) < .01 &&
+                    [window.appearance.name isEqual:dark ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua];
+        BOOL follows = [shell.view.effectiveAppearance.name isEqual:NSApp.effectiveAppearance.name];
+        BOOL below = NSHeight(shell.view.frame) == NSHeight(window.contentLayoutRect);
+        NSLog(@"CHECK title bar %@ %@", dark ? @"dark" : @"light",
+              !same ? @"another colour" : !follows ? @"changes the page" : !below ? @"covers the page" : @"ok");
+    }
+    if (ticks >= 13 && ticks <= 17 && ticks % 2)
+        [shell.view callAsyncJavaScript:@"document.documentElement.style.background=document.body.style.background=colour"
+                              arguments:@{@"colour" : pages[(ticks - 13) / 2]}
+                                inFrame:nil
+                         inContentWorld:WKContentWorld.pageWorld
+                      completionHandler:nil];
+}
 static void checkTick(NSTimer *timer, int ticks) {
+    checkWindow(ticks);
     NSString *relay = NSProcessInfo.processInfo.environment[@"OR3_AGENT_RELAY_URL"];
     if (ticks == 6) {
         snapshot();
@@ -35,6 +62,13 @@ static void checkTick(NSTimer *timer, int ticks) {
                      }];
     if (ticks == 12)
         [shell link:nil];
+    if (ticks == 16 && !relay)
+        [NSApp.mainMenu.itemArray.firstObject.submenu performActionForItemAtIndex:2];
+    if (ticks == 18 && !relay)
+        [shell.view evaluateJavaScript:@"location.hash"
+                     completionHandler:^(id value, NSError *error) {
+                         NSLog(@"CHECK settings %@", value);
+                     }];
     if (ticks == 14) {
         [shell.view evaluateJavaScript:@"location.hash"
                      completionHandler:^(id value, NSError *error) {
