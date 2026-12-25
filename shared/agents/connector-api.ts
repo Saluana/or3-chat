@@ -75,9 +75,6 @@ export const connectorApi = {
     sendQueued: (threadId: string, messageId: string) => `/api/threads/${id(threadId)}/queue/${id(messageId)}/send`,
     /** POST {optionId, action, target, answers?, hostGeneration, bindingGeneration} → {approval, queue?, queueRevision?} */
     resolveApproval: (approvalId: string) => `/api/approvals/${id(approvalId)}/resolve`,
-    /** The pairing routes answer 503 until independent transport review finishes. */
-    invitations: () => '/api/devices/invitations',
-    approveInvitation: (invitationId: string) => `/api/devices/invitations/${id(invitationId)}/approve`,
     /** GET → {devices} */
     devices: () => '/api/devices',
     /** PATCH {agentIds?, approvals?, lockReading?} → {device}; DELETE → {ok} */

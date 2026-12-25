@@ -33,8 +33,6 @@ test('every connector route has a class, and an unknown one is refused', async (
     const httpOnly = ['exchange', 'challenge', 'resumeSession', 'session', 'eventTicket', 'events'];
     const covered = new Set<string>();
     for (const [name, build] of Object.entries(connectorApi)) {
-        // Gone from the connector. Only the app's unused pairing calls still name them.
-        if (name === 'invitations' || name === 'approveInvitation') continue;
         const path = (build as (...ids: string[]) => string)('one', 'two');
         const found = ['GET', 'POST', 'PATCH', 'DELETE'].flatMap((method) =>
             [{}, { title: '' }, { permissionId: '' }].flatMap((body) => matchAction(method, path, body) ?? []));
@@ -127,7 +125,7 @@ test('a device sees and hears only the agents shared with it', async (t) => {
     assert.ok(events.length > 0);
     assert.ok(events.every((id) => id === f.thread.id));
     const state = await f.ask('GET', '/api/state');
-    assert.deepEqual([state.bindings.length, state.threads.length, state.devices, state.catalog], [1, 1, [], []]);
+    assert.deepEqual([state.bindings.length, state.threads.length, state.catalog], [1, 1, []]);
     assert.equal((await f.ask('GET', connectorApi.search('private'))).results.every((r: any) => r.thread.id === f.thread.id), true);
     assert.equal((await f.ask('GET', connectorApi.messages(hidden.id))).code, 'agent_not_shared');
     assert.equal((await f.ask('POST', '/api/threads', { bindingId: 'private' }, { signed: true })).code, 'agent_not_shared');

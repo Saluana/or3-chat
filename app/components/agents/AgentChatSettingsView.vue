@@ -300,7 +300,7 @@ async function disconnect() {
                     To pause or disconnect this agent, {{ onComputer.replace('Do', 'do') }}.
                 </p>
                 <div v-else-if="confirmingDisconnect" class="agent-settings__confirm">
-                    <p class="agent-settings__muted">{{ name }}, its sign-in and your files stay as they are.</p>
+                    <p class="agent-settings__muted">{{ name }}, its sign-in and your files stay as they are. Your chats come back when you add it again.</p>
                     <div class="agent-settings__actions">
                         <UButton size="sm" color="error" data-confirm-disconnect :loading="busy" :disabled="busy" @click="disconnect">Disconnect</UButton>
                         <UButton size="sm" color="neutral" variant="ghost" @click="confirmingDisconnect = false">Keep connected</UButton>

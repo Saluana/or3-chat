@@ -67,7 +67,7 @@ export function useAgentPreviews(active: () => boolean = () => true) {
         const last = state.messages[thread.id]?.at(-1);
         if (!last) return draftTitle(thread) || previewText(previews.value.get(thread.id)?.text ?? '');
         if (last.role === 'assistant') {
-            const decision = decisionPreview(state.approvals, last.requestId, last.createdAt, now.value);
+            const decision = decisionPreview(state.approvals, last.requestId, last.createdAt);
             if (decision) return decision;
             if (last.requestId && finished(last.requestId) && state.approvals.some(a =>
                 a.requestId === last.requestId && !a.detached && a.status === 'pending')) return 'Request closed';

@@ -178,10 +178,30 @@ describe('agent session', () => {
         expect(clear.mock.calls).toEqual([[false], [false], [true]]);
     });
 
+    it('makes a page or drawing from an agent download only', async () => {
+        const connector = fakeConnector();
+        const session = createAgentSession({ transport: connector.transport });
+        await session.connect();
+        await session.openThread(THREAD);
+        const request = connector.transport.request;
+        connector.transport.request = (async (method, path, ...rest) => path.includes('/media/')
+            ? { dataBase64: btoa('<p>') } : request(method, path, ...rest)) as typeof request;
+        const typeOf = async (mimeType: string) => {
+            const file = { id: 'file', name: 'file', mimeType, sizeBytes: 3 };
+            session.state.messages[THREAD]!.push({ id: mimeType, media: [file] } as never);
+            return (await session.loadMedia(THREAD, file))?.type;
+        };
+        for (const mimeType of ['text/html', 'image/svg+xml', 'application/xhtml+xml', 'text/xml'])
+            expect(await typeOf(mimeType)).toBe('application/octet-stream');
+        for (const mimeType of ['image/png', 'audio/mpeg', 'video/mp4']) expect(await typeOf(mimeType)).toBe(mimeType);
+    });
+
     it('distinguishes a terminal pause from a paused agent', () => {
         const host = bannerCopy({ kind: 'paused', hostPaused: true }, 'Hermes', 'Mac');
         expect(host.detail).toContain('or3-agent-connector resume');
         expect(host.action?.id).toBe('retry');
+        const inApp = bannerCopy({ kind: 'paused', hostPaused: true }, 'Hermes', 'Mac', true);
+        expect(inApp.detail).toBe('Choose Resume in the menu bar.');
         expect(bannerCopy({ kind: 'paused' }, 'Hermes', 'Mac').action?.id).toBe('resume');
     });
 

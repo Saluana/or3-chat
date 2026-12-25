@@ -321,10 +321,10 @@ test('real simulator streams, deduplicates, resolves typed decisions, cancels, r
         events.some((e) => e.type === 'tool.activity' && e.summary === 'Check the clock' && e.toolName === 'read'),
     );
     assert.equal(store.getThread(owner, thread.id).unreadCount, 1);
-    await api(path, { markRead: true, viewed: true }, 'PATCH');
+    await api(path, { markRead: true }, 'PATCH');
     await wait(await send('[sim:duplicate_delivery]'), 'completed');
     assert.equal(store.listMessages(owner, thread.id).length, 4);
-    assert.equal(store.getThread(owner, thread.id).unreadCount, 0);
+    assert.equal(store.getThread(owner, thread.id).unreadCount, 1);
     const turn = await send('[sim:unanswered_permission]');
     await t.waitFor(() => assert.ok(store.listApprovals(owner).some((a) => a.status === 'pending')));
     const a = store.listApprovals(owner)[0];

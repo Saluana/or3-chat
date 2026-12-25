@@ -75,7 +75,8 @@ export function bannerCopy(
     state: AgentTurnBannerState,
     agentName: string,
     hostName: string,
-    now = Date.now()
+    /** In the Mac app, where there is no command to run. */
+    inApp = false
 ): BannerCopy {
     switch (state.kind) {
         case 'reconnecting':
@@ -83,7 +84,8 @@ export function bannerCopy(
                 action: { id: 'retry', label: 'Retry now' } };
         case 'relink':
             return { tone: 'warning', title: 'Link this browser again',
-                detail: 'Run or3-agent-connector open on this computer. Keep this tab open for your draft.' };
+                detail: inApp ? 'Copy any unsent message, then quit OR3 and open it again.'
+                    : 'Run or3-agent-connector open on this computer. Keep this tab open for your draft.' };
         case 'offline':
             return {
                 tone: 'warning',
@@ -101,8 +103,8 @@ export function bannerCopy(
         case 'paused':
             if (state.hostPaused) return {
                 tone: 'info',
-                title: 'The connector is paused',
-                detail: 'Run or3-agent-connector resume on this computer, then reconnect your agent.',
+                title: inApp ? 'OR3 is paused' : 'The connector is paused',
+                detail: inApp ? 'Choose Resume in the menu bar.' : 'Run or3-agent-connector resume on this computer.',
                 action: { id: 'retry', label: 'Check status' },
             };
             return {

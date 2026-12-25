@@ -273,10 +273,6 @@ export class AcpAdapter implements AgentAdapter {
         return this.capabilities && structuredClone(this.capabilities);
     }
 
-    getAgentInfo(): { name?: string; version?: string } | undefined {
-        return this.agentInfo && { ...this.agentInfo };
-    }
-
     getSessionModels(remoteSessionId: string): string[] {
         return this.sessions.get(remoteSessionId)?.models.map(model => model.id) ?? [];
     }

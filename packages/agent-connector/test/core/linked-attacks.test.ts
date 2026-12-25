@@ -465,6 +465,12 @@ test('typing yes is not a way around the passkey, on any path', async (t) => {
     assert.equal((await tab.send('POST', `${queue}/waiting/send`, f.generations())).code, 'approvals_off');
     for (const text of ['/approve once', '/permissions full', ' /mode bypass', '!ls'])
         assert.equal((await tab.send('POST', f.messages, f.message(text))).code, 'text_command_blocked', text);
+    // An answer the agent didn't wait for goes out as a message, so the same words are refused in one.
+    const asked = f.approval('question');
+    for (const answers of [{ note: '/approve once' }, { picks: ['fine', '/permissions full'] }]) {
+        const { path, body } = decision(f, asked, 'reply');
+        assert.equal((await tab.send('POST', path, { ...body, answers })).code, 'text_command_blocked');
+    }
     assert.equal(f.store.getApproval(owner, a.approvalId).status, 'pending');
     // Anything with more in it is an ordinary message, and a question is answered by sending.
     assert.equal((await tab.send('POST', queue, f.message('yes, but use the other folder'))).status, 200);

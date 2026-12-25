@@ -104,7 +104,6 @@ export function fakeConnector(options: { binding?: AgentBinding; threads?: Agent
         bindings: [options.binding ?? agentBinding()],
         threads: options.threads ?? [agentThread()],
         needsYou: [],
-        devices: [],
         catalog: [],
     };
     const detail: ConnectorThreadDetail = { messages: [], turns: [], approvals: [] };

@@ -17,7 +17,7 @@ Noise from [snow](https://github.com/mcginty/snow) 0.10.3, compiled once to WebA
 
 The first message starts with two plain bytes, version (1) and purpose (1 link, 2 connect). The prologue is `or3-agent-link/1/<link|connect>/<provider>`, so changing either byte, or moving a handshake to another provider, makes it fail. There is no negotiation. In IK the computer waits for one sealed message before it treats the device as present, because a recorded first message can be played again.
 
-Handshakes must finish in 15 seconds. The computer keeps at most 16 unfinished, and closes the rest. Afterwards one changed, missing, repeated or swapped message ends the connection (`secure/channel.ts`).
+Handshakes must finish in 15 seconds. The computer keeps at most 16 unfinished, and closes the rest. The Mac app's own window is counted apart, so strangers can't keep it out. Afterwards one changed, missing, repeated or swapped message ends the connection (`secure/channel.ts`).
 
 ## Keys
 

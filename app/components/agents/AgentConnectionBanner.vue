@@ -3,6 +3,7 @@ import { computed } from 'vue';
 import { useIcon } from '~/composables/useIcon';
 import { bannerCopy } from '~~/shared/agents/copy';
 import type { AgentTurnBannerState } from '~~/shared/agents/types';
+import { agentClientKind } from '~/composables/agents/agentTransport';
 import AgentCommand from './AgentCommand.vue';
 
 const props = defineProps<{
@@ -24,7 +25,7 @@ const emit = defineEmits<{
 
 const warningIcon = useIcon('ui.warning');
 const infoIcon = useIcon('ui.info');
-const copy = computed(() => bannerCopy(props.state, props.agentName, props.hostName));
+const copy = computed(() => bannerCopy(props.state, props.agentName, props.hostName, agentClientKind() === 'desktop'));
 
 function act(action = copy.value.action) {
     switch (action?.id) {

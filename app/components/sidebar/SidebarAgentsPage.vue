@@ -5,6 +5,7 @@ import { useIcon } from '~/composables/useIcon';
 import { useActiveSidebarPage } from '~/composables/sidebar/useActiveSidebarPage';
 import { useAgentNavigation } from '~/composables/agents/useAgentNavigation';
 import { useAgentAccess } from '~/composables/agents/useAgentAccess';
+import { agentClientKind } from '~/composables/agents/agentTransport';
 import { useAgentSession } from '~/composables/agents/useAgentSession';
 import { useViewOnlyAccess } from '~/composables/auth/useViewOnlyAccess';
 import { agentPresence } from '~/components/agents/agent-presence';
@@ -37,6 +38,8 @@ const { groups, previews, asks, messageText, draftTitle, summary, previewLine } 
 const addOpen = ref(false);
 const expanded = ref(new Set<string>());
 const ready = computed(() => state.status === 'ready');
+/** The Mac app has no command to run. */
+const inApp = agentClientKind() === 'desktop';
 const viewOnly = useViewOnlyAccess();
 const back = useIcon('ui.chevron.left');
 const plus = useIcon('ui.plus');
@@ -48,17 +51,22 @@ function updatedAt(time: number) {
 const query = computed(() => props.sidebarQuery?.trim().toLowerCase() || '');
 const hits = ref(new Map<string, string>());
 const searching = ref(false);
+/** The computer stops at some point, so older messages may hold a match. */
+const partial = ref(false);
+const noMatch = computed(() => 'No matching agents or chats' + (partial.value ? '. Older messages weren’t searched.' : '.'));
 watch([query, ready], ([term, online], _, onCleanup) => {
     // Typing on narrows the results already shown, so they don't blink away between letters.
     hits.value = new Map([...hits.value].filter(([, text]) => term && text.toLowerCase().includes(term)));
     searching.value = online && !!term && term.length <= 256;
+    partial.value = false;
     if (!searching.value) return;
     const controller = new AbortController();
     const timer = setTimeout(async () => {
-        const results = await session.searchChats(term, controller.signal);
+        const answer = await session.searchChats(term, controller.signal);
         if (controller.signal.aborted) return;
+        partial.value = answer.partial;
         const found = new Map<string, string>();
-        for (const { thread, message } of results) {
+        for (const { thread, message } of answer.results) {
             if (!found.has(thread.id)) found.set(thread.id, previewText(message.content, term));
         }
         hits.value = found;
@@ -139,10 +147,12 @@ function toggleHistory(id: string) {
                 OR3 is paused on {{ linked.hostName }}. Resume it there.
             </p>
             <p v-else-if="ready && state.host?.paused" role="status" class="px-2 py-3 text-sm">
-                Connector paused. Run <code>or3-agent-connector resume</code> on this computer, then reconnect your agent.
+                <template v-if="inApp">OR3 is paused. Choose Resume in the menu bar.</template>
+                <template v-else>Connector paused. Run <code>or3-agent-connector resume</code> on this computer.</template>
             </p>
             <p v-if="!linked && rows.length && state.status === 'unavailable'" class="px-2 py-3 text-sm" role="status">
-                Link this browser again with <code>or3-agent-connector open</code>.
+                <template v-if="inApp">Quit OR3 and open it again to reach your agents.</template>
+                <template v-else>Link this browser again with <code>or3-agent-connector open</code>.</template>
             </p>
             <p v-if="error" role="alert" class="text-sm text-error">{{ error }}</p>
             <section v-for="row in rows" :key="row.agent.id" class="mb-1">
@@ -199,14 +209,15 @@ function toggleHistory(id: string) {
                 </template>
                 <template v-else-if="linked">
                     <p v-if="searching" role="status">Searching…</p>
-                    <p v-else-if="ready">{{ state.bindings.length ? 'No matching agents or chats.'
+                    <p v-else-if="ready">{{ state.bindings.length ? noMatch
                         : linked.showAgents ? 'No agents yet. Choose On this Mac to add one.'
                         : `No agents are shared with this device. Choose them on ${linked.hostName}.` }}</p>
                 </template>
                 <template v-else-if="state.status === 'reconnecting'">
-                    <p>Waiting for the connector on this computer.</p>
+                    <p>{{ inApp ? 'Reaching your agents again…' : 'Waiting for the connector on this computer.' }}</p>
                     <UButton variant="ghost" @click="session.connect()">Retry now</UButton>
                 </template>
+                <p v-else-if="inApp && !ready">Quit OR3 and open it again to reach your agents.</p>
                 <template v-else-if="state.status === 'unavailable'">
                     <p>Link this browser from the computer running the connector.</p>
                     <code class="text-xs">or3-agent-connector open</code>
@@ -218,7 +229,7 @@ function toggleHistory(id: string) {
                     <a href="/documentation/guides/experimental-agent-chat" class="underline">Setup guide</a>
                 </template>
                 <p v-else-if="searching" role="status">Searching…</p>
-                <p v-else>{{ state.bindings.length ? 'No matching agents or chats.' : 'Add an agent to start a conversation.' }}</p>
+                <p v-else>{{ state.bindings.length ? noMatch : 'Add an agent to start a conversation.' }}</p>
             </div>
         </div>
     </div>

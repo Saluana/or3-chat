@@ -143,7 +143,7 @@ Sometimes the agent stops and asks you something. The request appears at the end
 
 A typed reply answers the open permission request while its card is on screen, and the agent never sees the words. If you have scrolled away, OR3 takes you to the card first. It counts only when it is the whole message. "Yes, but use the other folder" goes to the agent as an ordinary message. When several requests are open, use their buttons. If a request appears while you are already typing, OR3 asks you to check it and send your reply again.
 
-Only these cards can be approved. A message that says it is an approval request is only text, and replying "yes" to it approves nothing. A request nobody answers expires and nothing is allowed.
+Only these cards can be approved. A message that says it is an approval request is only text, and replying "yes" to it approves nothing. A request waits for a day. If nobody answers, or the agent stops asking, nothing is allowed.
 
 Not every agent action asks first. Each agent decides what needs permission.
 
@@ -153,7 +153,7 @@ OR3 never sends a message again on its own.
 
 If the agent can’t resume a conversation, choose **Start a new chat**. The old chat stays in the sidebar. In the new one, the agent starts without earlier messages, and nothing is sent automatically.
 
-If the connector is running and an individual agent stays offline, select **Reconnect** beside its name. If Codex is signed out, select **Sign in** and finish on the ChatGPT page that opens on that computer. Your draft stays in place, and OR3 never sees your password or key. If OR3 can’t open the page, or for Hermes, copy the command shown, run it in a terminal on that computer, then select **Check again**. If the first message was rejected before the agent accepted it, retry in the same conversation after reconnecting. If delivery is uncertain, keep the tab open and choose **Check result** before deciding whether to send again.
+If an agent stops, OR3 starts it again by itself, trying less often each time. To try straight away, select **Reconnect** beside its name. If Codex is signed out, select **Sign in** and finish on the ChatGPT page that opens on that computer. Your draft stays in place, and OR3 never sees your password or key. If OR3 can’t open the page, or for Hermes, copy the command shown, run it in a terminal on that computer, then select **Check again**. If the first message was rejected before the agent accepted it, retry in the same conversation after reconnecting. If delivery is uncertain, keep the tab open and choose **Check result** before deciding whether to send again.
 
 ## Privacy and limits
 
@@ -164,9 +164,9 @@ If the connector is running and an individual agent stays offline, select **Reco
 
 ## Pause and disconnect
 
-- If you paused the whole connector in a terminal, run `or3-agent-connector resume` on that computer, then select **Reconnect** beside each offline agent. From the connector source directory, use `node dist/cli.js resume`.
+- If you paused the whole connector in a terminal, run `or3-agent-connector resume` on that computer. In the Mac app, choose **Resume** in the menu bar. Your agents connect again by themselves. From the connector source directory, use `node dist/cli.js resume`.
 - **Pause new messages** (agent settings, then **Connection**) stops new messages to one agent until you resume.
-- **Disconnect** (agent settings, then **Connection**) stops OR3 from talking to the agent. The agent, its sign-in and your files are left exactly as they are.
+- **Disconnect** (agent settings, then **Connection**) stops OR3 from talking to the agent. The agent, its sign-in and your files are left exactly as they are. Add the agent again and its chats come back.
 
 ## Other devices
 

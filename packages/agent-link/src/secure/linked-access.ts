@@ -137,10 +137,7 @@ export function createLinkedAccess({ provider, store = browserStore(), origin = 
             const bytes = await proofBytes({ hostKey: toBase64Url(stored.hostKey), deviceId: link.deviceId, method, path, body }, proof);
             return { ...proof, signature: toBase64Url(await signWith(stored.keys, bytes)) };
         },
-        async saveRoute(route) {
-            const stored = await store.get('link');
-            if (stored) await store.put('link', { ...stored, link: { ...stored.link, route } });
-        },
+        saveRoute: (route) => store.changeLink((link) => ({ ...link, route })),
         forget: () => store.delete('link'),
     };
 }

@@ -45,8 +45,6 @@ export async function listenDesktop(
             for (const controller of pending.values()) controller.abort();
             for (const close of streams.values()) close();
             for (const id of pipes) remote?.window.end(id, 'lost');
-            clients.shell.close();
-            clients.window.close();
             if (socket === owner) stop();
         });
         function send(message: SocketFromConnector): void | Promise<void> {

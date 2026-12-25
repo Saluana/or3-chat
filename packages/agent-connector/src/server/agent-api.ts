@@ -138,18 +138,10 @@ function readAttachments(input: unknown, binding: AgentBinding): MediaFile[] {
 /** One window, tab or connection. */
 export class ApiClient {
     readonly caller: Caller;
-    /** The chat on screen, so its messages don't count as unread. */
-    viewed?: string;
-    viewUntil = 0;
     #api: AgentApi;
-    #active: () => boolean;
-    constructor(api: AgentApi, caller: Caller, active: () => boolean) {
+    constructor(api: AgentApi, caller: Caller) {
         this.#api = api;
         this.caller = caller;
-        this.#active = active;
-    }
-    isViewing(threadId: string, now: number) {
-        return this.viewed === threadId && this.viewUntil > now && this.#active();
     }
     /** Never rejects. */
     request(request: ApiRequest): Promise<ApiResult> {
@@ -158,10 +150,6 @@ export class ApiClient {
     /** `after` is the last event the listener has. Without it, only new events arrive. */
     subscribe(sink: Omit<EventSink, 'accepts'>, after?: number) {
         return this.#api.listen(this, sink, after);
-    }
-    close() {
-        this.viewed = undefined;
-        this.#api.forget(this);
     }
 }
 
@@ -174,9 +162,7 @@ export class AgentApi {
     readonly prompts: HostPrompts;
     readonly link?: LinkControl;
     #installs: AgentInstalls;
-    #clients = new Set<ApiClient>();
     #streams: EventStreams;
-    #untrack?: () => void;
     #cursor = 0;
     #hostGeneration = 0;
     #hostPaused = false;
@@ -223,21 +209,12 @@ export class AgentApi {
         this.#hostGeneration = this.store.getHostState().hostGeneration;
         this.#hostPaused = this.store.getHostState().paused;
         this.#unsubscribe = this.store.subscribe(() => this.drain());
-        this.#untrack = this.store.trackViews((id) =>
-            [...this.#clients].some((client) => client.isViewing(id, this.store.now())),
-        );
         this.#unlink = this.link?.onChange((what) => this.#streams.broadcast({ type: 'changed', what }));
         this.#timer = setInterval(() => this.poll(), 500);
         this.#timer.unref();
     }
-    /** `active` can end a client's say in what is on screen before the client itself is closed. */
-    connect(caller: Caller, active: () => boolean = () => true) {
-        const client = new ApiClient(this, caller, active);
-        this.#clients.add(client);
-        return client;
-    }
-    forget(client: ApiClient) {
-        this.#clients.delete(client);
+    connect(caller: Caller) {
+        return new ApiClient(this, caller);
     }
     listen(client: ApiClient, sink: Omit<EventSink, 'accepts'>, after = this.store.latestSeq()) {
         requireApi(!this.#closing, 503, 'shutting_down');
@@ -269,12 +246,10 @@ export class AgentApi {
         this.#closing = true;
         this.#ended.abort();
         this.#unsubscribe?.();
-        this.#untrack?.();
         this.#unlink?.();
         clearInterval(this.#timer);
         for (const { timer } of this.#lost.values()) clearTimeout(timer);
         this.prompts.close();
-        this.#clients.clear();
         this.#streams.close();
     }
     async close() {
@@ -344,6 +319,11 @@ export class AgentApi {
     /** Every way a device's words can reach an agent passes here. */
     private checkDeviceText(caller: Extract<Caller, { kind: 'device' }>, { name, params }: MatchedAction, body: Record<string, unknown>) {
         const { thread = '', message = '' } = params;
+        // An answer may go out as a message, when the agent carried on without it.
+        if (name === 'resolveApproval') {
+            const typed = Object.values(body.answers ?? {}).flat().filter((value) => typeof value === 'string');
+            return requireApi(!typed.some(changesPermission), 422, 'text_command_blocked');
+        }
         const text = name === 'sendQueued' ? this.store.getQueued(this.ownerId, thread, message)?.text
             : name === 'sendMessage' || name === 'queueMessage' || name === 'restoreQueued' ? body.text ?? body.userText
             : name === 'freshSession' ? body.summaryText : undefined;
@@ -466,15 +446,11 @@ export class AgentApi {
                 pastThreads: threads.filter((t) => !ids.has(t.bindingId) || t.archived),
                 lastEventId: store.latestSeq(),
                 needsYou: store.getNeedsYouItems(ownerId).filter((i) => ids.has(i.bindingId)),
-                // Linked devices have their own route, for host screens only.
-                devices: [],
                 catalog,
             };
         }
         if (url.pathname === '/api/search')
-            return {
-                results: store.search(ownerId, url.searchParams.get('q') ?? '', 50, workspaceId),
-            };
+            return store.search(ownerId, url.searchParams.get('q') ?? '', 50, workspaceId);
         const send = /^\/api\/threads\/([^/]+)\/sends\/([^/]+)$/.exec(url.pathname);
         if (send) return this.sendOutcome(this.thread(send[1]).id, send[2]);
         const queued = /^\/api\/threads\/([^/]+)\/queue\/([^/]+)$/.exec(url.pathname);
@@ -1044,11 +1020,6 @@ export class AgentApi {
                     409,
                     'agent_offline',
                 );
-                if (body.viewed === true) {
-                    client.viewed = id;
-                    client.viewUntil = store.now() + 45000;
-                }
-                if (body.viewed === false && client.viewed === id) client.viewed = undefined;
                 const muted = typeof body.muted === 'boolean' ? body.muted : undefined;
                 return {
                     // Every answer in an open chat is marked as read. Only news is worth telling the other devices.

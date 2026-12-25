@@ -27,6 +27,8 @@ export interface DeviceStore {
     put(name: 'linking', value: DeviceKeys): Promise<void>;
     get(name: 'linking'): Promise<DeviceKeys | undefined>;
     delete(name: 'link' | 'linking'): Promise<void>;
+    /** In one step, so a link forgotten in the meantime stays forgotten. */
+    changeLink(change: (link: SavedLink) => SavedLink): Promise<void>;
 }
 
 export function browserStore(name = 'or3-linked-device'): DeviceStore {
@@ -52,5 +54,12 @@ export function browserStore(name = 'or3-linked-device'): DeviceStore {
         get: (key: string) => run('readonly', (store) => store.get(key)),
         put: async (key: string, value: unknown) => void await run('readwrite', (store) => store.put(value, key)),
         delete: async (key) => void await run('readwrite', (store) => store.delete(key)),
+        changeLink: async (change) => void await run('readwrite', (store) => {
+            const found = store.get('link') as IDBRequest<StoredLink | undefined>;
+            found.onsuccess = () => {
+                if (found.result) store.put({ ...found.result, link: change(found.result.link) }, 'link');
+            };
+            return found;
+        }),
     } as DeviceStore;
 }

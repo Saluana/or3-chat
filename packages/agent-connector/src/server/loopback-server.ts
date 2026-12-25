@@ -173,10 +173,7 @@ export class LoopbackConnectorServer {
         for (const [key, expiry] of this.#launches) if (expiry <= now) this.#launches.delete(key);
         for (const [key, entry] of this.#challenges) if (entry.expiresAt <= now) this.#challenges.delete(key);
         for (const [key, ticket] of this.#tickets) if (ticket.expiresAt <= now) this.#tickets.delete(key);
-        for (const [key, session] of this.#sessions) if (session.expiresAt <= now) {
-            session.client.close();
-            this.#sessions.delete(key);
-        }
+        for (const [key, session] of this.#sessions) if (session.expiresAt <= now) this.#sessions.delete(key);
         for (const [res, expiresAt] of this.#streams) if (expiresAt <= now) res.end();
     }
     async close() {
@@ -221,7 +218,7 @@ export class LoopbackConnectorServer {
         };
         const session: Session = {
             ...credentials, cookieName, cookie,
-            client: this.api.connect({ kind: 'local' }, () => session.expiresAt > this.store.now()),
+            client: this.api.connect({ kind: 'local' }),
         };
         this.#sessions.set(credentials.sessionSecret, session);
         return json(res, credentials);

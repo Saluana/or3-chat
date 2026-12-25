@@ -96,11 +96,6 @@ export class JournalStore extends ChannelRecords {
     /** Where each unfinished answer's pieces are stored. The whole answer replaces them. */
     #pieces = new Map<string, number[]>();
     #deltas = new Map<string, { owner: string; event: Delta; timer: NodeJS.Timeout }>();
-    #viewers = new Set<(threadId: string) => boolean>();
-    trackViews(isViewed: (threadId: string) => boolean) {
-        this.#viewers.add(isViewed);
-        return () => this.#viewers.delete(isViewed);
-    }
     override close() {
         try {
             this.flushDeltas();
@@ -1157,13 +1152,7 @@ export class JournalStore extends ChannelRecords {
                 for (const seq of this.#pieces.get(event.requestId) ?? []) this.run('DELETE FROM journal_events WHERE seq=?', seq);
                 this.#pieces.delete(event.requestId);
             }
-            if (
-                event.role === 'assistant' &&
-                !event.incomplete &&
-                !thread.muted &&
-                ![...this.#viewers].some((view) => view(thread.id))
-            )
-                thread.unreadCount++;
+            if (event.role === 'assistant' && !event.incomplete && !thread.muted) thread.unreadCount++;
             thread.updatedAt = this.now();
             this.saveThread(thread);
         }
@@ -1521,33 +1510,38 @@ export class JournalStore extends ChannelRecords {
             );
         });
     }
+    /** `partial` when older messages were left out. */
     search(ownerId: string, query: string, limit = 50, workspaceId?: string) {
         const q = query.trim().toLowerCase();
         const results: Array<{ thread: AgentThread; message?: Message }> = [];
         check(Number.isSafeInteger(limit) && limit > 0 && limit <= 100, 'invalid_limit');
-        if (!q || q.length > 256) return results;
+        let partial = false;
+        if (!q || q.length > 256) return { results, partial };
         // The loopback server shares its event loop with active agents. Bound
         // synchronous decryption and leave room for more than one chat.
         let remaining = 2000;
         for (const thread of this.listThreads(ownerId)) {
             if (workspaceId !== undefined && (thread.workspaceId !== workspaceId || thread.archived)) continue;
             if (thread.title.toLowerCase().includes(q)) results.push({ thread });
-            if (results.length >= limit) break;
+            if (results.length >= limit) return { results, partial: true };
             const statement = this.db.prepare(
                 'SELECT seq,payload FROM agent_messages WHERE owner_id=? AND thread_id=? ORDER BY seq DESC',
             );
             let scanned = 0;
             for (const r of statement.iterate(ownerId, thread.id)) {
-                if (++scanned > 250) break;
-                if (--remaining < 0) return results;
+                if (++scanned > 250) {
+                    partial = true;
+                    break;
+                }
+                if (--remaining < 0) return { results, partial: true };
                 const message = this.envelope.decrypt<Message>(r.payload, 'message', ownerId, String(r.seq));
                 if (!message.content.toLowerCase().includes(q)) continue;
                 results.push({ thread, message });
-                if (results.length >= limit) return results;
+                if (results.length >= limit) return { results, partial: true };
                 if (workspaceId !== undefined) break;
             }
         }
-        return results;
+        return { results, partial };
     }
     getNeedsYouItems(ownerId: string) {
         const items: NeedsYouItem[] = [];

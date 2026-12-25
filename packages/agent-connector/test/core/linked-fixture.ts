@@ -27,6 +27,10 @@ export function memoryStore() {
         get: async (name: string) => structuredClone(kept.get(name)),
         put: async (name: string, value: unknown) => void kept.set(name, structuredClone(value)),
         delete: async (name: string) => void kept.delete(name),
+        changeLink: async (change) => {
+            const stored = kept.get('link') as { link: SavedLink } | undefined;
+            if (stored) kept.set('link', { ...stored, link: change(stored.link) });
+        },
     } as DeviceStore & { kept: Map<string, unknown> };
 }
 
