@@ -41,7 +41,7 @@ function onKeydown(event: KeyboardEvent) {
     if (event.key !== 'Enter' || event.shiftKey || event.isComposing || event.keyCode === 229 || isMobile.value ||
         policyString('workspaceDefaults.composer.desktopEnterBehavior', 'send') === 'newline') return;
     event.preventDefault();
-    if (text.value.trim() && !props.sending) emit('send');
+    if (text.value.trim()) emit('send');
 }
 defineExpose({ focus: () => field.value?.focus({ preventScroll: true }) });
 </script>

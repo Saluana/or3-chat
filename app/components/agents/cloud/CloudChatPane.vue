@@ -126,14 +126,15 @@ const draft = computed({ get: () => chat.value?.draft ?? '', set: text => cloud.
 const tooLong = computed(() => excessBytes(draft.value));
 const sending = computed(() => !!chat.value?.outgoing && !chat.value.outgoing.unsure);
 const ready = computed(() => active.value && !waiting.value && !chat.value?.outgoing && !tooLong.value);
-/** Tried to send while an answer is still expected. */
+/** Tried to send while the last message is on its way or unanswered. */
 const impatient = ref(false);
-watch(() => waiting.value?.requestId, () => { impatient.value = false; });
+watch(() => waiting.value?.requestId, (_, before) => { if (before) impatient.value = false; });
 async function send() {
     if (!ready.value) {
-        impatient.value = !!waiting.value;
+        impatient.value = !!waiting.value || sending.value;
         return;
     }
+    impatient.value = false;
     const sent = cloud.send(id.value);
     const clientId = chat.value?.outgoing?.clientId;
     await nextTick();

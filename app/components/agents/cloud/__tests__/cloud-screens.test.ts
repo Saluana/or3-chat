@@ -212,6 +212,22 @@ describe('a cloud chat', () => {
         expect(wrapper.get('[aria-label="Send message"]').attributes('disabled')).toBeUndefined();
     });
 
+    it('explains it too when the first one is still on its way', async () => {
+        const { server } = await start();
+        const wrapper = await pane();
+        const write = async (text: string) => {
+            await wrapper.get('textarea').setValue(text);
+            await wrapper.get('textarea').trigger('keydown', { key: 'Enter' });
+        };
+        server.before = method => method === 'POST' ? new Promise(done => { setTimeout(done, 500); }) : undefined;
+        await write('One');
+        await write('Two');
+        await tick(600);
+        expect(wrapper.get('.cloud-notice').text()).toContain('Still waiting for Grok');
+        expect(wrapper.get('textarea').element.value).toBe('Two');
+        expect(server.turns['grok-1']).toHaveLength(1);
+    });
+
     it('keeps Enter for a new line in the middle of a composed word', async () => {
         const { server } = await start();
         const wrapper = await pane();
