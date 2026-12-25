@@ -366,21 +366,36 @@ if (full) {
 await requireCommand('Default registry-clean lock contract', 'bun', ['run', 'scripts/release/check-lock-drift.mjs'], { OR3_DOCKER_PROFILE: 'basic-sqlite-fs' });
 await requireCommand('Launch registry-clean lock contract', 'bun', ['run', 'scripts/release/check-lock-drift.mjs'], { OR3_DOCKER_PROFILE: 'clerk-sqlite-s3' });
 await requireCommand('Offline backup inspection profile', 'bun', ['run', 'scripts/docker/prepare-backup-inspection.mjs'], { OR3_DOCKER_PROFILE: 'basic-sqlite-fs' });
-await requireCommand('Plugin compatibility inventory', 'bun', ['run', 'plugin-runtime:compatibility:check']);
 await requireCommand(
     'Cloud version and provider contract',
     'bun',
     ['run', 'scripts/release/check-cloud-package.mjs', ...(registry ? ['--registry'] : [])],
 );
-await requireCommand('Cloud CLI package checks', 'bun', ['run', 'cloud:package:check']);
-await requireCommand(
-    'Release guardrail tests',
-    'bunx',
-    ['vitest', 'run', 'scripts/__tests__/release-preflight.test.ts', '--reporter=dot'],
-);
-await requireCommand('Documentation and packed CLI checks', 'bun', ['run', 'check:docs']);
-await requireCommand('Cloud tarball dry run', 'bun', ['run', '--cwd', 'packages/or3-cloud', 'pack:check']);
-await requireCommand('Clean fixed-profile production typecheck', 'bun', ['run', 'type-check'], fixedProfile);
+// Build and typecheck the CLI once before launching parallel test/pack/docs checks
+// so concurrent readers never race on packages/or3-cloud/dist.
+await requireCommand('Cloud CLI typecheck and build', 'bun', ['run', '--cwd', 'packages/or3-cloud', 'typecheck']);
+await requireCommand('Cloud CLI bundle build', 'bun', ['run', '--cwd', 'packages/or3-cloud', 'build']);
+
+// Independent heavy verification lanes run concurrently once workspace-mutating
+// setup steps above have completed. Each command buffers output until completion
+// so logs remain readable without interleaving.
+await Promise.all([
+    requireCommand('Cloud CLI package checks', 'bun', ['run', '--cwd', 'packages/or3-cloud', 'test']),
+    requireCommand('Clean fixed-profile production typecheck', 'bun', ['run', 'type-check'], {
+        ...fixedProfile,
+        NODE_OPTIONS: fixedProfile.NODE_OPTIONS || '--max-old-space-size=6144',
+    }),
+    (async () => {
+        await requireCommand('Plugin compatibility inventory', 'bun', ['run', 'plugin-runtime:compatibility:check']);
+        await requireCommand(
+            'Release guardrail tests',
+            'bunx',
+            ['vitest', 'run', 'scripts/__tests__/release-preflight.test.ts', '--reporter=dot'],
+        );
+        await requireCommand('Documentation and packed CLI checks', 'bun', ['run', 'check:docs']);
+        await requireCommand('Cloud tarball dry run', 'bun', ['run', '--cwd', 'packages/or3-cloud', 'pack:check']);
+    })(),
+]);
 if (full) {
     await requireCommand('Complete host test suite', 'bun', ['run', 'test:full'], fixedProfile);
     await requireCommand('OR3 skills package tests', 'bun', ['run', '--cwd', 'packages/or3-skills', 'test:all'], fixedProfile);
