@@ -419,6 +419,22 @@ test('approving takes the switch, a fresh passkey for this exact request and a s
     assert.equal(f.store.getApproval(owner, a.approvalId).resolvedByDeviceId, link.deviceId);
 });
 
+test('an approval a device already agreed to is worth nothing once the owner stops it approving', async (t) => {
+    const f = await linkedSetup(t);
+    const { access, tab, key, link } = await withPasskey(f, 'iPhone');
+    const a = f.approval();
+    const yes = decision(f, a);
+    const { approval } = await tab.approve(key, 'POST', yes.path, yes.body) as { approval: string };
+    await f.owner('PATCH', connectorApi.device(link.deviceId), { approvals: false });
+    // In the same tab, which may have been closed for it, and in a new one.
+    for (const send of [
+        () => tab.send('POST', yes.path, yes.body, approval),
+        async () => (await connect(access)).send('POST', yes.path, yes.body, approval),
+    ]) assert.notEqual((await send().catch(() => undefined))?.status, 200);
+    assert.deepEqual(f.decided, []);
+    assert.equal(f.store.getApproval(owner, a.approvalId).status, 'pending', 'It still waits for somebody who may answer');
+});
+
 test('two devices approving at once make one decision', async (t) => {
     const f = await linkedSetup(t);
     const devices = [await withPasskey(f, 'iPhone'), await withPasskey(f, 'iPad')];
