@@ -80,6 +80,7 @@ function begin() {
     expireAt(stored.expiresAt);
 }
 async function send() {
+    if (state.value === 'sending') return;
     const stored = waiting();
     if (!stored || stored.sent) return;
     clearTimeout(expiry);

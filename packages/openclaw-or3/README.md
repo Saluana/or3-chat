@@ -60,9 +60,11 @@ message text. Keep these owner-only files private.
   or their own `eventId`.
 - You can also write first in a new chat.
 - Every request the agent accepts is closed. A run that finishes without text
-  sends a `completed_no_reply` notice. If the result cannot be confirmed within
-  30 minutes, the chat gets an `outcome_unknown` notice and the request is shown
-  as uncertain. An answer that appears only after that is not collected.
+  sends a `completed_no_reply` notice. A run may take as long as it needs. Every
+  30 minutes the plugin checks that OpenClaw is still working in that chat. If it
+  isn't and the result cannot be confirmed, the chat gets an `outcome_unknown`
+  notice and the request is shown as uncertain. An answer that appears only after
+  that is not collected.
 - Messages queued while the connector was away are sent as soon as it reports
   the agent connected, without waiting out the retry delay.
 - A reply whose outcome is unknown is reported as uncertain and is never sent

@@ -8,11 +8,11 @@
  *   openclaw.transcript.has(sessionKey, eventId, hint) / append(sessionKey, entry)
  *     `append` may return a reference that `has` receives back in `hint.ref`.
  *   openclaw.dispatch(chatSendParams)
- *   openclaw.awaitReply?({ sessionKey, runId, requestId, message })
+ *   openclaw.awaitReply?({ sessionKey, runId, requestId, message, deadlineAt, extend })
  *     Resolves with the agent's answer, which is then sent to that request.
  *     Resolves with nothing when the run finished without text, or with
  *     `{ turnOutcome: "outcome_unknown" }` when it cannot confirm the result by
- *     `deadlineAt`. Either way the request is told, so its chat is not left waiting.
+ *     `deadlineAt`. `extend` moves that while the run is known to be going on. Either way the request is told, so its chat is not left waiting.
  *   openclaw.approvals?.list(sessionKey) / decide(sessionKey, id, decision)
  *   openclaw.questions?.list(sessionKey) / answer(sessionKey, id, answers)
  *     What the agent asks in the chats that are waiting for an answer.
@@ -560,7 +560,7 @@ export function createOr3Channel({ config, identity, store, openclaw, transport,
       if (item?.answer !== "awaiting") return;
       const [bindingId, requestId] = JSON.parse(ledgerKey);
       // Kept in the ledger, so a restarting gateway cannot postpone the deadline forever.
-      const deadlineAt = item.deadlineAt ?? now() + OR3_ANSWER_DEADLINE_MS;
+      let deadlineAt = item.deadlineAt ?? now() + OR3_ANSWER_DEADLINE_MS;
       let result;
       try {
         result = await openclaw.awaitReply({
@@ -569,6 +569,13 @@ export function createOr3Channel({ config, identity, store, openclaw, transport,
           requestId,
           message: item.message,
           deadlineAt,
+          extend: (later) => {
+            deadlineAt = later;
+            update((state) => {
+              const stored = state.replies[ledgerKey];
+              if (stored?.answer === "awaiting") stored.deadlineAt = later;
+            });
+          },
         });
       } catch (error) {
         if (now() < deadlineAt) throw error;

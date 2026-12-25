@@ -197,10 +197,12 @@ test("only confirms an empty or finished answer it can actually see", async () =
   ];
   let status = "timeout";
   let clock = 0;
+  let session = {};
   const openclaw = createGatewayOpenClaw({
     now: () => clock,
     request: async (method) => {
       if (method === "chat.history") return { messages: history };
+      if (method === "sessions.describe") return { session };
       clock += 60_000;
       return { status };
     },
@@ -210,6 +212,15 @@ test("only confirms an empty or finished answer it can actually see", async () =
   // Still running at the deadline: partial text is not the answer.
   assert.deepEqual(await openclaw.awaitReply(ask), { turnOutcome: "outcome_unknown" });
   assert.equal(clock, 120_000);
+  // Long work OpenClaw is still doing goes on past it, until the chat has no run any more.
+  session = { hasActiveRun: true };
+  const deadlines = [];
+  const extend = (at) => {
+    deadlines.push(at);
+    if (deadlines.length === 2) session = { hasActiveRun: false };
+  };
+  assert.deepEqual(await openclaw.awaitReply({ ...ask, extend }), { turnOutcome: "outcome_unknown" });
+  assert.deepEqual(deadlines, [180_000 + 30 * 60_000, 180_000 + 60 * 60_000]);
   status = "ok";
   assert.equal(await openclaw.awaitReply(ask), "Still looking.");
   history.pop();

@@ -188,18 +188,24 @@ export function createGatewayOpenClaw({
       }
     },
 
-    async awaitReply({ sessionKey, runId, requestId, message, deadlineAt }) {
-      const deadline = deadlineAt ?? now() + OR3_ANSWER_DEADLINE_MS;
+    async awaitReply({ sessionKey, runId, requestId, message, deadlineAt, extend }) {
+      let deadline = deadlineAt ?? now() + OR3_ANSWER_DEADLINE_MS;
       try {
         live?.open(requestId, runId);
         await openPrompts(requestId, sessionKey);
         let result;
-        do {
+        while (true) {
           if (stopped()) throw new Error("OR3 channel is stopping");
           result = await request("agent.wait", { runId, timeoutMs: 60_000 }, ["operator.write"], { timeout: "70000" });
-        } while (result?.status === "timeout" && now() < deadline);
-        // Still running: whatever it has written so far is not the answer.
-        if (result?.status === "timeout") return { turnOutcome: "outcome_unknown" };
+          if (result?.status !== "timeout") break;
+          if (now() < deadline) continue;
+          // `agent.wait` says the same for a run it never heard of, so the chat itself tells whether there is one.
+          const { hasActiveRun } = await describe(sessionKey) ?? {};
+          // Whatever it has written so far is not the answer.
+          if (hasActiveRun !== true) return { turnOutcome: "outcome_unknown" };
+          deadline = now() + OR3_ANSWER_DEADLINE_MS;
+          extend?.(deadline);
+        }
         let found = findAnswer(await history(sessionKey), requestId, message);
         // A message that follows a reply closely can be filed after its run reports back.
         const late = !found.asked && result?.status !== "error";
