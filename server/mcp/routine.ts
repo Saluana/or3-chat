@@ -1,6 +1,7 @@
 import { useRuntimeConfig } from '#imports';
 import { request } from 'undici';
-import { getActiveSecretStore } from '../secrets/registry';
+import { accountScopes, forgetScope } from '../secrets/account-catalog';
+import { accountVaultInventory, getActiveSecretStore } from '../secrets/registry';
 import { validateWebhookUrl } from '../utils/webhooks/url-validator';
 import { createSsrfSafeAgent } from '../utils/webhooks/ssrf-safe-agent';
 import { setCloudRoutine } from '../../shared/mcp/cloud-agents';
@@ -17,19 +18,46 @@ export async function destination(raw: string) {
     return validateWebhookUrl(raw, { requireHttps: true });
 }
 
-function vault(g: Grant) {
+const consumer = '@or3.mcp.';
+function vault(g: Pick<Grant, 'id' | 'owner' | 'workspace'>) {
     const secrets = getActiveSecretStore();
     const namespace = useRuntimeConfig().secrets.namespace;
     if (!secrets || !namespace) throw Error('unavailable');
-    const scope = { namespace, ownerUserId: g.owner, workspaceId: g.workspace, consumerId: '@or3.mcp.' + g.id };
+    const scope = { namespace, ownerUserId: g.owner, workspaceId: g.workspace, consumerId: consumer + g.id };
     return { secrets, scope, name: 'routine', context: { actorId: g.owner } };
 }
 
-export async function removeRoutine(store: InboxStore, g: Grant) {
+async function removeKey(g: Parameters<typeof vault>[0]) {
     const { secrets, scope, name, context } = vault(g);
     const entry = await secrets.inspect({ scope, name }, context);
     if (entry?.state === 'available') await secrets.delete({ scope, name, expectedRevision: entry.ref.revision }, context);
+    return scope;
+}
+export async function removeRoutine(store: InboxStore, g: Grant) {
+    await removeKey(g);
     store.cleaned(g.id);
+}
+
+const looked = new Set<string>();
+/**
+ * A restored database can be older than the vault beside it. A routine's key whose agent it doesn't know can't be
+ * used by anything, and must not stay either. Looks once for each person, until the server restarts.
+ */
+export async function removeStrayRoutines(store: InboxStore, owner: string) {
+    if (looked.has(owner)) return;
+    looked.add(owner);
+    try {
+        const binding = accountVaultInventory();
+        if (!binding) return;
+        for (const { workspaceId, consumerId } of accountScopes(binding, owner)) {
+            const id = consumerId.slice(consumer.length);
+            if (!consumerId.startsWith(consumer) || store.get(id)) continue;
+            forgetScope(binding, await removeKey({ id, owner, workspace: workspaceId }));
+            audit('cleanup', 'ok', id);
+        }
+    } catch {
+        audit('cleanup', 'unavailable');
+    }
 }
 
 export async function saveRoutine(g: Grant, input: { url: string; key: string }) {

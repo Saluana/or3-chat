@@ -26,7 +26,7 @@ vi.mock('../../api/workspaces/_helpers', () => ({
 vi.mock('../../auth/store/registry', () => ({
     getAuthWorkspaceStore: () => ({ listUserWorkspaces: async () => fixture.member ? [{ id: 'ws', name: 'test', role: 'owner' }] : [] }),
 }));
-vi.mock('../../secrets/registry', () => ({ getActiveSecretStore: () => ({
+vi.mock('../../secrets/registry', () => ({ accountVaultInventory: () => undefined, getActiveSecretStore: () => ({
     inspect: async () => fixture.secret ? { ref: { revision: 1 }, state: 'available' } : null,
     put: async ({ value }: { value: string }) => { fixture.secret = value; },
     resolve: async () => ({ value: fixture.secret }),

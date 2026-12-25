@@ -8,7 +8,7 @@ import { readLimitedJsonBody } from '../utils/security/limited-json-body';
 import { CLOUD_TEXT_BYTES, cloudError, createCloudAgent, confirmCloudAgent, sendCloudTurn,
     setCloudRoutine, type CloudAgent, type CloudError } from '../../shared/mcp/cloud-agents';
 import { audit, availability, limit, owns, authorize } from './runtime';
-import { removeRoutine, saveRoutine } from './routine';
+import { removeRoutine, removeStrayRoutines, saveRoutine } from './routine';
 import type { Grant } from './store';
 
 function view(g: Grant): CloudAgent {
@@ -49,6 +49,7 @@ async function handle(event: H3Event, action: Action) {
     const actor = { owner, workspace };
     const { store, generation } = app;
     const body = event.method === 'GET' ? undefined : await readLimitedJsonBody(event, 65536);
+    await removeStrayRoutines(store, owner);
     if (action === 'list') return {
         providers: [{ provider: 'grok', trial: true }],
         agents: store.list(actor).map(g => view(g.generation === generation && (g.status === 'pending' || g.expires > Date.now()) ? g : store.revoke(g.id))),

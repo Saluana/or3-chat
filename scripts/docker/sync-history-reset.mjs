@@ -25,6 +25,12 @@ export function resetHistory(Database, path, incarnation, qualifiedMigrations) {
             if (rows.length !== 1 || rows[0].id !== 1 || typeof rows[0].incarnation !== 'string' || !/^[\x00-\x7f]{1,128}$/.test(rows[0].incarnation)) throw new Error('Invalid sync history singleton');
             db.prepare('UPDATE sync_history SET incarnation=? WHERE id=1').run(incarnation);
             for (const table of ['sync_snapshot_items', 'sync_snapshots', 'device_cursors']) db.prepare(`DELETE FROM ${table}`).run();
+            // The backup may bring back an agent that was disconnected since. Everyone connects theirs again.
+            // The same change as the store's own restore(). Its trigger stops waiting messages.
+            if (names.includes('040_agent_inbox')) {
+                db.prepare("UPDATE mcp_grants SET status='revoked',sequence=sequence+1,digest=NULL,challenge=NULL").run();
+                db.prepare('DELETE FROM mcp_issuer').run();
+            }
             if (db.prepare('SELECT incarnation FROM sync_history WHERE id=1').get()?.incarnation !== incarnation) throw new Error('History reset verification failed');
             db.exec('COMMIT');
         } catch (error) { db.exec('ROLLBACK'); throw error; }
