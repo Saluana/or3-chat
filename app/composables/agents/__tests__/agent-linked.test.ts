@@ -149,10 +149,13 @@ describe('Send when it’s back', () => {
         controller.sendWhenBack();
         expect(draft.value.text).toBe('');
         expect(session.state.held).toMatchObject({ threadId: thread, sending: false });
+        expect(session.heldPreview(thread)).toBe('When you wake');
+        expect(session.heldPreview('other')).toBe('');
         expect(host.agents.received).toEqual([]);
         host.wake();
         await vi.waitFor(() => expect(host.agents.received).toHaveLength(1), 3000);
         await vi.waitFor(() => expect(session.state.held).toBeNull());
+        expect(session.heldPreview(thread)).toBe('');
         host.network.cut();
         await vi.waitFor(() => expect(session.state.status).toBe('ready'), 3000);
         expect(host.agents.received).toHaveLength(1);

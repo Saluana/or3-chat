@@ -7,7 +7,7 @@ import { isLinkOffer, type LinkOffer } from '../../../packages/agent-link/src/co
 /** The least time between two requests from all of this browser's tabs. OR3 allows 60 a minute. */
 const GAP_MS = 3_000;
 /** An offer often comes right after the page is opened, so it looks again soon, then less and less. */
-const FIRST_MS = 4_000;
+const FIRST_MS = GAP_MS;
 /** How long it keeps looking after the page is opened or comes back. An offer lasts as long. */
 const WINDOW_MS = 2 * 60_000;
 const CHECKED_KEY = 'or3:agents:link-offer-checked';
@@ -100,7 +100,8 @@ export function createLinkReady({ may, read, show, hide }: LinkReadyOptions) {
                 }
             }
             if (Date.now() + next <= until) later(next);
-            next *= 1.5;
+            // Keep the first few checks responsive while the user switches devices.
+            if (until - Date.now() < WINDOW_MS - 15_000) next = Math.min(12_000, next * 1.5);
         } finally {
             running = false;
         }

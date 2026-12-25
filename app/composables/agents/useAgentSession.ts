@@ -1771,6 +1771,13 @@ export function createAgentSession(options: AgentSessionOptions) {
             isAgentThreadId(threadId) || state.threads.some((t) => t.id === threadId),
         sendMessage,
         sendWhileWorking,
+        heldPreview(threadId: string) {
+            if (state.readingLocked || state.held?.threadId !== threadId || !heldInput) return '';
+            const text = heldInput.text.trim().replace(/\s+/g, ' ');
+            const count = heldInput.files.length;
+            return [text.length > 80 ? text.slice(0, 79) + '…' : text,
+                count ? count + (count === 1 ? ' attachment' : ' attachments') : ''].filter(Boolean).join(' · ');
+        },
         holdMessage,
         cancelHeld,
         sendHeld,

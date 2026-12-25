@@ -76,7 +76,13 @@ const { height: noticesHeight } = useObservedElementSize(notices, undefined, 'bo
 const inputHeight = computed(() => Math.round(composerHeight.value + noticesHeight.value));
 const bottomPad = computed<number>((previous) => {
     if (!viewActive.value && previous !== undefined) return previous;
-    return chatBottomPadding(inputHeight.value, height.value, isMobile.value);
+    const input = inputHeight.value;
+    if (approvals.value.some(request => request.kind === 'approval')) return input + 20;
+    const normal = chatBottomPadding(input, height.value, isMobile.value);
+    // Save room for both sides of a short exchange on compact windows.
+    if (!height.value) return normal;
+    const gap = Math.max(20, Math.round((height.value - input - 280) / 3));
+    return Math.min(normal, input + gap);
 });
 function onInputResize({ height }: { height: number }) {
     if (height > 0) composerHeight.value = height;
@@ -172,13 +178,22 @@ const rows = computed<Row[]>(() => {
 const announcement = computed(() => {
     return waitingFor.value || (waiting.value ? progress.value || `Waiting for ${name.value}` : '');
 });
-/** A typed "yes" only counts for a request the owner can see. On a small screen the end of it is enough. */
+/** A typed "yes" only counts for a request the owner can see. Keep tall requests on explicit buttons. */
 function showRequest(approvalId: string) {
-    const card = container.value?.querySelector(`[data-msg-id="${CSS.escape(`approval:${approvalId}`)}"] .approval`)?.getBoundingClientRect();
+    const cardElement = container.value?.querySelector(`[data-msg-id="${CSS.escape(`approval:${approvalId}`)}"] .approval`);
+    const card = cardElement?.getBoundingClientRect();
     const list = container.value?.querySelector('.or3-scroll')?.getBoundingClientRect();
-    if (card && list) {
+    if (cardElement && card && list) {
         const end = list.bottom - inputHeight.value;
-        if (card.bottom > list.top && card.bottom <= end && (card.top >= list.top || card.height > end - list.top)) return true;
+        if (card.height > end - list.top) {
+            cardElement.scrollIntoView?.({ block: 'start' });
+            return false;
+        }
+        if (card.top >= list.top && card.bottom <= end) {
+            return !Array.from(cardElement.querySelectorAll('.approval__target')).some(
+                target => target.scrollHeight > target.clientHeight || target.scrollWidth > target.clientWidth
+            );
+        }
     }
     scroller.value?.scrollToBottom?.({ smooth: false });
     return false;

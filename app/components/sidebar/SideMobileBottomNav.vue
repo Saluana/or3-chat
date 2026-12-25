@@ -342,6 +342,12 @@
                                         />
                                     </div>
 
+                                    <component
+                                        :is="DesktopAccountItem"
+                                        v-if="!isSsrAuthEnabled && DesktopAccountItem"
+                                        class="more-row justify-start"
+                                        @click="closeMore"
+                                    />
                                     <button
                                         v-if="!isSsrAuthEnabled"
                                         id="mobile-nav-info"
@@ -436,7 +442,8 @@
 <script setup lang="ts">
 import { useTouchActivation } from '~/composables/ui/useTouchActivation';
 import { disclosureMotionDuration } from '~/utils/motion';
-import { computed, provide, ref, watch } from 'vue';
+import { computed, provide, ref, shallowRef, watch, type Component } from 'vue';
+import { agentClientKind } from '~/composables/agents/agentTransport';
 import { useBottomSheetDrag } from '~/composables/ui/useBottomSheetDrag';
 import { useDialogFocus } from '~/composables/ui/useDialogFocus';
 import { navigateTo, useHead, useRuntimeConfig, useToast } from '#imports';
@@ -501,6 +508,10 @@ const isSsrAuthEnabled = computed(
     () => config.public?.ssrAuthEnabled === true
 );
 
+const DesktopAccountItem = shallowRef<Component>();
+if (!isSsrAuthEnabled.value && agentClientKind() === 'desktop') {
+    void import('~/features/desktop/DesktopAccountItem.vue').then(item => { DesktopAccountItem.value = item.default; });
+}
 const authProviderId = computed(() =>
     String(config.public?.authProvider ?? 'clerk')
 );

@@ -144,6 +144,12 @@ export function useOpenRouterAuth({ shown }: { shown?: () => boolean } = {}) {
                 const session = sessionContext?.data.value?.session;
                 const response = await fetch('/api/openrouter/oauth', { method: 'POST', credentials: 'same-origin', redirect: 'error',
                     headers: { 'content-type': 'application/json', 'x-or3-cloud-intent': CLOUD_MUTATION_INTENT, 'x-or3-account': JSON.stringify([session?.provider, session?.user?.id]) }, body: '{}' });
+                if (response.status === 503) {
+                    isLoggingIn.value = false;
+                    toast.add({ title: 'OpenRouter connection unavailable', color: 'error',
+                        description: 'This server can’t save your OpenRouter key. Contact the administrator.' });
+                    return;
+                }
                 if (!response.ok) throw new Error('OpenRouter connection is unavailable. Contact the administrator.');
                 const payload: unknown = await response.json();
                 if (!payload || typeof payload !== 'object' || !('url' in payload) || typeof payload.url !== 'string') throw new Error('Invalid OpenRouter authorization response.');

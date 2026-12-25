@@ -7,6 +7,19 @@ enableAutoUnmount(afterEach);
 const labels = (wrapper: ReturnType<typeof mount>) => wrapper.findAll('button').map((b) => b.text());
 
 describe('AgentApprovalCard', () => {
+    it('explains a blocked action without suggesting typed approval', () => {
+        const approval = approvalRequest({
+            target: '[terminal content that OR3 cannot show]',
+            options: [{ id: 'no', kind: 'deny', label: 'Deny' }],
+        });
+        const wrapper = mount(AgentApprovalCard, { props: { approval, replyable: true } });
+        expect(labels(wrapper)).toEqual(['Deny']);
+        expect(wrapper.get('details').element.open).toBe(false);
+        expect(wrapper.get('details').text()).toContain('terminal content');
+        expect(wrapper.text()).toContain('Approval blocked');
+        expect(wrapper.text()).not.toContain('reply yes');
+    });
+
     it('shows fixed Allow once and Deny labels and resolves only the first tap', async () => {
         const wrapper = mount(AgentApprovalCard, { props: { approval: approvalRequest(), replyable: true } });
         // Agent-supplied option labels never rename an authorization button.

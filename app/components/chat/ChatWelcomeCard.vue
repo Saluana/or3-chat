@@ -235,7 +235,7 @@ const isConnecting = computed(() => isLoggingIn.value);
 const browserText = computed(() => {
     if (browserStep.value === 'offline') return 'You’re offline, so connect to the internet and try again.';
     if (browserStep.value === 'failed') return 'OpenRouter wasn’t connected, but you can try again.';
-    return isConnecting.value ? 'Almost done. Saving the connection.' : 'Continue in your browser. This closes by itself when you’re connected.';
+    return isConnecting.value ? 'Almost done. Saving the connection.' : 'Continue in your browser. If macOS asks, choose Continue.';
 });
 const connectLabel = computed(() => {
     if (!browserStep.value) return 'Connect with OpenRouter';

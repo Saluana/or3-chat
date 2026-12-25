@@ -192,7 +192,7 @@ describe('useOpenRouterAuth', () => {
         await expect(auth.startLogin()).resolves.toBeUndefined();
         expect(auth.isLoggingIn.value).toBe(false);
         expect(assign).not.toHaveBeenCalled();
-        expect(toastAdd).toHaveBeenCalledWith(expect.objectContaining({ title: 'OpenRouter connection unavailable', color: 'error' }));
+        expect(toastAdd).toHaveBeenCalledWith(expect.objectContaining({ title: 'OpenRouter connection unavailable', color: 'error', description: expect.stringContaining('can’t save your OpenRouter key') }));
     });
 
     it('shows a failed Cloud disconnect without emitting a connection-success event', async () => {

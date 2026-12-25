@@ -17,10 +17,9 @@ const held = computed(() => session.state.held?.threadId === thread.value?.id ? 
 const heldError = computed(() => session.state.heldError?.threadId === thread.value?.id ? session.state.heldError : null);
 const waiting = computed(() => {
     if (!held.value) return '';
-    if (held.value.sending) return 'Sending your waiting message…';
-    if (device.problem) return `${device.problem} Your message sends when it’s back. Keep this tab open.`;
-    if (device.locked) return 'Unlock to send your waiting message.';
-    return 'Your message sends as soon as the agent is ready. Keep this tab open.';
+    if (held.value.sending) return 'Sending…';
+    if (device.locked) return 'Unlock to send.';
+    return 'Queued. Keep this tab open.';
 });
 
 /** The agent's own trouble. Putting it right happens on the computer. */
@@ -41,7 +40,7 @@ const mayWait = computed(() => props.controller.hasDraft.value && !session.state
 </script>
 
 <template>
-    <LinkedNotice v-if="held" :text="waiting" :action="held.sending ? undefined : 'Cancel'" data-held
+    <LinkedNotice v-if="held" :preview="session.heldPreview(held.threadId)" :text="waiting" :action="held.sending ? undefined : 'Cancel'" data-held
         @act="session.cancelHeld()" />
     <LinkedNotice v-else-if="device.problem" tone="warning" :text="device.problem" data-problem
         :action="mayWait ? 'Send when it’s back' : device.retryLabel"

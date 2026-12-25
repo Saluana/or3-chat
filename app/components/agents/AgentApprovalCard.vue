@@ -70,6 +70,7 @@ const repeated = computed(() => {
 });
 const ids = useId();
 const decisions = computed(() => decisionOptions(props.approval));
+const denyOnly = computed(() => !isQuestion.value && !decisions.value.some(({ option }) => option.kind === 'allow_once'));
 const details = computed(() => {
     const { summary, action, target } = props.approval;
     return summary && summary !== action && summary !== target ? summary : '';
@@ -109,18 +110,20 @@ function choose(optionId: string, values?: AgentAnswers) {
         <template v-else>
             <header class="approval__header">
                 <UIcon :name="shieldIcon" class="approval__icon" aria-hidden="true" />
-                <p role="heading" aria-level="3" class="approval__title">{{ agent }} needs your permission</p>
+                <p role="heading" aria-level="3" class="approval__title">{{ denyOnly ? agent : agent + ' needs your permission' }}</p>
             </header>
             <dl class="approval__facts">
                 <dt class="sr-only">Action</dt>
                 <dd><span class="approval__action">{{ approval.action }}</span> <span class="approval__host">on {{ approval.hostName }}</span></dd>
-                <template v-if="approval.target">
-                    <dt class="sr-only">Target</dt>
-                    <dd><pre class="approval__target" tabindex="0">{{ approval.target }}</pre></dd>
-                </template>
-                <template v-if="details">
-                    <dt class="sr-only">Details</dt>
-                    <dd><pre class="approval__target" tabindex="0">{{ details }}</pre></dd>
+                <template v-if="approval.target || details">
+                    <dt class="sr-only">Request details</dt>
+                    <dd>
+                        <component :is="denyOnly ? 'details' : 'div'">
+                            <summary v-if="denyOnly" class="cursor-pointer py-2">Request details</summary>
+                            <pre v-if="approval.target" class="approval__target" tabindex="0">{{ approval.target }}</pre>
+                            <pre v-if="details" class="approval__target" tabindex="0">{{ details }}</pre>
+                        </component>
+                    </dd>
                 </template>
             </dl>
         </template>
@@ -147,8 +150,13 @@ function choose(optionId: string, values?: AgentAnswers) {
         </AgentQuestionForm>
 
         <div v-else-if="open" class="approval__footer">
-            <span v-if="replyable || hurry" class="approval__meta">
-                <span v-if="replyable">{{ APPROVAL_CHAT_NOTE }}</span>
+            <p v-if="denyOnly" class="approval__elsewhere">
+                {{ approval.target?.includes('content that OR3 cannot show')
+                    ? 'Approval blocked because OR3 can’t show the full action.'
+                    : 'This request doesn’t support one-time approval.' }}
+            </p>
+            <span v-if="(!denyOnly && replyable) || hurry" class="approval__meta">
+                <span v-if="replyable && !denyOnly">{{ APPROVAL_CHAT_NOTE }}</span>
                 <span v-if="hurry">Expires in {{ countdown }}</span>
             </span>
             <div class="approval__buttons" role="group" :aria-label="isQuestion ? 'Answers' : 'Your decision'">
@@ -195,6 +203,7 @@ function choose(optionId: string, values?: AgentAnswers) {
 .approval__facts { display: grid; gap: 0.5rem; margin: 0; }
 .approval__facts dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
 .approval__host, .approval__meta, .approval__hint { color: var(--md-on-surface-variant); }
+.approval__target + .approval__target { margin-top: 0.5rem; }
 .approval__target {
     max-height: 10rem;
     margin: 0;

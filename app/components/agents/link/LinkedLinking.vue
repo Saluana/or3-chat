@@ -53,8 +53,9 @@ onBeforeUnmount(() => {
                 {{ device.removed ? linkErrorText('removed') : 'A computer is ready to link.' }}
             </p>
             <p v-else class="linked-linking__text">
-                {{ device.removed ? 'This device was removed. To link it again' : 'To chat with your agents here' }},
-                choose Link your device on your computer.
+                <span v-if="device.removed">This device was removed. </span>
+                In your Mac’s menu bar, choose <strong>OR3 → Link your device</strong>.
+                Choose it again under <strong>Your devices</strong>.
             </p>
         </div>
         <UButton v-if="device.linking.step === 'code' || device.linking.step === 'connecting'" variant="ghost"

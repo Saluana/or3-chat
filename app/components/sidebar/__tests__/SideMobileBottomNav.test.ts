@@ -11,6 +11,16 @@ import {
 } from '~/core/workspace-profiles';
 import { setGlobalSidebarLayoutApi } from '~/utils/sidebarLayoutApi';
 
+const clientKind = vi.hoisted(() => vi.fn(() => 'none'));
+vi.mock('~/composables/agents/agentTransport', async importOriginal => ({
+    ...await importOriginal<typeof import('~/composables/agents/agentTransport')>(),
+    agentClientKind: clientKind,
+}));
+vi.mock('~/features/desktop/DesktopAccountItem.vue', () => ({
+    __esModule: true,
+    default: { template: '<button data-desktop-account>Sign in</button>' },
+}));
+
 // Mock the sidebar composables
 const defaultMockPages: Array<{
     id: string;
@@ -358,6 +368,15 @@ describe('SideMobileBottomNav', () => {
         expect(sheet.text()).toContain('Account');
         expect(sheet.text()).not.toContain('System');
         expect(sheet.find('button[aria-label="Open admin"]').exists()).toBe(false);
+    });
+
+    it('offers the Mac account action in More when using the app without an account', async () => {
+        clientKind.mockReturnValueOnce('desktop');
+        const wrapper = mountComponent();
+        await openMoreSheet(wrapper);
+        await vi.waitFor(() => expect(wrapper.get('[data-desktop-account]').text()).toBe('Sign in'));
+        await wrapper.get('[data-desktop-account]').trigger('click');
+        await vi.waitFor(() => expect(wrapper.find('#mobile-nav-more-sheet').exists()).toBe(false));
     });
 
     it('hides the info button in SSR auth mode', async () => {

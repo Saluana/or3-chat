@@ -16,7 +16,7 @@ Use the agents on your computer from another device, in the ordinary OR3 web app
 ## Link
 
 1. On the Mac, click the OR3 icon in the menu bar and choose **Link your device**. That opens **Your devices** on the app's agents page. Choose the **Link your device** button there. If you are signed in to the app, that is all. Otherwise your browser opens a page on your OR3 site. Sign in if asked, then choose **Link your device** there too. Only do that if you just started this on your own computer. It says **This computer is ready to link.**
-2. On the other device, open OR3 and sign in. It says **A computer is ready to link.** Choose **Link your device**. You can also find it under **Agents**.
+2. On the other device, open OR3 and sign in. It says **A computer is ready to link.** Choose **Link your device**. If the notice hasn’t appeared yet, open **Agents** on the other device and leave it open while the Mac offers the link.
 3. Both show a six-digit code. Check that they match.
 4. On the Mac, choose **Allow** in the macOS dialog. Choose **Cancel** if the codes differ, or if you didn't start this.
 
@@ -70,7 +70,7 @@ Connecting, renaming, pausing or disconnecting agents, installing them, signing 
 
 Chats you already opened in that tab stay readable, unless reading locks too. The rest waits until the computer is back.
 
-Write a message and choose **Send when it's back** to hold one message. It is held in that tab only. Keep the tab open, or choose **Cancel**. Nothing is held unless you choose it. Commands that need a yes from you, such as `/undo`, can't wait.
+Write a message and choose **Send when it's back** to hold one message. A preview above the message box shows which message is waiting. It is held in that tab only. Keep the tab open, or choose **Cancel**. Nothing is held unless you choose it. Commands that need a yes from you, such as `/undo`, can't wait.
 
 OR3 never sends a message twice on its own. If a connection drops while sending, check the result before you send again.
 

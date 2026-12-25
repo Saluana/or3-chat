@@ -127,12 +127,22 @@ describe('an agent question', () => {
         const { wrapper } = await openPane(1, [approvalRequest()]);
         const composer = wrapper.getComponent({ name: 'ChatInputDropper' });
         let top = 100;
+        let cardHeight = 200;
         vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
-            return this.classList.contains('approval') ? new DOMRect(0, top, 600, 200) : new DOMRect(0, 0, 800, 800);
+            return this.classList.contains('approval') ? new DOMRect(0, top, 600, cardHeight) : new DOMRect(0, 0, 800, 800);
         });
         const showRequest = composer.props('showRequest') as (id: string) => boolean;
         expect(showRequest('approval-1')).toBe(true);
         top = 700;
+        expect(showRequest('approval-1')).toBe(false);
+        // The buttons are visible, but the action above them has scrolled away.
+        top = -300;
+        cardHeight = 850;
+        expect(showRequest('approval-1')).toBe(false);
+        top = 100;
+        cardHeight = 200;
+        const target = wrapper.get('.approval__target').element;
+        Object.defineProperty(target, 'scrollHeight', { value: 500 });
         expect(showRequest('approval-1')).toBe(false);
         expect(showRequest('other')).toBe(false);
     });
