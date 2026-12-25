@@ -1,0 +1,39 @@
+{
+    "files.watcherExclude": {
+        "**/.nuxt/**": true,
+        "**/.output/**": true,
+        "**/.nuxt-plugin-dev/**": true,
+        "**/.nuxt-e2e*/**": true,
+        "**/.claude/worktrees/**": true,
+        "**/test-results/**": true,
+        "**/playwright-report/**": true,
+        "**/coverage/**": true,
+        "**/output/**": true
+    },
+    "search.exclude": {
+        "**/.nuxt/**": true,
+        "**/.output/**": true,
+        "**/.nuxt-plugin-dev/**": true,
+        "**/.nuxt-e2e*/**": true,
+        "**/.claude/worktrees/**": true,
+        "**/test-results/**": true,
+        "**/playwright-report/**": true,
+        "**/coverage/**": true,
+        "**/output/**": true
+    },
+    "tailwindCSS.files.exclude": [
+        "**/.git/**",
+        "**/node_modules/**",
+        "**/.hg/**",
+        "**/.svn/**",
+        "**/.nuxt/**",
+        "**/.output/**",
+        "**/.nuxt-plugin-dev/**",
+        "**/.nuxt-e2e*/**",
+        "**/.claude/worktrees/**",
+        "**/test-results/**",
+        "**/playwright-report/**",
+        "**/coverage/**",
+        "**/output/**"
+    ]
+}

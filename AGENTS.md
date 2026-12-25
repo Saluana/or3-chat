@@ -4,6 +4,15 @@ Use Bun and the repository scripts, which select Node for SQLite. Start with `bu
 
 Find guides in `public/_documentation/docmap.json` and feature owners in `public/_documentation/start/source-map.md`. Verify APIs against current types and callers. Update docs and docmap for public changes.
 
+## Compute and resource discipline
+
+Assume a 24 GB Mac shared by several agents.
+
+- **One heavy job at a time:** full lint, type-check, build, Playwright suite or Docker build. With concurrent agents, serialize it: `node scripts/compute/heavy-lock.mjs -- bun run build`. It waits up to 5 minutes (`--wait-ms`) and refuses below 10 GiB free disk (`--min-disk-gb` or `OR3_MIN_FREE_DISK_GB`).
+- **Never copy a whole repository** into a scratch or temp folder. Use a worktree. Review reclaimable caches with `node scripts/compute/worktree-hygiene.mjs --sizes`; it only reports unless you pass `--clean`. `git worktree lock <path>` protects one.
+- **Test narrowly:** `bun run lint:changed -- <files>` and targeted Vitest suites. Leave full multi-shard suites and the full nightly lint to CI unless the change or a release needs them.
+- **One dev server per task.** Prefer a compiled preview for manual checks. Stop the servers and browsers you started before finishing.
+
 ## Plugin provider integration
 
 Before adding an AI route or plugin-specific branch, read `packages/plugin-sdk/README.md` and `public/_documentation/plugins/plugin-sdk.md`. Check the existing provider clients, the capability bridge and sibling worktrees. Use the reviewed operation registry for managed generation. Keep tool names, model defaults, schemas and product actions in the external package. Extend the existing host adapter and its tests for missing capabilities. Never add a duplicate proxy or put credentials in plugin code.
