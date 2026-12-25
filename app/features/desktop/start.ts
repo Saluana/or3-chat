@@ -1,31 +1,19 @@
-/** Where the Mac app opens. It starts on the agents until the person has gone to their chats once. */
-const START_KEY = 'or3:desktop:start';
-
-/** The first question is asked once. Someone who already went to their chats has answered it. */
-const WELCOMED_KEY = 'or3:desktop:welcomed';
-export function needsWelcome() {
+/** The app opens on signing in until somebody signs in or chooses to do without. After that it opens on the chats. */
+const ANSWERED_KEY = 'or3:desktop:signed-in-or-without';
+export function needsSignIn() {
     try {
-        return !localStorage.getItem(WELCOMED_KEY) && !localStorage.getItem(START_KEY);
+        return !localStorage.getItem(ANSWERED_KEY);
     } catch {
         return false;
     }
 }
-export function finishWelcome() {
+export function finishSignIn() {
     try {
-        localStorage.setItem(WELCOMED_KEY, 'yes');
+        localStorage.setItem(ANSWERED_KEY, 'yes');
     } catch { /* Asked again next time. */ }
 }
-
-export function startsOnAgents() {
+export function askToSignIn() {
     try {
-        return localStorage.getItem(START_KEY) !== 'chats';
-    } catch {
-        return true;
-    }
-}
-
-export function chooseChats() {
-    try {
-        localStorage.setItem(START_KEY, 'chats');
-    } catch { /* It opens on the agents again. */ }
+        localStorage.removeItem(ANSWERED_KEY);
+    } catch { /* The account menu still offers it. */ }
 }

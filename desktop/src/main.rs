@@ -41,6 +41,10 @@ fn main() {
         return;
     }
     let builder = tauri::Builder::default().invoke_system("");
+    // A check beside every screen also leaves the keyboard where it was.
+    #[cfg(feature = "shell-check")]
+    let builder = builder
+        .activate_ignoring_other_apps(std::env::var_os("OR3_CHECK_OFF_SCREEN").is_none_or(|v| v != "1"));
     #[cfg(feature = "tauri-plugin-updater")]
     let builder = updater::configure(builder);
     let app = builder

@@ -152,14 +152,14 @@ export function createCodexInstaller(options: InstallerOptions = {}, source: Cod
             plan: {
                 agentKey: 'codex',
                 kind,
-                what: codex ? `OR3’s adapter for your Codex ${codex.version}` : 'Codex and the OR3 adapter for it',
+                what: codex ? `what OR3 needs to use your Codex ${codex.version}` : 'Codex, and what OR3 needs to use it',
                 from: codex
-                    ? 'The Agent Client Protocol project, from npm'
-                    : 'OpenAI and the Agent Client Protocol project, from npm',
+                    ? 'the Agent Client Protocol project'
+                    : 'OpenAI and the Agent Client Protocol project',
                 ...sizes,
-                note: `It goes into OR3's own folder in your Library. ${
+                note: `It’s kept in OR3’s own folder. ${
                     theirs
-                        ? 'The adapter you already have stays as it is.'
+                        ? 'What you already have stays as it is.'
                         : codex
                           ? 'Your Codex and its sign-in stay as they are.'
                           : 'Your Codex sign-in is used if you have one.'

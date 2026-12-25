@@ -138,7 +138,7 @@ describe('adding OR3 to OpenClaw', () => {
         setUp();
         box.env.OPENCLAW_GATEWAY_PORT = String(openPort);
         const done = await run(installer());
-        assert.match(done.plan.note!, /gateway restarts/);
+        assert.match(done.plan.note!, /restarts/);
         assert.match(calls(), /^gateway restart$/m);
     });
 

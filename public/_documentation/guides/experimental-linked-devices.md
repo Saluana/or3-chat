@@ -11,11 +11,11 @@ Use the agents on your computer from another device, in the ordinary OR3 web app
 - An OR3 site with accounts that runs this version of OR3. Its administrator turns on **Agents (Experimental)** in the admin area, under Features, and [sets up a relay](#set-up-a-relay). Without a relay, **Link your device** doesn't appear.
 - The same OR3 account on both devices.
 - [OR3 for Mac](/documentation/guides/experimental-mac-app) with an agent connected, or the terminal connector ([see below](#without-the-mac-app)).
-- On the Mac, the app uses that same site. **Sign in** or **Switch server** in its **Settings**.
+- On the Mac, the app uses that same site. To change it, press **⌘,** and choose **Sign in** or **Switch server**.
 
 ## Link
 
-1. On the Mac, open **Link your device** and choose the **Link your device** button. If you are signed in to the app, that is all. Otherwise your browser opens a page on your OR3 site. Sign in if asked, then choose **Link your device** there too. Only do that if you just started this on your own computer. It says **This computer is ready to link.**
+1. On the Mac, click the OR3 icon in the menu bar and choose **Link your device**. That opens **Your devices** on the app's agents page. Choose the **Link your device** button there. If you are signed in to the app, that is all. Otherwise your browser opens a page on your OR3 site. Sign in if asked, then choose **Link your device** there too. Only do that if you just started this on your own computer. It says **This computer is ready to link.**
 2. On the other device, open OR3 and sign in. It says **A computer is ready to link.** Choose **Link your device**. You can also find it under **Agents**.
 3. Both show a six-digit code. Check that they match.
 4. On the Mac, choose **Allow** in the macOS dialog. Choose **Cancel** if the codes differ, or if you didn't start this.
@@ -51,7 +51,7 @@ Five wrong PINs in a row block that device. It says to choose **Allow again** on
 
 A linked device can't approve what an agent asks to do, unless you turn it on.
 
-1. On the Mac, open **Link your device** and choose the device.
+1. On the Mac, choose **Link your device** in the menu bar item, then choose the device.
 2. Turn on **Approvals from this device** and confirm in the dialog.
 
 Each approval then shows the exact action and asks for your passkey again. A PIN is never enough. Without a passkey, or with approvals off, answer on the computer.
@@ -76,7 +76,7 @@ OR3 never sends a message twice on its own. If a connection drops while sending,
 
 ## Remove a device
 
-On the Mac, **Link your device** lists your devices and when each was last used. Choose one to see what it can do.
+On the Mac, **Your devices** on the agents page lists your devices and when each was last used. Choose one to see what it can do.
 
 - **Remove**, under the device, ends its access right away. What it already saw can't be taken back.
 - **Stop all access** ends every device at once. It works even when the OR3 server is down.

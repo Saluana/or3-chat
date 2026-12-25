@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /**
- * The agents on this Mac, one row and one button each. Used by the Mac app's first screen and by its
+ * The agents on this Mac, one row and one button each. Used by the Mac app's agents page and by its
  * Add agent dialog. The order never changes, so a row doesn't move under the pointer as it installs.
  */
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
@@ -19,7 +19,7 @@ const emit = defineEmits<{ 'open-thread': [threadId: string] }>();
 const session = useAgentSession();
 const access = useAgentAccess();
 const actions = useAgentCardActions(id => emit('open-thread', id));
-const { busyCard, errors, connect, openList, signIn } = actions;
+const { busyCard, errors, connect, connectQuietly, openList, signIn } = actions;
 
 const cards = computed(() => session.state.detected.filter(card => card.agentKey !== 'simulated'));
 const ready = computed(() => session.state.status === 'ready');
@@ -34,28 +34,33 @@ const rowOf = (agentKey: string) => {
 };
 const byRow = <T,>(news: Record<string, T>) => Object.fromEntries(Object.entries(news).map(([agentKey, item]) => [rowOf(agentKey), item]));
 
-/** Agents whose button said Connect: once their part is added, connect without asking again. */
-const connectAfter = new Set<string>();
+/** Installing and signing in are for using the agent, so it is connected next without asking again. */
+async function connectNext({ agentKey, profileId }: { agentKey: string; profileId?: string }, open = false) {
+    const waiting = cards.value.filter(card => card.agentKey === agentKey && card.status === 'ready' &&
+        (!profileId || card.profileId === profileId) &&
+        !session.state.bindings.some(b => b.agentKey === agentKey && b.profileId === card.profileId));
+    // It may turn out to have several agents, and which to add is the person's choice. So is a folder of their own.
+    if (waiting.length > 1) return open && openList(agentKey);
+    if (waiting[0]?.workingDirectory.isDefaultSafeDir) await (open ? connect : connectQuietly)(waiting[0]);
+}
+/** Agents whose button said Connect. Only that one also opens a chat. */
+const openAfter = new Set<string>();
 const { installs, errors: installErrors, start, cancel } = useInstalls(async state => {
     const { agentKey, phase } = state;
-    if (phase === 'failed') return void connectAfter.delete(agentKey);
+    if (phase === 'failed') return void openAfter.delete(agentKey);
     // The row still shows the old button until the agents are looked at again, so it spins meanwhile.
     busyCard.value = rowOf(agentKey);
     await session.rescan();
     busyCard.value = null;
-    if (!connectAfter.delete(agentKey) || phase !== 'ready') return;
-    const waiting = cards.value.filter(card => card.agentKey === agentKey && card.status === 'ready' &&
-        !session.state.bindings.some(b => b.agentKey === agentKey && b.profileId === card.profileId));
-    // It may turn out to have several agents, and which to add is the person's choice.
-    if (waiting.length > 1) openList(agentKey);
-    else if (waiting[0]) await connect(waiting[0]);
+    const open = openAfter.delete(agentKey);
+    if (phase === 'ready') await connectNext(state, open);
 });
 
 async function install(card: DetectedAgentCard, thenConnect: boolean) {
     // Installed and only signed out: "Try again" means sign in. OpenClaw signs in inside its own installer.
     if (!thenConnect && card.recoveryAction?.kind === 'sign_in' && card.agentKey !== 'openclaw') return finishSignIn(card);
     pressed.value[card.agentKey] = detectedCardId(card);
-    if (thenConnect) connectAfter.add(card.agentKey);
+    if (thenConnect) openAfter.add(card.agentKey);
     delete errors.value[detectedCardId(card)];
     await start(card.agentKey);
 }
@@ -63,7 +68,9 @@ async function install(card: DetectedAgentCard, thenConnect: boolean) {
 /** A finished install line has nothing more to say once someone has signed in. */
 async function finishSignIn(card: DetectedAgentCard) {
     pressed.value[card.agentKey] = detectedCardId(card);
-    if (await signIn(card) && installs.value[card.agentKey]) await cancel(card.agentKey);
+    if (!await signIn(card)) return;
+    if (installs.value[card.agentKey]) await cancel(card.agentKey);
+    await connectNext(card);
 }
 
 /** Opening this screen is the choice to use agents, so there is no second switch to find. */
@@ -127,7 +134,7 @@ function retry() {
             </UButton>
         </div>
         <div v-else-if="stuck" class="desktop-agents__notice" role="status">
-            <p>OR3 couldn’t start its agent helper.</p>
+            <p>OR3 couldn’t start your agents.</p>
             <UButton color="primary" data-retry-connector @click="retry">Try again</UButton>
         </div>
         <template v-else>
