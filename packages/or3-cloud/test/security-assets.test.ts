@@ -316,10 +316,17 @@ test('compose.yaml deep health treats degraded as unhealthy', () => {
   expect(healthcheck).toContain("fs.openSync(p,'r+')");
   expect(healthcheck).toContain("b.status!=='ok'");
   expect(healthcheck).toContain('process.exit(1)');
-  expect(healthcheck).toContain('interval: 10s');
-  expect(healthcheck).toContain('timeout: 5s');
-  expect(healthcheck).toContain('retries: 12');
-  expect(healthcheck).toContain('start_period: 30s');
+  const vaultStart = healthcheck.indexOf('or3-vault:');
+  const app = healthcheck.slice(0, vaultStart);
+  expect(app).toContain('interval: 30s');
+  expect(app).toContain('timeout: 5s');
+  expect(app).toContain('retries: 4');
+  expect(app).toContain('start_period: 30s');
+  const vault = healthcheck.slice(vaultStart);
+  expect(vault).toContain('interval: 30s');
+  expect(vault).toContain('timeout: 5s');
+  expect(vault).toContain('retries: 3');
+  expect(vault).toContain('start_period: 20s');
   expect(compose).toContain('stop_grace_period: 25s');
 });
 

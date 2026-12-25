@@ -29,15 +29,21 @@ services:
     restart: unless-stopped
     # Give active chat streams time to close cleanly during a deploy or restart.
     stop_grace_period: 25s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     healthcheck:
+      # The distroless runtime image keeps Node outside PATH.
       test:
         - CMD
-        - node
+        - /nodejs/bin/node
         - -e
         - "fetch('http://127.0.0.1:3000/api/health').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"
-      interval: 10s
+      interval: 30s
       timeout: 5s
-      retries: 12
+      retries: 4
       start_period: 30s
 
 volumes:

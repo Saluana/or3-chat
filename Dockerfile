@@ -169,6 +169,13 @@ RUN if [ "$OR3_DOCKER_PROFILE" = clerk-sqlite-s3 ]; then \
     OR3_STORAGE_FS_ROOT=/tmp/or3-build/storage \
     OR3_STORAGE_FS_TOKEN_SECRET=or3-build-only-storage-token-not-for-runtime \
     npm run build
+# Trim what the runtime never reads. Server source maps need --enable-source-maps,
+# which OR3 does not set, and the glibc Linux runtime cannot load the macOS,
+# Windows or musl SQLite bindings. Both Linux architectures must remain.
+RUN find .output/server -type f -name '*.map' -delete && \
+    prebuilds=.output/server/node_modules/better-sqlite3/prebuilds && \
+    rm -f "$prebuilds"/darwin-*.node "$prebuilds"/win32-*.node "$prebuilds"/linuxmusl-*.node && \
+    test -s "$prebuilds/linux-x64.node" && test -s "$prebuilds/linux-arm64.node"
 
 # The separately mounted vault uses the same immutable release image. Only its
 # container receives database/master/operator volumes. No target-platform build.
