@@ -448,6 +448,8 @@ These settings are for development. Cloud agents stay off on every real server, 
 
 They also need sign-in, SQLite sync, the [secret store](/documentation/cloud/secret-store) and **Agents** turned on for the instance. If something is missing, **Add agent** says so or doesn’t list them.
 
+**Local inbox tests** require the SQLite provider’s inbox store. The lockfile still installs `0.0.39`, which lacks it. For a development checkout, build `or3-provider-sqlite` at `38a31a5` with this host beside it as `../or3-chat` so the provider can resolve the host types. Run `bun run build` in the provider and use its `dist` and `package.json` in the host’s local `node_modules/or3-provider-sqlite`. A fresh dependency install can replace this local build.
+
 | Variable | Default | Purpose |
 |---|---:|---|
 | `OR3_MCP_ENABLED` | off | `true` turns on the connection address and its sign-in. |

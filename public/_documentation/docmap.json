@@ -771,7 +771,7 @@
                     "category": "Reference",
                     "categoryOrder": 4,
                     "order": 17,
-                    "summary": "Environment variables for OR3 and its providers, validated registration modes and Restart now requirements, optional invitations, gateway sync fairness, rolling request limits, signing setup, and deployment overrides. Includes the cloud agent trial settings."
+                    "summary": "Environment variables for OR3 and its providers, validated registration modes and Restart now requirements, optional invitations, gateway sync fairness, rolling request limits, signing setup, and deployment overrides. Includes cloud agent trial settings and the SQLite provider required for inbox tests."
                 },
                 {
                     "name": "capability-matrix.md",
