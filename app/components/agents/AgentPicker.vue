@@ -22,12 +22,13 @@ const agents = computed(() => {
     const names = agentNames(online.map(group => group.agent));
     return online.map((group, index) => ({ ...group.agent, name: names[index]!, preview: previewLine(group) }));
 });
-const items = computed(() => [[{ type: 'label' as const, label: 'New chat with' }], agents.value.map(agent => ({
+// One group, so the heading also names the choices for a screen reader.
+const items = computed(() => [[{ type: 'label' as const, label: 'New chat with' }, ...agents.value.map(agent => ({
     label: agent.name, agent, slot: 'agent' as const, onSelect: () => pick(agent.id),
-}))]);
+}))]]);
 
 const menuContent = computed(() => ({
-    reference: props.reference, side: 'right' as const, align: 'start' as const, sideOffset: 8, 'aria-label': 'New chat with',
+    reference: props.reference, side: 'right' as const, align: 'start' as const, sideOffset: 8,
     // The row that opened this is gone, so a keyboard user goes back to "+". A new chat takes the cursor itself.
     onCloseAutoFocus: (event: Event) => {
         event.preventDefault();

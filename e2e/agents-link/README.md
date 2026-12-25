@@ -12,6 +12,8 @@ The practice agent keeps session IDs in memory. An existing session fails to res
 
 The output directory keeps 390 and 1280 px screenshots, millisecond timings in `results.json`, and a search record in `privacy.json`. A synced ordinary chat must be found in both the site's SQLite data and a SQLite backup. Agent markers must be absent from the entire site data directory, including logs and relay output. The runner stops its processes and deletes the temporary homes, credentials and databases on completion or interruption.
 
+Give `docker` in place of the relay's path to run the same journey through [`deploy/agent-relay`](../../deploy/agent-relay) in Docker. Its gate then asks this site about every device, and the runner first checks that a stranger and a wrong secret are refused. Only the certificate is left out, because everything runs on one computer. The containers are removed at the end.
+
 ## A server of your own, from nothing to two devices
 
 With this checkout's Nuxt dev server stopped, run

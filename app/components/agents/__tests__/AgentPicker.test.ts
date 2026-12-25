@@ -102,7 +102,10 @@ describe('AgentPicker', () => {
         close();
         expect(document.activeElement).toBe(plus);
         plus.blur();
-        menu.props('items')[1][0].onSelect();
+        // The heading and the agents share a group, which is what names them for a screen reader.
+        const [[heading, first]] = menu.props('items');
+        expect(heading.label).toBe('New chat with');
+        first.onSelect();
         close();
         expect(wrapper.emitted('select')).toEqual([['binding-1']]);
         expect(document.activeElement).not.toBe(plus);

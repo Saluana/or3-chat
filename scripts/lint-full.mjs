@@ -1,14 +1,16 @@
-import { spawnSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { createRequire } from 'node:module';
+import { availableParallelism, totalmem } from 'node:os';
 import { dirname, join } from 'node:path';
 
 // ESLint retains each type-aware project for the lifetime of its process.
-// Lint these high-memory scopes separately, then lint the rest of the tree.
-// Paths outside the listed scopes (including future directories) remain in
-// the final pass. Each pass keeps the normal configuration and zero warnings.
+// Lint these high-memory scopes in separate processes, then lint the rest of
+// the tree. Ordering largest-first (LPT) across a memory-bounded worker pool
+// keeps both workers busy while staying within runner RAM limits.
 const scopes = [
-    'app', 'server', 'shared', 'audit-evidence', 'modules',
-    'packages/or3-cloud', 'packages/hosted-billing', 'packages/cloud-waitlist',
+    'app', 'server', 'packages/hosted-billing', 'shared',
+    'packages/or3-cloud', 'audit-evidence', 'modules',
+    'packages/cloud-waitlist',
     'packages/plugin-sdk/src/[a-f]*.ts', 'packages/plugin-sdk/src/[g-m]*.ts',
     'packages/plugin-sdk/src/[n-s]*.ts', 'packages/plugin-sdk/src/[t-z]*.ts',
     'packages/plugin-sdk/src/cli',
@@ -16,26 +18,65 @@ const scopes = [
 ];
 const require = createRequire(import.meta.url);
 const eslint = join(dirname(require.resolve('eslint/package.json')), 'bin', 'eslint.js');
-let exitCode = 0;
 
-for (const scope of scopes) {
-    console.log(`Linting ${scope}`);
-    const result = spawnSync(process.execPath, [eslint, scope, '--no-error-on-unmatched-pattern', '--max-warnings=0'], { stdio: 'inherit' });
-    if (result.error || result.signal || result.status !== 0) {
-        if (result.error) console.error(result.error.message);
-        if (result.signal) console.error(`ESLint terminated by ${result.signal} while linting ${scope}`);
-        exitCode = 1;
-    }
-}
-
-console.log('Linting remaining files');
 const ignoreArgs = scopes.flatMap(scope => [
     '--ignore-pattern', `./${scope}${scope.endsWith('.ts') ? '' : '/**'}`,
 ]);
-const result = spawnSync(process.execPath, [eslint, '.', ...ignoreArgs, '--max-warnings=0'], { stdio: 'inherit' });
-if (result.error || result.signal || result.status !== 0) {
-    if (result.error) console.error(result.error.message);
-    if (result.signal) console.error(`ESLint terminated by ${result.signal} while linting remaining files`);
-    exitCode = 1;
+
+const tasks = [
+    ...scopes.map(scope => ({
+        label: scope,
+        args: [eslint, scope, '--no-error-on-unmatched-pattern', '--max-warnings=0'],
+    })),
+    {
+        label: 'remaining files',
+        args: [eslint, '.', ...ignoreArgs, '--max-warnings=0'],
+    },
+];
+
+// Each ESLint worker can use up to ~6 GiB on large type-aware scopes.
+// Default to 2 workers on machines with >= 12 GiB RAM (including 16 GiB CI runners).
+const parsedOverride = Number.parseInt(process.env.OR3_LINT_CONCURRENCY ?? '', 10);
+const defaultConcurrency = totalmem() >= 12 * 1024 ** 3 ? Math.min(2, availableParallelism()) : 1;
+const concurrency = Number.isInteger(parsedOverride) && parsedOverride > 0
+    ? parsedOverride
+    : Math.max(1, defaultConcurrency);
+
+function runScope(task) {
+    return new Promise((resolvePromise) => {
+        const startedAt = Date.now();
+        const child = spawn(process.execPath, task.args, { stdio: ['ignore', 'pipe', 'pipe'] });
+        let stdout = '';
+        let stderr = '';
+        child.stdout.on('data', (chunk) => { stdout += String(chunk); });
+        child.stderr.on('data', (chunk) => { stderr += String(chunk); });
+        child.once('error', (error) => {
+            resolvePromise({ task, elapsedMs: Date.now() - startedAt, status: 1, signal: null, error, stdout, stderr });
+        });
+        child.once('close', (status, signal) => {
+            resolvePromise({ task, elapsedMs: Date.now() - startedAt, status, signal, error: null, stdout, stderr });
+        });
+    });
 }
+
+let nextIndex = 0;
+let exitCode = 0;
+
+async function worker() {
+    while (nextIndex < tasks.length) {
+        const task = tasks[nextIndex++];
+        const result = await runScope(task);
+        const seconds = (result.elapsedMs / 1000).toFixed(1);
+        console.log(`Linted ${task.label} (${seconds}s)`);
+        if (result.stdout) process.stdout.write(result.stdout);
+        if (result.stderr) process.stderr.write(result.stderr);
+        if (result.error || result.signal || result.status !== 0) {
+            if (result.error) console.error(result.error.message);
+            if (result.signal) console.error(`ESLint terminated by ${result.signal} while linting ${task.label}`);
+            exitCode = 1;
+        }
+    }
+}
+
+await Promise.all(Array.from({ length: Math.min(concurrency, tasks.length) }, () => worker()));
 process.exitCode = exitCode;
