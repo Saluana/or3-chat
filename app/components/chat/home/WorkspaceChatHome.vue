@@ -2,6 +2,7 @@
 import { useObservedElementSize } from '~/composables/ui/useObservedElementSize';
 import { computed, defineAsyncComponent, onBeforeUnmount, ref, watch } from 'vue';
 import { createReusableTemplate } from '@vueuse/core';
+import { useCookie } from '#imports';
 import { useCachedViewActivity } from '~/composables/core/useCachedViewActivity';
 import { useIcon } from '~/composables/useIcon';
 import { useThemeOverrides } from '~/composables/useThemeResolver';
@@ -13,7 +14,7 @@ import {
     type ResolvedChatEmptyState,
 } from '~/theme/_shared/chat-empty-state';
 import { chatHomeWidgetSettings, useChatHomeWidgets, useChatHomeWidgetSourcesReady } from '~/composables/plugins/useChatHomeWidgets';
-import { AGENTS_WIDGET } from '~~/shared/agents/home-widget';
+import { AGENTS_WIDGET, SHOWN_COOKIE } from '~~/shared/agents/home-widget';
 import HomeGrid from './HomeGrid.vue';
 import { blocksOf, desktopCanvasWidth, gridGap } from '~~/shared/workspace-chat-home/grid';
 import { workspaceHomeAssetPath, type HomeTile, type WorkspaceHomeBlock, type WorkspaceHomeLayout } from '~~/shared/workspace-chat-home/schema';
@@ -123,9 +124,12 @@ function widgetAvailable(block: Extract<WorkspaceHomeBlock, { kind: 'widget' }>)
 }
 /** Part of OR3, so until it has registered it is on its way, never gone. */
 const isAgents = (block: WorkspaceHomeBlock) => block.kind === 'widget' && block.pluginId === AGENTS_WIDGET.pluginId;
-/** Shared with everybody, but this person has no use for it. */
+const agentsWereHere = useCookie<unknown>(SHOWN_COOKIE);
+/** Shared with everybody, but this person has no use for it. Until that is known, last time decides. */
 function isClosed(block: WorkspaceHomeBlock) {
-    return block.kind === 'widget' && !props.editing && !props.preview && widgetEntry(block)?.available === false;
+    if (block.kind !== 'widget' || props.editing || props.preview) return false;
+    const entry = widgetEntry(block);
+    return entry ? entry.available === false : isAgents(block) && !agentsWereHere.value;
 }
 
 function isVisible(block: WorkspaceHomeBlock) {

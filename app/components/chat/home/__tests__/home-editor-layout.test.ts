@@ -7,7 +7,7 @@ import { saveWidget, removeWidget, draftWidgetHtml } from '../widget-library';
 import WorkspaceChatHomeEditor from '../WorkspaceChatHomeEditor.vue';
 import { deleteWorkspaceHomeDraft, writeWorkspaceHomeDraft } from '../workspace-chat-home-drafts';
 
-vi.mock('#imports', () => ({ useNuxtApp: () => ({ $theme: { current: ref('light') } }) }));
+vi.mock('#imports', () => ({ useCookie: () => ref(null), useNuxtApp: () => ({ $theme: { current: ref('light') } }) }));
 vi.mock('~/state/global', () => ({ isMobile: ref(false) }));
 vi.mock('~/composables/auth/useSessionContext', () => ({
     useSessionContext: () => ({ data: ref({ session: { role: 'owner', workspace: { id: 'ws' }, user: { id: 'user' } } }) }),

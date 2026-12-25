@@ -24,7 +24,8 @@ const session = ref({
     },
 });
 const theme = ref('light');
-vi.mock('#imports', () => ({ useNuxtApp: () => ({ $theme: { current: theme } }) }));
+const shownBefore = ref<unknown>(null);
+vi.mock('#imports', () => ({ useNuxtApp: () => ({ $theme: { current: theme } }), useCookie: () => shownBefore }));
 vi.mock('~/composables/auth/useSessionContext', () => ({ useSessionContext: () => ({ data: session }) }));
 vi.mock('~/composables/core/useCachedViewActivity', () => ({ useCachedViewActivity: () => active }));
 vi.mock('~/composables/plugins/useChatHomeWidgets', () => ({
@@ -412,4 +413,17 @@ it('shows nine skeletons at mount and renders and reflows all nine without netwo
         vi.restoreAllMocks();
         vi.unstubAllGlobals();
     }
+});
+
+it('keeps a place for agents only where they were shown last time', () => {
+    const agents = { kind: 'widget' as const, id: 'agents', pluginId: 'or3-agents', widgetId: 'agents' };
+    const withAgents: WorkspaceHomeLayout = { version: 1, rows: [{ id: 'row', columns: 1, cells: [{ id: 'cell', span: 1, blocks: [agents] }] }] };
+    const places = (before: unknown) => {
+        shownBefore.value = before;
+        const wrapper = mount(WorkspaceChatHome, { props: { layout: withAgents }, global: { stubs: { UIcon: true, WidgetSkeleton: { template: '<i data-skeleton />' } } } });
+        const found = wrapper.findAll('[data-skeleton]').length;
+        wrapper.unmount();
+        return found;
+    };
+    expect([places(null), places(1)]).toEqual([0, 1]);
 });

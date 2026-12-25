@@ -4,7 +4,7 @@
  */
 import { computed, defineAsyncComponent, watch } from 'vue';
 import { registerTrustedChatHomeWidget } from '~/composables/plugins/useChatHomeWidgets';
-import { AGENTS_WIDGET } from '~~/shared/agents/home-widget';
+import { AGENTS_WIDGET, SHOWN_COOKIE } from '~~/shared/agents/home-widget';
 import { useAgentAccess } from './useAgentAccess';
 import { agentScope } from './useAgentSession';
 
@@ -23,6 +23,7 @@ export function saveRoom(count: number) {
     try {
         if (count) localStorage.setItem(ROOM_KEY, JSON.stringify([agentScope(), count]));
         else localStorage.removeItem(ROOM_KEY);
+        document.cookie = `${SHOWN_COOKIE}=1; path=/; samesite=lax; max-age=${count ? 31_536_000 : 0}`;
     } catch { /* The list then settles a moment later next time. */ }
 }
 
