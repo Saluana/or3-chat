@@ -19,12 +19,12 @@ export class SqliteChannelPersistencePort implements ChannelPersistencePort {
     constructor(store: JournalStore) {
         this.store = store;
     }
-    async saveBinding(binding: ChannelBinding) {
+    async saveBinding(binding: ChannelBinding, revive = false) {
         this.store.transaction(() => {
             const old = this.store.channelRecord<ChannelBinding>('binding', binding.bindingId);
             if (old)
                 check(
-                    old.revokedAt === undefined &&
+                    (old.revokedAt !== undefined) === revive &&
                         binding.ownerId === old.ownerId &&
                         binding.workspaceId === old.workspaceId &&
                         binding.authorizationGeneration > old.authorizationGeneration,

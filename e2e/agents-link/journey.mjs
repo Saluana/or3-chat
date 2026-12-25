@@ -106,6 +106,7 @@ export async function journey({ origin, relayUrl, dir, out, mode, result, marker
         await a.goto('/agents/link#offer=' + Buffer.from(JSON.stringify(offer)).toString('base64url'), {
             timeout: 120000,
         });
+        await a.getByRole('button', { name: 'Link your device' }).click();
         await a.getByText(/This computer is ready to link/).waitFor({ timeout: 60000 });
         const otherOffers = await other.request.get('/api/agents/link-offers');
         assert.ok(otherOffers.ok());

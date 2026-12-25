@@ -90,5 +90,11 @@ void cancelSignIn(void);
 - (void)forget:(dispatch_block_t)then;
 @end
 
+/// Where a download is written, and where it belongs. WebKit won't write over a file, and the one being replaced
+/// stays until the new one is whole. nil when there is nowhere to write.
+NSArray<NSURL *> *placesFor(NSURL *chosen);
+/// NO when the file didn't end up where it belongs.
+BOOL putInPlace(NSArray<NSURL *> *places, BOOL whole);
+
 NSString *dataDirectory(void);
 void or3_exit(void);

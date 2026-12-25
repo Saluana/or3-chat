@@ -222,15 +222,34 @@ static int connectPeer(NSString *name, pid_t pid) {
     if (!peer)
         return;
     dispatch_async(_writes, ^{
-        NSMutableData *line = [[NSJSONSerialization dataWithJSONObject:frame options:0
-                                                                 error:nil] mutableCopy];
+        BOOL valid = [NSJSONSerialization isValidJSONObject:frame];
+        NSMutableData *line = valid ? [[NSJSONSerialization dataWithJSONObject:frame options:0 error:nil] mutableCopy] : nil;
+        if (!line || line.length >= maxLine) {
+            dispatch_async(mainQueue(), ^{
+                [self refuse:frame[@"id"]];
+            });
+            return;
+        }
         [line appendBytes:"\n" length:1];
-        if (!line || line.length > maxLine || ![peer writeData:line error:nil])
+        if (![peer writeData:line error:nil])
             dispatch_async(mainQueue(), ^{
                 if (self->_peer == peer)
                     [self terminate];
             });
     });
+}
+/// This one can't be sent, such as text with half an emoji. Everything else carries on.
+- (void)refuse:(NSNumber *)n {
+    if (!n)
+        return;
+    Response reply = _pending[n];
+    PipeEvent event = _pipes[n];
+    [_pending removeObjectForKey:n];
+    [self closePipe:n];
+    if (reply)
+        reply(@{@"status" : @400});
+    if (event)
+        event(nil, @"lost");
 }
 - (void)flush {
     for (NSNumber *identifier in _order.copy) {

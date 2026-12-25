@@ -53,8 +53,8 @@ function ignoreEarlyTap(event: MouseEvent) {
     event.preventDefault();
     event.stopPropagation();
 }
-const status = computed(() =>
-    props.approval.status === 'pending' && secondsLeft.value === 0 ? 'expired' : props.approval.status);
+// Only the computer says when a request has expired. This device's clock may be wrong.
+const status = computed(() => props.approval.status);
 const open = computed(() => status.value === 'pending');
 const locked = computed(() => !open.value || props.busy || chosen.value !== null);
 const countdown = computed(() => {
@@ -92,10 +92,7 @@ const outcome = computed(() => {
 });
 
 function choose(optionId: string, values?: AgentAnswers) {
-    if (locked.value || props.approval.expiresAt <= Date.now()) {
-        now.value = Date.now();
-        return;
-    }
+    if (locked.value) return;
     chosen.value = optionId;
     if (values) emit('decide', optionId, values);
     else emit('decide', optionId);

@@ -282,7 +282,7 @@ const linked = computed(() => {
 
             <div v-if="devices.length" class="devices__stop">
                 <div v-if="confirmingStop" class="devices__confirm">
-                    <p>Stop all access? Every linked device stops right away.</p>
+                    <p>Stop all access? Every linked device stops right away. To use one again, you have to link it again.</p>
                     <div class="devices__actions">
                         <UButton color="error" variant="soft" data-confirm-stop @click="stopEverything">Stop all access</UButton>
                         <UButton color="neutral" variant="ghost" data-keep-all @click="askStop(false)">Keep</UButton>

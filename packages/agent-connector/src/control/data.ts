@@ -1,15 +1,17 @@
 import { createHash } from 'node:crypto';
-import { cpSync, existsSync, lstatSync, mkdtempSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { cpSync, existsSync, lstatSync, mkdtempSync, readFileSync, readdirSync, renameSync, writeFileSync } from 'node:fs';
+import { basename, dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { prepareDirectory } from '../storage/encryption.ts';
 import { schema, connectorSchema } from '../storage/schema.ts';
+import { removeUpgradeCopies, unfinishedCopy, upgradeCopy } from '../storage/upgrade-copies.ts';
 
 // Check before JournalStore opens the database. Its constructor applies additive migrations.
 const format = createHash('sha256')
     .update(schema + connectorSchema)
     .digest('hex');
 const marker = 'desktop-format';
+const day = 24 * 60 * 60_000;
 
 export function prepareData(dir: string) {
     prepareDirectory(dir);
@@ -48,11 +50,15 @@ export function prepareData(dir: string) {
             (existsSync(join(dir, marker)) && readFileSync(join(dir, marker), 'utf8') === format)
         )
             return;
+        // The upgrade failed and is tried again. The first copy is the one worth keeping.
+        const start = basename(upgradeCopy(dir)) + format.slice(0, 12);
+        if (readdirSync(dirname(dir)).some((name) => name.startsWith(start) &&
+            Date.now() - lstatSync(join(dirname(dir), name)).mtimeMs < day)) return;
         // Hold the journal writer lock as well. Offline CLI commands don't take the foreground lock.
         const writer = new DatabaseSync(db);
         try {
             writer.exec('BEGIN IMMEDIATE');
-            const copy = mkdtempSync(dir + '.before-upgrade-');
+            const copy = mkdtempSync(unfinishedCopy(dir));
             cpSync(dir, copy, {
                 recursive: true,
                 verbatimSymlinks: true,
@@ -61,6 +67,7 @@ export function prepareData(dir: string) {
                     return (stat.isDirectory() || stat.isFile()) && !/\/launch-[\da-f-]+\.html$/.test(file);
                 },
             });
+            renameSync(copy, upgradeCopy(dir) + format.slice(0, 12) + copy.slice(-7));
         } finally {
             writer.close();
         }
@@ -69,7 +76,9 @@ export function prepareData(dir: string) {
     }
 }
 
+/** The data opened. Copies from earlier upgrades have done their work after a week. */
 export function markFormat(dir: string) {
+    removeUpgradeCopies(dir, 7 * day);
     const temp = join(dir, marker + '.' + process.pid);
     writeFileSync(temp, format, { mode: 0o600, flag: 'wx' });
     renameSync(temp, join(dir, marker));

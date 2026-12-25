@@ -177,23 +177,23 @@ it('takes the message away when the offer ends, even after it stops looking', as
     expect(toasts).toHaveLength(0);
 });
 
-it('looks at most every 4 seconds, for two minutes, and never while hidden', async () => {
+it('looks again soon, then less often, for two minutes, and never while hidden', async () => {
     offers = [];
     await open();
     expect(fetch).toHaveBeenCalledTimes(1);
     await tick(3_900);
     expect(fetch).toHaveBeenCalledTimes(1);
     await tick(10 * 60_000);
-    expect(fetch).toHaveBeenCalledTimes(31);
+    expect(fetch).toHaveBeenCalledTimes(7);
     look('hidden');
     await tick(10 * 60_000);
-    expect(fetch).toHaveBeenCalledTimes(31);
+    expect(fetch).toHaveBeenCalledTimes(7);
     look('visible');
     await tick();
-    expect(fetch).toHaveBeenCalledTimes(32);
+    expect(fetch).toHaveBeenCalledTimes(8);
     look('hidden');
     await tick(10 * 60_000);
-    expect(fetch).toHaveBeenCalledTimes(32);
+    expect(fetch).toHaveBeenCalledTimes(8);
 });
 
 it('stays far inside the limit however often the tab is switched to', async () => {

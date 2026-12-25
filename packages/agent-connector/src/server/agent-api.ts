@@ -4,6 +4,7 @@
  */
 import { isDeepStrictEqual } from 'node:util';
 import { randomUUID } from 'node:crypto';
+import { dirname } from 'node:path';
 import {
     isLinkedDeviceChange, isLinkErrorCode, LinkError, linkErrorText, matchAction, MAX_BODY_BYTES, refusal,
     type AgentInstaller, type Caller, type DeviceAccess, type LinkedDevice, type LinkedDeviceChange, type LinkStatus,
@@ -23,6 +24,7 @@ import {
 } from '../contracts/index.ts';
 import { answerForDevice, eventForDevice, type Viewer } from '../remote/device-view.ts';
 import { changesPermission, soundsLikeDecision } from '../remote/device-text.ts';
+import { removeUpgradeCopies } from '../storage/upgrade-copies.ts';
 import type { JournalStore, NewTurn, QueuedMessage } from '../storage/index.ts';
 import {
     HostAuthority,
@@ -100,6 +102,10 @@ export function errorResult(error: unknown, hostName?: string): ApiResult {
     return { status, body: { code, message: safeErrors[code] } };
 }
 
+const settled = new Set(['completed', 'failed', 'cancelled', 'acknowledged']);
+/** Pauses before an agent that stopped by itself is started again. The last one repeats. */
+const comeBack = [2_000, 10_000, 60_000, 5 * 60_000, 15 * 60_000];
+
 const isPlainQuestion = ({ kind, options }: ApprovalRequest) =>
     kind === 'question' && options.every((option) => option.kind !== 'allow_once');
 
@@ -132,18 +138,10 @@ function readAttachments(input: unknown, binding: AgentBinding): MediaFile[] {
 /** One window, tab or connection. */
 export class ApiClient {
     readonly caller: Caller;
-    /** The chat on screen, so its messages don't count as unread. */
-    viewed?: string;
-    viewUntil = 0;
     #api: AgentApi;
-    #active: () => boolean;
-    constructor(api: AgentApi, caller: Caller, active: () => boolean) {
+    constructor(api: AgentApi, caller: Caller) {
         this.#api = api;
         this.caller = caller;
-        this.#active = active;
-    }
-    isViewing(threadId: string, now: number) {
-        return this.viewed === threadId && this.viewUntil > now && this.#active();
     }
     /** Never rejects. */
     request(request: ApiRequest): Promise<ApiResult> {
@@ -152,10 +150,6 @@ export class ApiClient {
     /** `after` is the last event the listener has. Without it, only new events arrive. */
     subscribe(sink: Omit<EventSink, 'accepts'>, after?: number) {
         return this.#api.listen(this, sink, after);
-    }
-    close() {
-        this.viewed = undefined;
-        this.#api.forget(this);
     }
 }
 
@@ -168,9 +162,7 @@ export class AgentApi {
     readonly prompts: HostPrompts;
     readonly link?: LinkControl;
     #installs: AgentInstalls;
-    #clients = new Set<ApiClient>();
     #streams: EventStreams;
-    #untrack?: () => void;
     #cursor = 0;
     #hostGeneration = 0;
     #hostPaused = false;
@@ -188,6 +180,7 @@ export class AgentApi {
     #folderDialog?: AbortController;
     #signingIn = false;
     #reconnecting = new Set<string>();
+    #lost = new Map<string, { tries: number; at: number; timer?: NodeJS.Timeout }>();
     #timer?: NodeJS.Timeout;
     #unsubscribe?: () => void;
     #unlink?: () => void;
@@ -209,26 +202,19 @@ export class AgentApi {
         const interrupted = recoverBindings ? this.store.reconcileOnRestart() : [];
         await this.runtime?.start?.();
         await this.restoreBindings(interrupted);
+        if (this.runtime) this.runtime.onLost = (id) => this.bringBack(id);
+        if (recoverBindings) this.bringAllBack();
         this.#revision = this.store.externalRevision();
         this.#cursor = this.store.latestSeq();
         this.#hostGeneration = this.store.getHostState().hostGeneration;
         this.#hostPaused = this.store.getHostState().paused;
         this.#unsubscribe = this.store.subscribe(() => this.drain());
-        this.#untrack = this.store.trackViews((id) =>
-            [...this.#clients].some((client) => client.isViewing(id, this.store.now())),
-        );
         this.#unlink = this.link?.onChange((what) => this.#streams.broadcast({ type: 'changed', what }));
         this.#timer = setInterval(() => this.poll(), 500);
         this.#timer.unref();
     }
-    /** `active` can end a client's say in what is on screen before the client itself is closed. */
-    connect(caller: Caller, active: () => boolean = () => true) {
-        const client = new ApiClient(this, caller, active);
-        this.#clients.add(client);
-        return client;
-    }
-    forget(client: ApiClient) {
-        this.#clients.delete(client);
+    connect(caller: Caller) {
+        return new ApiClient(this, caller);
     }
     listen(client: ApiClient, sink: Omit<EventSink, 'accepts'>, after = this.store.latestSeq()) {
         requireApi(!this.#closing, 503, 'shutting_down');
@@ -260,11 +246,10 @@ export class AgentApi {
         this.#closing = true;
         this.#ended.abort();
         this.#unsubscribe?.();
-        this.#untrack?.();
         this.#unlink?.();
         clearInterval(this.#timer);
+        for (const { timer } of this.#lost.values()) clearTimeout(timer);
         this.prompts.close();
-        this.#clients.clear();
         this.#streams.close();
     }
     async close() {
@@ -302,7 +287,7 @@ export class AgentApi {
                 ({ status: 200, body: caller.kind === 'device' ? answerForDevice(value, this.viewer(caller)) : value });
             if (method === 'GET') return answer(this.readHost(url.pathname) ?? await this.read(url));
             const result = await this.mutate(method, url.pathname, body, client, signal);
-            if (url.pathname.startsWith('/api/bindings') || (isRecord(result) && 'thread' in result))
+            if (url.pathname.startsWith('/api/bindings') || (isRecord(result) && 'thread' in result && !('unchanged' in result)))
                 this.#streams.refreshHost();
             return answer(result);
         } catch (error) {
@@ -334,6 +319,11 @@ export class AgentApi {
     /** Every way a device's words can reach an agent passes here. */
     private checkDeviceText(caller: Extract<Caller, { kind: 'device' }>, { name, params }: MatchedAction, body: Record<string, unknown>) {
         const { thread = '', message = '' } = params;
+        // An answer may go out as a message, when the agent carried on without it.
+        if (name === 'resolveApproval') {
+            const typed = Object.values(body.answers ?? {}).flat().filter((value) => typeof value === 'string');
+            return requireApi(!typed.some(changesPermission), 422, 'text_command_blocked');
+        }
         const text = name === 'sendQueued' ? this.store.getQueued(this.ownerId, thread, message)?.text
             : name === 'sendMessage' || name === 'queueMessage' || name === 'restoreQueued' ? body.text ?? body.userText
             : name === 'freshSession' ? body.summaryText : undefined;
@@ -397,7 +387,7 @@ export class AgentApi {
         const revision = this.store.externalRevision();
         const { hostGeneration: generation, paused } = this.store.getHostState();
         const hostChanged = generation !== this.#hostGeneration;
-        if (!hostChanged && revision === this.#revision) return;
+        if (!hostChanged && revision === this.#revision && paused === this.#hostPaused) return;
         for (const id of this.store.bindingIds(this.ownerId)) {
             try {
                 const b = this.store.getBinding(this.ownerId, id);
@@ -418,10 +408,12 @@ export class AgentApi {
         }
         this.#revision = revision;
         this.#hostGeneration = generation;
-        if (this.#hostPaused !== paused) {
+        const switched = this.#hostPaused !== paused;
+        if (switched) {
             this.#hostPaused = paused;
             this.#streams.refreshHost();
         }
+        if ((hostChanged || switched) && !paused) this.bringAllBack();
     }
     private binding(id: string) {
         const b = this.store.getBinding(this.ownerId, id);
@@ -454,15 +446,11 @@ export class AgentApi {
                 pastThreads: threads.filter((t) => !ids.has(t.bindingId) || t.archived),
                 lastEventId: store.latestSeq(),
                 needsYou: store.getNeedsYouItems(ownerId).filter((i) => ids.has(i.bindingId)),
-                // Linked devices have their own route, for host screens only.
-                devices: [],
                 catalog,
             };
         }
         if (url.pathname === '/api/search')
-            return {
-                results: store.search(ownerId, url.searchParams.get('q') ?? '', 50, workspaceId),
-            };
+            return store.search(ownerId, url.searchParams.get('q') ?? '', 50, workspaceId);
         const send = /^\/api\/threads\/([^/]+)\/sends\/([^/]+)$/.exec(url.pathname);
         if (send) return this.sendOutcome(this.thread(send[1]).id, send[2]);
         const queued = /^\/api\/threads\/([^/]+)\/queue\/([^/]+)$/.exec(url.pathname);
@@ -484,8 +472,11 @@ export class AgentApi {
             if (url.searchParams.get('preview') === '1') {
                 return { preview: store.latestMessagePreview(ownerId, thread.id) };
             }
-            const messages = store.listMessages(ownerId, thread.id);
-            const { activity, reasoning, partials } = store.listActivity(ownerId, thread.id);
+            // A client that has the rest asks for what came after it. A long chat is several megabytes.
+            const after = Number(url.searchParams.get('after') ?? 0);
+            requireApi(Number.isSafeInteger(after) && after >= 0);
+            const messages = store.listMessages(ownerId, thread.id, after);
+            const { activity, reasoning, partials } = store.listActivity(ownerId, thread.id, after);
             // Pre-media Codex messages have no inline bytes. Recover only a
             // completed generation recorded for this exact reply and session.
             const generations = activity.filter(call => call.requestId && call.status === 'completed' &&
@@ -511,8 +502,11 @@ export class AgentApi {
                 thread,
                 messages,
                 lastEventId: store.latestSeq(),
-                turns: store.listTurns(ownerId, thread.id),
-                activity,
+                turns: store.listTurns(ownerId, thread.id).filter((t) => t.lastConfirmedSeq > after || !settled.has(t.state)),
+                ...(after && { after }),
+                // Every step names this chat already. Hundreds of them make up most of a long one.
+                activity: activity.map(({ requestId, threadId, toolCallId, toolName, status, summary, seq, subagent, parentToolCallId }) =>
+                    ({ requestId, threadId, toolCallId, toolName, status, summary, seq, subagent, parentToolCallId })),
                 reasoning,
                 partials,
                 approvals: store.listApprovals(ownerId, thread.id),
@@ -587,6 +581,8 @@ export class AgentApi {
             requireApi(!store.hasRunningTurn(id), 409, 'agent_still_running');
             await runtime?.removeThread?.(binding, this.thread(id), body.deleteAgentCopy === true);
             store.deleteThread(ownerId, id);
+            // Deleted for good includes the copies from before an upgrade.
+            removeUpgradeCopies(dirname(store.databasePath));
         } finally {
             this.#modelRequests.delete(id);
         }
@@ -836,6 +832,35 @@ export class AgentApi {
             await this.reconnect(binding, 'reconnect');
         }));
     }
+    /** Offline is never anybody's choice, unlike paused or disconnected: the agent crashed, or OR3 was paused. */
+    private bringAllBack() {
+        for (const { id, status, workspaceId } of this.store.listBindings(this.ownerId))
+            if (status === 'offline' && workspaceId === this.workspaceId) {
+                clearTimeout(this.#lost.get(id)?.timer);
+                this.#lost.delete(id);
+                this.bringBack(id, 0);
+            }
+    }
+    private bringBack(id: string, soon?: number) {
+        const lost = this.#lost.get(id) ?? { tries: 0, at: 0 };
+        if (lost.timer || this.#closing) return;
+        // It had been working again for a while.
+        if (this.store.now() - lost.at > 30 * 60_000) lost.tries = 0;
+        const pause = soon ?? comeBack[Math.min(lost.tries++, comeBack.length - 1)];
+        this.#lost.set(id, lost);
+        lost.at = this.store.now();
+        lost.timer = setTimeout(async () => {
+            lost.timer = undefined;
+            try {
+                const { paused, userEnabled } = this.store.getHostState();
+                const binding = this.binding(id);
+                if (!this.#closing && !paused && userEnabled && binding.status === 'offline') await this.reconnect(binding, 'reconnect');
+            } catch {
+                if (!this.#closing && this.binding(id).status === 'offline') this.bringBack(id);
+            }
+        }, pause);
+        lost.timer.unref();
+    }
     private async reconnect(b: AgentBinding, action: 'resume' | 'reconnect') {
         const { ownerId, store, runtime } = this;
         const { id } = b;
@@ -909,19 +934,22 @@ export class AgentApi {
             const key = JSON.stringify([ownerId, body.agentKey, profileId]);
             store.requireUniqueBinding(ownerId, body.agentKey, profileId);
             requireApi(!this.#connecting.has(key), 409, 'duplicate_binding');
+            const previous = store.disconnectedBinding(ownerId, workspaceId, body.agentKey, profileId);
             const input = {
                 agentKey: body.agentKey,
                 profileId,
                 ownerId,
                 workspaceId,
-                id: randomUUID(),
+                id: previous?.id ?? randomUUID(),
                 hostName: host.hostName,
                 hostGeneration: host.hostGeneration,
-                bindingGeneration: 1,
+                bindingGeneration: (previous?.bindingGeneration ?? 0) + 1,
             };
             this.#connecting.add(key);
             try {
-                const binding = await runtime.connect(input);
+                // It may still be stopping, when somebody changes their mind at once.
+                await this.#controls.get('disconnect:' + input.id);
+                let binding = await runtime.connect(input);
                 try {
                     requireApi(
                         !this.#closing &&
@@ -938,7 +966,7 @@ export class AgentApi {
                         409,
                         'working_dir_unconfirmed',
                     );
-                    store.createBinding(binding);
+                    binding = store.createBinding(binding);
                 } catch (error) {
                     await runtime.disconnectBinding(binding.id);
                     throw error;
@@ -992,16 +1020,11 @@ export class AgentApi {
                     409,
                     'agent_offline',
                 );
-                if (body.viewed === true) {
-                    client.viewed = id;
-                    client.viewUntil = store.now() + 45000;
-                }
-                if (body.viewed === false && client.viewed === id) client.viewed = undefined;
+                const muted = typeof body.muted === 'boolean' ? body.muted : undefined;
                 return {
-                    thread: store.updateThread(ownerId, id, {
-                        muted: typeof body.muted === 'boolean' ? body.muted : undefined,
-                        markRead: body.markRead === true || body.read === true,
-                    }),
+                    // Every answer in an open chat is marked as read. Only news is worth telling the other devices.
+                    ...((muted === undefined || muted === thread.muted) && !thread.unreadCount && { unchanged: true }),
+                    thread: store.updateThread(ownerId, id, { muted, markRead: body.markRead === true || body.read === true }),
                 };
             }
             if (post && action === 'fresh-session' && !requestId) {

@@ -99,8 +99,9 @@ test('private data is owner-scoped and encrypted in SQLite, WAL and other host f
     const { store, dataDir, thread, approval } = fixture(t);
     const a = approval();
     store.createBinding(binding('second', 'other'));
-    assert.equal(store.search(owner, 'private').length, 2);
-    assert.deepEqual(store.search('other', 'private'), []);
+    assert.equal(store.search(owner, 'private').results.length, 2);
+    assert.deepEqual(store.search('other', 'private'), { results: [], partial: false });
+    assert.deepEqual([store.search(owner, 'private', 1).partial, store.search(owner, 'private').partial], [true, false]);
     assert.deepEqual(store.listMessages('other', thread.id), []);
     assert.deepEqual(store.getNeedsYouItems('other'), []);
     assert.throws(() => store.getTurn('other', a.requestId));
@@ -261,6 +262,6 @@ test('sidebar search scopes hits before limiting and previews retire a resolved 
     assert.equal(store.latestMessagePreview(owner, thread.id), 'Permission granted');
     reply('Saved flight.txt', 1003);
     assert.equal(store.latestMessagePreview(owner, thread.id), 'Saved flight.txt');
-    assert.deepEqual(store.search(owner, 'flight.txt', 50, 'elsewhere'), []);
-    assert.deepEqual(store.search(owner, 'flight.txt', 50, thread.workspaceId).map(r => r.message?.content), ['Saved flight.txt']);
+    assert.deepEqual(store.search(owner, 'flight.txt', 50, 'elsewhere').results, []);
+    assert.deepEqual(store.search(owner, 'flight.txt', 50, thread.workspaceId).results.map(r => r.message?.content), ['Saved flight.txt']);
 });

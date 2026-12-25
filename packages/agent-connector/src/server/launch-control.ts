@@ -8,6 +8,7 @@ import type { LoopbackConnectorServer } from './loopback-server.ts';
 
 // The CLI uses the private data directory as its cwd to fit Unix socket path limits.
 const socketPath = 'open.sock';
+const noBrowser = 'Could not open OR3 Chat. Use open --print-url from a private terminal.';
 type Launch = ReturnType<LoopbackConnectorServer['issueLaunch']>;
 export class LaunchControl {
     #files = new Map<string, { path: string; timer: NodeJS.Timeout }>();
@@ -19,8 +20,16 @@ export class LaunchControl {
             try {
                 const command = data.toString('utf8').trim();
                 if (command !== 'open' && command !== 'print') return socket.destroy();
-                const url = this.open(this.#issue!(), command === 'print');
-                socket.end((url ?? 'opened') + '\n');
+                // Whoever asked hears whether a browser opened. Some openers stay with the browser, so don't wait for long.
+                const wait = setTimeout(() => socket.end('opened\n'), 1500);
+                const url = this.open(this.#issue!(), command === 'print', (opened) => {
+                    clearTimeout(wait);
+                    socket.end(opened ? 'opened\n' : 'unopened\n');
+                });
+                if (url) {
+                    clearTimeout(wait);
+                    socket.end(url + '\n');
+                }
             } catch {
                 socket.destroy();
             }
@@ -48,7 +57,7 @@ export class LaunchControl {
         });
         chmodSync(socketPath, 0o600);
     }
-    open(launch: Launch, print: boolean) {
+    open(launch: Launch, print: boolean, done = (opened: boolean) => { if (!opened) console.error(noBrowser); }) {
         if (print) return launch.launchUrl;
         const path = join(this.#dir, 'launch-' + randomUUID() + '.html');
         writeFileSync(
@@ -63,12 +72,8 @@ export class LaunchControl {
         this.#files.set(launch.launchNonce, { path, timer });
         const opener = process.platform === 'darwin' ? '/usr/bin/open' : 'xdg-open';
         const child = spawn(opener, [pathToFileURL(path).href], { stdio: 'ignore', shell: false });
-        const failed = () =>
-            console.error('Could not open OR3 Chat. Use open --print-url from a private terminal.');
-        child.on('error', failed);
-        child.on('exit', (code) => {
-            if (code) failed();
-        });
+        child.on('error', () => done(false));
+        child.on('exit', (code) => done(!code));
         child.unref();
     }
     remove(nonce: string) {
@@ -101,5 +106,15 @@ export async function requestOpen(print: boolean) {
         socket.on('end', () => resolve(data.trim()));
     });
     if (print && /^http:\/\/127\.0\.0\.1:3000\/chat#or3-agent=\d+\.[\w-]+$/.test(response)) console.log(response);
-    else if (response !== 'opened') throw Error('open_failed');
+    else if (response === 'unopened') {
+        console.error(noBrowser);
+        process.exitCode = 1;
+    } else if (response !== 'opened') throw Error('open_failed');
+}
+/** Call it from the data directory, like `requestOpen`. */
+export function isRunning() {
+    return new Promise<boolean>((resolve) => {
+        const socket = connect(socketPath, () => { socket.destroy(); resolve(true); });
+        socket.on('error', () => resolve(false));
+    });
 }

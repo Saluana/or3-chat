@@ -46,6 +46,29 @@ static BOOL visitable(NSURL *url) {
 }
 static BOOL isGoogle(NSURL *url) { return [url.host.lowercaseString isEqual:@"accounts.google.com"]; }
 
+NSArray<NSURL *> *placesFor(NSURL *chosen) {
+    if (![chosen checkResourceIsReachableAndReturnError:nil])
+        return @[ chosen, chosen ];
+    NSURL *directory = [NSFileManager.defaultManager URLForDirectory:NSItemReplacementDirectory
+                                                            inDomain:NSUserDomainMask
+                                                   appropriateForURL:chosen
+                                                              create:YES
+                                                               error:nil];
+    return directory ? @[ [directory URLByAppendingPathComponent:chosen.lastPathComponent], chosen ] : nil;
+}
+BOOL putInPlace(NSArray<NSURL *> *places, BOOL whole) {
+    if (!whole) {
+        [NSFileManager.defaultManager removeItemAtURL:places[0] error:nil];
+        return NO;
+    }
+    return [places[0] isEqual:places[1]] || [NSFileManager.defaultManager replaceItemAtURL:places[1]
+                                                                             withItemAtURL:places[0]
+                                                                            backupItemName:nil
+                                                                                   options:0
+                                                                          resultingItemURL:nil
+                                                                                     error:nil];
+}
+
 @class Trip;
 @interface Workspace () <WKScriptMessageHandlerWithReply, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate>
 @property(weak) Connector *connector;
@@ -521,20 +544,13 @@ static BOOL isGoogle(NSURL *url) { return [url.host.lowercaseString isEqual:@"ac
                   }];
 #endif
 }
-/// Where to write. WebKit won't write over a file, and the one being replaced stays until the new one is whole.
 - (NSURL *)place:(WKDownload *)download at:(NSURL *)chosen {
-    NSURL *file = chosen;
-    if ([chosen checkResourceIsReachableAndReturnError:nil])
-        file = [[NSFileManager.defaultManager URLForDirectory:NSItemReplacementDirectory
-                                                     inDomain:NSUserDomainMask
-                                            appropriateForURL:chosen
-                                                       create:YES
-                                                        error:nil] URLByAppendingPathComponent:chosen.lastPathComponent];
-    if (file)
-        [_saving setObject:@[ file, chosen ] forKey:download];
+    NSArray<NSURL *> *places = placesFor(chosen);
+    if (places)
+        [_saving setObject:places forKey:download];
     else
         [self notSaved:chosen];
-    return file;
+    return places[0];
 }
 - (void)notSaved:(NSURL *)file {
     [self say:[NSString stringWithFormat:@"Couldn't save %@", file.lastPathComponent]
@@ -545,13 +561,7 @@ static BOOL isGoogle(NSURL *url) { return [url.host.lowercaseString isEqual:@"ac
 - (void)downloadDidFinish:(WKDownload *)download {
     NSArray<NSURL *> *places = [_saving objectForKey:download];
     [_saving removeObjectForKey:download];
-    if (places && ![places[0] isEqual:places[1]] &&
-        ![NSFileManager.defaultManager replaceItemAtURL:places[1]
-                                          withItemAtURL:places[0]
-                                         backupItemName:nil
-                                                options:0
-                                       resultingItemURL:nil
-                                                  error:nil])
+    if (places && !putInPlace(places, true))
         [self notSaved:places[1]];
 }
 - (void)download:(WKDownload *)download didFailWithError:(NSError *)error resumeData:(NSData *)resume {
@@ -560,7 +570,7 @@ static BOOL isGoogle(NSURL *url) { return [url.host.lowercaseString isEqual:@"ac
     [_saving removeObjectForKey:download];
     if (!places)
         return;
-    [NSFileManager.defaultManager removeItemAtURL:places[0] error:nil];
+    putInPlace(places, false);
     [self notSaved:places[1]];
 }
 - (void)webView:(WKWebView *)view

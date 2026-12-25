@@ -18,7 +18,7 @@ The installed command is `or3-agent-connector`. A private launch file opens OR3 
 | `start [--port NUMBER]` | Reuse the saved loopback port or reopen the running connector. If the saved port is busy, the connector selects a free port. An explicit port replaces the saved port only when available. Changing ports requires a fresh browser link. |
 | `open` | Request another single-use browser launch from the running process. |
 | `start --print-url`, `open --print-url` | Print a two-minute launch URL to a private terminal. Anyone with this URL can exchange it once. |
-| `status` | Show host state, binding IDs and connection states without transcript contents. |
+| `status` | Show whether the connector is running, host state, binding IDs and connection states without transcript contents. |
 | `pause [binding-id]` | Stop one agent or pause the host. Pending decisions close. |
 | `resume` | Clear the host pause. Reconnect offline agents individually. |
 | `unlink [binding-id]` | Disconnect permanently and preserve readable history. |
@@ -44,7 +44,7 @@ Detection reads installed metadata without running the agent. For Hermes it foll
 
 | Agent | Supported versions | Warning begins at |
 | --- | --- | --- |
-| Hermes | 0.19.0 or later (tested up to 1.0.8) | 1.0.9 |
+| Hermes | 0.19.0 or later (tested up to 1.1.0) | 1.1.1 |
 | `@agentclientprotocol/codex-acp` adapter | 2.17.0 to below 3.0.0 | 2.17.1 |
 | OpenClaw | 2026.7.1-2–2026.12.x (`<2027.0.0`), plugin load verified on 2026.12.18 | — |
 

@@ -15,6 +15,7 @@ import { dirname, join } from 'node:path';
 import { hostname } from 'node:os';
 import { Envelope, LocalKeyStore, prepareDirectory, type KeyStore } from './encryption.ts';
 import { schema, connectorSchema } from './schema.ts';
+import { linkingCopy } from './upgrade-copies.ts';
 import type { SendingKey } from '../../../agent-link/src/contract/index.ts';
 import {
     isIdentifier,
@@ -170,12 +171,12 @@ export abstract class HostStore {
             throw e;
         }
     }
-    /** Data from before linked devices gets a full copy next to it first. Nothing in it is deleted. */
+    /** Data from before linked devices gets a full copy next to it first. It goes after a week, see `removeUpgradeCopies`. */
     private backUpBeforeLinking(dataDir: string) {
         const has = (name: string) => this.get("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", name);
         this.db.exec('PRAGMA busy_timeout=5000');
         if (!has('host_meta') || has('linked_devices')) return;
-        const copy = join(dataDir, 'journal.before-linked-devices.sqlite');
+        const copy = join(dataDir, linkingCopy);
         const temporary = copy + '.' + randomUUID();
         this.db.prepare('VACUUM INTO ?').run(temporary);
         chmodSync(temporary, 0o600);

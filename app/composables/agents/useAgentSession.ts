@@ -40,10 +40,7 @@ import {
     type AgentTurn,
     type ApprovalRequest,
     type DetectedAgentCard,
-    type DeviceScope,
     type NeedsYouItem,
-    type PairingInvitation,
-    type TrustedDevice,
     type TurnState,
 } from '~~/shared/agents/types';
 import { makePreviewUrl } from '~/components/chat/chat-input/attachment-preview';
@@ -56,6 +53,9 @@ import {
     type AgentRequestMethod,
     type AgentTransport,
 } from './agentTransport';
+
+/** Shown or played as they are. Any other file an agent sends could run as a page of OR3's if opened, so it only downloads. */
+const PLAYABLE = /^(image\/(png|jpeg|webp|gif)|(audio|video)\/[\w.+-]+)$/;
 
 export type AgentSessionStatus =
     /** This page has no way to reach agents. */
@@ -125,8 +125,6 @@ export interface AgentSessionState {
     turns: Record<string, AgentTurn>;
     approvals: ApprovalRequest[];
     detected: DetectedAgentCard[];
-    devices: TrustedDevice[];
-    pairing: PairingInvitation | null;
     deciding: Record<string, boolean>;
     /** What the owner answered, in this tab. The connector keeps only that they did. */
     answers: Record<string, string>;
@@ -172,8 +170,6 @@ function emptyState(status: AgentSessionStatus): AgentSessionState {
         turns: {},
         approvals: [],
         detected: [],
-        devices: [],
-        pairing: null,
         deciding: {},
         answers: {},
         decisionErrors: {},
@@ -190,19 +186,20 @@ type MessageEvent = Extract<AgentEvent, { type: 'message.complete' }>;
 
 /** What `GET /api/state` answers. Approvals and turns come with each thread. */
 export interface ConnectorState {
-    host: Omit<AgentHostState, 'remoteAccessAvailable'>;
+    host: AgentHostState;
     bindings: AgentBinding[];
     pastBindings?: AgentBinding[];
     threads: AgentThread[];
     pastThreads?: AgentThread[];
     needsYou: { threadId?: string }[];
-    devices: TrustedDevice[];
     catalog: unknown;
     /** Journal position this snapshot reflects. */
     lastEventId?: number;
 }
 
 export interface ConnectorThreadDetail {
+    /** Only what came after this event. Older computers always send everything. */
+    after?: number;
     lastEventId?: number;
     thread?: AgentThread;
     messages: MessageEvent[];
@@ -363,8 +360,7 @@ export function createAgentSession(options: AgentSessionOptions) {
     function applySnapshot(snapshot: ConnectorState) {
         state.readingLocked = false;
         const previousGeneration = state.host?.hostGeneration;
-        // Other devices can't reach this connector yet, so nothing offers to link one.
-        const host: AgentHostState = { ...snapshot.host, remoteAccessAvailable: false };
+        const { host } = snapshot;
         if (previousGeneration !== undefined && previousGeneration !== host.hostGeneration) {
             // Authority changed on the host: nothing decided before still counts.
             authorizationGeneration++;
@@ -379,7 +375,6 @@ export function createAgentSession(options: AgentSessionOptions) {
         for (const thread of state.pastThreads) knownAgentThreadIds.add(thread.id);
         state.detected = detectedCards(snapshot.catalog);
         state.detection = Array.isArray(snapshot.catalog) ? 'ready' : 'unavailable';
-        state.devices = snapshot.devices;
         snapshotSeq = snapshot.lastEventId;
     }
 
@@ -459,7 +454,13 @@ export function createAgentSession(options: AgentSessionOptions) {
             if (m.id.startsWith('stream:')) return !finished.has(m.requestId);
             return true;
         });
-        state.messages[threadId] = [...messages, ...pending];
+        if (detail.after) {
+            const own = (m: AgentMessage) => m.id.startsWith('local:') || m.id.startsWith('stream:');
+            state.messages[threadId] = [
+                ...[...pending.filter(m => !own(m)), ...messages].sort((a, b) => a.createdAt - b.createdAt),
+                ...pending.filter(own),
+            ];
+        } else state.messages[threadId] = [...messages, ...pending];
         for (const { requestId, text, timestamp } of detail.partials ?? []) {
             if (state.messages[threadId].some(m => m.requestId === requestId && m.role === 'assistant' && !m.streaming)) continue;
             const newer = (replyTail.get(requestId) ?? []).filter(part => part.seq > through);
@@ -514,7 +515,7 @@ export function createAgentSession(options: AgentSessionOptions) {
         const turn = state.turns[requestId];
         if (!sent || !turn || ['stored', 'dispatched', 'uncertain'].includes(turn.state)) return;
         sentDrafts.delete(requestId);
-        if (turn.state !== 'failed' || turn.code !== 'text_command_blocked') return;
+        if (turn.state !== 'failed' || !['text_command_blocked', 'session_resume_failed'].includes(turn.code ?? '')) return;
         const attachments = (sent.draft.attachments as { file: File }[])
             .map(attachment => ({ ...attachment, url: makePreviewUrl(attachment.file) }));
         returnDraft(sent.threadId, { ...sent.draft, attachments }, true);
@@ -1372,7 +1373,8 @@ export function createAgentSession(options: AgentSessionOptions) {
             'POST',
             connectorApi.cancelTurn(threadId, turn.requestId),
             {},
-            'Couldn’t ask the agent to stop.'
+            'Couldn’t ask the agent to stop.',
+            { explain: ['agent_still_running'] }
         );
         return result.ok ? { ok: true } : result;
     }
@@ -1382,10 +1384,6 @@ export function createAgentSession(options: AgentSessionOptions) {
         const approval = state.approvals.find((a) => a.approvalId === approvalId);
         if (!approval || approval.status !== 'pending') {
             return { ok: false, error: 'This request is no longer waiting.' };
-        }
-        if (approval.expiresAt <= now()) {
-            approval.status = 'expired';
-            return { ok: false, error: 'This request expired. Nothing was allowed.' };
         }
         const binding = state.bindings.find((b) => b.id === approval.bindingId);
         // An answer the agent isn't waiting for is an ordinary message, sent with today's access.
@@ -1442,16 +1440,17 @@ export function createAgentSession(options: AgentSessionOptions) {
 
     async function searchChats(query: string, signal: AbortSignal) {
         const epoch = scopeEpoch;
-        if (!transport || state.status !== 'ready' || !query || query.length > 256) return [];
+        if (!transport || state.status !== 'ready' || !query || query.length > 256) return { results: [], partial: false };
         try {
-            const { results } = await transport.request<{
+            const { results, partial = false } = await transport.request<{
                 results: { thread?: AgentThread; message?: MessageEvent }[];
+                partial?: boolean;
             }>('GET', connectorApi.search(query), undefined, signal);
-            return current(epoch) && !signal.aborted ? results.slice(0, 50).flatMap(({ thread, message }) =>
+            return { partial, results: current(epoch) && !signal.aborted ? results.slice(0, 50).flatMap(({ thread, message }) =>
                 thread?.id && message?.threadId === thread.id && typeof message.content === 'string' &&
-                !removed.has(thread.id) ? [{ thread, message }] : []) : [];
+                !removed.has(thread.id) ? [{ thread, message }] : []) : [] };
         } catch {
-            return []; // Older connectors may have no search route.
+            return { results: [], partial: false }; // Older connectors may have no search route.
         }
     }
 
@@ -1476,14 +1475,16 @@ export function createAgentSession(options: AgentSessionOptions) {
         const result = await transport.request<{ dataBase64: string }>('GET', connectorApi.media(threadId, file.id));
         if (!current(epoch)) return;
         const bytes = decodeBase64(result.dataBase64);
-        return bytes.length === file.sizeBytes ? new Blob([bytes], { type: file.mimeType }) : undefined;
+        return bytes.length === file.sizeBytes ? new Blob([bytes], { type: PLAYABLE.test(file.mimeType) ? file.mimeType : 'application/octet-stream' }) : undefined;
     }
 
     async function loadMessages(threadId: string, connecting = false) {
         if (!transport || (!connecting && state.status !== 'ready')) return;
         const epoch = scopeEpoch;
         try {
-            const detail = await transport.request<ConnectorThreadDetail>('GET', connectorApi.messages(threadId));
+            // Whatever is already here never changes, so only the rest is fetched.
+            const known = state.messages[threadId] ? historyThrough.get(threadId) : undefined;
+            const detail = await transport.request<ConnectorThreadDetail>('GET', connectorApi.messages(threadId, known));
             if (current(epoch)) {
                 applyDetail(threadId, detail);
                 return true;
@@ -1604,6 +1605,12 @@ export function createAgentSession(options: AgentSessionOptions) {
         if (!result.ok) return result;
         const next = result.value.thread.id;
         knownAgentThreadIds.add(next);
+        // What the agent never got comes along, for the owner to send.
+        const draft = current(epoch) && drafts.get(threadId);
+        if (draft) {
+            drafts.delete(threadId);
+            setDraft(next, draft);
+        }
         await refresh();
         return current(epoch) ? { ok: true, threadId: next } : { ok: false, error: '' };
     }
@@ -1830,45 +1837,6 @@ export function createAgentSession(options: AgentSessionOptions) {
             change(connectorApi.binding(bindingId), { displayName }, 'Couldn’t rename the agent. Try again.', 'PATCH'),
         disconnectAgent: (bindingId: string) =>
             change(connectorApi.binding(bindingId), undefined, 'Couldn’t disconnect. Try again.', 'DELETE'),
-        async removeDevice(deviceId: string): Promise<AgentActionResult> {
-            const device = state.devices.find((d) => d.deviceId === deviceId);
-            if (device) device.removalPending = true;
-            return change(
-                connectorApi.device(deviceId),
-                undefined,
-                'The connector didn’t confirm. This device may still have access.',
-                'DELETE'
-            );
-        },
-        async startPairing(scope: DeviceScope, agentIds: string[]): Promise<AgentActionResult> {
-            const result = await mutate<{ invitation: PairingInvitation }>(
-                'POST',
-                connectorApi.invitations(),
-                { scope, agentIds },
-                'Couldn’t start linking.'
-            );
-            if (!result.ok) return result;
-            state.pairing = result.value.invitation;
-            return { ok: true };
-        },
-        async approvePairing(invitationId: string, confirmedCode: string): Promise<AgentActionResult> {
-            const result = await change(
-                connectorApi.approveInvitation(invitationId),
-                { confirmedCode },
-                'Linking didn’t finish. Start again.'
-            );
-            if (result.ok) state.pairing = null;
-            return result;
-        },
-        /** Invitations expire on their own after two minutes. */
-        cancelPairing: async (_invitationId?: string): Promise<AgentActionResult> => {
-            state.pairing = null;
-            return { ok: true };
-        },
-        setRemoteEnabled: (hostRemoteEnabled: boolean) =>
-            change(connectorApi.toggles(), { hostRemoteEnabled }, 'Couldn’t change access from other devices.', 'PATCH'),
-        stopAllRemote: () =>
-            change(connectorApi.stopAllRemote(), {}, 'Couldn’t reach the connector. Close it to stop all access.'),
         draft: (threadId: string) => drafts.get(threadId),
         setDraft,
         returnedDraft,
