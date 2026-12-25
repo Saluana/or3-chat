@@ -64,6 +64,12 @@ async function act(name) {
     put('step', name);
     await until(() => !existsSync(file('step')), 'Mac ' + name);
 }
+/** The whole window, with whatever is over the page. */
+async function wholeWindow(name) {
+    await new Promise((done) => setTimeout(done, 700));
+    assert.equal(await step('picture'), 'ok');
+    writeFileSync(join(out, name + '.png'), readFileSync(file('window.png')));
+}
 async function picture(name) {
     await new Promise((done) => setTimeout(done, 500));
     await act('snapshot');
@@ -156,6 +162,7 @@ try {
         new JournalStore({ dataDir: data, hostName: 'Practice Mac' }).close();
         mac = launch(join(resolve(bundle), 'Contents/MacOS/OR3'), ['-workspaceAgents', 'YES'], {
             ...env(home), PATH: '/usr/bin:/bin:/usr/sbin:/sbin', SHELL: '/bin/sh', OR3_AGENT_DATA_DIR: data, OR3_CHECK_LINK: '1', OR3_CHECK_SITE: '1', OR3_CHECK_ALLOW_DEVICE: '1',
+            OR3_CHECK_OFF_SCREEN: process.env.OR3_CHECK_OFF_SCREEN ?? '',
         }, join(dir, 'mac.log'));
         await until(() => existsSync(file('desktop.sock')), 'the connector', 60000);
         await until(async () => (await step('screen')) === 'Sign in', 'the login page', 60000);
@@ -204,6 +211,26 @@ try {
         assert.equal(devices.length, 1);
         assert.equal(devices[0].thisMac, true);
         await picture('17-chat');
+
+        // The app's own agents, over the page. A chat chosen there opens in the page beneath.
+        const { threads } = JSON.parse(await step('get /api/state'));
+        for (const button of ['Manage agents', 'Add agent']) {
+            await page('press ' + button);
+            await until(async () => (await step('where')).startsWith('panel|OR3 · ' + new URL(origin).host), 'the panel');
+            await until(async () => (await step('screen')) === 'Agents', 'the agents');
+            await wholeWindow(button === 'Add agent' ? '18-panel' : '18-panel-first');
+            await step('press [data-workspace]');
+            await until(async () => (await step('where')).startsWith('workspace'), 'the page again');
+        }
+        await page('tap [aria-label="New chat"]');
+        await page('gone .agent-composer');
+        assert.equal(await step('view Agents on this Mac'), 'ok');
+        await until(async () => (await step('where')).startsWith('panel'), 'the panel');
+        await step('server ' + JSON.stringify({ action: 'open', threadId: threads[0].id }));
+        await until(async () => (await step('where')).startsWith('workspace'), 'the page again');
+        await page('count watch it arrive|1', 30000);
+        await wholeWindow('19-opened');
+        pass('the agents open over the page, and their chats in it');
 
         // Another device, through the relay the admin set up.
         const b = await signedIn(false);
