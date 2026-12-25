@@ -98,6 +98,10 @@ export interface DetectedAgentCard {
     effectiveAccessSummary: string;
     connectButtonLabel?: string;
     connectedBindingId?: string;
+    /** What the owner calls this one agent. Absent when it has only the product's name. */
+    agentName?: string;
+    /** Its own picture: a small `data:image/png|jpeg|webp;base64,` address and nothing else. */
+    avatar?: string;
     /** Absent when the connector couldn't read it. */
     installedVersion?: string;
     /** Plain-English compatibility caution. It doesn't block connecting. */

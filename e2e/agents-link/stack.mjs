@@ -93,8 +93,8 @@ export function forgetMac(data) {
     rmSync(join(homedir(), 'Library/Preferences', settings + '.plist'), { force: true });
 }
 
-/** `relay: false` starts a site that has none yet. `extra` adds settings. */
-export async function siteStack(dir, relayBinary, { relay: withRelay = true, extra = {} } = {}) {
+/** `relay: false` starts a site that has none yet. `own` is the page on this computer, without accounts. `extra` adds settings. */
+export async function siteStack(dir, relayBinary, { relay: withRelay = true, own = false, extra = {} } = {}) {
     const site = join(dir, 'site');
     for (const folder of ['admin', 'home', 'files', 'agents']) mkdirSync(join(site, folder), { recursive: true });
     const config = join(dir, 'relay.toml');
@@ -120,8 +120,10 @@ export async function siteStack(dir, relayBinary, { relay: withRelay = true, ext
             return fetch(relayUrl).catch(() => null);
         }, 'local relay');
     }
-    const sitePort = await port();
-    const origin = 'http://localhost:' + sitePort;
+    // The connector only answers its own page at this address.
+    const sitePort = own ? 3000 : await port();
+    const host = own ? '127.0.0.1' : 'localhost';
+    const origin = 'http://' + host + ':' + sitePort;
     writeFileSync(
         join(site, 'admin/agents-policy.json'),
         JSON.stringify({
@@ -170,6 +172,7 @@ export async function siteStack(dir, relayBinary, { relay: withRelay = true, ext
         OR3_STORAGE_FS_ROOT: join(site, 'files'),
         OR3_STORAGE_FS_TOKEN_SECRET: secret(),
         ...(withRelay && { NUXT_PUBLIC_AGENT_RELAY_URL: relayUrl }),
+        ...(own && { SSR_AUTH_ENABLED: 'false', OR3_SYNC_ENABLED: 'false', OR3_CLOUD_SYNC_ENABLED: 'false', OR3_STORAGE_ENABLED: 'false' }),
         ...extra,
     };
     async function start() {
@@ -179,7 +182,7 @@ export async function siteStack(dir, relayBinary, { relay: withRelay = true, ext
                 'node_modules/nuxt/bin/nuxt.mjs',
                 'dev',
                 '--host',
-                'localhost',
+                host,
                 '--port',
                 String(sitePort),
                 '--strictPort',

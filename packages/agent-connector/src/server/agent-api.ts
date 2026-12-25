@@ -436,7 +436,7 @@ export class AgentApi {
     private async read(url: URL) {
         const { store, ownerId, workspaceId } = this;
         if (url.pathname === '/api/state') {
-            const catalog = (await this.runtime?.detectCatalog()) ?? [];
+            const catalog = (await this.runtime?.detectCatalog('state')) ?? [];
             this.syncBindings();
             const host = store.getHostState();
             const all = store.listBindings(ownerId).filter((b) => b.workspaceId === workspaceId);
@@ -884,7 +884,7 @@ export class AgentApi {
         );
         const post = method === 'POST';
         this.syncBindings();
-        if (post && path === '/api/catalog/detect') return { catalog: (await runtime?.detectCatalog()) ?? [] };
+        if (post && path === '/api/catalog/detect') return { catalog: (await runtime?.detectCatalog('rescan')) ?? [] };
         if (post && path === '/api/sign-in') {
             store.requireEnabled();
             const profileId = body.profileId ?? 'default';
@@ -894,7 +894,7 @@ export class AgentApi {
             requireApi(!this.#signingIn, 409, 'sign_in_failed');
             this.#signingIn = true;
             try {
-                if (installer) await this.#installs.signIn(body.agentKey, signal);
+                if (installer) await this.#installs.signIn(body.agentKey, profileId, signal);
                 else await runtime!.signIn!(body.agentKey, profileId, signal);
             } finally {
                 this.#signingIn = false;

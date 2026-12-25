@@ -6,7 +6,9 @@ import {
 import type { HostPrompts } from './host-prompts.ts';
 
 /** Some agents are signed in by the code that installed them. */
-type Installer = AgentInstaller & { signIn?(report: (report: InstallReport) => void, signal: AbortSignal): Promise<void> };
+type Installer = AgentInstaller & {
+    signIn?(report: (report: InstallReport) => void, signal: AbortSignal, profileId: string): Promise<void>;
+};
 type Report = (report: InstallReport & { canCancel?: boolean }) => void;
 interface Run { state: InstallState; stop: AbortController; done: Promise<void>; active: boolean }
 
@@ -49,11 +51,11 @@ export class AgentInstalls {
         return !!this.#installers.get(agentKey)?.signIn;
     }
     /** Shows its progress like an install does. Rejects when it didn't finish. */
-    async signIn(agentKey: string, signal: AbortSignal) {
+    async signIn(agentKey: string, profileId: string, signal: AbortSignal) {
         const installer = this.#installers.get(agentKey);
         if (!installer?.signIn || this.#runs.get(agentKey)?.active) throw Error('sign_in_failed');
         const run = this.begin(installer, { phase: 'needs_sign_in', sentence: 'Finish signing in in your browser.' }, async (run, report) => {
-            await installer.signIn!(report, run.stop.signal);
+            await installer.signIn!(report, run.stop.signal, profileId);
             if (run.state.phase !== 'ready') report({ phase: 'ready', sentence: 'Ready.' });
             return true;
         });

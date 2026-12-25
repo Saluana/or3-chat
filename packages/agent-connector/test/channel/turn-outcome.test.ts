@@ -51,6 +51,7 @@ async function stack(t: TestContext) {
   let ending: 'silent' | 'deadline' | 'permission' = 'silent'
   const gate: { emit?: (event: string, payload: unknown) => void; decisions: unknown[]; release?: () => void } = { decisions: [] }
   const request = async (method: string, params: any) => {
+    if (method === 'agents.list') return { agents: [{ id: 'main' }] }
     if (method === 'sessions.create') return { key: params.key }
     if (method === 'sessions.delete') return {}
     const transcript = transcripts.get(params.sessionKey) ?? []

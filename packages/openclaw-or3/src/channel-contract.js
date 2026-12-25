@@ -641,8 +641,10 @@ export function createOr3Channel({ config, identity, store, openclaw, transport,
 
     resolveSessionKey: ({ bindingId, conversationId }) => routeSession(bindingId, conversationId),
 
-    async applyCredential({ bindingId, token, authorizationGeneration }) {
+    async applyCredential({ bindingId, token, authorizationGeneration }, callbackOrigin) {
+      if (callbackOrigin !== undefined) createHttpChannelTransport({ baseUrl: callbackOrigin });
       update((state) => {
+        if (callbackOrigin !== undefined) state.callbackOrigin = callbackOrigin;
         if (state.credential && state.credential.bindingId !== bindingId) {
           for (const item of state.outbound) {
             if (item.bindingId === bindingId || item.status !== "pending") continue;
@@ -672,7 +674,9 @@ export function createOr3Channel({ config, identity, store, openclaw, transport,
       const mine = Object.entries(replies)
         .filter(([key]) => JSON.parse(key)[0] === credential?.bindingId)
         .map(([, item]) => item);
-      const known = [...mine, ...outbound, ...history].find((item) => item.sessionKey === target);
+      const known = mine.find((item) => item.sessionKey === target) ?? [...outbound, ...history].find(
+        (item) => item.bindingId === credential?.bindingId && item.sessionKey === target,
+      );
       if (!known) throw new Or3ChannelError("invalid_destination", "This is not one of the chats OR3 knows.");
       return known.conversationId;
     },

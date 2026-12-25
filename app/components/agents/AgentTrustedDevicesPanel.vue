@@ -12,6 +12,7 @@ import { useLinkedDevices } from '~/features/desktop/useLinkedDevices';
 import { desktopBridge, linkPageUrl } from '~/features/desktop/shell';
 import './agent-rows.css';
 import { relativeTime } from '~~/shared/agents/copy';
+import { agentNames } from '~~/shared/agents/names';
 import { linkErrorText, type LinkedDevice, type LinkedDeviceChange, type LinkOffer } from '../../../packages/agent-link/src/contract';
 
 defineOptions({ inheritAttrs: false });
@@ -130,7 +131,10 @@ async function update(device: LinkedDevice, next: LinkedDeviceChange) {
     if (!result.ok && result.error) error.value = result.error;
 }
 
-const agents = computed(() => session.state.bindings.map(binding => ({ id: binding.id, name: binding.displayName })));
+const agents = computed(() => {
+    const names = agentNames(session.state.bindings);
+    return session.state.bindings.map((binding, index) => ({ id: binding.id, name: names[index]! }));
+});
 function toggleAgent(device: LinkedDevice, agentId: string, on: boolean) {
     const next = on ? [...device.agentIds, agentId] : device.agentIds.filter(id => id !== agentId);
     if (next.length) void update(device, { agentIds: next });

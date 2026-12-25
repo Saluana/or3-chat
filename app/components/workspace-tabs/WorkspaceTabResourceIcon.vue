@@ -1,6 +1,6 @@
 <template>
     <span v-if="agent" class="inline-flex shrink-0">
-        <AgentAvatar :agent-key="agent.key" size="tab" :sleeping="!agent.online" />
+        <AgentAvatar :agent-key="agent.key" :avatar="agent.avatar" size="tab" :sleeping="!agent.online" />
     </span>
     <AppIcon v-else :image="image" :icon="tabIcon(tab, icon)" />
 </template>
@@ -22,7 +22,7 @@ const agent = computed(() => {
     // Restored tabs can appear before the connector has loaded the thread.
     const session = useAgentSession();
     const binding = resource.recordId ? session.bindingFor(resource.recordId) : undefined;
-    return { key: binding?.agentKey ?? 'default', online: agentPresence(session.state, binding).online };
+    return { key: binding?.agentKey ?? 'default', avatar: binding?.avatar, online: agentPresence(session.state, binding).online };
 });
 
 // Resolve inside the leaf so theme changes don't trigger TransitionGroup layout.

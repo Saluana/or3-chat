@@ -50,7 +50,9 @@ Detection reads installed metadata without running the agent. For Hermes it foll
 
 ACP subprocesses inherit only `PATH`, `HOME`, `USER`, `LOGNAME`, `SHELL`, `LANG`, `TERM`, `TMPDIR`, `LC_*`, `XDG_*` and the matching agent's `HERMES_HOME` or `CODEX_HOME`. The connector removes relative paths and `node_modules/.bin` from `PATH`, selects the requested profile and sets `INITIAL_AGENT_MODE=read-only` for Codex. Provider API keys, `OR3_*`, `NODE_OPTIONS` and loader overrides are excluded. Configure credentials in the agent's own profile.
 
-When an ACP prompt fails because the agent is signed out, the binding changes to needs sign-in. Before tool use, the connector recognizes sign-in messages in the error or a short streamed reply. After tool use, only an explicit ACP authentication error triggers sign-in, since a tool can receive a 401 from another service. `POST /sign-in` runs Codex's own advertised ChatGPT sign-in through ACP `authenticate` and reconnects. Hermes only offers terminal setup, so its card carries the command to run. API key methods are never used. If the agent streams a short preamble or sign-in notice before rejecting the prompt for authentication, the turn records `needs_auth` and the reviewed summary stays pending until the agent accepts a retry.
+Each Hermes profile runs in its own ACP process. The connector reads an optional single-line `display_name` from the profile's regular `profile.yaml` file (up to 16 KiB). Both launch and the Mac app's browser sign-in pass `-p` with the chosen profile, including `default`. Without the installer the card shows the terminal command for that profile.
+
+When an ACP prompt fails because the agent is signed out, the binding changes to needs sign-in. Before tool use, the connector recognizes sign-in messages in the error or a short streamed reply. After tool use, only an explicit ACP authentication error triggers sign-in, since a tool can receive a 401 from another service. `POST /sign-in` runs Codex's own advertised ChatGPT sign-in through ACP `authenticate` and reconnects. API key methods are never used. If the agent streams a short preamble or sign-in notice before rejecting the prompt for authentication, the turn records `needs_auth` and the reviewed summary stays pending until the agent accepts a retry.
 
 When a new session receives an authentication rejection before acceptance, the connector releases the empty session ID. Retrying in the same OR3 thread creates a new ACP session. Established sessions and uncertain deliveries retain their destinations.
 
@@ -65,6 +67,10 @@ openclaw config set channels.or3.enabled true
 openclaw gateway restart
 ```
 
+The connector asks each ready profile's running OR3 plugin for its agents through the owner-only loopback peer file. An older plugin or an invalid answer leaves the original profile card. A gateway that is stopped or takes over a second keeps the agents it last listed, and connected agents always keep their cards. State reads wait at most 50 ms for discovery. Reads and connects reuse a request for five seconds. An explicit rescan starts a new request.
+
+The primary agent keeps its existing profile ID, such as `default`. Other agents use IDs such as `default/research`. Each binding has its own credential, chats, pause and disconnect controls, and device sharing. A linked device sees the shared agent's name and picture without the local profile ID. The Mac installer can offer an update for an older copied OR3 channel, including the single-agent build with the same package version.
+
 Connect OpenClaw and start a new thread to send the first message. The connector saves a conversation ID on that thread and opens an isolated session before sending. No prior inbound message is required. Subsequent replies use the same conversation and reference the latest inbound event when available.
 
 The connector negotiates features on every connection, including reconnects. Older plugins keep their existing text and briefing support. With a compatible plugin, you can follow a live preview, thinking, tool activity and context usage. The final answer replaces the preview. **Stop** keeps the partial answer when OpenClaw confirms cancellation. If delivery is uncertain, **Check result** asks for the receipt without sending the message again. After a connector restart, accepted requests resume from the last committed event in the same authorized chat.
@@ -73,7 +79,7 @@ Use the model and thinking pickers or the `/` menu for choices OpenClaw offers f
 
 Each message can carry up to 16 files totaling 5 MB, with or without text. Uploads support PNG, JPEG, GIF, WebP, plain text, Markdown, CSV, JSON and PDF. Other incoming file types are available as downloads. File bytes stay in encrypted storage on the connector computer. Reusing a request ID with different files is a conflict.
 
-The runtime accepts a trusted `channelPeer(profileId, callbackOrigin)` returning an `OpenClawChannelPeer`. The CLI also discovers a bundled `createLocalChannelPeer` export from the Channel adapter when available. Without that integration the catalog reports a missing prerequisite. The Channel bridge probes isolation, assigns the journal binding ID and uses a separate loopback listener for authenticated plugin callbacks. Browser origins are refused there.
+The runtime accepts a trusted `channelPeer(profileId, callbackOrigin, options)` returning an `OpenClawChannelPeer`. The first argument names the profile directory. Only secondary agents need `options.agentId`. The connector checks the identity reported by `describe` before enrollment and again on reconnect. The CLI uses the bundled `createLocalChannelPeer`. The Channel bridge probes isolation, assigns the journal binding ID and uses a separate loopback listener for authenticated plugin callbacks. Browser origins are refused there.
 
 `SqliteChannelPersistencePort` commits an inbound event, transcript, optional matching turn completion and pending notice together before acknowledgment. The plugin and adapter parser must preserve the optional `replyToRequestId` on a response. An unrelated briefing never completes a turn. The Channel credential's `authorizationGeneration` only governs credential rotation. Optional `notifyChannel` receives content-free notices and must tolerate retries. Without a notification sink the durable pending records remain available via `listPendingNotifications()` and `markNotified(bindingId, eventId)`. The local browser receives committed events and unread counts independently.
 
@@ -91,8 +97,8 @@ For a new tab or restart, `POST /local/session/challenge` with `{publicKey}` sel
 | --- | --- |
 | `GET /state` | Host, toggles, catalog, active bindings and threads, read-only pastBindings and pastThreads, needsYou, devices and lastEventId. |
 | `PATCH /host/toggles` | `{userEnabled: true}` opts in. Disabling fences work. |
-| `POST /catalog/detect` | Refresh the local catalog. Cards include `installedVersion` when known and `versionWarning` when compatibility is unverified. |
-| `POST /bindings` | `{agentKey, profileId?}` selects one reviewed profile. |
+| `POST /catalog/detect` | Refresh the local catalog. Cards can include an `agentName` and a small PNG, JPEG or WebP data URL as `avatar`. They include `installedVersion` when known and `versionWarning` when compatibility is unverified. |
+| `POST /bindings` | `{agentKey, profileId?}` selects one agent using its catalog profile ID. |
 | `PATCH /bindings/:id` | `{displayName}` renames a linked agent locally across its threads. Names are trimmed and limited to 60 characters. |
 | `POST /bindings/:id/pause`, `/resume`, `/reconnect` | Pause or resume a binding, or reconnect an offline agent after restart. |
 | `DELETE /bindings/:id` | Unlink and move conversations to history. |

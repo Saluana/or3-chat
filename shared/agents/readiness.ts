@@ -1,4 +1,5 @@
 /** Send readiness for agent threads. No OR3 model is ever involved. */
+import { agentName } from './names';
 import type { AgentBinding, AgentCapabilities, AgentTurn } from './types';
 
 /**
@@ -42,7 +43,7 @@ export function evaluateAgentSendReadiness(input: AgentReadinessInput): AgentSen
     if (!binding) {
         return { ready: false, reason: 'not_connected', message: 'This agent isn’t connected here.' };
     }
-    const name = binding.displayName;
+    const name = agentName(binding);
     if (!input.linked) {
         return { ready: false, reason: 'offline', message: `${binding.hostName} isn’t reachable. Your draft is kept.` };
     }

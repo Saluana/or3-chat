@@ -12,6 +12,7 @@ import { InstallError } from '../../../agent-link/src/contract/index.ts';
 import type { AgentInstaller, InstallPlan, InstallReport } from '../../../agent-link/src/contract/index.ts';
 import { managedStateFile, readManagedState } from '../catalog/managed.ts';
 import type { ManagedHermesState } from '../catalog/managed.ts';
+import { assertProfileId } from '../catalog/reviewed-catalog.ts';
 import { isWithinDirectory } from '../catalog/working-directory.ts';
 import { acpHello } from './acp-check.ts';
 import { removeTree, writeFileAtomic, writeState } from './files.ts';
@@ -85,7 +86,7 @@ export interface HermesInstaller extends AgentInstaller {
     remove(): Promise<void>;
     recover(): Promise<void>;
     /** Sign in with ChatGPT in the browser, with Hermes's own command. No terminal needed. */
-    signIn(report: (report: InstallReport) => void, signal: AbortSignal): Promise<void>;
+    signIn(report: (report: InstallReport) => void, signal: AbortSignal, profileId?: string): Promise<void>;
 }
 
 function portFree(port: number): Promise<boolean> {
@@ -295,12 +296,13 @@ export function createHermesInstaller(options: InstallerOptions = {}, hermes: He
         );
     }
 
-    async function signIn(report: (report: InstallReport) => void, signal: AbortSignal) {
+    async function signIn(report: (report: InstallReport) => void, signal: AbortSignal, profileId = 'default') {
+        assertProfileId(profileId);
         const program = findOwnProgram(context, 'hermes');
         if (!program) throw new InstallError(SENTENCES.changed);
         const failed = 'Sign-in didn’t finish. Try again, or sign in from the Hermes app.';
         const run = (args: string[], timeoutMs: number) =>
-            runProgram(program, args, { cwd: homeDir, env: hermesEnv(), signal, timeoutMs });
+            runProgram(program, ['-p', profileId, ...args], { cwd: homeDir, env: hermesEnv(), signal, timeoutMs });
         // With the port taken, Hermes falls back to typing a code, which OR3 can't show. Its output
         // only arrives when it ends, so look before starting it.
         if (!(await portFree(hermes.signInPort ?? SIGN_IN_PORT))) {
@@ -330,7 +332,7 @@ export function createHermesInstaller(options: InstallerOptions = {}, hermes: He
             signal.throwIfAborted();
             throw installFailure(error, failed);
         }
-        save({ ...state(), needsSignIn: false });
+        if (profileId === 'default') save({ ...state(), needsSignIn: false });
         await options.onChanged?.();
         report({ phase: 'ready', sentence: 'Hermes is ready.', progress: 1 });
     }

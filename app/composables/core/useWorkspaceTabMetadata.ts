@@ -5,6 +5,7 @@ import { AGENT_PANE } from '~/composables/agents/useAgentNavigation';
 import { useAgentSession } from '~/composables/agents/useAgentSession';
 import { CLOUD_PANE, useCloudAgents } from '~/composables/agents/cloud/useCloudAgents';
 import { usePaneApps } from '~/composables/core/usePaneApps';
+import { agentName } from '~~/shared/agents/names';
 import type { WorkspaceTab } from '~/core/workspace-tabs/types';
 import { getCanonicalResourceKey } from '~/core/workspace-tabs/resource-key';
 
@@ -139,7 +140,8 @@ export function useWorkspaceTabMetadata(binding?: TabBinding) {
             if (threadId) {
                 const session = useAgentSession();
                 const thread = session.state.threads.find(t => t.id === threadId);
-                const name = session.bindingFor(threadId)?.displayName ?? 'Agent';
+                const binding = session.bindingFor(threadId);
+                const name = binding ? agentName(binding) : 'Agent';
                 const title = thread?.title && thread.title !== 'New chat' ? thread.title : name;
                 return { title, fullTitle: title === name ? name : name + ' · ' + title, icon: app?.icon };
             }

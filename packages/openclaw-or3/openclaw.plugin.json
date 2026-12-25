@@ -12,7 +12,8 @@
     "properties": {
       "agentId": {
         "type": "string",
-        "minLength": 1,
+        "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
+        "description": "Primary agent for existing OR3 connections and the optional Sessions/Runs API.",
         "default": "main"
       },
       "enableLegacyRunsApi": {

@@ -11,6 +11,7 @@ import { agentClientKind, isHostClient } from '~/composables/agents/agentTranspo
 import { agentPresence } from './agent-presence';
 import { agentThreadDialog } from '~/composables/agents/useAgentThreadDialog';
 import { supportsNewSession } from '~~/shared/agents/readiness';
+import { agentName } from '~~/shared/agents/names';
 import { safeLocalDashboardUrl } from '~~/shared/agents/safety';
 import type { AgentBinding, AgentThread } from '~~/shared/agents/types';
 import AgentPermissionSelector from './AgentPermissionSelector.vue';
@@ -46,6 +47,7 @@ const iconDelete = useIcon('ui.trash');
 const thread = computed(() => props.thread ?? session.state.threads.find(t => t.id === props.threadId));
 const binding = computed(() => props.binding
     ?? (thread.value ? session.state.bindings.find(b => b.id === thread.value!.bindingId) : undefined));
+const name = computed(() => binding.value ? agentName(binding.value) : '');
 const catalog = computed(() => thread.value && session.state.modelCatalogs[thread.value.id]);
 const presence = computed(() => agentPresence(session.state, binding.value));
 const online = computed(() => presence.value.online);
@@ -68,11 +70,11 @@ const nameInput = ref<HTMLInputElement>();
 /** Tooltips only follow hover and keyboard focus, so a tap opens this one. */
 const aboutOpen = ref(false);
 const about = computed(() => binding.value
-    ? `Chats stay on ${binding.value.hostName} and aren’t synced to OR3. What you send goes to ${binding.value.displayName} and its model provider. Change its sign-in and default permissions on that computer.`
+    ? `Chats stay on ${binding.value.hostName} and aren’t synced to OR3. What you send goes to ${agentName(binding.value)} and its model provider. Change its sign-in and default permissions on that computer.`
     : '');
 
 async function startRename() {
-    nextName.value = binding.value?.displayName ?? '';
+    nextName.value = name.value;
     editingName.value = true;
     error.value = '';
     await nextTick();
@@ -81,9 +83,9 @@ async function startRename() {
 
 async function saveName() {
     const current = binding.value;
-    const name = nextName.value.trim();
-    if (!current || !name || busy.value) return;
-    if (name === current.displayName || (await run(() => session.renameAgent(current.id, name)))?.ok) {
+    const next = nextName.value.trim();
+    if (!current || !next || busy.value) return;
+    if (next === name.value || (await run(() => session.renameAgent(current.id, next)))?.ok) {
         editingName.value = false;
     }
 }
@@ -167,7 +169,7 @@ async function disconnect() {
     <div class="agent-settings" :data-view="view">
         <header class="agent-settings__header">
             <template v-if="view === 'main' && binding">
-                <AgentAvatar :agent-key="binding.agentKey" :sleeping="!online" />
+                <AgentAvatar :agent-key="binding.agentKey" :avatar="binding.avatar" :sleeping="!online" />
                 <form v-if="editingName" class="agent-settings__rename" @submit.prevent="saveName"
                     @keydown.esc.stop.prevent="editingName = false">
                     <input ref="nameInput" v-model="nextName" aria-label="Agent name" maxlength="60"
@@ -178,7 +180,7 @@ async function disconnect() {
                 </form>
                 <div v-else class="agent-settings__identity">
                     <div class="agent-settings__line">
-                        <h2 class="agent-settings__name">{{ binding.displayName }}</h2>
+                        <h2 class="agent-settings__name">{{ name }}</h2>
                         <UButton v-if="!linked" color="neutral" variant="ghost" size="xs" square aria-label="Rename agent" data-rename
                             :disabled="busy" @click="startRename">
                             <UIcon :name="iconRename" class="size-3.5" />
@@ -193,7 +195,7 @@ async function disconnect() {
                             :content="{ side: 'top', collisionPadding: 12 }"
                             :ui="{ content: 'h-auto max-w-64 px-3 py-2', text: 'whitespace-normal text-pretty leading-relaxed' }">
                             <UButton color="neutral" variant="ghost" size="xs" square data-about
-                                :aria-label="`About ${binding.displayName}`" @click="aboutOpen = true">
+                                :aria-label="`About ${name}`" @click="aboutOpen = true">
                                 <UIcon :name="iconAbout" class="size-3.5" />
                             </UButton>
                         </UTooltip>
@@ -298,7 +300,7 @@ async function disconnect() {
                     To pause or disconnect this agent, {{ onComputer.replace('Do', 'do') }}.
                 </p>
                 <div v-else-if="confirmingDisconnect" class="agent-settings__confirm">
-                    <p class="agent-settings__muted">{{ binding.displayName }}, its sign-in and your files stay as they are.</p>
+                    <p class="agent-settings__muted">{{ name }}, its sign-in and your files stay as they are.</p>
                     <div class="agent-settings__actions">
                         <UButton size="sm" color="error" data-confirm-disconnect :loading="busy" :disabled="busy" @click="disconnect">Disconnect</UButton>
                         <UButton size="sm" color="neutral" variant="ghost" @click="confirmingDisconnect = false">Keep connected</UButton>

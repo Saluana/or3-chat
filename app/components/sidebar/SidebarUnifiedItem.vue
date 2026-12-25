@@ -18,7 +18,7 @@
             @click="openModified($event) || emit('select', item.id)">
         <!-- Icon -->
         <span v-if="item.type === 'agent'" class="size-[18px] shrink-0">
-            <AgentAvatar :agent-key="item.agentKey" :sleeping="!item.online" size="tab" />
+            <AgentAvatar :agent-key="item.agentKey" :avatar="item.avatar" :sleeping="!item.online" size="tab" />
         </span>
         <slot v-else name="icon"><UIcon
             :name="item.icon ?? (item.family?.kind === 'group-header' ? iconBranched : item.type === 'thread' ? iconChat : iconNote)"

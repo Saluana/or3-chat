@@ -11,7 +11,3 @@ export function agentPresence(state: Pick<AgentSessionState, 'status' | 'host'>,
     if (!binding) return { online: false, label: 'Not connected' };
     return { online: binding.status === 'connected', label: agentStatusLabel(binding) };
 }
-
-/** Tells two profiles of the same agent apart. */
-export const agentName = (binding: AgentBinding) =>
-    binding.profileId === 'default' ? binding.displayName : `${binding.displayName} · ${binding.profileId}`;

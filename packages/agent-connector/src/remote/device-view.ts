@@ -5,6 +5,7 @@
 import type { ApiEvent } from '../../../agent-link/src/contract/index.ts';
 import type { AgentBinding, AgentEvent, AgentThread, ApprovalRequest, WorkingDirectoryPolicy } from '../contracts/index.ts';
 import { isRecord } from '../contracts/index.ts';
+import { profileDisplayName } from '../catalog/reviewed-catalog.ts';
 import type { HostState } from '../storage/index.ts';
 
 /** `shared` is asked again for each answer. */
@@ -18,7 +19,7 @@ function binding(b: AgentBinding): AgentBinding {
     const { localDashboardUrl: _local, ...capabilities } = b.capabilities;
     return {
         id: b.id, schemaVersion: b.schemaVersion, ownerId: b.ownerId, workspaceId: b.workspaceId, hostName: b.hostName, agentKey: b.agentKey,
-        displayName: b.displayName, avatar: b.avatar, profileId: 'default', protocol: b.protocol, status: b.status, capabilities,
+        displayName: profileDisplayName(b), avatar: b.avatar, profileId: 'default', protocol: b.protocol, status: b.status, capabilities,
         workingDirectory: folder(b.workingDirectory), lastFolder: b.lastFolder && folder(b.lastFolder),
         effectiveAccessSummary: '', billingAccountSummary: '', dataDestinationSummary: '',
         hostGeneration: b.hostGeneration, bindingGeneration: b.bindingGeneration, createdAt: b.createdAt,

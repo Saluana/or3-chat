@@ -22,7 +22,7 @@
         @click="handleContainerClick"
     >
         <AgentCommandMenu v-if="agentCommands?.length"
-            ref="commandMenu" :key="props.threadId" :commands="agentCommands" :agent="agentName"
+            ref="commandMenu" :key="props.threadId" :commands="agentCommands" :agent="agentLabel"
             :focused="commandFocused" :text="promptText" @choose="insertAgentCommand" />
         <PassageQuoteQueue :model-value="quotes" :added-id="addedQuoteId" @update:model-value="updateQuotes" />
         <Teleport to="body">
@@ -643,6 +643,7 @@ import { useWorkspaceTabDrafts, type WorkspaceChatTabDraft } from '~/composables
 import { getLocalWorkspaceSession } from '~/composables/auth/useLocalWorkspaceSession';
 import { useAiSettings } from '~/composables/chat/useAiSettings';
 import { useAgentSession } from '~/composables/agents/useAgentSession';
+import { agentName } from '~~/shared/agents/names';
 import { useAgentComposer, type AgentComposerDraft } from '~/composables/agents/useAgentComposer';
 import { sanitizeModelVariant } from '~~/shared/openrouter/model-variants';
 
@@ -919,7 +920,8 @@ const readOnly = computed(() => viewOnly.value && !agentMode.value);
 const composerPlaceholder = computed(() => {
     if (agentMode.value) {
         if (agentSession.state.status === 'launcher') return 'Connect your agent in the sidebar';
-        return `Message ${agentSession.bindingFor(props.threadId!)?.displayName ?? 'your agent'}…`;
+        const agent = agentSession.bindingFor(props.threadId!);
+        return `Message ${agent ? agentName(agent) : 'your agent'}…`;
     }
     return viewOnly.value ? VIEW_ONLY_NOTICE : signInRequired.value ? SIGN_IN_PROMPT : 'Write something…';
 });
@@ -1516,7 +1518,7 @@ const agentComposer = useAgentComposer({
     showRequest: id => props.showRequest?.(id) ?? true,
 });
 const { blocked: agentBlocked, commands: agentCommands } = agentComposer;
-const agentName = computed(() => agentComposer.binding.value?.displayName ?? 'Your agent');
+const agentLabel = computed(() => agentComposer.binding.value ? agentName(agentComposer.binding.value) : 'Your agent');
 const commandMenu = ref<InstanceType<typeof AgentCommandMenu>>();
 const commandFocused = ref(false);
 function insertAgentCommand(text: string) {

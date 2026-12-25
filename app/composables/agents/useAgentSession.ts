@@ -22,6 +22,7 @@ import {
 import { isLinkErrorCode, type ApiEvent, type LinkErrorCode } from '../../../packages/agent-link/src/contract';
 import { untouchedMetadata } from '~/utils/sidebar/agent-history';
 import { connectorApi } from '~~/shared/agents/connector-api';
+import { agentName } from '~~/shared/agents/names';
 import { buildNeedsYouItems } from '~~/shared/agents/needs-you';
 import { checkAgentAttachments, evaluateAgentSendReadiness, supportsAgentSettings } from '~~/shared/agents/readiness';
 import { createRuntimeUuid } from '~~/shared/runtime-id';
@@ -973,7 +974,7 @@ export function createAgentSession(options: AgentSessionOptions) {
     }
 
     function messageProblem(binding: AgentBinding, text: string, files: File[]): string | undefined {
-        const check = checkAgentAttachments(binding.capabilities, files, binding.displayName);
+        const check = checkAgentAttachments(binding.capabilities, files, agentName(binding));
         if (!check.ok) return check.message;
         if (!text && !files.length) return 'Write a message first.';
         return text.length > 64_000 ? 'Keep the message and attached text under 64,000 characters.' : undefined;
@@ -1148,7 +1149,7 @@ export function createAgentSession(options: AgentSessionOptions) {
             noteLocked(failure);
             if (!(failure instanceof AgentRequestError))
                 return { outcome: 'rejected', error: 'Couldn’t read an attachment. Remove it and try again.' };
-            const refused = `${binding.displayName} didn’t accept that message. Your draft is kept.`;
+            const refused = `${agentName(binding)} didn’t accept that message. Your draft is kept.`;
             if (failure.status !== null && failure.status < 500) return { outcome: 'rejected', error: explained(failure) ?? refused };
             // It may have arrived even though the answer did not.
             const checked = await loadMessages(threadId);
@@ -1258,7 +1259,7 @@ export function createAgentSession(options: AgentSessionOptions) {
             if (status !== null && status >= 400 && status < 500) {
                 forgetLocal();
                 return { outcome: 'rejected', error: explained(error as AgentRequestError)
-                    ?? `${binding.displayName} didn’t accept that message. Your draft is kept.` };
+                    ?? `${agentName(binding)} didn’t accept that message. Your draft is kept.` };
             }
             // It may have arrived. Never send it again on our own.
             // A concurrent history read may already have matched this send.
@@ -1649,7 +1650,7 @@ export function createAgentSession(options: AgentSessionOptions) {
         const result = await mutate('DELETE', connectorApi.thread(threadId),
             { ...authority(binding), ...(deleteAgentCopy ? { deleteAgentCopy } : {}) },
             deleteAgentCopy
-                ? `Couldn’t delete ${binding.displayName}’s copy, so this chat was kept.`
+                ? `Couldn’t delete ${agentName(binding)}’s copy, so this chat was kept.`
                 : 'Couldn’t delete this chat. Try again.',
             { explain: ['agent_still_running'] });
         if (!result.ok) return result;
@@ -1697,21 +1698,25 @@ export function createAgentSession(options: AgentSessionOptions) {
         return { ok: true };
     }
 
+    /** Adds one agent and no more, so several can go together. Refresh once they have all answered. */
+    async function addAgent(card: DetectedAgentCard, failure: string): Promise<AgentActionResult<{ bindingId: string }>> {
+        const result = await mutate<{ binding: AgentBinding }>('POST', connectorApi.bindings(),
+            { agentKey: card.agentKey, profileId: card.profileId }, failure);
+        return result.ok ? { ok: true, bindingId: result.value.binding.id } : result;
+    }
+
     /** Connects, then starts a chat. */
     async function connectAgent(
         card: DetectedAgentCard
     ): Promise<AgentActionResult<{ threadId: string; bindingId: string }>> {
-        const failure = `Couldn’t connect ${card.displayName}. Nothing was changed; try again.`;
-        const result = await mutate<{ binding: AgentBinding }>(
-            'POST',
-            connectorApi.bindings(),
-            { agentKey: card.agentKey, profileId: card.profileId },
-            failure
-        );
-        if (!result.ok) return result;
-        const bindingId = result.value.binding.id;
+        const added = await addAgent(card, `Couldn’t connect ${agentName(card)}. Nothing was changed; try again.`);
+        if (!added.ok) return added;
+        const { bindingId } = added;
         const thread = await newSession(bindingId);
-        return thread.ok ? { ok: true, bindingId, threadId: thread.threadId } : thread;
+        if (thread.ok) return { ok: true, bindingId, threadId: thread.threadId };
+        // It is connected all the same, so its row must say so.
+        if (thread.error) await refresh();
+        return thread;
     }
 
     async function change(
@@ -1786,6 +1791,7 @@ export function createAgentSession(options: AgentSessionOptions) {
             !untouchedMetadata(t) || hasActivity(t.id),
         loadMedia,
         markRead,
+        addAgent,
         connectAgent,
         newSession,
         freshSession,

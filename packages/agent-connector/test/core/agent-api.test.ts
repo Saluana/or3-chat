@@ -133,6 +133,20 @@ test('a device sees and hears only the agents shared with it', async (t) => {
     assert.equal((await f.ask('POST', '/api/threads', { bindingId: 'private' }, { signed: true })).code, 'agent_not_shared');
 });
 
+test('a linked device can distinguish older named Hermes bindings without seeing their paths', async t => {
+    const f = await setup(t);
+    f.store.createBinding({ ...binding('older'), agentKey: 'hermes', displayName: 'Hermes', profileId: 'work' });
+    f.store.setBindingStatus(owner, 'older', 'needs_auth');
+    f.access.agentIds = ['older'];
+    const state = await f.ask('GET', '/api/state');
+    assert.equal(state.bindings[0].profileId, 'default');
+    assert.equal(state.bindings[0].displayName, 'Hermes · work');
+    assert.equal(state.needsYou[0].agentName, 'Hermes · work');
+    assert.doesNotMatch(JSON.stringify(state), /\/private\/example/);
+    f.store.renameBinding(owner, 'older', 'Lab');
+    assert.equal((await f.ask('GET', '/api/state')).bindings[0].displayName, 'Lab');
+});
+
 test('the outcome of a lost send is known without sending again', async (t) => {
     const f = await setup(t);
     const path = (key: string) => connectorApi.sendOutcome(f.thread.id, key);

@@ -5,12 +5,18 @@ import { useIcon } from '~/composables/useIcon';
 import AgentAvatar from './AgentAvatar.vue';
 import AgentCommand from './AgentCommand.vue';
 import './agent-rows.css';
+import './connect-row.css';
+import { agentName } from '~~/shared/agents/names';
 import { isInstalling } from '~/features/desktop/useInstalls';
 import type { DetectedAgentCard } from '~~/shared/agents/types';
 import type { InstallState } from '../../../packages/agent-link/src/contract';
 
 const props = defineProps<{
     card: DetectedAgentCard;
+    /** What to call it here. */
+    name?: string;
+    /** Inside an open list of one product's agents: smaller, with only what it still needs. */
+    compact?: boolean;
     presence?: { online: boolean; label: string };
     /** The personal opt-in, offered once above the rows. */
     userEnabled: boolean;
@@ -44,8 +50,8 @@ const setupOpen = ref(false);
 const connected = computed(() => !!props.card.connectedBindingId);
 
 const practice = computed(() => props.card.agentKey === 'simulated');
-const name = computed(() => practice.value ? 'Practice agent' : props.card.displayName);
-const fullName = computed(() => props.card.profileId === 'default' ? name.value : `${name.value} · ${props.card.profileLabel}`);
+const product = computed(() => practice.value ? 'Practice agent' : props.card.displayName);
+const fullName = computed(() => practice.value ? product.value : props.name ?? agentName(props.card));
 const needsSetup = computed(() => !connected.value && props.card.status === 'missing_prerequisite');
 const installing = computed(() => !connected.value && isInstalling(props.install));
 const failed = computed(() => !connected.value && props.install?.phase === 'failed');
@@ -84,7 +90,7 @@ const summary = computed(() => {
     }
     if (props.install?.phase === 'ready') return props.install.sentence;
     if (practice.value) return 'Try it out. Nothing leaves this computer.';
-    return `Uses your ${name.value} account and permissions.`;
+    return `Uses your ${product.value} account and permissions.`;
 });
 const progress = computed(() => props.install?.progress === undefined ? undefined : Math.round(props.install.progress * 100));
 const facts = computed(() => {
@@ -113,16 +119,16 @@ function connect() {
 </script>
 
 <template>
-    <article ref="row" class="connect-row" :class="{ 'connect-row--installing': installing }" :aria-labelledby="`${ids}-title`">
+    <article ref="row" class="connect-row" :class="{ 'connect-row--compact': compact }" :aria-labelledby="`${ids}-title`">
         <header class="connect-row__header agent-wide-row">
-            <AgentAvatar class="connect-row__avatar" :agent-key="card.agentKey"
+            <AgentAvatar class="connect-row__avatar" :agent-key="card.agentKey" :avatar="card.avatar"
                 :sleeping="presence ? !presence.online : needsSetup && !installing" />
             <h3 :id="`${ids}-title`" class="connect-row__title" :title="fullName">{{ fullName }}</h3>
             <p class="connect-row__summary" role="status" :title="presence?.label">
                 <UIcon v-if="failed" :name="iconWarning" class="connect-row__warning" aria-hidden="true" />
                 {{ summary }}
             </p>
-            <UButton color="neutral" variant="ghost" size="sm" square :aria-label="`About ${fullName}`" title="Details"
+            <UButton v-if="!compact" color="neutral" variant="ghost" size="sm" square :aria-label="`About ${fullName}`" title="Details"
                 class="connect-row__details" data-details :aria-expanded="detailsOpen"
                 :aria-controls="detailsOpen ? `${ids}-details` : undefined" @click="detailsOpen = !detailsOpen">
                 <UIcon :name="iconMore" class="size-4 transition-transform motion-reduce:transition-none" :class="{ 'rotate-180': detailsOpen }" />
@@ -169,7 +175,7 @@ function connect() {
 
         <label v-if="!connected && !needsSetup && existingProject" class="connect-row__consent">
             <input v-model="confirmed" type="checkbox" data-consent="folder" />
-            <span>Let {{ name }} read and change files in <code>{{ folder }}</code></span>
+            <span>Let {{ product }} read and change files in <code>{{ folder }}</code></span>
         </label>
 
         <dl v-if="detailsOpen" :id="`${ids}-details`" class="connect-row__facts">
@@ -191,37 +197,10 @@ function connect() {
 </template>
 
 <style scoped>
-.connect-row { position: relative; display: flex; flex-direction: column; gap: 0.75rem; padding: 0.875rem 0; color: var(--md-on-surface); container-type: inline-size; }
-.connect-row:first-child { padding-top: 0; }
-.connect-row + .connect-row { border-top: var(--md-border-width) solid color-mix(in srgb, var(--md-border-color) 55%, transparent); }
-/* Name over one sentence, beside the bird. The row keeps its height whatever the sentence or button becomes. */
-.connect-row__header {
-    position: relative;
-    display: grid;
-    grid-template-columns: auto minmax(0, 1fr) auto auto;
-    grid-template-rows: auto auto;
-    grid-template-areas: 'avatar title details action' 'avatar summary details action';
-    align-content: center;
-    column-gap: 0.5rem;
-    min-height: 3rem;
-}
-.connect-row__avatar { grid-area: avatar; align-self: center; margin-inline-end: 0.25rem; }
-.connect-row__title { grid-area: title; align-self: end; margin: 0; font-size: 1rem; font-weight: 600; line-height: 1.3; overflow-wrap: break-word; }
-.connect-row__summary { grid-area: summary; align-self: start; margin: 0; font-size: 0.8125rem; line-height: 1.4; color: var(--md-on-surface-variant); overflow-wrap: anywhere; }
 .connect-row__warning { width: 0.875rem; height: 0.875rem; margin-inline-end: 0.25rem; vertical-align: -0.125rem; color: var(--md-error); }
 /* Stretch the disclosure over the header, keeping the separate action above it. */
 .connect-row__details { position: static; scale: none !important; grid-area: details; align-self: center; }
 .connect-row__details::after { content: ''; position: absolute; inset: 0; cursor: pointer; }
-.connect-row__action { position: relative; z-index: 1; grid-area: action; align-self: center; flex: none; min-width: 6.25rem; min-height: 2.25rem; justify-content: center; }
-@container (max-width: 24rem) {
-    .connect-row__header {
-        grid-template-areas: 'avatar title details action' 'avatar summary summary summary';
-        row-gap: 0.125rem;
-    }
-    .connect-row__title { align-self: center; }
-    .connect-row__avatar { align-self: start; }
-    .connect-row__action { min-width: 5.5rem; padding-inline: 0.625rem; }
-}
 .connect-row__progress {
     position: absolute;
     inset-inline: 3.25rem 0;

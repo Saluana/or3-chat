@@ -5,9 +5,10 @@
  * no gateway token is read or used.
  */
 import { isRecord } from '../../contracts/index.ts'
-import { lstat, readFile } from 'node:fs/promises'
+import { constants, open } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
+import { PROFILE_ID_PATTERN } from '../../catalog/reviewed-catalog.ts'
 import { ChannelError, ChannelTransportError, isChannelErrorCode } from './channel-contract.ts'
 import type { ChannelReplyLookup, ChannelReplyResult } from './channel-contract.ts'
 import type { ChannelPeerDiagnostics, OpenClawChannelPeer } from './openclaw-channel-adapter.ts'
@@ -22,6 +23,8 @@ export interface LocalChannelPeerOptions {
   /** Where the OpenClaw profile directories live. Defaults to the user's home. */
   homeDir?: string
   timeoutMs?: number
+  /** Omitted for a profile's primary agent, including on older gateways. */
+  agentId?: string
 }
 
 function offline(): Error {
@@ -37,11 +40,14 @@ export function localChannelPeerFile(profileId: string, homeDir = homedir()): st
 /** Read for every call: a restarted gateway has a new port and secret. */
 async function discover(file: string): Promise<{ url: string; secret: string }> {
   try {
-    const info = await lstat(file)
-    // Anyone able to write this file could impersonate the agent.
-    if (!info.isFile()) throw offline()
+    await using handle = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
+    const info = await handle.stat()
+    // Check the file actually read. Anyone able to write it could impersonate the agent.
+    if (!info.isFile() || info.size > 16 * 1024) throw offline()
     if (process.platform !== 'win32' && (info.mode & 0o077 || info.uid !== process.getuid?.())) throw offline()
-    const value = JSON.parse(await readFile(file, 'utf8')) as { url?: unknown; secret?: unknown }
+    const buffer = Buffer.alloc(info.size)
+    if ((await handle.read(buffer)).bytesRead !== info.size) throw offline()
+    const value = JSON.parse(buffer.toString('utf8')) as { url?: unknown; secret?: unknown }
     if (typeof value.url !== 'string' || !LOOPBACK_ORIGIN.test(value.url)) throw offline()
     if (typeof value.secret !== 'string' || value.secret.length < 32) throw offline()
     return { url: value.url, secret: value.secret }
@@ -50,20 +56,8 @@ async function discover(file: string): Promise<{ url: string; secret: string }> 
   }
 }
 
-/**
- * Resolves only when the plugin has published its address, so a gateway that is
- * not running fails the connection immediately.
- */
-export async function createLocalChannelPeer(
-  profileId: string,
-  callbackOrigin: string,
-  options: LocalChannelPeerOptions = {},
-): Promise<OpenClawChannelPeer> {
-  if (!LOOPBACK_ORIGIN.test(callbackOrigin)) throw offline()
-  const file = localChannelPeerFile(profileId, options.homeDir)
-  await discover(file)
-
-  async function call<T>(operation: string, input: unknown, signal?: AbortSignal): Promise<T> {
+function channelCaller(file: string, options: LocalChannelPeerOptions) {
+  return async function call<T>(operation: string, input: object, signal?: AbortSignal): Promise<T> {
     let target: { url: string; secret: string }
     try {
       target = await discover(file)
@@ -77,7 +71,7 @@ export async function createLocalChannelPeer(
       response = await fetch(target.url + CHANNEL_PEER_PATH + operation, {
         method: 'POST',
         headers: { authorization: `Bearer ${target.secret}`, 'content-type': 'application/json' },
-        body: JSON.stringify(input),
+        body: JSON.stringify(options.agentId ? { ...input, agentId: options.agentId } : input),
         redirect: 'error',
         signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
       })
@@ -85,7 +79,8 @@ export async function createLocalChannelPeer(
       const reader = response.body?.getReader()
       if (!reader) throw offline()
       const chunks: Uint8Array[] = []
-      let remaining = 4 * 1024 * 1024
+      // Up to 64 avatars of 64 KiB each, plus their names and the envelope.
+      let remaining = (operation === 'agents' ? 5 : 4) * 1024 * 1024
       for (;;) {
         const chunk = await reader.read()
         if (chunk.done) break
@@ -105,13 +100,38 @@ export async function createLocalChannelPeer(
     if (response.ok) return body as T
     // Refused by the endpoint itself, before the channel saw it.
     if ([400, 401, 403, 404].includes(response.status)) {
-      throw new ChannelTransportError('The agent refused the request', false)
+      throw Object.assign(new ChannelTransportError('The agent refused the request', false), { refused: true })
     }
-    if (response.status === 422 && isRecord(body) && isRecord(body.error) && isChannelErrorCode(body.error.code)) {
-      throw new ChannelError(body.error.code, 'The agent refused the request')
+    if (response.status === 422 && isRecord(body) && isRecord(body.error)) {
+      if (body.error.code === 'agent_offline') throw new ChannelTransportError('The agent is not running', false)
+      if (isChannelErrorCode(body.error.code)) throw new ChannelError(body.error.code, 'The agent refused the request')
     }
     throw new ChannelTransportError('The agent could not complete the request', true)
   }
+}
+
+/**
+ * Listing does not start a callback listener or send any binding information. An OpenClaw that answers
+ * but can't list is an older one with a single agent. One that doesn't answer throws.
+ */
+export function listLocalChannelAgents(profileId: string, homeDir?: string) {
+  const file = localChannelPeerFile(profileId, homeDir)
+  return channelCaller(file, { timeoutMs: 1000 })<unknown>('agents', {}).catch((error: { refused?: true }) => {
+    if (error.refused) return undefined
+    throw error
+  })
+}
+
+export async function createLocalChannelPeer(
+  profileId: string,
+  callbackOrigin: string,
+  options: LocalChannelPeerOptions = {},
+): Promise<OpenClawChannelPeer> {
+  if (!LOOPBACK_ORIGIN.test(callbackOrigin)) throw offline()
+  if (options.agentId !== undefined && !PROFILE_ID_PATTERN.test(options.agentId)) throw offline()
+  const file = localChannelPeerFile(profileId, options.homeDir)
+  await discover(file)
+  const call = channelCaller(file, options)
 
   return {
     describe: () => call('describe', { callbackOrigin, features: ['media'] }),

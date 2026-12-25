@@ -151,6 +151,61 @@ describe('agents on this Mac', () => {
     });
 });
 
+describe('several agents of one product on this Mac', () => {
+    /** The pretend OpenClaw, which has more agents once it is there. */
+    async function claw(options: ConstructorParameters<typeof PretendConnector>[0], change: (card: Record<string, unknown>) => Record<string, unknown> = card => card) {
+        const connects: unknown[] = [];
+        const { host } = await mac({ ...options }, bridge => {
+            const request = bridge.request.bind(bridge);
+            bridge.request = async (message, signal) => {
+                if (message.path === '/api/bindings' && message.method === 'POST') connects.push(message.body);
+                const answer = await request(message, signal);
+                const body = answer.body as { catalog?: Record<string, unknown>[] };
+                return body?.catalog ? { ...answer, body: { ...body, catalog: body.catalog.map(change).flatMap(card =>
+                    card.agentKey === 'openclaw' && card.status === 'ready'
+                        ? [card, { ...card, profileId: 'default/research', agentName: 'Research', connectedBindingId: undefined }] : [card]) } } : answer;
+            };
+        });
+        const wrapper = mount(DesktopAgentList, { attachTo: document.body, global: { stubs } });
+        return { host, wrapper, connects };
+    }
+    const claws = (wrapper: VueWrapper) => wrapper.findAll('[data-product=openclaw] h3').map(item => item.text());
+
+    it('shows the list after an install that said Connect, instead of picking one', async () => {
+        const { wrapper, connects } = await claw({ installers: [openclaw()] }, card => card.agentKey === 'openclaw' && card.status !== 'ready'
+            ? { ...card, recoveryAction: { kind: 'enable_plugin', label: 'Add OR3', instructions: '', requiresConfirmation: true } } : card);
+        await see(() => expect(claws(wrapper)).toEqual(['OpenClaw']));
+        await row(wrapper, 'OpenClaw').get('[data-install]').trigger('click');
+        await see(() => expect(wrapper.findAll('[data-pick]')).toHaveLength(2));
+        expect(wrapper.get('[data-add-agents]').text()).toBe('Add 2 agents');
+        expect(connects).toEqual([]);
+    });
+
+    it('waits to be asked after an install that didn’t', async () => {
+        const { wrapper } = await claw({ installers: [openclaw()] });
+        await see(() => expect(row(wrapper, 'OpenClaw')).toBeTruthy());
+        await row(wrapper, 'OpenClaw').get('[data-install]').trigger('click');
+        await see(() => expect(wrapper.get('[data-product=openclaw]').text()).toContain('2 agents'));
+        expect(wrapper.find('form').exists()).toBe(false);
+        await wrapper.get('[data-open-list]').trigger('click');
+        expect(wrapper.findAll('[data-pick]')).toHaveLength(2);
+    });
+
+    it('has one row to install a product that several profiles are waiting for', async () => {
+        const { wrapper } = await mac({ installers: [openclaw()] }, bridge => {
+            const request = bridge.request.bind(bridge);
+            bridge.request = async (message, signal) => {
+                const answer = await request(message, signal);
+                const body = answer.body as { catalog?: Record<string, unknown>[] };
+                return body?.catalog ? { ...answer, body: { ...body, catalog: body.catalog.flatMap(card =>
+                    card.agentKey === 'openclaw' ? [card, { ...card, profileId: 'work' }] : [card]) } } : answer;
+            };
+        }).then(() => ({ wrapper: mount(DesktopAgentList, { global: { stubs } }) }));
+        await see(() => expect(claws(wrapper)).toEqual(['OpenClaw']));
+        expect(wrapper.findAll('[data-install]')).toHaveLength(1);
+    });
+});
+
 describe('a row in the Mac app', () => {
     const card = {
         agentKey: 'openclaw', profileId: 'default', profileLabel: 'Default', displayName: 'OpenClaw', hostName: 'Mac',

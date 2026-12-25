@@ -48,11 +48,13 @@ An older OR3 server works too. The app then shows its ordinary sign-in page inst
 
 ## Connect an agent
 
-The agent screen says **Chat with the AI agents on this Mac**. It has one row for each of Codex, Hermes and OpenClaw, with one button on each row.
+The agent screen says **Chat with the AI agents on this Mac**. It has a row for each of Codex, Hermes and OpenClaw, with one button on each row. Every agent you connect gets its own row.
 
 - **Connect** links the agent. Choose **Open chat** to talk to it.
 - **Sign in** opens the agent's own sign-in, or shows a command to run. OR3 never sees your password.
 - **Set up** shows steps to do yourself.
+
+If a row says **3 agents**, **Connect** opens a list. Untick any you don’t want, then choose **Add 3 agents**. Agents you make later are not added for you. A line such as **2 more in OpenClaw** offers them, with **Add** beside it.
 
 An agent keeps its own account and the same access to files, commands and the network that it already has. Select the arrow on a row to see them before you connect.
 
