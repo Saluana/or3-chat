@@ -6,6 +6,7 @@ import { useAgentSession } from '~/composables/agents/useAgentSession';
 import { useLinkedDevice } from '~/composables/agents/linked/useLinkedDevice';
 import LinkedLinking from './LinkedLinking.vue';
 import LinkedNotice from './LinkedNotice.vue';
+import LinkedUnlink from './LinkedUnlink.vue';
 import LinkedUnlock from './LinkedUnlock.vue';
 
 const device = useLinkedDevice()!;
@@ -22,9 +23,14 @@ const unlinked = computed(() => device.saved === null && device.linking.step !==
 <template>
     <LinkedLinking v-if="unlinked || device.linking.step !== 'ready'" />
     <template v-else>
-        <LinkedNotice v-if="device.problem" class="mb-2" tone="warning" :text="device.problem" :action="device.retryLabel"
-            :busy="device.trying" @act="device.tryAgain()" />
-        <div v-else-if="device.covered || session.state.readingLocked" class="linked-sidebar__lock">
+        <template v-if="device.problem">
+            <LinkedNotice class="mb-2" tone="warning" :text="device.problem" :action="device.retryLabel"
+                :busy="device.trying" @act="device.tryAgain()" />
+            <!-- The computer may be gone for good. -->
+            <LinkedUnlink v-if="!device.mustReload" class="mb-2" />
+        </template>
+        <!-- With nothing to read or send yet, there is nothing to unlock. -->
+        <div v-else-if="session.state.readingLocked || device.lock?.state === 'setup' || (device.covered && session.state.bindings.length)" class="linked-sidebar__lock">
             <LinkedUnlock v-if="asking" :now="unlocking" :title="session.state.readingLocked ? 'Unlock to read and send' : 'Unlock to send'" />
             <template v-else>
                 <UIcon :name="iconLock" class="size-4 shrink-0" aria-hidden="true" />

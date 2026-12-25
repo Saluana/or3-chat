@@ -1,5 +1,5 @@
 /**
- * The bridge between the Mac app's window and its shell. Six commands and nothing else: no shell
+ * The bridge between the Mac app's window and its shell. Seven commands and nothing else: no shell
  * commands and no file access. The shell puts one object under `DESKTOP_BRIDGE_KEY` on `window` before
  * the page's own code runs, so nothing in the app depends on Tauri.
  */
@@ -63,9 +63,10 @@ export type ServerRequest =
     | { action: 'check'; address?: string }
     /** Opens the normal browser, then shows the workspace. Without an address, the server in use. */
     | { action: 'signIn'; address?: string }
+    /** Ends whatever the browser was asked: signing in, or connecting OpenRouter. */
     | { action: 'cancel' }
-    /** Shows the workspace. */
-    | { action: 'open' }
+    /** Shows the workspace. With a chat, rejects unless the workspace could open it. */
+    | { action: 'open'; threadId?: string }
     /** Signs out here and deletes what the server kept in this app, after a macOS dialog. */
     | { action: 'forget' };
 
@@ -86,6 +87,11 @@ export interface DesktopBridge {
     settings(change?: DesktopSettingsChange): Promise<DesktopSettings>;
     /** 6. The OR3 server behind the workspace window. The shell asks it, signs in and shows it. */
     server(request?: ServerRequest): Promise<ServerStatus>;
+    /**
+     * 7. Connect OpenRouter in the normal browser. The page keeps the PKCE secret. Resolves with the code to
+     * exchange, or nothing when the person gave up or started again.
+     */
+    openRouter(attempt: { challenge: string; state: string }): Promise<string | null | undefined>;
 }
 
 /** What every transport gets from the connector, whichever way it travels. */
@@ -210,6 +216,6 @@ export const isDesktopSettingsChange = (value: unknown): value is DesktopSetting
 export function findDesktopBridge(scope: object = globalThis): DesktopBridge | undefined {
     const bridge = (scope as Record<string, unknown>)[DESKTOP_BRIDGE_KEY];
     return isObject(bridge) && bridge.version === DESKTOP_BRIDGE_VERSION &&
-        ['request', 'events', 'openLink', 'notify', 'settings', 'server'].every((name) => typeof bridge[name] === 'function')
+        ['request', 'events', 'openLink', 'notify', 'settings', 'server', 'openRouter'].every((name) => typeof bridge[name] === 'function')
         ? bridge as unknown as DesktopBridge : undefined;
 }

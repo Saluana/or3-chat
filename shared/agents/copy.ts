@@ -80,11 +80,11 @@ export function bannerCopy(
 ): BannerCopy {
     switch (state.kind) {
         case 'reconnecting':
-            return { tone: 'info', title: 'Reconnecting to the local connector…',
+            return { tone: 'info', title: inApp ? 'Reconnecting to your agents…' : 'Reconnecting to the local connector…',
                 action: { id: 'retry', label: 'Retry now' } };
         case 'relink':
-            return { tone: 'warning', title: 'Link this browser again',
-                detail: inApp ? 'Copy any unsent message, then quit OR3 and open it again.'
+            return { tone: 'warning', title: inApp ? 'Open OR3 again to continue' : 'Link this browser again',
+                detail: inApp ? 'Copy any unsent message first, then quit OR3 and open it.'
                     : 'Run or3-agent-connector open on this computer. Keep this tab open for your draft.' };
         case 'offline':
             return {
@@ -105,7 +105,7 @@ export function bannerCopy(
                 tone: 'info',
                 title: inApp ? 'OR3 is paused' : 'The connector is paused',
                 detail: inApp ? 'Choose Resume in the menu bar.' : 'Run or3-agent-connector resume on this computer.',
-                action: { id: 'retry', label: 'Check status' },
+                ...(!inApp && { action: { id: 'retry', label: 'Check status' } }),
             };
             return {
                 tone: 'info',

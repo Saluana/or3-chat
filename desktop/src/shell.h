@@ -54,6 +54,10 @@ NSString *problemOf(NSError *error);
 /// Signs in through the normal browser. `then` gets {code, verifier}, or nil and why not.
 void signInWithBrowser(NSString *origin, NSWindow *window, void (^then)(NSDictionary *, NSString *));
 void cancelSignIn(void);
+BOOL matches(id text, NSString *pattern);
+/// Connects OpenRouter through the normal browser. The page keeps the secret behind `challenge`, and `then` gets the
+/// code that goes with it, or nil and why not.
+void connectOpenRouter(NSString *challenge, NSString *state, NSWindow *window, void (^then)(NSString *, NSString *));
 
 @protocol WorkspaceUI
 - (void)workspaceShowAgents;
@@ -85,6 +89,8 @@ void cancelSignIn(void);
 - (void)reload;
 /// Posts a link offer as the signed-in person. NO means use the browser.
 - (void)offer:(NSString *)offer then:(void (^)(BOOL))then;
+/// Asks the page to open an agent chat. NO when it doesn't use the agents, or can't.
+- (void)openThread:(NSString *)threadId then:(void (^)(BOOL))then;
 - (void)close;
 /// Deletes what this server kept in the app.
 - (void)forget:(dispatch_block_t)then;

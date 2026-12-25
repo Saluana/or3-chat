@@ -17,7 +17,7 @@ const size = (bytes: number) => bytes >= 999_500_000
     ? Number((bytes / 1e9).toFixed(1)).toLocaleString('en-US') + ' GB' : Math.max(1, Math.round(bytes / 1e6)) + ' MB';
 function describe({ what, from, downloadBytes, diskBytes, note }: InstallPlan) {
     return [
-        `${what}, from ${from}.`,
+        `${what[0]?.toUpperCase()}${what.slice(1)}, from ${from}.`,
         downloadBytes === undefined ? '' : `Download: ${size(downloadBytes)}.`,
         diskBytes === undefined ? '' : `Space used: ${size(diskBytes)}.`,
         note ?? '',

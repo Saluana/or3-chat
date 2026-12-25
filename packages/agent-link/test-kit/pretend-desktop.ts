@@ -52,6 +52,8 @@ export function pretendDesktop(connector: PretendConnector): PretendDesktop {
                     return about(origin);
                 }
                 case 'open':
+                    // There is no workspace here to open it in.
+                    if (request.threadId) throw new Error('OR3 couldn’t do that.');
                     problem = undefined;
                     break;
                 case 'forget':
@@ -87,6 +89,9 @@ export function pretendDesktop(connector: PretendConnector): PretendDesktop {
         async openLink(url) {
             if (new URL(url).protocol !== 'https:') throw new Error('Only https links open.');
             opened.push(url);
+        },
+        async openRouter() {
+            return 'pretend-code';
         },
         async notify(notification) {
             notified.push(notification);

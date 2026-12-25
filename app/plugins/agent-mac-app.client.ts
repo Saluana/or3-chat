@@ -7,7 +7,6 @@ import { registerDesktopApp } from '~/features/desktop/register';
 export default defineNuxtPlugin((nuxtApp) => {
     const dispose = registerDesktopApp(
         useRouter(),
-        useToast(),
         nuxtApp.isHydrating ? run => { nuxtApp.hooks.hookOnce('app:suspense:resolve', run); } : undefined,
     );
     nuxtApp.vueApp.onUnmount(dispose);

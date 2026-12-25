@@ -10,6 +10,7 @@ import { isHostClient } from '~/composables/agents/agentTransport';
 import { useIcon } from '~/composables/useIcon';
 import { useLinkedDevices } from '~/features/desktop/useLinkedDevices';
 import { desktopBridge, linkPageUrl } from '~/features/desktop/shell';
+import { useServer } from '~/features/desktop/useServer';
 import './agent-rows.css';
 import { relativeTime } from '~~/shared/agents/copy';
 import { agentNames } from '~~/shared/agents/names';
@@ -28,6 +29,7 @@ const iconShield = useIcon('ui.shield');
 const host = computed(() => (props.computerName ?? session.state.host?.hostName ?? 'your computer').replace(/\.local$/, ''));
 /** The person is sitting at it when this is the Mac app. */
 const here = computed(() => bridge ? 'this Mac' : host.value);
+const { host: site, inUse: signedIn } = useServer();
 const { link, devices, loaded, available, start, cancel, change, allowAgain, remove, stopAll } = useLinkedDevices();
 
 const root = ref<HTMLElement>();
@@ -69,23 +71,30 @@ watch(() => link.value.phase === 'done' || devices.value.length > 0, linked => {
 });
 
 /** Opens the OR3 site with the offer, so the person's other device can find this computer. */
-const offered = ref(false);
+const offered = ref<boolean>();
+/** Without a workspace in this app, only the browser can say whose computer this is. */
+const inBrowser = computed(() => !(offered.value ?? (bridge && signedIn.value)));
 async function openLinkPage(offer: LinkOffer) {
-    offered.value = false;
+    offered.value = undefined;
     try {
         // Someone signed in to their workspace in this app needs no browser.
         if (bridge) offered.value = await bridge.openLink(linkPageUrl((await bridge.settings()).siteOrigin, offer)) === 'sent';
         else window.open(linkPageUrl(window.location.origin, offer), '_blank', 'noopener');
     } catch {
+        offered.value = false;
         error.value = 'Couldn’t open your browser. Try again.';
     }
 }
 
 async function startLinking() {
     if (!await run('start', start)) return;
-    void focusOn('[data-open-page]');
+    void focusOn('[data-open-page], [data-cancel-link]');
     // Only the Mac app may open a tab by itself. A browser would block it.
     if (bridge && link.value.phase === 'waiting') await openLinkPage(link.value.offer);
+}
+
+async function cancelLinking() {
+    if (await run('cancel', cancel)) void focusOn('[data-link-device]');
 }
 
 const ENDED = {
@@ -164,53 +173,6 @@ const linked = computed(() => {
         <template v-else>
             <p v-if="error" role="alert" class="devices__error">{{ error }}</p>
 
-            <section v-if="available" class="devices__link" aria-live="polite" :aria-busy="busy === 'start'">
-                <template v-if="link.phase === 'waiting'">
-                    <p class="devices__waiting">
-                        <span class="devices__pulse" aria-hidden="true" />
-                        Open OR3 on your other device, then choose Link your device.
-                    </p>
-                    <p v-if="!offered" class="devices__muted">
-                        {{ bridge ? 'OR3 also opened in this Mac’s browser. Sign in there if it asks.' : 'First open the linking page here and sign in.' }}
-                    </p>
-                    <div class="devices__actions">
-                        <UButton v-if="!offered" color="neutral" variant="soft" data-open-page
-                            @click="openLinkPage(link.offer)">{{ bridge ? 'Open it again' : 'Open linking page' }}</UButton>
-                        <UButton color="neutral" variant="ghost" data-cancel-link :disabled="busy !== ''"
-                            @click="run('cancel', cancel)">Cancel</UButton>
-                    </div>
-                </template>
-
-                <div v-else-if="link.phase === 'code'" class="devices__match" role="group" :aria-labelledby="`${ids}-code`">
-                    <p :id="`${ids}-code`" class="devices__match-name">{{ link.deviceName }}</p>
-                    <p class="devices__code" :aria-label="`Matching code ${link.code.replace(/\D/g, '').split('').join(' ')}`">{{ link.code }}</p>
-                    <p class="devices__muted">
-                        If your other device shows the same code, choose Allow in the box on {{ here }}.
-                    </p>
-                    <div class="devices__actions">
-                        <UButton color="neutral" variant="ghost" data-cancel-link :disabled="busy !== ''"
-                            @click="run('cancel', cancel)">Cancel</UButton>
-                    </div>
-                </div>
-
-                <template v-else-if="loaded || session.state.status !== 'ready'">
-                    <p v-if="linked" class="devices__success">{{ linked }} is linked.</p>
-                    <p v-else-if="ended" class="devices__muted">{{ ended }}</p>
-                    <div class="devices__actions">
-                        <UButton color="primary" data-link-device :variant="devices.length ? 'soft' : 'solid'"
-                            :loading="busy === 'start'" :disabled="busy !== '' || session.state.status !== 'ready'"
-                            @click="startLinking">{{ retryLabel }}</UButton>
-                    </div>
-                </template>
-
-                <p v-if="trustNotice && !devices.length" class="devices__trust">
-                    <UIcon :name="iconShield" class="devices__trust-icon" aria-hidden="true" />
-                    Only link devices on an OR3 site you trust.
-                </p>
-            </section>
-
-            <p v-else-if="!devices.length" class="devices__muted">{{ linkErrorText('no_relay') }}</p>
-
             <ul v-if="devices.length" class="devices__list" aria-label="Linked devices">
                 <li v-for="device in devices" :key="device.deviceId" class="devices__item">
                     <div v-if="confirmingRemove === device.deviceId" class="devices__confirm">
@@ -278,6 +240,57 @@ const linked = computed(() => {
                 </li>
             </ul>
 
+            <section v-if="available" class="devices__link" aria-live="polite" :aria-busy="busy === 'start'">
+                <template v-if="link.phase === 'waiting'">
+                    <ol class="devices__steps">
+                        <li v-if="inBrowser">
+                            {{ bridge ? 'In the browser page that opened on this Mac' : 'Open the linking page here' }}, sign in and choose Link your device.
+                        </li>
+                        <li>On your other device, open <strong>{{ bridge ? site : 'OR3' }}</strong> and sign in with the same account.</li>
+                        <li>Choose Agents, then Link your device.</li>
+                        <li>Come back here to compare the code.</li>
+                    </ol>
+                    <div class="devices__actions">
+                        <UButton v-if="inBrowser" color="neutral" variant="soft" data-open-page
+                            @click="openLinkPage(link.offer)">{{ bridge ? 'Open it again' : 'Open linking page' }}</UButton>
+                        <UButton color="neutral" variant="ghost" data-cancel-link :disabled="busy !== ''"
+                            @click="cancelLinking">Cancel</UButton>
+                    </div>
+                </template>
+
+                <div v-else-if="link.phase === 'code'" class="devices__match" role="group" :aria-labelledby="`${ids}-code`">
+                    <p :id="`${ids}-code`" class="devices__match-name">{{ link.deviceName }}</p>
+                    <p class="devices__code" :aria-label="`Matching code ${link.code.replace(/\D/g, '').split('').join(' ')}`">{{ link.code }}</p>
+                    <p class="devices__muted">
+                        If your other device shows the same code, choose Allow in the box on {{ here }}.
+                    </p>
+                    <div class="devices__actions">
+                        <UButton color="neutral" variant="ghost" data-cancel-link :disabled="busy !== ''"
+                            @click="cancelLinking">Cancel</UButton>
+                    </div>
+                </div>
+
+                <template v-else-if="loaded || session.state.status !== 'ready'">
+                    <p v-if="linked" class="devices__success">{{ linked }} is linked.</p>
+                    <p v-else-if="ended" class="devices__muted">{{ ended }}</p>
+                    <div class="devices__actions">
+                        <UButton color="primary" data-link-device :variant="devices.length ? 'soft' : 'solid'"
+                            :loading="busy === 'start'" :disabled="busy !== '' || session.state.status !== 'ready'"
+                            @click="startLinking">{{ retryLabel }}</UButton>
+                    </div>
+                    <p v-if="bridge && !signedIn" class="devices__muted">
+                        This opens {{ site }} in your browser, so your account can find this Mac.
+                    </p>
+                </template>
+
+                <p v-if="trustNotice && !devices.length" class="devices__trust">
+                    <UIcon :name="iconShield" class="devices__trust-icon" aria-hidden="true" />
+                    Only link devices on an OR3 site you trust.
+                </p>
+            </section>
+
+            <p v-else-if="!devices.length" class="devices__muted">{{ linkErrorText('no_relay') }}</p>
+
             <p v-if="notice" class="devices__muted" role="status">{{ notice }}</p>
 
             <div v-if="devices.length" class="devices__stop">
@@ -303,12 +316,10 @@ const linked = computed(() => {
 .devices__link { display: flex; flex-direction: column; align-items: flex-start; gap: 0.75rem; }
 .devices__actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
 .devices__success { font-size: 0.9375rem; color: var(--md-success); }
-.devices__waiting { display: flex; align-items: flex-start; gap: 0.625rem; font-size: 1rem; font-weight: 600; line-height: 1.45; }
-.devices__pulse { flex: none; width: 0.5rem; height: 0.5rem; margin-top: 0.45rem; border-radius: 50%; background: var(--md-primary); }
-@media (prefers-reduced-motion: no-preference) {
-    .devices__pulse { animation: devices-pulse 1.8s ease-in-out infinite; }
-}
-@keyframes devices-pulse { 50% { opacity: 0.25; } }
+.devices__steps { display: flex; flex-direction: column; gap: 0.5rem; margin: 0; padding-inline-start: 1.375rem; list-style: decimal; font-size: 0.9375rem; line-height: 1.45; }
+.devices__steps li { padding-inline-start: 0.25rem; }
+.devices__steps li::marker { color: var(--md-on-surface-variant); font-variant-numeric: tabular-nums; }
+.devices__steps strong { font-weight: 600; overflow-wrap: anywhere; }
 .devices__trust { display: flex; align-items: center; gap: 0.5rem; font-size: 0.8125rem; color: var(--md-on-surface-variant); }
 .devices__trust-icon { flex: none; width: 1rem; height: 1rem; }
 .devices__match {

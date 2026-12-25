@@ -26,12 +26,17 @@ import { CLOUD_MUTATION_INTENT } from '~~/shared/sync/types';
  * @see core/auth/openrouter-auth for the code-to-key exchange
  * @see core/auth/useUserApiKey for reactive key state
  */
-import { ref } from 'vue';
+import { getCurrentScope, onScopeDispose, ref } from 'vue';
 import { useRuntimeConfig, useToast } from '#imports';
 import { useSessionContext } from '~/composables/auth/useSessionContext';
 import { disconnectOpenRouterConnection } from './useUserApiKey';
 import { sha256Bytes } from '~~/shared/runtime-crypto';
 import { storeOpenRouterPkceAttempt } from './openrouter-pkce';
+import { agentClientKind } from '~/composables/agents/agentTransport';
+
+const MAC_TOAST = 'openrouter-mac';
+/** Where connecting stands in the Mac app, where the browser is another program. Always empty on the web. */
+export type BrowserStep = '' | 'waiting' | 'offline' | 'failed';
 
 function base64urlencode(str: ArrayBuffer) {
     return btoa(String.fromCharCode(...new Uint8Array(str)))
@@ -51,6 +56,7 @@ function base64urlencode(str: ArrayBuffer) {
  * Constraints:
  * - Client-only; relies on Web Crypto and storage APIs
  * - Does not exchange the auth code; see `exchangeOpenRouterCode`
+ * - `shown`: the component shows `browserStep` itself right now, so no toast repeats it
  *
  * @example
  * ```ts
@@ -58,8 +64,13 @@ function base64urlencode(str: ArrayBuffer) {
  * await startLogin();
  * ```
  */
-export function useOpenRouterAuth() {
+export function useOpenRouterAuth({ shown }: { shown?: () => boolean } = {}) {
     const isLoggingIn = ref(false);
+    const browserStep = ref<BrowserStep>('');
+    let attempts = 0;
+    let gone = false;
+    if (getCurrentScope()) onScopeDispose(() => { gone = true; });
+    const onScreen = () => !gone && shown?.() === true;
     // Resolve Nuxt/Vue injections while the composable is created. `startLogin`
     // is normally called from a click handler, where invoking inject-backed
     // composables can produce warnings and lose the component context.
@@ -69,6 +80,37 @@ export function useOpenRouterAuth() {
         runtimeConfig.public.ssrAuthEnabled === true
             ? useSessionContext()
             : null;
+
+    async function connectOnMac(attempt: { verifier: string; challenge: string; state: string }) {
+        // Nothing here can tell how far the browser is. So the button stays ready, and pressing it again starts over.
+        isLoggingIn.value = false;
+        const mine = ++attempts;
+        const failed = (step: 'offline' | 'failed', title: string, description: string) => {
+            browserStep.value = step;
+            if (!onScreen()) toast.add({ title, description, color: 'error' });
+        };
+        if (navigator.onLine === false) return failed('offline', 'You’re offline', 'Connect to the internet, then try again.');
+        browserStep.value = 'waiting';
+        if (!onScreen()) toast.add({ id: MAC_TOAST, title: 'Finish connecting in your browser', color: 'primary', duration: 6000 });
+        const { connectInBrowser } = await import('~/features/desktop/openRouter');
+        const result = await connectInBrowser({ ...attempt, returned: () => { isLoggingIn.value = mine === attempts; } });
+        // Pressed again or cancelled: this one has nothing more to say.
+        if (mine !== attempts) return;
+        isLoggingIn.value = false;
+        browserStep.value = '';
+        toast.remove(MAC_TOAST);
+        if (result === 'connected' && !onScreen()) toast.add({ title: 'OpenRouter connected', description: 'You can start chatting now.', color: 'primary', duration: 4000 });
+        if (result === 'failed') failed('failed', 'OpenRouter wasn’t connected', 'Try again, or use an existing API key.');
+    }
+
+    /** Mac app only. On the web the page has already left. */
+    const cancelLogin = async () => {
+        if (browserStep.value !== 'waiting') return;
+        attempts++;
+        browserStep.value = '';
+        toast.remove(MAC_TOAST);
+        await (await import('~/features/desktop/openRouter')).cancelInBrowser();
+    };
 
     const startLogin = async () => {
         if (isLoggingIn.value) return;
@@ -127,6 +169,10 @@ export function useOpenRouterAuth() {
             const state = Array.from(crypto.getRandomValues(new Uint8Array(16)))
                 .map((b) => ('0' + b.toString(16)).slice(-2))
                 .join('');
+            if (agentClientKind() === 'desktop') {
+                await connectOnMac({ verifier: codeVerifier, challenge: codeChallenge, state });
+                return;
+            }
             storeOpenRouterPkceAttempt({ version: 1, verifier: codeVerifier, state, method: codeChallengeMethod });
 
             // default callback to current origin + known path when not provided
@@ -177,6 +223,7 @@ export function useOpenRouterAuth() {
             window.location.assign(url);
         } catch {
             isLoggingIn.value = false;
+            if (browserStep.value) browserStep.value = 'failed';
             toast.add({
                 title: 'OpenRouter connection unavailable',
                 description: 'Your browser could not prepare a secure connection. Check browser storage and try again.',
@@ -201,5 +248,5 @@ export function useOpenRouterAuth() {
         try { window.dispatchEvent(new CustomEvent('openrouter:connected')); } catch { /* SSR. */ }
     };
 
-    return { startLogin, logoutOpenRouter, isLoggingIn };
+    return { startLogin, logoutOpenRouter, cancelLogin, isLoggingIn, browserStep };
 }

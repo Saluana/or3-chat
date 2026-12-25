@@ -1,4 +1,4 @@
-/** The rows of the Add agent dialog and the Mac app's first screen. */
+/** The rows of the Add agent dialog and the Mac app's agents page. */
 import type { AgentSessionState } from '~/composables/agents/useAgentSession';
 import { cardNames } from '~~/shared/agents/names';
 import { detectedCardId, type DetectedAgentCard } from '~~/shared/agents/types';

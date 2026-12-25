@@ -124,10 +124,10 @@ describe('the lock', () => {
         await session.sendMessage(thread, { text: 'approve this' });
         await vi.waitFor(() => expect(session.state.approvals.some(item => item.status === 'pending')).toBe(true));
         await session.openThread(thread);
-        expect(view.answerElsewhere({ kind: 'approval' })).toBe('Answer this on Office Mac.');
+        expect(view.answerElsewhere({ kind: 'approval' })).toBe('Answer this on Office Mac. To answer from here, allow it for this device there.');
         const { draft, controller, notify } = composer(thread, 'yes');
         await controller.send();
-        expect(notify).toHaveBeenCalledWith('Answer this on Office Mac.');
+        expect(notify).toHaveBeenCalledWith('Answer this on Office Mac. To answer from here, allow it for this device there.');
         expect(draft.value.text).toBe('yes');
         expect(session.state.approvals[0]!.status).toBe('pending');
         expect(host.agents.received).toHaveLength(1);
