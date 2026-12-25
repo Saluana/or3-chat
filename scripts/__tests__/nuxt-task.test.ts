@@ -1,8 +1,9 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { tmpdir, totalmem } from 'node:os';
 import { delimiter, join, resolve } from 'node:path';
+import { defaultTypeCheckHeapLimitMb } from '../cli/nuxt-task';
 
 // Real CLI/subprocess boundary, with installed executables that report the
 // runtime and effective environment instead of performing a Nuxt build.
@@ -22,7 +23,10 @@ describe('Nuxt task launcher', () => {
             args?: string[];
             /** `.nuxt/nuxt.lock` contents, as Nuxt's dev server writes them. */
             buildLock?: string;
-            typeCheckerExitCode?: number;
+            /** `.nuxt` projects a running dev server has already generated. */
+            generated?: ('app' | 'shared')[];
+            /** The project whose vue-tsc check reports errors. */
+            failingProject?: 'app' | 'shared';
         } = {},
     ) {
         const root = realpathSync(mkdtempSync(join(tmpdir(), 'or3-nuxt-task-')));
@@ -57,7 +61,8 @@ describe('Nuxt task launcher', () => {
                 .map(([key, value]) => `${key}=${value}`).join('\n'));
         }
         writeFileSync(join(nuxt, 'package.json'), JSON.stringify({ name: 'nuxt', bin: { nuxt: './bin/nuxt.mjs' } }));
-        const receipt = `console.log('RECEIPT=' + JSON.stringify({
+        const receiptFrom = (tool: string) => `console.log('RECEIPT=' + JSON.stringify({
+            tool: '${tool}',
             runtime: process.versions.bun ? 'bun' : 'node',
             nodeOptions: process.env.NODE_OPTIONS ?? '',
             ssr: process.env.SSR_AUTH_ENABLED,
@@ -67,19 +72,25 @@ describe('Nuxt task launcher', () => {
             args: process.argv.slice(2),
         }));`;
         const entry = join(nuxt, 'bin/nuxt.mjs');
-        writeFileSync(entry, `#!/usr/bin/env node\n${signal ? `process.kill(process.pid, ${JSON.stringify(signal)});` : receipt}`, { mode: 0o755 });
+        writeFileSync(entry, `#!/usr/bin/env node\n${signal ? `process.kill(process.pid, ${JSON.stringify(signal)});` : receiptFrom('nuxt')}`, { mode: 0o755 });
         const vueTsc = join(root, 'node_modules/vue-tsc');
         mkdirSync(join(vueTsc, 'bin'), { recursive: true });
         writeFileSync(join(vueTsc, 'package.json'), JSON.stringify({ name: 'vue-tsc', bin: { 'vue-tsc': './bin/vue-tsc.js' } }));
-        writeFileSync(join(vueTsc, 'bin/vue-tsc.js'), `${receipt}\nprocess.exit(${options.typeCheckerExitCode ?? 0});`);
-        if (options.buildLock !== undefined) {
+        const failing = `.nuxt/tsconfig.${options.failingProject}.json`;
+        writeFileSync(join(vueTsc, 'bin/vue-tsc.js'), `${receiptFrom('vue-tsc')}\nprocess.exit(process.argv.includes(${JSON.stringify(failing)}) ? 2 : 0);`);
+        if (options.buildLock !== undefined || options.generated) {
             mkdirSync(join(root, '.nuxt'));
+        }
+        if (options.buildLock !== undefined) {
             writeFileSync(join(root, '.nuxt/nuxt.lock'), options.buildLock);
+        }
+        for (const project of options.generated ?? []) {
+            writeFileSync(join(root, `.nuxt/tsconfig.${project}.json`), '{}');
         }
         symlinkSync(entry, join(root, 'node_modules/.bin/nuxt'));
         symlinkSync(resolve('node_modules/tsx/dist/cli.mjs'), join(root, 'node_modules/.bin/tsx'));
         mkdirSync(join(root, 'scripts/plugin-runtime'), { recursive: true });
-        writeFileSync(join(root, 'scripts/plugin-runtime/check-production-build.ts'), receipt);
+        writeFileSync(join(root, 'scripts/plugin-runtime/check-production-build.ts'), receiptFrom('check-production-build'));
         let command = process.execPath;
         let args = ['--import', import.meta.resolve('tsx'), launcher, task, ...(options.args ?? [])];
         if (options.entry === 'npm' || options.entry === 'bun') {
@@ -120,7 +131,7 @@ describe('Nuxt task launcher', () => {
         expect(result.stdout).toContain('RECEIPT=');
         return result.stdout.split('\n').filter((line) => line.startsWith('RECEIPT='))
             .map((line) => JSON.parse(line.slice('RECEIPT='.length)) as {
-                runtime: string; nodeOptions: string; ssr?: string; auth?: string;
+                tool: string; runtime: string; nodeOptions: string; ssr?: string; auth?: string;
                 driver?: string; args: string[];
             });
     }
@@ -183,7 +194,7 @@ describe('Nuxt task launcher', () => {
         expect(result[1]?.args).toEqual(['--mode', 'ssr']);
     });
 
-    it.each([
+    const explicitHeapLimits = [
         '--max-old-space-size=1536',
         '--max_old_space_size=1536',
         '"--max-old-space-size=1536" --trace-warnings',
@@ -191,7 +202,9 @@ describe('Nuxt task launcher', () => {
         '--max-old-space-size-percentage=10',
         '--max-old-space-size-percentage 10',
         '--max_old_space_size_percentage=10',
-    ])('preserves the explicit heap limit in NODE_OPTIONS=%s', (nodeOptions) => {
+    ];
+
+    it.each(explicitHeapLimits)('preserves the explicit heap limit in NODE_OPTIONS=%s', (nodeOptions) => {
         const result = receipts(launch('build', { NODE_OPTIONS: nodeOptions }));
         expect(result[0]?.nodeOptions).toBe(nodeOptions);
         expect(result[1]?.nodeOptions).toBe(nodeOptions);
@@ -247,7 +260,7 @@ describe('Nuxt task launcher', () => {
 
     it.each([
         ['generate-static', 'true', 'false', 'generate'],
-        ['type-check', 'false', 'true', 'typecheck'],
+        ['type-check', 'false', 'true', 'prepare'],
     ])('keeps %s overrides after loading .env', (task, fileSsr, ssr, argument) => {
         const result = receipts(launch(task, {}, undefined, {
             envFile: { ...bunEnvFile, SSR_AUTH_ENABLED: fileSsr },
@@ -257,32 +270,73 @@ describe('Nuxt task launcher', () => {
 
     // Failure inventory: regenerating `.nuxt` under a running dev server makes it
     // rebuild (and can exhaust its heap); a stale or foreign lock must not stop
-    // regeneration; skipping regeneration must not hide type errors.
+    // regeneration; skipping regeneration must not hide type errors; the server and
+    // node projects already have their own native tsc runs in `bun run type-check`.
     const lock = (pid: number, command = 'dev') => JSON.stringify({ pid, startedAt: Date.now(), command });
     const exitedPid = () => spawnSync(process.execPath, ['-e', '0']).pid!;
+    const prepare = ['nuxt', ['prepare']];
+    const appCheck = ['vue-tsc', ['--noEmit', '-p', '.nuxt/tsconfig.app.json', '--incremental']];
+    const sharedCheck = ['vue-tsc', ['--noEmit', '-p', '.nuxt/tsconfig.shared.json', '--incremental']];
+    const steps = (result: ReturnType<typeof receipts>) => result.map((row) => [row.tool, row.args]);
+    const defaultHeap = `--max-old-space-size=${defaultTypeCheckHeapLimitMb(totalmem())}`;
+
+    it.each([
+        [4, 4096],
+        [8, 4096],
+        [10, 5120],
+        [16, 6144],
+        [24, 6144],
+        [128, 6144],
+    ])('sizes the type check heap for %i GiB of memory as %i MiB', (gib, mib) => {
+        expect(defaultTypeCheckHeapLimitMb(gib * 1024 ** 3)).toBe(mib);
+    });
+
+    it('prepares types, then checks only the app and shared projects', () => {
+        const result = receipts(launch('type-check', { NODE_OPTIONS: '--trace-warnings' }));
+        expect(steps(result)).toEqual([prepare, appCheck, sharedCheck]);
+        for (const row of result) {
+            expect(row).toMatchObject({ runtime: 'node', ssr: 'true', nodeOptions: `--trace-warnings ${defaultHeap}` });
+        }
+    });
+
+    it.each(explicitHeapLimits)('type-checks within the explicit heap limit in NODE_OPTIONS=%s', (nodeOptions) => {
+        const result = receipts(launch('type-check', { NODE_OPTIONS: nodeOptions }));
+        expect(result.map((row) => row.nodeOptions)).toEqual([nodeOptions, nodeOptions, nodeOptions]);
+    });
 
     it('type-checks against a running dev server\'s types without regenerating them', () => {
-        const launched = launch('type-check', {}, undefined, { buildLock: lock(process.pid) });
+        const launched = launch('type-check', {}, undefined, { buildLock: lock(process.pid), generated: ['app', 'shared'] });
         const result = receipts(launched);
-        expect(result).toHaveLength(1);
-        expect(result[0]?.args).toEqual(['-b', '--noEmit']);
+        expect(steps(result)).toEqual([appCheck, sharedCheck]);
+        expect(result.map((row) => row.nodeOptions)).toEqual([defaultHeap, defaultHeap]);
         expect(launched.stdout).toContain(`dev server (PID ${process.pid})`);
     });
 
-    it('fails the type check when the checker reports errors against dev types', () => {
-        const result = launch('type-check', {}, undefined, { buildLock: lock(process.pid), typeCheckerExitCode: 2 });
+    it('prepares types when a running dev server has not generated them', () => {
+        const launched = launch('type-check', {}, undefined, { buildLock: lock(process.pid) });
+        expect(steps(receipts(launched))).toEqual([prepare, appCheck, sharedCheck]);
+        expect(launched.stdout).not.toContain('dev server (PID');
+    });
+
+    it.each([
+        ['app', [appCheck]],
+        ['shared', [appCheck, sharedCheck]],
+    ] as const)('fails the type check when the %s project has errors', (failingProject, ran) => {
+        const result = launch('type-check', {}, undefined, {
+            buildLock: lock(process.pid), generated: ['app', 'shared'], failingProject,
+        });
         expect(result.status).not.toBe(0);
-        expect(result.stdout).toContain('RECEIPT=');
+        expect(result.stderr).toContain(`tsconfig.${failingProject}.json`);
+        expect(result.stdout.match(/RECEIPT=/g)).toHaveLength(ran.length);
     });
 
     it.each([
         ['an exited dev server', () => lock(exitedPid())],
         ['a running build', () => lock(process.pid, 'build')],
         ['a malformed lock', () => '{not json'],
-    ])('regenerates types as before for %s', (_label, buildLock) => {
-        const result = receipts(launch('type-check', {}, undefined, { buildLock: buildLock() }));
-        expect(result).toHaveLength(1);
-        expect(result[0]?.args).toEqual(['typecheck']);
+    ])('regenerates types for %s', (_label, buildLock) => {
+        const result = receipts(launch('type-check', {}, undefined, { buildLock: buildLock(), generated: ['app', 'shared'] }));
+        expect(steps(result)).toEqual([prepare, appCheck, sharedCheck]);
     });
 
     it('keeps explicit environment maps isolated from .env and does not mutate callers', () => {
