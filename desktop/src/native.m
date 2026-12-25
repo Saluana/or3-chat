@@ -31,6 +31,8 @@
 @property NSMutableArray<Dialog *> *dialogs;
 @property LAContext *touch;
 @property NSDictionary *snapshot;
+/// Questions already told about, also from before the connector restarted.
+@property NSArray *announced;
 @property id activity;
 /// Goes up when a sign-in starts, is given up or is no longer wanted. An older one then changes nothing.
 @property NSUInteger signIns;
@@ -76,9 +78,25 @@ bool or3_claim(void) {
                                                  }
                                                       error:nil];
         struct stat st;
-        if (lstat(directory.fileSystemRepresentation, &st) || !S_ISDIR(st.st_mode) ||
-            st.st_uid != geteuid() || (st.st_mode & 077))
+        const char *path = directory.fileSystemRepresentation;
+        BOOL ours = !lstat(path, &st) && S_ISDIR(st.st_mode) && st.st_uid == geteuid();
+        // Others could look but not change anything, as after copying it from another Mac. Closing it is enough.
+        if (ours && (st.st_mode & 077) && !(st.st_mode & 022))
+            ours = !chmod(path, 0700) && !lstat(path, &st);
+        if (!ours || (st.st_mode & 077)) {
+#ifndef OR3_CHECK
+            [NSApplication.sharedApplication setActivationPolicy:NSApplicationActivationPolicyRegular];
+            NSAlert *alert = [NSAlert new];
+            alert.messageText = @"OR3 can't use its folder";
+            alert.informativeText = [NSString
+                stringWithFormat:@"Your agent chats are kept in %@. Other people on this Mac can change that folder, "
+                                  "or it isn't yours. Make it yours alone, then open OR3 again.",
+                                 directory.stringByAbbreviatingWithTildeInPath];
+            [NSApp activate];
+            [alert runModal];
+#endif
             return false;
+        }
         NSString *lock = [directory stringByAppendingPathComponent:@"mac.lock"];
         int fd = open(lock.fileSystemRepresentation, O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0600);
         if (fd < 0)
@@ -134,16 +152,38 @@ void or3_link(const char *link) {
         openLink(url);
     });
 }
-const char *or3_save(const char *name) {
+static NSMutableDictionary<NSString *, NSArray<NSURL *> *> *saving;
+static void notSaved(NSURL *file) {
+    [NSRunLoop.mainRunLoop performBlock:^{
+        NSAlert *alert = [NSAlert new];
+        alert.messageText = [NSString stringWithFormat:@"Couldn't save %@", file.lastPathComponent];
+        alert.informativeText = @"Try downloading it again.";
+        [alert runModal];
+    }];
+}
+const char *or3_save(const char *url, const char *name) {
     static NSString *destination;
+    if (saving[@(url)])
+        return NULL;
     NSSavePanel *panel = [NSSavePanel savePanel];
     panel.nameFieldStringValue = [@(name) lastPathComponent];
     if ([panel runModal] != NSModalResponseOK)
         return NULL;
-    // Replacing was already agreed to in the panel. WebKit won't write over a file.
-    [NSFileManager.defaultManager removeItemAtURL:panel.URL error:nil];
-    destination = panel.URL.path;
+    NSArray<NSURL *> *places = placesFor(panel.URL);
+    if (!places) {
+        notSaved(panel.URL);
+        return NULL;
+    }
+    saving = saving ?: [NSMutableDictionary new];
+    saving[@(url)] = places;
+    destination = places[0].path;
     return destination.fileSystemRepresentation;
+}
+void or3_saved(const char *url, bool whole) {
+    NSArray<NSURL *> *places = saving[@(url)];
+    [saving removeObjectForKey:@(url)];
+    if (places && !putInPlace(places, whole))
+        notSaved(places[1]);
 }
 
 @implementation Shell
@@ -198,8 +238,10 @@ const char *or3_save(const char *name) {
 - (void)toggle:(id)sender {
     if (_connector.ready)
         [_connector pause:![_snapshot[@"paused"] boolValue]];
-    else
+    else {
         [_connector start];
+        [self thisMac:sender];
+    }
 }
 - (void)quit:(id)sender {
     [NSApp terminate:nil];
@@ -250,6 +292,12 @@ const char *or3_save(const char *name) {
         completion();
     });
 }
+/// Without this macOS shows nothing while the app is in front.
+- (void)userNotificationCenter:(UNUserNotificationCenter *)center
+       willPresentNotification:(UNNotification *)notification
+         withCompletionHandler:(void (^)(UNNotificationPresentationOptions))completion {
+    completion(UNNotificationPresentationOptionBanner | UNNotificationPresentationOptionList);
+}
 - (void)openThread:(NSString *)threadId {
     [self showAgents];
     or3_open();
@@ -262,7 +310,8 @@ const char *or3_save(const char *name) {
              completionHandler:nil];
 }
 - (void)notify:(NSString *)text thread:(NSString *)threadId {
-    if (_view.window.isKeyWindow && NSApp.isActive)
+    // The server's OR3 may be in front instead of the agents.
+    if (_view.window.isKeyWindow && NSApp.isActive && !_view.hidden)
         return;
 #ifdef OR3_CHECK
     return;
@@ -296,28 +345,31 @@ const char *or3_save(const char *name) {
         _activity = nil;
     }
 }
-- (void)status:(NSDictionary *)next {
-    BOOL paused = [next[@"paused"] boolValue], working = [next[@"running"] count] > 0;
-    NSString *title = paused                       ? @"Paused"
-                      : [next[@"questions"] count] ? @"Needs you"
-                      : working                    ? @"Working"
-                                                   : @"Ready";
-    NSString *symbol = [title.lowercaseString stringByReplacingOccurrencesOfString:@" " withString:@"-"];
+- (void)show:(NSString *)title icon:(NSString *)symbol {
     NSImage *icon = [NSImage imageNamed:[@"menubar-" stringByAppendingString:symbol]];
     icon.size = NSMakeSize(18, 18);
     icon.template = YES;
     _tray.button.image = icon;
     _tray.button.toolTip = title;
     _state.title = title;
+    _macItem.hidden = !self.inUse;
+}
+- (void)status:(NSDictionary *)next {
+    BOOL paused = [next[@"paused"] boolValue], working = [next[@"running"] count] > 0;
+    NSString *title = paused                       ? @"Paused"
+                      : [next[@"questions"] count] ? @"Needs you"
+                      : working                    ? @"Working"
+                                                   : @"Ready";
+    [self show:title icon:[title.lowercaseString stringByReplacingOccurrencesOfString:@" " withString:@"-"]];
     _pause.title = paused ? @"Resume" : @"Pause";
     _linkItem.hidden = ![next[@"linking"] boolValue];
-    _macItem.hidden = !self.inUse;
     for (NSDictionary *question in next[@"questions"]) {
-        if (![_snapshot[@"questions"] containsObject:question]) {
+        if (![_announced containsObject:question]) {
             [self notify:@"An agent needs your answer." thread:question[@"threadId"]];
             break;
         }
     }
+    _announced = next[@"questions"];
     NSArray *current = [next[@"running"] valueForKey:@"id"];
     for (NSDictionary *turn in _snapshot[@"running"]) {
         if (![current containsObject:turn[@"id"]] &&
@@ -334,7 +386,10 @@ const char *or3_save(const char *name) {
 }
 - (void)offline {
     _snapshot = nil;
-    [self status:@{@"paused" : @YES, @"running" : @[], @"questions" : @[]}];
+    [self show:@"Not running" icon:@"paused"];
+    _pause.title = @"Start";
+    _linkItem.hidden = YES;
+    [self awake];
 }
 // The connector wrote every word. A page can start a question, never answer it.
 - (void)ask:(NSDictionary *)prompt then:(void (^)(BOOL))then {

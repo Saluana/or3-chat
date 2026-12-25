@@ -14,7 +14,8 @@ extern "C" {
     fn or3_reset();
     fn or3_quit() -> bool;
     fn or3_link(url: *const c_char);
-    fn or3_save(name: *const c_char) -> *const c_char;
+    fn or3_save(url: *const c_char, name: *const c_char) -> *const c_char;
+    fn or3_saved(url: *const c_char, whole: bool);
 }
 static APP: OnceLock<tauri::AppHandle> = OnceLock::new();
 #[no_mangle]
@@ -82,25 +83,35 @@ fn main() {
                         NewWindowResponse::Deny
                     })
                     .on_download(|_, event| {
-                        if let DownloadEvent::Requested { url, destination } = event {
-                            if !matches!(url.scheme(), "blob" | "data" | "tauri" | "https") {
-                                return false;
+                        match event {
+                            DownloadEvent::Requested { url, destination } => {
+                                if !matches!(url.scheme(), "blob" | "data" | "tauri" | "https") {
+                                    return false;
+                                }
+                                let name = destination
+                                    .file_name()
+                                    .and_then(|s| s.to_str())
+                                    .unwrap_or("Download");
+                                let (Ok(url), Ok(name)) =
+                                    (CString::new(url.as_str()), CString::new(name))
+                                else {
+                                    return false;
+                                };
+                                let path = unsafe { or3_save(url.as_ptr(), name.as_ptr()) };
+                                if path.is_null() {
+                                    return false;
+                                }
+                                *destination = unsafe { std::ffi::CStr::from_ptr(path) }
+                                    .to_string_lossy()
+                                    .as_ref()
+                                    .into();
                             }
-                            let name = destination
-                                .file_name()
-                                .and_then(|s| s.to_str())
-                                .unwrap_or("Download");
-                            let Ok(name) = CString::new(name) else {
-                                return false;
-                            };
-                            let path = unsafe { or3_save(name.as_ptr()) };
-                            if path.is_null() {
-                                return false;
+                            DownloadEvent::Finished { url, success, .. } => {
+                                if let Ok(url) = CString::new(url.as_str()) {
+                                    unsafe { or3_saved(url.as_ptr(), success) }
+                                }
                             }
-                            *destination = unsafe { std::ffi::CStr::from_ptr(path) }
-                                .to_string_lossy()
-                                .as_ref()
-                                .into();
+                            _ => {}
                         }
                         true
                     });
