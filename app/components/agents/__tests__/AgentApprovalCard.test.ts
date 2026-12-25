@@ -78,7 +78,7 @@ describe('AgentApprovalCard', () => {
     });
 
     it('offers nothing once expired or resolved', () => {
-        for (const patch of [{ expiresAt: Date.now() - 1000 }, { status: 'denied' as const }, { status: 'cancelled' as const }]) {
+        for (const patch of [{ status: 'expired' as const }, { status: 'denied' as const }, { status: 'cancelled' as const }]) {
             const wrapper = mount(AgentApprovalCard, { props: { approval: approvalRequest(patch) } });
             expect(wrapper.findAll('button')).toHaveLength(0);
         }

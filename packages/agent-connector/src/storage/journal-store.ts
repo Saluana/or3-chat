@@ -93,6 +93,8 @@ type Delta = Extract<EventInput, { type: 'message.delta' | 'reasoning.delta' }>;
 const readableName = (value: string, max: number) =>
     value.length > 0 && value.length <= max && !/[\p{Cc}\p{Bidi_Control}]/u.test(value);
 export class JournalStore extends ChannelRecords {
+    /** Where each unfinished answer's pieces are stored. The whole answer replaces them. */
+    #pieces = new Map<string, number[]>();
     #deltas = new Map<string, { owner: string; event: Delta; timer: NodeJS.Timeout }>();
     #viewers = new Set<(threadId: string) => boolean>();
     trackViews(isViewed: (threadId: string) => boolean) {
@@ -147,6 +149,11 @@ export class JournalStore extends ChannelRecords {
             'duplicate_binding',
         );
     }
+    /** What connecting this agent again brings back, with its chats. */
+    disconnectedBinding(ownerId: string, workspaceId: string, agentKey: string, profileId: string) {
+        return this.listBindings(ownerId).findLast((b) => b.status === 'disconnected' && b.workspaceId === workspaceId &&
+            b.agentKey === agentKey && b.profileId === profileId);
+    }
     createBinding(binding: AgentBinding) {
         return this.transaction(() => {
             const host = this.requireEnabled();
@@ -158,6 +165,20 @@ export class JournalStore extends ChannelRecords {
                     !host.paused,
                 'invalid_binding',
             );
+            const old = this.get('SELECT id FROM agent_bindings WHERE owner_id=? AND id=?', binding.ownerId, binding.id) &&
+                this.getBinding(binding.ownerId, binding.id);
+            if (old) {
+                check(
+                    old.status === 'disconnected' &&
+                        binding.bindingGeneration > old.bindingGeneration &&
+                        (['workspaceId', 'agentKey', 'profileId', 'protocol'] as const).every((key) => old[key] === binding[key]),
+                    'invalid_binding',
+                );
+                // The owner's own choices come back with it.
+                const kept = { ...binding, displayName: old.displayName, lastFolder: old.lastFolder };
+                this.saveBinding(kept);
+                return kept;
+            }
             this.run(
                 'INSERT INTO agent_bindings VALUES(?,?,?)',
                 binding.id,
@@ -567,11 +588,13 @@ export class JournalStore extends ChannelRecords {
             return saved.media;
         });
     }
-    listMessages(ownerId: string, threadId: string) {
+    /** `after` leaves out what a client already has. */
+    listMessages(ownerId: string, threadId: string, after = 0) {
         return this.all(
-            'SELECT seq,payload FROM agent_messages WHERE owner_id=? AND thread_id=? ORDER BY seq',
+            'SELECT seq,payload FROM agent_messages WHERE owner_id=? AND thread_id=? AND seq>? ORDER BY seq',
             ownerId,
             threadId,
+            after,
         ).map((r) => this.envelope.decrypt<Message>(r.payload, 'message', ownerId, String(r.seq)));
     }
     listEvents(ownerId: string, threadId: string, afterSeq = 0) {
@@ -582,16 +605,18 @@ export class JournalStore extends ChannelRecords {
             afterSeq,
         ).map((r) => this.envelope.decrypt<AgentEvent>(r.payload, 'event', ownerId, String(r.seq)));
     }
-    listActivity(ownerId: string, threadId: string) {
+    /** With `after`, only turns that something happened in since then, each of them whole. */
+    listActivity(ownerId: string, threadId: string, after = 0) {
         // Collapse partial updates in first-call order. Never send the raw event
         // stream (which also contains text deltas and permission requests).
         const calls = new Map<string, Extract<AgentEvent, { type: 'tool.activity' }>>();
         const reasoning = new Map<string, AgentReasoning>();
         const partials = new Map<string, AgentReasoning & { timestamp: number }>();
         const rows = this.db.prepare(
-            'SELECT seq,payload FROM journal_events WHERE owner_id=? AND thread_id=? AND request_id IS NOT NULL ORDER BY seq',
+            'SELECT seq,payload FROM journal_events WHERE owner_id=? AND thread_id=? AND request_id IS NOT NULL' +
+            (after ? ' AND request_id IN (SELECT request_id FROM journal_events WHERE thread_id=? AND seq>?)' : '') + ' ORDER BY seq',
         );
-        for (const row of rows.iterate(ownerId, threadId)) {
+        for (const row of rows.iterate(ownerId, threadId, ...(after ? [threadId, after] : []))) {
             const event = this.envelope.decrypt<AgentEvent>(row.payload, 'event', ownerId, String(row.seq));
             if (event.type === 'tool.activity' && event.requestId) {
                 calls.set(JSON.stringify([event.requestId, event.toolCallId]), event);
@@ -1107,6 +1132,11 @@ export class JournalStore extends ChannelRecords {
             turn.updatedAt = this.now();
             this.saveTurn(turn);
         }
+        if (event.type === 'message.delta' && event.requestId) {
+            const pieces = this.#pieces.get(event.requestId);
+            if (pieces) pieces.push(event.seq);
+            else this.#pieces.set(event.requestId, [event.seq]);
+        }
         if (event.type === 'session.info') {
             if (event.title) thread.title = event.title;
             if (event.usage) thread.usage = event.usage;
@@ -1123,6 +1153,10 @@ export class JournalStore extends ChannelRecords {
                 this.envelope.encrypt(event, 'message', ownerId, String(event.seq)),
             );
             if (historical) return event;
+            if (event.role === 'assistant' && event.requestId) {
+                for (const seq of this.#pieces.get(event.requestId) ?? []) this.run('DELETE FROM journal_events WHERE seq=?', seq);
+                this.#pieces.delete(event.requestId);
+            }
             if (
                 event.role === 'assistant' &&
                 !event.incomplete &&

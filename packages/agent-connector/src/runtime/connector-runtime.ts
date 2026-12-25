@@ -336,7 +336,9 @@ export class ConnectorRuntime implements AdapterRuntime {
         if (b.status !== 'connected') return;
         this.#connected.delete(id);
         this.store.setBindingStatus(this.ownerId, id, status === 'disconnected' ? 'offline' : status);
+        this.onLost?.(id);
     }
+    onLost?: (bindingId: string) => void;
     async connect(input: ConnectionRequest): Promise<AgentBinding> {
         // Several are added at once and finish in any order. They keep the one they were asked for in.
         const createdAt = this.#lastAsked = Math.max(this.store.now(), this.#lastAsked + 1);
@@ -370,6 +372,7 @@ export class ConnectorRuntime implements AdapterRuntime {
                     workspaceId: input.workspaceId,
                     peer,
                     expectedAgentId: agentId ?? selected.expectedAgentId,
+                    previousBindingId: input.id,
                 });
                 id = credential.bindingId;
                 const negotiated = (await this.channelPersistence.getBinding(id))!.capabilities;

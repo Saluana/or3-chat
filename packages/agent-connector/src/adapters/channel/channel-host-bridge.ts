@@ -122,6 +122,7 @@ interface Enrollment {
   pluginId: string
   expiresAt: number
   resolveSessionKey: ChannelSessionResolver | undefined
+  previousBindingId: string | undefined
 }
 
 function sha256(value: string): string {
@@ -168,6 +169,8 @@ export class ChannelHostBridge {
     workspaceId: string
     pluginId: string
     resolveSessionKey?: ChannelSessionResolver
+    /** A removed connection to the same agent. Keeping its ID keeps the agent's sessions, so its chats go on. */
+    previousBindingId?: string
   }): { code: string; expiresAt: number } {
     this.#assertOpen()
     const code = randomBytes(24).toString('base64url')
@@ -177,6 +180,7 @@ export class ChannelHostBridge {
       pluginId: channelId(scope.pluginId, 'pluginId'),
       expiresAt: this.#now() + ENROLLMENT_TTL_MS,
       resolveSessionKey: scope.resolveSessionKey,
+      previousBindingId: scope.previousBindingId,
     }
     this.#enrollments.set(sha256(code), enrollment)
     return { code, expiresAt: enrollment.expiresAt }
@@ -196,7 +200,12 @@ export class ChannelHostBridge {
         throw new ChannelError('scope_violation', 'This enrollment belongs to a different plugin')
       }
       const capabilities = parseChannelCapabilities(input.capabilities)
-      const bindingId = `chb_${randomUUID()}`
+      const old = enrollment.previousBindingId ? await this.#store.getBinding(enrollment.previousBindingId) : undefined
+      const previous = old?.revokedAt !== undefined && old.ownerId === enrollment.ownerId &&
+        old.workspaceId === enrollment.workspaceId && old.plugin.pluginId === plugin.pluginId &&
+        old.plugin.instanceId === plugin.instanceId && old.plugin.agentId === plugin.agentId ? old : undefined
+      const bindingId = previous?.bindingId ?? `chb_${randomUUID()}`
+      const authorizationGeneration = (previous?.authorizationGeneration ?? 0) + 1
       const token = this.#newToken(bindingId)
       const binding: ChannelBinding = {
         bindingId,
@@ -205,7 +214,7 @@ export class ChannelHostBridge {
         plugin,
         capabilities,
         tokenHash: sha256(token),
-        authorizationGeneration: 1,
+        authorizationGeneration,
         createdAt: this.#now(),
       }
       // Proven before anything is committed: a declared session mode is not evidence.
@@ -219,8 +228,12 @@ export class ChannelHostBridge {
         expected: expectedSessionKey && ((conversationId) => expectedSessionKey(binding, conversationId)),
       })
       this.#assertOpen()
-      await this.#store.saveBinding(binding)
-      return { bindingId, token, authorizationGeneration: 1 }
+      await this.#mutate(async () => {
+        await this.#store.saveBinding(binding, previous !== undefined)
+        this.#revoked.delete(bindingId)
+        this.#rotationUsed.delete(bindingId)
+      })
+      return { bindingId, token, authorizationGeneration }
     })
   }
 

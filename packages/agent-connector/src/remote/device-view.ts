@@ -60,7 +60,7 @@ const shown: Record<string, (value: never, viewer: Viewer) => unknown> = {
     approvals: (list: ApprovalRequest[], { deviceId }) => list.map((item) => approval(item, deviceId)),
     approval: (item: ApprovalRequest, { deviceId }) => approval(item, deviceId),
     ...Object.fromEntries([
-        'messages', 'message', 'preview', 'turns', 'turn', 'activity', 'reasoning', 'partials', 'queue', 'queueRevision',
+        'messages', 'message', 'preview', 'after', 'turns', 'turn', 'activity', 'reasoning', 'partials', 'queue', 'queueRevision',
         'outcome', 'duplicate', 'dataBase64', 'ok',
         // An agent's choices
         'commands', 'permission', 'canFork', 'models', 'currentModelId', 'effort',

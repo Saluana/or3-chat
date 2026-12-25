@@ -256,6 +256,34 @@ test('concurrent connections, pause, restart, sharing and removal stay with the 
     assert.equal(f.calls('reply').at(-1)!.agentId, 'research');
 });
 
+test('connecting an agent again brings back its chats, name and memory with a new credential', async t => {
+    const world = await setup(t);
+    const first = await world.connect('default');
+    await world.ask('bindings/' + first.id, { displayName: 'Bookkeeper' }, 'PATCH');
+    const thread = await world.send(first, 'Which invoice is oldest?');
+    await t.waitFor(() => assert.equal(world.store.runningTurn(owner, thread)?.state, 'agent_accepted'));
+    await world.ask('bindings/' + first.id, {}, 'DELETE');
+    const state = async () => await world.ask('state') as unknown as { bindings: AgentBinding[]; threads: { id: string }[] };
+    assert.deepEqual([(await state()).bindings, (await state()).threads], [[], []]);
+    const again = await world.connect('default');
+    assert.deepEqual([again.id, again.displayName, again.status], [first.id, 'Bookkeeper', 'connected']);
+    assert.ok(again.bindingGeneration > first.bindingGeneration);
+    assert.deepEqual((await state()).threads.map(({ id }) => id), [thread]);
+    const tokens = world.calls('credential');
+    assert.deepEqual(tokens.map(({ bindingId }) => bindingId), [first.id, first.id]);
+    assert.notEqual(tokens[0]!.token, tokens[1]!.token);
+    // The old chat goes on in the session it had, once the owner has seen that the last answer was cut off.
+    const { turns } = await world.ask('threads/' + thread + '/messages') as unknown as { turns: { requestId: string }[] };
+    await world.ask('threads/' + thread + '/turns/' + turns[0]!.requestId + '/acknowledge', {});
+    await world.ask('threads/' + thread + '/messages', {
+        text: 'And the newest?', idempotencyKey: randomUUID(),
+        bindingGeneration: again.bindingGeneration, hostGeneration: again.hostGeneration,
+    });
+    await t.waitFor(() => assert.equal(world.calls('reply').length, 2));
+    const [one, two] = world.calls('reply');
+    assert.deepEqual([two!.bindingId, two!.conversationId], [one!.bindingId, one!.conversationId]);
+});
+
 test('opening state stays responsive while a single shared gateway request hangs', async t => {
     const f = await setup(t);
     f.gateway.hang = true;

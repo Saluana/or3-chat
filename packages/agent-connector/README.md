@@ -44,7 +44,7 @@ Detection reads installed metadata without running the agent. For Hermes it foll
 
 | Agent | Supported versions | Warning begins at |
 | --- | --- | --- |
-| Hermes | 0.19.0 or later (tested up to 1.0.8) | 1.0.9 |
+| Hermes | 0.19.0 or later (tested up to 1.1.0) | 1.1.1 |
 | `@agentclientprotocol/codex-acp` adapter | 2.17.0 to below 3.0.0 | 2.17.1 |
 | OpenClaw | 2026.7.1-2–2026.12.x (`<2027.0.0`), plugin load verified on 2026.12.18 | — |
 

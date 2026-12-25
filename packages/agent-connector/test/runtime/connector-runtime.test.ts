@@ -14,6 +14,7 @@ import {
     ConnectorRuntime,
     LOCAL_OWNER_ID as owner,
     type AgentBinding,
+    type AgentEvent,
     type AgentModelCatalog,
     type ConnectorRuntimeOptions,
     type DetectedAgentCard,
@@ -291,11 +292,11 @@ test('catalog detection preserves version warnings and directs OpenClaw users to
             isFile: () => true,
             isExecutable: (path) => path.endsWith('/hermes') || path.endsWith('/openclaw'),
             realPath: (path) => path,
-            readTextFile: (path) => (path.endsWith('/hermes_cli/__init__.py') ? '__version__ = "1.1.0"' : '{}'),
+            readTextFile: (path) => (path.endsWith('/hermes_cli/__init__.py') ? '__version__ = "1.2.0"' : '{}'),
         },
     });
     const hermes = catalog.find((card) => card.agentKey === 'hermes');
-    assert.equal(hermes?.installedVersion, '1.1.0');
+    assert.equal(hermes?.installedVersion, '1.2.0');
     assert.match(hermes.versionWarning!, /newer than/);
     assert.ok(hermes.capabilityNotes.includes(hermes.versionWarning!));
     const action = catalog.find((card) => card.agentKey === 'openclaw')?.recoveryAction;
@@ -307,9 +308,12 @@ test('real simulator streams, deduplicates, resolves typed decisions, cancels, r
     const { api, store, binding, thread, wait, send } = await setup(t);
     const path = 'threads/' + thread.id,
         agent = 'bindings/' + binding.id;
+    const events: AgentEvent[] = [];
+    store.subscribe(() => events.push(...store.eventsSince(owner, events.at(-1)?.seq ?? 0)));
     await wait(await send('hello'), 'completed');
-    const events = store.listEvents(owner, thread.id);
     const deltas = events.filter((e) => e.type === 'message.delta');
+    // The finished answer replaces its pieces.
+    assert.ok(!store.listEvents(owner, thread.id).some((e) => e.type === 'message.delta'));
     assert.ok(deltas.length > 0 && deltas.length < 20);
     assert.equal(deltas.map((e) => e.delta).join(''), store.listMessages(owner, thread.id)[1].content);
     assert.ok(events.some((e) => e.type === 'progress.update' && e.statusText === 'Thinking'));
@@ -351,6 +355,43 @@ test('real simulator streams, deduplicates, resolves typed decisions, cancels, r
     assert.equal(state.pastBindings[0].id, binding.id);
     assert.equal(state.pastThreads[0].id, thread.id);
     assert.ok((await api<{ messages: unknown[] }>(path + '/messages')).messages.length > 0);
+    const again = await api<{ binding: AgentBinding }>('bindings', { agentKey: 'simulated' });
+    assert.equal(again.binding.id, binding.id);
+    assert.deepEqual((await api<{ threads: AgentThread[] }>('state')).threads.map(({ id }) => id), [thread.id]);
+});
+test('an agent that stops by itself, or is stopped by a pause of OR3, comes back alone', async (t) => {
+    const { api, store, binding, thread, wait, send } = await setup(t);
+    const status = () => store.getBinding(owner, binding.id).status;
+    await wait(await send('[sim:half_stream_disconnect]'), 'uncertain');
+    assert.equal(status(), 'offline');
+    await t.waitFor(() => assert.equal(status(), 'connected'), { timeout: 5000 });
+    assert.equal(store.listTurns(owner, thread.id).length, 1, 'and nothing is sent again');
+    store.setPaused(true);
+    await t.waitFor(() => assert.equal(status(), 'offline'), { timeout: 3000 });
+    store.setPaused(false);
+    await t.waitFor(() => assert.equal(status(), 'connected'), { timeout: 3000 });
+    // An agent its owner paused stays paused.
+    await api('bindings/' + binding.id + '/pause', {});
+    store.setPaused(true);
+    store.setPaused(false);
+    await new Promise((resolve) => setTimeout(resolve, 1200));
+    assert.equal(status(), 'paused');
+});
+test('a client that has the rest of a chat gets only what came later', async (t) => {
+    const { api, store, thread, wait, send } = await setup(t);
+    type Detail = { after?: number; lastEventId: number; messages: unknown[]; turns: TurnRecord[]; activity: unknown[] };
+    const path = 'threads/' + thread.id + '/messages';
+    await wait(await send('one'), 'completed');
+    const first = await api<Detail>(path);
+    assert.deepEqual([first.after, first.messages.length, first.turns.length], [undefined, 2, 1]);
+    const { requestId } = await send('two');
+    await wait({ requestId } as TurnRecord, 'completed');
+    const rest = await api<Detail>(path + '?after=' + first.lastEventId);
+    assert.deepEqual([rest.after, rest.messages.length, rest.turns.map((turn) => turn.requestId)], [first.lastEventId, 2, [requestId]]);
+    assert.ok(rest.activity.length > 0 && rest.activity.length < (await api<Detail>(path)).activity.length);
+    const nothing = await api<Detail>(path + '?after=' + rest.lastEventId);
+    assert.deepEqual([nothing.messages, nothing.activity], [[], []]);
+    assert.equal(store.listMessages(owner, thread.id).length, 4);
 });
 test('restart never resends, read-only check and acknowledgment survive fences, failed resume links a fresh chat', async (t) => {
     const { store, restart, binding, thread, wait, send } = await setup(t);

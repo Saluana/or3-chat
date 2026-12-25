@@ -290,17 +290,17 @@ describe('agent session', () => {
         expect(session.isAgentThread(THREAD)).toBe(true);
     });
 
-    it('answers a permission once, with exactly what was shown, and not after it expires', async () => {
+    it('answers a permission once, with exactly what was shown, and leaves expiry to the computer', async () => {
         const connector = fakeConnector();
         connector.snapshot.needsYou = [{ threadId: THREAD }];
-        connector.detail.approvals = [approvalRequest(), approvalRequest({ approvalId: 'old', expiresAt: Date.now() - 1 })];
+        connector.detail.approvals = [approvalRequest(), approvalRequest({ approvalId: 'fast-clock', expiresAt: Date.now() - 1 })];
         const { session } = await connected(connector);
         connector.on('POST /api/approvals/approval-1/resolve', () => ({ approval: { status: 'allowed_once' } }));
         const results = await Promise.all([session.decide('approval-1', 'yes'), session.decide('approval-1', 'no')]);
         expect(results.map((r) => r.ok)).toEqual([true, false]);
-        await expect(session.decide('old', 'yes')).resolves.toMatchObject({ ok: false });
         const resolves = connector.calls.filter((c) => c.path.endsWith('/resolve'));
         expect(resolves).toHaveLength(1);
+        expect(session.state.approvals.find((a) => a.approvalId === 'fast-clock')?.status).toBe('pending');
         expect(resolves[0]!.body).toEqual({ optionId: 'yes', action: 'Delete a file', target: '/tmp/scratch', hostGeneration: 1, bindingGeneration: 1 });
     });
 

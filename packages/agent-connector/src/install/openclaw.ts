@@ -207,6 +207,8 @@ export function createOpenClawInstaller(options: InstallerOptions = {}, openclaw
         };
     }
 
+    let recovery = Promise.resolve();
+
     /** Take out what an unfinished install added. Settings someone else changed since are left alone. */
     async function undo(pending: NonNullable<OpenClawState['pending']>) {
         const untouched = !pending.edited && fileHash(pending.configPath) === pending.lastHash;
@@ -356,10 +358,16 @@ export function createOpenClawInstaller(options: InstallerOptions = {}, openclaw
     return {
         agentKey: 'openclaw',
         plan: () => inspect(),
-        install: exclusive(install),
+        install: exclusive(async (...args: Parameters<typeof install>) => {
+            await recovery;
+            await install(...args);
+        }),
         async recover() {
             const { pending } = state();
-            if (pending) await undo(pending);
+            if (!pending) return;
+            const undone = undo(pending);
+            recovery = undone.catch(() => {});
+            await undone;
         },
         async remove() {
             const { pending, added, backup, installedHash } = state();

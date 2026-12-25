@@ -39,7 +39,9 @@ export function createInstallers(options: InstallerOptions = {}): Installers {
         all,
         async recover() {
             // One broken agent folder must not stop the others, or the connector.
-            await Promise.allSettled(all.map((installer) => installer.recover()));
+            // OpenClaw's own command can take minutes, so its installer finishes that by itself.
+            void openclaw.recover().catch(() => {});
+            await Promise.allSettled([codex.recover(), hermes.recover()]);
         },
         async removeAll() {
             const results = await Promise.allSettled(all.map((installer) => installer.remove()));

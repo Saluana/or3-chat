@@ -10,6 +10,7 @@ import { buildAcpLaunch } from '../../src/adapters/acp/hermes-codex-profiles.ts'
 import { detectLocalAgents } from '../../src/catalog/detector.ts';
 import type { DetectedAgentCard } from '../../src/catalog/detector.ts';
 import { findExecutable, nodeFsProbe, type FsProbe } from '../../src/catalog/executables.ts';
+import { HERMES_SOURCE } from '../../src/install/hermes.ts';
 import { CODEX_ACP_PACKAGE, getReviewedAgent } from '../../src/catalog/reviewed-catalog.ts';
 import {
     createWorkingDirectoryPolicy,
@@ -272,7 +273,9 @@ describe('local agent detector', () => {
         assert.deepEqual([hermes('0.19.1').status, hermes('0.19.1').installedVersion], ['ready', '0.19.1']);
         assert.equal(hermes('0.12.0').status, 'missing_prerequisite');
         assert.equal(hermes('0.12.0').recoveryAction?.kind, 'update');
-        assert.match(hermes('1.1.0').versionWarning!, /newer than/);
+        // What OR3 installs itself never comes with a warning.
+        assert.equal(hermes(HERMES_SOURCE.version).versionWarning, undefined);
+        assert.match(hermes('1.2.0').versionWarning!, /newer than/);
     });
 
     it('reads Hermes v1.0.8+1629.g7c12506 through the two-step launcher without a warning', () => {

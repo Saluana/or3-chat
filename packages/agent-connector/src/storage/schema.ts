@@ -77,4 +77,5 @@ CREATE TABLE IF NOT EXISTS queued_messages (
 CREATE INDEX IF NOT EXISTS queued_by_thread ON queued_messages(owner_id,thread_id);
 CREATE INDEX IF NOT EXISTS turn_by_state ON delivery_journal(binding_id,state);
 CREATE INDEX IF NOT EXISTS turn_events ON journal_events(request_id,seq);
+CREATE INDEX IF NOT EXISTS thread_events ON journal_events(thread_id,seq);
 `;

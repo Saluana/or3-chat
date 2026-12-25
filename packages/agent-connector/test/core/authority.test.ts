@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
-import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 import { HostAuthority, JournalStore, remoteClosed } from '../../src/index.ts';
+import { linkingCopy, removeUpgradeCopies } from '../../src/storage/upgrade-copies.ts';
 import { fixture, linkDevice, owner, toggles } from './fixture.ts';
 
 function track(authority: HostAuthority, deviceId: string) {
@@ -125,6 +126,18 @@ test('data from before linked devices is copied first, and its old devices are n
     f.close();
     f.reopen();
     assert.equal(readdirSync(dataDir).filter((name) => name.startsWith('journal.before')).length, 1);
+});
+
+test('deleting for good includes the copies from before an upgrade', (t) => {
+    const f = fixture(t);
+    const [inside, beside, other] = [join(f.dataDir, linkingCopy), f.dataDir + '.before-upgrade-1', f.dataDir + '-mine'];
+    t.after(() => { for (const path of [beside, other]) rmSync(path, { recursive: true, force: true }); });
+    writeFileSync(inside, 'old');
+    for (const path of [beside, other]) mkdirSync(path);
+    removeUpgradeCopies(f.dataDir, 60_000);
+    assert.deepEqual([inside, beside, other].map((path) => existsSync(path)), [true, true, true]);
+    removeUpgradeCopies(f.dataDir);
+    assert.deepEqual([inside, beside, other].map((path) => existsSync(path)), [false, false, true]);
 });
 
 test('new data has nothing to copy, and its keys stay the same', (t) => {

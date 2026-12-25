@@ -36,6 +36,8 @@ type MaybePromise<T> = T | Promise<T>;
 /** Only trusted host code can supply an adapter. Acceptance is distinct from completion. */
 export interface AdapterRuntime {
     connect(input: ConnectionRequest): MaybePromise<AgentBinding>;
+    /** An agent stopped by itself. The API sets this, and brings the agent back. */
+    onLost?: (bindingId: string) => void;
     /** Called only after a connection or reconnection commits to the journal. */
     bindingConnected?(binding: AgentBinding): void;
     sendTurn(context: TurnContext): MaybePromise<DispatchResult>;

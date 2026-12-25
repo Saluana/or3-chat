@@ -7,6 +7,7 @@ import { join, resolve } from 'node:path';
 import { realpathSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { JournalStore } from './storage/index.ts';
+import { removeUpgradeCopies } from './storage/upgrade-copies.ts';
 import { LoopbackConnectorServer, type AdapterRuntime } from './server/index.ts';
 import { AgentAdapterError } from './adapters/types.ts';
 import { confirmPickedDirectory } from './catalog/working-directory.ts';
@@ -96,6 +97,7 @@ export async function runCli(args: string[], runtime?: AdapterRuntime) {
                 const launch = await server.start({ recoverBindings: true, fallbackPort: !argument });
                 if (listenPort && launch.port !== listenPort)
                     console.warn(`Port ${listenPort} is busy. Using ${launch.port}. Open the new launch link to reconnect this browser.`);
+                removeUpgradeCopies(dataDir, 7 * 24 * 60 * 60_000);
                 const temporary = 'listen-port.' + process.pid;
                 writeFileSync(temporary, String(launch.port), { flag: 'wx', mode: 0o600 });
                 renameSync(temporary, 'listen-port');

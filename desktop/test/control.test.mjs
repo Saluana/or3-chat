@@ -10,6 +10,7 @@ import {
     readdirSync,
     rmSync,
     symlinkSync,
+    utimesSync,
     writeFileSync,
 } from 'node:fs';
 import { connect } from 'node:net';
@@ -85,6 +86,17 @@ test('first upgrade takes a restorable private snapshot, subsequent launches ski
     } finally {
         restored.close();
     }
+    // An upgrade that failed and is tried again keeps the first copy. One from last week goes.
+    writeFileSync(join(dir, 'desktop-format'), 'older');
+    prepareData(dir);
+    const copies = () => readdirSync(root).filter((name) => name.startsWith('data.before-upgrade-'));
+    assert.deepEqual(copies(), backups);
+    const past = new Date(Date.now() - 8 * 24 * 60 * 60_000);
+    utimesSync(backup, past, past);
+    prepareData(dir);
+    assert.equal(copies().length, 2);
+    markFormat(dir);
+    assert.ok(copies().length === 1 && !existsSync(backup));
     chmodSync(dir, 0o755);
     assert.throws(() => prepareData(dir), /unsafe_data_directory/);
 });

@@ -19,26 +19,13 @@ export function useAgentPreviews(active: () => boolean = () => true) {
     // Never by activity: rows must not move when a chat is opened or answered.
     }).sort((a, b) => a.agent.createdAt - b.agent.createdAt || a.agent.id.localeCompare(b.agent.id)));
 
-    const now = ref(Date.now());
-    watch(() => state.approvals.map(a => a.status === 'pending' ? a.expiresAt : 0), (_, __, onCleanup) => {
-        let timer: ReturnType<typeof setTimeout>;
-        function tick() {
-            now.value = Date.now();
-            const next = Math.min(...state.approvals.filter(a => a.status === 'pending' && a.expiresAt > now.value).map(a => a.expiresAt));
-            if (Number.isFinite(next)) timer = setTimeout(tick, Math.min(next - now.value, 2_147_483_647));
-        }
-        tick();
-        onCleanup(() => clearTimeout(timer));
-    }, { immediate: true });
-
     function finished(requestId: string) {
         const turn = state.turns[requestId];
         return !!turn && ['completed', 'failed', 'cancelled', 'acknowledged'].includes(turn.state);
     }
 
     function pending(a: ApprovalRequest) {
-        return a.status === 'pending' && a.expiresAt > now.value &&
-            (a.detached || !finished(a.requestId));
+        return a.status === 'pending' && (a.detached || !finished(a.requestId));
     }
 
     function asks(threads: AgentThread[]) {

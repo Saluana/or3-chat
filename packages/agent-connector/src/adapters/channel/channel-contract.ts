@@ -226,7 +226,8 @@ export interface ChannelReplyPort {
  * atomic must be a single transaction.
  */
 export interface ChannelPersistencePort {
-  saveBinding(binding: ChannelBinding): Promise<void>
+  /** A removed connection only comes back when its owner connects the same agent again: `revive`. */
+  saveBinding(binding: ChannelBinding, revive?: boolean): Promise<void>
   getBinding(bindingId: string): Promise<ChannelBinding | undefined>
   listBindings(): Promise<ChannelBinding[]>
   /**

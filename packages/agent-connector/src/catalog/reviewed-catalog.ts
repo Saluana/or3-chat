@@ -68,7 +68,7 @@ export interface ReviewedVersions {
 
 export const REVIEWED_VERSIONS: Readonly<Record<Exclude<ReviewedAgentKey, 'simulated'>, ReviewedVersions>> =
     Object.freeze({
-        hermes: Object.freeze({ minimum: '0.19.0', unreviewedFrom: '1.0.9' }),
+        hermes: Object.freeze({ minimum: '0.19.0', unreviewedFrom: '1.1.1' }),
         /** The adapter's version, not the Codex CLI's. */
         codex: Object.freeze({ minimum: CODEX_ACP_PACKAGE.version, unsupportedFrom: '3.0.0', unreviewedFrom: '2.17.1' }),
         /** Mirrors the OpenClaw peer range of `@or3/openclaw`. */

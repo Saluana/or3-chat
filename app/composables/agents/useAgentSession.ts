@@ -203,6 +203,8 @@ export interface ConnectorState {
 }
 
 export interface ConnectorThreadDetail {
+    /** Only what came after this event. Older computers always send everything. */
+    after?: number;
     lastEventId?: number;
     thread?: AgentThread;
     messages: MessageEvent[];
@@ -459,7 +461,13 @@ export function createAgentSession(options: AgentSessionOptions) {
             if (m.id.startsWith('stream:')) return !finished.has(m.requestId);
             return true;
         });
-        state.messages[threadId] = [...messages, ...pending];
+        if (detail.after) {
+            const own = (m: AgentMessage) => m.id.startsWith('local:') || m.id.startsWith('stream:');
+            state.messages[threadId] = [
+                ...[...pending.filter(m => !own(m)), ...messages].sort((a, b) => a.createdAt - b.createdAt),
+                ...pending.filter(own),
+            ];
+        } else state.messages[threadId] = [...messages, ...pending];
         for (const { requestId, text, timestamp } of detail.partials ?? []) {
             if (state.messages[threadId].some(m => m.requestId === requestId && m.role === 'assistant' && !m.streaming)) continue;
             const newer = (replyTail.get(requestId) ?? []).filter(part => part.seq > through);
@@ -1384,10 +1392,6 @@ export function createAgentSession(options: AgentSessionOptions) {
         if (!approval || approval.status !== 'pending') {
             return { ok: false, error: 'This request is no longer waiting.' };
         }
-        if (approval.expiresAt <= now()) {
-            approval.status = 'expired';
-            return { ok: false, error: 'This request expired. Nothing was allowed.' };
-        }
         const binding = state.bindings.find((b) => b.id === approval.bindingId);
         // An answer the agent isn't waiting for is an ordinary message, sent with today's access.
         const authorized = approval.detached && binding ? binding : approval;
@@ -1484,7 +1488,9 @@ export function createAgentSession(options: AgentSessionOptions) {
         if (!transport || (!connecting && state.status !== 'ready')) return;
         const epoch = scopeEpoch;
         try {
-            const detail = await transport.request<ConnectorThreadDetail>('GET', connectorApi.messages(threadId));
+            // Whatever is already here never changes, so only the rest is fetched.
+            const known = state.messages[threadId] ? historyThrough.get(threadId) : undefined;
+            const detail = await transport.request<ConnectorThreadDetail>('GET', connectorApi.messages(threadId, known));
             if (current(epoch)) {
                 applyDetail(threadId, detail);
                 return true;

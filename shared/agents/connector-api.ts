@@ -43,8 +43,8 @@ export const connectorApi = {
     thread: (threadId: string) => `/api/threads/${id(threadId)}`,
     /** POST {choice: 'choose' | 'default', hostGeneration, bindingGeneration} → {thread, binding?}. 'choose' opens a folder picker on the host. */
     folder: (threadId: string) => `/api/threads/${id(threadId)}/folder`,
-    /** GET → {thread, messages, activity, reasoning, turns, approvals, queue, queueRevision}; POST {text, attachments?, idempotencyKey, hostGeneration, bindingGeneration} → {turn} */
-    messages: (threadId: string) => `/api/threads/${id(threadId)}/messages`,
+    /** GET → {thread, messages, activity, reasoning, turns, approvals, queue, queueRevision}. `after` is the lastEventId of an earlier answer: then only what came later. POST {text, attachments?, idempotencyKey, hostGeneration, bindingGeneration} → {turn} */
+    messages: (threadId: string, after = 0) => `/api/threads/${id(threadId)}/messages${after ? `?after=${after}` : ''}`,
     /** GET authenticated, thread-scoped file bytes. */
     media: (threadId: string, mediaId: string) => `/api/threads/${id(threadId)}/media/${id(mediaId)}`,
     /** POST {hostGeneration, bindingGeneration, modelId?, effortId?} → the session's current model and choices. */

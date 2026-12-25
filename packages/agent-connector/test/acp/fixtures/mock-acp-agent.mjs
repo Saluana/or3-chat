@@ -125,6 +125,18 @@ async function prompt(id, { sessionId, prompt: blocks }) {
         chunk(sessionId, 'Verified');
         return done();
     }
+    if (text.includes('[helper-asks]') || text.includes('[gives-up]')) {
+        const child = text.includes('[helper-asks]') ? 'helper-session' : sessionId;
+        if (child !== sessionId) update(sessionId, { sessionUpdate: 'subagent_update', sessionId: child, title: 'Helper' });
+        const toolCall = { toolCallId: 'ask', title: 'Remove the build folder', kind: 'execute', rawInput: { command: 'rm -rf build' } };
+        const answer = ask('session/request_permission', { sessionId: child, toolCall, options: [
+            { optionId: 'yes', kind: 'allow_once', name: 'Allow once' }, { optionId: 'no', kind: 'reject_once', name: 'Deny' },
+        ] });
+        if (child === sessionId) setTimeout(() => update(sessionId, { sessionUpdate: 'tool_call_update', toolCallId: 'ask', status: 'failed' }), 30);
+        const response = await answer;
+        chunk(sessionId, `outcome ${response.outcome.optionId ?? response.outcome.outcome}`);
+        return done();
+    }
     if (text.includes('[elicit]')) {
         // The form comes from the prompt itself. `cancelAfter` withdraws it like Codex does.
         // An async one is asked without waiting: the reply ends first, as with Codex.

@@ -6,6 +6,7 @@ import os from 'node:os';
 
 import { isIdentifier, isAgentUsage, type AgentAnswers, type AgentCommand, type AgentModelCatalog, type AgentSessionInfo, type AgentPlanStep } from '../../contracts/index.ts';
 import { findExecutable } from '../../catalog/executables.ts';
+import { compareVersions } from '../../catalog/detector.ts';
 import { getReviewedAgent } from '../../catalog/reviewed-catalog.ts';
 import { prepareWorkingDirectory } from '../../catalog/working-directory.ts';
 import { AgentAdapterError, notDispatched } from '../types.ts';
@@ -139,10 +140,14 @@ interface Turn {
     emit: (body: EventBody) => boolean;
 }
 
+/** Agents wait while somebody sleeps, travels or is in a meeting. */
+const DECISION_MS = 24 * 60 * 60_000;
 type CardOutcome = ApprovalDecision | 'expired' | 'cancelled';
 
 /** A permission request or a form, answered with the reply its own protocol method expects. */
 interface Card {
+    /** The step that waits for the answer. */
+    toolCallId?: string;
     /** The reply for a decision, or undefined when the decision is not valid for this card. */
     decide: (decision: ApprovalDecision, optionId?: string, answers?: AgentAnswers) => unknown;
     expired: unknown;
@@ -1023,8 +1028,10 @@ export class AcpAdapter implements AgentAdapter {
             throw new JsonRpcError(-32602, 'This client only shows forms that belong to a session.');
         }
         const cancelled = form ? { action: 'cancel' } : { outcome: { outcome: 'cancelled' } };
-        const turn = request.sessionId ? this.runningTurn(request.sessionId) : undefined;
-        const session = request.sessionId ? this.sessions.get(request.sessionId) : undefined;
+        // A helper agent asks in its own session. The person sees the chat it works for.
+        const sessionId = this.subagents.rootOf(request.sessionId ?? '') ?? request.sessionId ?? '';
+        const turn = this.runningTurn(sessionId);
+        const session = this.sessions.get(sessionId);
         const open = turn && session && !turn.cancelRequested;
         if (form && isDetachedForm(params)) {
             if (open) this.showForm(turn, params);
@@ -1034,12 +1041,14 @@ export class AcpAdapter implements AgentAdapter {
         if (!open) return cancelled;
         if (form) return this.askForm(turn, rpcId, params, cancelled);
 
-        const known = request.toolCall?.toolCallId ? session.toolCalls.get(request.toolCall.toolCallId) : undefined;
+        const known = request.toolCall?.toolCallId && sessionId === request.sessionId
+            ? session.toolCalls.get(request.toolCall.toolCallId) : undefined;
         const description = describePermission(mergeToolCall(known, request.toolCall), request.options, this.redact);
         if (!description) return cancelled;
 
         const refusal = { outcome: refusalOutcome(description) };
-        return this.ask(turn, rpcId, this.options.permissionTimeoutMs ?? 55_000, {
+        return this.ask(turn, rpcId, this.permissionLimit(), {
+            toolCallId: request.toolCall?.toolCallId,
             decide: (decision, optionId) => {
                 const outcome = decisionOutcome(description, decision, optionId);
                 return outcome && { outcome };
@@ -1071,6 +1080,12 @@ export class AcpAdapter implements AgentAdapter {
                     options: description.options,
                 }),
         });
+    }
+
+    /** As long as a question. Hermes before 0.22 gives up after a minute without telling anyone. */
+    private permissionLimit() {
+        const old = this.agentKey === 'hermes' && this.agentInfo?.version && compareVersions(this.agentInfo.version, '0.22.0') < 0;
+        return this.options.permissionTimeoutMs ?? (old ? 55_000 : DECISION_MS);
     }
 
     /** The form, or undefined after telling the owner why it was declined. */
@@ -1112,7 +1127,7 @@ export class AcpAdapter implements AgentAdapter {
     private askForm(turn: Turn, rpcId: number | string, params: unknown, cancelled: unknown): unknown {
         const form = this.readForm(turn, params);
         if (!form) return cancelled;
-        const limit = this.options.questionTimeoutMs ?? 24 * 60 * 60_000;
+        const limit = this.options.questionTimeoutMs ?? DECISION_MS;
         return this.ask(turn, rpcId, Math.min(limit, form.timeoutMs ?? limit), {
             decide: (decision, optionId, answers) => {
                 if (decision === 'deny') return { action: 'decline' };
@@ -1293,6 +1308,10 @@ export class AcpAdapter implements AgentAdapter {
                 const { sessionUpdate: _type, ...changes } = update as SessionUpdate & AcpToolCall;
                 const call = mergeToolCall(session.toolCalls.get(update.toolCallId), changes);
                 session.toolCalls.set(update.toolCallId, call);
+                // Hermes ends the step it asked about when it stops waiting. An answer would change nothing.
+                if (['completed', 'failed', 'cancelled'].includes(String(changes.status)))
+                    for (const pending of this.permissions.values())
+                        if (pending.turn === turn && pending.toolCallId === update.toolCallId) pending.settle('cancelled', pending.cancelled);
                 if (call.status === 'completed') {
                     const before = turn.media.length;
                     for (const item of Array.isArray(call.content) ? call.content : []) {

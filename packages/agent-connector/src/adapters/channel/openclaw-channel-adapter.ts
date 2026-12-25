@@ -87,7 +87,7 @@ export class OpenClawChannelAdapter {
 
   /** Call from a trusted local action by the owner of this computer. */
   async connect(input: {
-    ownerId: string; workspaceId: string; peer: OpenClawChannelPeer; expectedAgentId?: string
+    ownerId: string; workspaceId: string; peer: OpenClawChannelPeer; expectedAgentId?: string; previousBindingId?: string
   }): Promise<ChannelCredential> {
     const described = await input.peer.describe({ features: ['media'] })
     const identity = parseChannelIdentity(described.identity)
@@ -101,6 +101,7 @@ export class OpenClawChannelAdapter {
       workspaceId: input.workspaceId,
       pluginId: identity.pluginId,
       resolveSessionKey: (probe) => input.peer.resolveSessionKey(probe),
+      previousBindingId: input.previousBindingId,
     })
     const credential = await this.bridge.registerPlugin({ code, identity, capabilities })
     try {
