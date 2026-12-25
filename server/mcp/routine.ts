@@ -101,6 +101,7 @@ export async function dispatch() {
     if (!dispatchEnabled()) return;
     const alert = store.claim();
     if (!alert) return;
+    let sent = false;
     try {
         const { grant } = await authorize(alert.id);
         const { secrets, scope, name, context } = vault(grant);
@@ -109,9 +110,15 @@ export async function dispatch() {
         const url = await destination(routine.url);
         await authorize(grant.id);
         if (!store.pending(alert) || !dispatchEnabled()) throw Error('denied');
+        sent = true;
         const outcome = await deliver(url, routine.key, alert.request);
         await authorize(grant.id);
         store.finish(alert, outcome);
         audit('alert', outcome, alert.id);
-    } catch { audit('alert', 'uncertain', alert.id); }
+    } catch {
+        // Nothing left this server yet, for example because the key store was away, so it may be tried again.
+        const outcome = sent ? 'uncertain' : 'failed';
+        try { if (!sent) store.finish(alert, outcome); } catch { /* Access ended in the meantime. */ }
+        audit('alert', outcome, alert.id);
+    }
 }

@@ -1,6 +1,5 @@
 import { defineNitroPlugin } from 'nitropack/runtime';
 import { getShutdownRuntime } from '../utils/shutdown/runtime';
-import { dispatch } from '../mcp/routine';
 
 export default defineNitroPlugin(app => {
     if (process.env.OR3_MCP_ENABLED !== 'true') return;
@@ -10,7 +9,8 @@ export default defineNitroPlugin(app => {
     const timer = setInterval(() => {
         if (busy || !controller.canStartWork()) return;
         busy = true;
-        void controller.track(dispatch()).catch(() => {}).finally(() => { busy = false; });
+        // The sign-in library behind it is large, so servers without cloud agents never load it.
+        void controller.track(import('../mcp/routine').then(({ dispatch }) => dispatch())).catch(() => {}).finally(() => { busy = false; });
     }, 1000);
     timer.unref();
     app.hooks.hook('close', () => { clearInterval(timer); });

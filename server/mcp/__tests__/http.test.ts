@@ -18,7 +18,7 @@ import { startAgent } from './agent';
 import { deliver, destination, dispatch } from '../routine';
 import { availability } from '../runtime';
 
-const fixture = vi.hoisted(() => ({ owner: 'owner', workspace: 'ws', member: true, enabled: true, limited: false, secret: '' }));
+const fixture = vi.hoisted(() => ({ owner: 'owner', workspace: 'ws', member: true, enabled: true, limited: false, secret: '', storeAway: false }));
 vi.mock('../../api/agents/_request', () => ({ readAgentsSwitch: async () => ({ enabled: fixture.enabled, generation: 1 }) }));
 vi.mock('../../api/workspaces/_helpers', () => ({
     requireWorkspaceSession: async () => ({ user: { id: fixture.owner }, workspace: { id: fixture.workspace } }),
@@ -29,7 +29,10 @@ vi.mock('../../auth/store/registry', () => ({
 vi.mock('../../secrets/registry', () => ({ accountVaultInventory: () => undefined, getActiveSecretStore: () => ({
     inspect: async () => fixture.secret ? { ref: { revision: 1 }, state: 'available' } : null,
     put: async ({ value }: { value: string }) => { fixture.secret = value; },
-    resolve: async () => ({ value: fixture.secret }),
+    resolve: async () => {
+        if (fixture.storeAway) throw Error('away');
+        return { value: fixture.secret };
+    },
     delete: async () => { fixture.secret = ''; },
 }) }));
 vi.mock('../../utils/rate-limit/store', () => ({ getRateLimitProvider: () => ({ checkAndRecord: async () => ({ allowed: !fixture.limited }) }) }));
@@ -115,7 +118,15 @@ it('pairs and answers through HTTP with SQLite, enforces ownership, redacts and 
         const turn = cloudTurn.parse(await (await call(turns, input)).json());
         expect(cloudTurn.parse(await (await call(turns + '/stable')).json()).requestId).toBe(turn.requestId);
         expect((await call(turns, { ...input, text: 'conflict' })).status).toBe(409);
+        // Nothing was sent, so it is tried again instead of staying uncertain.
+        fixture.storeAway = true;
         await dispatch();
+        expect(store.status(id, 'stable')?.alert).toBe('waiting');
+        fixture.storeAway = false;
+        const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 10_001);
+        await dispatch();
+        clock.mockRestore();
+        expect(store.status(id, 'stable')?.alert).toBe('accepted');
         await agent.answer('answer');
         expect(cloudTurnsPage.parse(await (await call(turns)).json()).turns.at(-1)?.reply?.text).toBe('answer');
         fixture.owner = 'other';
