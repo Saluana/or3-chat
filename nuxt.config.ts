@@ -688,6 +688,7 @@ export default defineNuxtConfig({
                 // These assets remain available online, but are not required to
                 // install or operate the offline application shell.
                 'screenshots/**',
+                'agent-birds/**',
                 'chat-artwork/*-1448.webp',
                 'chat-artwork/bird-on-cloud*-960.webp',
                 'chat-artwork/bird-on-cloud*-720.avif',
@@ -1181,7 +1182,7 @@ export default defineNuxtConfig({
                                         if (path.includes('/node_modules/mermaid/dist/chunks/')) return 'diagram-renderers';
                                         if (path.includes('/node_modules/reka-ui/')) return 'ui-controls';
                                         if (path.includes('/packages/plugin-sdk/src/')) return 'plugin-sdk';
-                                        const feature = path.match(/\/app\/(?:pages|components|composables|utils|core)\/(admin|dashboard|marketplace|shop|search|connectors|documents|or-media|plugins|files|sidebar|projects|chat)\//);
+                                        const feature = path.match(/\/app\/(?:pages|components|composables|utils|core)\/(admin|agents|dashboard|marketplace|shop|search|connectors|documents|or-media|plugins|files|sidebar|projects|chat)\//);
                                         if (feature) return 'feature-' + feature[1];
                                         if (path.includes('/shared/plugins/')) return 'plugin-contracts';
                                         if (path.includes('/shared/chat/')) return 'chat-contracts';

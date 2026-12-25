@@ -23,7 +23,7 @@ export function publicAsset({ sameOrigin, request, url }: Match) {
     if (url.search) return false;
     if (request.destination === 'font') return /^\/_fonts\/[\w.-]+\.woff2?$/.test(url.pathname);
     return request.destination === 'image' &&
-        /^\/(?:logos|chat-artwork|lock-page|screenshots)\/[\w-]+\.(?:avif|webp|png|jpe?g|svg|ico)$/.test(url.pathname);
+        /^\/(?:logos|agent-birds|chat-artwork|lock-page|screenshots)\/[\w-]+\.(?:avif|webp|png|jpe?g|svg|ico)$/.test(url.pathname);
 }
 
 export async function publicResponse({ request, response }: { request: Request; response: Response }) {
