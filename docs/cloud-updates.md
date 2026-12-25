@@ -156,6 +156,11 @@ ghcr.io/saluana/or3-chat:dev-<first-12-characters-of-the-commit>-<arch>
 ghcr.io/saluana/or3-chat:dev-<arch>   (moving tag advanced only after the smoke passes)
 ```
 
+When a merged pull request was up to date and its tested tree is identical to
+the merge, the push reuses those results: the check jobs pass with their steps
+skipped, and the image still builds. Lockfile changes and any doubt run
+everything.
+
 `<arch>` is `amd64` or `arm64`. The immutable tag and the moving tag are
 architecture-scoped, so an AMD64 build can never be reused or served as ARM64.
 
