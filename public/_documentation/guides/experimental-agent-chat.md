@@ -34,9 +34,13 @@ Only link a local OR3 app and plugins you trust. Code running in that browser or
 
 Select **Agents** below **Projects**, then **Add agent**. Turn on Agents if prompted and choose **Connect**. The connector detects installed agents and uses their existing account settings.
 
+One program can hold several agents: Hermes and Codex have profiles, and OpenClaw can have more than one agent. They share a row that says how many there are. Choose **Connect**, untick any you don’t want, then choose **Add**. Each one you add gets its own row in the sidebar and its own chats, with its own name and picture if it has them. If one can’t be added, the others stay. Read what it says, then choose **Try again**.
+
+Agents you make later are never added for you. When you open **Add agent** again, a line such as **2 more in OpenClaw** offers them. Choose **Add** beside it.
+
 Home mixes your five most recent agent conversations with chats and documents by last activity. Select a bird or title to reopen the chat. Search Home by title or agent name to find older conversations. Empty chats aren’t listed unless one is open.
 
-Agents stay in the order you added them. Select an agent’s bird or name to open its latest conversation in an OR3 tab. The bird appears on Home, in the workspace tab and above the chat. Birds blink and glance around independently. Closed eyes and floating Zs mean the agent is unavailable. Check its status in **Agents** to see why. The bird wakes when it reconnects. With reduced motion enabled, the awake and sleeping poses stay still. The row shows a preview of the latest message when connected. If the agent has several conversations, select the arrow beside its name to see them all. Search in **Agents** opens the matching conversations and highlights what matched. It covers titles and recent messages.
+Agents stay in the order you added them. Select an agent’s bird or name to open its latest conversation in an OR3 tab. The bird, or the agent’s own picture, appears on Home, in the workspace tab and above the chat. Birds blink and glance around independently. Closed eyes and floating Zs mean the agent is unavailable. Check its status in **Agents** to see why. The bird wakes when it reconnects. With reduced motion enabled, the awake and sleeping poses stay still. The row shows a preview of the latest message when connected. If the agent has several conversations, select the arrow beside its name to see them all. Search in **Agents** opens the matching conversations and highlights what matched. It covers titles and recent messages.
 
 To start a chat, select the **+** beside an agent. You can also open the main **+** menu and pick one under **Agents**. With one connected agent, the menu shows it directly. If you already have an empty chat with that agent, OR3 opens it instead of adding another. A chat with unsent text is marked **Draft**. Drafts last until you close or reload the tab. Use the workspace tabs to switch between chats, documents and agents.
 
@@ -86,7 +90,7 @@ ACP replies can include images, playable audio and video, and downloadable docum
 
 Choose **Copy** below a message to copy its text. **Edit as new message** puts your earlier text in the composer. Reattach any images you want to send again.
 
-Each agent has one row with one button: **Connect**, **Sign in**, **Set up** or **Open chat**. An agent uses its own account and keeps the file, command and network access its own setup already has. Select the arrow for details: the account, where your messages go, what the agent can access, the folder it works in and its version, with a note if OR3 hasn’t been checked with that version. The separate OR3 working folder is not a sandbox.
+Each row has one button: **Connect**, **Sign in**, **Set up** or **Open chat**. An agent uses its own account and keeps the file, command and network access its own setup already has. Select the arrow for details: the account, where your messages go, what the agent can access, the folder it works in and its version, with a note if OR3 hasn’t been checked with that version. The separate OR3 working folder is not a sandbox.
 
 | Agent | What you need |
 | --- | --- |
@@ -106,7 +110,7 @@ openclaw config set channels.or3.enabled true
 openclaw gateway restart
 ```
 
-If your `plugins.allow` list is set, add `or3-runs` to it without replacing the others. Then choose **Connect** on the OpenClaw card. No address or token is entered.
+If your `plugins.allow` list is set, add `or3-runs` to it without replacing the others. Then choose **Connect** on the OpenClaw row. No address or token is entered.
 
 You can start a conversation yourself: start a **New chat** and write to OpenClaw while it is connected. OpenClaw can also send you one, such as a scheduled briefing, and you reply inside it. Each conversation has its own OpenClaw session. When OpenClaw needs permission for something, OR3 shows the same permission card as for other agents.
 

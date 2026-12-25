@@ -7,7 +7,8 @@ import { useAgentNavigation } from '~/composables/agents/useAgentNavigation';
 import { useAgentAccess } from '~/composables/agents/useAgentAccess';
 import { useAgentSession } from '~/composables/agents/useAgentSession';
 import { useViewOnlyAccess } from '~/composables/auth/useViewOnlyAccess';
-import { agentName, agentPresence } from '~/components/agents/agent-presence';
+import { agentPresence } from '~/components/agents/agent-presence';
+import { agentNames } from '~~/shared/agents/names';
 import AgentMatch from './AgentMatch.vue';
 import { previewText } from '~/utils/sidebar/agent-history';
 import { useAgentPreviews } from '~/composables/agents/useAgentPreviews';
@@ -90,9 +91,10 @@ const localHits = computed(() => {
     return results;
 });
 
-const rows = computed(() => groups.value.flatMap(group => {
+const names = computed(() => agentNames(groups.value.map(group => group.agent)));
+const rows = computed(() => groups.value.flatMap((group, index) => {
     const { agent, threads, recent } = group;
-    const name = agentName(agent);
+    const name = names.value[index]!;
     const term = query.value;
     const matches = name.toLowerCase().includes(term);
     const history = threads.flatMap(thread => {
@@ -148,7 +150,7 @@ function toggleHistory(id: string) {
                     <button type="button" class="agent-open" :disabled="!row.target && (!row.online || viewOnly || creating || linked?.locked)"
                         @pointerenter="row.target && session.preload(row.target.id)"
                         @click="row.target ? openAgentThread(row.target.id) : newAgentThread(row.agent.id)">
-                        <AgentIdentity :agent-key="row.agent.agentKey" :sleeping="!row.online" :preview="row.preview"
+                        <AgentIdentity :agent-key="row.agent.agentKey" :avatar="row.agent.avatar" :sleeping="!row.online" :preview="row.preview"
                             :preview-title="row.online ? undefined : row.status">
                             <AgentMatch :text="row.name" :query="query" />
                         </AgentIdentity>

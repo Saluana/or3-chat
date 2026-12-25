@@ -292,6 +292,15 @@ export function getReviewedAgent(agentKey: string): ReviewedAgentEntry {
 /** Profile names become a launch argument or directory suffix, so they are strict. */
 export const PROFILE_ID_PATTERN = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 
+/** Earlier bindings stored just the product. Keep any name the owner has given it. */
+export function profileDisplayName({ agentKey, displayName, profileId }: {
+    agentKey: string; displayName: string; profileId: string;
+}) {
+    if ((agentKey === 'hermes' || agentKey === 'codex') && displayName === CATALOG[agentKey].displayName &&
+        profileId && profileId !== 'default' && PROFILE_ID_PATTERN.test(profileId)) return displayName + ' · ' + profileId;
+    return displayName;
+}
+
 export function assertProfileId(profileId: string): string {
     if (!PROFILE_ID_PATTERN.test(profileId)) {
         throw new AgentAdapterError('unreviewed_agent', 'This profile name cannot be used to launch an agent.');

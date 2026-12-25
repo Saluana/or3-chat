@@ -6,6 +6,7 @@
 import { computed } from 'vue';
 import type { useAgentComposer } from '~/composables/agents/useAgentComposer';
 import { useLinkedDevice } from '~/composables/agents/linked/useLinkedDevice';
+import { agentName } from '~~/shared/agents/names';
 import LinkedNotice from './LinkedNotice.vue';
 
 const props = defineProps<{ controller: ReturnType<typeof useAgentComposer> }>();
@@ -24,7 +25,7 @@ const waiting = computed(() => {
 
 /** The agent's own trouble. Putting it right happens on the computer. */
 const agentTrouble = computed(() => {
-    const name = binding.value?.displayName;
+    const name = binding.value && agentName(binding.value);
     const there = `on ${device.hostName}`;
     switch (banner.value?.kind) {
         case 'offline': return `${name} is offline. Check it ${there}.`;

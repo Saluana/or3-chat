@@ -1,8 +1,10 @@
 <script setup lang="ts">
-import { computed, useId } from 'vue';
+import { computed, ref, useId } from 'vue';
 
 const props = withDefaults(defineProps<{
     agentKey: string;
+    /** The agent's own picture, which it sent itself. Anything but a small one gives way to the bird. */
+    avatar?: string;
     size?: 'sm' | 'md' | 'tab';
     sleeping?: boolean;
 }>(), { size: 'md' });
@@ -14,6 +16,15 @@ const bird = computed(() => {
         case 'simulated': return 'sprout';
         default: return 'barry';
     }
+});
+
+const MAX_PICTURE = 64 * 1024;
+/** One that turned out not to be a picture. */
+const broken = ref<string>();
+const picture = computed(() => {
+    const { avatar } = props;
+    return avatar && avatar !== broken.value && avatar.length <= MAX_PICTURE &&
+        /^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}$/.test(avatar) ? avatar : undefined;
 });
 
 // Each occurrence needs its own clock, even across several rows for one agent.
@@ -30,9 +41,10 @@ const timing = {
 </script>
 
 <template>
-    <span class="agent-avatar" :class="[`agent-avatar--${size}`, { sleeping, curious: seed % 2 }]"
+    <span class="agent-avatar" :class="[`agent-avatar--${size}`, { sleeping, curious: seed % 2, pictured: picture }]"
         :style="timing" aria-hidden="true">
-        <span class="bird" :style="{ backgroundImage: `url(/agent-birds/${bird}-poses.webp)` }" />
+        <img v-if="picture" class="picture" :src="picture" alt="" draggable="false" decoding="async" @error="broken = picture" />
+        <span v-else class="bird" :style="{ backgroundImage: `url(/agent-birds/${bird}-poses.webp)` }" />
         <svg v-if="sleeping" class="dream" viewBox="0 0 40 40" fill="none" stroke="currentColor"
             stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round">
             <path class="small-z" d="M25 10h4l-4 4h4" />
@@ -65,6 +77,17 @@ const timing = {
     --first: 12.5%;
     --second: 35%;
 }
+.picture {
+    display: block;
+    width: 100%;
+    height: 100%;
+    border-radius: 50%;
+    object-fit: cover;
+    transition: opacity var(--app-motion-duration-fast, 100ms), filter var(--app-motion-duration-fast, 100ms);
+}
+/* It can't close its eyes, so it fades behind the Zs. */
+.sleeping .picture { opacity: 0.45; filter: grayscale(1); }
+.pictured .dream { color: var(--md-on-surface, currentColor); }
 .curious .bird { --first: 35%; --second: 12.5%; }
 .sleeping .bird { background-position-x: 87.5%; }
 .dream {

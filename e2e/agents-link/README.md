@@ -36,3 +36,11 @@ PLAYWRIGHT_BROWSERS_PATH=/path/to/browsers node e2e/agents-link/mac.mjs /path/to
 This runs the packaged connector, local site and relay. It opens the check app with `open --args -siteOrigin` on both launches and chooses **Use without an account**, so the offer goes through the browser. The check app passes the local link address to a signed-in Chromium context. A second context on the same account starts with Agents off. The runner compares the codes in both windows before giving the shell the device’s six digits. Only the check build with `OR3_CHECK_ALLOW_DEVICE=1` can accept the matching device prompt this way. It never clicks a real macOS dialog or uses the default browser.
 
 The journey sets a PIN, sends from both windows, quits, holds the first message of a new practice chat, relaunches, unlocks, checks both saved conversations and removes the device in the app. The output directory contains Mac web view snapshots, 1280 px browser screenshots and timings in `mac-results.json`. Keep it private because the screenshots include a short-lived practice code. Temporary homes and account data are removed on exit.
+
+## Several agents from one OpenClaw
+
+```sh
+PLAYWRIGHT_BROWSERS_PATH=/path/to/browsers node e2e/agents-link/several-agents.mjs /path/to/openclaw/openclaw.mjs /private/tmp/or3-several-results
+```
+
+This runs a real OpenClaw gateway with its own home, settings and port, and a pretend model on this computer. It adds some of its agents, fails one while OpenClaw is stopped, chats with each, and checks that an agent made later is offered but never added. Port 3000 must be free.

@@ -5,6 +5,7 @@ import ChatModelMenu from '~/components/chat/ChatModelMenu.vue';
 import { useAgentThreadIsolation } from '~/composables/agents/useAgentThreadIsolation';
 import { useLinkedDevice } from '~/composables/agents/linked/useLinkedDevice';
 import { useThemeOverrides } from '~/composables/useThemeResolver';
+import { agentName } from '~~/shared/agents/names';
 import { agentModelRows } from './agent-model-name';
 import './agent-rows.css';
 
@@ -108,7 +109,7 @@ function navigate(event: KeyboardEvent) {
     <UPopover v-else-if="levels.length" v-bind="theme" v-model:open="open"
         :content="{ side: 'top', align: 'end', sideOffset: 10, collisionPadding: 12, onOpenAutoFocus: focusPicker }"
         :ui="{ content: 'overflow-hidden' }">
-        <button type="button" data-agent-model :aria-label="binding?.displayName + ' model, ' + label"
+        <button type="button" data-agent-model :aria-label="(binding ? agentName(binding) + ' model, ' : 'Model, ') + label"
             :title="label" :disabled="!available" class="trigger flex min-w-0 items-center gap-1.5 px-2.5 py-1.5 text-sm">
             <span class="truncate font-medium">{{ title }}</span>
             <span v-if="level" class="shrink-0 text-(--md-on-surface-variant)">{{ level }}</span>

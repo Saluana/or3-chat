@@ -45,10 +45,13 @@ echo "{\\"ok\\":true,\\"stage\\":\\"$stage\\"}"
 const HERMES = `
 const fs = require('node:fs');
 const path = require('node:path');
-const home = process.env.HERMES_HOME || path.join(process.env.HOME, '.hermes');
+const root = process.env.HERMES_HOME || path.join(process.env.HOME, '.hermes');
+const args = process.argv.slice(2);
+const profile = args[0] === '-p' ? args.splice(0, 2)[1] : 'default';
+const home = profile === 'default' ? root : path.join(root, 'profiles', profile);
 const file = path.join(home, 'config.json');
 const config = () => (fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : {});
-const [command, action, key, value] = process.argv.slice(2);
+const [command, action, key, value] = args;
 if (command === 'acp') {
     ${FAKE_ACP}
 } else if (command === 'auth') {
@@ -368,9 +371,19 @@ describe('signing in to Hermes', () => {
             assert.equal(card().prerequisiteHint, 'Hermes is installed. Sign in to start.');
 
             fs.rmSync(path.join(box.home, 'auth-waits'));
+            const work = path.join(box.home, '.hermes', 'profiles', 'work');
+            write(path.join(work, 'config.yaml'), '');
+            const named = await window.request({
+                method: 'POST', path: '/api/sign-in', body: { agentKey: 'hermes', profileId: 'work' },
+            });
+            assert.equal(named.status, 200);
+            assert.ok(fs.existsSync(path.join(work, 'auth.json')));
+            assert.equal(JSON.parse(fs.readFileSync(path.join(work, 'config.json'), 'utf8'))['model.provider'], 'openai-codex');
+            assert.equal(fs.existsSync(path.join(box.home, '.hermes', 'auth.json')), false);
+            assert.equal(card().prerequisiteHint, 'Hermes is installed. Sign in to start.');
             assert.equal((await ask()).status, 200);
             assert.equal((await installs())[0].phase, 'ready');
-            assert.match(fs.readFileSync(path.join(box.home, 'auth.log'), 'utf8'), /^auth add openai-codex --browser --label OR3$/m);
+            assert.match(fs.readFileSync(path.join(box.home, 'auth.log'), 'utf8'), /^-p default auth add openai-codex --browser --label OR3$/m);
             assert.notEqual(card().prerequisiteHint, 'Hermes is installed. Sign in to start.');
             assert.equal(config()['model.provider'], 'openai-codex');
         } finally {

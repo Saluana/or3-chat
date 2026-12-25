@@ -8,6 +8,7 @@ import { createSidebarModalProps } from '~/components/sidebar/modalProps';
 import { useAgentSession } from '~/composables/agents/useAgentSession';
 import { agentThreadDialog } from '~/composables/agents/useAgentThreadDialog';
 import { useIcon } from '~/composables/useIcon';
+import { agentName } from '~~/shared/agents/names';
 
 const session = useAgentSession();
 const toast = useToast();
@@ -29,7 +30,7 @@ const copy = computed<{ title: string; agent: string; canDeleteCopy: boolean; ha
     const binding = current && session.bindingFor(current.id);
     if (!current || !binding || agentThreadDialog.value?.kind !== 'delete') return previous;
     return {
-        title: current.title, agent: binding.displayName,
+        title: current.title, agent: agentName(binding),
         canDeleteCopy: binding.capabilities.sessionDelete === true && binding.status === 'connected',
         hasCopy: !!current.remoteSessionId || current.updatedAt > current.createdAt || !!session.state.messages[current.id]?.length,
     };

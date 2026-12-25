@@ -15,6 +15,7 @@ import type { StaticKey } from '../../../agent-link/src/secure/noise.ts';
 import { connectBytes } from '../../../agent-link/src/secure/proof.ts';
 import { HostSession } from '../../../agent-link/src/session/index.ts';
 import { bodyLimit, type AgentApi, type AgentApiOptions, type LinkControl } from '../server/agent-api.ts';
+import { profileDisplayName } from '../catalog/reviewed-catalog.ts';
 import type { HostPrompts } from '../server/host-prompts.ts';
 import type { JournalStore, LinkedDeviceRecord } from '../storage/index.ts';
 import { remoteClosed, type HostAuthority } from '../trust/index.ts';
@@ -384,7 +385,7 @@ class Remote implements LinkControl {
         // Saying no gives nothing away.
         if (option.kind === 'deny') return;
         const question: ApprovalQuestion = {
-            agent: this.#store.getBinding(this.#api.ownerId, asked.bindingId).displayName,
+            agent: profileDisplayName(this.#store.getBinding(this.#api.ownerId, asked.bindingId)),
             action: asked.action, target: asked.target, summary: asked.summary, choice: option.label,
         };
         const answer = this.#mac.approve(device.origin, question, signal);

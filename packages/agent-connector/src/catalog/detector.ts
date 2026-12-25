@@ -6,6 +6,7 @@
 import os from 'node:os';
 import path from 'node:path';
 
+import { isRecord } from '../contracts/index.ts';
 import type { AgentCapabilities, AgentProtocol, WorkingDirectoryPolicy } from '../adapters/types.ts';
 import { findExecutable, nodeFsProbe } from './executables.ts';
 import type { FsProbe } from './executables.ts';
@@ -40,6 +41,10 @@ export interface DetectedAgentCard {
     capabilities: AgentCapabilities;
     capabilityNotes: string[];
     connectButtonLabel: string;
+    /** What the owner calls this one agent. Absent when it has only the product's name. */
+    agentName?: string;
+    /** Its own picture: a small `data:image/png|jpeg|webp;base64,` address and nothing else. */
+    avatar?: string;
     /** Read from installed package metadata. Absent when it cannot be read. */
     installedVersion?: string;
     /** Also listed in `capabilityNotes`. */
@@ -69,6 +74,64 @@ interface VersionCheck {
 interface Profile {
     id: string;
     dir: string;
+}
+
+export interface OpenClawAgent {
+    id: string;
+    primary: boolean;
+    name?: string;
+    avatar?: string;
+}
+
+function validName(name: unknown): name is string {
+    return typeof name === 'string' && !!name.trim() && name.length <= 80 &&
+        // A joiner on its own holds emoji such as 👩‍💻 together.
+        !/(?!\u200d)[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Cs}]/u.test(name) && !/(?:^|\s)(?:~?|[a-z]:)[/\\]|^[a-z0-9_-]+\/[a-z0-9_-]+$/i.test(name.trim());
+}
+
+function validAvatar(value: unknown): value is string {
+    if (typeof value !== 'string' || value.length > 64 * 1024) return false;
+    const match = /^data:image\/(png|jpeg|webp);base64,(.+)$/.exec(value);
+    if (!match) return false;
+    const bytes = Buffer.from(match[2]!, 'base64');
+    if (bytes.length < 12 || bytes.toString('base64') !== match[2]) return false;
+    if (match[1] === 'png') return bytes.subarray(0, 8).toString('hex') === '89504e470d0a1a0a';
+    if (match[1] === 'jpeg') return bytes.subarray(0, 3).toString('hex') === 'ffd8ff';
+    return bytes.toString('latin1', 0, 4) === 'RIFF' && bytes.toString('latin1', 8, 12) === 'WEBP';
+}
+
+/** An ambiguous list is no more useful than an older gateway with no list. A bad name or picture is only left out. */
+export function parseOpenClawAgents(value: unknown): OpenClawAgent[] {
+    if (!isRecord(value) || !Array.isArray(value.agents) || value.agents.length > 64) return [];
+    const agents: OpenClawAgent[] = [];
+    const ids = new Set<string>();
+    for (const item of value.agents) {
+        if (!isRecord(item)) return [];
+        const { id, primary, name, avatar } = item;
+        if (typeof id !== 'string' || !PROFILE_ID_PATTERN.test(id) || ids.has(id) ||
+            typeof primary !== 'boolean' || (primary && agents.length > 0)) return [];
+        ids.add(id);
+        agents.push({ id, primary, ...(validName(name) && { name: name.trim() }), ...(validAvatar(avatar) && { avatar }) });
+    }
+    return agents;
+}
+
+/** Keep the primary's real id for the handshake only. Its public profile id never changes. */
+export function openClawCards(card: DetectedAgentCard, agents: OpenClawAgent[], keepPrimary: boolean) {
+    const entries: { card: DetectedAgentCard; expectedAgentId?: string }[] = [];
+    if (!agents.length || (keepPrimary && !agents[0]?.primary)) entries.push({ card });
+    for (const { id, primary, name, avatar } of agents) {
+        entries.push({
+            expectedAgentId: id,
+            card: {
+                ...card,
+                ...(!primary && { profileId: card.profileId + '/' + id, profileLabel: id }),
+                ...(name && { agentName: name }),
+                ...(avatar && { avatar }),
+            },
+        });
+    }
+    return entries;
 }
 
 interface Context {
@@ -108,6 +171,30 @@ function hermesProfiles(context: Context): Profile[] {
         .filter((id) => id !== 'default' && PROFILE_ID_PATTERN.test(id) && probe.isDirectory(path.join(profilesDir, id)))
         .map((id) => ({ id, dir: path.join(profilesDir, id) }));
     return [{ id: 'default', dir: root }, ...named];
+}
+
+/** Only the top-level, single-line scalar Hermes writes in its small metadata file. */
+function hermesName(probe: FsProbe, profile: Profile): string | undefined {
+    const file = path.join(profile.dir, 'profile.yaml');
+    if (probe.realPath(file) !== file) return;
+    const text = probe.readTextFile(file, { canonical: true, maxBytes: 16 * 1024 });
+    if (!text) return;
+    const matches = [...text.matchAll(/^display_name:[ \t]+(.+)$/gm)];
+    if (matches.length !== 1) return;
+    const value = matches[0]![1]!.trim();
+    let name: unknown;
+    if (value.startsWith('"')) {
+        try {
+            name = JSON.parse(value);
+        } catch {
+            return;
+        }
+    } else if (/^'(?:[^']|'')*'$/.test(value)) {
+        name = value.slice(1, -1).replaceAll("''", "'");
+    } else if (!/^[!&*|>{}[\]'"#%@]|:\s/.test(value)) {
+        name = value.replace(/\s+#.*$/, '');
+    }
+    return validName(name) ? name.trim() : undefined;
 }
 
 function codexProfiles(context: Context): Profile[] {
@@ -285,7 +372,7 @@ function hermesMissing(context: Context, profile: Profile, check: VersionCheck):
     }
     if (check.missing) return check.missing;
     // A fresh install already has the config files, so only a real sign-in counts.
-    if (managed?.needsSignIn && !context.probe.isFile(path.join(profile.dir, 'auth.json'))) {
+    if (profile.id === 'default' && managed?.needsSignIn && !context.probe.isFile(path.join(profile.dir, 'auth.json'))) {
         return { hint: 'Hermes is installed. Sign in to start.', action: entry.signIn! };
     }
     const configured = ['auth.json', '.env', 'config.yaml'].some((file) =>
@@ -514,19 +601,26 @@ export function detectLocalAgents(options: DetectLocalAgentsOptions = {}): Detec
             const entry = getReviewedAgent(key);
             const notes = [...entry.capabilityNotes, ...(version.warning ? [version.warning] : [])];
             const problem = missing(profile);
+            const agentName = key === 'hermes' ? hermesName(context.probe, profile) : undefined;
+            const signIn = entry.signIn && { ...entry.signIn };
+            if (key === 'hermes' && signIn && profiles.length > 1) {
+                signIn.displayCommand = 'hermes -p ' + profile.id + ' model';
+                if (problem?.action.kind === 'sign_in') problem.action = signIn;
+            }
             const evaluation = evaluateWorkingDirectory(undefined, undefined, { homeDir: context.homeDir });
             const profileLabel = profile.id === 'default' ? 'Default profile' : profile.id;
             const suffix = profiles.length > 1 ? ` (${profile.id === 'default' ? 'default' : profile.id})` : '';
             return {
                 agentKey: key,
                 displayName: entry.displayName,
+                ...(agentName && { agentName }),
                 hostName,
                 profileId: profile.id,
                 profileLabel,
                 protocol: entry.protocol,
                 status: problem ? 'missing_prerequisite' : 'ready',
                 ...(problem ? { prerequisiteHint: problem.hint, recoveryAction: { ...problem.action } } : {}),
-                ...(entry.signIn ? { signIn: { ...entry.signIn } } : {}),
+                ...(signIn && { signIn }),
                 workingDirectory: createWorkingDirectoryPolicy(evaluation),
                 effectiveAccessSummary: entry.accessWarning,
                 billingAccountSummary: entry.billingAccountSummary,

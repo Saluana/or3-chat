@@ -5,6 +5,7 @@ import AgentQueuedMessages from '~/components/agents/AgentQueuedMessages.vue';
 import LinkedComposerStatus from '~/components/agents/link/LinkedComposerStatus.vue';
 import { useLinkedDevice } from '~/composables/agents/linked/useLinkedDevice';
 import type { useAgentComposer } from '~/composables/agents/useAgentComposer';
+import { agentName } from '~~/shared/agents/names';
 
 const props = defineProps<{ controller: ReturnType<typeof useAgentComposer> }>();
 const emit = defineEmits<{ confirm: [] }>();
@@ -16,7 +17,7 @@ const saidByLink = ['reconnecting', 'relink', 'private', 'offline', 'paused', 's
 const banner = computed(() => linked && saidByLink.includes(agentComposer.banner.value?.kind ?? '')
     ? null : agentComposer.banner.value);
 const { session: agentSession, blocked: agentBlocked, pendingCommand, queue } = agentComposer;
-const agentName = computed(() => agentComposer.binding.value?.displayName ?? 'Your agent');
+const name = computed(() => agentComposer.binding.value ? agentName(agentComposer.binding.value) : 'Your agent');
 const agentHost = computed(() => agentComposer.binding.value?.hostName ?? agentSession.state.host?.hostName ?? 'your computer');
 const AgentConnectionBanner = defineAsyncComponent(
     () => import('~/components/agents/AgentConnectionBanner.vue')
@@ -39,14 +40,14 @@ async function resumeAgent() {
     <LinkedComposerStatus v-if="linked" :controller="agentComposer" />
     <div v-if="pendingCommand || banner || queue.length" class="agent-notices">
         <div v-if="pendingCommand" role="alert" class="agent-notice text-sm" @click.stop>
-            <p class="font-medium">Run /{{ pendingCommand.name }} with {{ agentName }}?</p>
+            <p class="font-medium">Run /{{ pendingCommand.name }} with {{ name }}?</p>
             <p class="mt-1 text-xs text-(--md-on-surface-variant)">{{ pendingCommand.description }}</p>
             <div class="mt-3 flex justify-end gap-2">
                 <UButton size="sm" color="neutral" variant="ghost" @click="agentComposer.cancelCommand()">Cancel</UButton>
                 <UButton size="sm" color="primary" :disabled="agentBlocked" @click="emit('confirm')">Run command</UButton>
             </div>
         </div>
-        <AgentConnectionBanner v-if="banner" :state="banner" :agent-name="agentName"
+        <AgentConnectionBanner v-if="banner" :state="banner" :agent-name="name"
             :host-name="agentHost" :busy="banner.kind === 'uncertain' && banner.checking"
             @retry="agentComposer.retry()" @reconnect="agentComposer.reconnect()"
             @check-result="agentComposer.checkResult()" @acknowledge="agentComposer.acknowledge()"

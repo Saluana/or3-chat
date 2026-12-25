@@ -1,3 +1,4 @@
+import { agentName } from './names';
 import type {
     AgentBinding,
     AgentThread,
@@ -31,7 +32,7 @@ export function buildNeedsYouItems(input: NeedsYouInput): NeedsYouItem[] {
     const push = (
         binding: AgentBinding,
         item: Omit<NeedsYouItem, 'bindingId' | 'agentName' | 'hostName'>
-    ) => items.push({ ...item, bindingId: binding.id, agentName: binding.displayName, hostName: binding.hostName });
+    ) => items.push({ ...item, bindingId: binding.id, agentName: agentName(binding), hostName: binding.hostName });
 
     const threadsAsking = new Set<string>();
     for (const approval of input.approvals) {
@@ -86,7 +87,7 @@ export function buildNeedsYouItems(input: NeedsYouInput): NeedsYouItem[] {
             kind: 'unread_briefing',
             threadId: thread.id,
             title: thread.unreadCount === 1 ? 'New message' : `${thread.unreadCount} new messages`,
-            subtitle: thread.title || binding.displayName,
+            subtitle: thread.title || agentName(binding),
             createdAt: thread.updatedAt,
         });
     }

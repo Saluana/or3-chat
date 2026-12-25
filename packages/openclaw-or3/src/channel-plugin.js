@@ -4,7 +4,7 @@
  * OpenClaw import and can be tested without a gateway.
  */
 import { createHash, randomUUID } from "node:crypto";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   createFileChannelStore,
@@ -15,7 +15,9 @@ import {
   OR3_CHANNEL_ID,
   OR3_SESSION_MODE,
   or3ChannelSessionKey,
+  validateOr3ChannelConfig,
 } from "./channel-contract.js";
+import { agentCards, agentRoster, offline, outboundAgent, routeIndex, validAgentId } from "./agents.js";
 import { createOr3Approvals, createOr3Questions } from "./approvals.js";
 import { createCommandPolicy } from "./commands.js";
 import { createOr3Live } from "./live.js";
@@ -60,6 +62,7 @@ export function createGatewayOpenClaw({
 }) {
   const openPrompts = async (requestId, sessionKey) => {
     // Unlike permission requests, a question waits until someone can answer it.
+    if (stopped()) throw offline();
     void questions?.open(requestId, sessionKey);
     await approvals?.open(requestId, sessionKey);
   };
@@ -89,7 +92,7 @@ export function createGatewayOpenClaw({
       const key = or3ChannelSessionKey(agentId, bindingId, conversationId);
       if (sessions.has(key)) return sessions.get(key);
       const created = await request("sessions.create", { key, agentId }, ADMIN);
-      if (typeof created?.key !== "string") {
+      if (created?.key !== key) {
         throw new Or3ChannelError("session_isolation_violation", "OpenClaw did not report a session for this chat.");
       }
       // Isolation probes are throwaway; only an exact generated probe ID is removed.
@@ -240,68 +243,185 @@ function findAnswer(messages, requestId, message) {
   return { asked: asked >= 0, answer: texts.length || media.length ? texts.join("\n\n") : undefined, media };
 }
 
-function instanceId(directory) {
-  const file = join(directory, "instance-id");
+function persistentId(file, initial) {
   try {
-    writeFileSync(file, randomUUID(), { mode: 0o600, flag: "wx" });
+    writeFileSync(file, initial, { mode: 0o600, flag: "wx" });
   } catch (error) {
     if (error?.code !== "EEXIST") throw error;
   }
   return readFileSync(file, "utf8").trim();
 }
 
+function privateDirectory(directory) {
+  mkdirSync(directory, { recursive: true, mode: 0o700 });
+  if (!lstatSync(directory).isDirectory()) throw new Error("Invalid OR3 channel directory");
+  chmodSync(directory, 0o700);
+}
+
 export function createOr3ChannelPlugin({
-  agentId, pluginId, request, connectApprovals, connectQuestions, subscribe, gatewayOrigin, loadFile, resolveStateDir, log,
+  agentId: primary = "main", pluginId, request, resolveIdentity, resizeAvatar,
+  connectApprovals, connectQuestions, subscribe, gatewayOrigin, loadFile, resolveStateDir, log,
 }) {
   let active;
-  // Registered once: OpenClaw takes event subscriptions only while the plugin loads.
-  const live = subscribe && createOr3Live();
-  if (live) subscribe((event) => live.handle(event));
+  // OpenClaw takes event subscriptions only while the plugin loads.
+  subscribe?.((event) => {
+    const sessionAgent = /^agent:([^:]+):/u.exec(event.sessionKey)?.[1];
+    if (event.agentId && sessionAgent && event.agentId !== sessionAgent) return;
+    const id = event.agentId ?? sessionAgent;
+    for (const [agentId, entry] of active?.channels ?? []) {
+      if (entry.online && (!id || id === agentId)) entry.live.handle(event);
+    }
+  });
 
   async function startAccount(ctx) {
+    const { sessionMode } = validateOr3ChannelConfig({ agentId: primary, sessionMode: ctx.account.sessionMode });
     const directory = join(resolveStateDir(), "or3-channel");
-    mkdirSync(directory, { recursive: true, mode: 0o700 });
-    const store = createFileChannelStore(join(directory, "queue.json"));
-    const media = gatewayOrigin && createOr3Media({ request, origin: gatewayOrigin, directory });
+    privateDirectory(directory);
+    // Changing the primary later must never give it another agent's existing queue.
+    const original = persistentId(join(directory, "primary-agent"), primary);
+    if (!validAgentId(original)) throw offline();
+    const others = join(directory, "agents");
+    const channels = new Map();
     let stopped = false;
-    const channel = createOr3Channel({
-      config: { agentId, sessionMode: ctx.account.sessionMode },
-      identity: { pluginId, instanceId: instanceId(directory) },
-      store,
-      openclaw: createGatewayOpenClaw({
-        request,
-        agentId,
-        live,
-        media,
-        approvals: connectApprovals && createOr3Approvals({ connect: connectApprovals, log }),
-        questions: connectQuestions && createOr3Questions({ connect: connectQuestions, log }),
-        stopped: () => stopped,
-      }),
-      // The connector picks a new port each time it starts.
-      transport: {
-        deliver: async (envelope, token) => {
-          const origin = store.read().callbackOrigin;
-          if (!origin) throw new Error("The OR3 connector has not called in yet");
-          return createHttpChannelTransport({ baseUrl: origin }).deliver(envelope, token);
+    let listing;
+    const roster = () => {
+      // Share simultaneous reads, but don't keep serving a deleted agent from a cache.
+      listing ??= Promise.resolve(request("agents.list", {}, READ)).then((result) => {
+        const agents = agentRoster(result);
+        for (const [id, entry] of channels) {
+          if (entry.online && !agents.has(id)) entry.disconnect();
+          entry.online = agents.has(id);
+        }
+        return agents;
+      }).finally(() => { listing = undefined; });
+      return listing;
+    };
+
+    function open(agentId) {
+      if (channels.has(agentId)) return channels.get(agentId);
+      const folder = agentId === original ? directory : join(others, agentId);
+      if (folder !== directory) {
+        privateDirectory(others);
+        privateDirectory(folder);
+      }
+      const file = createFileChannelStore(join(folder, "queue.json"));
+      const live = subscribe && createOr3Live();
+      const approvals = connectApprovals && createOr3Approvals({ connect: connectApprovals, log });
+      const questions = connectQuestions && createOr3Questions({ connect: connectQuestions, log });
+      const entry = {
+        agentId, live, online: true, index: routeIndex(file.read()), starting: new Set(),
+        disconnect() {
+          for (const id of entry.index.requests) {
+            approvals?.close(id);
+            questions?.close(id);
+            live?.finish(id);
+          }
         },
-      },
-      onStatus: ({ lastError }) =>
-        ctx.setStatus?.({
+      };
+      const store = {
+        read: file.read,
+        write(state) {
+          if (stopped) throw offline();
+          file.write(state);
+          entry.index = routeIndex(state);
+        },
+      };
+      const unavailable = () => stopped || !entry.online;
+      const gateway = async (...args) => {
+        if (unavailable()) throw offline();
+        return request(...args);
+      };
+      entry.media = gatewayOrigin && createOr3Media({ request: gateway, origin: gatewayOrigin, directory: folder });
+      entry.channel = createOr3Channel({
+        config: { agentId, sessionMode },
+        identity: { pluginId, instanceId: persistentId(join(folder, "instance-id"), randomUUID()) },
+        store,
+        openclaw: createGatewayOpenClaw({
+          request: gateway,
+          agentId,
+          live,
+          media: entry.media,
+          approvals,
+          questions,
+          stopped: unavailable,
+        }),
+        transport: {
+          deliver: async (envelope, token) => {
+            if (unavailable()) throw offline();
+            const origin = store.read().callbackOrigin;
+            if (!origin) throw new Error("The OR3 connector has not called in yet");
+            return createHttpChannelTransport({ baseUrl: origin }).deliver(envelope, token);
+          },
+        },
+        onStatus: ({ lastError }) => ctx.setStatus?.({
           accountId: ctx.accountId,
           running: true,
-          connected: Boolean(store.read().credential),
+          connected: [...channels.values()].some((other) => other.online && other.index.token),
           lastError: lastError ?? null,
         }),
-    });
-    const server = await startOr3PeerServer({ channel, directory, log });
-    active = { channel, media };
-    const pump = () => {
-      void channel.flushDue().catch(() => log?.warn?.("OR3 delivery retry failed"));
-      void channel.resumeAnswers().catch(() => log?.warn?.("OR3 answer collection failed"));
+      });
+      channels.set(agentId, entry);
+      return entry;
+    }
+
+    // Index existing bindings before accepting any calls, including for offline
+    // agents. Only agents still present in OpenClaw may resume deliveries.
+    open(original);
+    if (existsSync(others)) {
+      privateDirectory(others);
+      for (const item of readdirSync(others, { withFileTypes: true })) {
+        if (item.isDirectory() && validAgentId(item.name) && existsSync(join(others, item.name, "queue.json"))) open(item.name);
+      }
+    }
+
+    const route = async (name, body, invoke) => {
+      const { agentId = primary, bindingId, token, requestId } = body;
+      // Asked many times a second while a reply is written. The pump notices a deleted agent meanwhile.
+      const watching = (name === "events" || name === "approvals") && channels.get(agentId)?.online;
+      if ((!watching && !(await roster()).has(agentId)) || stopped) throw offline();
+      const entry = open(agentId);
+      for (const other of channels.values()) {
+        if (entry === other) continue;
+        const { index, starting } = other;
+        if (index.bindings.has(bindingId) || (token && index.token === token) ||
+            index.requests.has(requestId) || starting.has(requestId)) {
+          throw new Or3ChannelError("unauthorized", "This request belongs to another OR3 agent.");
+        }
+      }
+      // A reply may await sessions.create before reaching the durable ledger.
+      const starting = name === "reply" && requestId && !entry.starting.has(requestId);
+      if (starting) entry.starting.add(requestId);
+      try {
+        return await invoke(entry.channel);
+      } finally {
+        if (starting) entry.starting.delete(requestId);
+      }
     };
-    const timer = setInterval(pump, PUMP_MS);
+    const listAgents = async () => agentCards(await roster(), primary, resolveIdentity, resizeAvatar);
+    const server = await startOr3PeerServer({ route, listAgents, directory, log });
+    active = { channels, outbound: async (context) => open(outboundAgent(context, await roster(), channels)) };
+    let restarting = true;
+    const pump = async () => {
+      const due = [];
+      for (const entry of channels.values()) {
+        if (!entry.index.token) continue;
+        if (restarting || entry.index.busy) due.push(entry);
+        // A just-delivered file still has a one-minute grace period before cleanup.
+        else if (entry.online) entry.media?.sweep(new Set());
+      }
+      if (due.length) await roster();
+      restarting = false;
+      for (const { channel, online } of due) {
+        if (!stopped && online) {
+          void channel.flushDue().catch(() => log?.warn?.("OR3 delivery retry failed"));
+          void channel.resumeAnswers().catch(() => log?.warn?.("OR3 answer collection failed"));
+        }
+      }
+    };
+    const retry = () => void pump().catch(() => log?.warn?.("OR3 could not check the OpenClaw agents"));
+    const timer = setInterval(retry, PUMP_MS);
     timer.unref?.();
-    pump();
+    retry();
     try {
       await new Promise((resolve) => {
         if (ctx.abortSignal.aborted) resolve();
@@ -310,7 +430,8 @@ export function createOr3ChannelPlugin({
     } finally {
       stopped = true;
       clearInterval(timer);
-      if (active?.channel === channel) active = undefined;
+      if (active?.channels === channels) active = undefined;
+      for (const entry of channels.values()) entry.disconnect();
       await server.close();
     }
   }
@@ -318,7 +439,7 @@ export function createOr3ChannelPlugin({
   async function send(context) {
     const { to, text, mediaUrl, deliveryQueueId, deliveryPartIndex, preparedMessageId } = context;
     if (!active) throw new Or3ChannelError("not_connected", "The OR3 channel is not running.");
-    const { channel, media } = active;
+    const { channel, agentId, media } = await active.outbound(context);
     if (mediaUrl && !(media && loadFile)) throw new Or3ChannelError("invalid_request", "This OpenClaw version cannot send files to OR3.");
     // Newer gateways give most deliveries no ID, and never repeat one that may have been sent.
     // This one is stored before it is reported as sent, so a new ID cannot make a second message.

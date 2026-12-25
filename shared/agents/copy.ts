@@ -36,6 +36,30 @@ export function agentStatusLabel(
     }
 }
 
+/** Beside an agent's name in a list, so it doesn't repeat the name. */
+export const COULDNT_ADD = 'Couldn’t add it.';
+export function addFailure({ code, error }: { code?: string; error: string }): string {
+    switch (code) {
+        case 'agent_offline': return 'It’s offline. Start it, then try again.';
+        case 'needs_auth': return 'Sign in to it, then try again.';
+        case 'host_paused': return 'OR3 is paused. Resume it, then try again.';
+        default: return error;
+    }
+}
+
+const agents = (count: number) => count === 1 ? '1 agent' : `${count} agents`;
+export const agentListCopy = {
+    count: agents,
+    more: (count: number, product: string) => `${count} more in ${product}`,
+    /** The one button of the list. `only` is the name when a single agent is ticked. */
+    add: (count: number, only?: string) => count === 1 && only ? `Add ${only}` : count ? `Add ${agents(count)}` : 'Add agents',
+    adding: (count: number) => `Adding ${agents(count)}…`,
+    added: (count: number, failed: number) => [
+        count ? `Added ${agents(count)}.` : '',
+        failed ? `Couldn’t add ${agents(failed)}.` : '',
+    ].filter(Boolean).join(' '),
+};
+
 type BannerActionId = 'retry' | 'reconnect' | 'check' | 'acknowledge' | 'sign_in' | 'cancel_sign_in' | 'remove_attachment' | 'resume';
 
 export interface BannerCopy {

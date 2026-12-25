@@ -32,6 +32,7 @@ import { useAgentSession } from '~/composables/agents/useAgentSession';
 import { useAgentNavigation } from '~/composables/agents/useAgentNavigation';
 import { useAgentThreadIsolation } from '~/composables/agents/useAgentThreadIsolation';
 import { ensureUiMessage } from '~/utils/chat/uiMessages';
+import { agentName } from '~~/shared/agents/names';
 
 defineOptions({ inheritAttrs: false });
 const { $theme } = useNuxtApp();
@@ -43,6 +44,7 @@ const session = useAgentSession();
 const linked = useLinkedDevice();
 const { openAgentThread, started } = useAgentNavigation();
 const { thread, binding, turn, working, approvals, replyable } = useAgentThreadIsolation(() => props.recordId ?? undefined);
+const name = computed(() => binding.value ? agentName(binding.value) : '');
 const composer = ref<InstanceType<typeof ChatInputDropper>>();
 const container = ref<HTMLElement>();
 const { width, height } = useObservedElementSize(container);
@@ -148,7 +150,7 @@ const replyKeys = computed(() => {
     }
     return keys;
 });
-const waitingFor = computed(() => !approvals.value.length ? undefined : binding.value?.displayName +
+const waitingFor = computed(() => !approvals.value.length ? undefined : name.value +
     (approvals.value.some(({ kind }) => kind === 'approval') ? ' needs your permission' : ' has a question'));
 /** A closed question leaves one line behind. An answer sent as a message, and Stop, already speak for themselves. */
 const closed = computed(() => session.state.approvals.filter(a => a.threadId === thread.value?.id && a.kind === 'question' &&
@@ -168,8 +170,7 @@ const rows = computed<Row[]>(() => {
     return [...result, ...approvals.value.map(requestRow)];
 });
 const announcement = computed(() => {
-    const name = binding.value?.displayName;
-    return waitingFor.value || (waiting.value ? progress.value || `Waiting for ${name}` : '');
+    return waitingFor.value || (waiting.value ? progress.value || `Waiting for ${name.value}` : '');
 });
 /** A typed "yes" only counts for a request the owner can see. On a small screen the end of it is enough. */
 function showRequest(approvalId: string) {
@@ -315,8 +316,8 @@ watch(() => last.value?.id, (id, previous) => {
         <template v-if="thread && binding">
             <header class="flex justify-center px-4 py-2.5">
                 <div class="agent-name">
-                    <AgentAvatar :agent-key="binding.agentKey" size="sm" :sleeping="!presence.online" />
-                    <span class="truncate">{{ binding.displayName }}</span>
+                    <AgentAvatar :agent-key="binding.agentKey" :avatar="binding.avatar" size="sm" :sleeping="!presence.online" />
+                    <span class="truncate">{{ name }}</span>
                     <span v-if="waiting && progress && progress !== 'Thinking'"
                         class="max-w-[40cqw] truncate text-xs font-normal text-(--md-on-surface-variant)"
                         :title="progress">{{ progress }}</span>
@@ -346,7 +347,7 @@ watch(() => last.value?.id, (id, previous) => {
                         <span class="truncate">{{ request.summary }}</span>
                         <span class="shrink-0">{{ closedAs(request) }}</span>
                     </p>
-                    <AgentApprovalCard v-else-if="request" class="agent-request" :approval="request" :agent-name="binding.displayName"
+                    <AgentApprovalCard v-else-if="request" class="agent-request" :approval="request" :agent-name="name"
                         :draft="request.kind === 'question' ? session.answerDraft(request.approvalId) : undefined"
                         :busy="Boolean(session.state.deciding[request.approvalId])"
                         :error="session.state.decisionErrors[request.approvalId]"
@@ -389,7 +390,7 @@ watch(() => last.value?.id, (id, previous) => {
             </div>
             <div v-else class="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 px-4" :style="{ paddingBottom: inputHeight + 'px' }">
                 <template v-if="!working">
-                    <p class="max-w-full truncate text-xl font-medium">Message {{ binding.displayName }}</p>
+                    <p class="max-w-full truncate text-xl font-medium">Message {{ name }}</p>
                     <AgentFolderControl :thread="thread" :binding="binding" />
                 </template>
             </div>

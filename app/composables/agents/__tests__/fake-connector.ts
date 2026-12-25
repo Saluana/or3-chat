@@ -145,6 +145,7 @@ export function fakeConnector(options: { binding?: AgentBinding; threads?: Agent
             const reply = replies.get(`${method} ${path}`);
             if (reply) return (await reply(body, signal)) as T;
             if (path === '/api/state') return structuredClone(snapshot) as T;
+            if (path === '/api/catalog/detect') return structuredClone({ catalog: snapshot.catalog }) as T;
             if (method === 'GET' && path.endsWith('/messages')) return structuredClone(detail) as T;
             if (method === 'POST' && path.endsWith('/messages')) {
                 return { turn: { requestId: 'server-1', state: 'agent_accepted' } } as T;

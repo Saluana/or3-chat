@@ -35,10 +35,12 @@ async function until(check: () => unknown, what: string) {
 
 /** Sessions, transcripts and a model that only knows what is in its session. */
 function fakeGateway() {
+  const agents = [{ id: 'main', name: 'Office' }]
   const sessions = new Map<string, Array<Record<string, any>>>()
   const sends: Array<Record<string, any>> = []
   let messages = 0
   const request = async (method: string, params: any) => {
+    if (method === 'agents.list') return { agents }
     const transcript = sessions.get(params.sessionKey)
     if (method === 'sessions.create') {
       sessions.set(params.key, sessions.get(params.key) ?? [])
@@ -64,7 +66,7 @@ function fakeGateway() {
     if (method === 'agent.wait') return { status: 'ok' }
     throw new Error(`unexpected gateway method ${method}`)
   }
-  return { sessions, sends, request }
+  return { agents, sessions, sends, request }
 }
 
 test('briefings, replies and turn completion cross the loopback link, one chat at a time', async (t) => {
@@ -178,6 +180,19 @@ test('briefings, replies and turn completion cross the loopback link, one chat a
   const transcripts = [...gateway.sessions.values()].map((entries) => JSON.stringify(entries))
   assert.equal(transcripts.length, 2)
   assert.ok(transcripts.every((entries) => entries.includes('NB-') !== entries.includes('PS-')), 'no shared context')
+
+  // A new agent in the same gateway gets its own credential and can use the same destination name.
+  gateway.agents.push({ id: 'research', name: 'Lab' })
+  await post('catalog/detect', {})
+  const added = await post('bindings', { agentKey: 'openclaw', profileId: 'default/research' })
+  const { binding: lab } = (await added.json()) as { binding: AgentBinding }
+  assert.equal(lab.displayName, 'Lab')
+  await channel.outbound.sendText({ agentId: 'research', to: 'north-beach', text: 'Lab briefing', deliveryQueueId: 'lab-1' })
+  await until(() => store.listThreads(owner).length === 3, 'the second agent’s briefing')
+  const labThread = store.listThreads(owner).find(t => t.bindingId === lab.id)!
+  assert.equal(labThread.channelConversationId, 'north-beach')
+  assert.deepEqual(store.listMessages(owner, labThread.id).map(m => m.content), ['Lab briefing'])
+  assert.equal(await ask('pine-street', 2), 'The oldest invoice is #PS-8811.')
 })
 
 test('describe advertises media and an events read has its own cancellable timeout', async t => {

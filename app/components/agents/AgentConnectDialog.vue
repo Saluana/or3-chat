@@ -4,9 +4,7 @@ import { until } from '@vueuse/core';
 import AppModal from '~/components/ui/AppModal.vue';
 import { useAgentAccess } from '~/composables/agents/useAgentAccess';
 import { useAgentSession } from '~/composables/agents/useAgentSession';
-import { detectedCardId, type DetectedAgentCard } from '~~/shared/agents/types';
-import { agentPresence } from './agent-presence';
-import AgentConnectCard from './AgentConnectCard.vue';
+import AgentConnectList from './AgentConnectList.vue';
 import AgentListSkeleton from './AgentListSkeleton.vue';
 import DesktopAgentList from '~/features/desktop/DesktopAgentList.vue';
 import { desktopBridge } from '~/features/desktop/shell';
@@ -21,26 +19,23 @@ const access = useAgentAccess();
 const inApp = !!desktopBridge();
 const unreachable = computed(() => ['reconnecting', 'idle', 'disabled'].includes(session.state.status));
 const userEnabled = computed(() => session.state.host?.userEnabled === true);
+const found = computed(() => session.state.detected.length > 0);
 const enabling = ref(false);
-const { busyCard, errors, connect, openChat: openBinding, signIn, checkAgain } = useAgentCardActions(openThread);
+const actions = useAgentCardActions(openThread);
+const { errors } = actions;
 
 watch(() => props.open, (open) => {
     if (open) {
         errors.value = {};
-        if (access.visible.value) void session.connect();
+        actions.closeList();
+        if (access.visible.value) void look();
     }
 }, { immediate: true });
 
-const rank = (card: DetectedAgentCard) => card.agentKey === 'simulated' ? 3 : card.connectedBindingId ? 2 :
-    card.status === 'missing_prerequisite' ? 1 : 0;
-/** Ready to connect first, then one step away, then linked ones to open. The practice agent is always last. */
-const cards = computed(() => session.state.detected.map(card => {
-    const binding = session.state.bindings.find(b => b.agentKey === card.agentKey && b.profileId === card.profileId);
-    return {
-        ...card, connectedBindingId: binding?.id,
-        presence: binding && agentPresence(session.state, binding),
-    };
-}).sort((a, b) => rank(a) - rank(b)));
+/** Looks again each time, so an agent made since is offered. What is already known stays on screen meanwhile. */
+async function look() {
+    if (await session.connect() && !inApp) await session.rescan();
+}
 
 function openThread(threadId: string) {
     emit('open-thread', threadId);
@@ -93,10 +88,10 @@ async function enable() {
                 <p v-if="session.state.detection === 'unavailable'" role="alert" class="agent-connect__muted">
                     The connector couldn’t check which agents are installed.
                 </p>
-                <p v-else-if="!cards.length" class="agent-connect__muted">
+                <p v-else-if="!found" class="agent-connect__muted">
                     No agents here yet. Install one, such as Hermes or Codex.
                 </p>
-                <label v-if="cards.length && !userEnabled" class="agent-connect__optin">
+                <label v-if="found && !userEnabled" class="agent-connect__optin">
                     <span class="min-w-0 flex-1">
                         <span class="block font-medium">Turn on Agents</span>
                         <span class="agent-connect__muted">Experimental. Nothing is connected yet.</span>
@@ -104,15 +99,7 @@ async function enable() {
                     <USwitch aria-label="Turn on Agents (Experimental)" :model-value="false" :disabled="enabling"
                         @update:model-value="enable" />
                 </label>
-                <div v-if="cards.length">
-                    <AgentConnectCard v-for="card in cards" :key="detectedCardId(card)" :card="card" :presence="card.presence"
-                        :user-enabled="userEnabled" :busy="enabling || busyCard === detectedCardId(card)"
-                        :error="errors[detectedCardId(card)]" @connect="connect(card)"
-                        :signing-in="session.state.signingIn === detectedCardId(card)"
-                        :manual-sign-in="session.state.manualSignIn[detectedCardId(card)]"
-                        @sign-in="signIn(card)" @cancel-sign-in="session.cancelSignIn()"
-                        @check-again="checkAgain(card)" @open-chat="openBinding" />
-                </div>
+                <AgentConnectList v-if="found" :actions="actions" :user-enabled="userEnabled" :busy="enabling" @sign-in="actions.signIn" />
                 <p class="agent-connect__muted flex flex-wrap items-center gap-x-1">
                     Don’t see your agent?
                     <UButton color="neutral" variant="link" size="sm" class="px-1" @click="session.rescan()">Check again</UButton>

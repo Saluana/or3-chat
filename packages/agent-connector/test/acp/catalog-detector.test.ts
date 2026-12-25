@@ -186,6 +186,7 @@ describe('local agent detector', () => {
 
         assert.equal(card(cards, 'hermes').connectButtonLabel, 'Connect Hermes (default) on Office Mac');
         assert.equal(card(cards, 'hermes', 'work').connectButtonLabel, 'Connect Hermes (work) on Office Mac');
+        assert.equal(card(cards, 'hermes', 'work').signIn?.displayCommand, 'hermes -p work model');
         assert.equal(card(cards, 'codex', 'client').status, 'missing_prerequisite');
         assert.equal(cards.filter((c) => c.agentKey === 'codex').length, 2);
         assert.equal(card(cards, 'openclaw').status, 'ready');
@@ -200,6 +201,27 @@ describe('local agent detector', () => {
         assert.equal(hermes.billingAccountSummary, 'Managed by your agent · Hermes configured provider');
         assert.match(card(cards, 'codex').effectiveAccessSummary, /inherits its own workspace permissions/);
         assert.equal(hermes.workingDirectory.path, getDefaultWorkspaceDir(home));
+    });
+
+    it('reads only a small, plain Hermes profile name from the profile itself', () => {
+        const file = path.join(home, '.hermes', 'profiles', 'work', 'profile.yaml');
+        const name = () => card(detect(), 'hermes', 'work').agentName;
+        write(file, "description: notes\ndisplay_name: 'Sam''s assistant'\n");
+        assert.equal(name(), "Sam's assistant");
+        write(file, 'display_name: Studio # owner label');
+        assert.equal(name(), 'Studio');
+        write(file, 'display_name: "R\\u00e9sum\\u00e9"');
+        assert.equal(name(), 'Résumé');
+        for (const text of ['  display_name: nested', 'display_name: !tag unsafe', 'display_name: "a\\nb"',
+            'display_name: "a\\u202eb"', 'display_name: first\ndisplay_name: second', 'display_name: ' + 'x'.repeat(81),
+            'display_name: Too large\n' + 'x'.repeat(16384)]) {
+            write(file, text);
+            assert.equal(name(), undefined);
+        }
+        fs.unlinkSync(file);
+        write(path.join(home, 'elsewhere'), 'display_name: Outside');
+        fs.symlinkSync(path.join(home, 'elsewhere'), file);
+        assert.equal(name(), undefined);
     });
 
     it('uses one plain button when there is one profile', () => {

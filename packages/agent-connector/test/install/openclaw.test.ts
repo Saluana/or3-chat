@@ -123,6 +123,17 @@ describe('adding OR3 to OpenClaw', () => {
         assert.equal(await openclaw.plan(new AbortController().signal), undefined);
     });
 
+    it('offers one update for the older bundled channel with the same version', async () => {
+        setUp();
+        const openclaw = installer();
+        await run(openclaw);
+        const file = path.join(dir(), 'extensions', 'or3-runs', 'package.json');
+        const pkg = JSON.parse(fs.readFileSync(file, 'utf8')) as { files: string[] };
+        write(file, JSON.stringify({ ...pkg, files: pkg.files.filter((f: string) => f !== 'src/agents.js') }));
+        assert.equal((await run(openclaw)).plan.kind, 'update');
+        assert.equal(await openclaw.plan(new AbortController().signal), undefined);
+    });
+
     it('restarts the gateway only when the plan said so', async () => {
         setUp();
         box.env.OPENCLAW_GATEWAY_PORT = String(openPort);

@@ -2,6 +2,7 @@
 import { computed, nextTick, ref, watch } from 'vue';
 import { useAgentThreadIsolation } from '~/composables/agents/useAgentThreadIsolation';
 import { useThemeOverrides } from '~/composables/useThemeResolver';
+import { agentName } from '~~/shared/agents/names';
 import './agent-rows.css';
 
 const props = defineProps<{ threadId: string; disabled?: boolean; settings?: boolean }>();
@@ -83,7 +84,7 @@ async function apply() {
                 <div v-else class="space-y-3 p-3" @keydown.esc.prevent.stop="candidate = ''">
                     <h3 class="font-medium">Switch to {{ pending.label }}?</h3>
                     <p class="text-(--md-on-surface-variant)">{{ pending.description || 'This changes what the agent can do in this session.' }}</p>
-                    <p class="wrap-anywhere text-xs text-(--md-on-surface-variant)">{{ binding?.displayName }} · {{ binding?.workingDirectory.path }}</p>
+                    <p class="wrap-anywhere text-xs text-(--md-on-surface-variant)">{{ binding && agentName(binding) }} · {{ binding?.workingDirectory.path }}</p>
                     <div class="flex justify-end gap-2">
                         <UButton type="button" size="sm" color="neutral" variant="ghost" data-cancel
                             :disabled="busy" @click="candidate = ''">Cancel</UButton>

@@ -24,6 +24,7 @@ import {
     isSafeErrorCode,
 } from '../contracts/index.ts';
 import { decisionPreview } from '../contracts/decision-preview.ts';
+import { profileDisplayName } from '../catalog/reviewed-catalog.ts';
 import { ChannelRecords } from './channel-records.ts';
 import { requireCondition as check, type StoreOptions } from './host-store.ts';
 export type { StoreOptions, HostState } from './host-store.ts';
@@ -120,8 +121,9 @@ export class JournalStore extends ChannelRecords {
     bindingIds(ownerId: string) {
         return this.all('SELECT id FROM agent_bindings WHERE owner_id=?', ownerId).map((r) => String(r.id));
     }
+    /** In the order they were asked for, so a new one goes last wherever they are listed. */
     listBindings(ownerId: string) {
-        return this.bindingIds(ownerId).map((id) => this.getBinding(ownerId, id));
+        return this.bindingIds(ownerId).map((id) => this.getBinding(ownerId, id)).sort((a, b) => a.createdAt - b.createdAt);
     }
     getBinding(ownerId: string, id: string) {
         const row = this.get('SELECT payload FROM agent_bindings WHERE owner_id=? AND id=?', ownerId, id);
@@ -1517,6 +1519,7 @@ export class JournalStore extends ChannelRecords {
         const items: NeedsYouItem[] = [];
         const bindings = this.listBindings(ownerId);
         for (const binding of bindings) {
+            binding.displayName = profileDisplayName(binding);
             const base = { bindingId: binding.id, agentName: binding.displayName, hostName: binding.hostName };
             if (binding.status === 'needs_auth')
                 items.push({

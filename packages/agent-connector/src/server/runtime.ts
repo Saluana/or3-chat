@@ -51,7 +51,7 @@ export interface AdapterRuntime {
     /** Stops the conversation's work before it is deleted, and optionally deletes the agent's copy. */
     removeThread?(binding: AgentBinding, thread: AgentThread, deleteAgentCopy: boolean): Promise<void>;
     signIn?(agentKey: string, profileId: string, signal: AbortSignal): Promise<void>;
-    detectCatalog(): MaybePromise<DetectedAgentCard[]>;
+    detectCatalog(mode?: 'state' | 'rescan'): MaybePromise<DetectedAgentCard[]>;
     pauseBinding(bindingId: string): MaybePromise<void>;
     resumeBinding(bindingId: string): MaybePromise<AgentBinding['capabilities'] | void>;
     reconnectBinding(bindingId: string): MaybePromise<AgentBinding['capabilities'] | void>;

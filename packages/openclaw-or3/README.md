@@ -34,19 +34,28 @@ entered.
 The plugin listens on `127.0.0.1` on a random port and writes that address and a
 new secret to `<OpenClaw state directory>/or3-channel/peer.json`, readable only
 by your user. The connector reads that file; the Gateway token is never shared.
-The delivery queue is stored beside it in `queue.json`, which holds unsent
-message text.
+The original primary agent keeps its `instance-id`, delivery queue (`queue.json`)
+and files beside it. Other agents have their own copies under
+`or3-channel/agents/<agent-id>/`. Each queue contains a credential and unsent
+message text. Keep these owner-only files private.
 
 - Each OR3 chat has its own OpenClaw session. Connecting is refused unless
   OpenClaw itself files two test chats under two separate sessions.
   `channels.or3.sessionMode` can only be `per-conversation`: OpenClaw's `main`,
   `per-peer` and `per-channel-peer` scopes can share one memory between chats.
-- The channel serves one agent, `plugins.entries.or3-runs.config.agentId`
-  (default `main`).
-- A scheduled briefing names its chat, for example
-  `--announce --channel or3 --to <conversation-id>`. A reminder set from a chat
-  returns to that chat. It is stored before it is reported as sent, and retried
-  with the same ID with increasing delays while the connector is offline.
+- Connect once to choose from up to 64 agents listed by the gateway. Each has
+  its own binding, conversations, permissions and queue. The primary agent is
+  `plugins.entries.or3-runs.config.agentId` (default `main`). Existing connections
+  keep using that agent. If OpenClaw removes an agent, OR3 stops serving it and
+  keeps its queue. When the gateway starts, every available agent resumes its
+  pending work without waiting for the connector.
+- A scheduled briefing names its agent and chat, for example
+  `--agent research --announce --channel or3 --to <conversation-id>`. A reminder
+  set from a chat returns to that chat. With several agents, if OpenClaw omits
+  the agent, the conversation must already identify exactly one agent. OR3
+  refuses ambiguous destinations. OR3 saves each message before reporting it as
+  sent and retries with the same ID at increasing intervals while the connector
+  is offline.
   Integrations calling the channel contract directly must pass the job's `runId`
   or their own `eventId`.
 - You can also write first in a new chat.
@@ -69,7 +78,7 @@ message text.
   histories and is not sent as an answer.
 - Files can total 5 MB per message, up to 16 files. A file from the agent that
   does not fit, or cannot be read, is named in the message instead. Files in a
-  scheduled message are kept in `or3-channel/files` until they are delivered.
+  scheduled message are kept in the agent's `files` folder until delivery.
 - The model and thinking level apply to that chat only. Opening the pickers does
   not create a session in OpenClaw.
 
@@ -86,6 +95,25 @@ such requests are refused as before.
 
 Questions from the agent use a separate connection that can answer questions and
 nothing else.
+
+### Local agent discovery
+
+The authenticated connector posts `{}` to `/or3-channel/v1/agents`. The result
+contains an `agents` array with `id`, `primary`, and optional `name` and `avatar`.
+The primary appears first when present. The rest follow the gateway's order.
+The plugin accepts only inline PNG, JPEG or WebP bytes returned by OpenClaw.
+It never downloads pictures. When the SDK supports resizing, it makes a
+96-pixel thumbnail. Data URLs over 64 KiB are omitted.
+
+Other operations take an optional `agentId` in the JSON body. Omitting it
+selects the primary. An unavailable agent returns `agent_offline`. The
+`describe` response identifies the selected agent before pairing.
+
+Run `npm test` for the local suite. To include the two-agent gateway test,
+set `OR3_TEST_OPENCLAW` to the absolute path of an installed `openclaw.mjs`.
+The test starts a separate loopback gateway with temporary state and a
+scripted local model. It checks discovery, avatar isolation, a reply from
+each agent and a scheduled briefing to a chat name shared by both agents.
 
 ### Commands
 

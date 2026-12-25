@@ -4,11 +4,11 @@
  * Add agent dialog. The order never changes, so a row doesn't move under the pointer as it installs.
  */
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
+import { until } from '@vueuse/core';
 import { useAgentSession } from '~/composables/agents/useAgentSession';
 import { useAgentAccess } from '~/composables/agents/useAgentAccess';
-import AgentConnectCard from '~/components/agents/AgentConnectCard.vue';
+import AgentConnectList from '~/components/agents/AgentConnectList.vue';
 import AgentListSkeleton from '~/components/agents/AgentListSkeleton.vue';
-import { agentPresence } from '~/components/agents/agent-presence';
 import { detectedCardId, type DetectedAgentCard } from '~~/shared/agents/types';
 import { useAgentCardActions } from './useAgentCardActions';
 import { useInstalls } from './useInstalls';
@@ -18,31 +18,43 @@ const emit = defineEmits<{ 'open-thread': [threadId: string] }>();
 
 const session = useAgentSession();
 const access = useAgentAccess();
-const { busyCard, errors, connect, openChat, signIn, checkAgain } = useAgentCardActions(id => emit('open-thread', id));
+const actions = useAgentCardActions(id => emit('open-thread', id));
+const { busyCard, errors, connect, openList, signIn } = actions;
 
-const cards = computed(() => session.state.detected
-    .filter(card => card.agentKey !== 'simulated')
-    .map(card => {
-        const binding = session.state.bindings.find(b => b.agentKey === card.agentKey && b.profileId === card.profileId);
-        return { ...card, connectedBindingId: binding?.id, presence: binding && agentPresence(session.state, binding) };
-    }));
+const cards = computed(() => session.state.detected.filter(card => card.agentKey !== 'simulated'));
+const ready = computed(() => session.state.status === 'ready');
+/** An agent made since the last look is offered too. What is already known stays on screen meanwhile. */
+void until(ready).toBe(true).then(() => session.rescan());
+
+/** Installers know only the product, so its news is shown on the row whose button was pressed. */
+const pressed = ref<Record<string, string>>({});
+const rowOf = (agentKey: string) => {
+    const own = cards.value.filter(card => card.agentKey === agentKey).map(detectedCardId);
+    return own.find(id => id === pressed.value[agentKey]) ?? own[0] ?? agentKey;
+};
+const byRow = <T,>(news: Record<string, T>) => Object.fromEntries(Object.entries(news).map(([agentKey, item]) => [rowOf(agentKey), item]));
 
 /** Agents whose button said Connect: once their part is added, connect without asking again. */
 const connectAfter = new Set<string>();
 const { installs, errors: installErrors, start, cancel } = useInstalls(async state => {
-    if (state.phase === 'failed') return void connectAfter.delete(state.agentKey);
+    const { agentKey, phase } = state;
+    if (phase === 'failed') return void connectAfter.delete(agentKey);
     // The row still shows the old button until the agents are looked at again, so it spins meanwhile.
-    const before = cards.value.find(item => item.agentKey === state.agentKey);
-    if (before) busyCard.value = detectedCardId(before);
+    busyCard.value = rowOf(agentKey);
     await session.rescan();
     busyCard.value = null;
-    const card = cards.value.find(item => item.agentKey === state.agentKey && item.status === 'ready' && !item.connectedBindingId);
-    if (connectAfter.delete(state.agentKey) && state.phase === 'ready' && card) await connect(card);
+    if (!connectAfter.delete(agentKey) || phase !== 'ready') return;
+    const waiting = cards.value.filter(card => card.agentKey === agentKey && card.status === 'ready' &&
+        !session.state.bindings.some(b => b.agentKey === agentKey && b.profileId === card.profileId));
+    // It may turn out to have several agents, and which to add is the person's choice.
+    if (waiting.length > 1) openList(agentKey);
+    else if (waiting[0]) await connect(waiting[0]);
 });
 
 async function install(card: DetectedAgentCard, thenConnect: boolean) {
     // Installed and only signed out: "Try again" means sign in. OpenClaw signs in inside its own installer.
     if (!thenConnect && card.recoveryAction?.kind === 'sign_in' && card.agentKey !== 'openclaw') return finishSignIn(card);
+    pressed.value[card.agentKey] = detectedCardId(card);
     if (thenConnect) connectAfter.add(card.agentKey);
     delete errors.value[detectedCardId(card)];
     await start(card.agentKey);
@@ -50,6 +62,7 @@ async function install(card: DetectedAgentCard, thenConnect: boolean) {
 
 /** A finished install line has nothing more to say once someone has signed in. */
 async function finishSignIn(card: DetectedAgentCard) {
+    pressed.value[card.agentKey] = detectedCardId(card);
     if (await signIn(card) && installs.value[card.agentKey]) await cancel(card.agentKey);
 }
 
@@ -98,7 +111,6 @@ async function takeControl() {
     takingOver.value = false;
 }
 
-const ready = computed(() => session.state.status === 'ready');
 const stuck = computed(() => !ready.value && (slow.value || session.state.status === 'reconnecting' || session.state.status === 'unavailable'));
 function retry() {
     slow.value = false;
@@ -128,17 +140,9 @@ function retry() {
             <p v-else-if="!cards.length" class="desktop-agents__line">
                 No agents here yet. <UButton color="neutral" variant="link" class="px-1" @click="session.rescan()">Check again</UButton>
             </p>
-            <div v-else>
-                <AgentConnectCard v-for="card in cards" :key="detectedCardId(card)" app :card="card" :presence="card.presence"
-                    :user-enabled="session.state.host?.userEnabled === true" :busy="busyCard === detectedCardId(card)"
-                    :error="installs[card.agentKey]?.phase === 'failed' ? undefined : errors[detectedCardId(card)] || installErrors[card.agentKey]"
-                    :install="installs[card.agentKey]"
-                    :signing-in="session.state.signingIn === detectedCardId(card)"
-                    :manual-sign-in="session.state.manualSignIn[detectedCardId(card)]"
-                    @connect="connect(card)" @open-chat="openChat" @sign-in="finishSignIn(card)"
-                    @cancel-sign-in="session.cancelSignIn()" @check-again="checkAgain(card)"
-                    @install="install(card, $event)" @cancel-install="cancel(card.agentKey)" />
-            </div>
+            <AgentConnectList v-else app :actions="actions" :user-enabled="session.state.host?.userEnabled === true"
+                :installs="byRow(installs)" :install-errors="byRow(installErrors)" @sign-in="finishSignIn"
+                @install="install" @cancel-install="cancel($event.agentKey)" />
         </template>
     </div>
 </template>

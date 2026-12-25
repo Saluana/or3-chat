@@ -29,6 +29,17 @@ describe('Home agent history', () => {
         expect(homeHistory([], list, profiles, '', false, true)).toMatchObject([{ online: false }, { online: false }]);
     });
 
+    it('shows each agent’s own name and picture', () => {
+        const avatar = 'data:image/png;base64,AAAA';
+        const claw = (profileId: string, displayName: string) =>
+            agentBinding({ id: profileId, agentKey: 'openclaw', profileId, displayName, avatar });
+        const agents = [claw('default/research', 'Research'), claw('default/r2', 'Research'), agentBinding({ id: 'old', profileId: 'work' })];
+        const list = agents.map(({ id }, index) => agentThread({ id, bindingId: id, title: 'Topic', updatedAt: 9000 - index }));
+        expect(homeHistory([], list, agents, '', false)).toMatchObject([
+            { agentName: 'Research · research', avatar }, { agentName: 'Research · r2', avatar }, { agentName: 'Hermes · work' },
+        ]);
+    });
+
     it('finds older conversations by agent or title and excludes empty, archived and unlinked threads', () => {
         const list = [...threads, agentThread(), agentThread({ archived: true, updatedAt: 99 }),
             agentThread({ bindingId: 'gone', updatedAt: 99 })];

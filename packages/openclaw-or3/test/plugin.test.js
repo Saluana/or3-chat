@@ -100,6 +100,7 @@ function gateway(history = []) {
   const calls = [];
   const request = async (method, params) => {
     calls.push([method, params]);
+    if (method === "agents.list") return { agents: [{ id: "main" }] };
     if (method === "sessions.create") return { ok: true, key: params.key };
     if (method === "chat.inject") {
       history.push({ role: "assistant", content: [{ type: "text", text: params.message }], __openclaw: { id: "m1" } });

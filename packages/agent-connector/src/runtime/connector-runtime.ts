@@ -4,7 +4,11 @@ import { createServer, type Server } from 'node:http';
 import type { AgentAdapter, AdapterEvent, ConnectionStatus } from '../adapters/types.ts';
 import type { SimulatedAdapterOptions } from '../adapters/simulated/simulated-adapter.ts';
 import type { OpenClawChannelAdapter, OpenClawChannelPeer, ChannelNotice } from '../adapters/channel/index.ts';
-import type { DetectLocalAgentsOptions } from '../catalog/index.ts';
+import { listLocalChannelAgents } from '../adapters/channel/local-channel-peer.ts';
+import {
+    detectLocalAgents, openClawCards, parseOpenClawAgents, type DetectLocalAgentsOptions, type OpenClawAgent,
+} from '../catalog/detector.ts';
+import { PROFILE_ID_PATTERN, profileDisplayName } from '../catalog/reviewed-catalog.ts';
 import {
     safeErrors,
     isSafeErrorCode,
@@ -44,6 +48,7 @@ export interface ConnectorRuntimeOptions {
     channelPeer?: (
         profileId: string,
         callbackOrigin: string,
+        options?: { homeDir?: string; agentId?: string },
     ) => Promise<OpenClawChannelPeer> | OpenClawChannelPeer;
     notifyChannel?: (notice: ChannelNotice) => Promise<void>;
     /** Replaces the native folder dialog. Its answer is still checked. */
@@ -152,8 +157,10 @@ export class ConnectorRuntime implements AdapterRuntime {
     #starting?: Promise<OpenClawChannelAdapter>;
     #closed = false;
     #notifying = false;
+    #lastAsked = 0;
     #retry?: NodeJS.Timeout;
     #peerFactory?: ConnectorRuntimeOptions['channelPeer'];
+    #agentLists = new Map<string, { expires: number; result: Promise<OpenClawAgent[]>; last: OpenClawAgent[] }>();
     constructor(options: ConnectorRuntimeOptions) {
         this.#options = options;
         this.#peerFactory = options.channelPeer;
@@ -176,18 +183,48 @@ export class ConnectorRuntime implements AdapterRuntime {
         const bindings = await this.channelPersistence.listBindings();
         if (bindings.some((b) => b.ownerId === this.ownerId && b.revokedAt === undefined)) await this.channel();
     }
-    async detectCatalog(): Promise<DetectedAgentCard[]> {
-        const { detectLocalAgents } = await import('../catalog/index.ts');
-        return detectLocalAgents({ ...this.#options.detection, hostName: this.store.getHostState().hostName }).map(
-            (card) =>
-                card.protocol === 'channel' && card.status === 'ready' && !this.#peerFactory
-                    ? {
-                          ...card,
-                          status: 'missing_prerequisite' as const,
-                          prerequisiteHint: 'Connect the local OpenClaw channel peer first.',
-                      }
-                    : card,
-        );
+    private get peerHome() {
+        const detection = this.#options.detection;
+        return detection?.homeDir ?? detection?.env?.HOME;
+    }
+    private agents(profileId: string, mode?: 'state' | 'rescan') {
+        const now = Date.now();
+        let entry = this.#agentLists.get(profileId);
+        if (mode === 'rescan' || !entry || entry.expires <= now) {
+            // An OpenClaw that is restarting still has the agents it had.
+            const last = entry?.last ?? [];
+            const result = listLocalChannelAgents(profileId, this.peerHome).then(parseOpenClawAgents).catch(() => last);
+            const next = { expires: now + 5000, result, last };
+            void result.then(agents => { next.last = agents; });
+            this.#agentLists.set(profileId, entry = next);
+        }
+        // Don't hold up the rest of the app: show what was there last time until the answer comes.
+        return mode === 'state' ? Promise.race([entry.result, delay(50, entry.last, { ref: false })]) : entry.result;
+    }
+    private async catalog(mode?: 'state' | 'rescan', product?: string) {
+        const cards = detectLocalAgents({ ...this.#options.detection, hostName: this.store.getHostState().hostName });
+        const groups = await Promise.all(cards.filter(c => product === undefined || c.agentKey === product).map(async card => {
+            if (card.protocol !== 'channel' || card.status !== 'ready') return [{ card }];
+            if (!this.#peerFactory) {
+                card.status = 'missing_prerequisite';
+                card.prerequisiteHint = 'Connect the local OpenClaw channel peer first.';
+                return [{ card }];
+            }
+            const agents = await this.agents(card.profileId, mode);
+            const connected = this.store.listBindings(this.ownerId).filter(b => b.agentKey === card.agentKey && b.status !== 'disconnected');
+            const entries = openClawCards(card, agents, connected.some(b => b.profileId === card.profileId));
+            // One that is connected keeps its card while OpenClaw can't say which agents it has.
+            for (const { profileId, displayName, avatar } of connected) {
+                if (!profileId.startsWith(card.profileId + '/') || entries.some(entry => entry.card.profileId === profileId)) continue;
+                const id = profileId.slice(card.profileId.length + 1);
+                entries.push({ expectedAgentId: id, card: { ...card, profileId, profileLabel: id, agentName: displayName, ...(avatar && { avatar }) } });
+            }
+            return entries;
+        }));
+        return groups.flat();
+    }
+    async detectCatalog(mode?: 'state' | 'rescan'): Promise<DetectedAgentCard[]> {
+        return (await this.catalog(mode)).map(({ card }) => card);
     }
     get channelOrigin() {
         const address = this.#listener?.address();
@@ -257,9 +294,13 @@ export class ConnectorRuntime implements AdapterRuntime {
             this.#notifying = false;
         }
     }
-    private async peer(profileId: string) {
+    private async peer(selection: string) {
         if (!this.#peerFactory || !this.channelOrigin) throw Error('agent_offline');
-        return this.#peerFactory(profileId, this.channelOrigin);
+        const [profileId, agentId, extra] = selection.split('/');
+        if (!profileId || !PROFILE_ID_PATTERN.test(profileId) || extra !== undefined ||
+            (agentId !== undefined && !PROFILE_ID_PATTERN.test(agentId))) throw Error('agent_offline');
+        const peer = await this.#peerFactory(profileId, this.channelOrigin, { homeDir: this.peerHome, agentId });
+        return { peer, agentId };
     }
     private async adapter(input: ConnectionRequest) {
         const existing = this.#adapters.get(input.id);
@@ -297,30 +338,38 @@ export class ConnectorRuntime implements AdapterRuntime {
         this.store.setBindingStatus(this.ownerId, id, status === 'disconnected' ? 'offline' : status);
     }
     async connect(input: ConnectionRequest): Promise<AgentBinding> {
-        const card = (await this.detectCatalog()).find(
-            (c) => c.agentKey === input.agentKey && c.profileId === input.profileId,
-        );
+        // Several are added at once and finish in any order. They keep the one they were asked for in.
+        const createdAt = this.#lastAsked = Math.max(this.store.now(), this.#lastAsked + 1);
+        const product = await this.catalog(undefined, input.agentKey);
+        const selected = product.find(({ card }) => card.profileId === input.profileId);
+        const card = selected?.card;
         if (!card || card.status !== 'ready')
             throw Error(card?.recoveryAction?.kind === 'sign_in' ? 'needs_auth' : 'agent_offline');
         const {
-            displayName,
             workingDirectory,
             effectiveAccessSummary,
             dataDestinationSummary,
             billingAccountSummary,
             protocol,
         } = card;
+        let displayName = card.displayName;
+        if (product.length > 1) {
+            if (card.agentName) displayName = card.agentName;
+            else if (card.agentKey === 'openclaw') displayName = card.profileId.split('/')[1] ?? displayName;
+            else displayName = profileDisplayName(card);
+        }
         let id = input.id,
             capabilities = card.capabilities;
         try {
             if (protocol === 'channel') {
                 const channel = await this.channel();
-                const peer = await this.peer(input.profileId);
+                const { peer, agentId } = await this.peer(input.profileId);
                 this.assertConnect(input);
                 const credential = await channel.connect({
                     ownerId: input.ownerId,
                     workspaceId: input.workspaceId,
                     peer,
+                    expectedAgentId: agentId ?? selected.expectedAgentId,
                 });
                 id = credential.bindingId;
                 const negotiated = (await this.channelPersistence.getBinding(id))!.capabilities;
@@ -345,6 +394,7 @@ export class ConnectorRuntime implements AdapterRuntime {
                 ...input,
                 id,
                 displayName,
+                ...(card.avatar && { avatar: card.avatar }),
                 protocol,
                 workingDirectory,
                 effectiveAccessSummary,
@@ -353,7 +403,7 @@ export class ConnectorRuntime implements AdapterRuntime {
                 schemaVersion: 1,
                 status: 'connected',
                 capabilities,
-                createdAt: this.store.now(),
+                createdAt,
                 lastContactAt: this.store.now(),
             };
         } catch (error) {
@@ -391,10 +441,10 @@ export class ConnectorRuntime implements AdapterRuntime {
                 const channel = await this.channel();
                 const binding = await this.channelPersistence.getBinding(id);
                 if (!binding) throw Error('agent_offline');
-                const peer = await this.peer(b.profileId);
+                const { peer, agentId } = await this.peer(b.profileId);
                 this.assertConnect(b);
                 this.stopWatching(id);
-                const { proactiveMessages, scheduling } = await channel.reconnect(binding, peer);
+                const { proactiveMessages, scheduling } = await channel.reconnect(binding, peer, agentId);
                 capabilities = { ...capabilities, proactiveMessages, scheduling, ...channel.capabilities(id) };
             } else {
                 if (b.status === 'needs_auth' || b.status === 'error') await this.pauseBinding(id);

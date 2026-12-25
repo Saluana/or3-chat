@@ -53,42 +53,46 @@ function authorized(header, secret) {
   return given.length === wanted.length && timingSafeEqual(given, wanted);
 }
 
-export async function startOr3PeerServer({ channel, directory, log }) {
+export async function startOr3PeerServer({ channel: single, route, listAgents, directory, log }) {
   const secret = randomBytes(32).toString("base64url");
   const operations = {
-    async describe({ callbackOrigin, features = [] }) {
+    async describe(channel, { callbackOrigin, features = [] }) {
       await channel.setCallbackOrigin(callbackOrigin, features);
       return channel.describe();
     },
-    async "resolve-session"({ bindingId, conversationId }) {
+    async "resolve-session"(channel, { bindingId, conversationId }) {
       return { sessionKey: await channel.resolveSessionKey({ bindingId, conversationId }) };
     },
-    async credential({ callbackOrigin, bindingId, token, authorizationGeneration }) {
-      await channel.setCallbackOrigin(callbackOrigin);
-      await channel.applyCredential({ bindingId, token, authorizationGeneration });
+    async credential(channel, { callbackOrigin, bindingId, token, authorizationGeneration }) {
+      if (typeof callbackOrigin !== "string" || typeof token !== "string" || !token || typeof bindingId !== "string" || !bindingId ||
+          (token.startsWith("or3ch.") && token.split(".")[1] !== bindingId)) {
+        throw new Or3ChannelError("unauthorized", "Invalid OR3 credential.");
+      }
+      // Claim this binding synchronously with the ownership check and callback change.
+      await channel.applyCredential({ bindingId, token, authorizationGeneration }, callbackOrigin);
       return {};
     },
     // Called once the connector has committed the binding as connected. It
     // refuses deliveries before that, so describe and credential send nothing.
-    async flush({ callbackOrigin }) {
+    async flush(channel, { callbackOrigin }) {
       await channel.setCallbackOrigin(callbackOrigin);
       const flushed = await channel.flushAfterReconnect();
       // Not awaited: an agent may still be working on an answer.
       void channel.resumeAnswers().catch(() => log?.warn?.("OR3 answer collection failed"));
       return flushed;
     },
-    reply: (body) => channel.deliverReply(body),
-    "reply-status": ({ bindingId, requestId }) => channel.lookupReply(bindingId, requestId),
-    approvals: ({ bindingId, requestId }) => ({
+    reply: (channel, body) => channel.deliverReply(body),
+    "reply-status": (channel, { bindingId, requestId }) => channel.lookupReply(bindingId, requestId),
+    approvals: (channel, { bindingId, requestId }) => ({
       ...channel.pendingApprovals({ bindingId, requestId }),
       questions: channel.pendingQuestions({ bindingId, requestId }),
     }),
-    decide: (body) => channel.decideApproval(body),
-    answer: (body) => channel.answerQuestion(body),
-    events: (body) => channel.readEvents(body),
-    stop: (body) => channel.stopReply(body),
-    settings: (body) => channel.chatSettings(body),
-    diagnostics: () => channel.diagnostics(),
+    decide: (channel, body) => channel.decideApproval(body),
+    answer: (channel, body) => channel.answerQuestion(body),
+    events: (channel, body) => channel.readEvents(body),
+    stop: (channel, body) => channel.stopReply(body),
+    settings: (channel, body) => channel.chatSettings(body),
+    diagnostics: (channel) => channel.diagnostics(),
   };
 
   const server = createServer({ requestTimeout: 60_000, headersTimeout: 10_000 }, async (req, res) => {
@@ -103,13 +107,16 @@ export async function startOr3PeerServer({ channel, directory, log }) {
       }
       if (!authorized(req.headers.authorization, secret)) return send(res, 401, { error: { code: "unauthorized" } });
       const name = req.url?.startsWith(OR3_PEER_PATH) ? req.url.slice(OR3_PEER_PATH.length) : "";
-      if (req.method !== "POST" || !Object.hasOwn(operations, name)) {
+      if (req.method !== "POST" || (!Object.hasOwn(operations, name) && !(name === "agents" && listAgents))) {
         return send(res, 404, { error: { code: "not_found" } });
       }
       if (!/^application\/json\b/iu.test(req.headers["content-type"] ?? "")) {
         return send(res, 400, { error: { code: "invalid_request" } });
       }
-      return send(res, 200, await operations[name](await readJson(req, name === "reply" ? MAX_REPLY_BYTES : MAX_BODY_BYTES)));
+      const body = await readJson(req, name === "reply" ? MAX_REPLY_BYTES : MAX_BODY_BYTES);
+      if (name === "agents") return send(res, 200, await listAgents());
+      const invoke = (channel) => operations[name](channel, body);
+      return send(res, 200, await (route ? route(name, body, invoke) : invoke(single)));
     } catch (error) {
       if (error instanceof Or3ChannelError) return send(res, 422, { error: { code: error.code } });
       // Message content and storage paths stay out of responses and logs.

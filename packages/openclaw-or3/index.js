@@ -74,6 +74,12 @@ export default {
         agentId,
         pluginId: "or3-runs",
         request: gatewayRequest,
+        resolveIdentity: (agentId) => gatewayRequest("agent.identity.get", { agentId }, ["operator.read"]),
+        resizeAvatar: async (buffer) => {
+          const sdk = await import("openclaw/plugin-sdk/media-runtime").catch(() => undefined);
+          if (!sdk?.resizeToJpeg) return buffer;
+          return sdk.resizeToJpeg({ buffer, maxSide: 96, quality: 82, withoutEnlargement: true, maxInputPixels: 16_000_000 });
+        },
         // Absent from older gateways, which then keep refusing such actions.
         connectApprovals: gatewayRuntime.createOperatorApprovalsGatewayClient && (async ({ onReady, onEvent }) => {
           const client = await gatewayRuntime.createOperatorApprovalsGatewayClient({

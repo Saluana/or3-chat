@@ -137,11 +137,17 @@ export function createOpenClawInstaller(options: InstallerOptions = {}, openclaw
 
     const pluginDir = path.join(stateDir, 'extensions', PLUGIN_ID);
 
-    /** Version of the OR3 plugin in this profile, when it is one OpenClaw copied in. */
-    function installedVersion(): string | undefined {
+    /** The OR3 plugin in this profile, when it is one OpenClaw copied in. */
+    function installedPlugin() {
         try {
             const file = path.join(pluginDir, 'package.json');
-            return String(JSON.parse(fs.readFileSync(file, 'utf8')).version);
+            const pkg = JSON.parse(fs.readFileSync(file, 'utf8')) as { name?: string; version?: string; files?: string[] };
+            // Both bundled builds use 0.1.0. Recognize the old package by its file
+            // list, leaving linked checkouts and unknown same-version builds alone.
+            const singleAgent = pkg.name === OPENCLAW_PLUGIN_PACKAGE && pkg.version === '0.1.0' &&
+                Array.isArray(pkg.files) && pkg.files.includes('src/peer-server.js') &&
+                !pkg.files.includes('src/agents.js') && fs.lstatSync(pluginDir).isDirectory();
+            return { version: String(pkg.version), singleAgent };
         } catch {
             return undefined;
         }
@@ -187,8 +193,8 @@ export function createOpenClawInstaller(options: InstallerOptions = {}, openclaw
                 note: `Your browser opens OpenClaw’s download page. OR3 waits, then adds its plugin. ${RESTART_IF_RUNNING_NOTE}`,
             };
         }
-        const version = installedVersion();
-        const outdated = !!version && compareVersions(version, OR3_OPENCLAW_VERSION) < 0;
+        const installed = installedPlugin();
+        const outdated = installed && (installed.singleAgent || compareVersions(installed.version, OR3_OPENCLAW_VERSION) < 0);
         const enabled = hasOpenClawChannel({ probe: nodeFsProbe }, { dir: path.dirname(configPath) });
         if (enabled && !outdated) return undefined;
         const restart = await gatewayRunning();
@@ -249,7 +255,7 @@ export function createOpenClawInstaller(options: InstallerOptions = {}, openclaw
             throw new InstallError('Finish setting up OpenClaw, then try again.');
         }
         const before = state();
-        const hadPlugin = installedVersion() !== undefined;
+        const hadPlugin = installedPlugin() !== undefined;
         const backup = path.join(root, 'backups', `openclaw-${new Date().toISOString().replaceAll(':', '-')}.json`);
         writeFileAtomic(backup, fs.readFileSync(configPath));
         const pluginBackup = hadPlugin ? backup.replace(/\.json$/, '-plugin') : undefined;

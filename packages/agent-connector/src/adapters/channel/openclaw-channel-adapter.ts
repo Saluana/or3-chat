@@ -86,9 +86,14 @@ export class OpenClawChannelAdapter {
   }
 
   /** Call from a trusted local action by the owner of this computer. */
-  async connect(input: { ownerId: string; workspaceId: string; peer: OpenClawChannelPeer }): Promise<ChannelCredential> {
+  async connect(input: {
+    ownerId: string; workspaceId: string; peer: OpenClawChannelPeer; expectedAgentId?: string
+  }): Promise<ChannelCredential> {
     const described = await input.peer.describe({ features: ['media'] })
     const identity = parseChannelIdentity(described.identity)
+    if (input.expectedAgentId !== undefined && identity.agentId !== input.expectedAgentId) {
+      throw new Error('agent_offline')
+    }
     const capabilities = parseChannelCapabilities(described.capabilities)
     // The bridge probes this resolver with two chats before it commits anything.
     const { code } = this.bridge.createEnrollment({
@@ -113,9 +118,11 @@ export class OpenClawChannelAdapter {
   async reconnect(
     binding: Pick<ChannelBinding, 'bindingId' | 'plugin'>,
     peer: OpenClawChannelPeer,
+    expectedAgentId?: string,
   ) {
     // No replies leave until this check passes, even if a port was attached before.
     this.detach(binding.bindingId)
+    if (expectedAgentId !== undefined && binding.plugin.agentId !== expectedAgentId) throw new Error('agent_offline')
     const described = await peer.describe({ features: ['media'] })
     const identity = parseChannelIdentity(described.identity)
     const capabilities = parseChannelCapabilities(described.capabilities)
