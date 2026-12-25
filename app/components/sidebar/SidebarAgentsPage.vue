@@ -22,6 +22,8 @@ import AgentThreadMenu from '~/components/agents/AgentThreadMenu.vue';
 import LinkedSidebar from '~/components/agents/link/LinkedSidebar.vue';
 import { dashboardOf } from '~/features/desktop/shell';
 import { useLinkedDevice } from '~/composables/agents/linked/useLinkedDevice';
+import CloudAgentRows from '~/components/agents/cloud/CloudAgentRows.vue';
+import { useCloudAgents, useCloudOffered } from '~/composables/agents/cloud/useCloudAgents';
 
 defineOptions({ name: 'sidebar-agents', inheritAttrs: false });
 const props = defineProps<{ sidebarQuery?: string }>();
@@ -33,13 +35,17 @@ const access = useAgentAccess();
 const state = session.state;
 /** Set when this browser is a device linked to the computer running the agents. */
 const linked = useLinkedDevice();
+const cloud = useCloudAgents();
+const cloudOffered = useCloudOffered();
+/** Only cloud agents are offered here: this site can't reach anyone's computer. */
+const cloudOnly = computed(() => cloudOffered.value && !access.trustedClient && !access.visible.value);
 /** Until it is linked, and while reading is locked, there is nothing of the computer's to list. */
-const nothingToList = computed(() => !!linked &&
-    (linked.saved === null || linked.linking.step !== 'ready' || state.readingLocked));
+const nothingToList = computed(() => cloud.state.agents.length > 0 || cloudOnly.value || (!!linked &&
+    (linked.saved === null || linked.linking.step !== 'ready' || state.readingLocked)));
 const { groups, previews, asks, messageText, draftTitle, summary, previewLine } = useAgentPreviews();
 const addOpen = ref(false);
 /** In a server's own page the Mac app shows its agents over the chats. */
-const addAgent = () => { if (linked?.showAgents) linked.showAgents(); else addOpen.value = true; };
+const addAgent = () => { if (linked?.showAgents && !cloudOffered.value) linked.showAgents(); else addOpen.value = true; };
 const expanded = ref(new Set<string>());
 const ready = computed(() => state.status === 'ready');
 /** The Mac app has no command to run. */
@@ -152,13 +158,13 @@ function toggleHistory(id: string) {
                         @click="linked?.showAgents?.()" />
                 </UTooltip>
                 <!-- A server's own page can't add an agent, so in the Mac app that happens on the agents page. -->
-                <UButton v-if="linked ? linked.showAgents : ready && !viewOnly" variant="ghost" size="sm" :icon="plus" class="theme-btn whitespace-nowrap bg-[color:var(--md-primary)]/5"
+                <UButton v-if="cloudOffered ? !viewOnly : linked ? linked.showAgents : ready && !viewOnly" variant="ghost" size="sm" :icon="plus" class="theme-btn whitespace-nowrap bg-[color:var(--md-primary)]/5"
                     aria-label="Add agent" data-add-agent @click="addAgent">Agent</UButton>
             </div>
         </div>
         <AgentConnectDialog v-if="addOpen" v-model:open="addOpen" @open-thread="openAgentThread($event, true)" />
         <div class="overflow-y-auto min-h-0 px-2 py-1">
-            <LinkedSidebar v-if="linked" />
+            <LinkedSidebar v-if="linked && !cloudOnly" />
             <p v-if="linked && ready && state.host?.paused" role="status" class="px-2 py-3 text-sm">
                 OR3 is paused on {{ linked.hostName }}. Resume it there.
             </p>
@@ -215,6 +221,7 @@ function toggleHistory(id: string) {
                     </div>
                 </div>
             </section>
+            <CloudAgentRows :query="query" />
             <AgentListSkeleton v-if="!rows.length && !nothingToList && state.status === 'connecting'" compact label="Connecting…" />
             <div v-else-if="!rows.length && !nothingToList" class="flex flex-col items-center text-center gap-3 mt-12 text-sm text-[color:var(--md-on-surface-variant)]">
                 <AgentAvatar agent-key="hermes" :sleeping="!ready || !state.host?.userEnabled || state.host.paused" />

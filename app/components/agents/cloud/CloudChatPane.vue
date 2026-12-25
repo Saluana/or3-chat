@@ -1,0 +1,269 @@
+<script setup lang="ts">
+/** One private chat with a cloud agent, in the same view as the other agent chats. */
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch, type ComponentPublicInstance, type Ref } from 'vue';
+import { useNuxtApp } from '#imports';
+import AgentAvatar from '~/components/agents/AgentAvatar.vue';
+import AgentChatSkeleton from '~/components/agents/AgentChatSkeleton.vue';
+import ChatMessage from '~/components/chat/ChatMessage.vue';
+import ChatScrollToBottom from '~/components/chat/ChatScrollToBottom.vue';
+import ChatTranscript from '~/components/chat/ChatTranscript.vue';
+import { chatBottomPadding, DEFAULT_INPUT_HEIGHT, innerInputContainerClass, inputWrapperClass } from '~/components/chat/message-layout';
+import { useChatViewport, useMessageArrival } from '~/components/chat/useChatViewport';
+import { useTranscriptMarkdown } from '~/components/chat/useTranscriptMarkdown';
+import { excessBytes, isWaiting, PATIENCE_MS, spokenTurns } from '~/composables/agents/cloud/cloudAgents';
+import { startWriting, useCloudAgents } from '~/composables/agents/cloud/useCloudAgents';
+import { useCachedViewActivity } from '~/composables/core/useCachedViewActivity';
+import { useObservedElementSize } from '~/composables/ui/useObservedElementSize';
+import { isMobile } from '~/state/global';
+import { getComposerShell } from '~/theme/_shared/composer-shell';
+import { ensureUiMessage } from '~/utils/chat/uiMessages';
+import type { CloudTurn } from '~~/shared/mcp/cloud-agents';
+import CloudAgentDialog from './CloudAgentDialog.vue';
+import CloudComposer from './CloudComposer.vue';
+import CloudNotice, { type CloudNoticeAction } from './CloudNotice.vue';
+
+defineOptions({ inheritAttrs: false });
+const props = defineProps<{ recordId?: string | null; paneId: string; tabId?: string }>();
+const { $theme } = useNuxtApp();
+const composerShell = computed(() => getComposerShell($theme.activeTheme.value));
+const cloud = useCloudAgents();
+const id = computed(() => props.recordId ?? '');
+const agent = computed(() => cloud.agent(id.value));
+const name = computed(() => agent.value?.name ?? 'Your agent');
+const chat = computed(() => agent.value ? cloud.chat(id.value) : undefined);
+const active = computed(() => agent.value?.status === 'active');
+const ended = computed(() => agent.value?.status === 'revoked');
+const waiting = computed(() => agent.value ? cloud.waitingTurn(id.value) : undefined);
+
+// ---- The transcript
+interface Line { id: string; role: 'user' | 'assistant'; text: string }
+interface Row { id: string; line?: Line; note?: string; waiting?: boolean; older?: boolean }
+const LATE = 'This answer came after you stopped waiting.';
+function turnRows(turn: CloudTurn): Row[] {
+    const { requestId, clientId, text, state, reply } = turn;
+    // Keyed by the ID it was sent under, so confirming a message doesn't draw it again.
+    const rows: Row[] = [{ id: clientId, line: { id: clientId, role: 'user', text } }];
+    const answer = `answer:${requestId}`;
+    if (reply) rows.push({ id: answer, line: { id: answer, role: 'assistant', text: reply.text } });
+    else if (isWaiting(turn)) rows.push({ id: answer, note: `Waiting for ${name.value}`, waiting: true });
+    if (reply?.late) rows.push({ id: `note:${requestId}`, note: LATE });
+    else if (state === 'stopped' && !reply)
+        rows.push({ id: `note:${requestId}`, note: `You stopped waiting. If ${name.value} still answers, it appears here.` });
+    return rows;
+}
+const rows = computed<Row[]>(() => {
+    if (!chat.value) return [];
+    const { outgoing, older } = chat.value;
+    return [
+        ...(older ? [{ id: 'older', older: true }] : []),
+        ...spokenTurns(chat.value).flatMap(turnRows),
+        ...(outgoing ? [{ id: outgoing.clientId, line: { id: outgoing.clientId, role: 'user' as const, text: outgoing.text } }] : []),
+    ];
+});
+// The same words keep the same object, so only what changed is drawn again.
+const drawn = new Map<string, { from: string; message: ReturnType<typeof ensureUiMessage> }>();
+function toUi({ id: key, role, text }: Line) {
+    const known = drawn.get(key);
+    if (known?.from === text) return known.message;
+    const message = ensureUiMessage({ id: key, role, text });
+    drawn.set(key, { from: text, message });
+    return message;
+}
+
+const container = ref<HTMLElement>();
+const { height } = useObservedElementSize(container);
+const viewActive = useCachedViewActivity();
+const viewport = useChatViewport({
+    get threadId() { return props.recordId ?? undefined; },
+    get tabId() { return props.tabId; },
+}, id, viewActive, () => !rows.value.length);
+const { finePointer, jumpDistance, scroller, containerProps, inputWrapperProps, innerInputContainerProps, captureViewState, restoreViewState } = viewport;
+defineExpose({ captureViewState, restoreViewState });
+const { enteringMessageKeys, animateMessages, resetArrival, onMessageArrivalEnd } = useMessageArrival();
+const lines = computed(() => rows.value.flatMap(row => row.line ?? []));
+const prefetchRange = useTranscriptMarkdown({
+    messages: lines, toUi, scrollContentKey: id, viewActive, viewport, theme: $theme.current, paused: computed(() => false),
+});
+const dock = ref<HTMLElement>();
+const { height: dockHeight } = useObservedElementSize(dock, undefined, 'border-box');
+const inputHeight = computed(() => Math.round(dockHeight.value || DEFAULT_INPUT_HEIGHT));
+const bottomPad = computed<number>(previous => !viewActive.value && previous !== undefined ? previous
+    : chatBottomPadding(inputHeight.value, height.value, isMobile.value));
+
+// ---- Looking for the answer, while this chat is on the screen
+const now = ref(Date.now());
+let clock: ReturnType<typeof setInterval> | undefined;
+let follow: ReturnType<typeof cloud.followChat> | undefined;
+const shown = computed(() => viewActive.value && agent.value && !['pending', 'confirm'].includes(agent.value.status) ? id.value : '');
+watch(shown, (next, _, cleanup) => {
+    resetArrival();
+    drawn.clear();
+    if (!next) return;
+    const following = follow = cloud.followChat(next);
+    void cloud.refresh(next).then(following.plan);
+    cleanup(following.stop);
+}, { immediate: true });
+watch([waiting, () => chat.value?.outgoing?.unsure], () => follow?.plan());
+watch(() => shown.value && !document.hidden && chat.value?.turns.at(-1)?.reply?.text, text => {
+    if (text && chat.value?.loaded) cloud.markSeen(id.value);
+}, { immediate: true, flush: 'post' });
+const onVisible = () => { if (!document.hidden && shown.value) cloud.markSeen(shown.value); };
+onMounted(() => {
+    clock = setInterval(() => { now.value = Date.now(); }, 5000);
+    document.addEventListener('visibilitychange', onVisible);
+    // A tab restored before anything was read.
+    if (!cloud.state.loaded) void cloud.load();
+});
+onBeforeUnmount(() => {
+    clearInterval(clock);
+    document.removeEventListener('visibilitychange', onVisible);
+});
+
+// ---- Writing
+const composer = ref<InstanceType<typeof CloudComposer>>();
+const { width: composerWidth } = useObservedElementSize(composer as Ref<ComponentPublicInstance | undefined>, undefined, 'border-box');
+const draft = computed({ get: () => chat.value?.draft ?? '', set: text => cloud.setDraft(id.value, text) });
+const tooLong = computed(() => excessBytes(draft.value));
+const sending = computed(() => !!chat.value?.outgoing && !chat.value.outgoing.unsure);
+const ready = computed(() => active.value && !waiting.value && !chat.value?.outgoing && !tooLong.value);
+/** Tried to send while the last message is on its way or unanswered. */
+const impatient = ref(false);
+watch(() => waiting.value?.requestId, (_, before) => { if (before) impatient.value = false; });
+async function send() {
+    if (!ready.value) {
+        impatient.value = !!waiting.value || sending.value;
+        return;
+    }
+    impatient.value = false;
+    const sent = cloud.send(id.value);
+    const clientId = chat.value?.outgoing?.clientId;
+    await nextTick();
+    if (clientId) animateMessages([clientId]);
+    scroller.value?.scrollToBottom?.({ smooth: false });
+    await sent;
+    follow?.plan();
+}
+watch([startWriting, composer, viewActive], async () => {
+    if (!startWriting.value || startWriting.value !== id.value || !composer.value || !viewActive.value) return;
+    startWriting.value = undefined;
+    await nextTick();
+    if (finePointer.value) composer.value?.focus();
+}, { immediate: true, flush: 'post' });
+
+// ---- The one thing worth saying above the message box
+const about = ref<boolean | 'reconnect'>(false);
+const actionError = ref('');
+watch([id, () => waiting.value?.requestId], () => { actionError.value = ''; });
+interface Notice { text: string; tone?: 'warning'; actions?: CloudNoticeAction[] }
+const notice = computed<Notice | undefined>(() => {
+    const current = chat.value;
+    if (!current || !agent.value) return undefined;
+    const check = { id: 'check', label: 'Check again', busy: current.checking };
+    const stop = { id: 'stop', label: 'Stop waiting', busy: current.stopping };
+    if (ended.value) return { text: `${name.value} is disconnected. You can still read this chat.`, actions: [{ id: 'reconnect', label: 'Connect again' }] };
+    if (!active.value) return { text: `Finish setting up ${name.value} to write here.`, actions: [{ id: 'about', label: 'Continue' }] };
+    if (actionError.value) return { text: actionError.value, tone: 'warning', actions: waiting.value ? [check, stop] : undefined };
+    if (tooLong.value) return { text: `This message is about ${tooLong.value.toLocaleString()} characters too long. Shorten it to send it.`, tone: 'warning' };
+    if (current.sendError) return { text: current.sendError, tone: 'warning' };
+    if (current.outgoing?.unsure) return { text: 'We can’t tell yet whether your last message was sent. It won’t be sent twice.', tone: 'warning', actions: [check] };
+    if (waiting.value?.alert === 'failed') return {
+        text: `${name.value} couldn’t be reached. Your message is kept, and ${name.value} can still read it.`, tone: 'warning',
+        actions: [{ id: 'about', label: 'Fix connection' }, stop],
+    };
+    if (waiting.value && (impatient.value || now.value - waiting.value.createdAt > PATIENCE_MS)) return {
+        text: `Still waiting for ${name.value}. It may still be working, or asking for your OK in its own app.`, actions: [check, stop],
+    };
+    if (current.error) return { text: current.error, tone: 'warning', actions: [{ ...check, label: 'Try again' }] };
+    return undefined;
+});
+async function act(what: string) {
+    actionError.value = '';
+    if (what === 'about' || what === 'reconnect') about.value = what === 'about' || what;
+    else if (what === 'check') await cloud.check(id.value);
+    else {
+        const result = await cloud.stopWaiting(id.value);
+        if (!result.ok) actionError.value = result.error;
+    }
+    // The pressed button may be gone. Keep a keyboard in the chat, but don't open a phone's.
+    await nextTick();
+    if (!about.value && finePointer.value && document.activeElement === document.body) composer.value?.focus();
+}
+const announcement = computed(() => waiting.value ? `Waiting for ${name.value}` : '');
+</script>
+
+<template>
+    <main ref="container" v-bind="containerProps" class="chat-container-root relative flex h-full min-h-0 w-full flex-col overflow-hidden [container:chat-pane/size] text-[color:var(--md-on-surface)]">
+        <template v-if="agent && chat">
+            <header class="flex justify-center px-4 py-2.5">
+                <button type="button" class="cloud-name" :aria-label="`About ${name}`" @click="about = true">
+                    <AgentAvatar :agent-key="agent.provider" size="sm" :sleeping="!active" />
+                    <span class="truncate">{{ name }}</span>
+                </button>
+                <span class="sr-only" role="status" aria-atomic="true">{{ announcement }}</span>
+            </header>
+            <ChatTranscript v-if="rows.length" :viewport="viewport" :items="rows" :item-key="row => row.id" :content-key="id"
+                mutation-mode="arbitrary" :padding-bottom="bottomPad" :input-height="inputHeight" :tail-count="0"
+                :entering="enteringMessageKeys" class="min-h-0 flex-1" @prefetch-range="prefetchRange" @arrival-end="onMessageArrivalEnd">
+                <template #default="{ item: { line, note, waiting: unanswered, older } }">
+                    <div v-if="older" class="flex justify-center">
+                        <UButton color="neutral" variant="ghost" size="sm" :loading="chat.loadingOlder" :disabled="chat.loadingOlder"
+                            @click="cloud.loadOlder(id)">Show earlier messages</UButton>
+                    </div>
+                    <p v-else-if="note" class="cloud-line" :data-waiting="unanswered || undefined">{{ note }}</p>
+                    <ChatMessage v-else-if="line" agent :message="toUi(line)" @reuse-text="draft = draft.trim() ? `${draft}\n\n${$event}` : $event" />
+                </template>
+            </ChatTranscript>
+            <div v-else class="flex min-h-0 flex-1 flex-col" :class="chat.loading ? 'justify-end overflow-hidden' : 'items-center justify-center px-4'"
+                :style="{ paddingBottom: inputHeight + 'px' }">
+                <AgentChatSkeleton v-if="chat.loading && !chat.loaded" />
+                <p v-else-if="active" class="max-w-full truncate text-xl font-medium">Message {{ name }}</p>
+            </div>
+            <div v-bind="inputWrapperProps" class="chat-input-wrapper" :class="inputWrapperClass">
+                <div v-bind="innerInputContainerProps" class="chat-inner-input-container relative" :class="innerInputContainerClass">
+                    <ChatScrollToBottom v-if="rows.length" :distance="jumpDistance" :gap="bottomPad - inputHeight"
+                        @jump="scroller?.scrollToBottom?.($event)" />
+                    <div ref="dock" class="flex w-full min-w-0 max-w-[780px] flex-col">
+                        <CloudNotice v-if="notice" v-bind="notice" class="pointer-events-auto mx-auto mb-2 max-w-[calc(100%-1rem)] md:max-w-full"
+                            :style="{ width: composerWidth ? `${composerWidth}px` : '100%' }" @act="act" />
+                        <div v-if="!ended || draft" :class="composerShell?.shellClass ?? 'contents'">
+                            <CloudComposer ref="composer" :key="id" v-model="draft" :name="name" :ready="ready" :sending="sending"
+                                :box-class="['chat-input agent-composer pointer-events-auto w-full mx-auto mb-1 sm:mb-2', composerShell?.dropperClass]"
+                                @send="send" />
+                        </div>
+                    </div>
+                </div>
+            </div>
+            <CloudAgentDialog v-if="about" :agent-id="id" :reconnect="about === 'reconnect'" in-chat @close="about = false" />
+        </template>
+        <div v-else class="or3-loading-delay m-auto flex flex-col items-center gap-3 px-4 text-center text-sm text-(--md-on-surface-variant)">
+            <p role="status">{{ cloud.state.loaded ? 'This chat isn’t in this workspace.' : cloud.state.error || 'Loading conversation…' }}</p>
+            <UButton v-if="!cloud.state.loaded && cloud.state.error" color="neutral" variant="soft" @click="cloud.load()">Try again</UButton>
+        </div>
+    </main>
+</template>
+
+<style scoped>
+.cloud-line { padding-inline: 1rem; font-size: 0.8125rem; color: var(--md-on-surface-variant); }
+@media (min-width: 640px) { .cloud-line { padding-inline: 1.75rem; } }
+.cloud-line[data-waiting] { padding-block: 0.5rem; }
+@media (prefers-reduced-motion: no-preference) {
+    .cloud-line[data-waiting] { animation: cloud-waiting 2.4s ease-in-out infinite; }
+    @keyframes cloud-waiting { 50% { opacity: 0.55; } }
+}
+.cloud-name {
+    display: inline-flex;
+    max-width: 100%;
+    min-height: 34px;
+    align-items: center;
+    gap: 7px;
+    padding: 4px 13px 4px 8px;
+    border: var(--md-border-width) solid var(--md-border-color);
+    border-radius: var(--app-radius-pill, 9999px);
+    background: color-mix(in srgb, var(--md-surface) 80%, transparent);
+    font-size: 14px;
+    font-weight: 500;
+    cursor: pointer;
+}
+.cloud-name:hover { background: var(--md-surface-hover); }
+.cloud-name:focus-visible { outline: var(--app-focus-ring-width) solid var(--md-focus-ring); }
+</style>

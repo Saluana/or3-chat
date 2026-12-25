@@ -6,6 +6,7 @@ import { usePaneApps } from '~/composables/core/usePaneApps';
 import { useAgentAccess } from '~/composables/agents/useAgentAccess';
 import { AGENT_PANE, useAgentNavigation } from '~/composables/agents/useAgentNavigation';
 import { useAgentSession } from '~/composables/agents/useAgentSession';
+import { useCloudOffered } from '~/composables/agents/cloud/useCloudAgents';
 
 // Consume the fragment before Vue Router treats it as a scroll selector.
 function takeLaunch() {
@@ -22,7 +23,8 @@ export default defineNuxtPlugin(() => {
     const { visible, trustedClient, clientKind, instanceEnabled, userEnabled, setUserEnabled } = useAgentAccess();
     // The Mac app always has its own agents, also where this server doesn't offer them.
     const mac = findThisMac(window);
-    const stop = watch(() => trustedClient || visible.value, (enabled, _, cleanup) => {
+    const cloud = useCloudOffered();
+    const stop = watch(() => trustedClient || visible.value || (cloud.value && 'cloud'), (enabled, _, cleanup) => {
         if (!enabled || (mac && clientKind === 'none')) {
             if (mac) cleanup(registerSidebarPage({
                 ...page, component: { render: () => null },
@@ -47,7 +49,7 @@ export default defineNuxtPlugin(() => {
             ...page, component: () => import('~/components/sidebar/SidebarAgentsPage.vue'),
             usesDefaultHeader: true,
         }));
-        if (!trustedClient && clientKind !== 'linked') return;
+        if (enabled === 'cloud' || (!trustedClient && clientKind !== 'linked')) return;
         const pane = usePaneApps().registerPaneApp({
             id: AGENT_PANE, label: 'Agent chat', icon: 'i-lucide-bot',
             component: () => import('~/components/agents/AgentChatPane.vue'),

@@ -1,0 +1,38 @@
+import { createError, getHeader, setResponseHeader } from 'h3';
+import { readLimitedJsonBody } from '../utils/security/limited-json-body';
+import { audit, availability, authorize, limit, visitor } from '../mcp/runtime';
+import { registerInbox } from '../mcp/tools';
+import { mcpHandler } from '../mcp/transport';
+import { scope } from '../mcp/issuer';
+
+export default mcpHandler(async event => {
+    const app = await availability();
+    if (typeof app === 'string') return null;
+    setResponseHeader(event, 'Cache-Control', 'no-store');
+    const origin = getHeader(event, 'origin');
+    if (origin && origin !== app.origin) throw createError({ statusCode: 403 });
+    await limit(event, 'transport:' + visitor(event).address, 180);
+    const bearer = /^Bearer ([\w.-]{16,2048})$/i.exec(getHeader(event, 'authorization') ?? '')?.[1];
+    const access = async (handshake = false) => {
+        const token = bearer && await app.verify(bearer);
+        const g = token && app.store.bound(token.binding);
+        if (!token || !g || g.owner !== token.owner) {
+            audit('authenticate', 'denied');
+            setResponseHeader(event, 'WWW-Authenticate',
+                `Bearer resource_metadata="${app.origin}/.well-known/oauth-protected-resource/api/mcp", scope="${scope}"`);
+            throw createError({ statusCode: 401 });
+        }
+        try { return await authorize(g.id, handshake); }
+        catch {
+            audit('authorize', 'denied', g.id);
+            throw createError({ statusCode: 403 });
+        }
+    };
+    const { grant } = await access(true);
+    await limit(event, 'grant:' + grant.id, 90);
+    if (event.method !== 'POST') throw createError({ statusCode: 405 });
+    if (getHeader(event, 'content-type')?.split(';')[0] !== 'application/json') throw createError({ statusCode: 415 });
+    const body = await readLimitedJsonBody(event, 65536);
+    if (!body || typeof body !== 'object' || Array.isArray(body)) throw createError({ statusCode: 400 });
+    return { body, register: server => { if (grant.status !== 'confirm') registerInbox(server, access, audit); } };
+});
