@@ -1366,7 +1366,8 @@ test('channel questions accept choices and notes, skip, withdraw and expire with
     questions = [questions[3]];
     const scope = { bindingId: app.binding.id, requestId, authorizationGeneration: 1 };
     await t.waitFor(() => assert.equal(app.store.getApproval(owner, gone.approvalId).status, 'cancelled'));
-    await t.waitFor(() => assert.equal(answers.length, 3));
+    // q4 expires two seconds after the start, longer than the usual wait of one.
+    await t.waitFor(() => assert.equal(answers.length, 3), { timeout: 5000 });
     assert.equal(app.store.getApproval(owner, expired.approvalId).status, 'expired');
     assert.deepEqual(JSON.parse(JSON.stringify(answers)), [
         { ...scope, questionId: 'q1', answers: { first: ['my choice'], second: ['Three', 'Two', 'also four'] } },
