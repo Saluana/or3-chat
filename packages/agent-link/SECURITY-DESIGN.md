@@ -32,7 +32,7 @@ Handshakes must finish in 15 seconds. The computer keeps at most 16 unfinished, 
 
 ## Linking (`contract/linking.ts`, `remote/linking.ts`, `secure/linked-access.ts`)
 
-1. The person presses **Link your device** at the computer. It opens one offer: 128 random bits, two minutes, one try. OR3's server passes offers between browsers of the same account, and is not trusted with anything more.
+1. The person presses **Link your device** at the computer. It opens one offer: 128 random bits, two minutes, one try. OR3's server passes offers between browsers of the same account, and is not trusted with anything more. The page that hands an offer to OR3 does so only after a press, so a link from someone else can't put their computer in front of this person's devices unseen.
 2. XX handshake. Its last message carries the page's origin, sealed, so the origin is part of the handshake hash `h`. It must be https, or localhost.
 3. Device sends the offer id, its name and its sending key.
 4. Computer sends `SHA-256(["or3-agent-link/1/commit", h, hostNonce])`.

@@ -20,12 +20,16 @@ const offer = (changes: Record<string, unknown> = {}) => ({
 
 const post = vi.fn();
 const wrappers: VueWrapper[] = [];
-async function open() {
+async function open(press = true) {
     const wrapper = mount(LinkPage, {
         global: { stubs: { UIcon: true, UButton: { template: '<button @click="$emit(\'click\')"><slot /></button>' } } },
     });
     wrappers.push(wrapper);
     await flushPromises();
+    if (press && wrapper.text().includes('Link a device to this computer?')) {
+        await wrapper.find('button').trigger('click');
+        await flushPromises();
+    }
     return wrapper;
 }
 
@@ -91,6 +95,16 @@ describe('link offer capture', () => {
 });
 
 describe('/agents/link', () => {
+    it('sends nothing until the person presses the button', async () => {
+        keepLinkOffer(fragment(offer()));
+        const page = await open(false);
+        expect(page.text()).toContain('only if you just chose Link your device on your own computer');
+        expect(post).not.toHaveBeenCalled();
+        await page.find('button').trigger('click');
+        await flushPromises();
+        expect(post).toHaveBeenCalledTimes(1);
+    });
+
     it('posts the offer once and says the computer is ready, also after a reload', async () => {
         const made = offer();
         keepLinkOffer(fragment(made));

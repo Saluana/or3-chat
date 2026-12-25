@@ -173,6 +173,7 @@ try {
     assert.equal(offer.route.provider, 'iroh');
     assert.equal(JSON.parse(offer.route.data).relay, site.relayUrl);
     await a.goto(handoff.href, { timeout: 120000 });
+    await a.getByRole('button', { name: 'Link your device' }).click();
     await a.getByText(/This computer is ready to link/).waitFor({ timeout: 60000 });
     await a.screenshot({ path: join(out, '03-offer-owner.png') });
     await b.getByText('A computer is ready to link', { exact: true }).first().waitFor({ timeout: 32000 });

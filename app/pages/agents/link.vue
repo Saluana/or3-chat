@@ -1,14 +1,22 @@
 <template>
-    <PlainCard :icon="state === 'ready' ? checkIcon : state === 'sending' ? loadingIcon : warningIcon" :busy="state === 'sending'">
+    <PlainCard :icon="state === 'ready' ? checkIcon : state === 'sending' ? loadingIcon : state === 'ask' ? computerIcon : warningIcon" :busy="state === 'sending'">
         <p role="status" aria-live="polite" class="text-base leading-6 text-balance">{{ sentence }}</p>
         <p v-if="state === 'ready'" data-address class="text-lg font-medium leading-7 break-all select-all">{{ address }}</p>
-        <UButton v-if="action" block size="touch" color="neutral" variant="outline" @click="action.run">
+        <p v-if="state === 'ask'" class="text-sm leading-5 text-balance text-[var(--md-on-surface-variant)]">
+            Go on only if you just chose Link your device on your own computer.
+        </p>
+        <UButton v-if="action" block size="touch" :color="state === 'ask' ? 'primary' : 'neutral'"
+            :variant="state === 'ask' ? 'solid' : 'outline'" @click="action.run">
             {{ action.label }}
         </UButton>
     </PlainCard>
 </template>
 
 <script setup lang="ts">
+/**
+ * The computer's own browser tells OR3 that the computer is ready. Nothing is sent until the person presses
+ * the button, so a link from someone else can't quietly put their computer in front of this person's devices.
+ */
 import PlainCard from '~/components/desktop/PlainCard.vue';
 import { markLinkOfferSent, readLinkOffer } from '~/utils/agents-link-offer';
 
@@ -19,6 +27,7 @@ definePageMeta({
 });
 
 const SENTENCES = {
+    ask: 'Link a device to this computer?',
     sending: 'Getting this computer ready.',
     ready: 'This computer is ready to link. Open OR3 on your other device.',
     expired: 'This took too long, so choose Link your device on your computer again.',
@@ -31,6 +40,7 @@ const SENTENCES = {
 type State = keyof typeof SENTENCES;
 
 const checkIcon = useIcon('ui.check');
+const computerIcon = 'pixelarticons:device-laptop';
 const loadingIcon = useIcon('ui.loading');
 const warningIcon = useIcon('ui.warning');
 const config = useRuntimeConfig();
@@ -41,6 +51,7 @@ const address = computed(() => state.value === 'ready' ? window.location.origin.
 let expiry: ReturnType<typeof setTimeout> | undefined;
 
 const action = computed(() => {
+    if (state.value === 'ask') return { label: 'Link your device', run: send };
     if (state.value === 'busy' || state.value === 'failed') return { label: 'Try again', run: send };
     if (state.value === 'signedOut') {
         return { label: 'Sign in', run: () => navigateTo({ path: '/welcome', query: { next: '/agents/link' } }) };
@@ -54,15 +65,24 @@ function expireAt(expiresAt: number) {
     expiry = setTimeout(() => { state.value = 'expired'; }, Math.max(0, expiresAt - Date.now()));
 }
 
-async function send() {
+/** What was kept for this tab, or null after saying what is wrong with it. */
+function waiting() {
     const stored = readLinkOffer();
-    if (stored === 'expired') { state.value = 'expired'; return; }
     // A static build has no server to tell.
-    if (!stored || config.public.ssrAuthEnabled !== true) {
-        state.value = stored ? 'failed' : 'missing';
-        return;
-    }
-    if (stored.sent) { state.value = 'ready'; expireAt(stored.expiresAt); return; }
+    if (stored && stored !== 'expired' && config.public.ssrAuthEnabled === true) return stored;
+    state.value = stored === 'expired' ? 'expired' : stored ? 'failed' : 'missing';
+    return null;
+}
+function begin() {
+    const stored = waiting();
+    if (!stored) return;
+    state.value = stored.sent ? 'ready' : 'ask';
+    expireAt(stored.expiresAt);
+}
+async function send() {
+    const stored = waiting();
+    if (!stored || stored.sent) return;
+    clearTimeout(expiry);
     state.value = 'sending';
     try {
         const { expiresAt } = await $fetch<{ expiresAt: number }>('/api/agents/link-offers', {
@@ -85,6 +105,6 @@ async function send() {
     }
 }
 
-onMounted(send);
+onMounted(begin);
 onBeforeUnmount(() => clearTimeout(expiry));
 </script>
