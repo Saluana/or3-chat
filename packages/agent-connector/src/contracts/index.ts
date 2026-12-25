@@ -314,39 +314,6 @@ export type AgentEvent = EventBase &
           }
         | { type: 'error'; code: SafeErrorCode; message: string; recoveryAction?: string }
     );
-export interface DeviceScope {
-    chat: boolean;
-    approve: boolean;
-    admin: boolean;
-}
-export interface TrustedDevice {
-    deviceId: string;
-    name: string;
-    publicKeyPem: string;
-    keyFingerprint: string;
-    scope: DeviceScope;
-    agentIds: string[];
-    enrolledAt: number;
-    lastUsedAt?: number;
-    revokedAt?: number;
-    deviceGeneration: number;
-    enrolledHostGeneration: number;
-    enrolledRemoteGeneration?: number;
-}
-export interface PairingInvitation {
-    invitationId: string;
-    hostId: string;
-    hostName: string;
-    hostPublicKeyPem: string;
-    hostKeyFingerprint: string;
-    /** Empty until possession of the peer key has been verified. */
-    verificationCode: string;
-    scope: DeviceScope;
-    agentIds: string[];
-    expiresAt: number;
-    consumed: boolean;
-    pendingPeer?: { deviceName: string; publicKeyPem: string; keyFingerprint: string; proofVerified: boolean };
-}
 export interface ExperimentalToggleState {
     instanceEnabled: boolean;
     userEnabled: boolean;
@@ -397,7 +364,7 @@ const isAgentMedia = shape<AgentMedia>({ id, name: string, mimeType: string, siz
 export const isAgentProtocol = (v: unknown): v is AgentProtocol => v === 'acp' || v === 'channel';
 export const isAgentConnectionStatus = (v: unknown): v is AgentConnectionStatus => oneOf(...statuses)(v);
 export const isTurnState = (v: unknown): v is TurnState => oneOf(...states)(v);
-export const isDeviceScope = shape<DeviceScope>({ chat: bool, approve: bool, admin: bool });
+
 export const isWorkingDirectoryPolicy = shape<WorkingDirectoryPolicy>({
     path: string,
     isDefaultSafeDir: bool,
@@ -501,35 +468,6 @@ export const isTurnRecord = shape<TurnRecord>({
     errorMessage: optional(string),
     createdAt: number,
     updatedAt: number,
-});
-export const isTrustedDevice = shape<TrustedDevice>({
-    deviceId: id,
-    name: id,
-    publicKeyPem: string,
-    keyFingerprint: id,
-    scope: isDeviceScope,
-    agentIds: array(id),
-    enrolledAt: number,
-    lastUsedAt: optional(number),
-    revokedAt: optional(number),
-    deviceGeneration: number,
-    enrolledHostGeneration: number,
-    enrolledRemoteGeneration: optional(number),
-});
-export const isPairingInvitation = shape<PairingInvitation>({
-    invitationId: id,
-    hostId: id,
-    hostName: id,
-    hostPublicKeyPem: string,
-    hostKeyFingerprint: id,
-    verificationCode: string,
-    scope: isDeviceScope,
-    agentIds: array(id),
-    expiresAt: number,
-    consumed: bool,
-    pendingPeer: optional(
-        shape({ deviceName: id, publicKeyPem: string, keyFingerprint: id, proofVerified: bool }),
-    ),
 });
 export const isExperimentalToggleState = shape<ExperimentalToggleState>({
     instanceEnabled: bool,

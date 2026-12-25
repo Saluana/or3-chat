@@ -45,7 +45,7 @@ export function useAgentFolder(
         // Results for a chat the user has since left are ignored.
         if (threadId.value !== id || result.ok) return;
         error.value = result.error;
-        if (result.code === 'folder_dialog_unavailable') command.value = 'or3-agent-connector folder PATH';
+        if (result.code === 'folder_dialog_unavailable' && agentClientKind() !== 'desktop') command.value = 'or3-agent-connector folder PATH';
     }
 
     return { folder, name, about, changeable, canChoose, choosing, command, error, setFolder };

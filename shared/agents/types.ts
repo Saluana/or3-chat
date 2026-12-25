@@ -15,10 +15,7 @@ import type {
     AgentQuestionField,
     AgentThread,
     ApprovalRequest,
-    DeviceScope,
-    PairingInvitation as HostPairingInvitation,
     SafeErrorCode,
-    TrustedDevice as HostTrustedDevice,
     TurnState,
     WorkingDirectoryPolicy,
 } from '../../packages/agent-connector/src/contracts';
@@ -31,7 +28,6 @@ export type {
     AgentQuestionField,
     AgentThread,
     ApprovalRequest,
-    DeviceScope,
     TurnState,
     WorkingDirectoryPolicy,
 };
@@ -111,20 +107,6 @@ export interface DetectedAgentCard {
 export const detectedCardId = (card: Pick<DetectedAgentCard, 'agentKey' | 'profileId'>) =>
     `${card.agentKey}:${card.profileId}`;
 
-export type TrustedDevice = Omit<HostTrustedDevice, 'publicKeyPem' | 'keyFingerprint'> & {
-    /** A remote removal the host has not confirmed yet. */
-    removalPending?: boolean;
-};
-
-export type PairingInvitation = Omit<
-    HostPairingInvitation,
-    'hostPublicKeyPem' | 'hostKeyFingerprint' | 'pendingPeer'
-> & {
-    /** `data:image/...` only. Anything else is ignored. */
-    qrDataUrl?: string;
-    pendingPeer?: { deviceName: string; proofVerified: boolean };
-};
-
 export interface AgentHostState {
     hostName: string;
     paused: boolean;
@@ -132,8 +114,6 @@ export interface AgentHostState {
     instanceEnabled: boolean;
     hostRemoteEnabled: boolean;
     hostGeneration: number;
-    /** False until a reviewed remote path ships. */
-    remoteAccessAvailable: boolean;
 }
 
 export type NeedsYouKind =

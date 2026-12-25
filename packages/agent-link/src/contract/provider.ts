@@ -5,7 +5,7 @@
 import { hasShape, isOneOf, isText, ProtocolError, type Check } from './check.ts';
 import { MAX_ROUTE_BYTES } from './limits.ts';
 
-export type ProviderId = 'iroh' | 'this-mac' | 'memory' | 'cloudflare' | 'tailscale';
+export type ProviderId = 'iroh' | 'this-mac' | 'memory';
 export type PipeEnd = 'closed' | 'lost' | 'refused';
 
 /** A two-way, ordered pipe of whole messages. It promises delivery order, never trust. */
@@ -50,7 +50,7 @@ export interface Route {
     data: string;
 }
 
-export const isProviderId: Check<ProviderId> = isOneOf('iroh', 'this-mac', 'memory', 'cloudflare', 'tailscale');
+export const isProviderId: Check<ProviderId> = isOneOf('iroh', 'this-mac', 'memory');
 
 export function isRoute(value: unknown): value is Route {
     return hasShape(value, {

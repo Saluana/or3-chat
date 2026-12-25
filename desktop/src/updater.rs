@@ -87,5 +87,14 @@ fn backup(app: &AppHandle, version: &str) -> Option<()> {
     if !result.success() {
         return None;
     }
-    std::fs::rename(copying, previous).ok()
+    std::fs::rename(copying, &previous).ok()?;
+    // One is enough to go back to.
+    for entry in std::fs::read_dir(&app_dir).ok()?.flatten() {
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if name.starts_with("OR3-") && name.ends_with(".app") && entry.path() != previous {
+            let _ = std::fs::remove_dir_all(entry.path());
+        }
+    }
+    Some(())
 }

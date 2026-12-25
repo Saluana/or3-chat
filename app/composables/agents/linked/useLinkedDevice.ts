@@ -98,7 +98,8 @@ export function createLinkedDevice(connection: LinkedConnection, session: AgentS
     let attempt: LinkAttempt | undefined;
     async function lookForOffer() {
         const found = await connection.offers().catch(() => []);
-        offer.value = found.filter(item => item.endsAt > Date.now()).sort((a, b) => b.endsAt - a.endsAt)[0] ?? null;
+        // OR3 leaves out the ones that ended. This device's clock may be wrong.
+        offer.value = found.sort((a, b) => b.endsAt - a.endsAt)[0] ?? null;
     }
     function startLinking() {
         const chosen = offer.value;

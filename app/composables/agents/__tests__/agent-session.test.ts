@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { watch } from 'vue';
 import { bannerCopy } from '~~/shared/agents/copy';
+import { connectorApi } from '~~/shared/agents/connector-api';
 import { AgentRequestError } from '../agentTransport';
 import { createAgentSession } from '../useAgentSession';
 import { evaluateAgentSendReadiness, checkAgentAttachments } from '../useAgentThreadIsolation';
@@ -177,10 +178,30 @@ describe('agent session', () => {
         expect(clear.mock.calls).toEqual([[false], [false], [true]]);
     });
 
+    it('makes a page or drawing from an agent download only', async () => {
+        const connector = fakeConnector();
+        const session = createAgentSession({ transport: connector.transport });
+        await session.connect();
+        await session.openThread(THREAD);
+        const request = connector.transport.request;
+        connector.transport.request = (async (method, path, ...rest) => path.includes('/media/')
+            ? { dataBase64: btoa('<p>') } : request(method, path, ...rest)) as typeof request;
+        const typeOf = async (mimeType: string) => {
+            const file = { id: 'file', name: 'file', mimeType, sizeBytes: 3 };
+            session.state.messages[THREAD]!.push({ id: mimeType, media: [file] } as never);
+            return (await session.loadMedia(THREAD, file))?.type;
+        };
+        for (const mimeType of ['text/html', 'image/svg+xml', 'application/xhtml+xml', 'text/xml'])
+            expect(await typeOf(mimeType)).toBe('application/octet-stream');
+        for (const mimeType of ['image/png', 'audio/mpeg', 'video/mp4']) expect(await typeOf(mimeType)).toBe(mimeType);
+    });
+
     it('distinguishes a terminal pause from a paused agent', () => {
         const host = bannerCopy({ kind: 'paused', hostPaused: true }, 'Hermes', 'Mac');
         expect(host.detail).toContain('or3-agent-connector resume');
         expect(host.action?.id).toBe('retry');
+        const inApp = bannerCopy({ kind: 'paused', hostPaused: true }, 'Hermes', 'Mac', true);
+        expect(inApp.detail).toBe('Choose Resume in the menu bar.');
         expect(bannerCopy({ kind: 'paused' }, 'Hermes', 'Mac').action?.id).toBe('resume');
     });
 
@@ -193,6 +214,20 @@ describe('agent session', () => {
         await session.connect();
         stop();
         expect(connector.calls.filter(c => c.method === 'GET' && c.path === `/api/threads/${THREAD}/messages`)).toHaveLength(1);
+    });
+
+    it('asks an open chat only for what is new, and adds it to what is there', async () => {
+        const { session, connector } = await connected();
+        const [first, second, third] = [1, 2, 3].map(at => ({ ...answer, messageId: `m${at}`, content: `Part ${at}`, timestamp: at }));
+        connector.detail.messages = [first!, second!] as never;
+        connector.detail.lastEventId = 9;
+        await session.openThread(THREAD);
+        connector.on(`GET /api/threads/${THREAD}/messages?after=9`, () =>
+            ({ messages: [second, third], turns: [], approvals: [], lastEventId: 12, after: 9 }));
+        await session.openThread(THREAD);
+        expect(session.state.messages[THREAD]!.map(m => m.content)).toEqual(['Part 1', 'Part 2', 'Part 3']);
+        await session.openThread(THREAD);
+        expect(connector.calls.map(c => c.path)).toContain(`/api/threads/${THREAD}/messages?after=12`);
     });
 
     it('reads a chat ahead once, without marking it as read', async () => {
@@ -289,17 +324,17 @@ describe('agent session', () => {
         expect(session.isAgentThread(THREAD)).toBe(true);
     });
 
-    it('answers a permission once, with exactly what was shown, and not after it expires', async () => {
+    it('answers a permission once, with exactly what was shown, and leaves expiry to the computer', async () => {
         const connector = fakeConnector();
         connector.snapshot.needsYou = [{ threadId: THREAD }];
-        connector.detail.approvals = [approvalRequest(), approvalRequest({ approvalId: 'old', expiresAt: Date.now() - 1 })];
+        connector.detail.approvals = [approvalRequest(), approvalRequest({ approvalId: 'fast-clock', expiresAt: Date.now() - 1 })];
         const { session } = await connected(connector);
         connector.on('POST /api/approvals/approval-1/resolve', () => ({ approval: { status: 'allowed_once' } }));
         const results = await Promise.all([session.decide('approval-1', 'yes'), session.decide('approval-1', 'no')]);
         expect(results.map((r) => r.ok)).toEqual([true, false]);
-        await expect(session.decide('old', 'yes')).resolves.toMatchObject({ ok: false });
         const resolves = connector.calls.filter((c) => c.path.endsWith('/resolve'));
         expect(resolves).toHaveLength(1);
+        expect(session.state.approvals.find((a) => a.approvalId === 'fast-clock')?.status).toBe('pending');
         expect(resolves[0]!.body).toEqual({ optionId: 'yes', action: 'Delete a file', target: '/tmp/scratch', hostGeneration: 1, bindingGeneration: 1 });
     });
 
@@ -341,6 +376,31 @@ describe('agent session', () => {
         expect(connector.calls.find((c) => c.path.endsWith('/fresh-session'))?.body).toEqual({ summaryText: 'We were fixing the fence.' });
         await session.reconnect('binding-1');
         expect(connector.calls.some((c) => c.path === '/api/bindings/binding-1/reconnect')).toBe(true);
+    });
+
+    it('takes a message the agent never got along to the new chat, unsent', async () => {
+        const { session, connector } = await connected();
+        session.state.bindings[0]!.capabilities.attachments.supported = true;
+        const file = new File(['fence'], 'fence.txt', { type: 'text/plain' });
+        const draft = { text: 'Do you remember?', attachments: [{ file, name: 'fence.txt' }], largeTexts: [] };
+        connector.on(`POST /api/threads/${THREAD}/messages`, () => ({ turn: { requestId: 'server-1', state: 'dispatched' } }));
+        const { outcome, requestId } = await session.sendMessage(THREAD, { text: draft.text, files: [file], draft });
+        expect(outcome).toBe('accepted');
+        connector.emit({ ...base, type: 'turn.state', requestId: requestId!, state: 'failed',
+            reason: 'session_resume_failed', seq: 9, eventId: 'lost' });
+        connector.on(`POST /api/threads/${THREAD}/fresh-session`, () => ({ thread: agentThread({ id: 'or3-agent-next' }) }));
+        const sent = connector.calls.filter(c => c.path.endsWith('/messages') && c.method === 'POST').length;
+        await expect(session.freshSession(THREAD)).resolves.toMatchObject({ ok: true });
+        expect(session.draft('or3-agent-next')).toMatchObject({ text: 'Do you remember?', attachments: [{ name: 'fence.txt' }] });
+        expect(session.draft(THREAD)).toBeUndefined();
+        expect(connector.calls.filter(c => c.path.endsWith('/messages') && c.method === 'POST')).toHaveLength(sent);
+    });
+
+    it('says that the agent is still working when it ignored Stop', async () => {
+        const { session, connector } = await connected();
+        const { requestId } = await session.sendMessage(THREAD, { text: 'A long job' });
+        connector.on('POST ' + connectorApi.cancelTurn(THREAD, requestId!), () => { throw new AgentRequestError(409, 'agent_still_running'); });
+        await expect(session.cancelTurn(THREAD)).resolves.toMatchObject({ ok: false, error: expect.stringContaining('has not stopped yet') });
     });
 
     it('tells unavailable detection apart from finding nothing', async () => {

@@ -14,6 +14,14 @@ The output directory keeps 390 and 1280 px screenshots, millisecond timings in `
 
 Give `docker` in place of the relay's path to run the same journey through [`deploy/agent-relay`](../../deploy/agent-relay) in Docker. Its gate then asks this site about every device, and the runner first checks that a stranger and a wrong secret are refused. Only the certificate is left out, because everything runs on one computer. The containers are removed at the end.
 
+## Everything that can go wrong in one chat
+
+```sh
+PLAYWRIGHT_BROWSERS_PATH=/path/to/browsers node e2e/agents-link/practice.mjs /private/tmp/or3-practice-results
+```
+
+This drives the real screens with the practice agent's scenarios: repeated deliveries, a question, a permission nobody answers, an ignored Stop, a connector that stops halfway through an answer, and a conversation that the agent forgot. It also turns the screen while someone reads an older message. An ordinary chat comes last, against a pretend OpenRouter, and no agent text may reach it. Port 3000 must be free.
+
 ## A server of your own, from nothing to two devices
 
 With this checkout's Nuxt dev server stopped, run

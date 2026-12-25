@@ -472,6 +472,24 @@ describe('ACP adapter over real stdio', () => {
         assert.equal(reply(events), 'outcome no');
     });
 
+    it('waits a day for a person, and closes the card when the agent stops waiting', async () => {
+        const { events, send } = await setup({ agentKey: 'codex' });
+        await send('[gives-up]');
+        const [asked] = ofType(events, 'approval.request');
+        assert.ok(asked!.expiresAt - Date.now() > 23 * 60 * 60_000);
+        assert.equal(ofType(events, 'approval.resolved')[0]!.outcome, 'cancelled');
+        assert.equal(reply(events), 'outcome cancelled');
+    });
+
+    it('shows what a helper agent asks in the chat it works for', async () => {
+        const { adapter, events, send } = await setup({ agentKey: 'codex' });
+        const running = send('[helper-asks]');
+        const { approvalId } = await until(() => ofType(events, 'approval.request')[0]);
+        assert.equal(await adapter.resolvePermission({ approvalId, decision: 'allow_once' }), true);
+        await running;
+        assert.equal(reply(events), 'outcome yes');
+    });
+
     it('asks a question-type permission as a question, and Skip cancels only the question', async () => {
         const { adapter, events, send } = await setup();
         for (const answer of [{ decision: 'answer', selectedOptionId: 'b' }, { decision: 'deny' }] as const) {

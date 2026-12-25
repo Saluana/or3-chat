@@ -103,7 +103,6 @@ class Remote implements LinkControl {
     #starting?: Promise<RunningHost>;
     /** The same address can't be opened again before it is closed. */
     #closing: Promise<void> = Promise.resolve();
-    #handshakes = 0;
     #failures = 0;
     #retryAt = 0;
     #idleSince?: number;
@@ -236,14 +235,16 @@ class Remote implements LinkControl {
         return mine;
     }
     private async listen(running: RunningHost, provider: Route['provider']) {
+        // Counted for each way in, so strangers can't keep this Mac's own window out.
+        let handshakes = 0;
         try {
             for await (const pipe of running.pipes) {
-                if (this.#handshakes >= MAX_HANDSHAKES) {
+                if (handshakes >= MAX_HANDSHAKES) {
                     pipe.close();
                     continue;
                 }
-                this.#handshakes++;
-                void this.greet(pipe, provider).finally(() => this.#handshakes--);
+                handshakes++;
+                void this.greet(pipe, provider).finally(() => handshakes--);
             }
         } finally {
             if (this.#running === running) this.#running = undefined;
@@ -351,7 +352,6 @@ class Remote implements LinkControl {
             answer: (challengeId, reply, signal) => challenges.answer(challengeId, reply, signal),
             ended: () => {
                 untrack();
-                client.close();
                 this.#live.delete(live);
                 if (provider === 'this-mac') this.windowLeft(deviceId);
                 this.changed('devices');
