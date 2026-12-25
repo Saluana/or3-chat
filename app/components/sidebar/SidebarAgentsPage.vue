@@ -19,6 +19,7 @@ import AgentAvatar from '~/components/agents/AgentAvatar.vue';
 import AgentIdentity from '~/components/agents/AgentIdentity.vue';
 import AgentThreadMenu from '~/components/agents/AgentThreadMenu.vue';
 import LinkedSidebar from '~/components/agents/link/LinkedSidebar.vue';
+import { SCREEN_PATH } from '~/features/desktop/shell';
 import { useLinkedDevice } from '~/composables/agents/linked/useLinkedDevice';
 
 defineOptions({ name: 'sidebar-agents', inheritAttrs: false });
@@ -137,8 +138,10 @@ function toggleHistory(id: string) {
     <div class="h-full flex flex-col min-h-0">
         <div class="px-3 py-2 flex items-center justify-between shrink-0">
             <UButton variant="ghost" color="neutral" size="sm" :icon="back" class="theme-btn" @click="setActivePage('sidebar-home')">Home</UButton>
-            <UButton v-if="ready && !viewOnly && !linked" variant="ghost" size="sm" :icon="plus" class="theme-btn bg-[color:var(--md-primary)]/5" @click="addOpen = true">Add agent</UButton>
-            <UButton v-else-if="linked?.showAgents" variant="ghost" size="sm" class="theme-btn" data-on-this-mac @click="linked.showAgents()">On this Mac</UButton>
+            <!-- The Mac app adds and links agents on its own page, so this is also the way back to it. -->
+            <UButton v-if="inApp" variant="ghost" size="sm" class="theme-btn" data-on-this-mac :to="SCREEN_PATH">Manage agents</UButton>
+            <UButton v-else-if="ready && !viewOnly && !linked" variant="ghost" size="sm" :icon="plus" class="theme-btn bg-[color:var(--md-primary)]/5" @click="addOpen = true">Add agent</UButton>
+            <UButton v-else-if="linked?.showAgents" variant="ghost" size="sm" class="theme-btn" data-on-this-mac @click="linked.showAgents()">Manage agents</UButton>
         </div>
         <AgentConnectDialog v-if="addOpen" v-model:open="addOpen" @open-thread="openAgentThread" />
         <div class="overflow-y-auto min-h-0 px-2 py-1">
@@ -210,7 +213,7 @@ function toggleHistory(id: string) {
                 <template v-else-if="linked">
                     <p v-if="searching" role="status">Searching…</p>
                     <p v-else-if="ready">{{ state.bindings.length ? noMatch
-                        : linked.showAgents ? 'No agents yet. Choose On this Mac to add one.'
+                        : linked.showAgents ? 'No agents yet. Choose Manage agents to add one.'
                         : `No agents are shared with this device. Choose them on ${linked.hostName}.` }}</p>
                 </template>
                 <template v-else-if="state.status === 'reconnecting'">
@@ -229,7 +232,7 @@ function toggleHistory(id: string) {
                     <a href="/documentation/guides/experimental-agent-chat" class="underline">Setup guide</a>
                 </template>
                 <p v-else-if="searching" role="status">Searching…</p>
-                <p v-else>{{ state.bindings.length ? noMatch : 'Add an agent to start a conversation.' }}</p>
+                <p v-else>{{ state.bindings.length ? noMatch : inApp ? 'No agents yet. Choose Manage agents to add one.' : 'Add an agent to start a conversation.' }}</p>
             </div>
         </div>
     </div>

@@ -27,7 +27,7 @@ The first time, the app asks how you want to use it.
 
 Once you are signed in, the window shows your workspace, straight from the server. It is the same OR3 you have in the browser. Signing out in the browser doesn't sign the app out.
 
-**Agents** in the sidebar opens the agents on this Mac. **View** in the menu bar switches between your server and **On this Mac**, and **Reload** loads the page again.
+**Agents** in the sidebar opens the agents on this Mac. **View** in the menu bar switches between your server and **Agents on this Mac**, and **Reload** loads the page again.
 
 Chats you made without an account stay on the Mac's own screens. Signing in doesn't move them to your account.
 
@@ -58,7 +58,7 @@ If a row says **3 agents**, **Connect** opens a list. Untick any you don’t wan
 
 An agent keeps its own account and the same access to files, commands and the network that it already has. Select the arrow on a row to see them before you connect.
 
-Without an account, choose **Chats** for ordinary OR3 chats. They stay in the app on this Mac and are not synced. To connect OpenRouter there, choose **Use an existing API key**. The browser sign-in can't return to the app.
+Without an account, the app always opens on your agents. Choose **Chats** for ordinary OR3 chats. To go back, choose **Agents** in the sidebar, then **Manage agents**. To sign in from there, use the account button at the bottom left. They stay in the app on this Mac and are not synced. To connect OpenRouter there, choose **Use an existing API key**. The browser sign-in can't return to the app.
 
 ## Install an agent
 
@@ -74,7 +74,7 @@ If it fails, choose **Try again**.
 
 ## Close the window
 
-Closing the window leaves your agents connected. The OR3 item in the menu bar shows **Ready**, **Working**, **Needs you** or **Paused**. Its menu has **Open OR3**, **On this Mac** once you are signed in, **Link your device** when your server has a relay, **Pause** or **Resume**, and **Quit OR3**.
+Closing the window leaves your agents connected. The OR3 item in the menu bar shows **Ready**, **Working**, **Needs you** or **Paused**. Its menu has **Open OR3**, **Agents on this Mac**, **Link your device** when your server has a relay, **Pause** or **Resume**, and **Quit OR3**.
 
 **Quit OR3** stops the agent connector. If an agent is working, the app asks first.
 

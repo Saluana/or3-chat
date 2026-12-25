@@ -38,7 +38,7 @@ export function linkPageUrl(siteOrigin: string, offer: LinkOffer): string {
 /** The address a shell uses to open one of these screens, such as `#or3-mac=link`. */
 export const SCREEN_HASH = '#or3-mac=';
 export const SCREEN_PATH = '/agents/this-mac';
-const SCREENS = ['agents', 'link', 'settings', 'server', 'offline'] as const;
+const SCREENS = ['agents', 'sign-in', 'link', 'settings', 'server', 'offline'] as const;
 export type Screen = (typeof SCREENS)[number];
 export function screenFromHash(hash: string): Screen | undefined {
     const name = hash.startsWith(SCREEN_HASH) ? hash.slice(SCREEN_HASH.length) : '';

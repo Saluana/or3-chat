@@ -21,7 +21,7 @@
 @property WKWebView *view;
 @property Connector *connector;
 @property NSStatusItem *tray;
-@property NSMenuItem *state, *pause, *linkItem, *macItem;
+@property NSMenuItem *state, *pause, *linkItem;
 /// The server in use, and what it last said about itself.
 @property NSString *origin;
 @property NSDictionary *info;
@@ -231,7 +231,7 @@ void or3_saved(const char *url, bool whole) {
     // Tauri turns this off, and then `validateMenuItem:` is never asked.
     menu.autoenablesItems = YES;
     [menu insertItem:NSMenuItem.separatorItem atIndex:0];
-    NSArray *items = @[ @[ hostOf(_origin), @"workspace:", @"1" ], @[ @"On this Mac", @"thisMac:", @"2" ], @[ @"Reload", @"reload:", @"r" ] ];
+    NSArray *items = @[ @[ hostOf(_origin), @"workspace:", @"1" ], @[ @"Agents on this Mac", @"thisMac:", @"2" ], @[ @"Reload", @"reload:", @"r" ] ];
     for (NSArray *item in items.reverseObjectEnumerator)
         [menu insertItemWithTitle:item[0] action:NSSelectorFromString(item[1]) keyEquivalent:item[2] atIndex:0].target = self;
 }
@@ -264,7 +264,7 @@ void or3_saved(const char *url, bool whole) {
     _state = [self add:@"Ready" action:nil];
     [_tray.menu addItem:NSMenuItem.separatorItem];
     [self add:@"Open OR3" action:@selector(show:)];
-    _macItem = [self add:@"On this Mac" action:@selector(thisMac:)];
+    [self add:@"Agents on this Mac" action:@selector(thisMac:)];
     _linkItem = [self add:@"Link your device" action:@selector(link:)];
     _pause = [self add:@"Pause" action:@selector(toggle:)];
     [_tray.menu addItem:NSMenuItem.separatorItem];
@@ -352,7 +352,6 @@ void or3_saved(const char *url, bool whole) {
     _tray.button.image = icon;
     _tray.button.toolTip = title;
     _state.title = title;
-    _macItem.hidden = !self.inUse;
 }
 - (void)status:(NSDictionary *)next {
     BOOL paused = [next[@"paused"] boolValue], working = [next[@"running"] count] > 0;
@@ -673,7 +672,6 @@ void or3_saved(const char *url, bool whole) {
     _origin = info[@"origin"];
     [preferences() setObject:_origin forKey:@"siteOrigin"];
     [preferences() setObject:_origin forKey:@"workspace"];
-    _macItem.hidden = NO;
     [self keep:info];
     [self showWorkspace];
 }
@@ -772,7 +770,6 @@ void or3_saved(const char *url, bool whole) {
              self.origin = usual;
              self.info = nil;
              self.problem = nil;
-             self.macItem.hidden = YES;
              [self showAgents];
              [self.connector relay:nil of:usual];
              [self learn];

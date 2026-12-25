@@ -184,9 +184,8 @@ static void linkTick(NSTimer *timer, int ticks) {
         [shell show:nil];
     } else if ([step isEqual:@"where"]) {
         // Which of the two views is on screen, the title above it, and the menu entries that depend on it.
-        NSString *where = [NSString stringWithFormat:@"%@|%@|%@|%@", shell.view.hidden ? @"workspace" : @"agents",
-                                                     shell.view.window.title, shell.macItem.hidden ? @"" : @"mac",
-                                                     shell.linkItem.hidden ? @"" : @"link"];
+        NSString *where = [NSString stringWithFormat:@"%@|%@|%@", shell.view.hidden ? @"workspace" : @"agents",
+                                                     shell.view.window.title, shell.linkItem.hidden ? @"" : @"link"];
         [where writeToFile:[dataDirectory() stringByAppendingPathComponent:@"result"]
                 atomically:YES
                   encoding:NSUTF8StringEncoding

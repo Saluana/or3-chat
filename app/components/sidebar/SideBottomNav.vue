@@ -48,7 +48,8 @@
                 </UButton>
             </UTooltip>
             <template #content>
-                <div class="or3-action-menu flex flex-col items-start w-[140px] p-1">
+                <div class="or3-action-menu flex flex-col items-start p-1" :class="inMacApp ? 'min-w-[140px] max-w-60' : 'w-[140px]'">
+                    <DesktopAccountItem v-if="inMacApp" />
                     <UButton
                         v-bind="activityButtonProps"
                         @click="navigateToActivity"
@@ -80,6 +81,7 @@ import { computed, defineAsyncComponent, ref, useAttrs, watch } from 'vue';
 import { useNuxtApp, useRuntimeConfig } from '#imports';
 import { useButtonOverrides } from '~/composables/useTypedThemeOverrides';
 import { useIcon } from '~/composables/useIcon';
+import { agentClientKind } from '~/composables/agents/agentTransport';
 import SidebarAuthButton from '~/components/sidebar/SidebarAuthButton.vue';
 import { CORE_APP_COMPONENT_DEFAULTS } from '~/theme/_shared/theme-components-registry';
 
@@ -113,6 +115,10 @@ const modelCatalogModalComponent = computed(
 // Check if SSR auth is enabled via runtime config
 const config = useRuntimeConfig();
 const isSsrAuthEnabled = computed(() => config.public?.ssrAuthEnabled === true);
+
+/** The Mac app's own chats need no account, so this is where somebody looks for signing in. */
+const inMacApp = agentClientKind() === 'desktop';
+const DesktopAccountItem = defineAsyncComponent(() => import('~/features/desktop/DesktopAccountItem.vue'));
 
 defineOptions({ inheritAttrs: false });
 const showSettingsModal = ref(false);

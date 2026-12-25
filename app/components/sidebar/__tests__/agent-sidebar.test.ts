@@ -37,6 +37,20 @@ async function setup() {
 }
 
 describe('Agents sidebar', () => {
+    it('leads back to the agents page in the Mac app, and adds agents in place elsewhere', async () => {
+        const here = await setup();
+        expect(here.wrapper.find('[data-on-this-mac]').exists()).toBe(false);
+        here.wrapper.unmount();
+
+        const answer = () => Promise.resolve();
+        const bridge = { version: 1, request: answer, events: answer, openLink: answer, notify: answer, settings: answer, server: answer };
+        vi.stubGlobal('__OR3_DESKTOP__', bridge);
+        vi.stubGlobal('location', { protocol: 'tauri:', origin: 'tauri://localhost' });
+        const app = await setup();
+        expect(app.wrapper.get('[data-on-this-mac]').attributes('to')).toBe('/agents/this-mac');
+        vi.unstubAllGlobals();
+    });
+
     it('keeps agents in the order they were added, whatever is active', async () => {
         const { wrapper, session } = await setup();
         const first = session.state.bindings[0]!;

@@ -14,7 +14,7 @@ import AgentTrustedDevicesPanel from '~/components/agents/AgentTrustedDevicesPan
 import DesktopAgentList from './DesktopAgentList.vue';
 import DesktopSettings from './DesktopSettings.vue';
 import { SCREEN_HASH, screenFromHash, type Screen } from './shell';
-import { chooseChats, finishWelcome, needsWelcome } from './start';
+import { finishWelcome, needsWelcome } from './start';
 import { useLinkedDevices } from './useLinkedDevices';
 
 const route = useRoute();
@@ -28,15 +28,15 @@ const iconSettings = useIcon('ui.settings');
 const server = useServer();
 const { status, host, inUse } = server;
 const welcome = ref(needsWelcome());
-const screen = computed<Screen | 'welcome'>(() => {
+const screen = computed<Screen>(() => {
     const asked = screenFromHash(route.hash);
-    if (asked) return asked;
+    if (asked) return asked === 'sign-in' && inUse.value ? 'agents' : asked;
     if (inUse.value && status.value?.problem) return 'offline';
-    return welcome.value && !inUse.value ? 'welcome' : 'agents';
+    return welcome.value && !inUse.value ? 'sign-in' : 'agents';
 });
 const title = computed(() => {
     switch (screen.value) {
-        case 'welcome': return 'Welcome to OR3';
+        case 'sign-in': return 'Welcome to OR3';
         case 'server': return inUse.value ? 'Switch server' : 'Use your own server';
         case 'offline':
             return status.value?.problem === 'sign_in' ? 'Signing in didn’t finish'
@@ -62,17 +62,13 @@ function withoutAccount() {
 }
 /** The first screen again, already signing in. It says what goes wrong, and has the other ways to start. */
 async function signIn() {
-    welcome.value = true;
-    await router.replace(route.path);
+    await show('sign-in');
     if (await server.signIn()) void showAgents();
 }
 /** Says so in the address, or a server that can't be reached would take the screen straight back. */
 const showAgents = () => router.replace({ path: route.path, hash: SCREEN_HASH + 'agents' });
 
-async function toChats() {
-    chooseChats();
-    await router.push('/');
-}
+const toChats = () => router.push('/');
 
 async function openThread(threadId: string) {
     await toChats();
@@ -89,9 +85,9 @@ const ready = computed(() => session.state.status === 'ready');
 <template>
     <main class="desktop-screen">
         <nav class="desktop-screen__nav" aria-label="OR3">
-            <UButton v-if="screen === 'server' && welcome && !inUse" color="neutral" variant="ghost" :icon="iconBack" data-back
-                @click="router.replace(route.path)">Back</UButton>
-            <template v-else-if="screen !== 'welcome'">
+            <UButton v-if="screen === 'server' && !inUse" color="neutral" variant="ghost" :icon="iconBack" data-back
+                @click="show('sign-in')">Back</UButton>
+            <template v-else-if="screen !== 'sign-in'">
                 <UButton v-if="screen !== 'agents' && screen !== 'offline'" color="neutral" variant="ghost" :icon="iconBack" data-back
                     @click="show('agents')">Agents</UButton>
                 <span class="flex-1" />
@@ -109,7 +105,7 @@ const ready = computed(() => session.state.status === 'ready');
         <div class="desktop-screen__column">
             <h1 ref="heading" tabindex="-1" class="desktop-screen__title">{{ title }}</h1>
 
-            <DesktopServer v-if="screen === 'welcome' || screen === 'server' || screen === 'offline'" :key="screen" :server="server" :mode="screen"
+            <DesktopServer v-if="screen === 'sign-in' || screen === 'server' || screen === 'offline'" :key="screen" :server="server" :mode="screen"
                 @without="withoutAccount" @own="show('server')" @agents="showAgents" @done="showAgents" />
             <template v-else-if="screen === 'agents'">
                 <p v-if="inUse && status?.old" class="desktop-screen__note">Update your OR3 server to use agents at {{ host }}.</p>

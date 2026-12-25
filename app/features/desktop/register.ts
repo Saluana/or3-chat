@@ -10,7 +10,6 @@ import { useAgentSession } from '~/composables/agents/useAgentSession';
 import { registerDashboardPlugin } from '~/composables/dashboard/useDashboardPlugins';
 import { offerStartAtLogin, type LoginOfferToast } from './loginOffer';
 import { desktopBridge, SCREEN_PATH, screenFromHash, threadFromHash } from './shell';
-import { startsOnAgents } from './start';
 import { useLinkedDevices } from './useLinkedDevices';
 
 const AGENTS_ON_KEY = 'or3:desktop:agents-on';
@@ -50,7 +49,8 @@ export function registerDesktopApp(router: Router, toast: LoginOfferToast, after
         if (screen && to.path !== SCREEN_PATH) {
             return { path: SCREEN_PATH, hash: screen === 'agents' ? '' : to.hash, replace: true };
         }
-        if (!first || to.path !== '/' || to.hash || !startsOnAgents()) return true;
+        // The app always opens on the agents. Ordinary chats are one click further.
+        if (!first || to.path !== '/' || to.hash) return true;
         if (!afterHydration) return { path: SCREEN_PATH, replace: true };
         afterHydration(() => void router.replace(SCREEN_PATH));
         return true;

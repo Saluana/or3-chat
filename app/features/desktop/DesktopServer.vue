@@ -6,7 +6,7 @@
 import { computed, nextTick, ref, useId } from 'vue';
 import { hostOf, serverProblem, USUAL_ORIGIN, type Server } from './useServer';
 
-const props = defineProps<{ server: Server; mode: 'welcome' | 'server' | 'offline' }>();
+const props = defineProps<{ server: Server; mode: 'sign-in' | 'server' | 'offline' }>();
 const emit = defineEmits<{ without: []; own: []; agents: []; done: [] }>();
 
 const id = useId();

@@ -9,6 +9,7 @@ import { createDesktopTransport } from '~/composables/agents/desktopTransport';
 import { createAgentSession, setAgentSession } from '~/composables/agents/useAgentSession';
 import AgentTrustedDevicesPanel from '~/components/agents/AgentTrustedDevicesPanel.vue';
 import AgentConnectCard from '~/components/agents/AgentConnectCard.vue';
+import DesktopAccountItem from '../DesktopAccountItem.vue';
 import DesktopAgentList from '../DesktopAgentList.vue';
 import DesktopScreen from '../DesktopScreen.vue';
 import DesktopSettings from '../DesktopSettings.vue';
@@ -16,7 +17,6 @@ import { LOGIN_OFFER_TOAST, offerStartAtLogin } from '../loginOffer';
 import { registerDesktopApp } from '../register';
 import { listDashboardPluginPages } from '~/composables/dashboard/useDashboardPlugins';
 import { SCREEN_PATH, screenFromHash, TERMINAL_RUNNING, threadFromHash } from '../shell';
-import { chooseChats } from '../start';
 
 vi.mock('~/composables/useIcon', async () => {
     const { ref } = await import('vue');
@@ -454,6 +454,24 @@ describe('the first screen and the server', () => {
         expect(wrapper.find('[data-sign-in]').exists()).toBe(false);
     });
 
+    it('offers signing in from the account menu of the chats, then the way to the workspace', async () => {
+        const { bridge } = await mac();
+        const item = mountIn(DesktopAccountItem);
+        await see(() => expect(item.get('[data-desktop-account]').classes()).not.toContain('invisible'));
+        expect(item.text()).toBe('Sign in');
+        await item.get('[data-desktop-account]').trigger('click');
+        await see(() => expect(item.vm.$route.fullPath).toBe(SCREEN_PATH + '#or3-mac=sign-in'));
+        expect(title(mountIn(DesktopScreen, '#or3-mac=sign-in'))).toBe('Welcome to OR3');
+
+        await bridge.server({ action: 'signIn' });
+        const signedIn = mountIn(DesktopAccountItem);
+        await see(() => expect(signedIn.text()).toBe('or3.example'));
+        await signedIn.get('[data-desktop-account]').trigger('click');
+        await see(() => expect(bridge.asked.map(asked => asked.action)).toContain('open'));
+        const again = mountIn(DesktopScreen, '#or3-mac=sign-in');
+        await see(() => expect(title(again)).toBe('Chat with the AI agents on this Mac'));
+    });
+
     it('says what is wrong with an address, one sentence each', async () => {
         const { bridge, wrapper } = await open('#or3-mac=server', bridge => {
             bridge.servers.set('https://plain.example', { old: false, problem: 'insecure' });
@@ -553,16 +571,17 @@ describe('where the Mac app opens', () => {
         return router;
     };
 
-    it('starts on the agents until the person has chosen chats, and follows the menu bar', async () => {
+    it('always starts on the agents, and follows the menu bar', async () => {
         const first = await app();
         await first.push('/');
         expect(first.currentRoute.value.path).toBe(SCREEN_PATH);
         await first.push('/chat#or3-mac=settings');
         expect(first.currentRoute.value.fullPath).toBe(`${SCREEN_PATH}#or3-mac=settings`);
-        chooseChats();
+        await first.push('/');
+        expect(first.currentRoute.value.path).toBe('/');
         const later = await app();
         await later.push('/');
-        expect(later.currentRoute.value.path).toBe('/');
+        expect(later.currentRoute.value.path).toBe(SCREEN_PATH);
     });
 
     it('offers linking in the dashboard only when there is a relay, or a device to take back', async () => {

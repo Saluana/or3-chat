@@ -168,7 +168,7 @@ try {
 
     await test('without an account the app opens on its own screens', async () => {
         await see('screen', 'Welcome to OR3');
-        assert.match(await step('where'), /^agents\|OR3\|\|/);
+        assert.match(await step('where'), /^agents\|OR3\|/);
         const status = await ask({ action: 'status' });
         assert.deepEqual([status.origin, status.inUse], [origin, false]);
         // The View menu offers the server only once it is used, and Reload only for its page.
@@ -217,13 +217,13 @@ try {
         challenge = again.searchParams.get('challenge');
         assert.notEqual(challenge, url.searchParams.get('challenge'));
         put('signed-in', `or3-mac://signed-in?code=${code}&state=${again.searchParams.get('state')}`);
-        await where(`workspace|OR3 · 127.0.0.1:${port}|mac|`);
+        await where(`workspace|OR3 · 127.0.0.1:${port}|`);
         assert.equal(await page('path'), '/desktop/finish');
         const handed = JSON.parse(await page('take'));
         assert.equal(handed.code, code);
         assert.equal(createHash('sha256').update(handed.verifier).digest('base64url'), challenge);
         assert.equal(await page('take'), 'null', 'given once');
-        assert.equal(await step('view On this Mac'), 'ok');
+        assert.equal(await step('view Agents on this Mac'), 'ok');
         await where('agents');
         assert.equal(await step(`view 127.0.0.1:${port}`), 'ok');
         await where('workspace');
@@ -261,7 +261,7 @@ try {
 
     await test('a signed-in workspace posts the link offer itself', async () => {
         await page('agents');
-        await where('agents|OR3|mac|link');
+        await where('agents|OR3|link');
         await see('screen', 'Chat with the AI agents on this Mac');
         await act('menu');
         await see('screen', 'Link your device');
