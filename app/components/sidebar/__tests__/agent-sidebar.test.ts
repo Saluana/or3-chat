@@ -26,7 +26,7 @@ async function setup() {
     setAgentSession(session);
     await session.connect();
     const wrapper = mount(SidebarAgentsPage, {
-        global: { stubs: { UButton: true, UIcon: true, AgentAvatar: true, AgentThreadMenu: true, NuxtLink: true } },
+        global: { stubs: { UButton: true, UIcon: true, AgentAvatar: true, AgentThreadMenu: true, NuxtLink: true, UTooltip: { template: '<div><slot /></div>' } } },
     });
     async function search(sidebarQuery: string) {
         await wrapper.setProps({ sidebarQuery });
@@ -37,17 +37,18 @@ async function setup() {
 }
 
 describe('Agents sidebar', () => {
-    it('leads back to the agents page in the Mac app, and adds agents in place elsewhere', async () => {
+    it('adds an agent in place, and in the Mac app also opens the agents page', async () => {
         const here = await setup();
-        expect(here.wrapper.find('[data-on-this-mac]').exists()).toBe(false);
+        expect(here.wrapper.find('[data-add-agent]').exists()).toBe(true);
+        expect(here.wrapper.find('[data-manage-agents]').exists()).toBe(false);
         here.wrapper.unmount();
 
         const answer = () => Promise.resolve();
-        const bridge = { version: 1, request: answer, events: answer, openLink: answer, notify: answer, settings: answer, server: answer };
-        vi.stubGlobal('__OR3_DESKTOP__', bridge);
+        vi.stubGlobal('__OR3_DESKTOP__', { version: 1, request: answer, events: answer, openLink: answer, notify: answer, settings: answer, server: answer, openRouter: answer });
         vi.stubGlobal('location', { protocol: 'tauri:', origin: 'tauri://localhost' });
-        const app = await setup();
-        expect(app.wrapper.get('[data-on-this-mac]').attributes('to')).toBe('/agents/this-mac');
+        const { wrapper } = await setup();
+        expect(wrapper.find('[data-add-agent]').exists()).toBe(true);
+        expect(wrapper.find('[data-manage-agents]').attributes('aria-label')).toBe('Manage agents');
         vi.unstubAllGlobals();
     });
 

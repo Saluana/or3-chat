@@ -158,7 +158,7 @@ try {
             ...env(home), PATH: '/usr/bin:/bin:/usr/sbin:/sbin', SHELL: '/bin/sh', OR3_AGENT_DATA_DIR: data, OR3_CHECK_LINK: '1', OR3_CHECK_SITE: '1', OR3_CHECK_ALLOW_DEVICE: '1',
         }, join(dir, 'mac.log'));
         await until(() => existsSync(file('desktop.sock')), 'the connector', 60000);
-        await until(async () => (await step('screen')) === 'Welcome to OR3', 'the first screen', 60000);
+        await until(async () => (await step('screen')) === 'Sign in', 'the login page', 60000);
         await picture('10-first');
         await step('press [data-own-server]');
         await until(async () => (await step('screen')) === 'Use your own server', 'the address');

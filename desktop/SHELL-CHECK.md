@@ -2,6 +2,8 @@
 
 24 December 2026, Apple Silicon, Darwin 27. Keep Tauri. The static OR3 client loaded in Tauri 2 with CLI 2.13.1. The first check used an empty shell with a throwaway WebKit store. Packaged checks used an isolated home, a private data folder and the practice agent. No live provider, real credentials, system clipboard contents or recorded audio were used.
 
+The results below come from builds before the login page, the dashboard's Agents and Mac app pages, and connecting OpenRouter through the browser. The scripts now expect those. Repeat them on a new check build.
+
 | Check | Result |
 | --- | --- |
 | Long chat | A synthetic 1,000-paragraph transcript laid out at 95,903 px. This checks WebKit layout. A 1,000-turn OR3 virtual list is still untested. |
@@ -13,7 +15,7 @@
 | External links | WebKit passed the HTTPS popup to the native handler. The app accepted HTTPS and refused file URLs. Test builds suppress the actual default-browser launch. |
 | Microphone | The bare executable lacked getUserMedia. In an app bundle with a microphone usage description it was available. Permission and recording remain untested. |
 | Restart | IndexedDB had 0 test messages on launch one and 1,000 on launch two. After Quit the connector socket was gone. Relaunch opened completed practice turns. |
-| OpenRouter | The packaged origin is tauri://localhost. The regular callback requires HTTPS or HTTP localhost. Choose **Use an existing API key** for ordinary chats. OAuth and paid calls were skipped. |
+| OpenRouter | The packaged origin is tauri://localhost, and the regular callback requires HTTPS or HTTP localhost. The app now listens on a local port for it, and `workspace.mjs` checks that port with a made-up code. Connecting a real OpenRouter account and paid calls remain manual checks. |
 
 After 13 seconds on the first run, ps reported RSS in KiB of 111,952 for the debug shell, 187,600 for WebContent, 25,024 for GPU and 17,664 for Networking. These figures exclude Node. On the packaged run at about 16 minutes the shell used 62,256 KiB and the bundled Node helper used 68,048 KiB, excluding WebKit subprocesses. RSS includes shared pages.
 

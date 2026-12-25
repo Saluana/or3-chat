@@ -119,6 +119,8 @@ async function linkMenu() {
 async function openChat() {
     await step('chats');
     await step('agents');
+    await step('manage');
+    await step('chats');
     await step('open');
 }
 function cleanup() {

@@ -1,4 +1,4 @@
-/** What a row of agents can do, shared by the Add agent dialog and the Mac app's first screen. */
+/** What a row of agents can do, shared by the Add agent dialog and the Mac app's agents page. */
 import { ref } from 'vue';
 import { useAgentSession } from '~/composables/agents/useAgentSession';
 import { addFailure, agentListCopy, COULDNT_ADD } from '~~/shared/agents/copy';
@@ -40,6 +40,27 @@ export function useAgentCardActions(openThread: (threadId: string) => void) {
             return;
         }
         openThread(result.threadId);
+    }
+
+    /** Connects without going anywhere: the person pressed something else, and may be busy by now. */
+    async function connectQuietly(card: DetectedAgentCard) {
+        const id = detectedCardId(card);
+        if (busyCard.value) return;
+        busyCard.value = id;
+        delete errors.value[id];
+        const result = await session.addAgent(card, COULDNT_ADD);
+        if (result.ok) await session.refresh();
+        else errors.value[id] = addFailure(result);
+        busyCard.value = null;
+    }
+
+    async function disconnect(card: DetectedAgentCard, bindingId: string) {
+        const id = detectedCardId(card);
+        busyCard.value = id;
+        delete errors.value[id];
+        const result = await session.disconnectAgent(bindingId);
+        busyCard.value = null;
+        if (!result.ok && result.error) errors.value[id] = result.error;
     }
 
     async function openChat(bindingId: string) {
@@ -119,5 +140,5 @@ export function useAgentCardActions(openThread: (threadId: string) => void) {
         busyCard.value = null;
     }
 
-    return { busyCard, errors, list, news, connect, openChat, openList, closeList, tick, add, signIn, checkAgain };
+    return { busyCard, errors, list, news, connect, connectQuietly, disconnect, openChat, openList, closeList, tick, add, signIn, checkAgain };
 }

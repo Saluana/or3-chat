@@ -8,6 +8,7 @@ import { useIcon } from '~/composables/useIcon';
 import { useAgentSession, type AgentActionResult } from '~/composables/agents/useAgentSession';
 import { useAgentFolder } from '~/composables/agents/useAgentFolder';
 import { agentClientKind, isHostClient } from '~/composables/agents/agentTransport';
+import { useLinkedDevice } from '~/composables/agents/linked/useLinkedDevice';
 import { agentPresence } from './agent-presence';
 import { agentThreadDialog } from '~/composables/agents/useAgentThreadDialog';
 import { supportsNewSession } from '~~/shared/agents/readiness';
@@ -18,6 +19,7 @@ import AgentPermissionSelector from './AgentPermissionSelector.vue';
 import AgentAvatar from './AgentAvatar.vue';
 import AgentCommand from './AgentCommand.vue';
 import AgentTrustedDevicesPanel from './AgentTrustedDevicesPanel.vue';
+import LinkedUnlink from './link/LinkedUnlink.vue';
 
 const props = withDefaults(defineProps<{
     threadId?: string;
@@ -54,6 +56,8 @@ const online = computed(() => presence.value.online);
 const local = computed(() => props.isResponsibleDevice ?? isHostClient());
 /** A linked device leaves the computer's own settings to the computer. */
 const linked = agentClientKind() === 'linked';
+/** Inside the Mac app the computer's own screens are one click away. */
+const showAgents = linked ? useLinkedDevice()?.showAgents : undefined;
 const onComputer = computed(() => `Do this on ${binding.value?.hostName.replace(/\.local$/, '')}`);
 const dashboardUrl = computed(() => local.value
     ? safeLocalDashboardUrl(binding.value?.capabilities.localDashboardUrl) : null);
@@ -253,7 +257,7 @@ async function disconnect() {
                 </div>
                 <p v-if="choosing" role="status" class="sr-only">Choose a folder in the window on {{ binding.hostName }}.</p>
                 <AgentCommand v-if="folderCommand" :command="folderCommand" class="mx-2" />
-                <div v-if="thread && catalog?.permission" class="agent-settings__row">
+                <div v-if="thread && catalog?.permission && !showAgents" class="agent-settings__row">
                     <span class="agent-settings__row-title">{{ binding.agentKey === 'hermes' ? 'Edit permissions' : 'Permissions' }}</span>
                     <span v-if="linked" class="agent-settings__muted">{{ onComputer }}</span>
                     <AgentPermissionSelector v-else :thread-id="thread.id" settings :disabled="busy" />
@@ -292,13 +296,18 @@ async function disconnect() {
                     <USwitch data-pause :aria-labelledby="`${ids}-pause`" size="sm" :model-value="paused" :disabled="busy || session.state.host?.paused"
                         @update:model-value="run(() => session.setPaused(binding!.id, $event))" />
                 </div>
-                <button type="button" class="agent-settings__row" data-devices @click="go('devices')">
+                <button v-if="!linked" type="button" class="agent-settings__row" data-devices @click="go('devices')">
                     <span class="agent-settings__row-title">Devices</span>
                     <UIcon :name="iconNext" class="agent-settings__icon" aria-hidden="true" />
                 </button>
-                <p v-if="linked" class="agent-settings__muted px-2 py-2">
-                    To pause or disconnect this agent, {{ onComputer.replace('Do', 'do') }}.
-                </p>
+                <button v-if="showAgents" type="button" class="agent-settings__row" data-manage-agents @click="showAgents(); emit('close')">
+                    <span class="agent-settings__row-title">Manage agents</span>
+                    <UIcon :name="iconNext" class="agent-settings__icon" aria-hidden="true" />
+                </button>
+                <template v-else-if="linked">
+                    <p class="agent-settings__muted px-2 py-2">To pause or disconnect this agent, {{ onComputer.replace('Do', 'do') }}.</p>
+                    <LinkedUnlink class="px-2 pb-2" />
+                </template>
                 <div v-else-if="confirmingDisconnect" class="agent-settings__confirm">
                     <p class="agent-settings__muted">{{ name }}, its sign-in and your files stay as they are. Your chats come back when you add it again.</p>
                     <div class="agent-settings__actions">

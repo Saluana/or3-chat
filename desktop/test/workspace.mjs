@@ -9,6 +9,7 @@ import { once } from 'node:events';
 import { existsSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { createServer as createSecureServer } from 'node:https';
+import { connect } from 'node:net';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -131,7 +132,7 @@ const where = (wanted) => until(async () => (await step('where')).startsWith(wan
 
 async function start(args = []) {
     mac = spawn(join(app, 'Contents/MacOS/OR3'), args, {
-        env: { HOME: root, OR3_AGENT_DATA_DIR: data, PATH: '/usr/bin:/bin:/usr/sbin:/sbin', SHELL: '/bin/sh', OR3_CHECK_LINK: '1', OR3_CHECK_SITE: '1' },
+        env: { HOME: root, OR3_AGENT_DATA_DIR: data, OR3_CHECK_OFF_SCREEN: process.env.OR3_CHECK_OFF_SCREEN ?? '', PATH: '/usr/bin:/bin:/usr/sbin:/sbin', SHELL: '/bin/sh', OR3_CHECK_LINK: '1', OR3_CHECK_SITE: '1' },
         stdio: ['ignore', 'ignore', 'pipe'],
     });
     mac.log = '';
@@ -166,14 +167,39 @@ try {
     execFileSync('chmod', ['700', data]);
     await start(['-siteOrigin', origin, '-workspaceAgents', 'YES']);
 
-    await test('without an account the app opens on its own screens', async () => {
-        await see('screen', 'Welcome to OR3');
+    await test('the app opens on signing in', async () => {
+        await see('screen', 'Sign in');
         assert.match(await step('where'), /^agents\|OR3\|/);
         const status = await ask({ action: 'status' });
         assert.deepEqual([status.origin, status.inUse], [origin, false]);
         // The View menu offers the server only once it is used, and Reload only for its page.
         assert.deepEqual([await step(`view 127.0.0.1:${port}`), await step('view Reload')], ['off', 'off']);
         assert.equal(JSON.parse(await step('get /api/link')).available, true, 'the relay came from the server');
+    });
+
+    await test('OpenRouter comes back through a port on this Mac, once and only with the right state', async () => {
+        const challenge = 'h'.repeat(43), state = 'a'.repeat(32);
+        for (const wrong of [`short ${state}`, `${challenge} nope`]) {
+            await step('connect ' + wrong);
+            await see('signed-in', 'refused');
+        }
+        await step(`connect ${challenge} ${state}`);
+        const url = new URL(await take('sign-in'));
+        assert.equal(url.origin + url.pathname, 'https://openrouter.ai/auth');
+        assert.deepEqual([url.searchParams.get('code_challenge'), url.searchParams.get('code_challenge_method'), url.searchParams.get('state')], [challenge, 'S256', state]);
+        const back = new URL(url.searchParams.get('callback_url'));
+        assert.deepEqual([back.protocol, back.hostname, back.pathname], ['http:', 'localhost', '/openrouter']);
+        // A browser may open a connection and say nothing on it.
+        const quiet = connect(Number(back.port), '127.0.0.1');
+        const visit = (path) => fetch(new URL(path, back), { redirect: 'manual' });
+        assert.equal((await visit('/favicon.ico')).status, 404);
+        for (const wrong of ['/openrouter', `/openrouter?code=good&state=${'b'.repeat(32)}`, `/openrouter?code=a%0d%0ab&state=${state}`]) assert.equal((await visit(wrong)).status, 200, wrong);
+        const good = await visit(`/openrouter?code=good-code&state=${state}`);
+        assert.deepEqual([good.status, good.headers.get('location')], [302, `or3-mac://openrouter?code=good-code&state=${state}`]);
+        quiet.destroy();
+        put('signed-in', good.headers.get('location'));
+        await see('signed-in', 'code good-code');
+        await until(() => visit('/openrouter').then(() => false, () => true), 'the port to close');
     });
 
     await test('each wrong address gets its own answer', async () => {
@@ -224,7 +250,7 @@ try {
         assert.equal(createHash('sha256').update(handed.verifier).digest('base64url'), challenge);
         assert.equal(await page('take'), 'null', 'given once');
         assert.equal(await step('view Agents on this Mac'), 'ok');
-        await where('agents');
+        await where('panel');
         assert.equal(await step(`view 127.0.0.1:${port}`), 'ok');
         await where('workspace');
         assert.equal(await step('view Reload'), 'ok');
@@ -261,10 +287,17 @@ try {
 
     await test('a signed-in workspace posts the link offer itself', async () => {
         await page('agents');
-        await where('agents|OR3|link');
-        await see('screen', 'Chat with the AI agents on this Mac');
+        await where(`panel|OR3 · 127.0.0.1:${port}|link`);
+        await see('screen', 'Agents');
+        // Over the workspace, which a click beside it brings back.
+        assert.equal(await step('picture'), 'ok');
+        await act('beside');
+        await where('workspace');
+        await page('agents');
+        await where('panel');
+        // The devices are below the agents, on the same page.
         await act('menu');
-        await see('screen', 'Link your device');
+        await see('screen', 'Agents');
         await until(async () => (await step('link')) === 'ok', 'the button');
         // No relay answers at that address, so the offer itself is made up.
         const offer = { offerId: 'made-up', route: { provider: 'iroh', version: 1, data: 'made-up' }, endsAt: 1 };
@@ -345,7 +378,8 @@ try {
         assert.equal(await page('refuse'), Array(7).fill('refused').join());
     });
 
-    await test('a dialog holds nothing up, waits its turn and can be taken back', async () => {
+    // macOS puts real dialogs in the middle of the screen.
+    if (process.env.OR3_CHECK_OFF_SCREEN !== '1') await test('a dialog holds nothing up, waits its turn and can be taken back', async () => {
         put('step', 'dialogs');
         assert.equal(await take('result'), 'three no,one,one no,two,two no');
     });

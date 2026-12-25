@@ -2,7 +2,9 @@
 
 Apple Silicon, macOS 14 or newer. Double-click **OR3.app**. Use an agent's existing sign-in or choose **Install**. Closing the window leaves the connector in the menu bar. **Quit OR3** stops it.
 
-The first screen offers **Sign in to OR3**, **Use without an account** and **Use your own server**. After signing in, the window shows that server's own pages. The default server is `https://or3.chat`. Without an account, ordinary chats use the bundled client. There, choose **Use an existing API key**. OpenRouter's normal browser callback cannot return to the packaged WebKit origin. Those chats stay in this app's local WebKit store.
+The app opens on the login page, with **Sign in to OR3**, **Use without an account** and **Use your own server**. Once that is answered it opens on the chats. After signing in, the window shows that server's own pages. The default server is `https://or3.chat`. Without an account, chats use the bundled client and stay in this app's local WebKit store. Agents, linking and the app's settings are dashboard pages there. With a server they are a panel over its pages. The panel is the app's own view, so the server's page can neither read it nor draw on it.
+
+**Connect with OpenRouter** opens the normal browser. OpenRouter can't return to the packaged WebKit origin, so the app listens on a free port of 127.0.0.1 until the browser comes back. That port accepts a code only at `/openrouter` with the right state, and sends the browser on to `or3-mac://openrouter`. The page keeps the PKCE secret, and the code is worth nothing without it.
 
 ## Build and run
 
@@ -32,7 +34,7 @@ node desktop/test/run.mjs "$work/OR3.app" --soak
 node desktop/test/workspace.mjs "$work/OR3.app"
 ```
 
-`workspace.mjs` runs the app against pretend OR3 servers on this Mac. They cover every wrong address, signing in, a page that tries to reach the app, links and trips to other sites, a server that stops, switching and removing. `e2e/agents-link/server.mjs` does the same with a real OR3 site, relay and browser. See [its guide](../e2e/agents-link/README.md). Check builds give WebKit a fixed key for what pages save, because a pretend home has no keychain. The normal app uses the Mac's.
+`workspace.mjs` runs the app against pretend OR3 servers on this Mac. They cover every wrong address, signing in, connecting OpenRouter through a local port, a page that tries to reach the app, links and trips to other sites, a server that stops, switching and removing. `e2e/agents-link/server.mjs` does the same with a real OR3 site, relay and browser. See [its guide](../e2e/agents-link/README.md). Check builds give WebKit a fixed key for what pages save, because a pretend home has no keychain. The normal app uses the Mac's.
 
 For the local link check, use a Mac with an Apple Development identity and a local `iroh-relay` executable. Build a fresh check bundle so macOS can validate Node and iroh together.
 
@@ -47,11 +49,11 @@ The terminal check uses port 26371, declines once, then authorizes only its own 
 
 ## What has access
 
-The app boots an empty local document. It removes generic WebKit and Tauri IPC scripts and handlers, installs a main-frame-only script, and loads the bundled client. Native code checks the WebKit view, frame and security origin on every message. The bridge has six commands: connector requests, events, HTTPS links, a notification, settings, and the server (check, sign in, open, forget). The shell derives content-free notices from connector state. The web view cannot submit prompt answers or choose programs or files for the shell to run. Downloads require a native save dialog.
+The app boots an empty local document. It removes generic WebKit and Tauri IPC scripts and handlers, installs a main-frame-only script, and loads the bundled client. Native code checks the WebKit view, frame and security origin on every message. The bridge has seven commands: connector requests, events, HTTPS links, a notification, settings, the server (check, sign in, open, forget), and connecting OpenRouter. The shell derives content-free notices from connector state. The web view cannot submit prompt answers or choose programs or files for the shell to run. Downloads require a native save dialog.
 
 The connector runs without its development HTTP server. It listens on `desktop.sock` in the private data folder. A private, temporary directory alias keeps long paths within macOS's socket limit. The shell checks file type, owner, permissions, peer UID and child PID before authenticating with the one-time key supplied over stdin. Losing the parent pipe or socket stops the helper. No requests are replayed after a crash.
 
-The window and shell have separate owner clients. Only the shell sees prompts and menu controls. Installation plans and device confirmation text come from the connector. The initial button cancels. The optional second argument to `runDesktop` accepts the remote host's link, start, power and stop hooks. The CLI passes it, and it stays closed until a device is being linked or is linked. The menu opens the bundled link screen.
+The window and shell have separate owner clients. Only the shell sees prompts and menu controls. Installation plans and device confirmation text come from the connector. The initial button cancels. The optional second argument to `runDesktop` accepts the remote host's link, start, power and stop hooks. The CLI passes it, and it stays closed until a device is being linked or is linked. The menu opens the devices on the bundled agents page.
 
 The relay comes from the server in use. The app asks `/api/server-info` at start, on wake and every 30 minutes, and keeps the last answer. Without a relay, **Link your device** is hidden. `OR3_AGENT_RELAY_URL` in the app's own environment wins over it, for tests.
 

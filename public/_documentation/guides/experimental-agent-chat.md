@@ -32,11 +32,11 @@ Only link a local OR3 app and plugins you trust. Code running in that browser or
 
 ## Connect an agent
 
-Select **Agents** below **Projects**, then **Add agent**. Turn on Agents if prompted and choose **Connect**. The connector detects installed agents and uses their existing account settings.
+Select **Agents** below **Projects**, then **+ Agent** at the top. Turn on Agents if prompted and choose **Connect**. The connector detects installed agents and uses their existing account settings.
 
 One program can hold several agents: Hermes and Codex have profiles, and OpenClaw can have more than one agent. They share a row that says how many there are. Choose **Connect**, untick any you don’t want, then choose **Add**. Each one you add gets its own row in the sidebar and its own chats, with its own name and picture if it has them. If one can’t be added, the others stay. Read what it says, then choose **Try again**.
 
-Agents you make later are never added for you. When you open **Add agent** again, a line such as **2 more in OpenClaw** offers them. Choose **Add** beside it.
+Agents you make later are never added for you. When you choose **+ Agent** again, a line such as **2 more in OpenClaw** offers them. Choose **Add** beside it.
 
 Home mixes your five most recent agent conversations with chats and documents by last activity. Select a bird or title to reopen the chat. Search Home by title or agent name to find older conversations. Empty chats aren’t listed unless one is open.
 

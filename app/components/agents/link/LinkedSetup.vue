@@ -63,7 +63,7 @@ const title = computed(() => step.value === 'passkey' ? 'Choose how to unlock'
         <p :id="`${ids}-title`" class="linked-setup__title">{{ title }}</p>
         <p :id="`${ids}-note`" class="linked-setup__note" :class="{ 'linked-setup__note--error': error }"
             :role="error ? 'alert' : undefined">
-            {{ error || (step === 'passkey' ? 'Use Face ID, Touch ID, Windows Hello or a security key.' : 'You’ll unlock with it before sending.') }}
+            {{ error || (step === 'passkey' ? 'Use Face ID, Touch ID, Windows Hello or a security key. You can also approve agent actions with it.' : 'You’ll unlock with it before sending. Approving agent actions needs a passkey.') }}
         </p>
         <template v-if="step === 'passkey'">
             <UButton class="linked-setup__main" :loading="device.busy" :disabled="device.busy" @click="save()">Use a passkey</UButton>

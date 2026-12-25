@@ -3,11 +3,11 @@
 import { computed, onMounted, ref, useId } from 'vue';
 import { useRouter } from 'vue-router';
 import type { DesktopSettings, DesktopSettingsChange } from '../../../packages/agent-link/src/contract';
-import { LOGIN_OFFER_TOAST } from './loginOffer';
-import { desktopBridge, SCREEN_HASH, SCREEN_PATH } from './shell';
+import { desktopBridge, screenRoute } from './shell';
 import { useServer } from './useServer';
 import '~/components/agents/agent-rows.css';
 
+const emit = defineEmits<{ forgotten: [] }>();
 const bridge = desktopBridge();
 const ids = useId();
 const settings = ref<DesktopSettings>();
@@ -15,7 +15,11 @@ const error = ref('');
 const router = useRouter();
 const server = useServer();
 const { host, inUse, doing, problem } = server;
-const switchServer = () => router.push({ path: SCREEN_PATH, hash: SCREEN_HASH + 'server' });
+async function forget() {
+    await server.forget();
+    if (!inUse.value) emit('forgotten');
+}
+const switchServer = () => router.push(screenRoute('server'));
 
 let asked = 0;
 async function apply(change?: DesktopSettingsChange) {
@@ -34,12 +38,7 @@ async function apply(change?: DesktopSettingsChange) {
         return false;
     }
 }
-const toast = useToast();
-onMounted(() => {
-    // The offer's switch is right here.
-    toast.remove(LOGIN_OFFER_TOAST);
-    void apply();
-});
+onMounted(() => void apply());
 
 const switches = computed(() => [
     { key: 'startAtLogin' as const, label: 'Start OR3 when you log in' },
@@ -67,7 +66,7 @@ const switches = computed(() => [
                 <div class="desktop-settings__actions">
                     <UButton v-if="doing === 'signing-in'" color="neutral" variant="ghost" data-cancel-sign-in @click="server.cancel()">Cancel</UButton>
                     <template v-else-if="inUse">
-                        <UButton color="neutral" variant="ghost" data-forget-server :disabled="doing !== ''" @click="server.forget()">Remove</UButton>
+                        <UButton color="neutral" variant="ghost" data-forget-server :disabled="doing !== ''" @click="forget">Remove</UButton>
                         <UButton color="neutral" variant="outline" data-switch-server :disabled="doing !== ''" @click="switchServer">Switch server</UButton>
                     </template>
                     <template v-else>
@@ -102,9 +101,11 @@ const switches = computed(() => [
 .desktop-settings__actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
 .desktop-settings__server .desktop-settings__text::after { content: none; }
 .desktop-settings__list { margin: 0; padding: 0; list-style: none; }
-.desktop-settings__list li { position: relative; display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: 0.875rem 0; }
+.desktop-settings__list li { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: 0.875rem 0; }
 /* On its own, so the row's round corners don't bend it. */
-.desktop-settings__list li::before { content: ''; position: absolute; inset: auto 0 0; border-bottom: var(--md-border-width) solid color-mix(in srgb, var(--md-border-color) 55%, transparent); }
+.desktop-settings__list, .desktop-settings__list li { position: relative; }
+.desktop-settings__list::before, .desktop-settings__list li::before { content: ''; position: absolute; inset: auto 0 0; border-bottom: var(--md-border-width) solid color-mix(in srgb, var(--md-border-color) 55%, transparent); }
+.desktop-settings__list::before { inset: 0 0 auto; }
 .desktop-settings__text::after { content: ''; position: absolute; inset: 0; cursor: pointer; }
 .desktop-settings__text { display: flex; flex-direction: column; min-width: 0; }
 .desktop-settings__label { font-size: 0.9375rem; font-weight: 500; }

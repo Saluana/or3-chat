@@ -84,7 +84,7 @@ export async function runDesktop(dir: string, remote?: RemoteHost) {
                 kind: 'take_over',
                 id: String(pid),
                 title: 'Let OR3 take over?',
-                message: 'This stops the connector running in Terminal and keeps your chats and agents.',
+                message: 'The one running in Terminal stops. Your chats and agents stay as they are.',
                 confirm: 'Take over',
                 cancel: 'Cancel',
             }) + '\n',

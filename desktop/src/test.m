@@ -1,4 +1,16 @@
 // Only compiled by the isolated shell-check build. No dynamic script or command input.
+#import <dlfcn.h>
+/// The whole window with both views, as macOS draws it. An app may always look at its own.
+static BOOL picture(void) {
+    CGImageRef (*take)(CGRect, uint32_t, uint32_t, uint32_t) = dlsym(RTLD_DEFAULT, "CGWindowListCreateImage");
+    CGImageRef image = take ? take(CGRectNull, 1 << 3, (uint32_t)shell.view.window.windowNumber, 1) : NULL;
+    if (!image)
+        return NO;
+    NSBitmapImageRep *bitmap = [[NSBitmapImageRep alloc] initWithCGImage:image];
+    CGImageRelease(image);
+    return [[bitmap representationUsingType:NSBitmapImageFileTypePNG properties:@{}]
+        writeToFile:[dataDirectory() stringByAppendingPathComponent:@"window.png"] atomically:YES];
+}
 static void snapshot(void) {
     WKWebView *view = shell.view.hidden ? [shell.workspace valueForKey:@"web"] : shell.view;
     [view takeSnapshotWithConfiguration:nil
@@ -46,7 +58,7 @@ static void checkTick(NSTimer *timer, int ticks) {
     NSString *relay = NSProcessInfo.processInfo.environment[@"OR3_AGENT_RELAY_URL"];
     if (ticks == 6) {
         snapshot();
-        [shell.view evaluateJavaScript:@"!!document.querySelector('.desktop-screen [data-chats], .desktop-screen [data-sign-in]')"
+        [shell.view evaluateJavaScript:@"!!document.querySelector('[data-sign-in]')"
                      completionHandler:^(id value, NSError *error) {
                          NSLog(@"CHECK screen %@", value);
                      }];
@@ -65,12 +77,12 @@ static void checkTick(NSTimer *timer, int ticks) {
     if (ticks == 16 && !relay)
         [NSApp.mainMenu.itemArray.firstObject.submenu performActionForItemAtIndex:2];
     if (ticks == 18 && !relay)
-        [shell.view evaluateJavaScript:@"location.hash"
+        [shell.view evaluateJavaScript:@"location.search"
                      completionHandler:^(id value, NSError *error) {
                          NSLog(@"CHECK settings %@", value);
                      }];
     if (ticks == 14) {
-        [shell.view evaluateJavaScript:@"location.hash"
+        [shell.view evaluateJavaScript:@"location.search"
                      completionHandler:^(id value, NSError *error) {
                          NSLog(@"CHECK link %@", value);
                      }];
@@ -180,11 +192,16 @@ static void linkTick(NSTimer *timer, int ticks) {
         logOut([step hasSuffix:@"working"]);
     } else if ([step isEqual:@"snapshot"]) {
         snapshot();
+    } else if ([step isEqual:@"picture"]) {
+        [picture() ? @"ok" : @"failed" writeToFile:[dataDirectory() stringByAppendingPathComponent:@"result"]
+                                        atomically:YES encoding:NSUTF8StringEncoding error:nil];
+    } else if ([step isEqual:@"beside"]) {
+        [shell.backdrop mouseDown:NSApp.currentEvent];
     } else if ([step isEqual:@"show"]) {
         [shell show:nil];
     } else if ([step isEqual:@"where"]) {
-        // Which of the two views is on screen, the title above it, and the menu entries that depend on it.
-        NSString *where = [NSString stringWithFormat:@"%@|%@|%@", shell.view.hidden ? @"workspace" : @"agents",
+        // Which of the two views is on screen, or both, the title above it, and the menu entries that depend on it.
+        NSString *where = [NSString stringWithFormat:@"%@|%@|%@", shell.view.hidden ? @"workspace" : shell.panel ? @"panel" : @"agents",
                                                      shell.view.window.title, shell.linkItem.hidden ? @"" : @"link"];
         [where writeToFile:[dataDirectory() stringByAppendingPathComponent:@"result"]
                 atomically:YES

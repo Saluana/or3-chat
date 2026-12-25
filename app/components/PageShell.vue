@@ -745,6 +745,8 @@ const mobileToolbarHost = shallowRef<HTMLElement | null>(null);
 provide('or3:mobile-toolbar-host', mobileToolbarHost);
 provide('or3:dashboard-modal-open', showDashboardModal);
 const dashboardModalActivated = ref(false);
+/** Its query is on the way out of the URL, so a rewrite meanwhile must not carry it on. */
+let leavingDashboard = false;
 watch(showDashboardModal, (open) => {
     if (open) {
         dashboardModalActivated.value = true;
@@ -754,7 +756,8 @@ watch(showDashboardModal, (open) => {
             ? ['dashboard', 'page', 'plugin', 'workspace', 'version', 'installRequest', 'setup', 'from', 'acquisition', 'rollout']
             : query.dashboard === 'shop' || query.dashboard === 'my-plugins' ? ['dashboard', 'page', 'plugin'] : ['dashboard', 'page'];
         for (const key of keys) delete query[key];
-        void router.replace({ query, hash: route.hash });
+        leavingDashboard = true;
+        void router.replace({ query, hash: route.hash }).finally(() => { leavingDashboard = false; });
     }
 });
 const hasSyncedInitial = ref(false);
@@ -2335,7 +2338,7 @@ function updateUrl(force = false, replace = false) {
     // The root entry point can become /chat while a dashboard deep link is
     // mounting. Keep its operation context through that one route rewrite.
     const params = new URLSearchParams(window.location.search);
-    const dashboardQuery = parseDashboardDeepLink(Object.fromEntries(params))
+    const dashboardQuery = !leavingDashboard && parseDashboardDeepLink(Object.fromEntries(params))
         ? Object.fromEntries(params) : undefined;
     // An invite link (`/?invite=`) is read by the auth provider's account
     // control after it mounts, so the token also survives this rewrite.
@@ -3105,6 +3108,10 @@ async function openDashboardPage(pluginId: string, pageId: string) {
 
 async function showDashboardPage(pluginId: string, pageId: string) {
     const opening = dashboardNavigation.openPage(pluginId, pageId);
+    const tabId = workspaceTabs.activeTabId.value;
+    // A page that is quick to load is there from the first frame, instead of after the list of all apps.
+    if (!showDashboardModal.value) await Promise.race([opening, new Promise(resolve => setTimeout(resolve, 150))]);
+    if (!shellActive.value || workspaceTabs.activeTabId.value !== tabId) return;
     showDashboardModal.value = true;
     await opening;
 }
@@ -3322,6 +3329,8 @@ watch(() => emptySession.value?.session?.role, () => {
 watch(
     [
         () => route.query.dashboard,
+        // Coming back to a kept shell runs its hooks last first, so the link above was read too early.
+        shellActive,
         workspaceTabsHydrated,
         shopPaneReady,
         () => route.query.page,

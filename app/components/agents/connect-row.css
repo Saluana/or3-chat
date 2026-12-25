@@ -18,7 +18,7 @@
 /* An agent's own name can be long, so it isn't set in a theme's wide heading letters. */
 .connect-row__title { --app-font-heading-current: var(--app-font-sans-current, var(--font-sans)); display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 .connect-row__summary { grid-area: summary; align-self: start; margin: 0; font-size: 0.8125rem; line-height: 1.4; color: var(--md-on-surface-variant); overflow-wrap: anywhere; }
-.connect-row .connect-row__action { position: relative; z-index: 1; grid-area: action; align-self: center; flex: none; min-width: 6.25rem; min-height: 2.25rem; justify-content: center; }
+.connect-row .connect-row__action { position: relative; z-index: 1; grid-area: action; align-self: center; flex: none; min-width: 7.5rem; min-height: 2.25rem; justify-content: center; }
 @container (max-width: 24rem) {
     .connect-row__header {
         grid-template-areas: 'avatar title details action' 'avatar summary summary summary';
@@ -26,7 +26,7 @@
     }
     .connect-row__title { align-self: center; }
     .connect-row__avatar { align-self: start; }
-    .connect-row .connect-row__action { min-width: 5.5rem; padding-inline: 0.625rem; }
+    .connect-row .connect-row__action { min-width: 6.5rem; padding-inline: 0.625rem; }
 }
 /* Inside an open list, where the names line up with the product's above them. */
 .connect-row.connect-row--compact { padding: 0.375rem 0; }

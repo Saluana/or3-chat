@@ -10,6 +10,7 @@ import { useAgentSession } from '~/composables/agents/useAgentSession';
 import { useViewOnlyAccess } from '~/composables/auth/useViewOnlyAccess';
 import { agentPresence } from '~/components/agents/agent-presence';
 import { agentNames } from '~~/shared/agents/names';
+import { detectedCardId } from '~~/shared/agents/types';
 import AgentMatch from './AgentMatch.vue';
 import { previewText } from '~/utils/sidebar/agent-history';
 import { useAgentPreviews } from '~/composables/agents/useAgentPreviews';
@@ -19,7 +20,7 @@ import AgentAvatar from '~/components/agents/AgentAvatar.vue';
 import AgentIdentity from '~/components/agents/AgentIdentity.vue';
 import AgentThreadMenu from '~/components/agents/AgentThreadMenu.vue';
 import LinkedSidebar from '~/components/agents/link/LinkedSidebar.vue';
-import { SCREEN_PATH } from '~/features/desktop/shell';
+import { dashboardOf } from '~/features/desktop/shell';
 import { useLinkedDevice } from '~/composables/agents/linked/useLinkedDevice';
 
 defineOptions({ name: 'sidebar-agents', inheritAttrs: false });
@@ -37,6 +38,8 @@ const nothingToList = computed(() => !!linked &&
     (linked.saved === null || linked.linking.step !== 'ready' || state.readingLocked));
 const { groups, previews, asks, messageText, draftTitle, summary, previewLine } = useAgentPreviews();
 const addOpen = ref(false);
+/** In a server's own page the Mac app shows its agents over the chats. */
+const addAgent = () => { if (linked?.showAgents) linked.showAgents(); else addOpen.value = true; };
 const expanded = ref(new Set<string>());
 const ready = computed(() => state.status === 'ready');
 /** The Mac app has no command to run. */
@@ -44,6 +47,7 @@ const inApp = agentClientKind() === 'desktop';
 const viewOnly = useViewOnlyAccess();
 const back = useIcon('ui.chevron.left');
 const plus = useIcon('ui.plus');
+const manage = useIcon('ui.settings');
 const shortDate = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' });
 const shortTime = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' });
 function updatedAt(time: number) {
@@ -119,7 +123,9 @@ const rows = computed(() => groups.value.flatMap((group, index) => {
     const target = matches ? recent : history[0]?.thread;
     const { online, label: status } = agentPresence(state, agent);
     const request = asks(threads);
+    const card = agent.status === 'needs_auth' ? session.cardFor(agent) : undefined;
     return [{
+        signIn: card && { card, id: detectedCardId(card) },
         agent, name, history, target, online, status,
         canManage: !linked && ready.value && !viewOnly.value && state.host?.userEnabled && !state.host.paused,
         preview: term ? undefined : previewLine(group),
@@ -138,12 +144,19 @@ function toggleHistory(id: string) {
     <div class="h-full flex flex-col min-h-0">
         <div class="px-3 py-2 flex items-center justify-between shrink-0">
             <UButton variant="ghost" color="neutral" size="sm" :icon="back" class="theme-btn" @click="setActivePage('sidebar-home')">Home</UButton>
-            <!-- The Mac app adds and links agents on its own page, so this is also the way back to it. -->
-            <UButton v-if="inApp" variant="ghost" size="sm" class="theme-btn" data-on-this-mac :to="SCREEN_PATH">Manage agents</UButton>
-            <UButton v-else-if="ready && !viewOnly && !linked" variant="ghost" size="sm" :icon="plus" class="theme-btn bg-[color:var(--md-primary)]/5" @click="addOpen = true">Add agent</UButton>
-            <UButton v-else-if="linked?.showAgents" variant="ghost" size="sm" class="theme-btn" data-on-this-mac @click="linked.showAgents()">Manage agents</UButton>
+            <div class="flex items-center gap-1">
+                <UTooltip v-if="inApp || linked?.showAgents" text="Manage agents" :delay-duration="0">
+                    <UButton v-if="inApp" variant="ghost" color="neutral" size="sm" square :icon="manage" class="theme-btn" aria-label="Manage agents" data-manage-agents
+                        :to="{ query: { ...route.query, ...dashboardOf('agents') }, hash: route.hash }" replace />
+                    <UButton v-else variant="ghost" color="neutral" size="sm" square :icon="manage" class="theme-btn" aria-label="Manage agents" data-manage-agents
+                        @click="linked?.showAgents?.()" />
+                </UTooltip>
+                <!-- A server's own page can't add an agent, so in the Mac app that happens on the agents page. -->
+                <UButton v-if="linked ? linked.showAgents : ready && !viewOnly" variant="ghost" size="sm" :icon="plus" class="theme-btn whitespace-nowrap bg-[color:var(--md-primary)]/5"
+                    aria-label="Add agent" data-add-agent @click="addAgent">Agent</UButton>
+            </div>
         </div>
-        <AgentConnectDialog v-if="addOpen" v-model:open="addOpen" @open-thread="openAgentThread" />
+        <AgentConnectDialog v-if="addOpen" v-model:open="addOpen" @open-thread="openAgentThread($event, true)" />
         <div class="overflow-y-auto min-h-0 px-2 py-1">
             <LinkedSidebar v-if="linked" />
             <p v-if="linked && ready && state.host?.paused" role="status" class="px-2 py-3 text-sm">
@@ -176,6 +189,8 @@ function toggleHistory(id: string) {
                             <UIcon :name="plus" class="size-4" />
                         </button>
                         <UButton v-else-if="row.canManage && row.agent.status === 'paused'" size="xs" variant="soft" @click="session.setPaused(row.agent.id, false)">Resume</UButton>
+                        <UButton v-else-if="row.canManage && row.signIn" size="xs" variant="soft"
+                            :loading="state.signingIn === row.signIn.id" @click="session.signIn(row.signIn.card)">Sign in</UButton>
                         <UButton v-else-if="row.canManage && row.agent.status !== 'connecting'" size="xs" variant="soft" @click="session.reconnect(row.agent.id)">Reconnect</UButton>
                         <button v-if="!query && row.history.length" type="button" class="row-icon"
                             :aria-label="'Conversations with ' + row.name" :aria-expanded="expanded.has(row.agent.id)"
@@ -213,8 +228,9 @@ function toggleHistory(id: string) {
                 <template v-else-if="linked">
                     <p v-if="searching" role="status">Searching…</p>
                     <p v-else-if="ready">{{ state.bindings.length ? noMatch
-                        : linked.showAgents ? 'No agents yet. Choose Manage agents to add one.'
+                        : linked.showAgents ? 'Add an agent to start a conversation.'
                         : `No agents are shared with this device. Choose them on ${linked.hostName}.` }}</p>
+                    <UButton v-if="ready && !state.bindings.length && linked.showAgents" variant="soft" data-add-first @click="addAgent">Add agent</UButton>
                 </template>
                 <template v-else-if="state.status === 'reconnecting'">
                     <p>{{ inApp ? 'Reaching your agents again…' : 'Waiting for the connector on this computer.' }}</p>
@@ -232,7 +248,10 @@ function toggleHistory(id: string) {
                     <a href="/documentation/guides/experimental-agent-chat" class="underline">Setup guide</a>
                 </template>
                 <p v-else-if="searching" role="status">Searching…</p>
-                <p v-else>{{ state.bindings.length ? noMatch : inApp ? 'No agents yet. Choose Manage agents to add one.' : 'Add an agent to start a conversation.' }}</p>
+                <template v-else>
+                    <p>{{ state.bindings.length ? noMatch : 'Add an agent to start a conversation.' }}</p>
+                    <UButton v-if="!state.bindings.length && !viewOnly" variant="soft" data-add-first @click="addAgent">Add agent</UButton>
+                </template>
             </div>
         </div>
     </div>

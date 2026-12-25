@@ -1112,7 +1112,7 @@
                     "category": "Start here",
                     "categoryOrder": 0,
                     "order": 1,
-                    "summary": "Build OR3 for Mac from source, sign in through your browser or use it without an account, use your own OR3 server, switch or remove a server, connect or install Codex, Hermes and OpenClaw, choose which of their agents to add, keep agents working from the menu bar, change Mac app settings and learn what stays on the Mac. No download is available yet."
+                    "summary": "Build OR3 for Mac from source, sign in through your browser or chat without an account, connect OpenRouter through your browser, use your own OR3 server, switch or remove a server, find your agents behind Agents in the sidebar, connect or install Codex, Hermes and OpenClaw, choose which of their agents to add, keep agents working from the menu bar, change Mac app settings and learn what stays on the Mac. No download is available yet."
                 },
                 {
                     "name": "experimental-linked-devices.md",

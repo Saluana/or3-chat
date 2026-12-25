@@ -20,11 +20,12 @@ window.checkMac = async (step) => {
         case 'site':
             // Nobody signs in here.
             click(visible('[data-without-account]'));
-            if (visible('.desktop-screen [data-chats]')) return (await bridge.settings()).siteOrigin;
+            // The login page may take a moment to appear, so being elsewhere isn't enough.
+            if (location.pathname !== '/agents/this-mac' && localStorage.getItem('or3:desktop:signed-in-or-without')) return (await bridge.settings()).siteOrigin;
             break;
         case 'practice': {
             const state = await api('GET', '/api/state');
-            // A person's own agents are connected on this screen. This one is only for tests.
+            // A person's own agents are connected on their page. This one is only for tests.
             if (!state.host.userEnabled) await api('PATCH', '/api/host/toggles', { instanceEnabled: true, userEnabled: true });
             if (!state.bindings.length) await api('POST', '/api/bindings', { agentKey: 'simulated' });
             return 'ok';
@@ -42,16 +43,22 @@ window.checkMac = async (step) => {
             click(visible('[data-access]'));
             break;
         case 'settings':
-            click(visible('[data-settings]'));
-            if (visible('[data-welcome-backdrop]')) return;
+            if (!location.search.includes('core:mac-app')) location.hash = 'or3-mac=settings';
             if (visible('[data-setting]')) return 'ok';
             break;
         case 'chats':
-            return click(visible('[data-chats]'));
+            click(visible('[aria-label="Close dashboard"]'));
+            if (!visible('[aria-label="Close dashboard"]')) return 'ok';
+            break;
         case 'agents':
             visible('[aria-label="Dismiss welcome"]')?.click();
             return click([...document.querySelectorAll('button')].find((el) =>
                 el.getClientRects().length && (el.innerText.trim() === 'Agents' || el.ariaLabel === 'Agents')));
+        case 'manage':
+            // The settings icon beside "+ Agent" opens the dashboard's Agents page.
+            if (visible('.desktop-agents')) return 'ok';
+            click(visible('[data-manage-agents]'));
+            break;
         case 'open':
             return click(visible('.agent-open'));
         case 'received':
@@ -92,7 +99,8 @@ window.checkMac = async (step) => {
             if (visible('.devices')?.innerText.includes('was removed') && !visible('[data-access]')) return 'ok';
             break;
         case 'screen':
-            return document.querySelector('.desktop-screen__title')?.innerText;
+            return document.querySelector('.desktop-screen__title')?.innerText ??
+                (visible('[data-without-account]') ? 'Sign in' : visible('[data-continue]') ? 'Use your own server' : undefined);
         case 'signed-in':
             return window.checkSignIn;
         default: {
@@ -102,6 +110,12 @@ window.checkMac = async (step) => {
                 window.checkSignIn = undefined;
                 void bridge.server({ action: 'signIn', address: step.slice(8) || undefined })
                     .then((status) => (window.checkSignIn = JSON.stringify(status)));
+                return 'ok';
+            }
+            if (step.startsWith('connect ')) {
+                window.checkSignIn = undefined;
+                const [challenge, state] = step.slice(8).split(' ');
+                void bridge.openRouter({ challenge, state }).then((code) => (window.checkSignIn = 'code ' + code), () => (window.checkSignIn = 'refused'));
                 return 'ok';
             }
             if (step.startsWith('open-offer ')) {

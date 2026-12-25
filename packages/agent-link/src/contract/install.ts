@@ -30,7 +30,7 @@ export interface InstallPlan {
     from: string;
     downloadBytes?: number;
     diskBytes?: number;
-    /** Anything else worth agreeing to, such as "OpenClaw’s gateway restarts." */
+    /** Anything else worth agreeing to, such as "OpenClaw restarts." */
     note?: string;
 }
 

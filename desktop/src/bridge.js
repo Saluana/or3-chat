@@ -52,7 +52,10 @@
                 return send({ cmd: 'notify', threadId: threadId ?? '' });
             },
             server(request = { action: 'status' }) {
-                return send({ cmd: 'server', action: request.action, address: request.address });
+                return send({ cmd: 'server', action: request.action, address: request.address, threadId: request.threadId });
+            },
+            openRouter({ challenge, state }) {
+                return send({ cmd: 'openRouter', challenge, state });
             },
             settings(change = {}) {
                 return send({ cmd: 'settings', change });

@@ -3,7 +3,7 @@
  * Signing in, using your own server, and a server that can't be reached. One question and one main button
  * at a time. The Mac app opens the browser and shows the workspace, so nothing here ever sees a password.
  */
-import { computed, nextTick, ref, useId } from 'vue';
+import { computed, nextTick, onMounted, ref, useId } from 'vue';
 import { hostOf, serverProblem, USUAL_ORIGIN, type Server } from './useServer';
 
 const props = defineProps<{ server: Server; mode: 'sign-in' | 'server' | 'offline' }>();
@@ -22,11 +22,13 @@ const why = computed(() => {
 });
 
 const field = ref<HTMLElement>();
+const focusField = () => field.value?.querySelector('input')?.focus();
+onMounted(focusField);
 async function signIn(to?: string) {
     if (await props.server.signIn(to)) return void emit('done');
     if (props.mode !== 'server') return;
     await nextTick();
-    field.value?.querySelector('input')?.focus();
+    focusField();
 }
 async function tryAgain() {
     // Signing in is what stopped, so that is what to try again.
@@ -60,15 +62,17 @@ async function tryAgain() {
             <UButton v-if="movedTo" color="primary" size="touch" block data-use-moved @click="signIn(movedTo)">Use {{ hostOf(movedTo) }}</UButton>
             <UButton type="submit" size="touch" block data-continue :color="movedTo ? 'neutral' : 'primary'"
                 :variant="movedTo ? 'outline' : 'solid'" :loading="doing === 'checking'" :disabled="doing !== '' || !address.trim()">Continue</UButton>
-            <UButton v-if="!usual" color="neutral" variant="link" size="sm" class="self-center" data-usual-server :disabled="doing !== ''"
-                @click="signIn(USUAL_ORIGIN)">Use {{ hostOf(USUAL_ORIGIN) }}</UButton>
+            <div class="desktop-server__ways">
+                <slot />
+                <UButton v-if="!usual" color="neutral" variant="link" size="sm" data-usual-server :disabled="doing !== ''"
+                    @click="signIn(USUAL_ORIGIN)">Use {{ hostOf(USUAL_ORIGIN) }}</UButton>
+            </div>
         </form>
 
         <template v-else>
-            <p v-if="!usual" class="desktop-server__hint">{{ host }}</p>
             <p v-if="problem" role="alert" class="desktop-server__error">{{ problem }}</p>
             <UButton color="primary" size="touch" block data-sign-in :loading="doing === 'checking'" :disabled="doing !== ''"
-                @click="signIn()">Sign in to OR3</UButton>
+                @click="signIn()">Sign in to {{ usual ? 'OR3' : host }}</UButton>
             <UButton color="neutral" variant="outline" size="touch" block data-without-account :disabled="doing !== ''"
                 @click="emit('without')">Use without an account</UButton>
             <UButton color="neutral" variant="link" size="sm" data-own-server :disabled="doing !== ''" @click="emit('own')">Use your own server</UButton>
@@ -78,10 +82,10 @@ async function tryAgain() {
 
 <style scoped>
 .desktop-server, .desktop-server__form { display: flex; flex-direction: column; gap: 0.75rem; width: 100%; }
-.desktop-server { align-items: center; max-width: 21rem; margin-inline: auto; }
+.desktop-server { align-items: center; }
 .desktop-server p { margin: 0; }
 .desktop-server__line { font-size: 1rem; line-height: 1.5; text-align: center; text-wrap: balance; }
-.desktop-server__hint { font-size: 0.875rem; color: var(--md-on-surface-variant); overflow-wrap: anywhere; }
+.desktop-server__ways { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 0.25rem 1rem; }
 .desktop-server__label { font-size: 0.9375rem; font-weight: 500; }
 .desktop-server__error { font-size: 0.875rem; line-height: 1.45; color: var(--md-error); overflow-wrap: anywhere; }
 </style>

@@ -39,6 +39,7 @@ const emit = defineEmits<{
     /** Install, finish, update or add OR3's part. `thenConnect` when the button said Connect. */
     install: [thenConnect: boolean];
     'cancel-install': [];
+    disconnect: [bindingId: string];
 }>();
 
 const ids = useId();
@@ -47,6 +48,8 @@ const iconMore = useIcon('ui.chevron.down');
 const iconWarning = useIcon('ui.warning');
 const detailsOpen = ref(false);
 const setupOpen = ref(false);
+const disconnecting = ref(false);
+watch(() => [detailsOpen.value, props.card.connectedBindingId], () => { disconnecting.value = false; });
 const connected = computed(() => !!props.card.connectedBindingId);
 
 const practice = computed(() => props.card.agentKey === 'simulated');
@@ -193,6 +196,16 @@ function connect() {
                 </dd>
             </template>
         </dl>
+        <div v-if="app && detailsOpen && card.connectedBindingId" class="connect-row__disconnect">
+            <template v-if="disconnecting">
+                <p>{{ product }}, its sign-in and your files stay as they are. Your chats come back when you connect it again.</p>
+                <UButton size="sm" color="error" data-confirm-disconnect :loading="busy" :disabled="busy"
+                    @click="emit('disconnect', card.connectedBindingId)">Disconnect</UButton>
+                <UButton size="sm" color="neutral" variant="ghost" :disabled="busy" @click="disconnecting = false">Keep connected</UButton>
+            </template>
+            <UButton v-else size="sm" color="error" variant="ghost" data-disconnect :aria-label="`Disconnect ${fullName}`"
+                @click="disconnecting = true">Disconnect</UButton>
+        </div>
     </article>
 </template>
 
@@ -226,6 +239,9 @@ function connect() {
 .connect-row__facts { display: grid; grid-template-columns: 5rem 1fr; gap: 0.375rem 0.75rem; margin: 0; font-size: 0.8125rem; }
 .connect-row__facts dt { color: var(--md-on-surface-variant); }
 .connect-row__facts dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.connect-row__disconnect { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.connect-row__disconnect > button:only-child { margin-inline-start: -0.625rem; }
+.connect-row__disconnect p { flex-basis: 100%; margin: 0; font-size: 0.8125rem; color: var(--md-on-surface-variant); }
 .connect-row__version-note { display: block; color: var(--md-on-surface-variant); }
 .connect-row__error { margin: 0; font-size: 0.8125rem; color: var(--md-error); }
 </style>

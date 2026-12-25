@@ -1,5 +1,5 @@
 <script setup lang="ts">
-/** The agents found on this computer, for the Add agent dialog and the Mac app's first screen. */
+/** The agents found on this computer, for the Add agent dialog and the Mac app's agents page. */
 import { computed, nextTick, ref, watch } from 'vue';
 import { useAgentSession } from '~/composables/agents/useAgentSession';
 import type { useAgentCardActions } from '~/features/desktop/useAgentCardActions';
@@ -26,7 +26,7 @@ const emit = defineEmits<{
 }>();
 
 const session = useAgentSession();
-const { busyCard, errors, list, news, connect, openChat, openList, closeList, tick, add, checkAgain } = props.actions;
+const { busyCard, errors, list, news, connect, openChat, openList, closeList, tick, add, checkAgain, disconnect } = props.actions;
 
 function rank(agentKey: string, rows: ConnectRow[]) {
     if (props.app) return 0;
@@ -64,6 +64,7 @@ const cardProps = (card: ConnectCard) => ({
     onCancelSignIn: () => session.cancelSignIn(),
     onCheckAgain: () => checkAgain(card),
     onInstall: (thenConnect: boolean) => emit('install', card, thenConnect),
+    onDisconnect: (bindingId: string) => disconnect(card, bindingId),
     onCancelInstall: () => emit('cancel-install', card),
 });
 

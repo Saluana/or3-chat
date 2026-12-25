@@ -4,7 +4,7 @@ import { registerSidebarPage } from '~/composables/sidebar/registerSidebarPage';
 import { setActiveSidebarPage } from '~/composables/sidebar/useActiveSidebarPage';
 import { usePaneApps } from '~/composables/core/usePaneApps';
 import { useAgentAccess } from '~/composables/agents/useAgentAccess';
-import { AGENT_PANE } from '~/composables/agents/useAgentNavigation';
+import { AGENT_PANE, useAgentNavigation } from '~/composables/agents/useAgentNavigation';
 import { useAgentSession } from '~/composables/agents/useAgentSession';
 
 // Consume the fragment before Vue Router treats it as a scroll selector.
@@ -75,8 +75,17 @@ export default defineNuxtPlugin(() => {
             if (location.hash.startsWith('#or3-agent=')) location.reload();
         };
         window.addEventListener('hashchange', onLaunch);
+        // The Mac app asks for a chat: from a notification, or its own list of agents. Unanswered, it opens it itself.
+        const onChat = (event: Event) => {
+            const threadId = event instanceof CustomEvent && event.detail;
+            if (typeof threadId !== 'string' || !visible.value || session.state.status !== 'ready') return;
+            event.preventDefault();
+            void useAgentNavigation().openAgentThread(threadId, true);
+        };
+        if (mac?.openPipe) window.addEventListener('or3-open-agent-chat', onChat);
         cleanup(() => {
             window.removeEventListener('hashchange', onLaunch);
+            window.removeEventListener('or3-open-agent-chat', onChat);
             window.removeEventListener('online', wake);
             window.removeEventListener('focus', wake);
             links?.close();

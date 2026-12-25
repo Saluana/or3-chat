@@ -6,6 +6,8 @@ import { useAgentAccess } from '~/composables/agents/useAgentAccess';
 import { useAgentSession } from '~/composables/agents/useAgentSession';
 import AgentConnectList from './AgentConnectList.vue';
 import AgentListSkeleton from './AgentListSkeleton.vue';
+import DesktopAgentList from '~/features/desktop/DesktopAgentList.vue';
+import { desktopBridge } from '~/features/desktop/shell';
 import { useAgentCardActions } from '~/features/desktop/useAgentCardActions';
 
 const props = defineProps<{ open: boolean }>();
@@ -13,6 +15,8 @@ const emit = defineEmits<{ 'update:open': [open: boolean]; 'open-thread': [threa
 
 const session = useAgentSession();
 const access = useAgentAccess();
+/** The Mac app's own rows: they can install, and there is nothing to switch on first. */
+const inApp = !!desktopBridge();
 const unreachable = computed(() => ['reconnecting', 'idle', 'disabled'].includes(session.state.status));
 const userEnabled = computed(() => session.state.host?.userEnabled === true);
 const found = computed(() => session.state.detected.length > 0);
@@ -30,7 +34,7 @@ watch(() => props.open, (open) => {
 
 /** Looks again each time, so an agent made since is offered. What is already known stays on screen meanwhile. */
 async function look() {
-    if (await session.connect()) await session.rescan();
+    if (await session.connect() && !inApp) await session.rescan();
 }
 
 function openThread(threadId: string) {
@@ -61,7 +65,8 @@ async function enable() {
 
 <template>
     <AppModal :open="open" title="Add agent" @update:open="emit('update:open', $event)">
-        <div class="agent-connect">
+        <DesktopAgentList v-if="inApp" @open-thread="openThread" />
+        <div v-else class="agent-connect">
             <p v-if="errors.optin" role="alert" class="text-error">{{ errors.optin }}</p>
             <template v-if="!access.visible.value">
                 <p class="agent-connect__lead">Chat with the AI agents on this computer</p>

@@ -316,6 +316,20 @@ BOOL putInPlace(NSArray<NSURL *> *places, BOOL whole) {
             }];
 }
 
+- (void)openThread:(NSString *)threadId then:(void (^)(BOOL))then {
+    if (!_agents || !_loaded || !_pipes.count) {
+        then(NO);
+        return;
+    }
+    [_web callAsyncJavaScript:@"return !dispatchEvent(new CustomEvent('or3-open-agent-chat', { detail: threadId, cancelable: true }))"
+                    arguments:@{@"threadId" : threadId}
+                      inFrame:nil
+               inContentWorld:WKContentWorld.pageWorld
+            completionHandler:^(id value, NSError *error) {
+                then(!error && [value isEqual:@YES]);
+            }];
+}
+
 // What the page may ask for
 - (void)userContentController:(WKUserContentController *)controller
       didReceiveScriptMessage:(WKScriptMessage *)message

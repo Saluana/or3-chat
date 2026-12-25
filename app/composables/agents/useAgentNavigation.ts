@@ -18,7 +18,8 @@ export function useAgentNavigation() {
             ? bindings.filter(b => b.status === 'connected') : [];
     });
 
-    async function openAgentThread(threadId: string) {
+    /** `typing` when the person pressed a button to open it, so the message box is what comes next. */
+    async function openAgentThread(threadId: string, typing = false) {
         const epoch = session.scopeEpoch;
         const ticket = ++navigation;
         error.value = '';
@@ -32,6 +33,7 @@ export function useAgentNavigation() {
                 error.value = 'Couldn’t open this conversation. Try again.';
                 await setActiveSidebarPage('sidebar-agents');
             }
+            if (typing && result?.ok) started.value = threadId;
         } finally {
             if (ticket === navigation) agentChatOpening.value = false;
         }

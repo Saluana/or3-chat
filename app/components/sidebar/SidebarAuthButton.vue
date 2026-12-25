@@ -60,13 +60,21 @@
                     <span class="connection-logo" aria-hidden="true"><UIcon name="i-simple-icons-openrouter" class="size-4" /></span>
                     <div class="min-w-0 flex-1">
                         <p class="connection-name">OpenRouter</p>
-                        <p class="connection-status">
+                        <p class="connection-status" :role="onMac ? 'status' : undefined">
                             <span class="connection-dot" :class="openRouterActive ? 'bg-[var(--md-success)]' : 'bg-[var(--md-outline)]'" aria-hidden="true" />
                             {{ openRouterStatus }}
                         </p>
                     </div>
                     <button
-                        v-if="!isManaged && !isConnected"
+                        v-if="browserStep === 'waiting' && !isConnected"
+                        type="button"
+                        class="connection-action"
+                        aria-label="Cancel connecting OpenRouter"
+                        :disabled="isLoggingIn"
+                        @click="openrouter.cancelLogin()"
+                    >Cancel</button>
+                    <button
+                        v-else-if="!isManaged && !isConnected"
                         id="openrouter-menu-connect"
                         type="button"
                         class="connection-action"
@@ -151,7 +159,7 @@
     <ConfirmDialog
         v-model="confirmDisconnectOpen"
         title="Disconnect OpenRouter?"
-        :message="isSsrAuthEnabled ? 'Your OpenRouter connection will be removed from your account on every device.' : 'Your OpenRouter key will be removed from this browser.'"
+        :message="isSsrAuthEnabled ? 'Your OpenRouter connection will be removed from your account on every device.' : onMac ? 'Your OpenRouter key will be removed from this app.' : 'Your OpenRouter key will be removed from this browser.'"
         confirm-text="Disconnect"
         danger
         @confirm="disconnectOpenRouter"
@@ -172,6 +180,8 @@ import SidebarAuthButtonFallback from './SidebarAuthButtonFallback.client.vue';
 import { useIcon } from '~/composables/useIcon';
 import { resolveAuthUiAdapter } from '~/core/auth-ui/registry';
 import { useOpenRouterAuth } from '~/core/auth/useOpenrouter';
+import { agentClientKind } from '~/composables/agents/agentTransport';
+import { useAgentSession } from '~/composables/agents/useAgentSession';
 import ConfirmDialog from '~/components/admin/ConfirmDialog.vue';
 import { useOpenAiKey } from '~/core/auth/useOpenAiKey';
 import { useModelStore } from '~/composables/chat/useModelStore';
@@ -204,7 +214,9 @@ onMounted(() => {
 });
 
 // OpenRouter state - needed in both SSR and non-SSR modes for user override
-const openrouter = useOpenRouterAuth();
+const openrouter = useOpenRouterAuth({ shown: () => menuOpen.value });
+const { browserStep, isLoggingIn } = openrouter;
+const onMac = agentClientKind() === 'desktop';
 const { connected: isConnected } = useUserApiKey();
 const usingInstanceKey = computed(
     () => hasInstanceKey.value && (!allowUserOverride.value || !isConnected.value)
@@ -255,15 +267,22 @@ const buttonProps = computed(() => {
 // page, or removing a key, must be an explicit, labelled choice.
 const menuOpen = ref(false);
 const openRouterActive = computed(() => isConnected.value || usingInstanceKey.value);
-const needsConnection = computed(() => !openRouterActive.value && !openAi.value.connected && !openAi.value.instance);
+/** Agents of one's own need none of these. */
+const agents = onMac ? useAgentSession().state : undefined;
+const needsConnection = computed(() => !openRouterActive.value && !openAi.value.connected && !openAi.value.instance &&
+    !agents?.bindings.length);
 const openRouterStatus = computed(() => {
     if (isConnected.value) return 'Your key';
+    if (browserStep.value === 'waiting') return isLoggingIn.value ? 'Almost done' : 'Continue in your browser';
+    if (browserStep.value === 'offline') return 'You’re offline';
+    if (browserStep.value === 'failed') return 'Wasn’t connected, try again';
     if (isManaged.value) return 'Managed by your administrator';
     if (usingInstanceKey.value) return 'Workspace key';
     return 'Not connected';
 });
 function connectOpenRouter() {
-    menuOpen.value = false;
+    // The Mac app stays where it is, so the menu shows how it goes.
+    if (!onMac) menuOpen.value = false;
     openrouter.startLogin();
 }
 function askDisconnect() {

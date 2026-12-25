@@ -75,7 +75,7 @@ try {
             ['-siteOrigin', 'http://127.0.0.1:26472']);
         assert.ok(active.has(relay), 'Local relay exited early');
         assert.match(result, /CHECK result ok/);
-        assert.match(result, /CHECK link #or3-mac=link/);
+        assert.match(result, /CHECK link \?dashboard=core:agents&page=agents/);
         assert.match(result, /CHECK local offer/);
         assert.match(result, /CHECK offer waiting/);
         assert.doesNotMatch(result, /CHECK forced stop|CHECK result (failed|incomplete)/);
@@ -158,8 +158,8 @@ try {
         assert.match(result, /CHECK paused Paused/);
         assert.match(result, /tick 9 ready 1 visible 0 tray Ready/);
         assert.match(result, /tick 11 ready 1 visible 1/);
-        assert.match(result, /CHECK link #or3-mac=link/);
-        assert.match(result, /CHECK settings #or3-mac=settings/);
+        assert.match(result, /CHECK link \?dashboard=core:agents&page=agents/);
+        assert.match(result, /CHECK settings \?dashboard=core:mac-app&page=settings/);
         assert.match(result, /CHECK title bar light ok/);
         assert.match(result, /CHECK title bar dark ok/);
         assert.doesNotMatch(result, /CHECK result (failed|incomplete)/);

@@ -16,6 +16,21 @@
 @implementation Dialog
 @end
 
+/// Between the server's page and the app's own screens while those are a panel over it. A click on it closes them.
+@interface Backdrop : NSView
+@property(copy) dispatch_block_t clicked, resized;
+@end
+@implementation Backdrop
+- (void)mouseDown:(NSEvent *)event { _clicked(); }
+- (BOOL)acceptsFirstMouse:(NSEvent *)event { return NO; }
+- (void)resetCursorRects { [self addCursorRect:self.bounds cursor:NSCursor.arrowCursor]; }
+- (void)setFrameSize:(NSSize)size {
+    [super setFrameSize:size];
+    if (_resized)
+        _resized();
+}
+@end
+
 @interface Shell : NSObject <WKScriptMessageHandlerWithReply, ConnectorUI, WorkspaceUI,
                          UNUserNotificationCenterDelegate, NSMenuItemValidation>
 @property WKWebView *view;
@@ -36,6 +51,7 @@
 @property id activity;
 /// Goes up when a sign-in starts, is given up or is no longer wanted. An older one then changes nothing.
 @property NSUInteger signIns;
+@property Backdrop *backdrop;
 /// macOS waits for our answer when someone logs out, restarts or shuts down.
 @property BOOL quitting, didStop, loggingOut;
 @end
@@ -113,7 +129,22 @@ bool or3_claim(void) {
     }
 }
 
+#ifdef OR3_CHECK
+/// Beside every screen, so a check can run while someone uses this Mac.
+static BOOL offScreen(void) {
+    if (![NSProcessInfo.processInfo.environment[@"OR3_CHECK_OFF_SCREEN"] isEqual:@"1"])
+        return NO;
+    NSApp.activationPolicy = NSApplicationActivationPolicyAccessory;
+    [shell.view.window setFrameOrigin:NSMakePoint(-20000, -20000)];
+    [shell.view.window orderFrontRegardless];
+    return YES;
+}
+#endif
 void or3_open(void) {
+#ifdef OR3_CHECK
+    if (offScreen())
+        return;
+#endif
     [NSApp activate];
     [shell.view.window makeKeyAndOrderFront:nil];
 }
@@ -125,15 +156,6 @@ static BOOL ownSite(NSURL *url) {
 static BOOL openLink(NSURL *url) {
     if (!secure(url) && !ownSite(url))
         return NO;
-    if ([url.host.lowercaseString isEqual:@"openrouter.ai"] && [url.path isEqual:@"/auth"]) {
-        NSAlert *alert = [NSAlert new];
-        alert.messageText = @"Choose “Use an existing API key” to connect OpenRouter on this Mac.";
-        [alert addButtonWithTitle:@"OK"];
-        [NSRunLoop.mainRunLoop performBlock:^{
-            [alert runModal];
-        }];
-        return NO;
-    }
 #ifdef OR3_CHECK
     if (ownSite(url) && [url.fragment hasPrefix:@"offer="] && url.fragment.length > 6) {
         NSLog(@"CHECK local offer");
@@ -214,7 +236,7 @@ void or3_saved(const char *url, bool whole) {
 - (BOOL)validateMenuItem:(NSMenuItem *)item {
     if (item.action == @selector(workspace:))
         item.title = hostOf(_origin);
-    BOOL workspace = _workspace && !_workspace.view.hidden;
+    BOOL workspace = _workspace && _view.hidden;
     return item.action == @selector(reload:) ? workspace : item.action != @selector(workspace:) || self.inUse;
 }
 /// Settings where every Mac app has it, and the View menu: the server's OR3, the app's own screens, and loading the
@@ -299,15 +321,38 @@ void or3_saved(const char *url, bool whole) {
     completion(UNNotificationPresentationOptionBanner | UNNotificationPresentationOptionList);
 }
 - (void)openThread:(NSString *)threadId {
-    [self showAgents];
     or3_open();
-    if (![threadId isKindOfClass:NSString.class] || !threadId.length)
+    if (![threadId isKindOfClass:NSString.class] || !threadId.length) {
+        [self show:nil];
         return;
+    }
+    [self thread:threadId
+            then:^(BOOL opened) {
+                if (!opened)
+                    [self openHere:threadId];
+            }];
+}
+/// In the server's own page, when it uses the agents. It says whether it could.
+- (void)thread:(NSString *)threadId then:(void (^)(BOOL))then {
+    if (!self.inUse || !_workspace.loaded) {
+        then(NO);
+        return;
+    }
+    [_workspace openThread:threadId
+                      then:^(BOOL opened) {
+                          if (opened)
+                              [self showWorkspace];
+                          then(opened);
+                      }];
+}
+- (void)openHere:(NSString *)threadId {
     [_view callAsyncJavaScript:@"location.hash='or3-mac=thread&threadId='+encodeURIComponent(threadId)"
                      arguments:@{@"threadId" : threadId}
                        inFrame:nil
                 inContentWorld:WKContentWorld.pageWorld
-             completionHandler:nil];
+             completionHandler:^(id value, NSError *error) {
+                   [self showAgents];
+               }];
 }
 - (void)notify:(NSString *)text thread:(NSString *)threadId {
     // The server's OR3 may be in front instead of the agents.
@@ -543,7 +588,7 @@ void or3_saved(const char *url, bool whole) {
     for (NSNotificationName name in @[ NSWindowDidMoveNotification, NSWindowDidResizeNotification ])
         [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(placed:) name:name object:window];
     // A page in WebKit's own white changes nothing, so look again once it has loaded.
-    for (NSString *path in @[ @"underPageBackgroundColor", @"loading" ])
+    for (NSString *path in @[ @"underPageBackgroundColor", @"loading", @"URL" ])
         [_view addObserver:self forKeyPath:path options:0 context:nil];
     [NSApp addObserver:self forKeyPath:@"effectiveAppearance" options:NSKeyValueObservingOptionInitial context:nil];
 }
@@ -556,12 +601,15 @@ void or3_saved(const char *url, bool whole) {
     // The window's own look follows the page. The pages keep following macOS, or "System" would follow itself.
     if (object == NSApp)
         _view.superview.appearance = NSApp.effectiveAppearance;
+    else if ([path isEqual:@"URL"])
+        [self fit];
     else if (!_view.loading)
         [self workspacePainted];
 }
 - (void)workspacePainted {
-    [self paint:_view.hidden ? _workspace.colour : _view.underPageBackgroundColor];
+    [self paint:_view.hidden || self.panel ? _workspace.colour : _view.underPageBackgroundColor];
 }
+static const CGFloat dimmed = .4;
 /// The title bar in the page's own colour, with text and buttons that stay readable on it.
 - (void)paint:(NSColor *)colour {
     colour = [colour colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
@@ -570,7 +618,9 @@ void or3_saved(const char *url, bool whole) {
     NSWindow *window = _view.window;
     BOOL light = .299 * colour.redComponent + .587 * colour.greenComponent + .114 * colour.blueComponent > .5;
     window.appearance = [NSAppearance appearanceNamed:light ? NSAppearanceNameAqua : NSAppearanceNameDarkAqua];
-    window.backgroundColor = colour;
+    // A panel goes with the page beneath it, light or dark.
+    _view.appearance = self.panel ? window.appearance : nil;
+    window.backgroundColor = self.panel ? [colour blendedColorWithFraction:dimmed ofColor:NSColor.blackColor] : colour;
     [preferences() setObject:[NSKeyedArchiver archivedDataWithRootObject:colour requiringSecureCoding:YES error:nil]
                       forKey:@"windowColour"];
 }
@@ -587,14 +637,14 @@ void or3_saved(const char *url, bool whole) {
                                                 agents:[preferences() boolForKey:@"workspaceAgents"]
                                                 signIn:[[preferences() stringForKey:@"signsIn"] isEqual:_origin]];
         _workspace.ui = self;
-        _workspace.view.frame = _view.frame;
+        _workspace.view.frame = _view.superview.bounds;
         _workspace.view.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
-        [_view.superview addSubview:_workspace.view];
+        [_view.superview addSubview:_workspace.view positioned:NSWindowBelow relativeTo:_view];
         [_workspace load:@"/"];
     }
     _problem = nil;
     _view.hidden = YES;
-    _workspace.view.hidden = NO;
+    [self fit];
     [_view.window makeFirstResponder:_workspace.view.subviews.firstObject];
     // Everyone else's address stays in sight. Our own needs no reminder.
     _view.window.title = [_origin isEqual:usual] ? @"OR3" : [@"OR3 · " stringByAppendingString:hostOf(_origin)];
@@ -602,18 +652,67 @@ void or3_saved(const char *url, bool whole) {
 }
 - (void)showAgents {
     _view.hidden = NO;
-    _workspace.view.hidden = YES;
+    [self fit];
     [_view.window makeFirstResponder:_view];
-    _view.window.title = @"OR3";
+}
+/// The app's screens are a panel over the server's page. Its chats, and anything without a server, fill the window.
+- (BOOL)panel {
+    if (_view.hidden || !_workspace || !self.inUse)
+        return NO;
+    NSString *fragment = _view.URL.fragment ?: @"";
+    return ![fragment hasPrefix:@"or3-mac=thread"] && ![fragment hasPrefix:@"or3-mac=offline"] &&
+           ([_view.URL.path isEqual:@"/agents/this-mac"] || [fragment hasPrefix:@"or3-mac="]);
+}
+- (void)fit {
+    BOOL panel = self.panel;
+    NSView *whole = _view.superview;
+    if (panel && !_backdrop) {
+        _backdrop = [[Backdrop alloc] initWithFrame:whole.bounds];
+        _backdrop.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+        _backdrop.wantsLayer = YES;
+        _backdrop.layer.backgroundColor = [NSColor.blackColor colorWithAlphaComponent:dimmed].CGColor;
+        __weak Shell *weak = self;
+        _backdrop.clicked = ^{
+            [weak showWorkspace];
+        };
+        _backdrop.resized = ^{
+            [weak fit];
+        };
+        [whole addSubview:_backdrop positioned:NSWindowBelow relativeTo:_view];
+    }
+    _backdrop.hidden = !panel;
+    _workspace.view.hidden = !_view.hidden && !panel;
+    NSRect room = whole.bounds;
+    // Hidden, it keeps its size for the next time.
+    if (panel) {
+        CGFloat width = MIN(NSWidth(room) - 32, 640), height = MIN(NSHeight(room) - 32, 640);
+        _view.autoresizingMask = NSViewNotSizable;
+        _view.frame = [whole backingAlignedRect:NSMakeRect(NSMidX(room) - width / 2, NSMidY(room) - height / 2, width, height)
+                                        options:NSAlignAllEdgesNearest];
+    } else if (!_view.hidden && _view.autoresizingMask == NSViewNotSizable) {
+        _view.frame = room;
+        _view.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+    }
+    if (panel || (!_view.hidden && _view.layer.cornerRadius)) {
+        _view.wantsLayer = YES;
+        _view.layer.masksToBounds = panel;
+        _view.layer.cornerRadius = panel ? 12 : 0;
+    }
+    if (!_view.hidden && !panel)
+        _view.window.title = @"OR3";
     [self workspacePainted];
 }
 - (void)screen:(NSString *)name {
-    [self showAgents];
+    // Beneath it, so the panel has something to stand on.
+    if (self.inUse && !_workspace && ![name isEqual:@"offline"])
+        [self showWorkspace];
     [_view callAsyncJavaScript:@"location.hash='or3-mac='+name"
-                     arguments:@{@"name" : name}
+                     arguments:@{@"name" : self.inUse ? [name stringByAppendingString:@"&server"] : name}
                        inFrame:nil
                 inContentWorld:WKContentWorld.pageWorld
-             completionHandler:nil];
+             completionHandler:^(id value, NSError *error) {
+                 [self showAgents];
+             }];
 }
 - (void)workspaceShowAgents {
     [self screen:@"agents"];
@@ -800,6 +899,14 @@ void or3_saved(const char *url, bool whole) {
         cancelSignIn();
         reply([self about:_info], nil);
     } else if ([action isEqual:@"open"] && self.inUse) {
+        // A page that can't open this chat says so, and then the app does.
+        if (matches(m[@"threadId"], @"^[A-Za-z0-9_-]{1,128}$")) {
+            [self thread:m[@"threadId"]
+                    then:^(BOOL opened) {
+                        reply(opened ? [self about:self.info] : nil, opened ? nil : @"OR3 couldn't do that.");
+                    }];
+            return;
+        }
         [self showWorkspace];
         reply([self about:_info], nil);
     } else if ([action isEqual:@"forget"] && self.inUse)
@@ -925,6 +1032,18 @@ void or3_saved(const char *url, bool whole) {
             browser();
     } else if ([cmd isEqual:@"server"]) {
         [self server:m reply:reply];
+    } else if ([cmd isEqual:@"openRouter"]) {
+        if (!matches(m[@"challenge"], @"^[A-Za-z0-9_-]{43}$") || !matches(m[@"state"], @"^[a-f0-9]{32}$")) {
+            reply(nil, error);
+            return;
+        }
+        // One browser session at a time, so signing in to a server makes way.
+        _signIns++;
+        connectOpenRouter(m[@"challenge"], m[@"state"], _view.window, ^(NSString *code, NSString *problem) {
+            if (![problem isEqual:@"cancelled"])
+                or3_open();
+            reply(code, code || [problem isEqual:@"cancelled"] ? nil : error);
+        });
     } else if ([cmd isEqual:@"notify"]) {
         // Ask for the authoritative snapshot. Notify only for a new transition,
         // including when it was the page that first learned about a question.
@@ -944,7 +1063,7 @@ bool or3_quit(void) {
     if ([shell.snapshot[@"running"] count])
         [shell ask:@{
             @"title" : @"Quit while an agent is working?",
-            @"message" : @"Quitting stops the connector.",
+            @"message" : @"Quitting stops your agents and disconnects your other devices.",
             @"confirm" : @"Quit OR3",
             @"cancel" : @"Keep working"
         }
@@ -1010,8 +1129,12 @@ void or3_start(void *raw, const char *script, const char *workspace) {
     [shell restoreWindow];
     // Started by macOS at login: only the menu bar, until someone opens it.
     NSAppleEventDescriptor *launch = NSAppleEventManager.sharedAppleEventManager.currentAppleEvent;
-    if ([launch paramDescriptorForKeyword:keyAEPropData].enumCodeValue != keyAELaunchedAsLogInItem)
-        [shell.view.window makeKeyAndOrderFront:nil];
+    if ([launch paramDescriptorForKeyword:keyAEPropData].enumCodeValue != keyAELaunchedAsLogInItem) {
+#ifdef OR3_CHECK
+        if (!offScreen())
+#endif
+            [shell.view.window makeKeyAndOrderFront:nil];
+    }
     [shell menu];
     WKUserContentController *controller = shell.view.configuration.userContentController;
     // The first document is empty. Drop all of Wry's generic IPC and Tauri scripts

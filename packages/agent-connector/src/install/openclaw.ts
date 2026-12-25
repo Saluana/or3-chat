@@ -31,8 +31,8 @@ export const OR3_OPENCLAW_VERSION = '0.1.0';
 export const OPENCLAW_DOWNLOAD_PAGE = 'https://github.com/openclaw/openclaw/releases/latest';
 const PLUGIN_ID = 'or3-runs';
 const DEFAULT_GATEWAY_PORT = 18789;
-const RESTART_NOTE = 'OpenClaw’s gateway restarts.';
-const RESTART_IF_RUNNING_NOTE = 'If OpenClaw is running, its gateway restarts.';
+const RESTART_NOTE = 'OpenClaw restarts.';
+const RESTART_IF_RUNNING_NOTE = 'If OpenClaw is running, it restarts.';
 
 export interface OpenClawOptions {
     profileId?: string;
@@ -188,7 +188,7 @@ export function createOpenClawInstaller(options: InstallerOptions = {}, openclaw
             return {
                 agentKey: 'openclaw',
                 kind: 'hand_over',
-                what: 'OpenClaw’s own Mac app, then OR3’s plugin for it',
+                what: 'OpenClaw, and OR3’s plugin for it',
                 from: 'OpenClaw, from its page on GitHub',
                 note: `Your browser opens OpenClaw’s download page. OR3 waits, then adds its plugin. ${RESTART_IF_RUNNING_NOTE}`,
             };

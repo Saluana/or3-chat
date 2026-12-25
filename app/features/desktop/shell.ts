@@ -2,6 +2,7 @@
  * What the screens ask of the Mac app around them. The bridge itself is in
  * `packages/agent-link/src/contract/desktop.ts`.
  */
+import { ref } from 'vue';
 import { findDesktopBridge, type DesktopBridge, type LinkOffer } from '../../../packages/agent-link/src/contract';
 import { agentClientKind } from '~/composables/agents/agentTransport';
 
@@ -41,7 +42,7 @@ export const SCREEN_PATH = '/agents/this-mac';
 const SCREENS = ['agents', 'sign-in', 'link', 'settings', 'server', 'offline'] as const;
 export type Screen = (typeof SCREENS)[number];
 export function screenFromHash(hash: string): Screen | undefined {
-    const name = hash.startsWith(SCREEN_HASH) ? hash.slice(SCREEN_HASH.length) : '';
+    const name = hash.startsWith(SCREEN_HASH) ? hash.slice(SCREEN_HASH.length).split('&')[0] : '';
     return SCREENS.find(screen => screen === name);
 }
 /** A clicked notification: `#or3-mac=thread&threadId=…`. */
@@ -50,3 +51,18 @@ export function threadFromHash(hash: string): string | undefined {
     if (!hash.startsWith(prefix)) return;
     return new URLSearchParams(hash.slice(prefix.length)).get('threadId') || undefined;
 }
+
+/** Without a server these are pages of the dashboard, over the chats. */
+const DASHBOARD_PAGES: Partial<Record<Screen, { dashboard: string; page: string }>> = {
+    agents: { dashboard: 'core:agents', page: 'agents' },
+    link: { dashboard: 'core:agents', page: 'agents' },
+    settings: { dashboard: 'core:mac-app', page: 'settings' },
+};
+/** Set when linking was asked for from outside the page, which then shows its button and forgets this. */
+export const linkAsked = ref(false);
+export const dashboardOf = (screen: Screen) => DASHBOARD_PAGES[screen];
+/** Beside a server's own pages they stand alone. The shell adds the same mark while a server is in use. */
+const BESIDE_SERVER = '&server';
+export const isBesideServer = (hash: string) => hash.endsWith(BESIDE_SERVER);
+export const screenRoute = (screen: Screen) =>
+    ({ path: SCREEN_PATH, hash: SCREEN_HASH + screen + (dashboardOf(screen) ? BESIDE_SERVER : '') });

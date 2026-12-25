@@ -180,10 +180,12 @@ export function createLinkedDevice(connection: LinkedConnection, session: AgentS
         if (!state.saved || !(lost || state.asleep)) return null;
         const name = hostName.value;
         if (mustReload.value) return `This page can’t reach ${name} any more. Copy any unsent message, then reload.`;
+        if (typeof navigator !== 'undefined' && !navigator.onLine && !thisMac) return 'You’re offline. Check your connection.';
         const { end } = state;
         const said = end === 'remote_off' || end === 'other_server' || end === 'host_paused' || end === 'too_many_connections' || end === 'protocol_error'
             ? end : state.asleep ? 'host_asleep' : failures.value > 1 ? 'host_unreachable' : undefined;
-        if (!said) return `Reconnecting to ${name}…`;
+        if (!said) return end === 'stopping' ? `OR3 isn’t open on ${name}.` : `Reconnecting to ${name}…`;
+        if (said === 'host_unreachable' && end === 'stopping') return `OR3 isn’t open on ${name}.`;
         const contacted = said === 'host_unreachable' && lastContact.value ? ` Last contact ${when(lastContact.value)}.` : '';
         return linkErrorText(said, name) + contacted;
     });
@@ -194,7 +196,8 @@ export function createLinkedDevice(connection: LinkedConnection, session: AgentS
         if (!current) return undefined;
         if (kind === 'question') return current.state === 'unlocked' ? undefined : 'Unlock to answer.';
         const there = `Answer this on ${hostName.value}.`;
-        if (!state.approvals || current.state === 'blocked') return there;
+        if (current.state === 'blocked') return there;
+        if (!state.approvals) return thisMac ? there : `${there} To answer from here, allow it for this device there.`;
         if (current.state === 'setup') return 'Choose how to unlock before you answer.';
         return current.method === 'pin' ? `Approving needs a passkey. ${there}` : undefined;
     }
@@ -234,6 +237,11 @@ export function createLinkedDevice(connection: LinkedConnection, session: AgentS
         retryLabel: computed(() => mustReload.value ? 'Reload' : 'Try again'),
         /** Opens the app's own agent screens. Only inside the Mac app. */
         showAgents: thisMac && (() => thisMac.showAgents()),
+        /** Forgets the computer on this device only. Not inside the Mac app, which is the computer. */
+        unlink: thisMac ? undefined : async () => {
+            await connection.forget();
+            session.disconnect();
+        },
         lookForOffer, startLinking, cancelLinking, answerElsewhere,
         unlock: (pin?: string, done?: () => void) => prove(() => connection.unlock(pin), done),
         setUp: (pin?: string, done?: () => void) => prove(() => connection.setUp(pin), done),
