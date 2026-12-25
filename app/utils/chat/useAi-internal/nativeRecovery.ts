@@ -75,7 +75,9 @@ function restoreToolOrder(current: ToolDefinition[], saved: ToolDefinition[]) {
     if (byName.size !== current.length) return null;
     const ordered: ToolDefinition[] = [];
     for (const snapshot of saved) {
-        const name = snapshot?.function?.name;
+        // Saved tools come from local storage, so a row may not match its type.
+        const name = (snapshot as Partial<ToolDefinition> | undefined)?.function?.name;
+        if (name === undefined) return null;
         const tool = byName.get(name);
         if (!tool || !toolDefinitionEquals(tool, snapshot)
             || !cloudConnectorBindingEquals(tool.ui?.cloudConnector, snapshot.ui?.cloudConnector)) return null;
