@@ -20,8 +20,10 @@ const startup = runCommand('dev', [...process.argv.slice(2), '--no-fork'], {
     overrides: { hooks: { listen: claimSignalOwnership } },
 });
 let closing;
+let ownerWatch;
 function close() {
     if (closing) return closing;
+    clearInterval(ownerWatch);
     closing = (async () => {
         const timeout = setTimeout(() => {
             console.error('[shutdown] Development cleanup exceeded 20 seconds');
@@ -45,6 +47,24 @@ function close() {
 }
 process.once('SIGTERM', close);
 process.once('SIGINT', close);
+// This child runs in its own process group, so nothing else stops it when the
+// supervisor is killed outright. The supervisor names itself because it can exit
+// before this module runs; reparenting covers a launch without that name.
+const parentPid = process.ppid;
+const ownerPid = Number(process.env.OR3_DEV_SUPERVISOR_PID) || parentPid;
+function ownerAlive() {
+    if (process.ppid !== parentPid) return false;
+    try { process.kill(ownerPid, 0); return true; }
+    catch (error) { return error.code === 'EPERM'; }
+}
+if (ownerPid > 1) {
+    ownerWatch = setInterval(() => {
+        if (ownerAlive()) return;
+        console.error('[shutdown] Development supervisor exited; closing its server');
+        void close();
+    }, 2_000);
+    ownerWatch.unref();
+}
 try { await startup; claimSignalOwnership(); }
 catch (error) {
     console.error(error instanceof Error ? error.message : 'Development startup failed');
