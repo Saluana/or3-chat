@@ -40,6 +40,42 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # A scheduled run repeats nothing already proven for its commit. Manual runs
+  # skip this job and run what was asked; any doubt runs everything.
+  schedule-gate:
+    name: Skip validation a scheduled run already did
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      checks: read
+    outputs:
+      skip: ${{ steps.prior.outputs.skip }}
+      core_verified: ${{ steps.prior.outputs.core_verified }}
+    steps:
+      - name: Look for checks that already passed on this commit
+        id: prior
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          repo="repos/$GITHUB_REPOSITORY"
+          passed="$(gh api -X GET "$repo/actions/workflows/extended-validation.yml/runs" \
+            -f head_sha="$GITHUB_SHA" -f event=schedule -f status=success -f per_page=1 --jq .total_count)"
+          if [ "$passed" -gt 0 ]; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            echo "A scheduled run already passed on $GITHUB_SHA; nothing new to validate." | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          if gh api -X GET "$repo/commits/$GITHUB_SHA/check-runs" -f check_name='Core checks' -f filter=latest -f per_page=100 |
+            jq -e '[.check_runs[] | select(.app.slug == "github-actions")]
+              | length > 0 and all(.status == "completed" and .conclusion == "success")' > /dev/null; then
+            echo "core_verified=true" >> "$GITHUB_OUTPUT"
+            echo "Core checks passed on $GITHUB_SHA; the unit run covers the other projects only." | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
+
   release-changes:
     name: Resolve release validation scope
     if: inputs.suite == 'release'
@@ -90,7 +126,10 @@ jobs:
 
   full-unit-tests:
     name: Full Vitest suite (${{ matrix.shard }}/4)
-    if: github.event_name == 'schedule' || inputs.suite == 'all' || inputs.suite == 'tests'
+    needs: [schedule-gate]
+    if: >-
+      !cancelled() && needs.schedule-gate.outputs.skip != 'true' &&
+      (github.event_name == 'schedule' || inputs.suite == 'all' || inputs.suite == 'tests')
     runs-on: ubuntu-latest
     timeout-minutes: 20
     strategy:
@@ -112,17 +151,26 @@ jobs:
           key: bun-clean-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bun.lock', 'packages/hosted-billing/bun.lock') }}
           restore-keys: bun-clean-v2-${{ runner.os }}-${{ runner.arch }}-
       - run: bun install --frozen-lockfile
+      # When Core checks already ran core-node, core-app and app-integration on
+      # this exact commit, a scheduled run only needs the other projects.
       - name: Run full Vitest suite shard ${{ matrix.shard }}/4
-        run: >-
-          bunx vitest run --project=!live
-          --shard=${{ matrix.shard }}/${{ strategy.job-total }}
-          --reporter=dot --silent=passed-only --hideSkippedTests
+        env:
+          CORE_VERIFIED: ${{ needs.schedule-gate.outputs.core_verified }}
+        run: |
+          set -euo pipefail
+          projects=('--project=!live')
+          if [ "$CORE_VERIFIED" = true ]; then
+            projects=(--project=integration --project=scripts --project=plugin-compatibility --project=release-policy)
+          fi
+          bunx vitest run "${projects[@]}" \
+            --shard=${{ matrix.shard }}/${{ strategy.job-total }} \
+            --reporter=dot --silent=passed-only --hideSkippedTests
 
   browser-recovery-sync:
     name: Browser recovery and offline sync
-    needs: [release-changes]
+    needs: [schedule-gate, release-changes]
     if: >-
-      !cancelled() && (
+      !cancelled() && needs.schedule-gate.outputs.skip != 'true' && (
         github.event_name == 'schedule' ||
         inputs.suite == 'all' ||
         inputs.suite == 'tests' ||
@@ -180,9 +228,9 @@ jobs:
 
   browser-storage-auth:
     name: Browser storage and admin auth
-    needs: [release-changes]
+    needs: [schedule-gate, release-changes]
     if: >-
-      !cancelled() && (
+      !cancelled() && needs.schedule-gate.outputs.skip != 'true' && (
         github.event_name == 'schedule' ||
         inputs.suite == 'all' ||
         inputs.suite == 'tests' ||
@@ -229,9 +277,9 @@ jobs:
 
   hosted-billing:
     name: Hosted billing validation
-    needs: [release-changes]
+    needs: [schedule-gate, release-changes]
     if: >-
-      !cancelled() && (
+      !cancelled() && needs.schedule-gate.outputs.skip != 'true' && (
         github.event_name == 'schedule' ||
         inputs.suite == 'all' ||
         inputs.suite == 'tests' ||
@@ -312,9 +360,9 @@ jobs:
 
   browser-s3:
     name: S3 browser parity (${{ matrix.label }})
-    needs: [release-changes]
+    needs: [schedule-gate, release-changes]
     if: >-
-      !cancelled() && (
+      !cancelled() && needs.schedule-gate.outputs.skip != 'true' && (
         github.event_name == 'schedule' ||
         inputs.suite == 'all' ||
         inputs.suite == 'tests' ||
@@ -420,7 +468,10 @@ jobs:
 
   lint:
     name: Full-project ESLint
-    if: github.event_name == 'schedule' || inputs.suite == 'all' || inputs.suite == 'tests' || inputs.suite == 'lint'
+    needs: [schedule-gate]
+    if: >-
+      !cancelled() && needs.schedule-gate.outputs.skip != 'true' &&
+      (github.event_name == 'schedule' || inputs.suite == 'all' || inputs.suite == 'tests' || inputs.suite == 'lint')
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -448,7 +499,10 @@ jobs:
 
   performance-browser:
     name: Strict performance budgets (benchmarks & browser)
-    if: github.event_name == 'schedule' || inputs.suite == 'all' || inputs.suite == 'performance'
+    needs: [schedule-gate]
+    if: >-
+      !cancelled() && needs.schedule-gate.outputs.skip != 'true' &&
+      (github.event_name == 'schedule' || inputs.suite == 'all' || inputs.suite == 'performance')
     runs-on: ubuntu-latest
     timeout-minutes: 20
     # Match the managed release image instead of inheriting source defaults.
@@ -528,7 +582,10 @@ jobs:
 
   performance-build:
     name: Strict performance budgets (production build)
-    if: github.event_name == 'schedule' || inputs.suite == 'all' || inputs.suite == 'performance'
+    needs: [schedule-gate]
+    if: >-
+      !cancelled() && needs.schedule-gate.outputs.skip != 'true' &&
+      (github.event_name == 'schedule' || inputs.suite == 'all' || inputs.suite == 'performance')
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
@@ -579,7 +636,10 @@ jobs:
 
   plugin-runtime:
     name: Full plugin compatibility (contracts & fixtures)
-    if: github.event_name == 'schedule' || inputs.suite == 'all' || inputs.suite == 'plugin-runtime'
+    needs: [schedule-gate]
+    if: >-
+      !cancelled() && needs.schedule-gate.outputs.skip != 'true' &&
+      (github.event_name == 'schedule' || inputs.suite == 'all' || inputs.suite == 'plugin-runtime')
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -637,7 +697,10 @@ jobs:
 
   plugin-runtime-builds:
     name: Full plugin compatibility (${{ matrix.label }})
-    if: github.event_name == 'schedule' || inputs.suite == 'all' || inputs.suite == 'plugin-runtime'
+    needs: [schedule-gate]
+    if: >-
+      !cancelled() && needs.schedule-gate.outputs.skip != 'true' &&
+      (github.event_name == 'schedule' || inputs.suite == 'all' || inputs.suite == 'plugin-runtime')
     runs-on: ubuntu-latest
     timeout-minutes: 20
     strategy:
@@ -668,7 +731,10 @@ jobs:
   fixed-cloud-image:
     name: Complete Cloud deployment lifecycle
     # Historical vault/adoption/failure matrix; the candidate owns the exact-release lifecycle.
-    if: github.event_name == 'schedule' || inputs.suite == 'deployment'
+    needs: [schedule-gate]
+    if: >-
+      !cancelled() && needs.schedule-gate.outputs.skip != 'true' &&
+      (github.event_name == 'schedule' || inputs.suite == 'deployment')
     runs-on: ubuntu-latest
     timeout-minutes: 35
     permissions:
@@ -994,7 +1060,10 @@ jobs:
 
   dashboard-fault-injection:
     name: Scheduled dashboard interruption recovery
-    if: github.event_name == 'schedule' || inputs.suite == 'all' || inputs.suite == 'dashboard-recovery'
+    needs: [schedule-gate]
+    if: >-
+      !cancelled() && needs.schedule-gate.outputs.skip != 'true' &&
+      (github.event_name == 'schedule' || inputs.suite == 'all' || inputs.suite == 'dashboard-recovery')
     runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:
