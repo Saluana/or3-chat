@@ -9,7 +9,10 @@ interface TrustedWidget {
     readonly definition: PluginChatHomeWidgetDefinition;
     readonly pluginId: string;
     readonly pluginName: string;
-    readonly workspaceId: string;
+    /** Left out for a widget that belongs to OR3 itself, which every workspace has. */
+    readonly workspaceId?: string;
+    /** Whether this person has any use for it. A shared layout may hold it for others, and then it takes no room here. */
+    readonly available?: () => boolean;
 }
 
 const trustedWidgets = shallowReactive(new Map<string, TrustedWidget>());
@@ -46,10 +49,11 @@ export function useChatHomeWidgets() {
                 pluginId: descriptor.id,
                 pluginName: descriptor.name,
                 component: undefined,
+                available: true,
             }));
         });
-        const trusted = Array.from(trustedWidgets.values()).flatMap(({ definition, pluginId, pluginName, workspaceId: owner }) =>
-            owner === workspaceId ? [{
+        const trusted = Array.from(trustedWidgets.values()).flatMap(({ definition, pluginId, pluginName, workspaceId: owner, available }) =>
+            (owner ?? workspaceId) === workspaceId ? [{
                 id: definition.id,
                 label: definition.label,
                 icon: definition.icon,
@@ -58,6 +62,7 @@ export function useChatHomeWidgets() {
                 pluginId,
                 pluginName,
                 component: definition.component,
+                available: available?.() ?? true,
             }] : []);
         return [...portable, ...trusted];
     });

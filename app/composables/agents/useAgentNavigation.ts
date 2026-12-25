@@ -60,5 +60,9 @@ export function useAgentNavigation() {
         }
     }
 
-    return { connected, creating, error, started, newAgentThread, openAgentThread };
+    /** Choosing an agent in a list goes back to its latest chat, or starts one. */
+    const openAgent = (bindingId: string, recentThreadId?: string) =>
+        recentThreadId ? openAgentThread(recentThreadId) : newAgentThread(bindingId);
+
+    return { connected, creating, error, started, newAgentThread, openAgentThread, openAgent };
 }

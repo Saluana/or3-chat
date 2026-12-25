@@ -24,13 +24,14 @@ export function newTile(block: WorkspaceHomeBlock, y: number, w = columns): Home
 
 // A read-only projection until the first layout edit. Retain block IDs,
 // original stacks, widths and appearance without touching the saved rows.
-export function homeTiles(layout: WorkspaceHomeLayout, visible?: (id: string) => boolean): HomeTile[] {
+export function homeTiles(layout: WorkspaceHomeLayout, visible?: (id: string) => boolean, closed?: (id: string) => boolean): HomeTile[] {
     if (layout.grid) {
         const blocks = new Map(blocksOf(layout).map(b => [b.id, b]));
         const tiles = layout.grid.filter(tile => blocks.delete(tile.id));
         for (const block of blocks.values()) tiles.push(newTile(block, gridBottom(tiles)));
         // Explicit coordinates describe intentional holes, even for hidden tiles.
-        return visible ? tiles.filter(t => visible(t.id)) : tiles;
+        const open = closed ? closeTiles(tiles, closed) : tiles;
+        return visible ? open.filter(t => visible(t.id)) : open;
     }
     const tiles: HomeTile[] = [];
     for (const row of layout.rows) {
@@ -130,6 +131,32 @@ export function measureTiles(tiles: HomeTile[], heights: ReadonlyMap<string, num
         placed.push({ ...tile, y: bottom + Math.max(0, tile.y - oldBottom), h });
     }
     return placed;
+}
+
+/**
+ * Takes out the tiles this person has no use for, such as agents they don't have, and gives their room
+ * to the rest. Other hidden tiles keep their place. Never saved.
+ */
+export function closeTiles(tiles: HomeTile[], closed: (id: string) => boolean, phone = false) {
+    const gone = tiles.filter(t => closed(t.id));
+    if (!gone.length) return tiles;
+    let next = tiles;
+    for (const { id } of gone) {
+        const tile = next.find(t => t.id === id)!;
+        const band = gridBands(next).find(b => b.ids.includes(id))!;
+        const beside = next.filter(t => t.id !== id && band.ids.includes(t.id));
+        // One that also sits above or below it only moves up.
+        if (!beside.length || beside.some(t => t.x < tile.x + tile.w && tile.x < t.x + t.w)) continue;
+        const edge = (x: number) => {
+            const packed = x > tile.x ? x - tile.w : x;
+            // Phone shortcuts stay square. Elsewhere the neighbors fill the row.
+            return phone ? packed : Math.round(packed * columns / (columns - tile.w));
+        };
+        next = next.map(t => beside.includes(t) ? { ...t, x: edge(t.x), w: edge(t.x + t.w) - edge(t.x) } : t);
+    }
+    // Without a height of their own, whatever is below them moves up.
+    const flat = next.map(t => closed(t.id) ? { ...t, fixed: undefined } : t);
+    return measureTiles(flat, new Map(gone.map(t => [t.id, 0]))).filter(t => !closed(t.id));
 }
 
 // A row is the visible band between two horizontal gaps. Widgets spanning
@@ -297,15 +324,17 @@ export function flowPhoneTiles(ordered: HomeTile[]) {
     return placed;
 }
 
-export function screenTiles(layout: WorkspaceHomeLayout, compact: boolean, visible?: (id: string) => boolean) {
+export function screenTiles(
+    layout: WorkspaceHomeLayout, compact: boolean, visible?: (id: string) => boolean, closed?: (id: string) => boolean,
+) {
     const shown = (tile: HomeTile) => !visible || visible(tile.id);
-    if (!compact) return homeTiles(layout, visible);
+    if (!compact) return homeTiles(layout, visible, closed);
     const blocks = new Map(blocksOf(layout).map(block => [block.id, block]));
     const saved = layout.compactGrid;
     if (saved && layout.compactColumns === 3) {
         const placed = saved.filter(t => blocks.delete(t.id));
         for (const block of blocks.values()) placed.push(firstOpening(placed, phoneTile(block)));
-        return placed.filter(shown);
+        return (closed ? closeTiles(placed, closed, true) : placed).filter(shown);
     }
     // Project older two-column homes lazily. Keep phone order and styles,
     // approximate locked heights in square units, and never rewrite desktop.

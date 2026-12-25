@@ -318,7 +318,7 @@ const pickerGroups = computed(() => {
         group('On Home or in this draft', [...existing.values()]),
         group('Content', builtins.filter(item => item.kind !== 'action').map(builtin)),
         group('Shortcuts', builtins.filter(item => item.kind === 'action' && props.availableActions.includes(item.actionId)).map(builtin)),
-        group('From apps', widgets.value.map(widget => ({
+        group('From apps', widgets.value.filter(widget => widget.available).map(widget => ({
             label: widget.label, aliases: widget.pluginName, source: widget.pluginName,
             icon: widget.icon?.replace('lucide:', 'i-lucide-') ?? 'i-lucide-puzzle',
             onSelect: () => addWidget(widget),

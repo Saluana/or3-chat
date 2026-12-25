@@ -1880,17 +1880,18 @@ export type AgentSession = ReturnType<typeof createAgentSession>;
 
 let shared: AgentSession | null = null;
 
-function identity() {
+/** Whose agents these are: the account and workspace in this tab. */
+export function agentScope() {
     return `${getLocalWorkspaceSession()?.user?.id ?? 'local'}|${getActiveWorkspaceId() ?? 'local'}`;
 }
 
 /** Logout or an account/workspace switch drops everything at once. */
 function watchScope(session: AgentSession) {
     if (typeof window === 'undefined') return;
-    let owner = identity();
+    let owner = agentScope();
     let account = getLocalWorkspaceSession()?.user?.id;
     const check = () => {
-        const next = identity();
+        const next = agentScope();
         if (next === owner) return;
         owner = next;
         const nextAccount = getLocalWorkspaceSession()?.user?.id;
@@ -1904,7 +1905,7 @@ function watchScope(session: AgentSession) {
 export function useAgentSession(): AgentSession {
     if (!shared) {
         shared = createAgentSession({
-            transport: createAgentTransport(identity),
+            transport: createAgentTransport(agentScope),
             ...(agentClientKind() === 'linked' && { retryDelays: LINKED_RETRY_DELAYS }),
         });
         watchScope(shared);
