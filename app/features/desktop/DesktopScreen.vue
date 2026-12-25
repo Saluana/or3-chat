@@ -60,6 +60,12 @@ function withoutAccount() {
     welcome.value = false;
     void showAgents();
 }
+/** The first screen again, already signing in. It says what goes wrong, and has the other ways to start. */
+async function signIn() {
+    welcome.value = true;
+    await router.replace(route.path);
+    if (await server.signIn()) void showAgents();
+}
 /** Says so in the address, or a server that can't be reached would take the screen straight back. */
 const showAgents = () => router.replace({ path: route.path, hash: SCREEN_HASH + 'agents' });
 
@@ -94,6 +100,9 @@ const ready = computed(() => session.state.status === 'ready');
                 <UButton v-if="inUse && (screen !== 'offline' || status?.problem === 'sign_in')" color="neutral" variant="ghost" trailing :icon="iconForward" data-workspace
                     class="desktop-screen__host" @click="server.open()">{{ host }}</UButton>
                 <UButton v-else-if="!inUse" color="neutral" variant="ghost" trailing :icon="iconForward" data-chats @click="toChats">Chats</UButton>
+                <!-- Not before the app has said there is no account, or it would show for a moment to everyone. -->
+                <UButton v-if="status && !inUse && (screen === 'agents' || screen === 'link')" color="primary" variant="soft" class="ml-1" data-sign-in
+                    @click="signIn">Sign in</UButton>
             </template>
         </nav>
 

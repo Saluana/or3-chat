@@ -22,7 +22,7 @@ The build also makes `desktop/dist/OR3.dmg`. The file `desktop/README.md` in the
 The first time, the app asks how you want to use it.
 
 - **Sign in to OR3** opens `https://or3.chat` in your browser. Sign in there as usual, with whatever that site offers, then choose **Open OR3 on this Mac**. If you are already signed in, that button is all there is.
-- **Use without an account** goes straight to your agents. You can sign in later from **Settings**.
+- **Use without an account** goes straight to your agents. You can sign in later with **Sign in** at the top of the agent screen.
 - **Use your own server** is for people who run their own OR3, or use one that somebody else runs. See [below](#use-your-own-server).
 
 Once you are signed in, the window shows your workspace, straight from the server. It is the same OR3 you have in the browser. Signing out in the browser doesn't sign the app out.

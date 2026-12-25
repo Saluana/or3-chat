@@ -434,6 +434,26 @@ describe('the first screen and the server', () => {
         await see(() => expect(bridge.asked.map(item => item.action)).toContain('open'));
     });
 
+    it('still offers to sign in after going on without an account', async () => {
+        const { bridge, wrapper } = await open();
+        await see(() => expect(wrapper.find('[data-without-account]').exists()).toBe(true));
+        await wrapper.get('[data-without-account]').trigger('click');
+        await see(() => expect(title(wrapper)).toBe('Chat with the AI agents on this Mac'));
+
+        bridge.servers.set('https://or3.example', { old: false, problem: 'unreachable' });
+        await wrapper.get('[data-sign-in]').trigger('click');
+        await see(() => expect(wrapper.get('[role=alert]').text()).toBe('Can’t reach or3.example.'));
+        expect(wrapper.find('[data-own-server]').exists()).toBe(true);
+        await wrapper.get('[data-without-account]').trigger('click');
+        await see(() => expect(title(wrapper)).toBe('Chat with the AI agents on this Mac'));
+
+        bridge.servers.set('https://or3.example', { name: 'OR3', old: false });
+        await wrapper.get('[data-sign-in]').trigger('click');
+        await see(() => expect(wrapper.find('[data-workspace]').exists()).toBe(true));
+        expect(title(wrapper)).toBe('Chat with the AI agents on this Mac');
+        expect(wrapper.find('[data-sign-in]').exists()).toBe(false);
+    });
+
     it('says what is wrong with an address, one sentence each', async () => {
         const { bridge, wrapper } = await open('#or3-mac=server', bridge => {
             bridge.servers.set('https://plain.example', { old: false, problem: 'insecure' });
