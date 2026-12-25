@@ -10,8 +10,10 @@ import { join } from 'node:path';
 import { prepareSourceSecrets } from '../../../shared/dev/secrets';
 
 const args = process.argv.slice(2);
-const api = args.includes('--api');
-const output = api ? 'test-results/or3-mcp-api' : 'test-results/or3-mcp';
+const hermes = args.includes('--hermes');
+const api = hermes || args.includes('--api');
+const output = hermes ? 'test-results/or3-mcp-hermes' : api ? 'test-results/or3-mcp-api' : 'test-results/or3-mcp';
+if (hermes && !process.env.OR3_HERMES_MODEL) throw Error('Choose a model with OR3_HERMES_MODEL. This makes real, paid calls.');
 const spec = 'or3-mcp.spec.ts';
 const command = 'bun server/mcp/__tests__/journey.ts';
 const dir = await realpath(await mkdtemp(join(tmpdir(), 'or3-mcp-')));
@@ -36,12 +38,13 @@ try {
     probe.close();
     receiver.close();
     const child = spawn('node', ['node_modules/@playwright/test/cli.js', 'test', ...(api ? ['--config=server/mcp/__tests__/playwright.config.ts'] : ['tests/e2e/' + spec]),
-        '--workers=1', '--reporter=line,json', '--retries=0', '--trace=off', '--output=' + output + '/browser', ...args.filter(arg => arg !== '--api')], {
+        '--workers=1', '--reporter=line,json', '--retries=0', '--trace=off', '--output=' + output + '/browser', ...args.filter(arg => arg !== '--api' && arg !== '--hermes')], {
         stdio: 'inherit', env: {
             PATH: process.env.PATH, HOME: process.env.HOME, CI: 'true', TEST: 'true',
             TMPDIR: process.env.TMPDIR, PLAYWRIGHT_BROWSERS_PATH: process.env.PLAYWRIGHT_BROWSERS_PATH,
             DOTENV_CONFIG_PATH: join(dir, 'fixture.env'), PLAYWRIGHT_JSON_OUTPUT_FILE: join(output, 'playwright.json'),
             OR3_PRODUCTION_JOURNEY_TEST_HARNESS: 'true',
+            ...(hermes && { OR3_HERMES_MODEL: process.env.OR3_HERMES_MODEL }),
             // All browser contexts share loopback, and multiple journeys reuse the bootstrap account.
             NUXT_LIMITS_OPERATION_RATE_LIMITS: JSON.stringify({
                 'auth:session': { maxRequests: 180 },

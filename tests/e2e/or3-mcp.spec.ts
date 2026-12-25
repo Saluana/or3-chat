@@ -194,6 +194,44 @@ test('a cloud agent is connected, answers once, survives reloads and lost connec
         await expect(said(page, 'Hello, phone.')).toBeVisible({ timeout: 20_000 });
         await page.setViewportSize({ width: 1280, height: 860 });
 
+        // Beside agents on a linked computer, which then goes away. The cloud chat doesn't depend on it.
+        await page.goto('/chat?or3-agents=linked');
+        const computer = page.getByLabel(/^Stand-ins: linked/);
+        await computer.getByRole('button', { name: 'Link your device' }).click();
+        await expect(computer).toContainText('Waiting for a device');
+        await computer.getByRole('button', { name: 'Link to the first computer' }).click();
+        await computer.getByRole('alertdialog').getByRole('button', { name: 'Allow' }).click();
+        await expect(computer).toContainText(': connected');
+        const fold = () => computer.locator('summary').click();
+        await fold();
+        await openAgents(page);
+        const local = page.locator('.agent-row').filter({ hasText: 'Hermes' });
+        await expect(local).toBeVisible();
+        await row(page).click();
+        await expect(said(page, 'Hello, phone.')).toBeVisible();
+        await box(page).fill('Are you still there?');
+        await box(page).press('Enter');
+        await expect(said(page, 'Are you still there?')).toBeVisible();
+        await box(page).fill('A half-written thought');
+        await fold();
+        await computer.getByRole('button', { name: 'Go to sleep' }).click();
+        await fold();
+        await expect(local.getByRole('button', { name: 'New chat with Hermes' })).toHaveCount(0);
+        await agent.answer('Yes, I don’t need that computer.');
+        await expect(said(page, 'Yes, I don’t need that computer.')).toBeVisible({ timeout: 20_000 });
+        await expect(box(page)).toHaveValue('A half-written thought');
+        await page.screenshot({ path: `${pictures}/15-computer-away-1280.png` });
+        await fold();
+        await computer.getByRole('button', { name: 'Wake up' }).click();
+        await fold();
+        await expect(local.getByRole('button', { name: 'New chat with Hermes' })).toBeVisible({ timeout: 30_000 });
+        await expect(box(page)).toHaveValue('A half-written thought');
+        await box(page).fill('');
+        await page.goto('/chat?or3-agents=off');
+        await openAgents(page);
+        await row(page).click();
+        await expect(said(page, 'Yes, I don’t need that computer.')).toBeVisible();
+
         // Disconnect, with the chat kept
         await page.locator('.cloud-name').click();
         await picture(page, '15-about');
