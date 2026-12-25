@@ -1,5 +1,6 @@
-// Run with Node 24 on macOS. The relay and Playwright browsers are installed separately.
+// Run with Node 24 on macOS. The relay and Playwright browsers are installed separately. `docker` runs our own relay setup.
 import assert from 'node:assert/strict';
+import { randomBytes } from 'node:crypto';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { siteStack, stopAll } from './stack.mjs';
@@ -8,7 +9,7 @@ import { backUp, scan } from './privacy.mjs';
 
 process.umask(0o077);
 const [, , binary, output, selected] = process.argv;
-assert.ok(binary, 'Usage: node e2e/agents-link/run.mjs /path/to/iroh-relay [output directory]');
+assert.ok(binary, 'Usage: node e2e/agents-link/run.mjs /path/to/iroh-relay|docker [output directory]');
 const modes = ['chromium-passkey', 'chromium-pin', 'webkit-pin'].filter((mode) => !selected || mode === selected);
 assert.ok(modes.length, 'Select chromium-passkey, chromium-pin or webkit-pin');
 const out = resolve(output || 'test-results/agents-link');
@@ -28,6 +29,12 @@ for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP'])
 try {
     const site = await siteStack(dir, binary);
     const dataDir = join(dir, 'site');
+    if (site.relay) {
+        const stranger = randomBytes(32).toString('hex');
+        assert.equal(site.relay.asks(stranger), 403, 'A stranger may not use the relay');
+        assert.equal(site.relay.asks(stranger, 'x'.repeat(64)), 401, 'Another relay may not ask');
+        console.log('The relay asks OR3, and strangers are refused');
+    }
     const live = [];
     let server = site.server;
     async function restart(during) {

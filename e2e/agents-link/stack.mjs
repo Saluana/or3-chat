@@ -93,9 +93,54 @@ export function forgetMac(data) {
     rmSync(join(homedir(), 'Library/Preferences', settings + '.plist'), { force: true });
 }
 
-/** `relay: false` starts a site that has none yet. `own` is the page on this computer, without accounts. `extra` adds settings. */
+/**
+ * The relay as we would run it: `deploy/agent-relay` in Docker, with its gate asking this site about every ID.
+ * Only the certificate is left out, because this runs on one computer.
+ */
+async function dockerRelay(site, relayPort, sitePort, token) {
+    const compose = [
+        'compose', '-p', 'or3-relay-e2e-' + relayPort, '-f', join(root, 'deploy/agent-relay/compose.yaml'),
+    ];
+    const environment = {
+        ...process.env,
+        OR3_URL: 'http://host.docker.internal:' + sitePort,
+        OR3_AGENT_RELAY_TOKEN: token,
+        RELAY_CONFIG: './relay.local.toml',
+        RELAY_LOG_DRIVER: 'json-file',
+        RELAY_HTTP_BIND: '127.0.0.1:' + relayPort,
+        RELAY_HTTPS_BIND: '127.0.0.1:' + (await port()),
+    };
+    const run = (args, stdio) => execFileSync('docker', [...compose, ...args], { env: environment, stdio });
+    const relay = {
+        /** What the relay is told about an ID, through the gate: the status OR3 answered with. */
+        asks(id, secret = token) {
+            const script = 'wget -q -S -O /dev/null --post-data "" --header "X-Iroh-Endpoint-Id: $1" --header "Authorization: Bearer $2" ' +
+                'http://127.0.0.1:8081/admit 2>&1 | grep -m 1 HTTP/';
+            const said = execFileSync('docker', [...compose, 'exec', '-T', 'gate', 'sh', '-c', script, '-', id, secret],
+                { env: environment, encoding: 'utf8' });
+            return Number(/HTTP\/\S+ (\d+)/.exec(said)?.[1]);
+        },
+        async stop() {
+            if (!children.delete(relay)) return;
+            const log = openSync(join(site, 'relay.log'), 'a', 0o600);
+            try {
+                run(['logs', '--no-color'], ['ignore', log, log]);
+            } finally {
+                closeSync(log);
+                run(['down', '-v', '--timeout', '3'], 'ignore');
+            }
+        },
+    };
+    children.add(relay);
+    run(['up', '-d', '--wait'], 'inherit');
+    return relay;
+}
+
+/** `relay: false` starts a site that has none yet. `own` is the page on this computer, without accounts. `extra` adds settings.
+ *  With `docker` as the relay binary, the relay runs as in `deploy/agent-relay`. */
 export async function siteStack(dir, relayBinary, { relay: withRelay = true, own = false, extra = {} } = {}) {
     const site = join(dir, 'site');
+    const docker = withRelay && relayBinary === 'docker';
     for (const folder of ['admin', 'home', 'files', 'agents']) mkdirSync(join(site, folder), { recursive: true });
     const config = join(dir, 'relay.toml');
     const relayPort = await port();
@@ -108,7 +153,14 @@ export async function siteStack(dir, relayBinary, { relay: withRelay = true, own
             'enable_metrics = false',
         ].join('\n'),
     );
-    if (withRelay) {
+    // The connector only answers its own page at this address.
+    const sitePort = own ? 3000 : await port();
+    const host = own ? '127.0.0.1' : 'localhost';
+    const origin = 'http://' + host + ':' + sitePort;
+    const token = secret();
+    let dockerised;
+    if (docker) dockerised = await dockerRelay(site, relayPort, sitePort, token);
+    else if (withRelay) {
         const relay = launch(
             resolve(relayBinary),
             ['--dev', '--config-path', config],
@@ -120,10 +172,6 @@ export async function siteStack(dir, relayBinary, { relay: withRelay = true, own
             return fetch(relayUrl).catch(() => null);
         }, 'local relay');
     }
-    // The connector only answers its own page at this address.
-    const sitePort = own ? 3000 : await port();
-    const host = own ? '127.0.0.1' : 'localhost';
-    const origin = 'http://' + host + ':' + sitePort;
     writeFileSync(
         join(site, 'admin/agents-policy.json'),
         JSON.stringify({
@@ -135,9 +183,10 @@ export async function siteStack(dir, relayBinary, { relay: withRelay = true, own
     const dotenv = join(site, 'empty.env');
     writeFileSync(dotenv, '');
     // A dev-only socket would otherwise force a full browser reload on site shutdown.
+    // The relay in Docker knows this computer by another name, which the dev server would refuse.
     const layer = join(dir, 'no-hmr');
     mkdirSync(layer);
-    writeFileSync(join(layer, 'nuxt.config.ts'), 'export default { vite: { server: { hmr: false, ws: false } } };');
+    writeFileSync(join(layer, 'nuxt.config.ts'), 'export default { vite: { server: { hmr: false, ws: false, allowedHosts: ["host.docker.internal"] } } };');
     const environment = {
         NUXI_DISABLE_VITE_HMR: '1',
         ...env(join(site, 'home')),
@@ -172,6 +221,7 @@ export async function siteStack(dir, relayBinary, { relay: withRelay = true, own
         OR3_STORAGE_FS_ROOT: join(site, 'files'),
         OR3_STORAGE_FS_TOKEN_SECRET: secret(),
         ...(withRelay && { NUXT_PUBLIC_AGENT_RELAY_URL: relayUrl }),
+        ...(docker && { NUXT_AGENT_RELAY_TOKEN: token }),
         ...(own && { SSR_AUTH_ENABLED: 'false', OR3_SYNC_ENABLED: 'false', OR3_CLOUD_SYNC_ENABLED: 'false', OR3_STORAGE_ENABLED: 'false' }),
         ...extra,
     };
@@ -209,7 +259,7 @@ export async function siteStack(dir, relayBinary, { relay: withRelay = true, own
         return server;
     }
     const server = await start();
-    return { origin, relayUrl, server, start };
+    return { origin, relayUrl, server, start, relay: dockerised };
 }
 
 export async function computer(home, relayUrl, names) {
