@@ -207,6 +207,15 @@ test('a cloud agent is connected, answers once, survives reloads and lost connec
         await openAgents(page);
         const local = page.locator('.agent-row').filter({ hasText: 'Hermes' });
         await expect(local).toBeVisible();
+        // The heading names the choices, also for a screen reader.
+        await page.getByRole('button', { name: 'New', exact: true }).click();
+        await page.getByRole('button', { name: 'New chat with an agent' }).click();
+        const choices = page.getByRole('group', { name: 'New chat with' });
+        await expect(choices.getByRole('menuitem', { name: 'Hermes' })).toBeVisible();
+        await page.waitForTimeout(400);
+        await page.screenshot({ path: `${pictures}/15-new-chat-with-1280.png` });
+        await page.keyboard.press('Escape');
+        await expect(choices).toHaveCount(0);
         await row(page).click();
         await expect(said(page, 'Hello, phone.')).toBeVisible();
         await box(page).fill('Are you still there?');
