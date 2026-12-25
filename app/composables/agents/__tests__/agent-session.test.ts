@@ -216,6 +216,20 @@ describe('agent session', () => {
         expect(connector.calls.filter(c => c.method === 'GET' && c.path === `/api/threads/${THREAD}/messages`)).toHaveLength(1);
     });
 
+    it('asks an open chat only for what is new, and adds it to what is there', async () => {
+        const { session, connector } = await connected();
+        const [first, second, third] = [1, 2, 3].map(at => ({ ...answer, messageId: `m${at}`, content: `Part ${at}`, timestamp: at }));
+        connector.detail.messages = [first!, second!] as never;
+        connector.detail.lastEventId = 9;
+        await session.openThread(THREAD);
+        connector.on(`GET /api/threads/${THREAD}/messages?after=9`, () =>
+            ({ messages: [second, third], turns: [], approvals: [], lastEventId: 12, after: 9 }));
+        await session.openThread(THREAD);
+        expect(session.state.messages[THREAD]!.map(m => m.content)).toEqual(['Part 1', 'Part 2', 'Part 3']);
+        await session.openThread(THREAD);
+        expect(connector.calls.map(c => c.path)).toContain(`/api/threads/${THREAD}/messages?after=12`);
+    });
+
     it('reads a chat ahead once, without marking it as read', async () => {
         const { session, connector } = await connected();
         const calls = () => connector.calls.filter(c => c.path === `/api/threads/${THREAD}/messages`).length;
