@@ -34,6 +34,12 @@ async function open(page: Page, rounds: FixtureCall[][], scenario = 'normal', fi
     await expect(page.getByRole('textbox', { name: 'Message input' })).toBeVisible({ timeout: 60000 });
 }
 
+async function reloadFixture(page: Page) {
+    await page.reload();
+    // Wait for the fixture to restore IndexedDB history before polling tool state.
+    await expect(page.getByRole('textbox', { name: 'Message input' })).toBeVisible({ timeout: 60000 });
+}
+
 async function send(page: Page, text = 'Run fixture') {
     await page.getByRole('textbox', { name: 'Message input' }).fill(text);
     await page.getByRole('button', { name: 'Send message', exact: true }).click();
@@ -246,8 +252,7 @@ test('12 Stop during tool execution clears loading and permits another message',
     await page.getByRole('button', { name: 'Release slow tool' }).click();
     await recovered(page);
     expect((await snapshot(page)).calls.find(call => call.id === 'cancel')?.outcome).toBe('canceled');
-    await page.reload();
-    await expect(page.getByRole('textbox', { name: 'Message input' })).toBeVisible();
+    await reloadFixture(page);
     expect((await snapshot(page)).executions).toHaveLength(1);
     await expect(page.locator('.tool-call-indicator .animate-spin')).toHaveCount(0);
 });
@@ -286,8 +291,7 @@ test('14 result database failure prevents continuation and recovers composer', a
     await expect(page.locator('[data-msg-id]').filter({ hasText: 'Run fixture' })).toBeVisible();
     await recovered(page);
     expect((await snapshot(page)).executions).toHaveLength(1);
-    await page.reload();
-    await expect(page.getByRole('textbox', { name: 'Message input' })).toBeVisible();
+    await reloadFixture(page);
     await expect.poll(async () => (await snapshot(page)).calls.find(call => call.id === 'unsaved')?.outcome).toBe('unresolved');
     expect((await snapshot(page)).executions).toHaveLength(1);
     expect((await snapshot(page)).results).toHaveLength(0);
@@ -300,8 +304,7 @@ for (const reload of [false, true]) test(`uncertain write refuses native Retry${
     await expect.poll(async () => (await snapshot(page)).calls[0]?.outcome).toBe('unresolved');
     await expect(page.getByRole('button', { name: 'Stop generation', exact: true })).toHaveCount(0);
     if (reload) {
-        await page.reload();
-        await expect(page.getByRole('textbox', { name: 'Message input' })).toBeVisible();
+        await reloadFixture(page);
         await expect.poll(async () => (await snapshot(page)).calls[0]?.outcome).toBe('unresolved');
     }
     const retry = page.getByRole('button', { name: 'Retry message', exact: true });
@@ -323,7 +326,7 @@ test('native Retry after an uncertain lookup only offers read-only tools after r
     await send(page);
     await expect.poll(async () => (await snapshot(page)).calls[0]?.outcome).toBe('unresolved');
     await expect(page.getByRole('button', { name: 'Stop generation' })).toHaveCount(0);
-    await page.reload();
+    await reloadFixture(page);
     await expect.poll(async () => (await snapshot(page)).calls.find(call => call.id === 'unsaved-read'))
         .toMatchObject({ status: 'loading', outcome: 'unresolved' });
 
@@ -345,8 +348,7 @@ test('15 reload restores success and failure without executing again', async ({ 
     await send(page);
     await expect(page.locator('[data-msg-id]').filter({ hasText: 'Fixture completed.' })).toBeVisible();
     const before = await snapshot(page);
-    await page.reload();
-    await expect(page.getByRole('textbox', { name: 'Message input' })).toBeVisible();
+    await reloadFixture(page);
     await expect.poll(async () => (await snapshot(page)).results.length).toBe(2);
     const after = await snapshot(page);
     expect(after.executions).toEqual(before.executions);
@@ -363,8 +365,7 @@ test('nine ordinary reads survive reload and replay without spending the answer 
     await expect.poll(async () => (await snapshot(page)).results.filter(result => result.resolvedLength === 12 * 1024).length).toBe(9);
     expect((await snapshot(page)).results.every(result => result.content.startsWith('or3-tool-result:v1/'))).toBe(true);
     expect(JSON.stringify(requests.get(page)!.at(-1))).toContain('x'.repeat(12 * 1024));
-    await page.reload();
-    await expect(page.getByRole('textbox', { name: 'Message input' })).toBeVisible();
+    await reloadFixture(page);
     await expect.poll(async () => (await snapshot(page)).results.filter(result => result.resolvedLength === 12 * 1024).length).toBe(9);
     expect((await snapshot(page)).executions).toHaveLength(9);
     await recovered(page);
@@ -396,8 +397,7 @@ test('development inspector redacts arguments and results', async ({ page }) => 
         persistence: 'saved', arguments: '[redacted]', result: '[redacted]' });
     expect(metadata.endedAt).toBeGreaterThanOrEqual(metadata.startedAt);
     expect(JSON.stringify(metadata)).not.toContain('secret-fixture-value');
-    await page.reload();
-    await expect(page.getByRole('textbox', { name: 'Message input' })).toBeVisible();
+    await reloadFixture(page);
     await page.getByText('Tool Call Inspector', { exact: true }).click();
     await page.getByLabel('Inspect tool call').selectOption('inspect');
     const restored = JSON.parse(await page.locator('[data-tool-inspector]').textContent() ?? '{}');
