@@ -4,14 +4,9 @@ Use Bun and the repository scripts, which select Node for SQLite. Start with `bu
 
 Find guides in `public/_documentation/docmap.json` and feature owners in `public/_documentation/start/source-map.md`. Verify APIs against current types and callers. Update docs and docmap for public changes.
 
-## Compute and resource discipline
+## Compute
 
-Assume a 24 GB Mac shared by several agents.
-
-- **One heavy job at a time:** full lint, type-check, build, Playwright suite or Docker build. With concurrent agents, serialize it: `node scripts/compute/heavy-lock.mjs -- bun run build`. It waits up to 5 minutes (`--wait-ms`) and refuses below 10 GiB free disk (`--min-disk-gb` or `OR3_MIN_FREE_DISK_GB`).
-- **Never copy a whole repository** into a scratch or temp folder. Use a worktree. Review reclaimable caches with `node scripts/compute/worktree-hygiene.mjs --sizes`; it only reports unless you pass `--clean`. `git worktree lock <path>` protects one.
-- **Test narrowly:** `bun run lint:changed -- <files>` and targeted Vitest suites. Leave full multi-shard suites and the full nightly lint to CI unless the change or a release needs them.
-- **One dev server per task.** Prefer a compiled preview for manual checks. Stop the servers and browsers you started before finishing.
+This Mac is often shared by several agents. Prefer targeted tests and `bun run lint:changed -- <files>` while iterating. When other agents are active, run full builds, full lints, Docker builds and browser suites through `node scripts/compute/heavy-lock.mjs -- <command>` so they take turns. Use worktrees instead of copying the repository, and stop the servers and browsers you start. `node scripts/compute/worktree-hygiene.mjs --sizes` reports reclaimable caches.
 
 ## Plugin provider integration
 
