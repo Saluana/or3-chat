@@ -13,7 +13,7 @@
   <rect x="100" y="100" width="824" height="824" rx="185" fill="url(#tile)" filter="url(#shadow)"/>
   <rect x="101.5" y="101.5" width="821" height="821" rx="183.5" fill="none" stroke="#ffffff" stroke-opacity="0.08" stroke-width="3"/>
   <g transform="translate(512 514) scale(0.82) translate(-511.5 -511)" shape-rendering="geometricPrecision">
-    <g stroke-width="1" stroke-linejoin="round">
+    <g id="mark" stroke-width="1" stroke-linejoin="round">
       <path fill="#2b8fd6" stroke="#2b8fd6" d="M145 321 308 155 308 395Z"/>
       <path fill="#119ee6" stroke="#119ee6" d="M308 155 530 155 308 395Z"/>
       <path fill="#0482d8" stroke="#0482d8" d="M530 155 627 270 308 395Z"/>
@@ -35,7 +35,9 @@
       <path fill="#02509a" stroke="#02509a" d="M408 658 475 720 308 867Z"/>
     </g>
     <!-- The sparkle, with its soft edge. -->
-    <path fill="#9bdcfb" fill-opacity="0.65" d="M310 291 333 372 438 396 333 418 310 501 288 418 181 396 288 372Z"/>
-    <path fill="#eef9ff" d="M310 331 331 381 389 396 331 411 310 461 289 411 231 396 289 381Z"/>
+    <g id="sparkle">
+      <path fill="#9bdcfb" fill-opacity="0.65" d="M310 291 333 372 438 396 333 418 310 501 288 418 181 396 288 372Z"/>
+      <path fill="#eef9ff" d="M310 331 331 381 389 396 331 411 310 461 289 411 231 396 289 381Z"/>
+    </g>
   </g>
 </svg>

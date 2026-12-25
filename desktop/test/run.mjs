@@ -159,12 +159,16 @@ try {
         assert.match(result, /tick 9 ready 1 visible 0 tray Ready/);
         assert.match(result, /tick 11 ready 1 visible 1/);
         assert.match(result, /CHECK link #or3-mac=link/);
+        assert.match(result, /CHECK settings #or3-mac=settings/);
+        assert.match(result, /CHECK title bar light ok/);
+        assert.match(result, /CHECK title bar dark ok/);
         assert.doesNotMatch(result, /CHECK result (failed|incomplete)/);
         if (process.env.OR3_CHECK_SCREEN)
             copyFileSync(join(data, 'screen.png'), process.env.OR3_CHECK_SCREEN);
     }
     const again = await run(17);
     assert.match(again, /CHECK result ok [1-9]/);
+    if (!process.argv.includes('--terminal')) assert.match(again, /CHECK window \{\{80, 120\}, \{1000, 700\}\}/);
     console.log('Verified quit and relaunch with completed practice turns.');
 } finally {
     for (const child of active) child.kill('SIGTERM');

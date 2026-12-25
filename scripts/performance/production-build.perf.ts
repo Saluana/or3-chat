@@ -375,17 +375,20 @@ if (import.meta.main) {
         throw new Error('Production build is missing public/index.html or 200.html');
     }
 
-    // Linux CI on b4d356503 measured 14,187,893 JS bytes, 1,007,159 CSS
-    // bytes and 19,722,882 precache bytes. Allow room for raw asset growth
-    // while keeping the existing gzip, chunk and startup limits.
+    // The totals add up every lazy feature, which nobody downloads before using
+    // the app, so they leave about 10% of room. Startup is what people wait for.
+    // Its limit is the strict one: 527,782 bytes on a server build and 935,787
+    // on a static build, whose first page is the app itself. Measured with
+    // Agents and linked devices, in December 2026.
+    const staticBuild = existsSync(resolve('.output/public/index.html'));
     const limits = {
         totalJavascriptRawBytes: positiveNumber(
             process.env.OR3_PERF_MAX_TOTAL_JS_BYTES,
-            15_000_000
+            16_500_000
         ),
         totalJavascriptGzipBytes: positiveNumber(
             process.env.OR3_PERF_MAX_TOTAL_JS_GZIP_BYTES,
-            4_480_000
+            5_000_000
         ),
         largestJavascriptRawBytes: positiveNumber(
             process.env.OR3_PERF_MAX_CHUNK_JS_BYTES,
@@ -397,19 +400,19 @@ if (import.meta.main) {
         ),
         totalCssRawBytes: positiveNumber(
             process.env.OR3_PERF_MAX_TOTAL_CSS_BYTES,
-            1_100_000
+            1_200_000
         ),
         totalCssGzipBytes: positiveNumber(
             process.env.OR3_PERF_MAX_TOTAL_CSS_GZIP_BYTES,
-            152_000
+            175_000
         ),
         precacheFiles: positiveNumber(
             process.env.OR3_PERF_MAX_PRECACHE_FILES,
-            520
+            600
         ),
         precacheRawBytes: positiveNumber(
             process.env.OR3_PERF_MAX_PRECACHE_BYTES,
-            21_000_000
+            23_000_000
         ),
         rootModulepreloadFiles: positiveNumber(
             process.env.OR3_PERF_MAX_ROOT_MODULEPRELOAD_FILES,
@@ -417,7 +420,7 @@ if (import.meta.main) {
         ),
         rootModulepreloadGzipBytes: positiveNumber(
             process.env.OR3_PERF_MAX_ROOT_MODULEPRELOAD_GZIP_BYTES,
-            1_200_000
+            staticBuild ? 1_050_000 : 600_000
         ),
     };
     const budgets = {

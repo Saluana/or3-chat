@@ -59,6 +59,7 @@ void cancelSignIn(void);
 - (void)workspaceShowAgents;
 - (void)workspaceSignIn;
 - (void)workspaceFailed:(NSString *)problem;
+- (void)workspacePainted;
 @end
 
 /// The person's own OR3 server in a web view of its own. It never gets the bridge the app's screens have.
@@ -66,6 +67,8 @@ void cancelSignIn(void);
 @property(readonly) NSString *origin;
 @property(readonly) NSView *view;
 @property(weak) id<WorkspaceUI> ui;
+/// What the page is painted on, or nil until it shows.
+@property(readonly) NSColor *colour;
 /// `agents` puts the pipe to the agents on the page. `signIn` lets it start signing in through the browser.
 - (instancetype)initWithOrigin:(NSString *)origin
                         script:(NSString *)script
