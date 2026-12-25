@@ -1,6 +1,6 @@
-import { createError, getHeader, getRequestIP, setResponseHeader } from 'h3';
+import { createError, getHeader, setResponseHeader } from 'h3';
 import { readLimitedJsonBody } from '../utils/security/limited-json-body';
-import { audit, availability, authorize, limit } from '../mcp/runtime';
+import { audit, availability, authorize, limit, visitor } from '../mcp/runtime';
 import { registerInbox } from '../mcp/tools';
 import { mcpHandler } from '../mcp/transport';
 import { scope } from '../mcp/issuer';
@@ -11,7 +11,7 @@ export default mcpHandler(async event => {
     setResponseHeader(event, 'Cache-Control', 'no-store');
     const origin = getHeader(event, 'origin');
     if (origin && origin !== app.origin) throw createError({ statusCode: 403 });
-    await limit(event, 'transport:' + getRequestIP(event), 180);
+    await limit(event, 'transport:' + visitor(event).address, 180);
     const bearer = /^Bearer ([\w.-]{16,2048})$/i.exec(getHeader(event, 'authorization') ?? '')?.[1];
     const access = async (handshake = false) => {
         const token = bearer && await app.verify(bearer);

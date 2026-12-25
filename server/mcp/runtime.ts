@@ -11,6 +11,8 @@ import { createIssuer, type IssuerOptions } from './issuer';
 import { issuerAdapter } from './adapter';
 import { getRateLimitProvider } from '../utils/rate-limit/store';
 import { enforceRateLimit } from '../utils/rate-limit/enforce';
+import { getClientIp, getProxyRequestHost, normalizeProxyTrustConfig } from '../utils/net/request-identity';
+import { useRuntimeConfig } from '#imports';
 
 export function audit(operation: string, outcome: string, grant?: string) {
     console.info('[mcp]', { operation, outcome, grant, at: Date.now(), correlation: randomUUID() });
@@ -20,6 +22,15 @@ export async function limit(event: H3Event, key: string, maxRequests: number) {
     enforceRateLimit(event, await getRateLimitProvider().checkAndRecord('mcp:' + key, {
         windowMs: 60000, maxRequests,
     }), 'Try again later.');
+}
+
+/** Who is asking and at which address, also behind a trusted proxy. */
+export function visitor(event: H3Event) {
+    const proxy = normalizeProxyTrustConfig(useRuntimeConfig(event).security.proxy);
+    return {
+        address: getClientIp(event, proxy) ?? event.node.req.socket.remoteAddress ?? 'unknown',
+        host: getProxyRequestHost(event, proxy),
+    };
 }
 
 export function fixtureOrigin() {

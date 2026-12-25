@@ -60,6 +60,19 @@ export function createIssuer(options: IssuerOptions) {
     // Keep the library's error reporter from including raw authorization data.
     provider.on('server_error', () => {});
     provider.silent = true;
+    // Its own addresses and cookies come from the configured origin, never from what a request claims.
+    provider.proxy = true;
+    const { host, protocol } = new URL(origin);
+    const callback = provider.callback();
+
+    /** Answers one request. `url` is its full path. Behind an HTTPS proxy the connection itself is plain HTTP. */
+    async function serve(req: IncomingMessage, res: ServerResponse, url: string) {
+        const { headers, url: before } = req;
+        req.headers = { ...headers, 'x-forwarded-host': host, 'x-forwarded-proto': protocol.slice(0, -1) };
+        Object.assign(req, { originalUrl: url, url: url.slice('/api/mcp-issuer'.length) });
+        try { await callback(req, res); }
+        finally { Object.assign(req, { headers, url: before }); }
+    }
 
     async function consent(req: IncomingMessage, res: ServerResponse, uid: string, owner: string,
         bind: (grantId: string) => Promise<void>) {
@@ -90,5 +103,5 @@ export function createIssuer(options: IssuerOptions) {
             grant.getResourceScope(resource) !== scope) return null;
         return { owner: token.accountId, binding: token.grantId };
     }
-    return { provider, consent, verify, issuer, resource };
+    return { serve, consent, verify, issuer, resource };
 }

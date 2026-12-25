@@ -9,12 +9,15 @@ import { createInboxStore } from '../../../node_modules/or3-provider-sqlite/dist
 import { issuerAdapter } from '../adapter';
 import { createIssuer, scope, type IssuerOptions } from '../issuer';
 
-it('isolates two grants for one owner and enforces PKCE, resource and expiry', async () => {
+// The second address is what people type. The proxy in front of OR3 speaks plain HTTP to it, and a visitor
+// may send forwarding headers of their own.
+it.each([undefined, 'https://or3.example'])('isolates two grants for one owner and enforces PKCE, resource and expiry at %s', async site => {
     const server = createServer().listen(0, '127.0.0.1');
     await once(server, 'listening');
     const address = server.address();
     if (!address || typeof address === 'string') throw Error();
-    const origin = 'http://127.0.0.1:' + address.port;
+    const local = 'http://127.0.0.1:' + address.port;
+    const origin = site ?? local;
     const redirectUri = 'https://example.invalid/callback';
     const clientId = 'fixture';
     const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
@@ -26,8 +29,7 @@ it('isolates two grants for one owner and enforces PKCE, resource and expiry', a
         origin, redirectUri, clientId, cookieKey: randomBytes(32).toString('hex'),
         jwks: { keys: [privateKey.export({ format: 'jwk' })] },
     } as IssuerOptions;
-    const { provider, consent, verify, issuer, resource } = createIssuer(options);
-    const callback = provider.callback();
+    const { serve, consent, verify, issuer, resource } = createIssuer(options);
     const bindings: string[] = [];
     server.on('request', async (req, res) => {
         const url = new URL(req.url!, origin);
@@ -36,18 +38,22 @@ it('isolates two grants for one owner and enforces PKCE, resource and expiry', a
                 async id => { bindings.push(id); });
             res.writeHead(303, { location: next }).end();
         } else {
-            Object.assign(req, { originalUrl: req.url });
-            req.url = req.url!.slice('/api/mcp-issuer'.length);
-            await callback(req, res);
+            await serve(req, res, req.url!);
         }
     });
     const cookies = new Map<string, string>();
     async function request(url: string, body?: URLSearchParams) {
-        const response = await fetch(new URL(url, origin), {
+        const asked = new URL(url, origin);
+        expect(asked.origin).toBe(origin);
+        const response = await fetch(new URL(asked.pathname + asked.search, local), {
             redirect: 'manual', method: body ? 'POST' : 'GET', body,
-            headers: { cookie: [...cookies.values()].join('; ') },
+            headers: {
+                cookie: [...cookies.values()].join('; '),
+                'x-forwarded-host': 'evil.invalid', 'x-forwarded-proto': site ? 'http' : 'https',
+            },
         });
         for (const item of response.headers.getSetCookie()) {
+            expect(/; secure/i.test(item)).toBe(Boolean(site));
             cookies.set(item.split('=')[0]!, item.split(';')[0]!);
         }
         return response;
