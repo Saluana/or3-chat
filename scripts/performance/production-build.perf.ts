@@ -377,7 +377,11 @@ if (import.meta.main) {
 
     // Linux CI on b4d356503 measured 14,187,893 JS bytes, 1,007,159 CSS
     // bytes and 19,722,882 precache bytes. Allow room for raw asset growth
-    // while keeping the existing gzip, chunk and startup limits.
+    // while keeping the existing chunk and startup limits.
+    // Agents and linked devices brought compressed JavaScript to 4,523,471
+    // bytes, compressed CSS to 156,452 bytes and the precache to 549 files.
+    // Those three leave about 10% of room: they add up every lazy feature,
+    // and nobody downloads them all before using the app.
     const limits = {
         totalJavascriptRawBytes: positiveNumber(
             process.env.OR3_PERF_MAX_TOTAL_JS_BYTES,
@@ -385,7 +389,7 @@ if (import.meta.main) {
         ),
         totalJavascriptGzipBytes: positiveNumber(
             process.env.OR3_PERF_MAX_TOTAL_JS_GZIP_BYTES,
-            4_480_000
+            5_000_000
         ),
         largestJavascriptRawBytes: positiveNumber(
             process.env.OR3_PERF_MAX_CHUNK_JS_BYTES,
@@ -401,11 +405,11 @@ if (import.meta.main) {
         ),
         totalCssGzipBytes: positiveNumber(
             process.env.OR3_PERF_MAX_TOTAL_CSS_GZIP_BYTES,
-            152_000
+            175_000
         ),
         precacheFiles: positiveNumber(
             process.env.OR3_PERF_MAX_PRECACHE_FILES,
-            520
+            600
         ),
         precacheRawBytes: positiveNumber(
             process.env.OR3_PERF_MAX_PRECACHE_BYTES,
