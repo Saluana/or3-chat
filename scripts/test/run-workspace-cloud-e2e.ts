@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 import { realpath, mkdtemp, readdir, readFile, writeFile, symlink, mkdir, rm, cp, lstat, chmod } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
-import { tmpdir } from 'node:os';
+import { constants, tmpdir } from 'node:os';
 import { parseEnv } from 'node:util';
 import { resolveQualificationProvider } from './workspace-cloud-providers';
 import { prepareS3TestBucket } from './s3-test-bucket';
@@ -22,6 +22,49 @@ const compiled = pro || process.argv.includes('--compiled');
 const billing = shop || process.argv.includes('--billing');
 const generatedWidgets = process.argv.includes('--generated-widgets');
 const chatHome = generatedWidgets || process.argv.includes('--chat-home');
+// Full traces of passing runs cost hundreds of MB; ask for them when needed.
+const trace = `--trace=${process.env.OR3_E2E_TRACE === 'on' ? 'on' : 'retain-on-failure'}`;
+
+// A stop signal ends the children, then unwinds the run so it removes its own
+// files after it has stopped writing them.
+let stoppedBy: 'SIGINT' | 'SIGTERM' | 'SIGHUP' | undefined;
+const children = new Set<Bun.Subprocess>();
+function throwIfStopped() {
+    if (stoppedBy) throw new Error(`The run was stopped by ${stoppedBy}.`);
+}
+function track<T extends Bun.Subprocess>(child: T): T {
+    children.add(child);
+    void child.exited.then(() => children.delete(child));
+    return child;
+}
+async function finished(child: Bun.Subprocess): Promise<number> {
+    const code = await child.exited;
+    throwIfStopped();
+    return code;
+}
+const stoppedExitCode = () => 128 + constants.signals[stoppedBy!];
+let childrenStopped: Promise<unknown> | undefined;
+/** Signal every running child once, then wait, forcing any that stay. */
+function stopChildren() {
+    return childrenStopped ??= (async () => {
+        const running = [...children];
+        // Playwright tears its server down on SIGINT only.
+        for (const child of running) child.kill('SIGINT');
+        const force = setTimeout(() => { for (const child of running) child.kill('SIGKILL'); }, 20_000);
+        await Promise.all(running.map(child => child.exited));
+        clearTimeout(force);
+    })();
+}
+for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) process.on(signal, () => {
+    // Package runners repeat signals; the first one already started the cleanup.
+    if (stoppedBy) return;
+    stoppedBy = signal;
+    // A closed terminal must not turn a log line into a crash during cleanup.
+    process.stdout.on('error', () => {});
+    process.stderr.on('error', () => {});
+    void stopChildren();
+    setTimeout(() => process.exit(stoppedExitCode()), 60_000).unref();
+});
 
 if (billing && chatHome) throw new Error('Select --billing, --shop or --chat-home.');
 const grepIndex = process.argv.indexOf('--grep');
@@ -32,10 +75,11 @@ if (grepIndex >= 0 && !grep) throw new Error('--grep requires a Playwright test 
 // limits. A filtered or interactive run still uses one disposable server.
 if (process.argv.length === 3 && process.argv[2] === '--billing') {
     for (const pattern of ['^(?!.*@fresh-accounts)', '@fresh-accounts']) {
-        const suite = Bun.spawn(['bun', import.meta.path, '--billing', '--grep', pattern], {
+        const suite = track(Bun.spawn(['bun', import.meta.path, '--billing', '--grep', pattern], {
             cwd: sourceRoot, stdout: 'inherit', stderr: 'inherit',
-        });
+        }));
         const result = await suite.exited;
+        if (stoppedBy) process.exit(stoppedExitCode());
         if (result !== 0) process.exit(result);
     }
     process.exit(0);
@@ -63,7 +107,10 @@ if (convex && (convex as { provider?: typeof syncPackage }).provider?.mode !== s
 let registry: { origin: string; releaseKeys: string; stop(): unknown } | undefined;
 let connectorService: { url: URL; stop(force: boolean): unknown } | undefined;
 let bucket: Awaited<ReturnType<typeof prepareS3TestBucket>> | undefined;
-const root = await mkdtemp(join(tmpdir(), 'or3-workspace-cloud-e2e-'));
+const overlayPrefix = 'or3-workspace-cloud-e2e-';
+await sweepStaleOverlays();
+const root = await mkdtemp(join(tmpdir(), overlayPrefix));
+await writeFile(join(root, '.owner-pid'), String(process.pid));
 // --watch keeps accounts, data, sign-in secrets and the port across restarts.
 // Delete output/workspace-cloud-dev to start over. Test runs stay disposable.
 const watch = process.argv.includes('--watch');
@@ -75,7 +122,7 @@ if (watch) {
     try { kept = { ...kept, ...JSON.parse(await readFile(join(state, 'dev-state.json'), 'utf8')) }; }
     catch (error) { if ((error as { code?: string }).code !== 'ENOENT') throw error; }
 }
-async function removeOverlay() {
+async function removeOverlay(directory = root) {
     // Installed extension copies have read-only directories. Never follow the
     // overlay's dependency/source symlinks when restoring deletion permissions.
     async function writableDirectories(path: string): Promise<void> {
@@ -84,12 +131,31 @@ async function removeOverlay() {
         await chmod(path, stat.mode | 0o700);
         for (const name of await readdir(path)) await writableDirectories(join(path, name));
     }
-    try { await writableDirectories(root); }
+    try { await writableDirectories(directory); }
     catch (error) { if ((error as { code?: string }).code !== 'ENOENT') throw error; }
-    await rm(root, { recursive: true, force: true });
+    await rm(directory, { recursive: true, force: true });
+}
+/** Reclaim copies left by runs that were killed before they could clean up. */
+async function sweepStaleOverlays() {
+    const temporary = tmpdir();
+    for (const name of await readdir(temporary).catch(() => [])) {
+        if (!name.startsWith(overlayPrefix)) continue;
+        const directory = join(temporary, name);
+        try {
+            const stat = await lstat(directory);
+            if (!stat.isDirectory() || Date.now() - stat.mtimeMs < 24 * 60 * 60 * 1000) continue;
+            const owner = Number(await readFile(join(directory, '.owner-pid'), 'utf8').catch(() => ''));
+            if (Number.isInteger(owner) && owner > 1) {
+                try { process.kill(owner, 0); continue; }
+                catch (error) { if ((error as { code?: string }).code !== 'ESRCH') continue; }
+            }
+            await removeOverlay(directory);
+        } catch { /* Best effort: another run may own or be removing it. */ }
+    }
 }
 try {
     for (const name of await readdir(sourceRoot)) {
+        throwIfStopped();
         if (name.startsWith('.') || ['node_modules', 'output', 'test-results', 'playwright-report'].includes(name)) continue;
         if (['package.json', 'nuxt.config.ts', 'config.or3.ts', 'config.or3cloud.ts', 'playwright.config.ts', 'tsconfig.json'].includes(name)) {
             let contents = await readFile(join(sourceRoot, name), 'utf8');
@@ -140,6 +206,7 @@ export function applyTemplate(...args: Parameters<typeof apply>) {
 }`);
     await mkdir(join(root, 'node_modules'));
     for (const name of await readdir(join(sourceRoot, 'node_modules'))) {
+        throwIfStopped();
         // Vite writes transformed modules here. Sharing this symlink between
         // disposable servers lets one optimizer invalidate another's chunks.
         if (name === '.cache' || name === '.vite') continue;
@@ -167,10 +234,10 @@ export function applyTemplate(...args: Parameters<typeof apply>) {
         const httpsProbe = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => new Response('port probe') });
         billingHttpsPort = httpsProbe.port!;
         await httpsProbe.stop(true);
-        const certificate = Bun.spawn(['openssl', 'req', '-x509', '-newkey', 'rsa:2048', '-nodes',
+        const certificate = track(Bun.spawn(['openssl', 'req', '-x509', '-newkey', 'rsa:2048', '-nodes',
             '-keyout', join(root, 'dev.key'), '-out', join(root, 'dev.crt'), '-days', '1', '-subj', '/CN=localhost', '-addext', 'subjectAltName=IP:127.0.0.1,DNS:localhost'],
-        { stdout: 'ignore', stderr: 'ignore' });
-        if (await certificate.exited) throw new Error('Disposable HTTPS certificate generation failed.');
+        { stdout: 'ignore', stderr: 'ignore' }));
+        if (await finished(certificate)) throw new Error('Disposable HTTPS certificate generation failed.');
     }
     if (shop) {
         // Aliases resolve through the tsconfig override in the package script.
@@ -230,8 +297,9 @@ ${adapter}`);
             ['bun', 'run', '--cwd', sdk, 'build'],
             ['bun', cli, 'candidate', calendar, '--out', calendarCandidate],
         ]) {
-            const stage = Bun.spawn(args, { cwd: sourceRoot, stdout: 'inherit', stderr: 'inherit' });
-            if (await stage.exited !== 0) throw new Error('The workspace calendar package could not be assembled.');
+            throwIfStopped();
+            const stage = track(Bun.spawn(args, { cwd: sourceRoot, stdout: 'inherit', stderr: 'inherit' }));
+            if (await finished(stage) !== 0) throw new Error('The workspace calendar package could not be assembled.');
         }
     }
     const testSelection = pro ? ['tests/e2e/shop-pro.spec.ts'] : shop ? [
@@ -244,15 +312,17 @@ ${adapter}`);
         : ['tests/e2e/or3-cloud-auth.spec.ts', '--grep', 'workspace cloud profile'];
     const command = process.argv.includes('--build') ? ['bun', 'run', 'build']
         : watch ? ['bun', 'run', 'dev', '--host', '127.0.0.1', '--port', String(port)]
-        : ['bunx', 'playwright', 'test', ...testSelection, ...(grep ? ['--grep', grep] : []), '--workers=1', ...(pro || shopAdmin ? ['--retries=0'] : []), '--reporter=line', '--trace=on', '--output', join(root, 'test-results')];
+        : ['bunx', 'playwright', 'test', ...testSelection, ...(grep ? ['--grep', grep] : []), '--workers=1', ...(pro || shopAdmin ? ['--retries=0'] : []), '--reporter=line', trace, '--output', join(root, 'test-results')];
     if (watch) {
         console.log(`Disposable cloud Chrome profile: http://127.0.0.1:${port}/`);
         if (calendarCandidate) console.log(`Workspace calendar candidate: ${calendarCandidate}`);
     }
     const linkSecret = secret();
-    const run = (command: string[], hostedBilling = billing, extra: Record<string, string> = {}) => Bun.spawn(command, {
+    const spawnInOverlay = (command: string[], hostedBilling = billing, extra: Record<string, string> = {}) => Bun.spawn(command, {
         cwd: root, stdout: 'inherit', stderr: 'inherit', env: {
             ...process.env,
+            // A development server started here stops if this run is killed.
+            OR3_DEV_OWNER_PID: String(process.pid),
             // The automated workspace scenarios send every simulated device through the same loopback IP.
             ...(!watch && !billing && !process.argv.includes('--build') && !process.env.OR3_RATE_LIMIT_OVERRIDES_JSON
                 ? { OR3_RATE_LIMIT_OVERRIDES_JSON: JSON.stringify({ 'auth:session': { maxRequests: 120 } }) } : {}),
@@ -324,14 +394,19 @@ ${adapter}`);
             ...extra,
         },
     });
-    const server = compiled && await run(['bun', 'run', 'build'], billing, { NODE_OPTIONS: '--max-old-space-size=2200' }).exited === 0
+    const run = (...args: Parameters<typeof spawnInOverlay>) => {
+        throwIfStopped();
+        return track(spawnInOverlay(...args));
+    };
+    const server = compiled && await finished(run(['bun', 'run', 'build'], billing, { NODE_OPTIONS: '--max-old-space-size=2200' })) === 0
         ? run(['node', '--max-old-space-size=768', ...(writingDesk ? ['--import', './scripts/test/writing-desk-loopback.mjs'] : []), '.output/server/index.mjs'], billing, { NODE_ENV: 'production', HOST: '127.0.0.1', PORT: String(port), OR3_ADMIN_JWT_SECRET: crypto.randomUUID() + crypto.randomUUID() }) : null;
     if (compiled && !server) throw new Error('The compiled test site could not be built.');
     for (let attempt = 0; server && attempt < 60; attempt++) {
+        throwIfStopped();
         if (await fetch(`http://127.0.0.1:${port}/api/health`).catch(() => null)) break;
         await Bun.sleep(1_000);
     }
-    process.exitCode = await run(command).exited;
+    process.exitCode = await finished(run(command));
     server?.kill();
     await server?.exited;
     if (pro && !writingDesk && registry && process.exitCode === 0) {
@@ -355,22 +430,24 @@ ${adapter}`);
         });
         try {
             for (let attempt = 0; attempt < 60; attempt++) {
+                throwIfStopped();
                 if ((await fetch(url + '/api/health', { redirect: 'error' }).catch(() => null))?.ok) break;
                 if (attempt === 59) throw new Error('Restored Pro server failed its health check.');
                 await Bun.sleep(1_000);
             }
-            process.exitCode = await run(command.map(arg => arg === join(root, 'test-results')
-                ? join(root, 'test-results-rebuild') : arg), true, environment).exited;
+            process.exitCode = await finished(run(command.map(arg => arg === join(root, 'test-results')
+                ? join(root, 'test-results-rebuild') : arg), true, environment));
         } finally {
             replacement.kill();
             await replacement.exited;
         }
     }
     if (shop && process.exitCode === 0 && process.argv.includes('--managed')) {
-        const drill = Bun.spawn(['bun', 'scripts/test/run-shop-managed-record-drill.ts', root], {
+        throwIfStopped();
+        const drill = track(Bun.spawn(['bun', 'scripts/test/run-shop-managed-record-drill.ts', root], {
             cwd: sourceRoot, stdout: 'inherit', stderr: 'inherit',
-        });
-        process.exitCode = await drill.exited;
+        }));
+        process.exitCode = await finished(drill);
     }
     // Reuse the disposable deployment and reset Nuxt and Chromium between journeys.
     // This also proves the storefront switch and rights survive a server restart.
@@ -383,8 +460,8 @@ ${adapter}`);
             ['Shop without hosted billing', 'test-results-free-only', false],
         ] as const) {
             if (process.exitCode !== 0) break;
-            process.exitCode = await run(['bunx', 'playwright', 'test', 'tests/e2e/shop.spec.ts',
-                '--grep', pattern, '--workers=1', '--reporter=line', '--trace=on', '--output', join(root, folder)], hosted).exited;
+            process.exitCode = await finished(run(['bunx', 'playwright', 'test', 'tests/e2e/shop.spec.ts',
+                '--grep', pattern, '--workers=1', '--reporter=line', trace, '--output', join(root, folder)], hosted));
         }
     }
     const profile = `cloud-${convex ? 'convex' : 'sqlite'}-${storageProvider}-${development ? 'development' : 'installed'}`;
@@ -407,8 +484,13 @@ ${adapter}`);
         sourceRoot, providers, port,
         temporaryDataRemoved: true, s3Prefix, s3CleanupComplete: s3Prefix ? true : undefined, exitCode: process.exitCode,
     }, null, 2) + '\n');
+} catch (error) {
+    if (!stoppedBy) throw error;
 } finally {
+    // Servers must stop writing into the copy before it is removed.
+    await stopChildren();
     await registry?.stop();
     await connectorService?.stop(true);
     try { await bucket?.cleanup(); } finally { await removeOverlay(); }
+    if (stoppedBy) process.exit(stoppedExitCode());
 }
