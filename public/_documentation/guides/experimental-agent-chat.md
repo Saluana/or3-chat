@@ -40,6 +40,8 @@ Agents you make later are never added for you. When you choose **+ Agent** again
 
 Home mixes your five most recent agent conversations with chats and documents by last activity. Select a bird or title to reopen the chat. Search Home by title or agent name to find older conversations. Empty chats aren’t listed unless one is open.
 
+Workspace owners can also put an [Agents widget](/documentation/cloud/workspace-chat-home#add-your-agents) on the start screen of empty chats. Everyone sees only their own agents there.
+
 Agents stay in the order you added them. Select an agent’s bird or name to open its latest conversation in an OR3 tab. The bird, or the agent’s own picture, appears on Home, in the workspace tab and above the chat. Birds blink and glance around independently. Closed eyes and floating Zs mean the agent is unavailable. Check its status in **Agents** to see why. The bird wakes when it reconnects. With reduced motion enabled, the awake and sleeping poses stay still. The row shows a preview of the latest message when connected. If the agent has several conversations, select the arrow beside its name to see them all. Search in **Agents** opens the matching conversations and highlights what matched. It covers titles and recent messages.
 
 To start a chat, select the **+** beside an agent. You can also open the main **+** menu and pick one under **Agents**. With one connected agent, the menu shows it directly. If you already have an empty chat with that agent, OR3 opens it instead of adding another. A chat with unsent text is marked **Draft**. Drafts last until you close or reload the tab. Use the workspace tabs to switch between chats, documents and agents.

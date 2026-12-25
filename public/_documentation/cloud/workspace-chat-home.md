@@ -62,6 +62,18 @@ The layout and fixed arguments are shared with your workspace. Keep private sear
 
 Reads run while the widget is visible, every 15 minutes by default (1–1,440 minutes). OR3 sends only the bound values to the widget. Refreshes don't run a chat or send results to a model. Connector widgets don't support external images, links, public feeds, background alerts or chat shortcuts.
 
+## Add your agents
+
+With [Agents](/documentation/guides/experimental-agent-chat) turned on, choose **Customize → Add widget → Agents** to put them on Home. Select an agent to go back to its latest chat, or to start one if there is none.
+
+- **Everyone sees only their own agents.** The published layout says that the widget is there and nothing else. Agent names, chats, last messages and computer names are never published or sent to OR3’s server for it. While you edit or preview, the widget shows sample agents.
+- **Agents stay in the order you added them.** One that is asleep, offline, paused or reconnecting keeps its place with closed eyes and its status, and can’t be selected until it is back.
+- **On a linked device,** the widget offers **Link your device** or **Unlock** when that comes first. Names and messages stay hidden while your agents are locked.
+- **People without Agents see no gap.** The widget takes no room for them and the tiles around it close up. For an owner too: turn Agents on to see it on Home again.
+- **View-only members** can open their existing agent chats but not start new ones.
+
+This browser remembers how many agents it last showed, so Home doesn’t shift while they load. It forgets the number when you turn Agents off.
+
 ## Move and resize blocks
 
 - **Move** — Drag a widget by its body or grip. On a touchscreen, hold it until it lifts, then drag it to the highlighted spot. Lift your finger to drop it. Hold and release in place to show resize handles. Tap separately to open settings. The grid shows where everything will land. Dropping exactly onto an equally sized widget swaps them. Other overlaps move affected widgets down. Press **Escape** during a drag to cancel.

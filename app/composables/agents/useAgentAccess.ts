@@ -15,6 +15,8 @@ import { useAgentSession } from './useAgentSession';
 
 const policy = ref<ExperimentalAgentsPolicy | null>(null);
 const policyAvailable = ref(false);
+/** The first answer about this instance, or the failure to get one, has arrived. */
+const policyAsked = ref(false);
 let request: Promise<void> | null = null;
 let watching = false;
 
@@ -43,6 +45,7 @@ export function refreshAgentPolicy(): Promise<void> {
         } catch {
             policyAvailable.value = false;
         } finally {
+            policyAsked.value = true;
             request = null;
         }
     })());
@@ -102,6 +105,9 @@ export function useAgentAccess() {
         instanceOff: computed(() => !staticBuild && policyAvailable.value && policy.value !== null && !policy.value.instanceEnabled),
         /** It is on, but this site can't reach anyone's computer. */
         noRelay: computed(() => policyAvailable.value && policy.value?.instanceEnabled === true && !reachable.value),
+        /** Still finding out whether this person has Agents. */
+        undecided: computed(() => ai.loadState.value === 'pending' ||
+            (userEnabled.value && !trustedClient && !staticBuild && !policyAsked.value)),
         isStaticBuild: staticBuild,
         /** This page is on the computer running the agents. */
         trustedClient,
@@ -117,6 +123,6 @@ export function useAgentAccess() {
 /** Test helper: forget the cached instance answer. */
 export function resetAgentPolicyCache(value: ExperimentalAgentsPolicy | null = null) {
     policy.value = value;
-    policyAvailable.value = value !== null;
+    policyAvailable.value = policyAsked.value = value !== null;
     request = null;
 }

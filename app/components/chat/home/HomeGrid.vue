@@ -19,6 +19,8 @@ const props = defineProps<{
     editing?: boolean;
     selected?: string;
     visible: (block: WorkspaceHomeBlock) => boolean;
+    /** Not for this person. Unlike other hidden blocks, it leaves no gap. */
+    closed?: (block: WorkspaceHomeBlock) => boolean;
     typing?: (block: WorkspaceHomeBlock) => boolean;
     label?: (block: WorkspaceHomeBlock) => string;
 }>();
@@ -33,11 +35,12 @@ const emit = defineEmits<{
 }>();
 const root = ref<HTMLElement>();
 const blocks = computed(() => new Map(blocksOf(props.layout).filter(props.visible).map(b => [b.id, b])));
+const closed = computed(() => new Set(blocksOf(props.layout).filter(b => props.closed?.(b)).map(b => b.id)));
 const step = computed(() => props.compact ? phoneStep(props.paneWidth) : gridStep);
 const pixels = ref(new Map<string, number>());
 
 const projection = computed(() => {
-    const tiles = screenTiles(props.layout, props.compact, id => blocks.value.has(id));
+    const tiles = screenTiles(props.layout, props.compact, id => blocks.value.has(id), id => closed.value.has(id));
     if (props.editing || props.compact) return { tiles, stacked: new Set<string>() };
     return desktopProjection(tiles, props.paneWidth, id => blocks.value.get(id)!.kind);
 });
@@ -68,7 +71,7 @@ const tiles = computed(() => sizeTiles(projection.value.tiles, props.compact, pr
 // nodes so CSS can select them before hydration, without mounting widgets twice.
 const initialPhone = computed(() => {
     if (!props.initialLayout) return;
-    const phone = screenTiles(props.layout, true, id => blocks.value.has(id));
+    const phone = screenTiles(props.layout, true, id => blocks.value.has(id), id => closed.value.has(id));
     return new Map(sizeTiles(phone, true).map(t => [t.id, t]));
 });
 // Stacked shortcuts occupy a full row on their own. Let CSS fit that row

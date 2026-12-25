@@ -27,7 +27,7 @@ defineOptions({ name: 'sidebar-agents', inheritAttrs: false });
 const props = defineProps<{ sidebarQuery?: string }>();
 const { setActivePage } = useActiveSidebarPage();
 const route = useRoute();
-const { creating, error, newAgentThread, openAgentThread } = useAgentNavigation();
+const { creating, error, newAgentThread, openAgentThread, openAgent } = useAgentNavigation();
 const session = useAgentSession();
 const access = useAgentAccess();
 const state = session.state;
@@ -175,7 +175,7 @@ function toggleHistory(id: string) {
                 <div class="agent-row" :class="{ selected: row.active && !(row.history.length && (query || expanded.has(row.agent.id))) }">
                     <button type="button" class="agent-open" :disabled="!row.target && (!row.online || viewOnly || creating || linked?.locked)"
                         @pointerenter="row.target && session.preload(row.target.id)"
-                        @click="row.target ? openAgentThread(row.target.id) : newAgentThread(row.agent.id)">
+                        @click="openAgent(row.agent.id, row.target?.id)">
                         <AgentIdentity :agent-key="row.agent.agentKey" :avatar="row.agent.avatar" :sleeping="!row.online" :preview="row.preview"
                             :preview-title="row.online ? undefined : row.status">
                             <AgentMatch :text="row.name" :query="query" />
