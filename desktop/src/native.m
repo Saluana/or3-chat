@@ -156,6 +156,10 @@ const char *or3_save(const char *name) {
     [self screen:@"link"];
     or3_open();
 }
+- (void)preferences:(id)sender {
+    [self screen:@"settings"];
+    or3_open();
+}
 - (void)thisMac:(id)sender {
     [self screen:@"agents"];
     or3_open();
@@ -173,8 +177,14 @@ const char *or3_save(const char *name) {
     BOOL workspace = _workspace && !_workspace.view.hidden;
     return item.action == @selector(reload:) ? workspace : item.action != @selector(workspace:) || self.inUse;
 }
-/// The app menu's View: the server's OR3, the app's own screens, and loading the page again.
-- (void)viewMenu {
+/// Settings where every Mac app has it, and the View menu: the server's OR3, the app's own screens, and loading the
+/// page again.
+- (void)appMenu {
+    NSMenu *app = NSApp.mainMenu.itemArray.firstObject.submenu;
+    if (app.numberOfItems) {
+        [app insertItem:NSMenuItem.separatorItem atIndex:1];
+        [app insertItemWithTitle:@"Settings…" action:@selector(preferences:) keyEquivalent:@"," atIndex:2].target = self;
+    }
     NSMenu *menu = [NSApp.mainMenu itemWithTitle:@"View"].submenu;
     if (!menu)
         return;
@@ -220,7 +230,7 @@ const char *or3_save(const char *name) {
     [self offline];
     // Tauri sets the app's own menu after this.
     dispatch_async(dispatch_get_main_queue(), ^{
-        [self viewMenu];
+        [self appMenu];
     });
     NSNotificationCenter *center = NSWorkspace.sharedWorkspace.notificationCenter;
     [center addObserver:self selector:@selector(sleep:) name:NSWorkspaceWillSleepNotification object:nil];
@@ -467,6 +477,50 @@ const char *or3_save(const char *name) {
     }
 }
 
+// The window
+/// The size and place it had last time, also on another screen.
+- (void)restoreWindow {
+    NSWindow *window = _view.window;
+    NSString *frame = [preferences() stringForKey:@"windowFrame"];
+    if (frame)
+        [window setFrameFromString:frame];
+    NSData *colour = [preferences() dataForKey:@"windowColour"];
+    [self paint:colour ? [NSKeyedUnarchiver unarchivedObjectOfClass:NSColor.class fromData:colour error:nil] : nil];
+    for (NSNotificationName name in @[ NSWindowDidMoveNotification, NSWindowDidResizeNotification ])
+        [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(placed:) name:name object:window];
+    // A page in WebKit's own white changes nothing, so look again once it has loaded.
+    for (NSString *path in @[ @"underPageBackgroundColor", @"loading" ])
+        [_view addObserver:self forKeyPath:path options:0 context:nil];
+    [NSApp addObserver:self forKeyPath:@"effectiveAppearance" options:NSKeyValueObservingOptionInitial context:nil];
+}
+- (void)placed:(NSNotification *)note {
+    NSWindow *window = _view.window;
+    if (!(window.styleMask & NSWindowStyleMaskFullScreen))
+        [preferences() setObject:window.stringWithSavedFrame forKey:@"windowFrame"];
+}
+- (void)observeValueForKeyPath:(NSString *)path ofObject:(id)object change:(NSDictionary *)change context:(void *)context {
+    // The window's own look follows the page. The pages keep following macOS, or "System" would follow itself.
+    if (object == NSApp)
+        _view.superview.appearance = NSApp.effectiveAppearance;
+    else if (!_view.loading)
+        [self workspacePainted];
+}
+- (void)workspacePainted {
+    [self paint:_view.hidden ? _workspace.colour : _view.underPageBackgroundColor];
+}
+/// The title bar in the page's own colour, with text and buttons that stay readable on it.
+- (void)paint:(NSColor *)colour {
+    colour = [colour colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+    if (colour.alphaComponent < 1)
+        return;
+    NSWindow *window = _view.window;
+    BOOL light = .299 * colour.redComponent + .587 * colour.greenComponent + .114 * colour.blueComponent > .5;
+    window.appearance = [NSAppearance appearanceNamed:light ? NSAppearanceNameAqua : NSAppearanceNameDarkAqua];
+    window.backgroundColor = colour;
+    [preferences() setObject:[NSKeyedArchiver archivedDataWithRootObject:colour requiringSecureCoding:YES error:nil]
+                      forKey:@"windowColour"];
+}
+
 // The two views in the one window
 - (BOOL)inUse {
     return [[preferences() stringForKey:@"workspace"] isEqual:_origin];
@@ -490,12 +544,14 @@ const char *or3_save(const char *name) {
     [_view.window makeFirstResponder:_workspace.view.subviews.firstObject];
     // Everyone else's address stays in sight. Our own needs no reminder.
     _view.window.title = [_origin isEqual:usual] ? @"OR3" : [@"OR3 · " stringByAppendingString:hostOf(_origin)];
+    [self workspacePainted];
 }
 - (void)showAgents {
     _view.hidden = NO;
     _workspace.view.hidden = YES;
     [_view.window makeFirstResponder:_view];
     _view.window.title = @"OR3";
+    [self workspacePainted];
 }
 - (void)screen:(NSString *)name {
     [self showAgents];
@@ -899,6 +955,11 @@ void or3_start(void *raw, const char *script, const char *workspace) {
     shell.workspaceScript = @(workspace);
     NSString *saved = [preferences() stringForKey:@"siteOrigin"];
     shell.origin = originOf([NSURL URLWithString:saved ?: @""]) ?: usual;
+    [shell restoreWindow];
+    // Started by macOS at login: only the menu bar, until someone opens it.
+    NSAppleEventDescriptor *launch = NSAppleEventManager.sharedAppleEventManager.currentAppleEvent;
+    if ([launch paramDescriptorForKeyword:keyAEPropData].enumCodeValue != keyAELaunchedAsLogInItem)
+        [shell.view.window makeKeyAndOrderFront:nil];
     [shell menu];
     WKUserContentController *controller = shell.view.configuration.userContentController;
     // The first document is empty. Drop all of Wry's generic IPC and Tauri scripts

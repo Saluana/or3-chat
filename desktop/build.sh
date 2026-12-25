@@ -55,7 +55,7 @@ cp Info.plist "$app/Contents/"
 version=$(awk -F'"' '/^version =/ {print $2; exit}' Cargo.toml)
 plutil -replace CFBundleShortVersionString -string "$version" "$app/Contents/Info.plist"
 plutil -replace CFBundleVersion -string "$version" "$app/Contents/Info.plist"
-cp icons/OR3.icns icons/menubar-*.png "$resources/"
+cp icons/layered/OR3.icns icons/layered/Assets.car icons/menubar-*.png "$resources/"
 (
     cd "$root/packages/openclaw-or3"
     cp -R package.json openclaw.plugin.json index.js src LICENSE README.md "$resources/openclaw-or3/"

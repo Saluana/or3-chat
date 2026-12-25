@@ -50,6 +50,9 @@ fn main() {
                     .title("OR3")
                     .inner_size(1180., 820.)
                     .min_inner_size(760., 530.)
+                    .visible(false)
+                    // Shows the window's own colour, with the page below it.
+                    .title_bar_style(tauri::TitleBarStyle::Transparent)
                     .disable_drag_drop_handler()
                     .on_page_load(|_, page| {
                         if matches!(page.event(), tauri::webview::PageLoadEvent::Started) {

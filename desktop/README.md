@@ -6,7 +6,7 @@ The first screen offers **Sign in to OR3**, **Use without an account** and **Use
 
 ## Build and run
 
-Use a Mac with Xcode, Node 24, npm, Rust stable for aarch64-apple-darwin, and the repository's installed dependencies. Run from the repository root.
+Use a Mac with Xcode 26 or newer, Node 24, npm, Rust stable for aarch64-apple-darwin, and the repository's installed dependencies. Run from the repository root.
 
 ```sh
 desktop/build.sh
@@ -54,6 +54,12 @@ The connector runs without its development HTTP server. It listens on `desktop.s
 The window and shell have separate owner clients. Only the shell sees prompts and menu controls. Installation plans and device confirmation text come from the connector. The initial button cancels. The optional second argument to `runDesktop` accepts the remote host's link, start, power and stop hooks. The CLI passes it, and it stays closed until a device is being linked or is linked. The menu opens the bundled link screen.
 
 The relay comes from the server in use. The app asks `/api/server-info` at start, on wake and every 30 minutes, and keeps the last answer. Without a relay, **Link your device** is hidden. `OR3_AGENT_RELAY_URL` in the app's own environment wins over it, for tests.
+
+## The window and icon
+
+The title bar takes the page's own colour, and its text turns light or dark to match. Pages still follow macOS's setting, not the window's. The window opens where it was, in the size it had. Started by macOS at login, OR3 shows only its menu bar item.
+
+`icons.mjs` cuts `icons-src/app-icon.svg` into layers, and Xcode's `actool` turns them into `Assets.car` for macOS 26 and later and `OR3.icns` for older ones. Don't replace the second with a hand-made one. Newer versions then put a grey plate behind the small sizes.
 
 ## The server's window
 
