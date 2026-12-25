@@ -9,9 +9,11 @@ function git(...args: string[]) {
 const extraArgs = process.argv.slice(2);
 const hasExplicitWorkers = extraArgs.some(arg => arg === '--workers' || arg.startsWith('--workers=') || arg === '-j' || /^-j\d/.test(arg));
 // Every test in chat-tools.spec.ts runs in its own browser context and IndexedDB
-// with per-page route interception against the stateless harness server. Leave
-// one core for the Nuxt dev server while running up to 2 Playwright workers.
-const defaultWorkers = process.env.OR3_CHAT_TOOLS_WORKERS ?? String(Math.max(1, Math.min(2, availableParallelism() - 1)));
+// with per-page route interception against the stateless harness server, so CI
+// runs up to 2 Playwright workers and leaves a core for the Nuxt dev server.
+// Local runs use one browser unless OR3_CHAT_TOOLS_WORKERS asks for more.
+const defaultWorkers = process.env.OR3_CHAT_TOOLS_WORKERS
+    ?? String(process.env.CI === 'true' ? Math.max(1, Math.min(2, availableParallelism() - 1)) : 1);
 const workerArgs = hasExplicitWorkers ? [] : [`--workers=${defaultWorkers}`];
 
 const child = Bun.spawn(['bunx', 'playwright', 'test', 'tests/e2e/chat-tools.spec.ts', ...workerArgs,
