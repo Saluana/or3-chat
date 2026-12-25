@@ -302,6 +302,26 @@ describe('durable workspace tab drafts', () => {
         expect((await drafts.listVersions()).map(row => row.draft?.text)).toContain('changed after display');
     });
 
+    it('restores a version while autosave captures the same draft again, but not over a real edit', async () => {
+        const { drafts, flush } = await reload();
+        drafts.write('busy-alternative', draft('chosen alternative')); await flush();
+        const selected = (await drafts.listVersions()).find(row => row.tab_id === 'busy-alternative')!;
+        drafts.write('busy-current', draft('current buffer', { updatedAt: 1 })); await flush();
+        await expect(drafts.restoreVersion('busy-current', selected, undefined, () => {
+            drafts.write('busy-current', draft('typed meanwhile', { updatedAt: 2 }));
+            return true;
+        })).rejects.toThrow('changed');
+        expect(drafts.read('busy-current')?.text).toBe('typed meanwhile');
+        let captures = 2;
+        await drafts.restoreVersion('busy-current', selected, undefined, () => {
+            drafts.write('busy-current', draft('typed meanwhile', { updatedAt: ++captures }));
+            return true;
+        });
+        expect(captures).toBeGreaterThan(2);
+        expect(drafts.read('busy-current')?.text).toBe('chosen alternative');
+        expect((await drafts.listVersions()).map(row => row.draft?.text)).toContain('typed meanwhile');
+    });
+
     it('keeps unknown journals intact and offers an explicit cleanup path for inactive own tombstones', async () => {
         const { drafts, flush } = await reload();
         drafts.write('inactive-version', draft('close this tab')); await flush();

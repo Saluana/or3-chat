@@ -590,10 +590,15 @@ describe('ChatInputDropper', () => {
             global: { mocks: { $theme: createThemeMock() } } });
         try {
             await flushPromises();
-            const vm = wrapper.vm as unknown as { setText: (text: string) => void;
+            const vm = wrapper.vm as unknown as { setText: (text: string) => void; captureDraft: () => void;
                 $: { setupState: { restoreSavedVersion: (version: typeof row) => Promise<void> } } };
             vm.setText('live draft');
             await waitForSendEnabled(wrapper);
+            // The editor and reasoning setting load on their own time, and either one changes the draft.
+            await vi.waitFor(() => {
+                vm.captureDraft();
+                expect(drafts.read('here')).toMatchObject({ editorJson: { type: 'doc' }, composer: { reasoningEffort: 'medium' } });
+            });
             await vm.$.setupState.restoreSavedVersion(row);
             expect(drafts.read('here')?.text).toBe('previous version');
             expect((await drafts.listVersions()).map(version => version.draft?.text)).toContain('live draft');
