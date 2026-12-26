@@ -496,6 +496,22 @@ describe('agent session', () => {
         await expect(session.cancelTurn(THREAD)).resolves.toMatchObject({ ok: false, error: expect.stringContaining('has not stopped yet') });
     });
 
+    it('cancels the connector turn when Stop is pressed before Send returns its requestId', async () => {
+        const { session, connector } = await connected();
+        let finishSend!: (value: unknown) => void;
+        connector.on(`POST /api/threads/${THREAD}/messages`, () => new Promise(resolve => { finishSend = resolve; }));
+
+        const sending = session.sendMessage(THREAD, { text: 'Slow link prompt' });
+        await Promise.resolve();
+        await expect(session.cancelTurn(THREAD)).resolves.toEqual({ ok: true });
+        expect(connector.calls.some(c => c.path === connectorApi.cancelTurn(THREAD, 'local-1'))).toBe(false);
+
+        finishSend({ turn: { requestId: 'server-99', state: 'dispatched' } });
+        await sending;
+        await Promise.resolve();
+        expect(connector.calls.some(c => c.method === 'POST' && c.path === connectorApi.cancelTurn(THREAD, 'server-99'))).toBe(true);
+    });
+
     it('tells unavailable detection apart from finding nothing', async () => {
         const { session, connector } = await connected();
         connector.on('POST /api/catalog/detect', () => ({ catalog: [] }));

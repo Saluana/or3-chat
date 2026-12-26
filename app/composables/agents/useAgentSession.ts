@@ -292,6 +292,8 @@ export function createAgentSession(options: AgentSessionOptions) {
     const answerDrafts = new Map<string, Record<string, AgentAnswer | undefined>>();
     const seenEvents = new Set<string>();
     const sending = new Set<string>();
+    /** Optimistic sends stopped before the connector returned its requestId. */
+    const pendingCancels = new Set<string>();
     /** Chats whose settings are being read without holding up the composer. */
     const readingSettings = new Set<string>();
     const preloading = new Set<string>();
@@ -869,6 +871,7 @@ export function createAgentSession(options: AgentSessionOptions) {
         removed.clear();
         seenEvents.clear();
         sending.clear();
+        pendingCancels.clear();
         historyThrough.clear();
         turnSeq.clear();
         approvalSeq.clear();
@@ -954,6 +957,7 @@ export function createAgentSession(options: AgentSessionOptions) {
             ? list.filter((m) => m.id !== `local:${localId}`)
             : list.map((m) => (m.id === `local:${localId}` ? { ...m, id: `local:${requestId}`, requestId } : m));
         delete state.turns[localId];
+        if (pendingCancels.delete(localId)) void sendCancel(threadId, requestId);
     }
 
     async function sessionModels(
@@ -1246,6 +1250,7 @@ export function createAgentSession(options: AgentSessionOptions) {
         });
         setTurn(threadId, localId, 'stored');
         const forgetLocal = () => {
+            pendingCancels.delete(localId);
             delete state.turns[localId];
             state.messages[threadId] = (state.messages[threadId] ?? []).filter((m) => m.id !== `local:${localId}`);
         };
@@ -1259,11 +1264,17 @@ export function createAgentSession(options: AgentSessionOptions) {
             });
             if (!current(epoch)) return { outcome: 'stale', requestId: localId };
             if (response?.outcome) {
+                const cancelled = pendingCancels.delete(localId);
                 // A reply this tab hadn't heard of is running, so the message joined it or its queue.
                 forgetLocal();
                 if (response.message) upsertMessage(toMessage(response.message, threadId));
                 applyQueue(threadId, response);
                 if (!state.queue[threadId]?.some(item => item.id === localId)) return { outcome: 'accepted', requestId: localId };
+                if (cancelled) {
+                    void mutate<QueueReply>('DELETE', connectorApi.queued(threadId, localId), undefined, '')
+                        .then(res => { if (res.ok && res.value) applyQueue(threadId, res.value); });
+                    return { outcome: 'queued', requestId: localId };
+                }
                 if (input.draft) queuedDrafts.set(localId, { threadId, draft: input.draft });
                 return { outcome: 'queued', requestId: localId };
             }
@@ -1273,6 +1284,7 @@ export function createAgentSession(options: AgentSessionOptions) {
             if (!state.turns[requestId] || state.turns[requestId]!.state === 'stored') {
                 setTurn(threadId, requestId, response?.turn?.state ?? 'agent_accepted', response?.turn?.errorMessage ?? response?.turn?.errorCode, response?.turn?.lastConfirmedSeq, response?.turn?.errorCode);
             }
+            if (pendingCancels.delete(localId)) void sendCancel(threadId, requestId);
             if (input.draft) {
                 sentDrafts.set(requestId, { threadId, draft: input.draft });
                 returnRefused(requestId);
@@ -1433,17 +1445,26 @@ export function createAgentSession(options: AgentSessionOptions) {
         return { ok: true, state: next };
     }
 
-    async function cancelTurn(threadId: string): Promise<AgentActionResult> {
-        const turn = activeTurn(threadId);
-        if (!turn) return { ok: false, error: 'Nothing to stop.' };
+    async function sendCancel(threadId: string, requestId: string): Promise<AgentActionResult> {
         const result = await mutate(
             'POST',
-            connectorApi.cancelTurn(threadId, turn.requestId),
+            connectorApi.cancelTurn(threadId, requestId),
             {},
             'Couldn’t ask the agent to stop.',
             { explain: ['agent_still_running'] }
         );
         return result.ok ? { ok: true } : result;
+    }
+
+    async function cancelTurn(threadId: string): Promise<AgentActionResult> {
+        const turn = activeTurn(threadId);
+        if (!turn) return { ok: false, error: 'Nothing to stop.' };
+        // Before POST /messages returns, turn.requestId is still our local idempotency key.
+        if (turn.state === 'stored' && state.messages[threadId]?.some(m => m.id === `local:${turn.requestId}`)) {
+            pendingCancels.add(turn.requestId);
+            return { ok: true };
+        }
+        return sendCancel(threadId, turn.requestId);
     }
 
     /** Resolves at most once per request; concurrent taps are ignored. */
