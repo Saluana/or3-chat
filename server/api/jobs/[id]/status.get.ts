@@ -120,17 +120,24 @@ export default defineEventHandler(async (event) => {
               : effectiveReasoning;
         // Hash only material results, after all viewer projection and access checks.
         // The digest covers the entire visible array, including same-length edits.
-        const requested = query.tool_validator;
+        const requested = query.tv;
         let toolValidator: string | undefined;
-        if (view.status === 'streaming' && query.attempt === String(currentAttempt) &&
+        if (view.tool_calls?.length && view.status === 'streaming' && query.attempt === String(currentAttempt) &&
             Number.isSafeInteger(offset) && offset <= contentLength &&
             reasoningOffset !== null && Number.isSafeInteger(reasoningOffset) &&
             reasoningOffset >= 0 && reasoningOffset <= reasoningLength &&
             typeof requested === 'string' && (requested === '1' || /^[a-f0-9]{64}$/.test(requested)) &&
-            view.tool_calls && canReusePollTools(view.tool_calls)) {
-            toolValidator = createHash('sha256')
-                .update(JSON.stringify([jobId, currentAttempt, view.tool_calls]))
-                .digest('hex');
+            canReusePollTools(view.tool_calls)) {
+            // Avoid JSON-escaping large results on each poll. The header records
+            // each string's length in UTF-16 units, so boundaries are unambiguous.
+            // UTF-16LE also preserves lone surrogates that UTF-8 would replace.
+            const header = view.tool_calls.map(call => typeof call.result === 'string'
+                ? { ...call, result: [call.result.length] } : call);
+            const hash = createHash('sha256').update(JSON.stringify([jobId, currentAttempt, header]));
+            for (const call of view.tool_calls) {
+                if (typeof call.result === 'string') hash.update(call.result, 'utf16le');
+            }
+            toolValidator = hash.digest('hex');
         }
         const unchanged = toolValidator !== undefined && requested === toolValidator;
         return {

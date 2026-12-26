@@ -566,10 +566,10 @@ Client tracking is handled by `app/utils/chat/useAi-internal/backgroundJobs.ts`:
 
 After the first status snapshot, the browser sends the text and reasoning offsets it has already received. The status endpoint returns the new portions. A new generation attempt restores the full snapshot.
 
-Offset polls can opt in with `tool_validator=1`. For large results in bounded
+Offset polls can opt in with `tv=1`. For large results in bounded
 lists of completed tools with no nested data, the server returns
 the full visible tool list and an opaque `tool_validator`. The browser echoes only
-that token on subsequent polls in the same run and attempt. A matching
+that token in `tv` on subsequent polls in the same run and attempt. A matching
 `tools_unchanged` response reuses the retained list before delivering updates.
 Changes, resets and terminal responses use normal snapshots. An invalid reuse
 response disables reuse for the rest of the poll run. Older clients and

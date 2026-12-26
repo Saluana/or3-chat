@@ -23,7 +23,7 @@ describe('background job transport', () => {
     const calls = [{ name: 'lookup', status: 'complete', result: 'private'.repeat(1024) }];
     const full = { ...status, tool_calls: calls, tool_validator: token };
     const delta = { ...status, tools_unchanged: token };
-    const validator = (url: string) => new URL(url, 'http://test').searchParams.get('tool_validator');
+    const validator = (url: string) => new URL(url, 'http://test').searchParams.get('tv');
 
     it('isolates retained fields and arrays across transport errors, edits and legacy resets', async () => {
         const changed = [{ ...calls[0], result: 'updated'.repeat(1024) }];
@@ -88,6 +88,22 @@ describe('background job transport', () => {
         await pollJobStatus('job', 0, undefined, 1, 0, state);
         await expect(pollJobStatus('job', 0, undefined, 1, 0, state)).rejects.toMatchObject({ retryable: true });
         expect(request.mock.calls.map(([url]) => validator(String(url)))).toEqual(Array(5).fill('1'));
+    });
+
+    it('negotiates reuse as soon as a tool arrives after empty polls', async () => {
+        const request = vi.fn()
+            .mockResolvedValueOnce(Response.json(status))
+            .mockResolvedValueOnce(Response.json({ ...status, tool_calls: [] }))
+            .mockResolvedValueOnce(Response.json(full))
+            .mockResolvedValueOnce(Response.json(delta));
+        vi.stubGlobal('fetch', request);
+        const state = {};
+        const poll = () => pollJobStatus('job', 0, undefined, 1, 0, state);
+        await poll();
+        await poll();
+        for (let i = 0; i < 2; i++) expect((await poll()).tool_calls).toEqual(calls);
+        expect(request.mock.calls.map(([url]) => validator(String(url))))
+            .toEqual(['1', '1', '1', token]);
     });
 
     it('includes session credentials on status and abort', async () => {

@@ -2,8 +2,9 @@ import { afterEach, expect, it, vi } from 'vitest';
 import * as h3 from 'h3';
 
 const read = vi.hoisted(() => vi.fn());
+const access = vi.hoisted(() => vi.fn());
 vi.mock('../../../utils/background-jobs/viewers', () => ({ readViewerSnapshot: read, getJobLiveState: () => null }));
-vi.mock('../../../utils/background-jobs/access', () => ({ requireJobWorkspaceAccess: vi.fn() }));
+vi.mock('../../../utils/background-jobs/access', () => ({ requireJobWorkspaceAccess: access }));
 vi.mock('../../../utils/background-jobs/store', () => ({ getJobProvider: () => ({}) }));
 vi.mock('../../../utils/background-jobs/delegation-child', () => ({}));
 vi.mock('../../../utils/auth/is-ssr-auth-enabled', () => ({ isSsrAuthEnabled: () => true }));
@@ -21,7 +22,7 @@ it('only omits exact, opted-in, same-attempt projected tools on streaming offset
     read.mockResolvedValue(job);
     const poll = async (token?: string, attempt = 1, offset = 0) => {
         const url = new URL(`http://test/jobs/j?offset=${offset}&attempt=${attempt}&reasoning_offset=0`);
-        if (token) url.searchParams.set('tool_validator', token);
+        if (token) url.searchParams.set('tv', token);
         return await (await send(new Request(url))).json() as {
             tool_calls?: unknown[]; tool_validator?: string; tools_unchanged?: string;
         };
@@ -35,13 +36,33 @@ it('only omits exact, opted-in, same-attempt projected tools on streaming offset
         expect(legacy.tool_validator).toBeUndefined();
     }
     call.transcript = 'changed private data';
+    access.mockClear();
     const same = await poll(first.tool_validator);
+    expect(access).toHaveBeenCalledTimes(1);
     expect(same.tools_unchanged).toBe(first.tool_validator);
     expect(same.tool_calls).toBeUndefined();
+    access.mockRejectedValueOnce(h3.createError({ statusCode: 403 }));
+    const denied = await send(new Request(
+        `http://test/jobs/j?offset=0&attempt=1&reasoning_offset=0&tv=${first.tool_validator}`
+    ));
+    expect(denied.status).toBe(403);
+    expect(await denied.text()).not.toContain(call.result);
     expect((await poll(first.tool_validator, 1, 1)).tool_calls).toEqual(first.tool_calls);
     call.result = 'y'.repeat(8192);
     const edit = await poll(first.tool_validator);
     expect(edit.tool_calls).toMatchObject([{ result: call.result }]);
+    // Identical concatenated results with different field boundaries,
+    // and lone surrogates that would collide under UTF-8 replacement.
+    const prefix = 'x'.repeat(4096);
+    job.tool_calls = [{ ...call, result: prefix + 'a' }, { ...call, result: 'b' }];
+    const pair = await poll('1');
+    job.tool_calls = [{ ...call, result: prefix }, { ...call, result: 'ab' }];
+    expect((await poll(pair.tool_validator)).tool_calls).toHaveLength(2);
+    job.tool_calls = [{ ...call, result: prefix + '\ud800' }];
+    const surrogate = await poll('1');
+    job.tool_calls = [{ ...call, result: prefix + '\ud801' }];
+    expect((await poll(surrogate.tool_validator)).tool_calls).toHaveLength(1);
+    job.tool_calls = [call];
     job.attempts++;
     expect((await poll(edit.tool_validator)).tool_calls).toEqual(edit.tool_calls);
     const next = await poll(edit.tool_validator, 2);

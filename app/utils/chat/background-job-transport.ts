@@ -645,7 +645,7 @@ export async function pollJobStatus(
     const retained = previous && previous.jobId === jobId && previous.attempt === attempt &&
         TOOL_VALIDATOR.test(previous.validator) && previous.calls.length
         ? previous : undefined;
-    if (tools && !tools.disabled) query.set('tool_validator', retained?.validator ?? '1');
+    if (tools && !tools.disabled) query.set('tv', retained?.validator ?? '1');
     const suffix = query.size > 0 ? `?${query.toString()}` : '';
     const url = `/api/jobs/${jobId}/status${suffix}`;
     let resp: Response;
