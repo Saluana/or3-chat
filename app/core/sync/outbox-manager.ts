@@ -72,9 +72,9 @@ const COMMITTED_OUTBOX_WAKE_MS = 40;
 /** Default max batch size */
 const DEFAULT_MAX_BATCH_SIZE = 50;
 
-// Four short write groups per default push. Bound writer contention and
-// rollback without changing provider batching or the atomic claim.
-const MAX_PUTS_PER_TRANSACTION = 13;
+// Limit writer contention and rollback for large messages without
+// changing provider batching or the atomic claim.
+const MAX_PUTS_PER_TRANSACTION = 6;
 
 /** Max pending ops before emitting capacity warning */
 

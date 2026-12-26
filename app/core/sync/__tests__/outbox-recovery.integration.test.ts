@@ -365,7 +365,7 @@ describe('outbox durable recovery integration', () => {
             await outbox.flush();
             expect(before).toBeGreaterThan(0);
             expect(before).toBeLessThan(rows.length);
-            expect(writeCount() - after).toBe(3);
+            expect(writeCount() - after).toBe(5);
             expect(frozen).toHaveLength(rows.length);
             expect(frozen.every(row => row.wireNormalized && row.status === 'in_flight')).toBe(true);
             expect(await db.pending_ops.toArray()).toEqual([
@@ -392,7 +392,7 @@ describe('outbox durable recovery integration', () => {
             await manager({ ...p, capabilities: { historyIncarnation: 'v1' } }).flush();
             await competing;
             const retained = await db.pending_ops.toArray();
-            expect(retained).toHaveLength(15);
+            expect(retained).toHaveLength(22);
             expect(retained.every(row => row.status === 'in_flight' && row.wireNormalized && !row.attempts)).toBe(true);
         } finally { other.close(); }
     });
@@ -410,14 +410,14 @@ describe('outbox durable recovery integration', () => {
         const push = vi.fn(async ({ ops }: PushBatch) => accepted(ops));
         let frozen = 0;
         db.pending_ops.hook('updating', changes => {
-            if ('wireNormalized' in changes && changes.wireNormalized && ++frozen === 15) throw new Error('freeze failed');
+            if ('wireNormalized' in changes && changes.wireNormalized && ++frozen === 12) throw new Error('freeze failed');
         });
         await expect(manager(provider(push)).flush()).rejects.toThrow('freeze failed');
         expect(push).not.toHaveBeenCalled();
         const abandoned = await db.pending_ops.toArray();
         expect(abandoned).toHaveLength(28);
         expect(abandoned.every(row => row.status === 'in_flight')).toBe(true);
-        expect(abandoned.filter(row => row.wireNormalized)).toHaveLength(13);
+        expect(abandoned.filter(row => row.wireNormalized)).toHaveLength(6);
         vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 120_000);
         await manager(provider(push)).flush();
         expect(push.mock.calls[0]?.[0].ops).toHaveLength(28);
@@ -429,17 +429,42 @@ describe('outbox durable recovery integration', () => {
         const push = vi.fn(async ({ ops }: PushBatch) => accepted(ops));
         let deletes = 0;
         db.pending_ops.hook('deleting', () => {
-            if (++deletes === 15) throw new Error('ACK failed');
+            if (++deletes === 12) throw new Error('ACK failed');
         });
         await manager(provider(push)).flush();
         const sent = push.mock.calls[0]![0].ops;
         expect(sent).toHaveLength(28);
         const retained = await db.pending_ops.toArray();
-        expect(retained.map(row => row.id).sort()).toEqual(sent.slice(13).map(row => row.id).sort());
+        expect(retained.map(row => row.id).sort()).toEqual(sent.slice(6).map(row => row.id).sort());
         expect(retained.every(row => row.status === 'retry_wait' && !row.claimId && row.wireNormalized)).toBe(true);
         vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 120_000);
         await manager(provider(push)).flush();
-        expect(push.mock.calls[1]?.[0].ops).toHaveLength(15);
+        const replay = push.mock.calls[1]![0].ops;
+        expect(replay.map(row => row.stamp.opId)).toEqual(sent.slice(6).map(row => row.stamp.opId));
+        expect(replay.every(row => row.attempts === 1)).toBe(true);
+        expect(await db.pending_ops.count()).toBe(0);
+    });
+
+    it('releases only unacknowledged near-limit puts when stopped during ACKs', async () => {
+        const content = 'x'.repeat(248 * 1024);
+        await db.pending_ops.bulkPut(Array.from({ length: 8 }, (_, i) => op('large-' + i, i + 1, content)));
+        const push = vi.fn(async ({ ops }: PushBatch) => accepted(ops));
+        const outbox = manager(provider(push));
+        let deletes = 0;
+        db.pending_ops.hook('deleting', () => {
+            if (++deletes === 7) outbox.stop();
+        });
+        expect(await outbox.flush()).toBe(false);
+        const sent = push.mock.calls[0]![0].ops;
+        expect(sent).toHaveLength(8);
+        expect(await db.pending_ops.toArray()).toEqual([
+            expect.objectContaining({ id: sent[7]!.id, stamp: sent[7]!.stamp, payload: sent[7]!.payload,
+                status: 'retry_wait', attempts: 0, wireNormalized: true }),
+        ]);
+        await manager(provider(push)).flush();
+        expect(push.mock.calls[1]![0].ops).toEqual([
+            expect.objectContaining({ stamp: sent[7]!.stamp, payload: sent[7]!.payload }),
+        ]);
         expect(await db.pending_ops.count()).toBe(0);
     });
 
@@ -449,14 +474,14 @@ describe('outbox durable recovery integration', () => {
         const outbox = manager(provider(push));
         let frozen = 0;
         db.pending_ops.hook('updating', changes => {
-            if ('wireNormalized' in changes && changes.wireNormalized && ++frozen === 14) outbox.stop();
+            if ('wireNormalized' in changes && changes.wireNormalized && ++frozen === 7) outbox.stop();
         });
         expect(await outbox.flush()).toBe(false);
         expect(push).not.toHaveBeenCalled();
         const released = await db.pending_ops.toArray();
         expect(released).toHaveLength(28);
         expect(released.every(row => row.status === 'retry_wait' && !row.claimId && !row.claimExpiresAt)).toBe(true);
-        expect(released.filter(row => row.wireNormalized)).toHaveLength(14);
+        expect(released.filter(row => row.wireNormalized)).toHaveLength(7);
         await manager(provider(push)).flush();
         expect(push.mock.calls[0]?.[0].ops).toHaveLength(28);
         expect(await db.pending_ops.count()).toBe(0);
