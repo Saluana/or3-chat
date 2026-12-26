@@ -46,9 +46,26 @@ it('only omits exact, opted-in, same-attempt projected tools on streaming offset
     expect((await poll(edit.tool_validator)).tool_calls).toEqual(edit.tool_calls);
     const next = await poll(edit.tool_validator, 2);
     expect(next.tool_calls).toEqual(edit.tool_calls);
-    job.status = 'complete';
-    expect((await poll(next.tool_validator, 2)).tool_calls).toEqual(edit.tool_calls);
+    for (const terminal of ['complete', 'aborted', 'error']) {
+        job.status = terminal;
+        const response = await poll(next.tool_validator, 2);
+        expect(response.tool_calls).toEqual(edit.tool_calls);
+        expect(response.tools_unchanged).toBeUndefined();
+    }
     job.status = 'streaming';
+    for (const list of [
+        Array.from({ length: 17 }, () => call),
+        Array.from({ length: 9 }, () => ({ ...call, result: 'z'.repeat(32768) })),
+        [call, { ...call, status: 'pending' }],
+        [call, { ...call, status: 'error' }],
+        [Object.assign({}, call, { delegation: { version: 2 } })],
+    ]) {
+        job.tool_calls = list;
+        const response = await poll(next.tool_validator, 2);
+        expect(response.tool_validator).toBeUndefined();
+        expect(response.tool_calls).toHaveLength(list.length);
+    }
+    job.tool_calls = [call];
     call.result = 'small';
     expect((await poll(next.tool_validator, 2)).tool_validator).toBeUndefined();
     job.tool_calls = [];

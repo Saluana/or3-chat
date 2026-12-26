@@ -5,6 +5,7 @@
  * Polls the current state and content of a background job.
  */
 import { createHash } from 'node:crypto';
+import { canReusePollTools } from '~~/shared/chat/poll-tools';
 import { getJobLiveState, readViewerSnapshot } from '../../../utils/background-jobs/viewers';
 import { requireJobWorkspaceAccess } from '../../../utils/background-jobs/access';
 import { getJobProvider } from '../../../utils/background-jobs/store';
@@ -118,7 +119,7 @@ export default defineEventHandler(async (event) => {
               ? effectiveReasoning.slice(safeReasoningOffset)
               : effectiveReasoning;
         // Hash only material results, after all viewer projection and access checks.
-        // The digest covers the entire visible array, including transient child labels.
+        // The digest covers the entire visible array, including same-length edits.
         const requested = query.tool_validator;
         let toolValidator: string | undefined;
         if (view.status === 'streaming' && query.attempt === String(currentAttempt) &&
@@ -126,7 +127,7 @@ export default defineEventHandler(async (event) => {
             reasoningOffset !== null && Number.isSafeInteger(reasoningOffset) &&
             reasoningOffset >= 0 && reasoningOffset <= reasoningLength &&
             typeof requested === 'string' && (requested === '1' || /^[a-f0-9]{64}$/.test(requested)) &&
-            view.tool_calls?.some(call => (call.result?.length ?? 0) >= 4096)) {
+            view.tool_calls && canReusePollTools(view.tool_calls)) {
             toolValidator = createHash('sha256')
                 .update(JSON.stringify([jobId, currentAttempt, view.tool_calls]))
                 .digest('hex');

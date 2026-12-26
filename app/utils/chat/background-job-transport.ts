@@ -1,3 +1,4 @@
+import { canReusePollTools } from '~~/shared/chat/poll-tools';
 import { getWorkspaceGeneration } from '~/db/client';
 import { CLOUD_MUTATION_INTENT } from '~~/shared/sync/types';
 /** Host job admission, status and browser-tool transport. */
@@ -603,6 +604,7 @@ const TOOL_VALIDATOR = /^[a-f0-9]{64}$/;
 // Owned by one sequential poll loop. Keep the wire snapshot isolated from
 // subscriber edits and local pending-tool projections.
 export interface PollToolState {
+    disabled?: boolean;
     snapshot?: {
         jobId: string;
         attempt: number;
@@ -643,7 +645,7 @@ export async function pollJobStatus(
     const retained = previous && previous.jobId === jobId && previous.attempt === attempt &&
         TOOL_VALIDATOR.test(previous.validator) && previous.calls.length
         ? previous : undefined;
-    if (tools) query.set('tool_validator', retained?.validator ?? '1');
+    if (tools && !tools.disabled) query.set('tool_validator', retained?.validator ?? '1');
     const suffix = query.size > 0 ? `?${query.toString()}` : '';
     const url = `/api/jobs/${jobId}/status${suffix}`;
     let resp: Response;
@@ -726,7 +728,13 @@ export async function pollJobStatus(
         );
     }
     const status = decoded as BackgroundJobStatus & { tool_validator?: unknown; tools_unchanged?: unknown };
-    if (!tools || (!previous && !('tool_validator' in status) && !('tools_unchanged' in status))) {
+    if (!tools || tools.disabled) {
+        if (status.tools_unchanged !== undefined) {
+            throw new BackgroundJobPollError('Unexpected tool delta', 'protocol', false);
+        }
+        return normalizeBackgroundJobUsage(status);
+    }
+    if (!previous && !('tool_validator' in status) && !('tools_unchanged' in status)) {
         return normalizeBackgroundJobUsage(status);
     }
 
@@ -737,14 +745,15 @@ export async function pollJobStatus(
     if (tools_unchanged !== undefined) {
         if (!eligible || !retained || tools_unchanged !== retained.validator ||
             'tool_calls' in snapshot || tool_validator !== undefined) {
-            // Retry from the same offsets without a validator.
+            // Fall back to legacy polls for this run. Never retry a bad delta indefinitely.
+            tools.disabled = true;
             throw new BackgroundJobPollError('Invalid tool delta', 'protocol', true);
         }
-        snapshot.tool_calls = structuredClone(retained.calls);
+        snapshot.tool_calls = retained.calls.map(call => ({ ...call }));
         tools.snapshot = retained;
     } else if (eligible && attempt !== undefined && typeof tool_validator === 'string' &&
-        TOOL_VALIDATOR.test(tool_validator) && Array.isArray(snapshot.tool_calls) && snapshot.tool_calls.length) {
-        tools.snapshot = { jobId, attempt, validator: tool_validator, calls: structuredClone(snapshot.tool_calls) };
+        TOOL_VALIDATOR.test(tool_validator) && Array.isArray(snapshot.tool_calls) && canReusePollTools(snapshot.tool_calls)) {
+        tools.snapshot = { jobId, attempt, validator: tool_validator, calls: snapshot.tool_calls.map(call => ({ ...call })) };
     }
     return normalizeBackgroundJobUsage(snapshot);
 }
