@@ -174,6 +174,8 @@ export class AgentApi {
     #controls = new Map<string, Promise<void>>();
     #connecting = new Set<string>();
     #modelRequests = new Set<string>();
+    /** Conversations currently being deleted; reject new writes so nothing accepted is lost. */
+    #deleting = new Set<string>();
     /** Conversations whose adapter hasn't let go of its last turn yet. */
     #dispatching = new Set<string>();
     /** Messages on their way to the agent, so a repeated request waits instead of sending twice. */
@@ -605,8 +607,9 @@ export class AgentApi {
         this.requireGeneration(binding, body);
         requireApi(body.deleteAgentCopy === undefined || typeof body.deleteAgentCopy === 'boolean');
         requireApi(!body.deleteAgentCopy || binding.capabilities.sessionDelete, 409, 'unsupported');
-        requireApi(!this.#modelRequests.has(id), 409, 'agent_still_running');
+        requireApi(!this.#modelRequests.has(id) && !this.#deleting.has(id), 409, 'agent_still_running');
         // Nothing new may start in a conversation that is going away.
+        this.#deleting.add(id);
         this.#modelRequests.add(id);
         this.holdQueue(id);
         try {
@@ -623,6 +626,7 @@ export class AgentApi {
             // Deleted for good includes the copies from before an upgrade.
             removeUpgradeCopies(dirname(store.databasePath));
         } finally {
+            this.#deleting.delete(id);
             this.#modelRequests.delete(id);
         }
         this.#streams.threadDeleted(id, thread.bindingId);
@@ -690,7 +694,7 @@ export class AgentApi {
     }
     /** Sends the next waiting message. It runs here, so no browser tab has to stay open for it. */
     private advanceQueue(threadId: string) {
-        if (this.#closing) return;
+        if (this.#closing || this.#deleting.has(threadId)) return;
         const { store, ownerId } = this;
         try {
             if (this.isBusy(threadId)) return;
@@ -739,6 +743,7 @@ export class AgentApi {
         // Asked again after the first answer was lost.
         if (this.knownFollowUp(thread.id, message)) return outcome();
         const binding = store.requireActiveBinding(ownerId, thread.bindingId);
+        requireApi(!this.#deleting.has(thread.id), 409, 'agent_error');
         requireApi(!thread.archived, 409, 'agent_offline');
         const turn = store.runningTurn(ownerId, thread.id);
         const joins = steer && !!turn && turn.state !== 'stored' && !!runtime?.steer && binding.capabilities.steering === true &&
@@ -782,6 +787,7 @@ export class AgentApi {
         const option = a.options.find(({ id }) => id === body.optionId);
         requireApi(option);
         if (option.kind === 'answer' && a.status === 'pending') {
+            requireApi(!this.#deleting.has(a.threadId), 409, 'agent_error');
             const thread = this.thread(a.threadId);
             this.requireGeneration(this.binding(thread.bindingId), body);
             const answers = checkAnswers(a.form!, body.answers);
@@ -1076,6 +1082,7 @@ export class AgentApi {
         if (resource === 'threads' && id) {
             const thread = this.thread(id);
             if (method === 'DELETE' && !action) return this.deleteThread(thread, body);
+            requireApi(!this.#deleting.has(id), 409, 'agent_error');
             if (post && action === 'folder' && !requestId) return this.chooseFolder(thread, body, signal);
             if (method === 'PATCH' && !action && body.title !== undefined) {
                 requireApi(typeof body.title === 'string' && Object.keys(body).length === 1);
