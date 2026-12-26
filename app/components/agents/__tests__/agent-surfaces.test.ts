@@ -5,11 +5,15 @@ import { harnessName } from '~~/shared/agents/names';
 import AgentConnectCard from '../AgentConnectCard.vue';
 import FeaturesPage from '../../../pages/admin/features.vue';
 import AgentConnectDialog from '../AgentConnectDialog.vue';
+import LinkedLinking from '../link/LinkedLinking.vue';
+import { setLinkedSupport } from '../../../composables/agents/linkedTransport';
+import { useLinkedDevice } from '../../../composables/agents/linked/useLinkedDevice';
 import { fakeConnector } from '../../../composables/agents/__tests__/fake-connector';
 import { createAgentSession, setAgentSession } from '../../../composables/agents/useAgentSession';
 enableAutoUnmount(afterEach);
 afterEach(() => {
     setAgentSession(null);
+    setLinkedSupport(undefined);
     vi.unstubAllGlobals();
 });
 
@@ -200,5 +204,37 @@ describe('admin Features page', () => {
         await flushPromises();
         expect(wrapper.text()).toContain('Only a super admin can see or change this.');
         expect(wrapper.find('[role="switch"]').exists()).toBe(false);
+    });
+});
+
+describe('linked device linking recovery', () => {
+    it('shows next-step instructions when linking was refused and no offer is active', async () => {
+        setLinkedSupport({
+            access: {
+                saved: async () => undefined,
+                open: async () => { throw new Error('unused'); },
+                saveRoute: async () => {},
+                forget: async () => {},
+                prove: async () => { throw new Error('unused'); },
+                link: () => ({
+                    code: Promise.resolve('123 456'),
+                    outcome: Promise.resolve({ allowed: false, reason: 'link_refused' }),
+                    cancel() {},
+                }),
+            },
+            offers: async () => [],
+            passkey: async () => ({}),
+        });
+        setAgentSession(createAgentSession({ transport: null }));
+        const device = useLinkedDevice()!;
+        device.offer = { offerId: 'offer-1', route: {} as never, endsAt: Date.now() + 60_000 };
+        device.startLinking();
+        await flushPromises();
+        device.offer = null;
+
+        const wrapper = mount(LinkedLinking, { global: { stubs } });
+        expect(wrapper.text()).toContain('wasn’t allowed');
+        expect(wrapper.text()).toContain('OR3 → Link your device');
+        expect(wrapper.text()).toContain('This page will notice');
     });
 });
