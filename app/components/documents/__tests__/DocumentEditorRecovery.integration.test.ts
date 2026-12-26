@@ -6,7 +6,8 @@ import { shallowMount, flushPromises, type VueWrapper } from '@vue/test-utils';
 import type { Editor } from '@tiptap/vue-3';
 import { setActiveWorkspaceDb, evictWorkspaceDb, type Or3DB } from '~/db/client';
 import { createDocumentInDb } from '~/db/documents';
-import { flush } from '~/composables/documents/useDocumentsStore';
+import * as documents from '~/db/documents';
+import { flush, setDocumentContent, useDocumentState } from '~/composables/documents/useDocumentsStore';
 import { createHookEngine } from '~/core/hooks/hooks';
 import { createTypedHookEngine } from '~/core/hooks/typed-hooks';
 import { setHookEngine } from '~/core/hooks/useHooks';
@@ -142,6 +143,42 @@ it('shows failed automatic history separately from body durability and retries w
     expect(wrapper.text()).not.toContain('Saved version could not be created');
     expect(JSON.stringify(controls.checkpoint.mock.calls[1]![0].content)).toContain('Local edit');
     expect((await db.posts.get(id))?.content).toContain('Newer draft after failed checkpoint');
+});
+
+it.each(['shared', 'pane'])('keeps one linked copy through repeated reload failures for a %s draft', async kind => {
+    await mountEditor();
+    const session = getActiveDocumentEditorSession(id, 'audit-tab')!;
+    editor.commands.setContent(content('Local draft'), { emitUpdate: true });
+    if (kind === 'pane') setDocumentContent(id, content('Other pane'), db);
+    session.captureContent();
+    await db.posts.update(id, { content: JSON.stringify(content('Remote winner')), clock: 10 });
+    await expect(session.ensureLocalDurability()).rejects.toThrow();
+    await nextTick();
+    const button = () => wrapper.findAll('button').find(button => button.text() === 'Save local copy and reload')!;
+    const recover = async () => {
+        await button().trigger('click');
+        await vi.waitFor(() => expect(button().attributes('loading')).toBe('false'));
+    };
+    const get = vi.spyOn(documents, 'getDocumentInDb');
+    get.mockRejectedValue(new Error('Read failed'));
+    await recover();
+    await vi.waitFor(() => expect(wrapper.text()).toContain('The original could not be reloaded'));
+    const link = () => wrapper.get('a[target="_blank"]').attributes('href');
+    const saved = link();
+    const state = useDocumentState(id, db);
+    expect(editor.getText()).toBe('Local draft');
+    get.mockResolvedValue(undefined);
+    await recover();
+    get.mockRestore();
+    expect(link()).toBe(saved);
+    expect(editor.getText()).toBe('Local draft');
+    expect(JSON.stringify(state.pendingContent)).toContain(kind === 'pane' ? 'Other pane' : 'Local draft');
+    await button().trigger('click');
+    await vi.waitFor(() => expect(wrapper.text()).toContain('The original has been reloaded'));
+    expect(link()).toBe(saved);
+    expect(editor.getText()).toBe(kind === 'pane' ? 'Other pane' : 'Remote winner');
+    expect(await db.posts.count()).toBe(2);
+    expect((await db.posts.get(id))?.content).toContain('Remote winner');
 });
 
 it('recovers a stale buffer into a separate copy, preserves the remote save and resumes editing', async () => {

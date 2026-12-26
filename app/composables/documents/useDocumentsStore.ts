@@ -372,6 +372,7 @@ async function flushInDb(db: Or3DB, id: string) {
                 ? await updateDocumentInDb(db, id, patch, expected, intake)
                 : await updateDocumentInDb(db, id, patch, expected);
             if (updated) {
+                recoveryCopies.get(st)?.delete(undefined);
                 st.record = updated;
                 st.status = 'saved';
                 st.lastError = undefined;
@@ -478,11 +479,18 @@ async function readDocument(id: string, db: Or3DB, background: boolean) {
     return st.record;
 }
 
+// A failed reload leaves the draft live. Share the write across attempts, but
+// never across documents, pane owners, or different draft contents.
+const recoveryCopies = new WeakMap<DocState, Map<string | undefined, {
+    snapshot: string;
+    write: Promise<Document>;
+}>>();
+
 /** Preserve an owned draft as a new document before rebasing its original buffer. */
 export async function saveDocumentRecoveryCopy(
     id: string,
     draft: { title: string; content: TipTapDocument },
-    options: { conflictOwner?: string; isCurrent: () => boolean },
+    options: { conflictOwner?: string; isCurrent: () => boolean; onCommitted?: (copy: Document) => void },
     db = getDb(),
 ): Promise<Document> {
     const st = ensure(id, db);
@@ -490,41 +498,80 @@ export async function saveDocumentRecoveryCopy(
     if (!options.isCurrent()) throw new Error('The document changed. Your draft is still retained.');
     const generation = st.nextGeneration;
     const record = st.record;
-    const conflict = options.conflictOwner ? st.editorConflicts?.get(options.conflictOwner) : undefined;
+    const owner = options.conflictOwner;
+    const conflict = owner ? st.editorConflicts?.get(owner) : undefined;
     const title = st.pendingTitle ?? record?.title ?? '';
     const content = st.pendingContent !== undefined ? st.pendingContent : record?.content;
-    if (!conflict && (title !== draft.title || JSON.stringify(content) !== JSON.stringify(draft.content))) {
+    if (owner ? !conflict : title !== draft.title || JSON.stringify(content) !== JSON.stringify(draft.content)) {
         throw new Error('The draft changed. Your edits are still retained.');
     }
-    st.debouncedSave?.cancel();
-    pendingSaves.delete(st);
-    const captured = conflict ? undefined : captureIntake(st);
-    const intake = conflict ? readIntake(conflict.provisionalRefs) : captured?.counts;
-    const copy = await createDocumentInDb(db, { title: `${draft.title || 'Untitled'} (recovered copy)`, content: draft.content }, undefined, intake);
-    captured?.consume();
-    if (conflict) delete conflict.provisionalRefs;
+    if (!owner) {
+        st.debouncedSave?.cancel();
+        pendingSaves.delete(st);
+    }
+    let copies = recoveryCopies.get(st);
+    if (!copies) {
+        copies = new Map();
+        recoveryCopies.set(st, copies);
+    }
+    const snapshot = JSON.stringify([draft.title, draft.content]);
+    const previous = copies.get(owner);
+    const reuse = previous?.snapshot === snapshot;
+    const commit = async () => {
+        const captured = conflict ? undefined : captureIntake(st);
+        const intake = conflict ? readIntake(conflict.provisionalRefs) : captured?.counts;
+        const copy = await createDocumentInDb(db, { title: `${draft.title || 'Untitled'} (recovered copy)`, content: draft.content }, undefined, intake);
+        captured?.consume();
+        if (conflict?.provisionalRefs) {
+            // Capture can replace the pane draft while the write is pending.
+            const current = owner && st.editorConflicts?.get(owner);
+            if (current && current.provisionalRefs === conflict.provisionalRefs) delete current.provisionalRefs;
+            delete conflict.provisionalRefs;
+        }
+        return copy;
+    };
+    const write = reuse ? previous.write : commit();
+    copies.set(owner, { snapshot, write });
+    let copy: Document;
+    try {
+        copy = await write;
+    } catch (error) {
+        if (copies.get(owner)?.write === write) copies.delete(owner);
+        throw error;
+    }
+    options.onCommitted?.(copy);
+    if (!options.isCurrent()) throw new Error('The document changed. Your draft is still retained.');
     const latest = await getDocumentInDb(db, id);
+    if (latest && reuse && options.isCurrent()) {
+        // The user may have edited or removed the linked copy between attempts.
+        const saved = await getDocumentInDb(db, copy.id);
+        if (!saved || saved.title !== copy.title || JSON.stringify(saved.content) !== JSON.stringify(copy.content)) {
+            if (copies.get(owner)?.write === write) copies.delete(owner);
+            throw new Error('The recovered copy changed. Your draft is still retained.');
+        }
+    }
     if (!options.isCurrent() || st.nextGeneration !== generation || st.record !== record || st.flushPromise
-        || (options.conflictOwner && st.editorConflicts?.get(options.conflictOwner) !== conflict)) {
+        || copies.get(owner)?.write !== write || (owner && st.editorConflicts?.get(owner) !== conflict)) {
         throw new Error(`Recovery copy saved as “${copy.title}”. Newer edits remain in the original buffer.`);
     }
     if (!latest) throw new Error(`Recovery copy saved as “${copy.title}”. The original is unavailable.`);
-    if (conflict && options.conflictOwner) {
-        // This pane owns only its conflicting draft. Shared pending edits belong
-        // to the other panes and must remain staged for their normal save path.
-        setDocumentEditorConflict(id, options.conflictOwner, undefined, db);
+    copies.delete(owner);
+    if (owner) {
+        setDocumentEditorConflict(id, owner, undefined, db);
+        // Keep the other panes' pending edits and their original baseline.
+        if (st.pendingTitle !== undefined || st.pendingContent !== undefined) return copy;
     } else {
         st.pendingTitle = undefined;
         st.pendingContent = undefined;
         st.pendingTitleGeneration = undefined;
         st.pendingContentGeneration = undefined;
         st.nextGeneration++;
-        st.readGeneration = (st.readGeneration ?? 0) + 1;
-        st.record = latest;
-        st.status = 'idle';
-        st.lastError = undefined;
-        syncDraft(id, st);
     }
+    st.readGeneration = (st.readGeneration ?? 0) + 1;
+    st.record = latest;
+    st.status = 'idle';
+    st.lastError = undefined;
+    if (!owner) syncDraft(id, st);
     return copy;
 }
 
@@ -639,6 +686,7 @@ export function discardDocumentDraft(id: string, owner: string | undefined, db: 
     const st = ensure(id, db);
     if (owner) return setDocumentEditorConflict(id, owner, undefined, db);
     if (st.flushPromise) return;
+    recoveryCopies.get(st)?.delete(undefined);
     const captured = captureIntake(st);
     captured.consume();
     void releaseIntake(db, captured.counts);
@@ -660,6 +708,7 @@ export function setDocumentEditorConflict(id: string, key: string, draft: Editor
         (st.editorConflicts ??= new Map()).set(key, draft);
         syncDraft(id, st);
     } else if (st.editorConflicts?.delete(key)) {
+        recoveryCopies.get(st)?.delete(key);
         if (previous?.provisionalRefs && !Array.from(st.editorConflicts.values()).includes(previous))
             void releaseIntake(db, readIntake(previous.provisionalRefs));
         syncDraft(id, st);

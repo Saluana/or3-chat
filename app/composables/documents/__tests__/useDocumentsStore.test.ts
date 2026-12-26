@@ -551,3 +551,58 @@ it('releases only the discarded writer’s intake when two image drafts are reco
         release.mockRestore();
     }
 });
+
+it('keeps a newer draft after a copy commits and retries a failed write for that draft', async () => {
+    const store = await import('../useDocumentsStore');
+    const db = { name: 'copy-edit' } as import('~/db/client').Or3DB;
+    const id = 'edit-during-copy';
+    const content = { type: 'doc' as const, content: [] };
+    const base = { id, title: 'Base', content, created_at: 1, updated_at: 1, deleted: false };
+    const get = vi.mocked(documentsDb.getDocumentInDb).mockResolvedValue(base);
+    const create = vi.mocked(documentsDb.createDocumentInDb).mockClear();
+    await store.loadDocument(id, db);
+    store.setDocumentTitle(id, 'First', db);
+    const recover = (title: string) => store.saveDocumentRecoveryCopy(id, { title, content }, { isCurrent: () => true }, db);
+    create.mockResolvedValueOnce({ ...base, id: 'first' });
+    get.mockImplementationOnce(async () => {
+        store.setDocumentTitle(id, 'Second', db);
+        return base;
+    });
+    await expect(recover('First')).rejects.toThrow('Newer edits');
+    create.mockRejectedValueOnce(new Error('Write failed'));
+    await expect(recover('Second')).rejects.toThrow('Write failed');
+    expect(store.useDocumentState(id, db).pendingTitle).toBe('Second');
+    create.mockResolvedValueOnce({ ...base, id: 'second' });
+    await expect(recover('Second')).resolves.toMatchObject({ id: 'second' });
+    expect(create).toHaveBeenCalledTimes(3);
+    expect(store.useDocumentState(id, db).pendingTitle).toBeUndefined();
+});
+
+it('transfers peer image intake once and keeps the journal until a current reload succeeds', async () => {
+    const store = await import('../useDocumentsStore');
+    const db = { name: 'copy-peer' } as import('~/db/client').Or3DB;
+    const id = 'peer-image';
+    const { documentDraftKey, documentRecoveryScope } = await import('~/utils/documents/document-recovery');
+    const key = documentDraftKey(documentRecoveryScope(db.name), id, 'peer');
+    const hash = 'sha256:' + 'c'.repeat(64);
+    const content = { type: 'doc' as const, content: [{ type: 'or3Image', attrs: { hash } }] };
+    const baseline = { id, title: 'Base', content: null, created_at: 1, updated_at: 1, deleted: false };
+    const raw = JSON.stringify({ baseline, writer: 'peer', content, conflicts: [], provisionalRefs: { [hash]: 1 } });
+    localStorage.setItem(key, raw);
+    const copy = { ...baseline, id: 'copy', content };
+    const create = vi.mocked(documentsDb.createDocumentInDb).mockClear().mockResolvedValueOnce(copy);
+    const get = vi.mocked(documentsDb.getDocumentInDb);
+    let current = true;
+    const recover = () => store.saveDocumentRecoveryCopy(id, { title: 'Base', content }, { isCurrent: () => current }, db);
+    get.mockImplementationOnce(async () => { current = false; return baseline; });
+    await expect(recover()).rejects.toThrow();
+    expect(localStorage.getItem(key)).toBe(raw);
+    current = true;
+    get.mockResolvedValueOnce(baseline).mockRejectedValueOnce(new Error('Copy read failed'));
+    await expect(recover()).rejects.toThrow('Copy read failed');
+    expect(localStorage.getItem(key)).toBe(raw);
+    get.mockResolvedValueOnce(baseline).mockResolvedValueOnce(copy);
+    await expect(recover()).resolves.toEqual(copy);
+    expect(create).toHaveBeenCalledExactlyOnceWith(db, expect.objectContaining({ content }), undefined, new Map([[hash, 1]]));
+    expect(localStorage.getItem(key)).toBeNull();
+});
