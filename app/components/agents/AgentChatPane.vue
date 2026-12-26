@@ -331,7 +331,7 @@ watch(() => last.value?.id, (id, previous) => {
         <template v-if="thread && binding">
             <header class="flex justify-center px-4 py-2.5">
                 <div class="agent-name">
-                    <AgentAvatar :agent-key="binding.agentKey" :avatar="binding.avatar" size="sm" :sleeping="!presence.online" />
+                    <AgentAvatar :agent-key="binding.agentKey" :avatar="binding.avatar" :bird="binding.bird" size="sm" :sleeping="!presence.online" />
                     <span class="truncate">{{ name }}</span>
                     <span v-if="waiting && progress && progress !== 'Thinking'"
                         class="max-w-[40cqw] truncate text-xs font-normal text-(--md-on-surface-variant)"

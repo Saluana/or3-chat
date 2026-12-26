@@ -12,6 +12,7 @@ export interface HomeAgentItem {
     chatTitle: string;
     agentKey: string;
     avatar?: string;
+    bird?: AgentBinding['bird'];
     agentName: string;
     online: boolean;
     updatedAt: number;
@@ -55,7 +56,7 @@ export function homeHistory(
         recent.push({
             type: 'agent', id: thread.id, chatTitle: thread.title, title: title || agentName, updatedAt,
             online: !hostPaused && agent.status === 'connected',
-            agentKey: agent.agentKey, avatar: agent.avatar, agentName, unread: thread.unreadCount > 0 || asking.has(thread.id),
+            agentKey: agent.agentKey, avatar: agent.avatar, bird: agent.bird, agentName, unread: thread.unreadCount > 0 || asking.has(thread.id),
         });
     }
     if (!recent.length) return history;

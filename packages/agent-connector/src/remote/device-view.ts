@@ -20,6 +20,9 @@ function binding(b: AgentBinding): AgentBinding {
     return {
         id: b.id, schemaVersion: b.schemaVersion, ownerId: b.ownerId, workspaceId: b.workspaceId, hostName: b.hostName, agentKey: b.agentKey,
         displayName: profileDisplayName(b), avatar: b.avatar, profileId: 'default', protocol: b.protocol, status: b.status, capabilities,
+        // Keep an unused hatch private on the host.
+        bird: b.bird?.mode === 'preset' ? { mode: 'preset', id: b.bird.id } :
+            b.bird?.mode === 'hatched' ? b.bird : b.bird?.mode === 'base' ? { mode: 'base' } : undefined,
         workingDirectory: folder(b.workingDirectory), lastFolder: b.lastFolder && folder(b.lastFolder),
         effectiveAccessSummary: '', billingAccountSummary: '', dataDestinationSummary: '',
         hostGeneration: b.hostGeneration, bindingGeneration: b.bindingGeneration, createdAt: b.createdAt,
@@ -61,7 +64,7 @@ const shown: Record<string, (value: never, viewer: Viewer) => unknown> = {
     approval: (item: ApprovalRequest, { deviceId }) => approval(item, deviceId),
     ...Object.fromEntries([
         'messages', 'message', 'preview', 'after', 'turns', 'turn', 'activity', 'reasoning', 'partials', 'queue', 'queueRevision',
-        'outcome', 'duplicate', 'dataBase64', 'ok',
+        'outcome', 'duplicate', 'dataBase64', 'birdImage', 'ok',
         // An agent's choices
         'commands', 'permission', 'canFork', 'models', 'currentModelId', 'effort',
     ].map((name) => [name, same])),

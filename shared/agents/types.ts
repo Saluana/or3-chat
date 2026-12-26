@@ -32,6 +32,8 @@ export type {
     WorkingDirectoryPolicy,
 };
 
+export type { BirdChoice, BirdPreference } from '../../packages/agent-connector/src/contracts';
+
 export type AgentBinding = HostAgentBinding & {
     supportsNewSession?: boolean;
 };

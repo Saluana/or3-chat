@@ -1,30 +1,24 @@
 <script setup lang="ts">
 import { computed, ref, useId } from 'vue';
+import type { BirdPreference } from '~~/shared/agents/types';
+import AgentBirdPortrait from './AgentBirdPortrait.vue';
+import { activeBird, agentPhoto, baseBird, displayedBird } from './birds';
 
 const props = withDefaults(defineProps<{
     agentKey: string;
     /** The agent's own picture, which it sent itself. Anything but a small one gives way to the bird. */
     avatar?: string;
+    bird?: BirdPreference;
     size?: 'sm' | 'md' | 'tab';
     sleeping?: boolean;
 }>(), { size: 'md' });
 
-const bird = computed(() => {
-    switch (props.agentKey) {
-        case 'codex': return 'gpt';
-        case 'openclaw': return 'berry';
-        case 'simulated': return 'sprout';
-        default: return 'barry';
-    }
-});
-
-const MAX_PICTURE = 64 * 1024;
-/** One that turned out not to be a picture. */
+const base = computed(() => '/agent-birds/' + baseBird(props.agentKey) + '-poses.webp');
+const custom = computed(() => displayedBird(activeBird(props.bird)));
 const broken = ref<string>();
 const picture = computed(() => {
-    const { avatar } = props;
-    return avatar && avatar !== broken.value && avatar.length <= MAX_PICTURE &&
-        /^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}$/.test(avatar) ? avatar : undefined;
+    if (props.bird && props.bird.mode !== 'auto') return;
+    return props.avatar === broken.value ? undefined : agentPhoto(props.avatar);
 });
 
 // Each occurrence needs its own clock, even across several rows for one agent.
@@ -44,7 +38,8 @@ const timing = {
     <span class="agent-avatar" :class="[`agent-avatar--${size}`, { sleeping, curious: seed % 2, pictured: picture }]"
         :style="timing" aria-hidden="true">
         <img v-if="picture" class="picture" :src="picture" alt="" draggable="false" decoding="async" @error="broken = picture" />
-        <span v-else class="bird" :style="{ backgroundImage: `url(/agent-birds/${bird}-poses.webp)` }" />
+        <AgentBirdPortrait v-else-if="custom" class="bird" :bird="custom" :fallback="base" :animated="bird?.animated" />
+        <span v-else class="bird" :style="{ backgroundImage: `url(${base})` }" />
         <svg v-if="sleeping" class="dream" viewBox="0 0 40 40" fill="none" stroke="currentColor"
             stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round">
             <path class="small-z" d="M25 10h4l-4 4h4" />
@@ -110,6 +105,9 @@ const timing = {
     .sleeping .bird { animation: sleep var(--breath) step-end var(--offset) infinite; }
     .dream { animation: drift var(--breath) ease-in-out var(--offset) infinite; }
 }
+.bird.waiting { background-color: color-mix(in srgb, currentColor 6%, transparent); }
+.bird.portrait { background-size: 200% 100%; animation: none; }
+.sleeping .bird.portrait { background-position-x: 100%; animation: none; }
 @keyframes idle {
     /* Two glances with different holds. Step directly between neutral frames. */
     0%, 56% { background-position-x: 77.5%; animation-timing-function: steps(3); }

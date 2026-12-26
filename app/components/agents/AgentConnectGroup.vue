@@ -86,7 +86,7 @@ function escape(event: KeyboardEvent) {
                 <li v-for="card in shown" :key="card.id">
                     <slot v-if="card.status !== 'ready'" name="unready" :card="card" />
                     <label v-else class="connect-group__pick" :data-pick="card.id">
-                        <span class="connect-group__picture"><AgentAvatar :agent-key="card.agentKey" :avatar="card.avatar" size="tab" /></span>
+                        <span class="connect-group__picture"><AgentAvatar :agent-key="card.agentKey" :avatar="card.avatar" :bird="card.bird" size="tab" /></span>
                         <span class="connect-group__who">
                             <span :title="card.name" class="connect-group__name">{{ card.name }}</span>
                             <span v-if="errors[card.id]" :id="`${ids}-${card.id}`" class="connect-group__error">{{ errors[card.id] }}</span>

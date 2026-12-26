@@ -8,11 +8,11 @@ import './agent-rows.css';
 import './connect-row.css';
 import { agentName } from '~~/shared/agents/names';
 import { isInstalling } from '~/features/desktop/useInstalls';
-import type { DetectedAgentCard } from '~~/shared/agents/types';
+import type { BirdPreference, DetectedAgentCard } from '~~/shared/agents/types';
 import type { InstallState } from '../../../packages/agent-link/src/contract';
 
 const props = defineProps<{
-    card: DetectedAgentCard;
+    card: DetectedAgentCard & { bird?: BirdPreference };
     /** What to call it here. */
     name?: string;
     /** Inside an open list of one product's agents: smaller, with only what it still needs. */
@@ -124,7 +124,7 @@ function connect() {
 <template>
     <article ref="row" class="connect-row" :class="{ 'connect-row--compact': compact }" :aria-labelledby="`${ids}-title`">
         <header class="connect-row__header agent-wide-row">
-            <AgentAvatar class="connect-row__avatar" :agent-key="card.agentKey" :avatar="card.avatar"
+            <AgentAvatar class="connect-row__avatar" :agent-key="card.agentKey" :avatar="card.avatar" :bird="card.bird"
                 :sleeping="presence ? !presence.online : needsSetup && !installing" />
             <h3 :id="`${ids}-title`" class="connect-row__title" :title="fullName">{{ fullName }}</h3>
             <p class="connect-row__summary" role="status" :title="presence?.label">

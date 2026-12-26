@@ -134,6 +134,14 @@ The channel has been tested with a live OpenClaw 2026.12.19 gateway and a script
 
 If a row says **Set up**, select it for the steps, do them yourself, then choose **Check again**. **Agent detection unavailable** means the connector couldn't check at all, which is different from finding no agents.
 
+## Change an agent’s bird
+
+Open **Change bird** in chat settings on the computer running the agent. Pick any portrait to use it across this agent’s chats. **Default** restores the provider’s bird. **Photo** uses the agent’s own picture when available.
+
+Choose **Hatch** to generate a new bird on this computer with Bird Studio. It uses no agent credits. You can **Skip** the animation, **Keep** the bird, **Hatch again**, or go back to the grid without saving. Your last hatch stays in the grid when you switch portraits. Only keeping another hatch replaces it.
+
+Each profile has its own choice. The connector saves the bird encrypted on this computer when you choose **Keep**. Its animation finishes in the background. If you close the page early, it resumes the next time this computer displays the bird with motion enabled. Linked devices see the selected bird when they refresh. If your browser can’t render a new bird with WebGL, you can still use the presets.
+
 ## Chat, approvals and questions
 
 Type a message and press **Enter** or **Send**. On a phone-sized screen, **Enter** adds a new line. Replies appear as the agent writes them.

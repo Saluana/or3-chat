@@ -54,7 +54,7 @@ function pick(id: string) {
                 <ul class="min-h-0 overflow-y-auto overscroll-contain">
                     <li v-for="agent in agents" :key="agent.id">
                         <button type="button" class="agent-pick" :data-create-agent="agent.id" @click="pick(agent.id)">
-                            <AgentIdentity :agent-key="agent.agentKey" :avatar="agent.avatar" :preview="agent.preview">{{ agent.name }}</AgentIdentity>
+                            <AgentIdentity :agent-key="agent.agentKey" :avatar="agent.avatar" :bird="agent.bird" :preview="agent.preview">{{ agent.name }}</AgentIdentity>
                         </button>
                     </li>
                 </ul>
@@ -64,7 +64,7 @@ function pick(id: string) {
     <UDropdownMenu v-else v-model:open="open" :items="items" :ui="{ content: 'w-72' }"
         :content="menuContent">
         <template #agent="{ item }">
-            <AgentIdentity :agent-key="item.agent.agentKey" :avatar="item.agent.avatar" :preview="item.agent.preview">{{ item.label }}</AgentIdentity>
+            <AgentIdentity :agent-key="item.agent.agentKey" :avatar="item.agent.avatar" :bird="item.agent.bird" :preview="item.agent.preview">{{ item.label }}</AgentIdentity>
         </template>
     </UDropdownMenu>
 </template>
