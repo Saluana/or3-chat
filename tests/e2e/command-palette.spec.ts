@@ -446,6 +446,37 @@ test('search and open mentions follow renames, content edits, deletion, and work
         checks: ['palette rename', 'selected preview edit', 'open picker rename', 'picker search', 'open picker deletion', 'workspace switch retires results'] }), contentType: 'application/json' });
 });
 
+test.describe('mobile mention input', () => {
+    test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+
+    test('opening the picker keeps typing in the composer until the user taps a control', async ({ page }) => {
+        test.skip(process.env.OR3_PRODUCTION_JOURNEY_TEST_HARNESS !== 'true', 'Uses the production workspace fixture.');
+        await openPlainChat(page, 'workspace=1');
+        const input = page.getByRole('textbox', { name: 'Message input', exact: true });
+        // Cover the mounted editor as well as the early input journeys above.
+        await input.and(page.locator('.ProseMirror')).tap();
+        await page.keyboard.type('@Workspace');
+        const picker = page.locator('[data-context="mentions"]');
+        const match = picker.getByRole('option', { name: /Workspace evidence/ });
+        await expect(match).toBeVisible();
+        // Use real keyboard events. Locator.press would silently refocus the editor.
+        await page.keyboard.press('x');
+        await expect(input).toHaveText('@Workspacex');
+        await page.keyboard.press('Backspace');
+        await expect(input).toHaveText('@Workspace');
+        await expect(input).toBeFocused();
+        const search = picker.getByPlaceholder('Search mentions…');
+        await search.tap();
+        await page.keyboard.type('evidence');
+        await expect(search).toHaveValue('evidence');
+        await expect(search).toBeFocused();
+        await match.tap();
+        await expect(picker).toBeHidden();
+        await expect(input).toContainText('Workspace evidence');
+        await expect(input).toBeFocused();
+    });
+});
+
 test('AI receives current mention title and content after editing a selected reference', async ({ page }, info) => {
     test.skip(process.env.OR3_PRODUCTION_JOURNEY_TEST_HARNESS !== 'true', 'Uses the deterministic production chat transport.');
     await openPlainChat(page, 'workspace=1');
