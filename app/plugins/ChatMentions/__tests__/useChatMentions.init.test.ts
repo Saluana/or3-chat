@@ -54,6 +54,42 @@ describe('mentions index initialization', () => {
         await Dexie.delete(databaseName);
     });
 
+    it('reads only active document keys in primary-key order and falls back on cursor failure', async () => {
+        const db = getDb();
+        const doc = await db.posts.get('doc-1');
+        if (!doc) throw new Error('Missing fixture');
+        await db.posts.bulkAdd([
+            { ...doc, id: 'Z', updated_at: 3, title: '' },
+            { ...doc, id: 'a', updated_at: 2 },
+            { ...doc, id: 'deleted', deleted: true },
+            { ...doc, id: 'bad', meta: '{' },
+            { ...doc, id: 'trash', meta: '{"or3.workspace-item":{"version":1,"trashed_at":1}}' },
+        ]);
+        const read = vi.fn((row: typeof doc) => row);
+        db.posts.hook('reading', read);
+        await initMentionsIndex();
+        expect(read).not.toHaveBeenCalled();
+        const indexed = mocks.buildIndex.mock.calls.at(-1)?.[1];
+        expect(indexed).toMatchObject([
+            { recordId: 'Z', title: 'Untitled' },
+            { recordId: 'a', title: 'Document one' },
+            { recordId: 'doc-1', title: 'Document one' },
+            { recordId: 'thread-1' },
+        ]);
+
+        resetIndex();
+        const cursor = vi.spyOn(IDBIndex.prototype, 'openKeyCursor')
+            .mockImplementationOnce(() => { throw new Error('key cursor'); });
+        try {
+            await initMentionsIndex();
+            expect(read).toHaveBeenCalled();
+            expect(mocks.buildIndex).toHaveBeenCalledTimes(2);
+            expect(mocks.buildIndex.mock.calls.at(-1)?.[1]).toEqual(indexed);
+        } finally {
+            cursor.mockRestore();
+        }
+    });
+
     it('indexes only saved files with a live original metadata row', async () => {
         const db = getDb();
         const hash = `sha256:${'a'.repeat(64)}`;
