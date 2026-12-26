@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import type { OpenRouterModel } from '../../shared/openrouter/types';
+import { chatPage, openPlainChat, routeModels } from './fixtures/production-chat-models';
 import { readFile, writeFile } from 'node:fs/promises';
 import { completeWelcomeOnboarding } from '../../scripts/release/browser-onboarding.mjs';
 
@@ -7,31 +7,6 @@ test.skip(
     process.env.OR3_PRODUCTION_JOURNEY_TEST_HARNESS !== 'true',
     'Production journeys require OR3_PRODUCTION_JOURNEY_TEST_HARNESS=true'
 );
-
-const chatPage = '/__or3-chat-journey-test';
-
-// Exercise SDK decoding and the workspace-scoped cache. A connection with
-// a saved key cannot import the old anonymous localStorage catalog.
-async function routeModels(page: Page, models: OpenRouterModel[], onRequest?: () => void) {
-    const data = models.map(model => ({
-        canonical_slug: model.id, created: 1, default_parameters: null, per_request_limits: null,
-        supported_voices: null, endpoints: ['/api/v1/chat/completions'], links: { details: '/fixture/' + model.id },
-        supported_parameters: [], pricing: { prompt: '', completion: '' },
-        ...model,
-        architecture: { modality: null, input_modalities: ['text'], output_modalities: ['text'], ...model.architecture },
-        top_provider: { is_moderated: false, context_length: model.context_length, ...model.top_provider },
-    }));
-    await page.route('**/api/__or3-e2e/models*', route => {
-        onRequest?.();
-        return route.fulfill({ json: { data, links: { next: null }, total_count: data.length } });
-    });
-}
-
-async function openPlainChat(page: Page, query: string) {
-    await routeModels(page, [{ id: 'journey/plain', name: 'Plain fixture model', context_length: 8192,
-        supported_parameters: ['temperature'], architecture: { input_modalities: ['text'], output_modalities: ['text'] } }]);
-    await page.goto(`${chatPage}?model=plain&${query}`);
-}
 
 test('the decision model chooses a saved, default, or disabled system prompt for the first message', async ({ page }, info) => {
     test.setTimeout(120_000);

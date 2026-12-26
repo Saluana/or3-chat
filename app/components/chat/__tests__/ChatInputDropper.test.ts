@@ -9,7 +9,7 @@ enableAutoUnmount(afterEach);
 import ResponsiveSettingsSurface from '~/components/ui/ResponsiveSettingsSurface.vue';
 import ChatInputDropper from '../ChatInputDropper.vue';
 import { ref } from 'vue';
-import { EditorContent } from '@tiptap/vue-3';
+import { EditorContent, type Editor } from '@tiptap/vue-3';
 import type { AnyExtension } from '@tiptap/core';
 import Mention from '@tiptap/extension-mention';
 import type { SendResult } from '~/utils/chat/types';
@@ -1165,6 +1165,29 @@ describe('ChatInputDropper', () => {
             },
         };
     }
+
+    it('starts a mention typed during startup with the composer app available to the popover', async () => {
+        const { wrapper, input, resume, dispose } = await mountDuringEditorStartup();
+        const started = vi.fn();
+        editorExtensionsFilter.apply = value => [...value as AnyExtension[], Mention.configure({
+            suggestion: { render: () => ({
+                onStart({ editor, query }) {
+                    // Capture at first render. EditorContent also sets this after mounting.
+                    started(query, (editor as Editor).appContext?.app === wrapper.vm.$.appContext.app);
+                },
+            }) },
+        })];
+        try {
+            input.element.textContent = '@Orchid';
+            await input.trigger('input');
+            resume();
+            await vi.waitFor(() => expect(started).toHaveBeenCalledOnce());
+            expect(started).toHaveBeenCalledWith('Orchid', true);
+            expect(wrapper.getComponent(EditorContent).props('editor')!.getText()).toBe('@Orchid');
+        } finally {
+            dispose();
+        }
+    });
 
     it('keeps paragraph breaks and the backward selection when the rich editor takes over', async () => {
         const { wrapper, input, resume, dispose } = await mountDuringEditorStartup();

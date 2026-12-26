@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { writeFile } from 'node:fs/promises';
+import { openPlainChat } from './fixtures/production-chat-models';
 
 const palette = (page: Page) => page.locator('[data-test="command-palette"]');
 const query = (page: Page) =>
@@ -445,7 +446,7 @@ test('search and open mentions follow renames, content edits, deletion, and work
 
 test('AI receives current mention title and content after editing a selected reference', async ({ page }, info) => {
     test.skip(process.env.OR3_PRODUCTION_JOURNEY_TEST_HARNESS !== 'true', 'Uses the deterministic production chat transport.');
-    await page.goto('/__or3-chat-journey-test?workspace=1&model=plain');
+    await openPlainChat(page, 'workspace=1');
     const input = page.getByRole('textbox', { name: 'Message input', exact: true });
     await expect(input).toBeVisible({ timeout: 30_000 });
     const id = await page.evaluate(async () => {
