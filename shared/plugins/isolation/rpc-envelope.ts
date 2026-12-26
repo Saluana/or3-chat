@@ -283,7 +283,11 @@ function escapedStringBytes(text: string): number {
             total += 6;
             continue;
         }
-        total += utf8ByteLength(character);
+        // String iteration combines surrogate pairs, so count UTF-8 bytes once per scalar.
+        if (code < 0x80) total += 1;
+        else if (code < 0x800) total += 2;
+        else if (code < 0x10000) total += 3;
+        else total += 4;
     }
     return total;
 }
