@@ -1359,6 +1359,37 @@ export function createAgentSession(options: AgentSessionOptions) {
         let requestId = turn.requestId;
         // A lost reply leaves only our own key; find the connector's record of it.
         if (state.messages[threadId]?.some((m) => m.id === `local:${requestId}`)) {
+            type SendOutcome = ({ outcome: 'sent'; turn?: TurnRecord; message?: MessageEvent }
+                | { outcome: 'queued' } | { outcome: 'none' }) & QueueReply;
+            const dropLocal = () => {
+                delete state.turns[requestId];
+                state.messages[threadId] = (state.messages[threadId] ?? []).filter(m => m.id !== `local:${requestId}`);
+            };
+            let outcome: SendOutcome | undefined;
+            try {
+                outcome = await transport.request<SendOutcome>('GET', connectorApi.sendOutcome(threadId, requestId));
+            } catch (error) {
+                if (!current(epoch)) return { ok: false, error: '' };
+                if (!(error instanceof AgentRequestError && error.status === 404)) {
+                    return { ok: false, error: unreachable };
+                }
+            }
+            if (!current(epoch)) return { ok: false, error: '' };
+            if (outcome?.outcome === 'queued') {
+                dropLocal();
+                applyQueue(threadId, outcome);
+                return { ok: true, state: 'stored' };
+            }
+            if (outcome?.outcome === 'sent' && !outcome.turn && outcome.message) {
+                dropLocal();
+                upsertMessage(toMessage(outcome.message, threadId));
+                await loadMessages(threadId);
+                return { ok: true, state: 'completed' };
+            }
+            if (outcome?.outcome === 'none') {
+                setTurn(threadId, turn.requestId, 'failed');
+                return { ok: false, error: 'It never reached the agent. Send it again if you still want to.' };
+            }
             let detail: ConnectorThreadDetail;
             try {
                 detail = await transport.request<ConnectorThreadDetail>('GET', connectorApi.messages(threadId));
@@ -1366,8 +1397,19 @@ export function createAgentSession(options: AgentSessionOptions) {
                 return { ok: false, error: current(epoch) ? unreachable : '' };
             }
             if (!current(epoch)) return { ok: false, error: '' };
-            const record = detail.turns.find(t => t.idempotencyKey === turn.requestId || t.requestId === turn.requestId);
+            const record = detail.turns.find(t => t.idempotencyKey === turn.requestId || t.requestId === turn.requestId)
+                ?? (outcome?.outcome === 'sent' ? outcome.turn : undefined);
             if (!record) {
+                if (detail.queue?.some(item => item.id === turn.requestId)) {
+                    dropLocal();
+                    applyDetail(threadId, detail);
+                    return { ok: true, state: 'stored' };
+                }
+                if (detail.messages.some(m => m.messageId === turn.requestId)) {
+                    dropLocal();
+                    applyDetail(threadId, detail);
+                    return { ok: true, state: 'completed' };
+                }
                 setTurn(threadId, turn.requestId, 'failed');
                 return { ok: false, error: 'It never reached the agent. Send it again if you still want to.' };
             }

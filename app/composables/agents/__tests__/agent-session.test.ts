@@ -438,6 +438,24 @@ describe('agent session', () => {
         expect(connector.sends()).toHaveLength(1);
     });
 
+    it('reconciles a queued send during Check result instead of telling the user to resend', async () => {
+        const { session, connector } = await connected();
+        connector.on(`POST /api/threads/${THREAD}/messages`, () => {
+            throw new AgentRequestError(null);
+        });
+        await session.sendMessage(THREAD, { text: 'Ship the order' });
+        connector.on(`GET ${connectorApi.sendOutcome(THREAD, 'local-1')}`, () => ({
+            outcome: 'queued',
+            queue: [{ id: 'local-1', text: 'Ship the order', state: 'waiting', fileNames: [] }],
+            queueRevision: 2,
+        }));
+        const result = await session.checkResult(THREAD);
+        expect(result).toMatchObject({ ok: true });
+        expect(session.state.queue[THREAD]?.map(item => item.id)).toEqual(['local-1']);
+        expect(session.state.messages[THREAD]?.some(m => m.id === 'local:local-1')).toBe(false);
+        expect(session.activeTurn(THREAD)).toBeUndefined();
+    });
+
     it('keeps history isolated and starts fresh with only the reviewed summary', async () => {
         const connector = fakeConnector();
         connector.snapshot.pastThreads = [agentThread({ id: 'old-thread', bindingId: 'gone' })];
