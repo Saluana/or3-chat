@@ -40,6 +40,12 @@ reload** again to save a new copy.
 New edits and other panes’ pending drafts stay separate. If saving
 the copy fails, your draft remains available to retry.
 
+A saved recovery copy keeps its own references to embedded images, even if
+reloading the original fails and you later discard the draft in another tab.
+The editor clears only matching draft image claims before releasing their counts.
+An interruption at that point can leave an extra count. File deletion also checks
+saved documents and unsaved drafts directly.
+
 Native documents remain local-first. A saved row exceeding the shared 256 KiB
 sync payload ceiling shows a size warning; its content is never truncated. Use
 **Download Markdown** or split the document into smaller documents before syncing.

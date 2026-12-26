@@ -587,7 +587,9 @@ it('transfers peer image intake once and keeps the journal until a current reloa
     const hash = 'sha256:' + 'c'.repeat(64);
     const content = { type: 'doc' as const, content: [{ type: 'or3Image', attrs: { hash } }] };
     const baseline = { id, title: 'Base', content: null, created_at: 1, updated_at: 1, deleted: false };
-    const raw = JSON.stringify({ baseline, writer: 'peer', content, conflicts: [], provisionalRefs: { [hash]: 1 } });
+    const retained = { baseline, writer: 'peer', content, conflicts: [] };
+    const raw = JSON.stringify({ ...retained, provisionalRefs: { [hash]: 1 } });
+    const release = vi.spyOn(await import('~/db/files'), 'changeRefCount').mockResolvedValue(undefined);
     localStorage.setItem(key, raw);
     const copy = { ...baseline, id: 'copy', content };
     const create = vi.mocked(documentsDb.createDocumentInDb).mockClear().mockResolvedValueOnce(copy);
@@ -596,13 +598,96 @@ it('transfers peer image intake once and keeps the journal until a current reloa
     const recover = () => store.saveDocumentRecoveryCopy(id, { title: 'Base', content }, { isCurrent: () => current }, db);
     get.mockImplementationOnce(async () => { current = false; return baseline; });
     await expect(recover()).rejects.toThrow();
-    expect(localStorage.getItem(key)).toBe(raw);
+    expect(localStorage.getItem(key)).toBe(JSON.stringify(retained));
     current = true;
     get.mockResolvedValueOnce(baseline).mockRejectedValueOnce(new Error('Copy read failed'));
     await expect(recover()).rejects.toThrow('Copy read failed');
-    expect(localStorage.getItem(key)).toBe(raw);
+    expect(localStorage.getItem(key)).toBe(JSON.stringify(retained));
     get.mockResolvedValueOnce(baseline).mockResolvedValueOnce(copy);
     await expect(recover()).resolves.toEqual(copy);
-    expect(create).toHaveBeenCalledExactlyOnceWith(db, expect.objectContaining({ content }), undefined, new Map([[hash, 1]]));
+    expect(create).toHaveBeenCalledExactlyOnceWith(db, expect.objectContaining({ content }));
+    expect(release).toHaveBeenCalledExactlyOnceWith(hash, -1, db);
+    release.mockRestore();
     expect(localStorage.getItem(key)).toBeNull();
+});
+
+it.each(['shared', 'pane', 'advanced peer', 'new intake'])('retires only matching recovery image claims (%s)', async mode => {
+    const store = await import('../useDocumentsStore');
+    const db = { name: 'copy-claims' } as import('~/db/client').Or3DB;
+    const id = mode;
+    const { documentDraftKey, documentRecoveryScope } = await import('~/utils/documents/document-recovery');
+    const key = documentDraftKey(documentRecoveryScope(db.name), id, 'peer');
+    const hash = 'sha256:' + 'e'.repeat(64);
+    const content = { type: 'doc' as const, content: [{ type: 'or3Image', attrs: { hash } }] };
+    const baseline = { id, title: 'Base', content, created_at: 1, updated_at: 1, deleted: false };
+    const draft = { title: 'Mine', content, baselineTitle: 'Base', baselineContent: content };
+    const claim = { provisionalRefs: { [hash]: 2 } };
+    const sibling = ['sibling', { ...draft, title: 'Sibling', ...claim }];
+    const journal = { writer: 'peer', baseline, content, ...claim, conflicts: [['pane', { ...draft, ...claim }], sibling] };
+    localStorage.setItem(key, JSON.stringify(journal));
+    const release = vi.spyOn(await import('~/db/files'), 'changeRefCount').mockResolvedValue(undefined);
+    const pane = mode === 'pane';
+    const state = store.useDocumentState(id, db);
+    try {
+        vi.mocked(documentsDb.createDocumentInDb).mockImplementationOnce(async () => {
+            if (mode === 'advanced peer') localStorage.setItem(key, JSON.stringify({ ...journal, title: 'Later' }));
+            if (mode === 'new intake') store.registerDocumentIntake(id, hash, db);
+            return { ...baseline, id: 'copy' };
+        });
+        vi.mocked(documentsDb.getDocumentInDb).mockRejectedValueOnce(new Error('Original unavailable'));
+        await expect(store.saveDocumentRecoveryCopy(id, { title: pane ? 'Mine' : 'Base', content },
+            { conflictOwner: pane ? 'pane' : undefined, isCurrent: () => true }, db)).rejects.toThrow('Original unavailable');
+        if (mode === 'advanced peer') {
+            expect(localStorage.getItem(key)).toBe(JSON.stringify({ ...journal, title: 'Later' }));
+            expect(release).not.toHaveBeenCalled();
+        } else {
+            const expected = pane ? { ...journal, conflicts: [['pane', draft], sibling] } : { ...journal, provisionalRefs: undefined };
+            expect(localStorage.getItem(key)).toBe(JSON.stringify(expected));
+            expect(release).toHaveBeenCalledExactlyOnceWith(hash, -2, db);
+        }
+        if (mode === 'new intake') expect(state.provisional?.get(hash)).toBe(1);
+        expect(state.pendingContent).toEqual(content);
+        expect(state.editorConflicts?.get('sibling')?.provisionalRefs).toEqual(claim.provisionalRefs);
+    } finally {
+        release.mockRestore();
+        localStorage.removeItem(key);
+    }
+});
+
+it.each(['shared', 'pane'])('a live %s writer cannot reclaim an image retired by a recovered copy', async mode => {
+    const writer = await import('../useDocumentsStore');
+    const db = { name: 'live-copy-' + mode } as import('~/db/client').Or3DB;
+    const hash = 'sha256:' + 'a'.repeat(64);
+    const id = 'live-copy';
+    const content = { type: 'doc' as const, content: [{ type: 'or3Image', attrs: { hash } }] };
+    const base = { id, title: 'Base', content, created_at: 1, updated_at: 1, deleted: false };
+    const draft = { title: 'Mine', content, baselineTitle: 'Base', baselineContent: content };
+    const owner = mode === 'pane' ? 'pane' : undefined;
+    vi.mocked(documentsDb.getDocumentInDb).mockResolvedValue(base);
+    await writer.loadDocument(id, db);
+    if (owner) writer.setDocumentEditorConflict(id, owner, { ...draft, provisionalRefs: { [hash]: 1 } }, db);
+    else {
+        writer.setDocumentContent(id, content, db);
+        writer.registerDocumentIntake(id, hash, db);
+    }
+    const files = await import('~/db/files');
+    const release = vi.spyOn(files, 'changeRefCount').mockResolvedValue(undefined);
+    vi.resetModules();
+    const peer = await import('../useDocumentsStore');
+    const peerFiles = await import('~/db/files');
+    const peerRelease = vi.spyOn(peerFiles, 'changeRefCount').mockResolvedValue(undefined);
+    try {
+        vi.mocked(documentsDb.createDocumentInDb).mockResolvedValueOnce({ ...base, id: 'copy' });
+        vi.mocked(documentsDb.getDocumentInDb).mockRejectedValueOnce(new Error('offline'));
+        await expect(peer.saveDocumentRecoveryCopy(id, owner ? draft : base,
+            { conflictOwner: owner, isCurrent: () => true }, db)).rejects.toThrow('offline');
+        expect(peerRelease).toHaveBeenCalledExactlyOnceWith(hash, -1, db);
+        if (owner) writer.setDocumentEditorConflict(id, owner, { ...draft, title: 'Next edit' }, db);
+        else writer.setDocumentTitle(id, 'Next edit', db);
+        writer.discardDocumentDraft(id, owner, db);
+        expect(release).not.toHaveBeenCalled();
+    } finally {
+        release.mockRestore();
+        peerRelease.mockRestore();
+    }
 });

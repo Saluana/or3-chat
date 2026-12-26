@@ -161,13 +161,15 @@ function syncDraft(id: string, st: DocState, acknowledgingSave = false) {
         return;
     }
     if (acknowledgingSave && !ownsDraft(readDocumentDraft(key))) return;
-    writeDocumentDraft(key, {
+    checkPublishedIntake(st);
+    const written = writeDocumentDraft(key, {
         writer: tabWriterId,
         baseline: staged ? draftData(st.record) : undefined,
         title: st.pendingTitle, content: draftData(st.pendingContent),
         provisionalRefs: st.provisional && Object.fromEntries(st.provisional),
         conflicts,
     }, ownsDraft);
+    rememberIntake(key, st, conflicts, written);
 }
 
 function readIntake(refs?: Record<string, number>) {
@@ -288,10 +290,46 @@ export async function flush(id: string, db = getDb()) {
     return flushInDb(db, id);
 }
 
+type IntakeJournal = {
+    provisionalRefs?: Record<string, number>;
+    conflicts?: ([string, EditorConflictDraft | null] | null)[];
+};
+
+// An editor can remain open while a different store recovers its journal.
+// Only claims we actually published can have been retired by that reader.
+const publishedClaims = new WeakMap<object, { key: string; owner?: string }>();
+function rememberIntake(key: string, st: DocState, conflicts: [string, EditorConflictDraft][], written: boolean) {
+    function remember(refs: object, owner?: string) {
+        if (written) publishedClaims.set(toRaw(refs), { key, owner });
+        else publishedClaims.delete(toRaw(refs));
+    }
+    if (st.provisional) remember(st.provisional);
+    for (const [owner, draft] of conflicts) {
+        if (draft.provisionalRefs && typeof draft.provisionalRefs === 'object') remember(draft.provisionalRefs, owner);
+    }
+}
+
+function checkPublishedIntake(st: DocState) {
+    function retired(refs: object) {
+        const published = publishedClaims.get(toRaw(refs));
+        if (!published) return false;
+        const stored = readDocumentDraft(published.key) as IntakeJournal | undefined;
+        if (!ownsDraft(stored)) return true;
+        if (!published.owner) return !stored?.provisionalRefs;
+        return !Array.isArray(stored?.conflicts) || !stored.conflicts.some(entry =>
+            entry && entry[0] === published.owner && entry[1]?.provisionalRefs);
+    }
+    if (st.provisional && retired(st.provisional)) st.provisional = undefined;
+    for (const draft of st.editorConflicts?.values() ?? []) {
+        if (draft.provisionalRefs && retired(draft.provisionalRefs)) delete draft.provisionalRefs;
+    }
+}
+
 /** Called synchronously after capturing the editor transaction that inserted the image. */
 export function registerDocumentIntake(id: string, hash: string, db: Or3DB): boolean {
     const st = getDocumentsMap(db).get(id);
     if (!st || st.pendingContent === undefined) return false;
+    checkPublishedIntake(st);
     const counts = st.provisional ??= new Map();
     counts.set(hash, (counts.get(hash) ?? 0) + 1);
     syncDraft(id, st);
@@ -301,7 +339,9 @@ export function registerDocumentIntake(id: string, hash: string, db: Or3DB): boo
 // Keep counts journaled while the write is pending. Only consume the captured
 // generation on success, leaving any intake registered during the write intact.
 function captureIntake(st: DocState, includeRecovered = true) {
-    const local = new Map(st.provisional);
+    checkPublishedIntake(st);
+    const original = st.provisional;
+    const local = new Map(original);
     const counts = new Map(local);
     const sources = includeRecovered ? (recoveredDrafts.get(st) ?? []).filter(source =>
         source.pending && source.intake && JSON.stringify(readDocumentDraft(source.key)) === source.snapshot) : [];
@@ -309,9 +349,11 @@ function captureIntake(st: DocState, includeRecovered = true) {
         for (const [hash, count] of source.intake!) counts.set(hash, (counts.get(hash) ?? 0) + count);
     }
     return {
+        local, sources,
         counts: counts.size ? counts : undefined,
         consume() {
             for (const source of sources) source.intake = undefined;
+            if (st.provisional !== original) return;
             for (const [hash, count] of local) {
                 const remaining = (st.provisional?.get(hash) ?? 0) - count;
                 if (remaining > 0) st.provisional!.set(hash, remaining);
@@ -479,6 +521,49 @@ async function readDocument(id: string, db: Or3DB, background: boolean) {
     return st.record;
 }
 
+// A recovery copy gets its own reference in IndexedDB. Only release a draft's
+// intake after its exact journal snapshot no longer advertises that claim.
+// Interruption between those writes can leave an extra count, never a gap.
+function captureRecoveryClaims(id: string, st: DocState, owner: string | undefined,
+    captured: ReturnType<typeof captureIntake> | undefined, intake?: Map<string, number>) {
+    const retire: (() => void)[] = [];
+    const released = new Map<string, number>();
+    function capture(counts: Map<string, number>, source?: RecoveredDraft) {
+        if (!counts.size) return;
+        const key = source?.key ?? documentDraftKey(st.scope, id, tabWriterId);
+        const stored = readDocumentDraft(key) as IntakeJournal | undefined;
+        if (!stored || !Array.isArray(stored.conflicts)) return;
+        const snapshot = JSON.stringify(stored);
+        if (source ? snapshot !== source.snapshot : !ownsDraft(stored)) return;
+        // A second writer's top-level draft is restored as a conflict keyed
+        // by its journal key. Other pane claims live on the conflict itself.
+        const target = owner && owner !== source?.key
+            ? stored.conflicts.find(entry => entry?.[0] === owner)?.[1] : stored;
+        if (!target?.provisionalRefs) return;
+        const refs = target.provisionalRefs;
+        for (const [hash, count] of counts) {
+            if (refs[hash] !== count) return;
+            delete refs[hash];
+        }
+        if (!Object.keys(refs).length) delete target.provisionalRefs;
+        retire.push(() => {
+            if (!acknowledgeDocumentDraft(key, snapshot, stored)) return;
+            if (source) source.snapshot = JSON.stringify(stored);
+            for (const [hash, count] of counts) released.set(hash, (released.get(hash) ?? 0) + count);
+        });
+    }
+    if (owner && intake) {
+        capture(intake, recoveredDrafts.get(st)?.find(source => source.owners.includes(owner)));
+    } else if (captured) {
+        capture(captured.local);
+        for (const source of captured.sources) capture(source.intake!, source);
+    }
+    return () => {
+        for (const acknowledge of retire) acknowledge();
+        return released;
+    };
+}
+
 // A failed reload leaves the draft live. Share the write across attempts, but
 // never across documents, pane owners, or different draft contents.
 const recoveryCopies = new WeakMap<DocState, Map<string | undefined, {
@@ -520,15 +605,26 @@ export async function saveDocumentRecoveryCopy(
     const reuse = previous?.snapshot === snapshot;
     const commit = async () => {
         const captured = conflict ? undefined : captureIntake(st);
-        const intake = conflict ? readIntake(conflict.provisionalRefs) : captured?.counts;
-        const copy = await createDocumentInDb(db, { title: `${draft.title || 'Untitled'} (recovered copy)`, content: draft.content }, undefined, intake);
+        const conflictRefs = conflict?.provisionalRefs;
+        const intake = conflict ? readIntake(conflictRefs) : captured?.counts;
+        const retire = captureRecoveryClaims(id, st, owner, captured, intake);
+        const copy = await createDocumentInDb(db, { title: `${draft.title || 'Untitled'} (recovered copy)`, content: draft.content });
+        const released = retire();
         captured?.consume();
-        if (conflict?.provisionalRefs) {
+        if (conflict && conflictRefs && intake) {
             // Capture can replace the pane draft while the write is pending.
-            const current = owner && st.editorConflicts?.get(owner);
-            if (current && current.provisionalRefs === conflict.provisionalRefs) delete current.provisionalRefs;
-            delete conflict.provisionalRefs;
+            const current = owner ? st.editorConflicts?.get(owner) : undefined;
+            for (const [hash, count] of intake) {
+                const remaining = (conflictRefs[hash] ?? 0) - count;
+                if (remaining > 0) conflictRefs[hash] = remaining;
+                else delete conflictRefs[hash];
+            }
+            if (!Object.keys(conflictRefs).length) {
+                if (current?.provisionalRefs === conflictRefs) delete current.provisionalRefs;
+                if (conflict.provisionalRefs === conflictRefs) delete conflict.provisionalRefs;
+            }
         }
+        if (released.size) await releaseIntake(db, released);
         return copy;
     };
     const receipt = reuse ? previous : { snapshot, write: commit(), unverified: false };
@@ -716,6 +812,7 @@ export function discardDocumentDraft(id: string, owner: string | undefined, db: 
 /** Retain a competing pane's draft without replacing the shared pending save. */
 export function setDocumentEditorConflict(id: string, key: string, draft: EditorConflictDraft | undefined, db = getDb()): void {
     const st = ensure(id, db);
+    checkPublishedIntake(st);
     const previous = st.editorConflicts?.get(key);
     if (draft) {
         if (previous?.provisionalRefs) draft.provisionalRefs = previous.provisionalRefs;
