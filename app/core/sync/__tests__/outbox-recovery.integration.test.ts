@@ -4,6 +4,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Or3DB } from '~/db/client';
 import { getWriteTxTableNames } from '~/db/util';
 import * as generations from '~/core/storage/generation';
+import { pauseHistoryProtocol, protocolPauseId, releaseHistoryProtocol } from '../history-incarnation';
+import { isRecentOpId } from '../recent-op-cache';
 import { OutboxManager } from '../outbox-manager';
 import { getHookBridge, _resetHookBridge } from '../hook-bridge';
 import { FULL_HISTORY_PULL_RETENTION, type PendingOp, type PushBatch, type PushResult, type SyncProvider } from '~~/shared/sync/types';
@@ -341,6 +343,221 @@ describe('outbox durable recovery integration', () => {
         } finally { other.close(); }
     });
 
+    it('commits frozen puts before push and skips only the claim replaced by another tab', async () => {
+        await db.sync_state.put({ id: 'sync_history', historyIncarnation: 'I', phase: 'ready',
+            resetTarget: null, cursor: 0, lastSyncAt: 0, deviceId: '' });
+        const rows = Array.from({ length: 28 }, (_, i) => op('batch-' + i, i + 1));
+        await db.pending_ops.bulkPut(rows);
+        const other = new Or3DB(db.name);
+        await other.open();
+        try {
+            const writes = vi.spyOn(db, 'transaction');
+            const writeCount = () => writes.mock.calls.filter(([mode]) => mode === 'rw').length;
+            let before = 0;
+            let after = 0;
+            let frozen: PendingOp[] = [];
+            const outbox = manager({ ...provider(async ({ ops }) => {
+                before = writeCount();
+                frozen = await other.pending_ops.toArray();
+                await other.pending_ops.update(rows[15]!.id, { claimId: 'replacement' });
+                after = writeCount();
+                return { ...accepted(ops), historyIncarnation: 'I' };
+            }), capabilities: { historyIncarnation: 'v1' } });
+            await outbox.flush();
+            expect(before).toBeGreaterThan(0);
+            expect(before).toBeLessThan(rows.length);
+            expect(writeCount() - after).toBe(5);
+            expect(frozen).toHaveLength(rows.length);
+            expect(frozen.every(row => row.wireNormalized && row.status === 'in_flight')).toBe(true);
+            expect(await db.pending_ops.toArray()).toEqual([
+                expect.objectContaining({ id: rows[15]!.id, claimId: 'replacement' }),
+            ]);
+        } finally { other.close(); }
+    });
+
+    it.each([
+        ['pause', 28], ['history', 28], // Another freeze group would follow.
+        ['pause', 4], ['history', 4],   // The current group is the last one.
+        ['pause', 1], ['history', 1],   // Per-item freeze path.
+        ['legacy pause', 4],
+    ] as const)('defers the full push when %s changes during freeze of %i puts', async (boundary, count) => {
+        await db.sync_state.put({ id: 'sync_history', historyIncarnation: 'I', phase: 'ready',
+            resetTarget: null, cursor: 0, lastSyncAt: 0, deviceId: '' });
+        const rows = Array.from({ length: count }, (_, i) => op('freeze-race-' + i, i + 1));
+        await db.pending_ops.bulkPut(rows);
+        const other = new Or3DB(db.name);
+        await other.open();
+        try {
+            const scope = { workspaceId: db.name };
+            const push = vi.fn(async ({ ops }: PushBatch) => ({ ...accepted(ops), historyIncarnation: 'I' }));
+            const p = provider(push);
+            let competing: Promise<unknown> | undefined;
+            db.pending_ops.hook('updating', changes => {
+                if (!('wireNormalized' in changes && changes.wireNormalized)) return;
+                competing ??= Dexie.ignoreTransaction(() => boundary === 'history'
+                    ? other.sync_state.update('sync_history', { historyIncarnation: 'J' })
+                    : pauseHistoryProtocol(other, p.id, scope, null));
+            });
+            const outbox = manager(boundary === 'legacy pause' ? p : { ...p, capabilities: { historyIncarnation: 'v1' } });
+            expect(await outbox.flush()).toBe(false);
+            await competing;
+            expect(push).not.toHaveBeenCalled();
+            expect(rows.some(row => isRecentOpId(row.stamp.opId,
+                { dbName: db.name, historyIncarnation: 'I' }))).toBe(false);
+            const retained = await db.pending_ops.toArray();
+            expect(retained).toHaveLength(count);
+            expect(retained.every(row => row.attempts === 0)).toBe(true);
+            if (boundary === 'history') {
+                // The old owner cannot update leases in the replacement history.
+                expect(retained.every(row => row.status === 'in_flight')).toBe(true);
+            } else {
+                const id = protocolPauseId(p.id, scope);
+                await releaseHistoryProtocol(other, id, (await other.sync_state.get(id))?.pauseId);
+                await outbox.flush();
+                expect(push).toHaveBeenCalledTimes(1);
+                expect(push.mock.calls[0]![0].ops.map(row => row.stamp.opId).sort())
+                    .toEqual(rows.map(row => row.stamp.opId).sort());
+                expect(await db.pending_ops.count()).toBe(0);
+            }
+        } finally { other.close(); }
+    });
+
+    it.each(['pause', 'history'])('honors a competing %s write before the next ACK group', async boundary => {
+        await db.sync_state.put({ id: 'sync_history', historyIncarnation: 'I', phase: 'ready',
+            resetTarget: null, cursor: 0, lastSyncAt: 0, deviceId: '' });
+        await db.pending_ops.bulkPut(Array.from({ length: 28 }, (_, i) => op('race-' + i, i + 1)));
+        const other = new Or3DB(db.name);
+        await other.open();
+        try {
+            const p = provider(async ({ ops }) => ({ ...accepted(ops), historyIncarnation: 'I' }));
+            let competing: Promise<unknown> | undefined;
+            db.pending_ops.hook('deleting', () => {
+                // Queue another connection while the first group owns sync_state.
+                competing ??= Dexie.ignoreTransaction(() => boundary === 'pause'
+                    ? pauseHistoryProtocol(other, p.id, { workspaceId: db.name }, null)
+                    : other.sync_state.update('sync_history', { historyIncarnation: 'J' }));
+            });
+            await manager({ ...p, capabilities: { historyIncarnation: 'v1' } }).flush();
+            await competing;
+            const retained = await db.pending_ops.toArray();
+            expect(retained).toHaveLength(22);
+            expect(retained.every(row => row.status === 'in_flight' && row.wireNormalized && !row.attempts)).toBe(true);
+        } finally { other.close(); }
+    });
+
+    it('checks lease expiry again for each row within one ACK group', async () => {
+        await db.pending_ops.bulkPut([op('first', 1), op('second', 2), op('third', 3)]);
+        const clock = vi.spyOn(Date, 'now');
+        db.pending_ops.hook('deleting', () => { clock.mockReturnValue(Date.now() + 120_000); });
+        await manager(provider(async ({ ops }) => accepted(ops))).flush();
+        expect((await db.pending_ops.toArray()).map(row => row.pk).sort()).toEqual(['second', 'third']);
+    });
+
+    it('rolls back only the failed freeze group and recovers the full batch before sending', async () => {
+        await db.pending_ops.bulkPut(Array.from({ length: 28 }, (_, i) => op('freeze-' + i, i + 1)));
+        const push = vi.fn(async ({ ops }: PushBatch) => accepted(ops));
+        let frozen = 0;
+        db.pending_ops.hook('updating', changes => {
+            if ('wireNormalized' in changes && changes.wireNormalized && ++frozen === 12) throw new Error('freeze failed');
+        });
+        await expect(manager(provider(push)).flush()).rejects.toThrow('freeze failed');
+        expect(push).not.toHaveBeenCalled();
+        const abandoned = await db.pending_ops.toArray();
+        expect(abandoned).toHaveLength(28);
+        expect(abandoned.every(row => row.status === 'in_flight')).toBe(true);
+        expect(abandoned.filter(row => row.wireNormalized)).toHaveLength(6);
+        vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 120_000);
+        await manager(provider(push)).flush();
+        expect(push.mock.calls[0]?.[0].ops).toHaveLength(28);
+        expect(await db.pending_ops.count()).toBe(0);
+    });
+
+    it('retains only uncommitted ACK groups for replay after a later delete fails', async () => {
+        await db.pending_ops.bulkPut(Array.from({ length: 28 }, (_, i) => op('ack-' + i, i + 1)));
+        const push = vi.fn(async ({ ops }: PushBatch) => accepted(ops));
+        let deletes = 0;
+        db.pending_ops.hook('deleting', () => {
+            if (++deletes === 12) throw new Error('ACK failed');
+        });
+        await manager(provider(push)).flush();
+        const sent = push.mock.calls[0]![0].ops;
+        expect(sent).toHaveLength(28);
+        const retained = await db.pending_ops.toArray();
+        expect(retained.map(row => row.id).sort()).toEqual(sent.slice(6).map(row => row.id).sort());
+        expect(retained.every(row => row.status === 'retry_wait' && !row.claimId && row.wireNormalized)).toBe(true);
+        vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 120_000);
+        await manager(provider(push)).flush();
+        const replay = push.mock.calls[1]![0].ops;
+        expect(replay.map(row => row.stamp.opId)).toEqual(sent.slice(6).map(row => row.stamp.opId));
+        expect(replay.every(row => row.attempts === 1)).toBe(true);
+        expect(await db.pending_ops.count()).toBe(0);
+    });
+
+    it('releases only unacknowledged near-limit puts when stopped during ACKs', async () => {
+        const content = 'x'.repeat(248 * 1024);
+        await db.pending_ops.bulkPut(Array.from({ length: 8 }, (_, i) => op('large-' + i, i + 1, content)));
+        const push = vi.fn(async ({ ops }: PushBatch) => accepted(ops));
+        const outbox = manager(provider(push));
+        let deletes = 0;
+        db.pending_ops.hook('deleting', () => {
+            if (++deletes === 7) outbox.stop();
+        });
+        expect(await outbox.flush()).toBe(false);
+        const sent = push.mock.calls[0]![0].ops;
+        expect(sent).toHaveLength(8);
+        expect(await db.pending_ops.toArray()).toEqual([
+            expect.objectContaining({ id: sent[7]!.id, stamp: sent[7]!.stamp, payload: sent[7]!.payload,
+                status: 'retry_wait', attempts: 0, wireNormalized: true }),
+        ]);
+        await manager(provider(push)).flush();
+        expect(push.mock.calls[1]![0].ops).toEqual([
+            expect.objectContaining({ stamp: sent[7]!.stamp, payload: sent[7]!.payload }),
+        ]);
+        expect(await db.pending_ops.count()).toBe(0);
+    });
+
+    it('stops during the second freeze group and releases every claim without pushing', async () => {
+        await db.pending_ops.bulkPut(Array.from({ length: 28 }, (_, i) => op('stop-' + i, i + 1)));
+        const push = vi.fn(async ({ ops }: PushBatch) => accepted(ops));
+        const outbox = manager(provider(push));
+        let frozen = 0;
+        db.pending_ops.hook('updating', changes => {
+            if ('wireNormalized' in changes && changes.wireNormalized && ++frozen === 7) outbox.stop();
+        });
+        expect(await outbox.flush()).toBe(false);
+        expect(push).not.toHaveBeenCalled();
+        const released = await db.pending_ops.toArray();
+        expect(released).toHaveLength(28);
+        expect(released.every(row => row.status === 'retry_wait' && !row.claimId && !row.claimExpiresAt)).toBe(true);
+        expect(released.filter(row => row.wireNormalized)).toHaveLength(7);
+        await manager(provider(push)).flush();
+        expect(push.mock.calls[0]?.[0].ops).toHaveLength(28);
+        expect(await db.pending_ops.count()).toBe(0);
+    });
+
+    it('replays a cancelled batch unchanged and retries only missing and failed results', async () => {
+        await db.pending_ops.bulkPut(Array.from({ length: 16 }, (_, i) => op('cancel-' + i, i + 1)));
+        const started = deferred<PendingOp[]>();
+        const first = manager(provider(({ ops }) => {
+            started.resolve(ops);
+            return new Promise<PushResult>(() => {});
+        }));
+        const flushing = first.flush();
+        const sent = await started.promise;
+        first.stop();
+        await flushing;
+        const retry = vi.fn(async ({ ops }: PushBatch) => ({
+            serverVersion: 1,
+            results: [{ opId: ops[0]!.stamp.opId, success: true },
+                { opId: ops[1]!.stamp.opId, success: false, error: 'transient' }],
+        }));
+        await manager(provider(retry)).flush();
+        expect(retry.mock.calls[0]?.[0].ops).toEqual(sent.map(row => ({ ...row, status: 'retry_wait', nextAttemptAt: expect.any(Number) })));
+        const retained = await db.pending_ops.toArray();
+        expect(retained.map(row => row.id).sort()).toEqual(sent.slice(1).map(row => row.id).sort());
+        expect(retained.every(row => row.attempts === 1 && row.status === 'retry_wait')).toBe(true);
+    });
+
     it('does not let a second manager steal a live push', async () => {
         await db.pending_ops.put(op('shared'));
         const response = deferred<PushResult>();
@@ -358,7 +575,7 @@ describe('outbox durable recovery integration', () => {
     });
 
     it('ignores a suspended owner failure after another manager recovers and acknowledges its expired claim', async () => {
-        await db.pending_ops.put(op('suspended'));
+        await db.pending_ops.bulkPut([op('suspended'), op('abandoned')]);
         const late = deferred<PushResult>();
         const started = deferred<void>();
         const first = manager(provider(() => { started.resolve(undefined); return late.promise; })).flush();
