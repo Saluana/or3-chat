@@ -39,7 +39,10 @@ export async function readVisibleWorkspaceProjectEntries(scope: WorkspaceOperati
         assertProjectUnchanged(await scope.db.projects.get(base.id), base);
         scope.assertCurrent();
         const identities = new Set(preservedProjectEntries(base.data).map(projectEntryIdentity).filter((key): key is string => key !== null));
-        for (const chat of await scope.db.threads.where('project_id').equals(base.id).toArray()) {
+        const chats = await scope.db.threads.where('project_id').equals(base.id).toArray();
+        const chatsById = new Map<string, (typeof chats)[number]>();
+        for (const chat of chats) {
+            chatsById.set(chat.id, chat);
             if (!chat.deleted) identities.add(`chat:${chat.id}`);
         }
         scope.assertCurrent();
@@ -48,7 +51,9 @@ export async function readVisibleWorkspaceProjectEntries(scope: WorkspaceOperati
             const separator = identity.indexOf(':');
             const kind = identity.slice(0, separator) as WorkspaceItemRef['kind'];
             const id = identity.slice(separator + 1);
-            const row = kind === 'chat' ? await scope.db.threads.get(id) : kind === 'document' || kind === 'file' ? await scope.db.posts.get(id) : undefined;
+            const row = kind === 'chat'
+                ? chatsById.get(id) ?? await scope.db.threads.get(id)
+                : kind === 'document' || kind === 'file' ? await scope.db.posts.get(id) : undefined;
             scope.assertCurrent();
             if (kind === 'chat' && row && 'project_id' in row && row.project_id && row.project_id !== base.id) continue;
             if (row && isVisibleWorkspaceItem(row)
