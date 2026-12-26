@@ -6,7 +6,7 @@ import {
     readDocumentDraft,
     writeDocumentDraft,
 } from '~/utils/documents/document-recovery';
-import { reactive } from 'vue';
+import { getCurrentWatcher, reactive, toRaw } from 'vue';
 import { useDebounceFn } from '@vueuse/core';
 import {
     createDocumentInDb,
@@ -82,6 +82,38 @@ const tabWriterId = typeof globalThis.crypto !== 'undefined' && typeof globalThi
     : `tab-${Date.now()}-${Math.random().toString(36).slice(2)}`;
 const ownsDraft = (stored: unknown) => (stored as { writer?: unknown } | undefined)?.writer === tabWriterId;
 
+// Plugins can supply arbitrary attributes. Keep Vue's normal ref unwrapping
+// and getter receivers for anything outside a plain JSON tree.
+function isDraftData(value: unknown, depth = 0): boolean {
+    if (!value || typeof value !== 'object') return typeof value !== 'function';
+    if (depth > 100 || '__v_isRef' in value || 'toJSON' in value) return false;
+    const proto: unknown = Object.getPrototypeOf(value);
+    if (proto !== Object.prototype && proto !== Array.prototype && proto !== null) return false;
+    if (Array.isArray(value)) {
+        for (let i = 0; i < value.length; i++) {
+            const item = Object.getOwnPropertyDescriptor(value, i);
+            if (!item || !('value' in item) || !isDraftData(item.value, depth + 1)) return false;
+        }
+        return true;
+    }
+    for (const key in value) {
+        if (key === 'hasOwnProperty' || key.startsWith('__v_')) return false;
+        const field = Object.getOwnPropertyDescriptor(value, key);
+        if (!field || !('value' in field) || !isDraftData(field.value, depth + 1)) return false;
+    }
+    return true;
+}
+
+function draftData<T>(value: T): T {
+    if (getCurrentWatcher()) return value;
+    try {
+        if (value && typeof value === 'object' && '__v_raw' in value) return value;
+        const raw = toRaw(value);
+        if (isDraftData(raw)) return raw;
+    } catch { /* Leave unusual proxies to the journal's serialization guard. */ }
+    return value;
+}
+
 function syncDraft(id: string, st: DocState, acknowledgingSave = false) {
     const staged = st.pendingTitle !== undefined || st.pendingContent !== undefined;
     let pending = retainedDocuments.get(st.scope);
@@ -131,8 +163,8 @@ function syncDraft(id: string, st: DocState, acknowledgingSave = false) {
     if (acknowledgingSave && !ownsDraft(readDocumentDraft(key))) return;
     writeDocumentDraft(key, {
         writer: tabWriterId,
-        baseline: staged ? st.record : undefined,
-        title: st.pendingTitle, content: st.pendingContent,
+        baseline: staged ? draftData(st.record) : undefined,
+        title: st.pendingTitle, content: draftData(st.pendingContent),
         provisionalRefs: st.provisional && Object.fromEntries(st.provisional),
         conflicts,
     }, ownsDraft);

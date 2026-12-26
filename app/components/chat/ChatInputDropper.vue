@@ -731,6 +731,7 @@ function warmEditor() {
     void loadTipTapModules().catch(() => undefined);
 }
 
+const composerAppContext = getCurrentInstance()?.appContext ?? null;
 const EditorContentComponent = shallowRef<Component | null>(null);
 const fallbackEditorRef = ref<HTMLElement | null>(null);
 
@@ -1213,6 +1214,9 @@ async function initializeEditor(replaceExisting = false) {
         const wasFocused = previous?.isFocused ?? (fallbackFocused || pendingFocusAfterInit);
         pendingFocusAfterInit = false;
         previous?.destroy();
+        // Replaying a typed @mention can render its popover synchronously,
+        // before EditorContent mounts and supplies the editor's Vue context.
+        nextEditor.appContext = composerAppContext;
         EditorContentComponent.value = LoadedEditorContent;
         editor.value = nextEditor;
         nextEditor.storage.or3MentionAttachments = { attachImage: attachMentionImage };

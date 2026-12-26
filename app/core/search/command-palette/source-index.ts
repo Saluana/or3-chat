@@ -15,6 +15,8 @@ import {
     type PaletteResult,
 } from './types';
 
+const SCOPED_PAGES_PER_RETRY = 32;
+
 const PALETTE_SCHEMA = {
     // Orama retains the complete chunk for snippets and distinct hits. Only
     // searchable fields and the exact membership filter need indexes.
@@ -235,7 +237,12 @@ export class PaletteSourceIndex {
                     let grouped: PaletteResult[] = [];
                     while (grouped.length < limit) {
                         throwIfAborted(options.signal);
-                        const raw = await searchWithIndex(db, term, pageSize, {
+                        // Only widen retries after a scoped page falls short.
+                        // Orama re-scores the entire query on every offset.
+                        const batchSize = offset > 0 && options.accepts && !scopedKeys
+                            ? pageSize * SCOPED_PAGES_PER_RETRY
+                            : pageSize;
+                        const raw = await searchWithIndex(db, term, batchSize, {
                             properties: ['title', 'keywords', 'subtitle', 'body'],
                             boost: {
                                 title: 5,
@@ -249,12 +256,17 @@ export class PaletteSourceIndex {
                             distinctOn: 'resourceKey',
                         });
                         assertIndexCurrent();
-                        const pageHits = normalizeOramaHits(raw.hits);
-                        for (const hit of pageHits) {
-                            const resource = this.resources.get(hit.document.resourceKey);
-                            if (resource && (!options.accepts || options.accepts(resource))) {
-                                hits.set(resource.key, hit);
+                        // Finish the original page containing the last slot.
+                        // Later tied hits could otherwise win on recency when grouped.
+                        for (let start = 0; start < raw.hits.length; start += pageSize) {
+                            const page = raw.hits.slice(start, start + pageSize);
+                            for (const hit of normalizeOramaHits(page)) {
+                                const resource = this.resources.get(hit.document.resourceKey);
+                                if (resource && (!options.accepts || options.accepts(resource))) {
+                                    hits.set(resource.key, hit);
+                                }
                             }
+                            if (hits.size >= limit) break;
                         }
                         grouped = groupHitsByResource(
                             [...hits.values()],
@@ -264,7 +276,7 @@ export class PaletteSourceIndex {
                             const resource = this.resources.get(result.key);
                             return Boolean(resource && (!options.accepts || options.accepts(resource)));
                         });
-                        if (grouped.length >= limit || raw.hits.length < pageSize) break;
+                        if (grouped.length >= limit || raw.hits.length < batchSize) break;
                         offset += raw.hits.length;
                         await new Promise<void>(resolve => setTimeout(resolve, 0));
                         assertIndexCurrent();

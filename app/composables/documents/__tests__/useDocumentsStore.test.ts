@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import {
+    discardDocumentDraft,
     loadDocument,
     setDocumentTitle,
     setDocumentContent,
@@ -307,6 +308,60 @@ describe('useDocumentsStore - type safety', () => {
         const state = useDocumentState('doc6');
         expect(state.status).toBe('error');
         expect(state.lastError).toBeDefined();
+    });
+
+    it('journals live JSON mutations and restores a dropped null write only in its workspace', async () => {
+        const id = 'journal-bytes';
+        const db = { name: 'journal-bytes-db' } as import('~/db/client').Or3DB;
+        const peer = { name: 'journal-peer-db' } as import('~/db/client').Or3DB;
+        const { documentDraftKeys, documentRecoveryScope } = await import('~/utils/documents/document-recovery');
+        const content = { type: 'doc' as const, content: [{ type: 'text', text: '🦜漢字' }] };
+        const base = { id, title: 'Base', content, created_at: 1, updated_at: 1, deleted: false };
+        vi.mocked(documentsDb.getDocumentInDb).mockResolvedValue(base);
+        await loadDocument(id, db);
+        setDocumentContent(id, structuredClone(content), db);
+        const state = useDocumentState(id, db);
+        state.pendingContent!.content[0]!.text = 'Edited';
+        state.record!.content!.content[0]!.text = 'New baseline';
+        setDocumentTitle(id, 'Changed', db);
+        const key = documentDraftKeys(documentRecoveryScope(db.name), id)[0]!;
+        const writer: unknown = JSON.parse(localStorage.getItem(key)!).writer;
+        expect(localStorage.getItem(key)).toBe(JSON.stringify({
+            writer, baseline: state.record, title: 'Changed', content: state.pendingContent, conflicts: [],
+        }));
+        setDocumentContent(id, null, db);
+        vi.mocked(documentsDb.updateDocumentInDb).mockResolvedValueOnce(undefined);
+        await flush(id, db);
+        expect(state.status).toBe('error');
+        vi.resetModules();
+        const store = await import('../useDocumentsStore');
+        expect(store.useDocumentState(id, peer).pendingContent).toBeUndefined();
+        const restored = store.useDocumentState(id, db);
+        expect(restored.pendingContent).toBeNull();
+        expect(restored.pendingTitle).toBe('Changed');
+        expect(restored.record).toEqual(base);
+        store.discardDocumentDraft(id, undefined, db);
+        discardDocumentDraft(id, undefined, db);
+    });
+
+    it('preserves Vue serialization for plugin refs and accessors', async () => {
+        const { ref, isReactive } = await import('vue');
+        const id = 'journal-attributes';
+        const db = { name: 'journal-attributes-db' } as import('~/db/client').Or3DB;
+        const base = { id, title: 'Base', content: null, created_at: 1, updated_at: 1, deleted: false };
+        vi.mocked(documentsDb.getDocumentInDb).mockResolvedValue(base);
+        await loadDocument(id, db);
+        const label = ref('Original');
+        const attrs = { label, get observed() { return isReactive(this); } };
+        setDocumentContent(id, { type: 'doc', content: [{ type: 'image', attrs }] }, db);
+        label.value = 'Updated';
+        setDocumentTitle(id, 'Changed', db);
+        vi.resetModules();
+        const store = await import('../useDocumentsStore');
+        expect(store.useDocumentState(id, db).pendingContent?.content[0]?.attrs)
+            .toEqual({ label: 'Updated', observed: true });
+        store.discardDocumentDraft(id, undefined, db);
+        discardDocumentDraft(id, undefined, db);
     });
 });
 

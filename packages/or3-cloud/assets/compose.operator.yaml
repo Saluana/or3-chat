@@ -65,3 +65,8 @@ services:
     read_only: true
     tmpfs:
       - /tmp:size=128m
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"

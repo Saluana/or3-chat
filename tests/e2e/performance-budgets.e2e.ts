@@ -120,8 +120,11 @@ for (const [name, viewport] of [
             const geometry = await page.evaluate(() => {
                 const rectangle = (id: string) => document.getElementById(id)!.getBoundingClientRect().toJSON();
                 const sidebar = getComputedStyle(document.getElementById('sidebar')!);
+                const bootProgress = document.querySelector<HTMLElement>('.or3-boot-progress')!;
                 return {
                     theme: document.documentElement.dataset.theme,
+                    progressPosition: getComputedStyle(bootProgress).position,
+                    progressHeight: bootProgress.getBoundingClientRect().height,
                     zoom: Number(getComputedStyle(document.body).zoom),
                     root: rectangle('page-container'),
                     sidebar: rectangle('sidebar'),
@@ -152,6 +155,8 @@ for (const [name, viewport] of [
             expect(geometry.root.height).toBeCloseTo(viewport.height, 0);
             expect(geometry.root.x).toBeCloseTo(0, 0);
             expect(geometry.root.y, 'empty SSR placeholders must not displace the application').toBeCloseTo(0, 0);
+            expect(geometry.progressPosition, 'the startup bar must stay out of flow').toBe('fixed');
+            expect(geometry.progressHeight).toBeCloseTo(2 * scale, 1);
             for (const placeholder of geometry.directDivs.filter((element) => element.empty)) {
                 expect(placeholder.display, 'empty client placeholders retain their normal display').toBe('block');
                 expect(placeholder.rectangle.height, 'empty client placeholders reserve no content height').toBe(0);

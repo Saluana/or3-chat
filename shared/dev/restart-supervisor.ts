@@ -10,12 +10,60 @@ import { createRestartConfigurationSource } from '../server/restarts/configurati
 import { handleRestartRequest } from '../server/restarts/http';
 import { probeDevelopmentReadiness } from './readiness';
 
+type ProbeIntervals = { unreadyMs?: number; readyMs?: number };
+
 type Options = {
     signal?: AbortSignal;
     root: string; runtime: string; args: string[]; origin: string; envFile: string;
     environment(): Promise<NodeJS.ProcessEnv>;
     prerequisites?(): void;
+    probeIntervals?: ProbeIntervals;
 };
+
+/** Probe quickly until the application is ready, then back off. Never overlaps. */
+export function createReadinessPoller(probe: () => Promise<unknown>, intervals: ProbeIntervals = {}) {
+    const unreadyMs = intervals.unreadyMs ?? 1_000;
+    const readyMs = intervals.readyMs ?? 10_000;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let generation = 0;
+    let running = false;
+    let stopped = false;
+    const schedule = (delay: number) => {
+        clearTimeout(timer);
+        if (!stopped) timer = setTimeout(run, delay);
+    };
+    const run = () => {
+        const started = generation;
+        running = true;
+        void Promise.resolve().then(probe).then(() => true, () => false).then(ready => {
+            running = false;
+            // An answer that predates a restart says nothing about the new process.
+            schedule(ready && started === generation ? readyMs : unreadyMs);
+        });
+    };
+    schedule(unreadyMs);
+    return {
+        reset() { generation++; if (!running) schedule(unreadyMs); },
+        stop() { stopped = true; clearTimeout(timer); },
+    };
+}
+
+/** Opt-in: report when the process that asked for a server has exited. */
+export function watchOwnerProcess(value: string | undefined, onExit: () => void): () => void {
+    const pid = Number(value);
+    if (!Number.isInteger(pid) || pid <= 1) return () => {};
+    const timer = setInterval(() => {
+        try { process.kill(pid, 0); }
+        catch (error) {
+            // EPERM means it is alive under another user.
+            if ((error as NodeJS.ErrnoException).code !== 'ESRCH') return;
+            clearInterval(timer);
+            onExit();
+        }
+    }, 2_000);
+    timer.unref();
+    return () => clearInterval(timer);
+}
 
 /** Check prepared inputs twice around acceptance; never rebuild on replacement. */
 export function createDevelopmentPrerequisiteCheck(root: string, artifacts: string[]): () => void {
@@ -64,6 +112,7 @@ async function superviseOwnedDevelopment(options: Options, socketDirectory: stri
     let stopping = false;
     let replacing = false;
     let hasRun = false;
+    let readiness: ReturnType<typeof createReadinessPoller> | undefined;
     let dashboardRevision: string | null = null;
     let finish!: (code: number) => void;
     const finished = new Promise<number>(resolve => { finish = resolve; });
@@ -98,7 +147,7 @@ async function superviseOwnedDevelopment(options: Options, socketDirectory: stri
         filtered.push('--dotenv', emptyEnv);
         const launched = spawn(options.runtime, filtered, {
             cwd: options.root, stdio: 'inherit', detached: true,
-            env: { ...environment, NITRO_SHUTDOWN_TIMEOUT: '20000', DOTENV_CONFIG_PATH: emptyEnv, OR3_DEV_RESTART_SOCKET: socketPath, OR3_DEV_RESTART_TOKEN: token },
+            env: { ...environment, NITRO_SHUTDOWN_TIMEOUT: '20000', DOTENV_CONFIG_PATH: emptyEnv, OR3_DEV_RESTART_SOCKET: socketPath, OR3_DEV_RESTART_TOKEN: token, OR3_DEV_SUPERVISOR_PID: String(process.pid) },
         });
         child = launched;
         childExit = new Promise<void>(resolve => {
@@ -121,7 +170,7 @@ async function superviseOwnedDevelopment(options: Options, socketDirectory: stri
         async assertOwnership() { options.prerequisites?.(); },
         async replace() {
             replacing = true; hasRun = true;
-            try { await stopChild(); await launch(); } finally { replacing = false; }
+            try { await stopChild(); await launch(); } finally { replacing = false; readiness?.reset(); }
         },
         async probe(deadline = performance.now() + 3_000) {
             await probeDevelopmentReadiness(options.origin, deadline);
@@ -140,21 +189,17 @@ async function superviseOwnedDevelopment(options: Options, socketDirectory: stri
     await chmod(socketPath, 0o600);
     let watcher: ReturnType<typeof watch> | undefined;
     let debounce: ReturnType<typeof setTimeout> | undefined;
-    let probeRunning = false;
-    const probe = setInterval(() => {
-        if (probeRunning || stopping) return;
-        probeRunning = true;
-        void probeDevelopmentReadiness(options.origin).catch(() => {}).finally(() => { probeRunning = false; });
-    }, 1_000);
+    readiness = createReadinessPoller(() => probeDevelopmentReadiness(options.origin), options.probeIntervals);
     const shutdown = () => {
         if (stopping) return;
         stopping = true;
+        readiness.stop();
         void stopChild().then(() => finish(0), error => {
             console.error('[shutdown] Unable to stop development child:', error);
             finish(1);
         });
     };
-    process.on('SIGINT', shutdown); process.on('SIGTERM', shutdown);
+    process.on('SIGINT', shutdown); process.on('SIGTERM', shutdown); process.on('SIGHUP', shutdown);
     options.signal?.addEventListener('abort', shutdown);
     if (options.signal?.aborted) shutdown();
     try {
@@ -172,9 +217,9 @@ async function superviseOwnedDevelopment(options: Options, socketDirectory: stri
         });
         return await finished;
     } finally {
-        stopping = true; clearInterval(probe); clearTimeout(debounce); watcher?.close(); controller.dispose();
+        stopping = true; readiness.stop(); clearTimeout(debounce); watcher?.close(); controller.dispose();
         options.signal?.removeEventListener('abort', shutdown);
-        process.off('SIGINT', shutdown); process.off('SIGTERM', shutdown);
+        process.off('SIGINT', shutdown); process.off('SIGTERM', shutdown); process.off('SIGHUP', shutdown);
         await stopChild();
         server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve()));
     }

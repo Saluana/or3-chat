@@ -58,9 +58,10 @@ export function useSuggestionPopover<TItem, TCommandInput = TItem>(
         sideOffset: 6,
         updatePositionStrategy: 'always' as const,
         reference: virtualReference as any,
-        trapFocus: false as any,
-        openAutoFocus: false as any,
-        closeAutoFocus: false as any,
+        // Suggestions open while typing. Let the editor keep focus until the
+        // user chooses a control, without a delayed refocus racing that choice.
+        onOpenAutoFocus: (event: Event) => event.preventDefault(),
+        onCloseAutoFocus: (event: Event) => event.preventDefault(),
     }));
 
     function handleCommand(item: TItem) {
@@ -123,7 +124,6 @@ export function createSuggestionRenderLifecycle<TItem>(
 
     return () => {
         let renderer: VueRenderer | null = null;
-        let focusTimer: ReturnType<typeof setTimeout> | undefined;
         return {
             onStart(props: SuggestionProps<TItem>) {
                 renderer = new VueRenderer(component, {
@@ -134,12 +134,6 @@ export function createSuggestionRenderLifecycle<TItem>(
                 if (renderer.element) {
                     document.body.appendChild(renderer.element);
                 }
-
-                try {
-                    focusTimer = setTimeout(() => {
-                        if (renderer && !props.editor.isDestroyed) props.editor.commands.focus();
-                    }, 0);
-                } catch {}
             },
 
             onUpdate(props: SuggestionProps<TItem>) {
@@ -161,7 +155,6 @@ export function createSuggestionRenderLifecycle<TItem>(
             },
 
             onExit() {
-                clearTimeout(focusTimer);
                 if (renderer?.element?.parentNode) {
                     renderer.element.parentNode.removeChild(renderer.element);
                 }

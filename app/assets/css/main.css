@@ -11,6 +11,8 @@
 	so classes used in Nuxt UI theme overrides are generated. */
 @source "../../../app.config.ts";
 @source "../../**/*.{vue,ts,tsx,js,jsx,mjs,mts,md,mdx}";
+/* Unit tests ship no markup, and editing one should not rebuild the styles. */
+@source not "../../**/__tests__/**";
 /* Scan installed extension plugins so their Tailwind classes get generated. */
 @source "../../../extensions/**/*.{vue,ts,tsx,js,jsx,mjs,mts}";
 

@@ -33,7 +33,7 @@ import { errorDiagnostics, presentError, type ErrorMetadata } from '~~/shared/er
  * @see shared/sync/circuit-breaker for circuit breaker implementation
  * @see shared/sync/sanitize for payload sanitization
  */
-import Dexie, { type Transaction } from 'dexie';
+import Dexie, { type Table, type Transaction } from 'dexie';
 import type { Or3DB, SyncQuarantineRow } from '~/db/client';
 import type { SyncProvider, SyncScope, SyncState, PendingOp, PushWinner } from '~~/shared/sync/types';
 import { observeSyncAction } from './sync-observers';
@@ -71,6 +71,10 @@ const COMMITTED_OUTBOX_WAKE_MS = 40;
 
 /** Default max batch size */
 const DEFAULT_MAX_BATCH_SIZE = 50;
+
+// Limit writer contention and rollback for large messages without
+// changing provider batching or the atomic claim.
+const MAX_PUTS_PER_TRANSACTION = 6;
 
 /** Max pending ops before emitting capacity warning */
 
@@ -703,7 +707,10 @@ export class OutboxManager {
     private async ownsClaim(op: PendingOp, tx?: Transaction, release = false): Promise<boolean> {
         if (!await this.historyMatches(tx, release)) return false;
         const pending = tx ? tx.table<PendingOp, string>('pending_ops') : this.db.pending_ops;
-        const current = await pending.get(op.id);
+        return this.hasLiveClaim(op, await pending.get(op.id));
+    }
+
+    private hasLiveClaim(op: PendingOp, current: PendingOp | undefined): boolean {
         return !!current && this.ownsAccount(op) && this.ownsAccount(current) && !current.supersededBy && current.status === 'in_flight' && !!op.claimId
             && current.claimId === op.claimId && (current.claimExpiresAt ?? 0) > Date.now();
     }
@@ -867,6 +874,33 @@ export class OutboxManager {
         return true;
     }
 
+    private async writeClaimedGroups(
+        ops: PendingOp[],
+        generation: number,
+        write: (op: PendingOp, pending: Table<PendingOp, string>) => Promise<void>
+    ): Promise<boolean> {
+        for (let start = 0; start < ops.length; start += MAX_PUTS_PER_TRANSACTION) {
+            if (generation !== this.lifecycleGeneration) return false;
+            const group = ops.slice(start, start + MAX_PUTS_PER_TRANSACTION);
+            const completed = await this.db.transaction('rw', ['pending_ops', 'sync_state'], async tx => {
+                // This transaction excludes other sync_state writers, and these
+                // callbacks only mutate pending_ops. Recheck at each group boundary.
+                if (!await this.historyMatches(tx)) return false;
+                const pending = tx.table<PendingOp, string>('pending_ops');
+                for (const op of group) {
+                    if (generation !== this.lifecycleGeneration) return false;
+                    const current = await pending.get(op.id);
+                    if (generation !== this.lifecycleGeneration) return false;
+                    if (this.hasLiveClaim(op, current)) await write(op, pending);
+                }
+                return true;
+            });
+            // A later reconnect must not revive an already interrupted batch.
+            if (!completed) return false;
+        }
+        return true;
+    }
+
     private async pushBatchWithSplit(
         batch: PendingOp[],
         generation: number,
@@ -892,7 +926,21 @@ export class OutboxManager {
         }
 
         const valid: PendingOp[] = [];
-        const sanitizedBatch: PendingOp[] = [];
+        const simplePuts = batch.length > 1 && batch.every(op =>
+            op.tableName === 'messages' && op.operation === 'put' &&
+            !(op.payload as { file_hashes?: unknown } | undefined)?.file_hashes);
+        const prepared: PendingOp[] = [];
+        // All groups commit before provider entry, including on split retries.
+        const freeze = async (op: PendingOp, pending: Table<PendingOp, string>) => {
+            await pending.put({ ...op, status: 'in_flight' });
+            valid.push(op);
+        };
+        const deferBeforePush = async () => {
+            // Only release leases still owned in the original history. No
+            // provider attempt has occurred, including for already frozen rows.
+            if (generation === this.lifecycleGeneration) await this.releaseBatchForDeferredRetry(batch, 0);
+            return { successCount: 0, failCount: 0, deferred: true };
+        };
         let localFailCount = 0;
         const versioned = usesVersionedUploads();
         for (const op of batch) {
@@ -926,19 +974,25 @@ export class OutboxManager {
                 localFailCount++;
                 continue;
             }
-            // Persist before the provider sees the UUID; retries, split batches
-            // and a replacement manager all reuse the exact same wire payload.
-            const owned = await this.db.transaction('rw', ['pending_ops', 'sync_state'], async () => {
-                if (!await this.ownsClaim(op)) return false;
-                await this.db.pending_ops.put({ ...normalized, status: 'in_flight' });
-                return true;
-            });
-            if (!owned) continue;
-            sanitizedBatch.push(stripReadyAt(normalized));
-            valid.push(normalized);
+            if (simplePuts) prepared.push(normalized);
+            else if (!await this.writeClaimedGroups([normalized], generation, freeze)) return deferBeforePush();
         }
+        if (prepared.length && !await this.writeClaimedGroups(prepared, generation, freeze)) return deferBeforePush();
+        const sanitizedBatch = valid.map(stripReadyAt);
         batch = valid;
         if (!batch.length) return { successCount: 0, failCount: localFailCount, deferred: false, serviceFailure: false };
+
+        // A competing writer can commit immediately after the last freeze
+        // group. Read history and pause together before recording any echoes.
+        const canSubmit = this.historyGuard
+            ? await this.db.transaction('r', ['sync_state'], tx => this.historyMatches(tx))
+            : await this.db.transaction('rw', ['sync_state'], async tx => {
+                const pause = await this.db.sync_state.get(protocolPauseId(this.provider.id, this.scope));
+                if (pause?.protocolPause) return false;
+                await invalidateFirstBindEligibility(tx);
+                return true;
+            });
+        if (!canSubmit) return deferBeforePush();
 
         try {
             if (generation !== this.lifecycleGeneration) {
@@ -948,7 +1002,6 @@ export class OutboxManager {
                 markRecentOpId(op.stamp.opId, { dbName: this.db.name, historyIncarnation: this.historyGuard?.historyIncarnation ?? this.db.syncHistoryAtOpen });
             }
 
-            if (!this.historyGuard) await this.db.transaction('rw', ['sync_state'], () => invalidateFirstBindEligibility(this.db));
             const signal = this.pushAbortController?.signal;
             // Race the provider with cancellation as third-party direct providers
             // may not yet honor the optional AbortSignal themselves.
@@ -981,7 +1034,22 @@ export class OutboxManager {
             let failCount = localFailCount;
             let serviceFailure = false;
 
-            for (const op of batch) {
+            // Only plain ACKs touch pending_ops alone. Keep winner application,
+            // partial results and failure handling on their per-op paths.
+            const plainAcks = simplePuts && batch.every(op => {
+                const res = resultsById.get(op.stamp.opId);
+                // Commit confirmed replays individually so a repeat failure on
+                // one row cannot roll back its already-replayed neighbors again.
+                // Superseded rows would add unbounded work to a group.
+                return res?.success && !res.replayed && res.applied !== false && !this.superseded.get(op.id)?.length;
+            });
+            if (plainAcks) {
+                const completed = await this.writeClaimedGroups(batch, generation, async (op, pending) => {
+                    await pending.delete(op.id);
+                    successCount++;
+                });
+                if (!completed) return { successCount, failCount, deferred: true };
+            } else for (const op of batch) {
                 if (generation !== this.lifecycleGeneration) {
                     return { successCount: 0, failCount: 0, deferred: false };
                 }

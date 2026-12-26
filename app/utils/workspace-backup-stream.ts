@@ -22,6 +22,7 @@
 import Dexie from 'dexie';
 import { z } from 'zod';
 import { useRuntimeConfig } from '#imports';
+import { bytesToBase64 } from './bytes-to-base64';
 import { getLocalWorkspaceSession } from '~/composables/auth/useLocalWorkspaceSession';
 import { FALLBACK_NOTIFICATION_USER_ID } from '~/core/notifications/notification-user';
 import { getHookBridge, getLocalOnlyKvNames } from '~/core/sync/hook-bridge';
@@ -231,16 +232,6 @@ function emitProgress(
     onProgress?: (progress: WorkspaceBackupProgress) => void
 ) {
     onProgress?.({ ...progress });
-}
-
-function bytesToBase64(bytes: Uint8Array): string {
-    let binary = '';
-    const chunkSize = 0x8000;
-    for (let i = 0; i < bytes.length; i += chunkSize) {
-        const chunk = bytes.subarray(i, i + chunkSize);
-        binary += String.fromCharCode(...chunk);
-    }
-    return btoa(binary);
 }
 
 function base64ToBlob(payload: { data: string; type: string }): Blob {

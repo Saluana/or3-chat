@@ -49,6 +49,9 @@ lifecycle live in **Extended validation**, which runs on weekday schedules and
 on demand (`tests`, `release`, `lint`, `performance`, `plugin-runtime`,
 `deployment`, `dashboard-recovery`, or `all`). The extra historical deployment
 matrix runs nightly or with `deployment`, rather than as part of `all`.
+A scheduled run is skipped when an earlier scheduled run already passed on the
+same commit. When **Core checks** passed on that commit, its unit shards run only
+the other Vitest projects. Manual runs always run what was asked.
 Its unique pre-vault upgrade, adoption/failure cases and public Caddy overlay
 remain covered there. The candidate lifecycle owns the one actual release-build
 upgrade, authenticated backup, rollback, restart and persistence qualification.

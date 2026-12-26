@@ -95,6 +95,30 @@ describe('PaletteSourceIndex', () => {
         } finally { search.mockRestore(); index.dispose(); }
     });
 
+    it('batches sparse scope retries but ranks ties only through the filling page', async () => {
+        vi.doUnmock('~/core/search/orama');
+        const orama = await import('~/core/search/orama');
+        const search = vi.spyOn(orama, 'searchWithIndex');
+        const { PaletteSourceIndex } = await import('../source-index');
+        const index = new PaletteSourceIndex('chat');
+        try {
+            await index.replaceAll(Array.from({ length: 120 }, (_, i) => ({
+                ...resources[0]!, key: `chat:${i}`, recordId: String(i), updatedAt: i,
+            })));
+            // Orama breaks ties in insertion order. Page three (48–71)
+            // fills both slots, including a newer hit at its very end.
+            const result = await index.search({
+                term: 'alpha', limit: 2,
+                accepts: item => Number(item.recordId) >= 69,
+            });
+            expect(result.usingFallback).toBe(false);
+            expect(result.results.map(hit => hit.recordId)).toEqual(['71', '70']);
+            expect([...result.snapshots.keys()]).toEqual(['chat:71', 'chat:70']);
+            expect(search).toHaveBeenCalledTimes(2);
+            expect(search.mock.calls[0]?.[2]).toBe(24);
+        } finally { search.mockRestore(); index.dispose(); }
+    });
+
     it('finds non-Latin title and content using the real search index', async () => {
         vi.doUnmock('~/core/search/orama');
         const { PaletteSourceIndex } = await import('../source-index');

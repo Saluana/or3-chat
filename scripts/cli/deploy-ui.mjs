@@ -1,4 +1,6 @@
 import { execFileSync } from 'node:child_process';
+import { realpathSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 
 const uiPath = /^app\/(?:(?:components|pages|layouts)\/.+\.vue|(?:assets|theme)\/.+\.(?:css|scss|png|webp|avif|jpe?g|woff2))$/;
 
@@ -105,6 +107,50 @@ function verifyPush(head) {
     }
 }
 
+const createdAt = image => // "2026-01-31 10:00:00 +0000 UTC"
+    Date.parse(String(image.CreatedAt).replace(/^(\S+) (\S+) ([+-]\d\d)(\d\d).*$/, '$1T$2$3:$4')) || 0;
+
+/**
+ * Local UI image tags beyond the newest `keep`. Other tags are never selected.
+ *
+ * @param {{ Repository: string, Tag: string, CreatedAt: string }[]} images
+ * @param {{ keep?: number, protect?: string[] }} [options]
+ */
+export function selectStaleUiImageTags(images, { keep = 3, protect = [] } = {}) {
+    return images
+        .filter(image => image.Repository === 'or3-production' && image.Tag.startsWith('ui-'))
+        .sort((a, b) => createdAt(b) - createdAt(a))
+        .slice(keep)
+        .map(image => `${image.Repository}:${image.Tag}`)
+        .filter(tag => !protect.includes(tag));
+}
+
+const localDocker = (...args) => execFileSync('docker', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+
+/**
+ * Best effort: the deployment has already succeeded when this runs.
+ *
+ * @param {{ keep?: number, protect?: string[], docker?: (...args: string[]) => string }} [options]
+ * @returns {string[]} the removed tags
+ */
+export function pruneLocalUiImages({ keep = 3, protect = [], docker = localDocker } = {}) {
+    /** @type {string[]} */
+    const removed = [];
+    try {
+        const images = docker('image', 'ls', '--format', '{{json .}}', 'or3-production')
+            .split('\n').filter(Boolean).map(line => JSON.parse(line));
+        for (const tag of selectStaleUiImageTags(images, { keep, protect })) {
+            // Never forced: Docker refuses an image a container still uses.
+            try { docker('rmi', tag); removed.push(tag); }
+            catch { console.warn('Kept local image:', tag); }
+        }
+    } catch (error) {
+        console.warn('Local image cleanup skipped:', error.message);
+    }
+    if (removed.length) console.log(`Removed ${removed.length} old local UI images.`);
+    return removed;
+}
+
 function main(args) {
     const mode = args[0];
     let reviewedVue;
@@ -155,11 +201,15 @@ function main(args) {
     }
     verifyPush(head);
     activate('deploy', current.id, head, meta.Id);
+    // The VM keeps three releases; keep as many here.
+    pruneLocalUiImages({ keep: 3, protect: [tag] });
 }
 
-try {
-    main(process.argv.slice(2));
-} catch (error) {
-    console.error(error.message);
-    process.exitCode = 1;
+if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
+    try {
+        main(process.argv.slice(2));
+    } catch (error) {
+        console.error(error.message);
+        process.exitCode = 1;
+    }
 }

@@ -5,6 +5,17 @@ import vue from '@vitejs/plugin-vue';
 
 const rootDir = import.meta.dirname;
 
+// Coding agents often run tests in several checkouts at once, so each run stays
+// small. `--maxWorkers` and `VITEST_MAX_WORKERS` still override this.
+const isAgentEnv = Boolean(
+    process.env.CLAUDECODE ||
+        process.env.CODEX_THREAD_ID ||
+        process.env.CODEX_SANDBOX ||
+        process.env.AI_AGENT ||
+        process.env.T3_THREAD_ID
+);
+const localMaxWorkers = isAgentEnv ? 4 : '50%';
+
 const pluginCompatibilityTests = [
     'app/composables/__tests__/action-surface-adapters.test.ts',
     'app/composables/__tests__/admin-extensions-surface-adapter.test.ts',
@@ -221,11 +232,13 @@ export default defineConfig({
                 test: {
                     name: 'live',
                     environment: 'node',
-                    include: ['**/*.live.test.ts'],
+                    // Named folders keep discovery out of the rest of the checkout.
+                    include: ['{app,server,shared,scripts,tests,packages}/**/*.live.test.ts'],
                 },
             },
         ],
-        exclude: ['node_modules', 'dist', '.nuxt'],
+        exclude: ['**/node_modules/**', '**/dist/**', '**/.nuxt/**', '**/.claude/**'],
+        maxWorkers: process.env.CI ? undefined : localMaxWorkers,
         setupFiles: ['tests/setup.ts'],
         testTimeout: 10000,
         hookTimeout: 10000,

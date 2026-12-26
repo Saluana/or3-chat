@@ -31,7 +31,7 @@ import { prepareConvexBackend } from '../../shared/dev/convex-backend';
 import { prepareSourceSecrets } from '../../shared/dev/secrets';
 import { nuxtRuntime, usesBunSqlite, usesSqliteProvider } from '../../shared/dev/nuxt-runtime';
 import { createDevelopmentEnvironment, developmentEnvFile } from '../../shared/dev/environment';
-import { superviseDevelopment, createDevelopmentPrerequisiteCheck } from '../../shared/dev/restart-supervisor';
+import { superviseDevelopment, createDevelopmentPrerequisiteCheck, watchOwnerProcess } from '../../shared/dev/restart-supervisor';
 
 const inheritedEnvironment = { ...process.env };
 let reloadEnvironment: () => Promise<NodeJS.ProcessEnv>;
@@ -317,6 +317,10 @@ async function runNuxtDev(argv: string[]): Promise<number> {
     // Keep handling repeated signals until both Nuxt and the vault have closed.
     process.on('SIGINT', interrupt);
     process.on('SIGTERM', interrupt);
+    // A closed terminal or agent shell must not leave Nuxt or the vault running.
+    process.on('SIGHUP', interrupt);
+    // Read the launcher's environment only: a PID saved in .env would be stale.
+    const unwatchOwner = watchOwnerProcess(inheritedEnvironment.OR3_DEV_OWNER_PID, interrupt);
     let secrets: Awaited<ReturnType<typeof prepareSourceSecrets>> | undefined;
     try {
         const localProviders = await prepareLocalProviders(process.cwd());
@@ -364,6 +368,7 @@ async function runNuxtDev(argv: string[]): Promise<number> {
         if (!controller.signal.aborted || error !== controller.signal.reason) throw error;
         return 0;
     } finally {
+        unwatchOwner();
         try { await secrets?.close(); }
         finally {
             // The CLI may still be exiting when another queued signal arrives.
@@ -371,6 +376,7 @@ async function runNuxtDev(argv: string[]): Promise<number> {
             if (!isDirectRun) {
                 process.off('SIGINT', interrupt);
                 process.off('SIGTERM', interrupt);
+                process.off('SIGHUP', interrupt);
             }
         }
     }

@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import type { OpenRouterModel } from '../../shared/openrouter/types';
+import { chatPage, openPlainChat, routeModels } from './fixtures/production-chat-models';
 import { readFile, writeFile } from 'node:fs/promises';
 import { completeWelcomeOnboarding } from '../../scripts/release/browser-onboarding.mjs';
 
@@ -7,31 +7,6 @@ test.skip(
     process.env.OR3_PRODUCTION_JOURNEY_TEST_HARNESS !== 'true',
     'Production journeys require OR3_PRODUCTION_JOURNEY_TEST_HARNESS=true'
 );
-
-const chatPage = '/__or3-chat-journey-test';
-
-// Exercise SDK decoding and the workspace-scoped cache. A connection with
-// a saved key cannot import the old anonymous localStorage catalog.
-async function routeModels(page: Page, models: OpenRouterModel[], onRequest?: () => void) {
-    const data = models.map(model => ({
-        canonical_slug: model.id, created: 1, default_parameters: null, per_request_limits: null,
-        supported_voices: null, endpoints: ['/api/v1/chat/completions'], links: { details: '/fixture/' + model.id },
-        supported_parameters: [], pricing: { prompt: '', completion: '' },
-        ...model,
-        architecture: { modality: null, input_modalities: ['text'], output_modalities: ['text'], ...model.architecture },
-        top_provider: { is_moderated: false, context_length: model.context_length, ...model.top_provider },
-    }));
-    await page.route('**/api/__or3-e2e/models*', route => {
-        onRequest?.();
-        return route.fulfill({ json: { data, links: { next: null }, total_count: data.length } });
-    });
-}
-
-async function openPlainChat(page: Page, query: string) {
-    await routeModels(page, [{ id: 'journey/plain', name: 'Plain fixture model', context_length: 8192,
-        supported_parameters: ['temperature'], architecture: { input_modalities: ['text'], output_modalities: ['text'] } }]);
-    await page.goto(`${chatPage}?model=plain&${query}`);
-}
 
 test('the decision model chooses a saved, default, or disabled system prompt for the first message', async ({ page }, info) => {
     test.setTimeout(120_000);
@@ -1588,9 +1563,18 @@ for (const theme of ['blank', 'retro', 'cyberpunk']) for (const mode of ['light'
         await page.waitForTimeout(300);
         await scroller.evaluate(element => {
             const original = Date.prototype.toLocaleTimeString;
+            const intlFormat = Object.getOwnPropertyDescriptor(Intl.DateTimeFormat.prototype, 'format')!;
             let formats = 0;
             const mountedOpacities: number[] = [];
             Date.prototype.toLocaleTimeString = function (...args) { formats++; return original.apply(this, args); };
+            // Batch formatters use Intl directly, bypassing Date's locale methods.
+            Object.defineProperty(Intl.DateTimeFormat.prototype, 'format', {
+                ...intlFormat,
+                get(this: Intl.DateTimeFormat) {
+                    const format = intlFormat.get!.call(this) as Intl.DateTimeFormat['format'];
+                    return (value?: Date | number) => { formats++; return format(value); };
+                },
+            });
             const observer = new MutationObserver(records => {
                 for (const record of records) for (const node of record.addedNodes) {
                     if (!(node instanceof Element)) continue;
@@ -1601,6 +1585,7 @@ for (const theme of ['blank', 'retro', 'cyberpunk']) for (const mode of ['light'
             observer.observe(element, { childList: true, subtree: true });
             Object.assign(window, { __finishSidebarObservation: () => {
                 observer.disconnect(); Date.prototype.toLocaleTimeString = original;
+                Object.defineProperty(Intl.DateTimeFormat.prototype, 'format', intlFormat);
                 return { formats, mountedOpacities };
             } });
         });
@@ -4305,7 +4290,9 @@ for (const mobile of [false, true]) {
             await page.getByRole('button', { name: 'Send message' }).tap();
         }
 
-        if (mobile) test('Send excludes a removed passage from the provider request', async ({ page }) => {
+        if (mobile) for (const removed of [false, true]) test(removed
+            ? 'Send excludes a removed passage from the provider request'
+            : 'Send excludes a selected passage unless Quote was tapped', async ({ page }) => {
             await openChat(page, '?workspace=1&turns=1');
             await startConversation(page, 'Discuss Oaxaca markets.');
             const answer = page.locator('.cm-markdown-assistant').last();
@@ -4318,8 +4305,12 @@ for (const mobile of [false, true]) {
             await answer.evaluate(el => window.getSelection()!.selectAllChildren(el.querySelector('p')!));
             const sendButton = page.getByRole('button', { name: 'Send message' });
             await expect(sendButton).toBeEnabled();
-            await page.getByRole('button', { name: 'Quote', exact: true }).tap();
-            await page.getByRole('button', { name: 'Remove quote 1' }).tap();
+            const quote = page.getByRole('button', { name: 'Quote', exact: true });
+            await expect(quote).toBeVisible();
+            if (removed) {
+                await quote.tap();
+                await page.getByRole('button', { name: 'Remove quote 1' }).tap();
+            }
             await expect(page.getByRole('region', { name: 'Queued passages' })).toHaveCount(0);
             await sendButton.tap();
             await expect.poll(async () => (await turnRequests(page))[1]?.filter(m => m.role === 'user').at(-1)?.text)

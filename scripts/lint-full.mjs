@@ -1,12 +1,14 @@
 import { spawn } from 'node:child_process';
+import { realpathSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { availableParallelism, totalmem } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 // ESLint retains each type-aware project for the lifetime of its process.
 // Lint these high-memory scopes in separate processes, then lint the rest of
-// the tree. Ordering largest-first (LPT) across a memory-bounded worker pool
-// keeps both workers busy while staying within runner RAM limits.
+// the tree. Ordering largest-first (LPT) lets a two-worker pool on CI keep
+// both workers busy while staying within runner RAM limits.
 const scopes = [
     'app', 'server', 'packages/hosted-billing', 'shared',
     'packages/or3-cloud', 'audit-evidence', 'modules',
@@ -34,18 +36,27 @@ const tasks = [
     },
 ];
 
-// Each ESLint worker can use up to ~6 GiB on large type-aware scopes.
-// Default to 2 workers on machines with >= 12 GiB RAM (including 16 GiB CI runners).
-const parsedOverride = Number.parseInt(process.env.OR3_LINT_CONCURRENCY ?? '', 10);
-const defaultConcurrency = totalmem() >= 12 * 1024 ** 3 ? Math.min(2, availableParallelism()) : 1;
-const concurrency = Number.isInteger(parsedOverride) && parsedOverride > 0
-    ? parsedOverride
-    : Math.max(1, defaultConcurrency);
+// Node's default heap is too small for the large type-aware scopes.
+const heapOption = /--max[-_]old[-_]space[-_]size(?:[-_]percentage)?(?=[=\s"']|$)/;
+
+export function workerEnvironment(env = process.env) {
+    const nodeOptions = env.NODE_OPTIONS ?? '';
+    if (heapOption.test(nodeOptions)) return env;
+    return { ...env, NODE_OPTIONS: `${nodeOptions} --max-old-space-size=6144`.trim() };
+}
+
+// Each ESLint worker can use up to ~6 GiB, so local runs use one. CI runners
+// with >= 12 GiB RAM (including 16 GiB ones) run two.
+export function resolveConcurrency(env = process.env, memory = totalmem(), parallelism = availableParallelism()) {
+    const override = Number.parseInt(env.OR3_LINT_CONCURRENCY ?? '', 10);
+    if (Number.isInteger(override) && override > 0) return override;
+    return env.CI === 'true' && memory >= 12 * 1024 ** 3 ? Math.max(1, Math.min(2, parallelism)) : 1;
+}
 
 function runScope(task) {
     return new Promise((resolvePromise) => {
         const startedAt = Date.now();
-        const child = spawn(process.execPath, task.args, { stdio: ['ignore', 'pipe', 'pipe'] });
+        const child = spawn(process.execPath, task.args, { env: workerEnvironment(), stdio: ['ignore', 'pipe', 'pipe'] });
         let stdout = '';
         let stderr = '';
         child.stdout.on('data', (chunk) => { stdout += String(chunk); });
@@ -78,5 +89,9 @@ async function worker() {
     }
 }
 
-await Promise.all(Array.from({ length: Math.min(concurrency, tasks.length) }, () => worker()));
-process.exitCode = exitCode;
+// Importing this file (tests) must not start a lint. Compare real paths so that
+// running it through a symlink can never pass without linting anything.
+if (process.argv[1] && realpathSync(resolve(process.argv[1])) === realpathSync(fileURLToPath(import.meta.url))) {
+    await Promise.all(Array.from({ length: Math.min(resolveConcurrency(), tasks.length) }, () => worker()));
+    process.exitCode = exitCode;
+}
