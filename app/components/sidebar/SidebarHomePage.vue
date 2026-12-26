@@ -675,7 +675,10 @@ const combinedItems = computed(() => {
     }
 
     // Projects section (single item that renders the whole section)
-    if (props.activeSections.projects && homeProjects.value.length > 0) {
+    // Once history has loaded, keep the first-project shortcut available
+    // even when there are no project rows. Avoid flashing it during refresh.
+    const hasHistory = groupedItems.value.size > 0 || visiblePinnedItems.value.length > 0;
+    if (props.activeSections.projects && (homeProjects.value.length > 0 || hasHistory)) {
         result.push({
             key: 'projects-section',
             type: 'projects',

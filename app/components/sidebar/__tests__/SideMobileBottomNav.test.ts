@@ -244,7 +244,7 @@ describe('SideMobileBottomNav', () => {
 
     it('opens the agent sheet from the row after Chat and starts the chosen one', async () => {
         const labels = (menu: ReturnType<typeof mountComponent>) => menu.findAll('.mobile-nav-menu button').map((b) => b.text());
-        expect(labels(mountComponent())).toEqual(['Chat', 'Document', 'Project']);
+        expect(labels(mountComponent())).toEqual(['New chat', 'New document', 'New project']);
         agents.connected = [agent('one', 'Hermes')];
         const single = mountComponent();
         expect(labels(single)).toEqual(['Chat', 'Hermes', 'Document', 'Project']);

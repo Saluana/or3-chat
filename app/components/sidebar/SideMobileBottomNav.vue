@@ -69,7 +69,7 @@
                             :name="iconNewChat"
                             class="mobile-nav-menu-icon"
                         />
-                        <span>Chat</span>
+                        <span>{{ connectedAgents.length ? 'Chat' : 'New chat' }}</span>
                     </button>
                     <AgentCreateItem
                         compact
@@ -89,7 +89,7 @@
                             :name="iconNewNote"
                             class="mobile-nav-menu-icon"
                         />
-                        <span>Document</span>
+                        <span>{{ connectedAgents.length ? 'Document' : 'New document' }}</span>
                     </button>
                     <button
                         v-bind="createItemProps"
@@ -102,7 +102,7 @@
                             :name="iconNewFolder"
                             class="mobile-nav-menu-icon"
                         />
-                        <span>Project</span>
+                        <span>{{ connectedAgents.length ? 'Project' : 'New project' }}</span>
                     </button>
                 </div>
             </template>
@@ -478,7 +478,7 @@ const iconSearch = useIcon('sidebar.search');
 import { useAgentNavigation } from '~/composables/agents/useAgentNavigation';
 import AgentCreateItem from '~/components/agents/AgentCreateItem.vue';
 import AgentPicker from '~/components/agents/AgentPicker.vue';
-const { newAgentThread } = useAgentNavigation();
+const { connected: connectedAgents, newAgentThread } = useAgentNavigation();
 const iconPlus = useIcon('ui.plus');
 const iconMore = useIcon('ui.more');
 const iconNewChat = useIcon('sidebar.new_chat');

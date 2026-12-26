@@ -191,7 +191,7 @@ describe('SideNavContentCollapsed', () => {
         expect(wrapper.find('#btn-search').exists()).toBe(false);
         expect(
             wrapper.findAll('#rail-create-menu button').map((b) => b.text())
-        ).toEqual(['Chat', 'Document', 'Project']);
+        ).toEqual(['New chat', 'New document', 'New project']);
         expect(
             wrapper.findAll('#rail-create-menu button').map((b) => b.attributes('aria-label'))
         ).toEqual(['New chat', 'New document', 'New project']);

@@ -313,7 +313,7 @@ if (compactViewport) {
 import { useAgentNavigation } from '~/composables/agents/useAgentNavigation';
 import AgentCreateItem from '~/components/agents/AgentCreateItem.vue';
 import AgentPicker from '~/components/agents/AgentPicker.vue';
-const { error: agentError, newAgentThread } = useAgentNavigation();
+const { error: agentError, connected: connectedAgents, newAgentThread } = useAgentNavigation();
 const iconPlus = useIcon('ui.plus');
 const iconNewChat = useIcon('sidebar.new_chat');
 const iconNewNote = useIcon('sidebar.new_note');
@@ -348,7 +348,7 @@ const createOpen = ref(false);
 const createItems = computed(() => [
     {
         kind: 'chat' as const,
-        label: 'Chat',
+        label: connectedAgents.value.length ? 'Chat' : 'New chat',
         icon: iconNewChat.value,
         accent: 'chats',
         tone: 'bg-[color:var(--md-primary)]/10 text-[color:var(--md-primary)]',
@@ -357,7 +357,7 @@ const createItems = computed(() => [
         ? [
               {
                   kind: 'document' as const,
-                  label: 'Document',
+                  label: connectedAgents.value.length ? 'Document' : 'New document',
                   icon: iconNewNote.value,
                   accent: 'docs',
                   tone: 'bg-[color:var(--md-success)]/12 text-[color:var(--md-success)]',
@@ -366,7 +366,7 @@ const createItems = computed(() => [
         : []),
     ...(!viewOnly.value ? [{
         kind: 'project' as const,
-        label: 'Project',
+        label: connectedAgents.value.length ? 'Project' : 'New project',
         icon: iconNewFolder.value,
         accent: 'projects',
         tone: 'bg-[color:var(--md-secondary)]/15 text-[color:var(--md-on-surface-variant)]',
